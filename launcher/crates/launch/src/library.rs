@@ -43,8 +43,19 @@ pub struct FolderFind {
     pub error: Option<String>,
 }
 
-/// Read a folder: whether it holds the retail client, and which dats.
+/// Read a folder: whether it holds the retail client, and which dats. A download the launcher has
+/// not finished holds neither, whatever is in it so far.
 pub fn read_folder(path: &Path, state: &LauncherState) -> FolderFind {
+    if path.join(crate::downloads::INCOMPLETE).exists() {
+        return FolderFind {
+            game: Game::Dereth,
+            folder: path.display().to_string(),
+            retail: None,
+            dats: None,
+            classic: None,
+            error: Some("This folder is a download that did not finish.".into()),
+        };
+    }
     let retail = identify_retail(path, "retail").ok();
     let files = scan_dir(path);
     // A Modern set is the portal, cell and language files, with the high-resolution file when it
@@ -208,6 +219,22 @@ mod tests {
         let again = read_folder(&d, &s);
         add_find(&mut s, again);
         assert_eq!(s.dat_sets.len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A folder the launcher is still downloading into, or one a download left unfinished, is
+    /// neither a retail client nor a set, whatever it holds so far.
+    #[test]
+    fn an_unfinished_download_is_not_read_as_an_install() {
+        let d = tmp("lib-unfinished");
+        fake_set(&d, Iterations::END_OF_RETAIL);
+        std::fs::write(d.join("acclient.exe"), b"MZ").unwrap();
+        std::fs::write(d.join(crate::downloads::INCOMPLETE), b"").unwrap();
+        let find = read_folder(&d, &LauncherState::default());
+        assert!(find.retail.is_none() && find.dats.is_none() && find.classic.is_none());
+        assert!(find.error.unwrap().contains("did not finish"));
+        std::fs::remove_file(d.join(crate::downloads::INCOMPLETE)).unwrap();
+        assert!(read_folder(&d, &LauncherState::default()).retail.is_some());
         let _ = std::fs::remove_dir_all(&d);
     }
 

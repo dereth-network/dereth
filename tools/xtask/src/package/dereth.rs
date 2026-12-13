@@ -325,6 +325,7 @@ pub fn contents(target: Target) -> (Vec<String>, Vec<String>) {
             required.push(art_in_release(target));
             required.push(relay_in_release(target));
             required.push(super::friends_dll::FILE.to_owned());
+            required.push(super::retail_host_dll::FILE.to_owned());
             required.extend(notices_in(""));
             required.extend(own(RELAY_NOTICES));
             // NVIDIA's DLSS library and its license, where the package carries them.
@@ -981,6 +982,9 @@ pub(crate) struct BuiltLauncher {
     /// The retail client's friends library. A package needs it apart from the launcher only on
     /// Windows, where it's a file beside the launcher's.
     pub library: PathBuf,
+    /// Asheron's Call's retail host library ([`super::retail_host_dll`]), beside the launcher on
+    /// Windows; none elsewhere, where the retail client isn't started.
+    pub retail_host: Option<PathBuf>,
 }
 
 /// The staging folder a target's launcher is built in, under the packages' folder `base`: the
@@ -992,7 +996,8 @@ pub(crate) fn launcher_stage(base: &Path, target: Target) -> PathBuf {
 
 /// Build the launcher for `target` exactly as [`build_packages`] does, at Dereth's `version`, in
 /// [`launcher_stage`], with the retail client's friends library `library` beside it on macOS and
-/// Linux ([`BuiltLauncher`]).
+/// Linux, and the retail host library `retail_host` on Windows ([`BuiltLauncher`]).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_launcher_as_dereth(
     ws: &Path,
     target: Target,
@@ -1001,6 +1006,7 @@ pub(crate) fn build_launcher_as_dereth(
     stage: &Path,
     moltenvk: Option<&(PathBuf, PathBuf)>,
     library: &Path,
+    retail_host: Option<&Path>,
 ) -> Result<BuiltLauncher, String> {
     let job = Job {
         ws,
@@ -1023,6 +1029,7 @@ pub(crate) fn build_launcher_as_dereth(
     Ok(BuiltLauncher {
         bundle,
         library: library.to_path_buf(),
+        retail_host: retail_host.map(Path::to_path_buf),
     })
 }
 
@@ -1072,6 +1079,13 @@ impl Job<'_> {
                     (
                         super::friends_dll::FILE.to_owned(),
                         launcher.library.clone(),
+                    ),
+                    (
+                        super::retail_host_dll::FILE.to_owned(),
+                        launcher
+                            .retail_host
+                            .clone()
+                            .ok_or("the Windows launcher has no retail host library beside it")?,
                     ),
                 ];
                 members.extend(

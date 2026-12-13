@@ -38,6 +38,8 @@ dereth-pack = { path = "../core/pack" }
 # A new plugin repository, made from the Plugins page: the template the author's tool writes, from
 # the same library.
 dereth-plugin-template = { path = "../core/plugin-template" }
+# The retail client started with Dereth's plugin host in it, and its client fixes' switches.
+dereth-retail-start = { path = "../dereth/plugin-host/retail/start" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 # The launcher updates itself (and the client beside it) from the signed `latest.json` of the
@@ -97,8 +99,9 @@ dereth-launch = { path = "crates/launch", features = ["testing"] }
 dereth-datfetch = { path = "../core/datfetch", features = ["testing"] }
 # The SHA-256 a test's stand-in for an art pack's download answers, as the shelf computes it.
 dereth-plugin-package = { path = "../core/plugin-package" }
-# A stand-in converter's portal overlay, holding the land's own records.
-dereth-dat = { path = "../core/dat" }
+# A stand-in converter's portal overlay, holding the land's own records; and where a run keeps the
+# end-of-retail install, which one test downloads from a stand-in host.
+dereth-dat = { path = "../core/dat", features = ["test-support"] }
 dereth-primitives = { path = "../core/primitives" }
 
 

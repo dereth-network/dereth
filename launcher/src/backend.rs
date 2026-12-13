@@ -371,6 +371,8 @@ pub struct Snapshot {
     pub new_dereth: bool,
     /// The data sets the Library can download, and the last download's status.
     pub downloads: DownloadsView,
+    /// The Retail page's client fixes, while there is a retail client to start with them.
+    pub retail_fixes: Option<crate::retail_host::FixesView>,
 }
 
 /// The data sets the Library downloads, the list built in, read once.
@@ -384,6 +386,8 @@ fn catalogue() -> &'static Catalogue {
 #[derive(Debug, Clone, Serialize)]
 pub struct DownloadsView {
     pub offers: Vec<dereth_launch::downloads::Offer>,
+    /// The retail client's install on offer, which the Library's Retail row downloads.
+    pub retail: Option<dereth_launch::downloads::InstallOffer>,
     pub status: Option<crate::downloads::Status>,
     /// Where a player reads how to get the files by hand.
     pub guide: String,
@@ -730,6 +734,13 @@ fn plain(line: &str) -> String {
     out
 }
 
+/// `bytes` in gigabytes, to a tenth, as the page writes them: "1.7 GB".
+fn gigabytes(bytes: u64) -> String {
+    #[allow(clippy::cast_precision_loss)] // a tenth of a gigabyte is all that is shown
+    let gb = bytes as f64 / 1_073_741_824.0;
+    format!("{gb:.1} GB")
+}
+
 fn can_run(kind: ClientKind) -> bool {
     kind != ClientKind::Retail || RETAIL_HERE
 }
@@ -776,6 +787,14 @@ pub struct Backend {
     /// The preferences file the Dereth client reads when the launcher starts it, which names the
     /// interface it starts in ([`interface::preferences_file`]).
     client_preferences: Option<PathBuf>,
+    /// The settings folder the Dereth client keeps its plugins in, which the retail host shares
+    /// ([`interface::settings_folder`]).
+    client_settings: Option<PathBuf>,
+    /// The retail host library this launcher carries ([`crate::retail_host::host_library`]).
+    retail_host: Option<PathBuf>,
+    /// In a development build, why that library is not its checkout's own build
+    /// ([`crate::retail_host::stale`]): said on the page at each hosted start.
+    retail_host_stale: Option<String>,
     plugins: Shelf,
     art: dereth_launch::art::Shelf,
     art_progress: Option<ArtProgress>,
@@ -963,8 +982,29 @@ impl Backend {
             vault,
             vault_name,
             client_preferences,
+            client_settings: None,
+            retail_host: None,
+            retail_host_stale: None,
             tool: None,
         }
+    }
+
+    /// The retail host library this launcher carries, at `library`: Asheron's Call's retail client
+    /// starts with it in ([`crate::retail_host`]). In a development build, `stale` says why it is
+    /// not the checkout's own build, which the page says at each hosted start.
+    #[must_use]
+    pub fn with_retail_host(mut self, library: Option<PathBuf>, stale: Option<String>) -> Self {
+        self.retail_host = library;
+        self.retail_host_stale = stale;
+        self
+    }
+
+    /// The settings folder the Dereth client keeps its plugins in, at `folder`: the retail host
+    /// shares it ([`crate::retail_host`]).
+    #[must_use]
+    pub fn with_client_settings(mut self, folder: Option<PathBuf>) -> Self {
+        self.client_settings = folder;
+        self
     }
 
     /// The plugin author's tool the launcher ships with, at `tool`, which it keeps a copy of in
@@ -1154,10 +1194,109 @@ impl Backend {
             new_dereth: self.new_dereth,
             downloads: DownloadsView {
                 offers: dereth_launch::downloads::offers(catalogue()),
+                retail: dereth_launch::downloads::retail_offer(catalogue()),
                 status: self.download.clone(),
                 guide: catalogue().guide.clone(),
             },
+            retail_fixes: self.retail_fixes(),
         }
+    }
+
+    // ----- the retail client's host --------------------------------------------------------------
+
+    /// The host's settings folder, the one the Dereth client keeps its plugins in.
+    fn retail_settings(&self) -> Option<PathBuf> {
+        self.client_settings.clone()
+    }
+
+    /// The Retail page's fixes, while Asheron's Call's retail client is chosen and there is a
+    /// settings folder to keep them in.
+    fn retail_fixes(&self) -> Option<crate::retail_host::FixesView> {
+        let retail = self.state.retail.as_ref().filter(|_| RETAIL_HERE)?;
+        let hosted = retail.client_id == dereth_launch::install::DOWNLOADED_RETAIL;
+        Some(crate::retail_host::fixes(&self.retail_settings()?, hosted))
+    }
+
+    /// Switch the client fix `name` on or off, in the host's settings folder.
+    ///
+    /// # Errors
+    /// There is no settings folder, no fix is called that, or its file can't be written.
+    pub fn set_retail_fix(&mut self, name: &str, on: bool) -> Result<(), String> {
+        let folder = self
+            .retail_settings()
+            .ok_or("There is no settings folder to keep the fixes in.")?;
+        dereth_retail_start::fixes::switch_in(&folder, name, on)
+    }
+
+    /// Start the retail client `command` will run (its arguments `argv`) for `world`, with the
+    /// host in it when it is acclient 00.00.11.6096 and the host library is here; else plain. The
+    /// page says why when it starts plain.
+    fn start_retail(
+        &mut self,
+        command: &mut Command,
+        exe: &Path,
+        argv: &[String],
+        world: &World,
+        nav_hints: Option<PathBuf>,
+    ) -> std::io::Result<Child> {
+        let library = match crate::retail_host::how(exe, self.retail_host.as_deref()) {
+            crate::retail_host::How::Hosted(library) => library,
+            crate::retail_host::How::Plain(why) => {
+                self.say(why, false);
+                return command.spawn();
+            }
+        };
+        eprintln!(
+            "dereth-launcher: retail starts with {}",
+            crate::retail_host::describe(&library)
+        );
+        // A development build's library that isn't its checkout's: said, unless the start then
+        // says something weightier.
+        if let Some(why) = self.retail_host_stale.clone() {
+            self.say(why, false);
+        }
+        let settings = crate::retail_host::settings(
+            self.retail_settings(),
+            self.offered_plugins(),
+            nav_hints,
+            dereth_launch::launch::world_status(world).map(str::to_owned),
+            argv,
+        );
+        self.start_hosted(command, &library, &settings)
+    }
+
+    #[cfg(windows)]
+    fn start_hosted(
+        &mut self,
+        command: &mut Command,
+        library: &Path,
+        settings: &dereth_retail_start::settings::HostSettings,
+    ) -> std::io::Result<Child> {
+        use std::os::windows::process::CommandExt;
+        match dereth_retail_start::start(command, library, settings) {
+            Ok(started) => {
+                if started.answer != 0 {
+                    self.say(crate::retail_host::STAYED_OFF, false);
+                }
+                Ok(started.child)
+            }
+            Err(why) => {
+                eprintln!("dereth-launcher: the retail host did not start: {why}");
+                self.say(crate::retail_host::refused(&why), false);
+                command.creation_flags(0).spawn()
+            }
+        }
+    }
+
+    /// Elsewhere the retail client is never started ([`can_run`]).
+    #[cfg(not(windows))]
+    fn start_hosted(
+        &mut self,
+        command: &mut Command,
+        _library: &Path,
+        _settings: &dereth_retail_start::settings::HostSettings,
+    ) -> std::io::Result<Child> {
+        command.spawn()
     }
 
     // ----- the interface -------------------------------------------------------------------------
@@ -1833,6 +1972,7 @@ impl Backend {
                     std::env::temp_dir().join(format!("dereth-plugin-policy-{}.toml", world.slug));
                 std::fs::write(&f, doc).ok().map(|()| f)
             });
+        let nav_hints = self.place_packages.get(&world.slug).cloned();
         let req = LaunchRequest {
             world: &world,
             install: &install,
@@ -1844,7 +1984,7 @@ impl Backend {
             plugins: self.offered_plugins(),
             art_packs: self.art.stack(),
             interface: interface::default_of(&self.state),
-            nav_hints: self.place_packages.get(&world.slug).cloned(),
+            nav_hints: nav_hints.clone(),
             // The land built here: a server on that very land sends only what it serves over it.
             dat_overlays: self.newdereth_overlay().into_iter().collect(),
         };
@@ -1866,11 +2006,15 @@ impl Backend {
         if dereth {
             self.report_players_to_hub(&mut command);
         }
-        let child = match command
-            .current_dir(&plan.working_dir)
-            .args(plan.argv(&password))
-            .spawn()
-        {
+        let argv = plan.argv(&password);
+        command.current_dir(&plan.working_dir).args(&argv);
+        // Asheron's Call's retail client starts with Dereth's host in it, when it can.
+        let started = if install.kind == ClientKind::Retail && world.game == Game::Dereth {
+            self.start_retail(&mut command, &plan.exe, &argv, &world, nav_hints)
+        } else {
+            command.spawn()
+        };
+        let child = match started {
             Ok(c) => c,
             Err(e) => return err(format!("Could not start {}: {e}", plan.exe.display())),
         };
@@ -2013,17 +2157,72 @@ impl Backend {
         Ok(())
     }
 
-    /// Forget `game`'s retail client. Nothing on disk is touched.
-    pub fn forget_retail(&mut self, game: Game) {
+    /// Remove `game`'s retail client. One the launcher downloaded into its library is deleted with
+    /// its folder and the data files the Library took from it, but only when the player confirmed
+    /// it (`delete`); one the player chose is only forgotten, and nothing on disk is touched.
+    ///
+    /// # Errors
+    /// A downloaded one not confirmed, a download still going, or its folder not deleted.
+    pub fn remove_retail(&mut self, game: Game, delete: bool) -> Result<(), String> {
+        let Some(inst) = self.state.retail_mut(game).clone() else {
+            return Ok(());
+        };
+        if let Some(folder) = self.downloaded_folder(&inst) {
+            if !delete {
+                return Err(
+                    "Deleting the downloaded retail client needs your confirmation.".into(),
+                );
+            }
+            if self
+                .download
+                .as_ref()
+                .is_some_and(crate::downloads::Status::going)
+            {
+                return Err("A download is still going.".into());
+            }
+            if folder.exists() {
+                std::fs::remove_dir_all(&folder)
+                    .map_err(|e| format!("Could not delete {}: {e}", folder.display()))?;
+            }
+            let taken: Vec<String> = self
+                .state
+                .dat_sets
+                .iter()
+                .filter(|s| s.path.starts_with(&folder))
+                .map(|s| s.id.clone())
+                .collect();
+            for id in taken {
+                self.state.remove_set(&id);
+            }
+        }
         *self.state.retail_mut(game) = None;
         self.save();
+        Ok(())
+    }
+
+    /// The folder of `inst` when the launcher downloaded it into its library, its own to delete.
+    fn downloaded_folder(&self, inst: &Installation) -> Option<PathBuf> {
+        let library = self.library_dir();
+        (inst.downloaded && inst.path.starts_with(&library) && inst.path != library)
+            .then(|| inst.path.clone())
+    }
+
+    /// What deleting `game`'s retail client frees, in bytes, when the launcher downloaded it.
+    pub fn retail_frees(&self, game: Game) -> Option<u64> {
+        let inst = match game {
+            Game::Dereth => self.state.retail.as_ref(),
+            Game::Auberean => self.state.auberean.retail.as_ref(),
+        }?;
+        let folder = self.downloaded_folder(inst)?;
+        Some(dereth_launch::copy::install_size(&folder).unwrap_or(0))
     }
 
     // ----- the Library's downloads ---------------------------------------------------------------
 
     /// Download data set `id` from the community's archive into the library, in a thread, through
     /// `net`; the snapshot says how it goes, and the set joins the Library when it is in and
-    /// checked. One at a time.
+    /// checked. One at a time. `id` may name the retail client's install instead
+    /// ([`Self::start_get_install`]).
     ///
     /// # Errors
     /// Another download is going, the set is not on offer, or it is in the Library already.
@@ -2042,6 +2241,12 @@ impl Backend {
         catalogue: &Catalogue,
         id: &str,
     ) -> Result<std::thread::JoinHandle<()>, String> {
+        if let Some(install) = catalogue.install(id) {
+            if !RETAIL_HERE {
+                return Err("The retail client runs on Windows only.".into());
+            }
+            return Self::start_get_install(shared, net, install);
+        }
         let (source, kind, place, cancel) = {
             let mut b = lock(shared);
             if b.download
@@ -2093,6 +2298,123 @@ impl Backend {
                 }
             }
         }))
+    }
+
+    /// Download the retail client's install `install` into the library (`<library>/<install id>`),
+    /// in a thread, as [`Self::get_dats`] downloads a set: the launcher's own folder, kept with the
+    /// data sets it downloads, so it is never a folder of the player's. When it is in and checked it
+    /// is the retail client, and its data files join the Library, as a folder the player chose would.
+    ///
+    /// # Errors
+    /// Another download is going, a folder of that name is there already that no download of the
+    /// launcher's left unfinished, or the disk has no room for the archive beside the install.
+    pub(crate) fn start_get_install(
+        shared: &Shared,
+        net: Arc<dyn crate::downloads::Net>,
+        install: &dereth_datfetch::InstallSource,
+    ) -> Result<std::thread::JoinHandle<()>, String> {
+        let (place, cancel) = {
+            let mut b = lock(shared);
+            if b.download
+                .as_ref()
+                .is_some_and(crate::downloads::Status::going)
+            {
+                return Err("Another download is still going.".into());
+            }
+            let library = b.library_dir();
+            let place = crate::downloads::Place::in_library(&library, &install.id);
+            // A folder of that name the launcher did not leave unfinished is left alone: an
+            // install it finished before, or the player's own.
+            if place.set.exists()
+                && !place
+                    .set
+                    .join(dereth_launch::downloads::INCOMPLETE)
+                    .exists()
+            {
+                return Err(format!(
+                    "{} is there already. Choose that folder instead, or move it.",
+                    place.set.display()
+                ));
+            }
+            let kept: u64 = install
+                .archive_names()
+                .iter()
+                .filter_map(|n| std::fs::metadata(place.archives.join(n)).ok())
+                .map(|m| m.len())
+                .sum();
+            let free = crate::art::free_space(&library);
+            if !dereth_launch::art::room_for(free, install.peak_bytes(), kept) {
+                return Err(format!(
+                    "Downloading {} needs {} free beside the Library ({}); there is {}.",
+                    install.label,
+                    gigabytes(install.peak_bytes().saturating_sub(kept)),
+                    library.display(),
+                    gigabytes(free.unwrap_or(0)),
+                ));
+            }
+            b.download = Some(crate::downloads::Status::starting_install(install));
+            b.download_cancel.store(false, Ordering::Relaxed);
+            (place, b.download_cancel.clone())
+        };
+        let install = install.clone();
+        let shared = shared.clone();
+        Ok(std::thread::spawn(move || {
+            let progress_to = shared.clone();
+            let report = move |p| {
+                if let Some(s) = lock(&progress_to).download.as_mut() {
+                    s.at(p);
+                }
+            };
+            let end =
+                crate::downloads::run_install(&install, &place, net.as_ref(), &cancel, &report);
+            // Checked once more as it is taken, recorded as checked; hashed before the launcher
+            // is held, so the page goes on answering meanwhile.
+            let taken = matches!(end, crate::downloads::End::Done(_))
+                .then(|| dereth_launch::install::check_downloaded_retail(&place.set, now()));
+            let mut b = lock(&shared);
+            let end = match taken {
+                Some(checked) => b.add_downloaded_retail(&place.set, checked),
+                None => end,
+            };
+            if let Some(s) = b.download.as_mut() {
+                match end {
+                    crate::downloads::End::Done(_) => s.stage = "done",
+                    crate::downloads::End::Cancelled => s.stage = "cancelled",
+                    crate::downloads::End::Failed(why) => {
+                        eprintln!("dereth-launcher: downloading {} failed: {why}", s.label);
+                        s.stage = "failed";
+                        s.message = Some(why);
+                    }
+                }
+            }
+        }))
+    }
+
+    /// The retail install a download left whole in `dir`, as its last check found it: the retail
+    /// client, with its data files in the Library as a folder the player chose would have them.
+    /// The folder is the launcher's: removing the client deletes it, once the player confirms.
+    fn add_downloaded_retail(
+        &mut self,
+        dir: &Path,
+        checked: Result<Installation, String>,
+    ) -> crate::downloads::End {
+        let inst = match checked {
+            Ok(inst) => inst,
+            Err(why) => {
+                // The launcher's own folder, never left to be taken for an install.
+                let _ = std::fs::remove_dir_all(dir);
+                return crate::downloads::End::Failed(why);
+            }
+        };
+        let mut find = library::read_folder(dir, &self.state);
+        // The launcher's own folder: Remove deletes it.
+        find.retail = Some(Installation {
+            downloaded: true,
+            ..inst
+        });
+        library::add_find(&mut self.state, find);
+        self.save();
+        crate::downloads::End::Done(None)
     }
 
     /// The set a download left whole in `dir`, added to the Library as one the launcher made.
@@ -3689,7 +4011,8 @@ mod tests {
             Box::new(MemoryVault::default()),
             "memory",
             Some(dir.join("settings").join("UserPreferences.ini")),
-        );
+        )
+        .with_client_settings(Some(dir.join("settings")));
         // These tests never reach a real server, and a world the launcher knows of its own is one.
         b.state.hide_built_in_worlds = true;
         let mut w = World::new("eulmore", "Eulmore");
@@ -5971,7 +6294,7 @@ mod tests {
             "a removed set's files stay"
         );
         assert_eq!(b.state.auberean.dat_sets.len(), 1);
-        b.forget_retail(Game::Auberean);
+        b.remove_retail(Game::Auberean, false).unwrap();
         assert!(b.state.auberean.retail.is_none());
         assert_eq!(
             b.state.dat_sets, dereth_sets,
@@ -7956,6 +8279,7 @@ Interface=Horizon
             own_dats: Iterations::default(),
             verified_at: None,
             manifest_result: None,
+            downloaded: false,
         });
         assert!(b.copies_retail_at_play(&w));
         let shared: Shared = Arc::new(Mutex::new(b));
@@ -8023,5 +8347,127 @@ Interface=Horizon
         assert!(b.job.is_none());
         assert!(b.state.auberean.retail_copies.is_empty());
         drop(b);
+    }
+
+    /// A retail client's record at `path`, downloaded by the launcher or chosen by the player.
+    fn retail_at(path: &Path, downloaded: bool) -> Installation {
+        Installation {
+            id: "retail".into(),
+            path: path.to_path_buf(),
+            exe: "acclient.exe".into(),
+            kind: ClientKind::Retail,
+            client_id: "acclient-6096".into(),
+            version: None,
+            build_date: None,
+            net_version: None,
+            identified_by: dereth_launch::install::IdentifiedBy::ExeSha256,
+            modifications: vec![],
+            multi_instance: true,
+            own_dats: Iterations::default(),
+            verified_at: None,
+            manifest_result: None,
+            downloaded,
+        }
+    }
+
+    /// A downloaded install's folder in the library, with the client and its data files.
+    fn downloaded_install(b: &mut Backend) -> PathBuf {
+        let folder = b
+            .library_dir()
+            .join(dereth_launch::install::DOWNLOADED_RETAIL);
+        write_dat_set(&folder, Iterations::END_OF_RETAIL);
+        std::fs::write(folder.join("acclient.exe"), vec![0u8; 4096]).unwrap();
+        folder
+    }
+
+    /// The retail client the launcher downloaded is its own, so Remove deletes its folder and the
+    /// data files the Library took from it, but only once the player confirmed, having been told
+    /// what it frees; unconfirmed, nothing is deleted or forgotten.
+    #[test]
+    fn a_downloaded_retail_client_is_deleted_only_once_the_player_confirms() {
+        let (mut b, _dir) = backend("retail-delete");
+        let folder = downloaded_install(&mut b);
+        assert!(matches!(
+            b.add_downloaded_retail(&folder, Ok(retail_at(&folder, false))),
+            crate::downloads::End::Done(_)
+        ));
+        assert!(
+            b.state.retail.as_ref().unwrap().downloaded,
+            "marked as the launcher's"
+        );
+        assert!(b.state.dat_sets.iter().any(|s| s.path == folder));
+        let frees = b.retail_frees(Game::Dereth).unwrap();
+        assert!(frees >= 4096, "{frees}");
+        let why = b.remove_retail(Game::Dereth, false).unwrap_err();
+        assert!(why.contains("confirmation"), "{why}");
+        assert!(folder.join("acclient.exe").is_file() && b.state.retail.is_some());
+        b.remove_retail(Game::Dereth, true).unwrap();
+        assert!(!folder.exists(), "deleted");
+        assert!(b.state.retail.is_none());
+        assert!(!b.state.dat_sets.iter().any(|s| s.path.starts_with(&folder)));
+    }
+
+    /// A retail client the player chose is only forgotten, confirmed or not, and its folder is
+    /// never deleted; nor is one marked downloaded whose folder isn't in the launcher's library.
+    #[test]
+    fn a_chosen_retail_client_is_never_deleted() {
+        let (mut b, dir) = backend("retail-chosen");
+        let chosen = dir.join("Turbine").join("Asheron's Call");
+        std::fs::create_dir_all(&chosen).unwrap();
+        std::fs::write(chosen.join("acclient.exe"), b"MZ").unwrap();
+        b.state.retail = Some(retail_at(&chosen, false));
+        assert_eq!(b.retail_frees(Game::Dereth), None);
+        b.remove_retail(Game::Dereth, true).unwrap();
+        assert!(b.state.retail.is_none() && chosen.join("acclient.exe").is_file());
+        b.state.retail = Some(retail_at(&chosen, true));
+        assert_eq!(
+            b.retail_frees(Game::Dereth),
+            None,
+            "not the launcher's folder"
+        );
+        b.remove_retail(Game::Dereth, true).unwrap();
+        assert!(b.state.retail.is_none() && chosen.join("acclient.exe").is_file());
+        // A chosen folder inside the library is still the player's.
+        let inside = downloaded_install(&mut b);
+        b.state.retail = Some(retail_at(&inside, false));
+        b.remove_retail(Game::Dereth, true).unwrap();
+        assert!(inside.join("acclient.exe").is_file());
+    }
+
+    /// The launcher's downloaded folder is deleted whole even when a later download into it was
+    /// left unfinished, but never while a download is going.
+    #[test]
+    fn an_unfinished_download_in_the_downloaded_folder_goes_with_it_but_not_while_one_runs() {
+        let (mut b, _dir) = backend("retail-unfinished");
+        let folder = downloaded_install(&mut b);
+        std::fs::write(folder.join(dereth_launch::downloads::INCOMPLETE), b"").unwrap();
+        b.state.retail = Some(retail_at(&folder, true));
+        let install = dereth_launch::downloads::retail_install(catalogue()).unwrap();
+        b.download = Some(crate::downloads::Status::starting_install(install));
+        let why = b.remove_retail(Game::Dereth, true).unwrap_err();
+        assert!(why.contains("still going"), "{why}");
+        assert!(folder.join("acclient.exe").is_file());
+        b.download = None;
+        b.remove_retail(Game::Dereth, true).unwrap();
+        assert!(!folder.exists() && b.state.retail.is_none());
+    }
+
+    /// A fix switched on the Retail page goes to the Dereth client's settings folder, the host's,
+    /// where the host reads it; one there isn't is refused.
+    #[test]
+    fn a_retail_fix_switched_on_the_page_is_written_to_the_shared_settings_folder() {
+        let (mut b, dir) = backend("retail-fix");
+        b.set_retail_fix("close-on-disconnect", true).unwrap();
+        let (s, said) = dereth_retail_start::fixes::Switches::read_in(&dir.join("settings"));
+        assert!(said.is_empty(), "{said:?}");
+        assert!(s.is_on("close-on-disconnect") && s.is_on("view-fit"));
+        assert!(b.set_retail_fix("faster", true).is_err());
+        b.state.retail = Some(retail_at(&dir.join("AC"), false));
+        let shown = b.snapshot().retail_fixes;
+        assert_eq!(
+            shown.is_some(),
+            RETAIL_HERE,
+            "the page's checkboxes only where retail runs"
+        );
     }
 }

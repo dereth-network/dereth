@@ -15,7 +15,7 @@
 //! their own as the setting says ([`AutoUpdate`]: none, all, or only Dereth's own); a release that
 //! asks for a permission or a web domain the installed one did not never installs on its own.
 //!
-//! Plugins are experimental, and installing one never turns it on. Where a shelf is kept is a
+//! Installing a plugin never turns it on. Where a shelf is kept is a
 //! [`Keep`]: two records and each installed plugin's zip. The launcher's is its data folder
 //! ([`Folder`]): `plugins/sources.json` (the sources, the last list each gave, and the settings),
 //! `plugins/installed.json` (the installed plugins) and one folder per plugin holding its

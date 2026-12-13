@@ -1,6 +1,6 @@
 [package]
 name = "dereth-datfetch"
-description = "Getting a base data set from the community's archive for the player, with no network and no files in it: the archive's public links, the transfer's decryption and checks, unpacking, and the files' verification."
+description = "Getting a base data set, or a whole client install, from the community's archive for the player, with no network and no files in it: the archive's public links, the transfer's decryption and checks, unpacking, and the files' verification."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

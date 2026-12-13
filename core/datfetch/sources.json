@@ -184,5 +184,53 @@
         }
       ]
     }
+  ],
+  "installs": [
+    {
+      "id": "acclient-6096",
+      "label": "acclient 00.00.11.6096",
+      "page": "https://www.accpp.net/archive",
+      "archives": [
+        {
+          "format": "7z",
+          "size": 409983186,
+          "folder": "1",
+          "unpacked": 1442465134,
+          "mirrors": [
+            {
+              "link": "https://mega.nz/folder/L1MniCKJ#1dQCCFPc2ddcFILa_JGeZw/file/nt1g2TBT",
+              "key": "LNfjP3v-EMsJJxSSC39Pt5eiIdkCrloaExyxbBUHBfs"
+            }
+          ],
+          "files": [
+            {
+              "name": "acclient.exe",
+              "size": 4841472,
+              "sha256": "f512d6c494015d2afbff43d0cb98aa6b9d8c9d27e5deab73178eba35d88e6f6e"
+            },
+            {
+              "name": "client_portal.dat",
+              "size": 926941184,
+              "sha256": "dc6e500ba22e6b186db7171e3f3345238b6444c85d798adc85e550973b8d12e4"
+            },
+            {
+              "name": "client_cell_1.dat",
+              "size": 348127232,
+              "sha256": "6db0abf00fbceed62c3f1ee842ee7c1f423d732bed77a5b7c102ee89a52ab99e"
+            },
+            {
+              "name": "client_local_English.dat",
+              "size": 1048576,
+              "sha256": "667c8119238b6a586c061d1730b2453aedb3de499affb9ef10df30d639e108ba"
+            },
+            {
+              "name": "client_highres.dat",
+              "size": 133169152,
+              "sha256": "503e0828d14f2f9ccbc31431e1055ac188464bf4b499de37f4c3d5b2d9f3e727"
+            }
+          ]
+        }
+      ]
+    }
   ]
 }

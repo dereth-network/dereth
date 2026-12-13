@@ -7,8 +7,9 @@
 //! member's checksum is checked as it ends.
 //!
 //! Zip: stored or deflated members, ZIP64 included; no encryption. 7z: folders of one coder each
-//! (copy, LZMA or LZMA2), with the header plain or packed by such a coder; no encryption and no
-//! filter chains.
+//! (copy, LZMA or LZMA2), or of such a coder under the x86 branch filter (how 7-Zip packs programs
+//! and libraries), with the header plain or packed by such a coder; no encryption and no other
+//! filter chains. A 7z's folders of its own paths are not members: only its files are.
 
 use serde::{Deserialize, Serialize};
 
@@ -76,6 +77,13 @@ enum Method {
     },
     Lzma2 {
         dict: u32,
+    },
+    /// Another method's bytes under the x86 branch filter, which turns a program's call and jump
+    /// targets back from the absolute addresses packing made of them. `start` is the filter's
+    /// starting address.
+    X86 {
+        start: u32,
+        inner: Box<Method>,
     },
     /// A zip member's method, or a 7z coder, that this reader does not unpack: an error only if
     /// one of its members is wanted.
@@ -518,6 +526,51 @@ fn method_of(id: &[u8], props: &[u8]) -> Method {
     }
 }
 
+/// One coder of a 7z folder, as its header lists it.
+struct Coder {
+    id: Vec<u8>,
+    props: Vec<u8>,
+    ins: u64,
+    outs: u64,
+}
+
+/// The 7z coder id of the x86 branch filter.
+const X86_FILTER: [u8; 4] = [0x03, 0x03, 0x01, 0x03];
+
+/// How a folder of `coders`, joined by `binds` (`(input, output)`), unpacks: one coder by its own
+/// method; two, when one is the x86 branch filter over the other's output, by that method under
+/// the filter; anything else is not unpacked here.
+fn chain_method(coders: &[Coder], binds: &[(u64, u64)]) -> Method {
+    match coders {
+        [one] => method_of(&one.id, &one.props),
+        [a, b] if [a, b].iter().all(|c| c.ins == 1 && c.outs == 1) => {
+            let (filter, codec) = if a.id == X86_FILTER {
+                (0u8, 1u8)
+            } else {
+                (1, 0)
+            };
+            let (f, k) = (&coders[usize::from(filter)], &coders[usize::from(codec)]);
+            // The filter's input (its place among inputs is its coder's) is the codec's output.
+            if f.id != X86_FILTER || binds != [(u64::from(filter), u64::from(codec))] {
+                return Method::Other("a chain of 2 coders".into());
+            }
+            let start = match f.props[..] {
+                [] => 0,
+                [a, b, c, d] => u32::from_le_bytes([a, b, c, d]),
+                _ => return Method::Other("an x86 filter with unknown properties".into()),
+            };
+            match method_of(&k.id, &k.props) {
+                other @ Method::Other(_) => other,
+                inner => Method::X86 {
+                    start,
+                    inner: Box::new(inner),
+                },
+            }
+        }
+        _ => Method::Other(format!("a chain of {} coders", coders.len())),
+    }
+}
+
 fn streams_info(c: &mut Cursor<'_>) -> Result<StreamsInfo, ArchiveError> {
     let mut s = StreamsInfo::default();
     loop {
@@ -547,10 +600,10 @@ fn streams_info(c: &mut Cursor<'_>) -> Result<StreamsInfo, ArchiveError> {
                 }
                 let mut outs = Vec::with_capacity(n);
                 for _ in 0..n {
-                    let coders = c.count()?;
-                    let mut method = None;
+                    let count = c.count()?;
+                    let mut coders = Vec::with_capacity(count);
                     let (mut ins, mut out_streams) = (0u64, 0u64);
-                    for _ in 0..coders {
+                    for _ in 0..count {
                         let flag = c.u8()?;
                         let id = c.take(usize::from(flag & 0x0F))?.to_vec();
                         let (i, o) = if flag & 0x10 != 0 {
@@ -566,11 +619,18 @@ fn streams_info(c: &mut Cursor<'_>) -> Result<StreamsInfo, ArchiveError> {
                         } else {
                             Vec::new()
                         };
-                        method = Some(method_of(&id, &props));
+                        coders.push(Coder {
+                            id,
+                            props,
+                            ins: i,
+                            outs: o,
+                        });
                     }
+                    // Each bond joins a coder's input (by its place among all inputs) to another's
+                    // output; the one output no bond takes is the folder's.
+                    let mut binds = Vec::new();
                     for _ in 1..out_streams {
-                        c.num()?;
-                        c.num()?;
+                        binds.push((c.num()?, c.num()?));
                     }
                     let packed_streams = ins.saturating_sub(out_streams.saturating_sub(1));
                     if packed_streams > 1 {
@@ -578,23 +638,25 @@ fn streams_info(c: &mut Cursor<'_>) -> Result<StreamsInfo, ArchiveError> {
                             c.num()?;
                         }
                     }
-                    let method = if coders == 1 {
-                        method.unwrap_or(Method::Other("no coder".into()))
-                    } else {
-                        Method::Other(format!("a chain of {coders} coders"))
-                    };
-                    outs.push((method, out_streams));
+                    let main = (0..out_streams)
+                        .find(|o| !binds.iter().any(|&(_, b)| b == *o))
+                        .unwrap_or(0);
+                    outs.push((chain_method(&coders, &binds), out_streams, main));
                 }
                 if c.num()? != 0x0C {
                     return Err(ArchiveError::NotAnArchive("a damaged 7z unpack record"));
                 }
-                for (method, out_streams) in outs {
+                for (method, out_streams, main) in outs {
                     let mut sizes = Vec::new();
                     for _ in 0..out_streams {
                         sizes.push(c.num()?);
                     }
-                    // A chain's last output is its unpacked size; one coder has just one.
-                    let unpacked = sizes.last().copied().unwrap_or(0);
+                    // The folder unpacks to the size of its own output; one coder has just one.
+                    let unpacked = usize::try_from(main)
+                        .ok()
+                        .and_then(|m| sizes.get(m))
+                        .copied()
+                        .unwrap_or(0);
                     s.folders.push(Folder7 {
                         method,
                         unpacked,
@@ -687,6 +749,8 @@ fn seven_header(c: &mut Cursor<'_>) -> Result<Index, ArchiveError> {
     let mut streams = StreamsInfo::default();
     let mut names = Vec::new();
     let mut empty_stream = Vec::new();
+    // Of the members with no stream, which are empty files; the others are folders.
+    let mut empty_file = Vec::new();
     let mut files = 0usize;
     loop {
         match c.num()? {
@@ -717,6 +781,10 @@ fn seven_header(c: &mut Cursor<'_>) -> Result<Index, ArchiveError> {
                     let mut b = Cursor::new(body);
                     match kind {
                         0x0E => empty_stream = bits(&mut b, files)?,
+                        0x0F => {
+                            let empty = empty_stream.iter().filter(|&&e| e).count();
+                            empty_file = bits(&mut b, empty)?;
+                        }
                         0x11 => {
                             if b.u8()? != 0 {
                                 return Err(ArchiveError::Unsupported(
@@ -763,9 +831,15 @@ fn seven_header(c: &mut Cursor<'_>) -> Result<Index, ArchiveError> {
     let mut folder = 0usize;
     let mut left_in_folder = streams.per_folder.first().copied().unwrap_or(0);
     let mut stream_index = 0usize;
+    let mut empty_index = 0usize;
     for i in 0..files {
         let name = names.get(i).cloned().unwrap_or_default();
         if empty_stream.get(i).copied().unwrap_or(false) {
+            let is_file = empty_file.get(empty_index).copied().unwrap_or(false);
+            empty_index += 1;
+            if !is_file {
+                continue;
+            }
             index.members.push(Member {
                 name,
                 size: 0,
@@ -828,6 +902,20 @@ enum Decoder {
     Deflate(Box<flate2::Decompress>),
     Lzma(Box<lzma_rust2::LzmaStream>),
     Lzma2(Box<lzma_rust2::Lzma2Stream>),
+    X86(Box<Filtered>),
+}
+
+/// A decoder's output through the x86 branch filter. The filter settles a run of bytes only once
+/// it has seen the few after it, so the decoder's last bytes wait in `raw` until more come or the
+/// stream ends.
+struct Filtered {
+    inner: Decoder,
+    filter: lzma_rust2::filter::StreamFilter,
+    /// The decoder's bytes not yet handed on: the first `ready` filtered, the rest not yet.
+    raw: Vec<u8>,
+    ready: usize,
+    /// Whether the decoder has ended, so every byte in `raw` is settled.
+    ended: bool,
 }
 
 impl std::fmt::Debug for Decoder {
@@ -837,6 +925,7 @@ impl std::fmt::Debug for Decoder {
             Decoder::Deflate(_) => "Deflate",
             Decoder::Lzma(_) => "Lzma",
             Decoder::Lzma2(_) => "Lzma2",
+            Decoder::X86(_) => "X86",
         })
     }
 }
@@ -851,6 +940,16 @@ impl Decoder {
                     .map_err(|e| ArchiveError::Unsupported(format!("LZMA: {e}")))?,
             )),
             Method::Lzma2 { dict } => Decoder::Lzma2(Box::new(lzma_rust2::Lzma2Stream::new(*dict))),
+            Method::X86 { start, inner } => Decoder::X86(Box::new(Filtered {
+                inner: Decoder::new(inner, unpacked)?,
+                filter: lzma_rust2::filter::StreamFilter::new(
+                    &lzma_rust2::FilterConfig::new_bcj_x86(*start),
+                )
+                .map_err(|e| ArchiveError::Unsupported(format!("the x86 filter: {e}")))?,
+                raw: Vec::new(),
+                ready: 0,
+                ended: false,
+            })),
             Method::Other(what) => return Err(ArchiveError::Unsupported(what.clone())),
         })
     }
@@ -912,7 +1011,43 @@ impl Decoder {
                     r.status == lzma_rust2::Status::StreamEnd,
                 ))
             }
+            Decoder::X86(f) => f.run(input, output, finish),
         }
+    }
+}
+
+impl Filtered {
+    /// As [`Decoder::run`]: the decoder's output, filtered, as far as it is settled.
+    fn run(
+        &mut self,
+        input: &[u8],
+        output: &mut [u8],
+        finish: bool,
+    ) -> Result<(usize, usize, bool), ArchiveError> {
+        let mut used = 0;
+        if self.ready == 0 && !self.ended {
+            let mut buf = vec![0u8; output.len().max(64 * 1024)];
+            loop {
+                let (u, made, ended) = self.inner.run(&input[used..], &mut buf, finish)?;
+                used += u;
+                self.raw.extend_from_slice(&buf[..made]);
+                self.ready = self.filter.decode(&mut self.raw);
+                if ended {
+                    // Nothing follows the bytes held back: they are as they are.
+                    self.filter.finish();
+                    self.ready = self.raw.len();
+                    self.ended = true;
+                }
+                if self.ready > 0 || self.ended || (u == 0 && made == 0) {
+                    break;
+                }
+            }
+        }
+        let n = self.ready.min(output.len());
+        output[..n].copy_from_slice(&self.raw[..n]);
+        self.raw.drain(..n);
+        self.ready -= n;
+        Ok((used, n, self.ended && self.raw.is_empty()))
     }
 }
 
@@ -1315,8 +1450,16 @@ mod tests {
         method: sevenz_rust2::EncoderMethod,
         solid: bool,
     ) -> Vec<u8> {
+        seven_chain(files, vec![method.into()], solid)
+    }
+
+    fn seven_chain(
+        files: &[(&str, &[u8])],
+        methods: Vec<sevenz_rust2::EncoderConfiguration>,
+        solid: bool,
+    ) -> Vec<u8> {
         let mut w = sevenz_rust2::ArchiveWriter::new(std::io::Cursor::new(Vec::new())).unwrap();
-        w.set_content_methods(vec![method.into()]);
+        w.set_content_methods(methods);
         let entries: Vec<_> = files
             .iter()
             .map(|(name, bytes)| {
@@ -1379,6 +1522,75 @@ mod tests {
             unpack(Format::SevenZip, &archive, &["a.dat"]).unwrap()[0],
             a
         );
+    }
+
+    /// A program's bytes: noise with a call opcode every few bytes, for the x86 filter to change.
+    fn program(len: usize, seed: u32) -> Vec<u8> {
+        let mut p = content(len, seed);
+        for i in (0..len).step_by(23) {
+            p[i] = 0xE8;
+        }
+        p
+    }
+
+    /// A 7z that packs its programs under the x86 branch filter, as 7-Zip packs an install's
+    /// programs and libraries, unpacks them to their own bytes, solid and not.
+    #[test]
+    fn unpacks_seven_zip_members_under_the_x86_filter() {
+        let a = program(700_000, 11);
+        let b = program(5_003, 12);
+        for solid in [true, false] {
+            let archive = seven_chain(
+                &[("bin/a.exe", &a), ("b.dll", &b)],
+                // Listed as 7-Zip lists them: the codec, then the filter over its output.
+                vec![
+                    sevenz_rust2::EncoderMethod::LZMA2.into(),
+                    sevenz_rust2::EncoderMethod::BCJ_X86_FILTER.into(),
+                ],
+                solid,
+            );
+            let index = read_index(Format::SevenZip, &archive).unwrap();
+            assert!(
+                index
+                    .streams
+                    .iter()
+                    .all(|s| matches!(s.method, Method::X86 { .. })),
+                "{:?}",
+                index.streams
+            );
+            let out = unpack(Format::SevenZip, &archive, &["a.exe", "b.dll"]).unwrap();
+            assert_eq!(out[0], a, "solid {solid}");
+            assert_eq!(out[1], b, "solid {solid}");
+        }
+    }
+
+    /// A 7z's folders are not among its members, and its empty files are.
+    #[test]
+    fn a_seven_zip_lists_its_files_not_its_folders() {
+        let a = content(1_000, 13);
+        let mut w = sevenz_rust2::ArchiveWriter::new(std::io::Cursor::new(Vec::new())).unwrap();
+        w.push_archive_entry::<&[u8]>(sevenz_rust2::ArchiveEntry::new_directory("1"), None)
+            .unwrap();
+        w.push_archive_entry::<&[u8]>(sevenz_rust2::ArchiveEntry::new_directory("1/Plugins"), None)
+            .unwrap();
+        w.push_archive_entry(
+            sevenz_rust2::ArchiveEntry::new_file("1/a.exe"),
+            Some(&a[..]),
+        )
+        .unwrap();
+        w.push_archive_entry(
+            sevenz_rust2::ArchiveEntry::new_file("1/empty.ini"),
+            Some(&b""[..]),
+        )
+        .unwrap();
+        let archive = w.finish().unwrap().into_inner();
+        let index = read_index(Format::SevenZip, &archive).unwrap();
+        let names: Vec<(&str, u64)> = index
+            .members
+            .iter()
+            .map(|m| (m.name.as_str(), m.size))
+            .collect();
+        assert_eq!(names, [("1/a.exe", 1_000), ("1/empty.ini", 0)]);
     }
 
     /// A damaged 7z member is caught: by the decoder or by its checksum.

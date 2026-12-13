@@ -39,6 +39,18 @@ The plugin author's tool, `dereth-plugin`, comes with each one beside the client
 - **The retail client** (Windows only): you can point the launcher at one retail install, the
   folder holding `acclient.exe`. Choosing another replaces it. On macOS and Linux the launcher
   offers only the Dereth client.
+- **Downloading the retail client.** With none chosen, the Library's Retail row also offers
+  **Download**: acclient 00.00.11.6096's whole install, data files included, from the AC Community
+  Preservation Project's archive (a 391 MB archive that unpacks to 1.3 GB, so 1.7 GB free at once;
+  the launcher checks the room first). It goes into the launcher's library folder as
+  `acclient-6096`, beside the data sets it downloads, so it never lands in a folder of yours: one of
+  that name it didn't leave unfinished is left alone, and Download says so. The folder holds
+  `.incomplete` until the install is in and checked, and is never read as an install before then.
+  The archive is kept in the library's `downloads` until it is unpacked, so a download that stops
+  goes on from where it stopped. Before it is used, its `acclient.exe` must be the 6096 build by its
+  SHA-256 and every file of that build's manifest must match; anything else is removed and the
+  Library says why. It is then the retail client, and its data files a Modern set, as a folder you
+  chose would be; **Remove** forgets it and deletes nothing.
 - **Data sets**, in the Library, come in two kinds, each with its own default:
   - **Modern**: `client_portal.dat`, `client_cell_1.dat` and `client_local_English.dat`, plus
     `client_highres.dat` when the folder has it.
@@ -106,7 +118,7 @@ On Windows the launcher can be driven with a pad while its window is in front:
 | d-pad or left stick | moves the focus that way |
 | A (Cross) | presses the focused control; Enter in a text box; the next choice on a list |
 | B (Circle) | steps back: closes a row or form, leaves a world's page, or goes back to Play |
-| shoulder buttons | the rail's pages in turn: Play, Worlds, Accounts, Plugins with `--plugins`, Empyrean, Lyceum and Library |
+| shoulder buttons | the rail's pages in turn: Play, Worlds, Accounts, Plugins, Empyrean, Lyceum and Library |
 | right stick | scrolls the list under the focus |
 | left and right on a list | its previous and next choice |
 
@@ -181,8 +193,8 @@ own icon, so each window gets its name and icon.
 
 ## Plugins
 
-Plugins are experimental. The **Plugins** screen installs plugins for the Dereth client from plugin
-sources, each a `plugins.json` at an `https://` address listing plugins at their latest release ([`docs/plugins/sources.md`](../docs/plugins/sources.md)).
+The **Plugins** screen installs plugins for the Dereth client from plugin
+sources, each a `plugins.json` at an `https://` address listing plugins at their latest release ([sources.md](../docs/plugins/sources.md)).
 Dereth's own source is there from the start, with nothing installed; the player adds others by
 their address, once they confirm it, and removes them. The screen has four sections that fold,
 only the first open at first: the plugins installed; the ones the sources offer that are not
@@ -305,7 +317,7 @@ nearly every Windows 10 has. If it's missing, the launcher says so and links the
 
 ## Hosting a world: Empyrean
 
-The rail has **Play**, **Worlds**, **Accounts** and, started with `--plugins`, **Plugins**; then
+The rail has **Play**, **Worlds**, **Accounts** and **Plugins**; then
 **Empyrean** and **Lyceum**; then the **Library**. Most players never open the middle two, so neither program comes
 with the launcher.
 

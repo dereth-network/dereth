@@ -155,10 +155,22 @@
     { id: "launch", label: "Launch", game: "dereth", kind: "classic", download: 45109438, size: 144703488, peak: 152399320 },
     { id: "auberean-end-of-retail", label: "End of Retail", game: "auberean", kind: "auberean", download: 2304333839, size: 3524263936, peak: 5828597775 },
   ];
+  // The retail client's install, which the Library's Retail row downloads (`?fresh` shows it).
+  const RETAIL_OFFER = { id: "acclient-6096", label: "acclient 00.00.11.6096", download: 409983186, size: 1442465134, peak: 1852448320 };
+  // The retail host's client fixes, as the backend lists them, and the demo player's switches.
+  const RETAIL_FIXES = [
+    { name: "palette-leak", label: "Fix the palette memory leak", on: true },
+    { name: "large-address", label: "Fix memory use above 2 GB", on: true },
+    { name: "shared-data", label: "Allow more than one client", on: true },
+    { name: "close-on-disconnect", label: "Close when the server is gone", on: false },
+    { name: "full-screen-fallback", label: "Use a window when full screen fails", on: true },
+    { name: "view-fit", label: "Keep the 3D view's size", on: true },
+  ];
+  const retailFixes = {};
   let download = null;
   const getDats = (id) => {
     if (download && !["done", "failed", "cancelled"].includes(download.stage)) throw "Another download is still going.";
-    const o = OFFERS.find((x) => x.id === id);
+    const o = OFFERS.find((x) => x.id === id) ?? (id === RETAIL_OFFER.id ? { ...RETAIL_OFFER, kind: "retail" } : null);
     const archives = o.kind === "classic" ? 2 : 1;
     download = { id, label: o.label, stage: "asking", archive: 1, archives, done: 0, total: 0 };
     // `?download=slow` keeps it going long enough to look at.
@@ -178,6 +190,12 @@
       clearInterval(t);
       d.stage = "done";
       const path = `C:\\Users\\you\\AppData\\Local\\Dereth\\launcher\\library\\${id}`;
+      // The retail client, checked, with the data files beside it as a set the player chose.
+      if (o.kind === "retail") {
+        state.retail = inst("retail", "retail", "acclient-6096", "00.00.11.6096", "2015-06-12", path, { modifications: ["single-instance check removed", "window resize limits raised"], identified_by: "manifest_full", manifest_result: { total: 205, matched: 205, differing: [], missing: [] } });
+        state.dat_sets.push({ id: `d-${id}`, kind: "modern", path, origin: { kind: state.dat_sets.some((s) => s.kind === "modern" && s.origin.kind === "shared") ? "unassigned" : "shared" }, files: files(EOR, false), created_by_launcher: false });
+        return;
+      }
       const pair = id === "launch" ? [105, 67] : [2112, 1593];
       const set = o.kind === "modern" ? { id: `d-${id}`, kind: "modern", path, origin: { kind: state.dat_sets.some((s) => s.kind === "modern" && s.origin.kind === "shared") ? "unassigned" : "shared" }, files: files(EOR, false), created_by_launcher: true }
         : o.kind === "classic" ? { id: `c-${id}`, kind: "classic", path, origin: { kind: state.dat_sets.some((s) => s.kind === "classic" && s.origin.kind === "shared") ? "unassigned" : "shared" }, files: classicFiles(false).map((f) => ({ ...f, iterations: f.role === "portal" ? pair[0] : pair[1] })), created_by_launcher: true }
@@ -781,8 +799,13 @@
       ac2_look: structuredClone(ac2Look),
       newdereth: newDerethView(),
       new_dereth: true,
-      downloads: { offers: OFFERS, status: download && { ...download }, guide: "https://www.accpp.net/manual-installation" },
+      downloads: { offers: OFFERS, retail: RETAIL_OFFER, status: download && { ...download }, guide: "https://www.accpp.net/manual-installation" },
+      retail_fixes: state.retail && platform === "windows"
+        ? { hosted: state.retail.client_id === "acclient-6096", fixes: RETAIL_FIXES.map((f) => ({ ...f, on: retailFixes[f.name] ?? f.on })) }
+        : null,
     }),
+    set_retail_fix: ({ name, on }) => { retailFixes[name] = on; },
+    retail_frees: () => (state.retail?.downloaded ? RETAIL_OFFER.size : null),
     get_dats: ({ id }) => { getDats(id); },
     build_newdereth: () => {
       // `#library=newdereth-refused`: the newest release needs a newer land than this launcher builds.
@@ -932,7 +955,10 @@
       if (state.auberean) state.auberean.dat_sets = (state.auberean.dat_sets ?? []).filter((s) => s.id !== id);
       ac2Sync();
     },
-    forget_retail: ({ game } = {}) => { if (game === "auberean") { if (state.auberean) state.auberean.retail = null; ac2Sync(); } else state.retail = null; },
+    forget_retail: ({ game, delete: confirmed } = {}) => {
+      if (game !== "auberean" && state.retail?.downloaded && !confirmed) throw "Deleting the downloaded retail client needs your confirmation.";
+      if (game === "auberean") { if (state.auberean) state.auberean.retail = null; ac2Sync(); } else state.retail = null;
+    },
     verify_retail: ({ game } = {}) => {
       const total = game === "auberean" ? 264 : 205;
       const r = game === "auberean" ? state.auberean?.retail : state.retail;

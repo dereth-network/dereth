@@ -1,6 +1,6 @@
 //! The data sets on offer and where each is kept: a JSON document, so the links can be changed
 //! without a release of anything that reads it. The one built in is `sources.json` at the crate's
-//! root.
+//! root. Beside the sets it lists whole client installs, each a folder of an archive taken whole.
 
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +20,9 @@ pub struct Catalogue {
     /// Where a player can read how to get the files by hand, for when a download cannot be had.
     pub guide: String,
     pub sets: Vec<SetSource>,
+    /// The client installs on offer, each a client's whole folder with its data files beside it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub installs: Vec<InstallSource>,
 }
 
 /// Which files a set is: Asheron's Call's four later ones, or its pair from before Throne of
@@ -59,7 +62,19 @@ pub struct SetSource {
     pub archives: Vec<ArchiveSource>,
 }
 
-/// One archive of a set.
+/// One client install on offer: the folder an archive holds it in, taken whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstallSource {
+    /// Its id, also the name of the folder it is kept in.
+    pub id: String,
+    /// What the player is shown.
+    pub label: String,
+    /// The page that links to its files, for the player who wants to see where they come from.
+    pub page: String,
+    pub archives: Vec<ArchiveSource>,
+}
+
+/// One archive of a set or an install.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArchiveSource {
     pub format: Format,
@@ -67,8 +82,16 @@ pub struct ArchiveSource {
     pub size: u64,
     /// Where it is kept: tried in order until one answers.
     pub mirrors: Vec<Mirror>,
-    /// The files taken out of it; anything else in it is left.
+    /// The files taken out of it; anything else in it is left. Of an archive taken by its
+    /// `folder`, the files checked by their hashes, by their paths below that folder.
     pub files: Vec<FileSource>,
+    /// An install's folder in the archive, taken whole: every file under it is kept at its path
+    /// below it, each checked by the archive's own checksum, and `files` by their hashes too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// The bytes the files under `folder` take.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unpacked: Option<u64>,
     /// Whether the set is whole without it: when it cannot be had, the set ends without its files.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub optional: bool,
@@ -93,6 +116,7 @@ impl Mirror {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileSource {
     /// Its name, as the client opens it; the archive member of that name (in any folder of it).
+    /// In an archive taken by its folder, its path below that folder, `/`-separated.
     pub name: String,
     pub size: u64,
     /// Its SHA-256, lowercase hex. Without one, the archive's own checksum is the only check.
@@ -121,11 +145,13 @@ impl Catalogue {
             version: VERSION,
             guide: String::new(),
             sets: Vec::new(),
+            installs: Vec::new(),
         })
     }
 
     /// Read a list, and check everything in it can be used: a version this understands, links
-    /// that read, set ids that can be folder names, and well-formed hashes.
+    /// that read, ids that can be folder names, file names that stay in their folder, and
+    /// well-formed hashes.
     pub fn parse(text: &str) -> Result<Catalogue, CatalogueError> {
         let c: Catalogue = serde_json::from_str(text).map_err(|e| CatalogueError(e.to_string()))?;
         if c.version != VERSION {
@@ -135,54 +161,14 @@ impl Catalogue {
             )));
         }
         for set in &c.sets {
-            let id_ok = !set.id.is_empty()
-                && set.id.len() <= 64
-                && set
-                    .id
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-            if !id_ok {
-                return Err(CatalogueError(format!("set id {:?}", set.id)));
-            }
-            if set.archives.is_empty() {
-                return Err(CatalogueError(format!("{}: no archives", set.id)));
-            }
-            for a in &set.archives {
-                if a.mirrors.is_empty() || a.files.is_empty() {
-                    return Err(CatalogueError(format!(
-                        "{}: an archive with no links or no files",
-                        set.id
-                    )));
-                }
-                for m in &a.mirrors {
-                    m.file()
-                        .map_err(|e| CatalogueError(format!("{}: {}: {e}", set.id, m.link)))?;
-                }
-                for f in &a.files {
-                    let name_ok = !f.name.is_empty()
-                        && f.name
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
-                        && f.name.to_ascii_lowercase().ends_with(".dat");
-                    if !name_ok {
-                        return Err(CatalogueError(format!(
-                            "{}: file name {:?}",
-                            set.id, f.name
-                        )));
-                    }
-                    if let Some(h) = &f.sha256 {
-                        if h.len() != 64
-                            || !h
-                                .bytes()
-                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                        {
-                            return Err(CatalogueError(format!(
-                                "{}: {}: a SHA-256 of 64 lowercase hex digits",
-                                set.id, f.name
-                            )));
-                        }
-                    }
-                }
+            check_id(&set.id)?;
+            check_archives(&set.id, &set.archives, false)?;
+        }
+        for install in &c.installs {
+            check_id(&install.id)?;
+            check_archives(&install.id, &install.archives, true)?;
+            if c.sets.iter().any(|s| s.id == install.id) {
+                return Err(CatalogueError(format!("{}: a set's id", install.id)));
             }
         }
         Ok(c)
@@ -192,6 +178,159 @@ impl Catalogue {
     #[must_use]
     pub fn set(&self, id: &str) -> Option<&SetSource> {
         self.sets.iter().find(|s| s.id == id)
+    }
+
+    /// The install with id `id`.
+    #[must_use]
+    pub fn install(&self, id: &str) -> Option<&InstallSource> {
+        self.installs.iter().find(|s| s.id == id)
+    }
+}
+
+/// An id that can be a folder's name.
+fn check_id(id: &str) -> Result<(), CatalogueError> {
+    let ok = !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if ok {
+        Ok(())
+    } else {
+        Err(CatalogueError(format!("id {id:?}")))
+    }
+}
+
+/// A path below a folder that stays below it: names of letters, digits, spaces and `_.-`, none
+/// of them `.` or `..`, joined by `/`.
+pub(crate) fn safe_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.split('/').all(|part| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && !part.starts_with(' ')
+                && !part.ends_with(' ')
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b" _.-".contains(&b))
+        })
+}
+
+/// Check a set's or an install's archives: links that read, file names it can write, and
+/// well-formed hashes. A set's files are data files by their names alone; an install's archives
+/// are each taken by a folder, their files paths below it.
+fn check_archives(
+    id: &str,
+    archives: &[ArchiveSource],
+    install: bool,
+) -> Result<(), CatalogueError> {
+    if archives.is_empty() {
+        return Err(CatalogueError(format!("{id}: no archives")));
+    }
+    for a in archives {
+        if a.mirrors.is_empty() || a.files.is_empty() {
+            return Err(CatalogueError(format!(
+                "{id}: an archive with no links or no files"
+            )));
+        }
+        for m in &a.mirrors {
+            m.file()
+                .map_err(|e| CatalogueError(format!("{id}: {}: {e}", m.link)))?;
+        }
+        let fits = if install {
+            a.folder.as_deref().is_some_and(safe_path) && a.unpacked.is_some()
+        } else {
+            a.folder.is_none() && a.unpacked.is_none()
+        };
+        if !fits {
+            return Err(CatalogueError(format!(
+                "{id}: an install's archive is taken by a folder, with its size unpacked; a set's never is"
+            )));
+        }
+        for f in &a.files {
+            let name_ok = if install {
+                safe_path(&f.name)
+            } else {
+                !f.name.is_empty()
+                    && f.name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
+                    && f.name.to_ascii_lowercase().ends_with(".dat")
+            };
+            if !name_ok {
+                return Err(CatalogueError(format!("{id}: file name {:?}", f.name)));
+            }
+            if let Some(h) = &f.sha256 {
+                if h.len() != 64
+                    || !h
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                {
+                    return Err(CatalogueError(format!(
+                        "{id}: {}: a SHA-256 of 64 lowercase hex digits",
+                        f.name
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+impl ArchiveSource {
+    /// The bytes what it is taken for takes: its folder's files, or the files listed.
+    #[must_use]
+    pub fn out_bytes(&self) -> u64 {
+        self.unpacked
+            .unwrap_or_else(|| self.files.iter().map(|f| f.size).sum())
+    }
+}
+
+/// The most storage getting `archives` takes at once: every archive is kept until its files are
+/// unpacked, then removed, so the peak is the last archive beside all the files.
+fn peak_of(archives: &[ArchiveSource]) -> u64 {
+    let mut files = 0u64;
+    let mut peak = 0u64;
+    for a in archives {
+        peak = peak.max(files + a.size + a.out_bytes());
+        files += a.out_bytes();
+    }
+    peak
+}
+
+/// The name each archive of `id` is kept under while it is downloaded and unpacked.
+fn names_of(id: &str, archives: &[ArchiveSource]) -> Vec<String> {
+    archives
+        .iter()
+        .enumerate()
+        .map(|(i, a)| format!("{id}-{}.{}", i + 1, a.format.extension()))
+        .collect()
+}
+
+impl InstallSource {
+    /// The bytes downloaded: every archive.
+    #[must_use]
+    pub fn download_bytes(&self) -> u64 {
+        self.archives.iter().map(|a| a.size).sum()
+    }
+
+    /// The bytes the install takes once unpacked.
+    #[must_use]
+    pub fn install_bytes(&self) -> u64 {
+        self.archives.iter().map(ArchiveSource::out_bytes).sum()
+    }
+
+    /// The most storage getting it takes at once: the last archive beside every file.
+    #[must_use]
+    pub fn peak_bytes(&self) -> u64 {
+        peak_of(&self.archives)
+    }
+
+    /// The name each archive is kept under while it is downloaded and unpacked.
+    #[must_use]
+    pub fn archive_names(&self) -> Vec<String> {
+        names_of(&self.id, &self.archives)
     }
 }
 
@@ -216,23 +355,13 @@ impl SetSource {
     /// unpacked, then removed, so the peak is the last archive beside all the files.
     #[must_use]
     pub fn peak_bytes(&self) -> u64 {
-        let mut files = 0u64;
-        let mut peak = 0u64;
-        for a in &self.archives {
-            peak = peak.max(files + a.size + a.files.iter().map(|f| f.size).sum::<u64>());
-            files += a.files.iter().map(|f| f.size).sum::<u64>();
-        }
-        peak
+        peak_of(&self.archives)
     }
 
     /// The name each archive is kept under while it is downloaded and unpacked.
     #[must_use]
     pub fn archive_names(&self) -> Vec<String> {
-        self.archives
-            .iter()
-            .enumerate()
-            .map(|(i, a)| format!("{}-{}.{}", self.id, i + 1, a.format.extension()))
-            .collect()
+        names_of(&self.id, &self.archives)
     }
 
     /// The names of the files the set ends with.
@@ -320,6 +449,14 @@ mod tests {
             "every file is checked by its hash"
         );
         assert_eq!(Catalogue::built_in(), c);
+        // A list from before installs reads, with none.
+        let before = BUILT_IN
+            .split("\n  ],\n  \"installs\"")
+            .next()
+            .unwrap()
+            .to_owned()
+            + "\n  ]\n}\n";
+        assert!(Catalogue::parse(&before).unwrap().installs.is_empty());
     }
 
     /// The storage a set needs at its peak is the most any archive takes beside the files unpacked
@@ -336,7 +473,41 @@ mod tests {
         assert_eq!(feb.peak_bytes(), feb.set_bytes() + 33_566_695);
     }
 
-    /// A list with a link that does not read, a bad id, a bad hash or another version is refused.
+    /// The built-in list offers the end-of-retail client's install: its archive's folder `1`
+    /// taken whole, its program checked by the SHA-256 of acclient 00.00.11.6096, and its data
+    /// files by theirs; getting it needs the archive beside the whole install.
+    #[test]
+    fn the_built_in_list_offers_the_end_of_retail_client() {
+        let c = Catalogue::built_in();
+        let i = c.install("acclient-6096").unwrap();
+        assert!(c.set("acclient-6096").is_none(), "not a data set");
+        let [a] = &i.archives[..] else {
+            panic!("one archive")
+        };
+        assert_eq!(
+            (a.format, a.folder.as_deref(), a.size),
+            (Format::SevenZip, Some("1"), 409_983_186)
+        );
+        assert_eq!(
+            a.mirrors[0].file().unwrap().handle,
+            "nt1g2TBT",
+            "the 2018-05-28 install"
+        );
+        let exe = a.files.iter().find(|f| f.name == "acclient.exe").unwrap();
+        assert_eq!(
+            exe.sha256.as_deref(),
+            Some("f512d6c494015d2afbff43d0cb98aa6b9d8c9d27e5deab73178eba35d88e6f6e")
+        );
+        assert!(a.files.iter().all(|f| f.sha256.is_some()));
+        assert_eq!(i.download_bytes(), 409_983_186);
+        assert_eq!(i.install_bytes(), 1_442_465_134);
+        assert_eq!(i.peak_bytes(), 409_983_186 + 1_442_465_134);
+        assert_eq!(i.archive_names(), ["acclient-6096-1.7z"]);
+    }
+
+    /// A list with a link that does not read, a bad id, a bad hash or another version is refused;
+    /// so is an install's path that leaves its folder, an install's archive not taken by a folder,
+    /// and a set's archive that is.
     #[test]
     fn refuses_a_list_it_cannot_use() {
         let good = BUILT_IN;
@@ -352,6 +523,17 @@ mod tests {
                 "DC6E",
             ),
             ("\"name\": \"cell.dat\"", "\"name\": \"../cell.dat\""),
+            (
+                "\"name\": \"acclient.exe\"",
+                "\"name\": \"../acclient.exe\"",
+            ),
+            ("\"folder\": \"1\"", "\"folder\": \"1/..\""),
+            ("\"folder\": \"1\",", ""),
+            (
+                "\"optional\": true,",
+                "\"optional\": true, \"folder\": \"x\", \"unpacked\": 1,",
+            ),
+            ("\"id\": \"acclient-6096\"", "\"id\": \"launch\""),
         ] {
             assert!(good.contains(from), "{from}");
             assert!(

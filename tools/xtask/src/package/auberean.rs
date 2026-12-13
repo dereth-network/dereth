@@ -130,6 +130,7 @@ pub fn contents(target: Target) -> (Vec<String>, Vec<String>) {
             required.push(format!("{CLIENT}{exe}"));
             required.push(DEFAULTS_FILE.to_owned());
             required.push(super::friends_dll::FILE.to_owned());
+            required.push(super::retail_host_dll::FILE.to_owned());
             required.extend(notices_in(""));
         }
         Os::Mac => {
@@ -269,6 +270,7 @@ struct Options {
     allow_dirty: bool,
     moltenvk: Option<PathBuf>,
     friends_dll: Option<PathBuf>,
+    retail_host_dll: Option<PathBuf>,
     launcher: Option<PathBuf>,
     build_only: bool,
 }
@@ -292,6 +294,9 @@ fn parse_options(args: &[String], usage: &str, has_client: bool) -> Result<Optio
             "--gather" => o.gather = Some(PathBuf::from(value()?)),
             "--moltenvk" if !has_client => o.moltenvk = Some(PathBuf::from(value()?)),
             "--friends-dll" if !has_client => o.friends_dll = Some(PathBuf::from(value()?)),
+            "--retail-host-dll" if !has_client => {
+                o.retail_host_dll = Some(PathBuf::from(value()?));
+            }
             "--launcher" if has_client => o.launcher = Some(PathBuf::from(value()?)),
             "--build-only" if has_client => o.build_only = true,
             "--allow-dirty" => o.allow_dirty = true,
@@ -308,6 +313,7 @@ fn parse_options(args: &[String], usage: &str, has_client: bool) -> Result<Optio
             || o.out.is_some()
             || o.moltenvk.is_some()
             || o.friends_dll.is_some()
+            || o.retail_host_dll.is_some()
             || o.launcher.is_some())
     {
         return Err(format!(
@@ -370,6 +376,7 @@ pub(crate) fn package_flavor(
                 options.allow_dirty,
                 options.moltenvk.as_deref(),
                 options.friends_dll.as_deref(),
+                options.retail_host_dll.as_deref(),
                 options.launcher.as_deref(),
             )
         }
@@ -422,6 +429,7 @@ fn build_client_only(
             moltenvk: None,
             appimagetool: None,
             library: None,
+            retail_host: None,
             launcher: None,
         };
         fresh_dir(job.stage)?;
@@ -459,13 +467,15 @@ pub fn build_packages(
         allow_dirty,
         None,
         None,
+        None,
         launcher,
     )
 }
 
 /// [`build_packages`], for `flavor` at `version`. A package with a client takes its launcher from
-/// the release files in the folder `launcher`; the launcher's own package builds it, with MoltenVK
-/// and the retail client's friends library (`friends_dll` when given, else built here).
+/// the release files in the folder `launcher`; the launcher's own package builds it, with MoltenVK,
+/// the retail AC2 client's friends library (`friends_dll` when given, else built here) and, for
+/// Windows, Asheron's Call's retail host library (`retail_host_dll` when given, else built here).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_flavor(
     flavor: &Flavor,
@@ -477,6 +487,7 @@ pub(crate) fn build_flavor(
     allow_dirty: bool,
     moltenvk: Option<&Path>,
     friends_dll: Option<&Path>,
+    retail_host_dll: Option<&Path>,
     launcher: Option<&Path>,
 ) -> Result<PathBuf, String> {
     let name = flavor.product.command_name();
@@ -527,9 +538,15 @@ pub(crate) fn build_flavor(
             )),
         }
     }
+    let windows = plans.iter().any(|t| t.os == Os::Windows);
     if builds_launcher {
         if let Some(why) = super::friends_dll::refusal(friends_dll, &host) {
             refusals.push(format!("  {why}"));
+        }
+        if windows {
+            if let Some(why) = super::retail_host_dll::refusal(retail_host_dll, &host) {
+                refusals.push(format!("  {why}"));
+            }
         }
     }
     let appimagetool = if plans.iter().any(|t| t.os == Os::Linux) {
@@ -577,6 +594,16 @@ pub(crate) fn build_flavor(
     } else {
         None
     };
+    let retail_host = if builds_launcher && windows {
+        Some(super::retail_host_dll::find(
+            ws,
+            &facts,
+            retail_host_dll,
+            &base.join("stage").join("retail-host-dll"),
+        )?)
+    } else {
+        None
+    };
     for target in plans {
         println!(
             "\n=== {name} {version} (the launcher {launcher_version}) for {}",
@@ -595,6 +622,7 @@ pub(crate) fn build_flavor(
             moltenvk: moltenvk_found.as_ref(),
             appimagetool: appimagetool.as_deref(),
             library: library.as_deref(),
+            retail_host: retail_host.as_deref().filter(|_| target.os == Os::Windows),
             launcher,
         };
         job.run()?;
@@ -620,6 +648,8 @@ struct Job<'a> {
     appimagetool: Option<&'a str>,
     /// The retail client's friends library, checked, for building the launcher.
     library: Option<&'a Path>,
+    /// Asheron's Call's retail host library, checked, for building a Windows launcher.
+    retail_host: Option<&'a Path>,
     /// The folder of the launcher's release files, for a package that takes them.
     launcher: Option<&'a Path>,
 }
@@ -642,6 +672,7 @@ impl Job<'_> {
                 &dereth::launcher_stage(&target_dir().join("package"), self.target),
                 self.moltenvk,
                 library,
+                self.retail_host,
             )?,
             _ => return Err(dereth::no_launcher_given(self.launcher_version)),
         };
@@ -792,6 +823,11 @@ impl Job<'_> {
             dereth::copy(defaults, &tree.join(DEFAULTS_FILE))?;
         }
         dereth::copy(&launcher.library, &tree.join(super::friends_dll::FILE))?;
+        let host = launcher
+            .retail_host
+            .as_ref()
+            .ok_or("the Windows launcher has no retail host library beside it")?;
+        dereth::copy(host, &tree.join(super::retail_host_dll::FILE))?;
         for n in NOTICES {
             dereth::copy(&notices.join(n), &tree.join(n))?;
         }

@@ -76,7 +76,7 @@ fn release_files_are_named_as_the_launcher_fetches_them_and_read_back() {
 }
 
 /// The package holds the launcher, the Auberean client, the defaults file, the retail client's
-/// friends library and the notices, and never Dereth's client or tool: those are what the launcher's build took in, and are taken out.
+/// friends library, on Windows the retail host library, and the notices, and never Dereth's client or tool: those are what the launcher's build took in, and are taken out.
 #[test]
 fn the_package_holds_the_launcher_the_client_and_the_defaults_and_not_dereth_s_client() {
     let (windows, none) = auberean::contents(target(WINDOWS));
@@ -89,6 +89,7 @@ fn the_package_holds_the_launcher_the_client_and_the_defaults_and_not_dereth_s_c
             "auberean.exe",
             "auberean_friends.dll",
             "dereth.exe",
+            "dereth_plugin_host_retail.dll",
             "launcher-defaults.json",
         ]
     );

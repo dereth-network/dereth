@@ -44,6 +44,7 @@ pub mod lyceum;
 mod markdown;
 mod notice;
 pub mod plugins;
+pub mod retail_host_dll;
 pub(crate) mod sign;
 pub(crate) mod targets;
 pub mod version;
@@ -63,6 +64,8 @@ mod friends_dll_tests;
 mod launcher_tests;
 #[cfg(test)]
 mod lyceum_tests;
+#[cfg(test)]
+mod retail_host_dll_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -412,7 +415,7 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
         Some("empyrean") => {}
         _ => {
             return Err(format!(
-                "{USAGE}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+                "{USAGE}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
                 dereth::USAGE,
                 lyceum::USAGE,
                 web::USAGE,
@@ -422,6 +425,7 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
                 yalain::USAGE,
                 desktop::usage("athenaeum"),
                 friends_dll::USAGE,
+                retail_host_dll::USAGE,
             ))
         }
     }
@@ -467,6 +471,9 @@ pub fn package(args: &[String]) -> i32 {
     }
     if args.first().map(String::as_str) == Some("friends-dll") {
         return friends_dll::package(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("retail-host-dll") {
+        return retail_host_dll::package(&args[1..]);
     }
     match args.first().map(String::as_str) {
         Some("auberean") => return auberean::package(&args[1..]),

@@ -589,6 +589,7 @@ fn smoke_launcher(ws: &Path, host: &str, version: &str) -> Result<std::path::Pat
         None,
         None,
         None,
+        None,
     )
 }
 
@@ -832,6 +833,7 @@ fn run(
             &[host],
             None,
             false,
+            None,
             None,
             None,
             None,

@@ -3,7 +3,9 @@
 //! Identification is two steps. The quick one hashes the executable alone (about 5 MB, a fraction
 //! of a second) and looks it up in the table of builds the launcher knows. The slow one, on request,
 //! checks every file in the folder against that build's manifest. Manifests are lists of hashes and
-//! nothing else; the launcher carries no client files and never fetches any.
+//! nothing else; the launcher carries no client files. It can download one, the end-of-retail
+//! client's install from the community's archive, and uses it only once both steps pass
+//! ([`check_downloaded_retail`]).
 //!
 //! An executable the table does not know is still an installation. Its version resource says what it
 //! claims to be, and the interface says "not a build we know; it may still work".
@@ -191,6 +193,10 @@ pub struct Installation {
     pub verified_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifest_result: Option<ManifestResult>,
+    /// The launcher downloaded it into its library: its folder is the launcher's, which Remove
+    /// deletes. A folder the player chose is only ever forgotten.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub downloaded: bool,
 }
 
 impl Installation {
@@ -367,6 +373,7 @@ pub(crate) fn identify_exe(
         own_dats: Iterations::default(),
         verified_at: None,
         manifest_result: None,
+        downloaded: false,
     };
     let mut dats = Iterations::default();
     for f in scan_dir(folder) {
@@ -447,6 +454,34 @@ pub fn verify(inst: &mut Installation, now: u64) -> Option<&ManifestResult> {
     inst.verified_at = Some(now);
     inst.manifest_result = Some(result);
     inst.manifest_result.as_ref()
+}
+
+/// The retail client the launcher downloads: acclient 00.00.11.6096, the last build.
+pub const DOWNLOADED_RETAIL: &str = "acclient-6096";
+
+/// Check the retail install the launcher downloaded into `folder` before it is used: its
+/// `acclient.exe` must be acclient 00.00.11.6096 by its SHA-256, and every file of that build's
+/// manifest must be there and match. Answers it identified as a folder the player chose is, and
+/// checked.
+///
+/// # Errors
+/// Why it is not that client, in words for the player.
+pub fn check_downloaded_retail(folder: &Path, now: u64) -> Result<Installation, String> {
+    let mut inst = identify_retail(folder, "retail").map_err(|e| e.to_string())?;
+    if inst.client_id != DOWNLOADED_RETAIL {
+        return Err("its acclient.exe is not acclient 00.00.11.6096".into());
+    }
+    let r = verify(&mut inst, now)
+        .cloned()
+        .ok_or("acclient 00.00.11.6096 has no manifest to check it by")?;
+    if !r.all_match() {
+        let mut why = r.summary();
+        if let Some(f) = r.differing.iter().chain(&r.missing).next() {
+            why.push_str(&format!("; {f} does not"));
+        }
+        return Err(why);
+    }
+    Ok(inst)
 }
 
 /// Reading what a Windows executable says about itself, from its bytes, on any platform.
@@ -608,6 +643,51 @@ mod tests {
                 assert!(m.contains(program), "{} lists no {program}", b.client_id);
             }
         }
+    }
+
+    /// A downloaded install whose `acclient.exe` is not acclient 00.00.11.6096 by its SHA-256 is
+    /// refused, whatever its version resource says; the check deletes nothing.
+    #[test]
+    fn a_downloaded_install_with_another_acclient_is_refused() {
+        let d = tmp("downloaded-other");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("acclient.exe"),
+            pe::fake_exe(1_434_097_004, 0, 0x000B_17D0),
+        )
+        .unwrap();
+        let why = check_downloaded_retail(&d, 1).unwrap_err();
+        assert!(why.contains("not acclient 00.00.11.6096"), "{why}");
+        assert!(d.join("acclient.exe").is_file(), "nothing deleted");
+        std::fs::remove_file(d.join("acclient.exe")).unwrap();
+        assert!(check_downloaded_retail(&d, 1).is_err(), "no acclient.exe");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The end-of-retail install, when a run has it (`DERETH_TEST_DAT_DIR`, the folder the archive
+    /// holds byte for byte), passes the check a download gets: identified as acclient 00.00.11.6096
+    /// and every file of its manifest matching. Its program alone, without the rest, does not.
+    #[test]
+    fn the_end_of_retail_install_passes_the_downloaded_check_when_present() {
+        let dir = dereth_dat::testing::dat_dir();
+        // A run may have the data files alone, without the client beside them.
+        if !dereth_dat::testing::have_dats() || !dir.join(RETAIL_EXE).is_file() {
+            return;
+        }
+        let inst = check_downloaded_retail(&dir, 7).unwrap();
+        assert_eq!(inst.client_id, DOWNLOADED_RETAIL);
+        assert_eq!(inst.identified_by, IdentifiedBy::ManifestFull);
+        assert_eq!(inst.verified_at, Some(7));
+        assert_eq!(inst.own_dats.portal, Some(2072));
+        let d = tmp("downloaded-exe-alone");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::copy(dir.join(RETAIL_EXE), d.join(RETAIL_EXE)).unwrap();
+        let why = check_downloaded_retail(&d, 7).unwrap_err();
+        assert!(
+            why.contains("files match;") && why.contains("does not"),
+            "{why}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

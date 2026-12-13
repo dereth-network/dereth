@@ -228,8 +228,8 @@ fn release_files_are_named_for_version_and_platform_and_read_back() {
 /// The Windows zip is what the launcher's own update installs: one top-level folder holding
 /// `dereth.exe` and the client, the plugin author's tool, the art tool, the relay with its license
 /// and notice,
-/// and the retail client's friends library beside it, and NVIDIA's DLSS library where it carries
-/// it.
+/// the retail client's friends library and the retail host library beside it, and NVIDIA's DLSS
+/// library where it carries it.
 #[test]
 fn the_windows_launcher_zip_holds_the_launcher_and_the_client_in_one_folder() {
     let w = target(WINDOWS);
@@ -248,6 +248,7 @@ fn the_windows_launcher_zip_holds_the_launcher_and_the_client_in_one_folder() {
             "dereth-client.exe",
             "dereth-plugin.exe",
             "dereth.exe",
+            "dereth_plugin_host_retail.dll",
             "empyrean-relay.exe"
         ]
     );

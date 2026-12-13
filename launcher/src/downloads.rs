@@ -1,11 +1,13 @@
-//! The Library's downloads on this computer: a data set from the community's archive, got into the
-//! launcher's library folder by `dereth-datfetch`'s steps, with this module doing the requests,
-//! reads and writes, in a thread of its own and one more for each connection of a download.
+//! The Library's downloads on this computer: a data set, or the retail client's whole install, from
+//! the community's archive, got into the launcher's library folder by `dereth-datfetch`'s steps,
+//! with this module doing the requests, reads and writes, in a thread of its own and one more for
+//! each connection of a download.
 //!
-//! A set's files are written to its folder in the library (`<library>/<set id>`), which holds
-//! [`INCOMPLETE`] until every file is in and checked, and is only added to the Library then. Its
-//! archives are kept in `<library>/downloads` until each is unpacked, so a download stopped part
-//! way goes on from where it stopped the next time.
+//! A set's files are written to its folder in the library (`<library>/<set id>`), and an install's
+//! to its own (`<library>/<install id>`), which holds [`INCOMPLETE`] until every file is in and
+//! checked, and is only added to the Library then. Its archives are kept in `<library>/downloads`
+//! until each is unpacked, so a download stopped part way goes on from where it stopped the next
+//! time.
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write as _};
@@ -14,7 +16,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use dereth_datfetch::{Catalogue, DownloadEnd, Fetch, Next, Progress, SetSource, Stage, Step};
+use dereth_datfetch::{
+    Catalogue, DownloadEnd, Fetch, InstallSource, Next, Progress, SetSource, Stage, Step,
+};
 use dereth_launch::datset::{self, DatFileState, SetKind};
 use dereth_launch::downloads::{self, INCOMPLETE};
 use serde::Serialize;
@@ -42,6 +46,19 @@ pub struct Status {
 
 impl Status {
     pub fn starting(source: &SetSource) -> Status {
+        Status {
+            id: source.id.clone(),
+            label: source.label.clone(),
+            stage: Stage::Asking.name(),
+            archive: 1,
+            archives: source.archives.len(),
+            done: 0,
+            total: 0,
+            message: None,
+        }
+    }
+
+    pub fn starting_install(source: &InstallSource) -> Status {
         Status {
             id: source.id.clone(),
             label: source.label.clone(),
@@ -219,9 +236,8 @@ pub enum End {
     Cancelled,
 }
 
-fn kept(place: &Place, source: &SetSource) -> Vec<u64> {
-    source
-        .archive_names()
+fn kept(place: &Place, names: &[String]) -> Vec<u64> {
+    names
         .iter()
         .map(|n| {
             std::fs::metadata(place.archives.join(n))
@@ -241,7 +257,30 @@ pub fn run(
     cancel: &AtomicBool,
     report: &(dyn Fn(Progress) + Sync),
 ) -> End {
-    let end = get(source, kind, place, net, cancel, report);
+    let fetch = Fetch::new(source.clone(), &kept(place, &source.archive_names()));
+    // The files are each checked by their hashes as they were written; last, that the Library
+    // reads them as the set they are listed as.
+    let check = |dir: &Path| downloads::check(source, &read_set(kind, dir));
+    let end = get(fetch, &source.label, place, net, cancel, report, &check);
+    if !matches!(end, End::Done(_)) {
+        let _ = std::fs::remove_dir_all(&place.set);
+    }
+    end
+}
+
+/// Get `source`, the retail client's install, into `place` as [`run`] gets a set. Its folder is
+/// whole only once its `acclient.exe` is acclient 00.00.11.6096 and every file of that build's
+/// manifest matches; anything else is removed, and says why.
+pub fn run_install(
+    source: &InstallSource,
+    place: &Place,
+    net: &dyn Net,
+    cancel: &AtomicBool,
+    report: &(dyn Fn(Progress) + Sync),
+) -> End {
+    let fetch = Fetch::install(source.clone(), &kept(place, &source.archive_names()));
+    let check = |dir: &Path| dereth_launch::install::check_downloaded_retail(dir, 0).map(drop);
+    let end = get(fetch, &source.label, place, net, cancel, report, &check);
     if !matches!(end, End::Done(_)) {
         let _ = std::fs::remove_dir_all(&place.set);
     }
@@ -327,13 +366,16 @@ fn connection(
     }
 }
 
+/// Run `fetch`, of `label`, into `place`; once every file is in, `check` the folder before it is
+/// left whole.
 fn get(
-    source: &SetSource,
-    kind: SetKind,
+    mut fetch: Fetch,
+    label: &str,
     place: &Place,
     net: &dyn Net,
     cancel: &AtomicBool,
     report: &(dyn Fn(Progress) + Sync),
+    check: &dyn Fn(&Path) -> Result<(), String>,
 ) -> End {
     for dir in [&place.set, &place.archives] {
         if let Err(e) = std::fs::create_dir_all(dir) {
@@ -344,7 +386,6 @@ fn get(
     if let Err(e) = File::create(&marker) {
         return End::Failed(io("write", &marker, &e));
     }
-    let mut fetch = Fetch::new(source.clone(), &kept(place, source));
     let mut outputs: Vec<(String, File)> = Vec::new();
     loop {
         if cancel.load(Ordering::Relaxed) {
@@ -443,7 +484,9 @@ fn get(
             Step::Prepare { files } => {
                 for name in files {
                     let path = place.set.join(&name);
-                    match File::create(&path) {
+                    // An install's files are in folders of its own.
+                    let made = path.parent().map_or(Ok(()), std::fs::create_dir_all);
+                    match made.and_then(|()| File::create(&path)) {
                         Ok(f) => {
                             outputs.retain(|(n, _)| *n != name);
                             outputs.push((name, f));
@@ -463,8 +506,7 @@ fn get(
                 message,
             } => {
                 eprintln!(
-                    "dereth-launcher: {} goes on without {}: {message}",
-                    source.label,
+                    "dereth-launcher: {label} goes on without {}: {message}",
                     files.join(", ")
                 );
                 let _ = std::fs::remove_file(place.archives.join(&archive));
@@ -479,9 +521,7 @@ fn get(
                     let _ = f.flush();
                 }
                 drop(outputs);
-                // The files are each checked by their hashes as they were written; last, that the
-                // Library reads them as the set they are listed as.
-                if let Err(why) = downloads::check(source, &read_set(kind, &place.set)) {
+                if let Err(why) = check(&place.set) {
                     return End::Failed(why);
                 }
                 if let Err(e) = std::fs::remove_file(&marker) {

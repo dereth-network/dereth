@@ -343,6 +343,7 @@ mod tests {
             own_dats: Iterations::default(),
             verified_at: None,
             manifest_result: None,
+            downloaded: false,
         }
     }
 

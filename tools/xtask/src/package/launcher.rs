@@ -4,14 +4,14 @@
 //! launcher version in the tree, and takes that release ([`fetch`], [`take`]) or fails.
 //!
 //! ```text
-//! cargo xtask package launcher [--target <triple>]... [--out <dir>] [--allow-dirty] [--moltenvk <dir>] [--friends-dll <file>]
+//! cargo xtask package launcher [--target <triple>]... [--out <dir>] [--allow-dirty] [--moltenvk <dir>] [--friends-dll <file>] [--retail-host-dll <file>]
 //! cargo xtask package launcher --gather <dir>
 //! cargo xtask package launcher --fetch <dir> [--wait] [--repo <owner/name>]
 //! ```
 //!
 //! | system | the release file |
 //! |---|---|
-//! | Windows | `launcher-<v>-windows-x86_64.zip`: `dereth.exe`, the retail client's friends library and the notices, in one folder |
+//! | Windows | `launcher-<v>-windows-x86_64.zip`: `dereth.exe`, the retail AC2 client's friends library, the retail host library and the notices, in one folder |
 //! | macOS | `Launcher-<v>-macos-aarch64.app.tar.gz`: `Dereth.app`, with the launcher alone in `Contents/MacOS` |
 //! | Linux | `Launcher-<v>-linux-x86_64.AppImage` |
 //!
@@ -28,7 +28,7 @@ use super::version::Product;
 use crate::publish::{self, fetch_release};
 use crate::util::workspace_root;
 
-pub const USAGE: &str = "usage: cargo xtask package launcher [--target <triple>]... [--out <dir>] [--allow-dirty] [--moltenvk <dir>] [--friends-dll <file>]
+pub const USAGE: &str = "usage: cargo xtask package launcher [--target <triple>]... [--out <dir>] [--allow-dirty] [--moltenvk <dir>] [--friends-dll <file>] [--retail-host-dll <file>]
        cargo xtask package launcher --gather <dir>
        cargo xtask package launcher --fetch <dir> [--wait] [--repo <owner/name>]";
 
@@ -82,6 +82,7 @@ pub fn contents(target: Target) -> (Vec<String>, Vec<String>) {
         Os::Windows => {
             required.push(format!("dereth{}", target.exe_suffix()));
             required.push(friends.to_owned());
+            required.push(super::retail_host_dll::FILE.to_owned());
             required.extend(notices_in(""));
         }
         Os::Mac => {
@@ -225,6 +226,7 @@ pub(crate) fn take(
             Ok(BuiltLauncher {
                 bundle: stage.join("dereth.exe"),
                 library: stage.join(library),
+                retail_host: Some(stage.join(super::retail_host_dll::FILE)),
             })
         }
         Os::Mac => {
@@ -235,6 +237,7 @@ pub(crate) fn take(
             Ok(BuiltLauncher {
                 bundle: app,
                 library,
+                retail_host: None,
             })
         }
         Os::Linux => {
@@ -244,6 +247,7 @@ pub(crate) fn take(
                 bundle: appimage,
                 // Inside the AppImage, where the package finds it when it unpacks that.
                 library: PathBuf::from(library),
+                retail_host: None,
             })
         }
     }

@@ -202,7 +202,8 @@ impl GetDats {
                 datset::file_in_storage(self.kind, &name, size, storage)
             })
             .collect();
-        downloads::check(self.fetch.set(), &read)
+        let set = self.fetch.set().ok_or("not a data set")?;
+        downloads::check(set, &read)
     }
 }
 

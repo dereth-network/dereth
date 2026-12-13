@@ -12,7 +12,9 @@ name: Release Launcher
 #
 # Dereth's and Auberean's packages hold this release's files. The launcher carries the retail
 # client's friends library (auberean_friends.dll) beside it: one Windows job builds it (`cargo xtask package friends-dll`)
-# and every system's job takes that same file.
+# and every system's job takes that same file. The same job builds Asheron's Call's retail host
+# library (dereth_plugin_host_retail.dll, `cargo xtask package retail-host-dll`), which the Windows
+# launcher carries beside it.
 #
 # The release's description starts with its notes, which `cargo xtask release-notes launcher` writes
 # from the tagged tree: the release's section of launcher/CHANGES.md, then the launcher's commits
@@ -112,7 +114,7 @@ jobs:
     # Built once, on Windows (the only host that links a 32-bit Windows DLL), and given to every
     # system's package job: each package carries the same file beside the launcher.
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -129,10 +131,14 @@ jobs:
           rustup override set "$toolchain"
       - name: cargo xtask package friends-dll
         run: cargo xtask package friends-dll --out friends-library
+      - name: cargo xtask package retail-host-dll
+        run: cargo xtask package retail-host-dll --out friends-library
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: friends-library-launcher
-          path: friends-library/auberean_friends.dll
+          path: |
+            friends-library/auberean_friends.dll
+            friends-library/dereth_plugin_host_retail.dll
           if-no-files-found: error
           retention-days: 7
 
@@ -206,7 +212,7 @@ jobs:
           # the files are built unsigned and no latest.json is written, which a tag refuses below.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: cargo xtask package launcher --target ${{ matrix.target }} --out dist --friends-dll friends-library/auberean_friends.dll
+        run: cargo xtask package launcher --target ${{ matrix.target }} --out dist --friends-dll friends-library/auberean_friends.dll --retail-host-dll friends-library/dereth_plugin_host_retail.dll
       - name: A release is signed
         if: github.ref_type == 'tag'
         run: |
@@ -226,7 +232,9 @@ jobs:
               dir="smoke/launcher-$VERSION"
               launcher="$dir/dereth.exe"
               clients="$dir/dereth-client.exe $dir/auberean.exe"
-              library="$dir/auberean_friends.dll" ;;
+              library="$dir/auberean_friends.dll"
+              # The retail host library is beside the Windows launcher: the one built for this release.
+              cmp "$dir/dereth_plugin_host_retail.dll" "friends-library/dereth_plugin_host_retail.dll" ;;
             *linux*)
               appimage="$PWD/dist/Launcher-$VERSION-linux-x86_64.AppImage"
               (cd smoke && "$appimage" --appimage-extract > /dev/null)

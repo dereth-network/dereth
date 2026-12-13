@@ -1,6 +1,6 @@
-//! Getting a base data set from the community's archive for the player, with no network and no
-//! files in it: the archive's public links, the transfer's decryption and checks, unpacking, and
-//! the files' verification.
+//! Getting a base data set, or a whole client install, from the community's archive for the
+//! player, with no network and no files in it: the archive's public links, the transfer's
+//! decryption and checks, unpacking, and the files' verification.
 //!
 //! **Depends on** no crate of this workspace: `serde` and `serde_json` for the list of sets,
 //! `base64`, `aes` and `sha2` for the archive host's keys, encryption and checks, `crc32fast`,
@@ -13,9 +13,11 @@
 //! and write it asks for, so the same steps run in a browser and on a desktop.
 //!
 //! [`sources`] is the list of data sets on offer and where each archive is kept (built in, and
-//! replaceable by a newer list, read the same way); [`mega`] is the archive host's public links, its API's request and
-//! answer, and the file's decryption and MAC; [`archive`] reads zip and 7z archives from the
-//! ranges it asks for; [`fetch`] drives getting one set through all of it, step by step.
+//! replaceable by a newer list, read the same way), and beside them the whole client installs the
+//! launcher can get, each an archive's folder taken whole; [`mega`] is the archive host's public
+//! links, its API's request and answer, and the file's decryption and MAC; [`archive`] reads zip
+//! and 7z archives from the ranges it asks for; [`fetch`] drives getting one set or install
+//! through all of it, step by step.
 
 pub mod archive;
 pub mod fetch;
@@ -23,7 +25,7 @@ pub mod mega;
 pub mod sources;
 
 pub use fetch::{DownloadEnd, Failure, FailureKind, Fetch, Next, Progress, Stage, Step, Write};
-pub use sources::{Catalogue, SetSource};
+pub use sources::{Catalogue, InstallSource, SetSource};
 
 #[cfg(any(test, feature = "testing"))]
 #[doc(hidden)]

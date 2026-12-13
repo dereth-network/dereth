@@ -365,10 +365,11 @@ MoltenVK as that build's inputs, and stand-ins at the client's and the plugin to
 neither is built) and takes those out, so each file holds the launcher alone:
 
 ```
-cargo xtask package launcher [--target <triple>]... [--out <dir>] [--allow-dirty] [--moltenvk <dir>] [--friends-dll <file>]
+cargo xtask package launcher [--target <triple>]... [--out <dir>] [--allow-dirty] [--moltenvk <dir>] [--friends-dll <file>] [--retail-host-dll <file>]
 cargo xtask package launcher --gather <dir>
 cargo xtask package launcher --fetch <dir> [--wait] [--repo <owner/name>]
 cargo xtask package friends-dll [--out <dir>] [--allow-dirty]
+cargo xtask package retail-host-dll [--out <dir>] [--allow-dirty]
 ```
 
 It needs what Dereth's package does, and **the Tauri CLI** (`cargo install --locked tauri-cli
@@ -378,6 +379,17 @@ only Windows links. A Windows host builds it itself, with `rustup target add i68
 another host is given the file `cargo xtask package friends-dll` wrote on Windows, with
 `--friends-dll <file>` or `DERETH_FRIENDS_DLL`. The workflow builds it once and gives every job the
 same file.
+
+The Windows launcher also carries **Asheron's Call's retail host library**
+(`dereth_plugin_host_retail.dll`) beside it: the launcher starts the retail client with it loaded,
+and its Library > Clients > Retail page switches the host's client fixes. It is a 32-bit Windows
+DLL too, built for `i686-pc-windows-msvc` with the C runtime linked in; a Windows host builds it
+itself, and another host packaging for Windows is given the file `cargo xtask package
+retail-host-dll` wrote on Windows, with `--retail-host-dll <file>` or `DERETH_RETAIL_HOST_DLL`. The
+workflow builds it in the friends library's job and gives it to the package jobs. No package carries
+the starter program (`dereth-retail-start`): the launcher links the start, and the starter is the
+live harness's alone. A development launcher on Windows finds the library a checkout built with
+`cargo build --target i686-pc-windows-msvc -p dereth-plugin-host-retail`.
 
 **Dereth's and Auberean's packages hold it.** Each takes the launcher version in the tree at its own
 commit, never "the newest". So the launcher is cut first: `cargo xtask ship` releases it ahead of the

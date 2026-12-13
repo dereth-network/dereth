@@ -42,6 +42,7 @@ mod places;
 mod registration;
 mod relayed;
 mod release_land;
+mod retail_host;
 mod services;
 mod share;
 mod shortcut;
@@ -654,9 +655,23 @@ fn delete_set(b: State<'_, Shared>, id: String) -> Cmd<()> {
     lock(&b).delete_set(&id)
 }
 
+/// Remove a retail client: one the launcher downloaded is deleted, once `delete` says the player
+/// confirmed it; one the player chose is forgotten.
 #[tauri::command]
-fn forget_retail(b: State<'_, Shared>, game: Option<Game>) {
-    lock(&b).forget_retail(game.unwrap_or_default());
+fn forget_retail(b: State<'_, Shared>, game: Option<Game>, delete: Option<bool>) -> Cmd<()> {
+    lock(&b).remove_retail(game.unwrap_or_default(), delete.unwrap_or(false))
+}
+
+/// What deleting the downloaded retail client frees, in bytes; none for one the player chose.
+#[tauri::command]
+fn retail_frees(b: State<'_, Shared>, game: Option<Game>) -> Option<u64> {
+    lock(&b).retail_frees(game.unwrap_or_default())
+}
+
+/// A client fix of the retail client's, on or off.
+#[tauri::command]
+fn set_retail_fix(b: State<'_, Shared>, name: String, on: bool) -> Cmd<()> {
+    lock(&b).set_retail_fix(&name, on)
 }
 
 #[tauri::command]
@@ -1110,9 +1125,29 @@ fn main() {
         &|name| std::env::var_os(name),
         client.as_deref().and_then(Path::parent),
     );
+    // The folder the Dereth client keeps its plugins in, which the retail host shares.
+    let client_settings = dereth_launch::interface::settings_folder(
+        System::HOST,
+        &|name| std::env::var_os(name),
+        client.as_deref().and_then(Path::parent),
+    );
 
     // The retail client's friends library, which this launcher carries beside it.
     let friends_dll = auberean::friends_dll(&here, checkout);
+    // Asheron's Call's retail host library, which it carries beside it too.
+    let retail_host = retail_host::host_library(&here, checkout);
+    if let Some(library) = &retail_host {
+        eprintln!("dereth-launcher: {}", retail_host::describe(library));
+    }
+    // A development build's warning when that library isn't its checkout's own build.
+    let retail_host_stale = retail_host
+        .as_deref()
+        .filter(|_| checkout)
+        .zip(components::checkout_of(&here).and_then(retail_host::head_of))
+        .and_then(|(library, head)| retail_host::stale(library, &head));
+    if let Some(why) = &retail_host_stale {
+        eprintln!("dereth-launcher: {why}");
+    }
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -1163,6 +1198,8 @@ fn main() {
                     client_preferences.clone(),
                 )
                 .with_tool(tool.clone())
+                .with_retail_host(retail_host.clone(), retail_host_stale.clone())
+                .with_client_settings(client_settings.clone())
                 .with_new_dereth(new_dereth)
                 .with_first_realm(defaults),
             ));
@@ -1330,6 +1367,8 @@ fn main() {
             reset_set,
             delete_set,
             forget_retail,
+            retail_frees,
+            set_retail_fix,
             verify_retail,
             save_favourite,
             remove_favourite,
@@ -2050,7 +2089,7 @@ mod tests {
         assert!(buttons.contains("return buttons + setBelow(kind);"));
         let below = page_function("setBelow");
         assert!(below.contains("Dereth Network will try to fetch a community archive of the requested data files and verify them."));
-        assert!(below
+        assert!(page_function("getBelow")
             .contains(">Download</button><button class=\"btn\" data-get-never>Nevermind</button>"));
         // Every set the archive offers has its kind's place, in both realms.
         let offers = dereth_launch::downloads::offers(&dereth_datfetch::Catalogue::built_in());
@@ -2366,6 +2405,103 @@ mod tests {
         ));
         assert!(page_function("render").contains(" plugins, \"first-run\": firstRun"));
         assert!(!include_str!("main.rs").contains(&["\"--", "plugins\""].concat()));
+    }
+
+    /// Under the Retail row, a checkbox for each client fix, one a line, labelled as the host lists
+    /// it and switched through `set_retail_fix`; a client that isn't 6096 shows why it starts
+    /// plain. The demo page lists the same fixes, at the same defaults.
+    #[test]
+    fn the_retail_row_has_a_checkbox_for_each_client_fix() {
+        assert!(page_function("library").contains("(r && !ac2Realm ? retailFixes() : \"\")"));
+        let fixes = page_function("retailFixes");
+        assert!(fixes.contains(r#"<input type="checkbox" data-retail-fix="${esc(x.name)}" ${x.on ? "checked" : ""}>${esc(x.label)}"#));
+        // One checkbox a line, a gap between them, so no label runs into the next box.
+        assert!(fixes.contains(r#"<div class="fix-list">${ticks}</div>"#));
+        assert!(include_str!("../ui/style.css").contains(
+            ".fix-list { display: flex; flex-direction: column; align-items: flex-start; gap: 6px;"
+        ));
+        assert!(fixes
+            .contains("Starts without Dereth's plugins and fixes: not acclient 00.00.11.6096."));
+        let page = include_str!("../ui/app.js");
+        assert!(page.contains(r#"if (t.dataset?.retailFix) { await act("set_retail_fix", { name: t.dataset.retailFix, on: t.checked }); return; }"#));
+        let demo = include_str!("../ui/demo.js");
+        for f in dereth_retail_start::fixes::FIXES {
+            assert!(
+                demo.contains(&format!(
+                    r#"{{ name: "{}", label: "{}", on: {} }},"#,
+                    f.name, f.label, f.on
+                )),
+                "{}",
+                f.name
+            );
+        }
+    }
+
+    /// The Retail row's Remove of a client the launcher downloaded asks first, saying what deleting
+    /// it frees, and only its Delete sends the confirmation; a chosen client's Remove forgets it
+    /// at once.
+    #[test]
+    fn removing_the_downloaded_retail_client_is_confirmed_with_what_it_frees() {
+        let library = page_function("library");
+        assert!(library.contains("if (r.downloaded && ui.retailDelete !== null) {"));
+        assert!(library
+            .contains("Delete the downloaded retail client? It frees ${gb(ui.retailDelete)}."));
+        assert!(library.contains(r#"<button class="btn mini-btn" data-act="retail-delete">Delete</button><button class="btn mini-btn" data-act="retail-delete-cancel">Cancel</button>"#));
+        let page = include_str!("../ui/app.js");
+        assert!(page.contains(r#"if (r?.downloaded) { ui.retailDelete = (await act("retail_frees", { game: realmGame() })) ?? 0; render(); break; }"#));
+        assert!(page.contains(r#"case "retail-delete": ui.retailDelete = null; await act("forget_retail", { game: realmGame(), delete: true }); break;"#));
+        assert_eq!(
+            page.matches("delete: true").count(),
+            1,
+            "only the confirmation deletes"
+        );
+    }
+
+    /// With no retail client chosen, Asheron's Call's Retail row downloads the end-of-retail client
+    /// beside Choose Folder; its explainer says what it needs, and under the row its download goes
+    /// as a set's does: going with Cancel, failed with Try Again, done with OK. The backend and the
+    /// demo page offer the same install.
+    #[test]
+    fn the_retail_row_downloads_the_end_of_retail_client_while_none_is_chosen() {
+        let library = page_function("library");
+        assert!(library.contains("const offer = !ac2Realm && downloads().retail;"));
+        assert!(library.contains(r#"<button class="btn" data-get-ask="${esc(offer.id)}""#));
+        assert!(library.contains("getBelow([offer], r ? null"));
+        assert!(library.contains("Dereth Network will try to fetch the end-of-retail client, ${offer.label}, from a community archive and verify it. It needs ${gb(offer.peak)} free while it unpacks; the client takes ${gb(offer.size)}."));
+        assert!(library.contains(r#"`<div class="list">${retail}</div>${retailBelow}`"#));
+        let below = page_function("getBelow");
+        for state in [
+            "data-get-cancel>Cancel</button>",
+            ">Try Again</button>",
+            "data-get-clear>OK</button>",
+            "} else if (asked && explain) {",
+        ] {
+            assert!(below.contains(state), "{state}");
+        }
+        let offer = dereth_launch::downloads::retail_offer(&dereth_datfetch::Catalogue::built_in())
+            .unwrap();
+        assert_eq!(offer.id, dereth_launch::install::DOWNLOADED_RETAIL);
+        let demo = include_str!("../ui/demo.js");
+        assert!(demo.contains(&format!(
+            r#"const RETAIL_OFFER = {{ id: "{}", label: "{}", download: {}, size: {}, peak: {} }};"#,
+            offer.id, offer.label, offer.download, offer.size, offer.peak
+        )));
+        assert!(demo.contains("downloads: { offers: OFFERS, retail: RETAIL_OFFER,"));
+    }
+
+    /// The Plugins page is not marked experimental, and says what plugins are above its Installed
+    /// section, in these words.
+    #[test]
+    fn the_plugins_page_says_what_plugins_are_above_installed() {
+        let page = page_function("plugins");
+        assert!(!page.to_lowercase().contains("experimental"), "{page}");
+        let about = page
+            .find("Plugins are like Decal for Dereth. You can build your own on our robust luau API, add others (from GitHub or elsewhere), or install any of the officially published Dereth Network plugins. Plugins are compatible with both <b>Dereth</b> and <b>Retail</b> clients.")
+            .expect("what plugins are");
+        let installed = page
+            .find(r#"pluginSection("installed""#)
+            .expect("Installed");
+        assert!(about < installed);
     }
 
     /// The Plugins page installs only from sources: a listed plugin is installed by its source and

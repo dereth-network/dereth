@@ -73,6 +73,7 @@ const ui = {
   lyExport: {},            // per Lyceum world: the server chosen to export it for
   lyPublish: {},           // per Lyceum world: the hosted world chosen to publish it to
   lyDelete: null,          // the Lyceum world whose Delete asks to be confirmed, by its world file
+  retailDelete: null,      // the bytes deleting the downloaded retail client frees, while its Remove asks to be confirmed
   lyUpdateAsk: null,       // the official world whose Update asks whether to lose the player's changes, by its world file
   addFind: null,           // { purpose: "retail" | "dats", find }: a folder read from Library, waiting to be confirmed
   shownPasswords: {},      // per account on Accounts ("<world>/<account>"): its kept password as shown, null when none is kept
@@ -2305,6 +2306,8 @@ function library() {
   const ac2Realm = realmGame() === "auberean";
   const s = ui.snap.state;
   const r = ac2Realm ? s.auberean?.retail : s.retail;
+  // Asheron's Call's end-of-retail client, which its Retail row can download.
+  const offer = !ac2Realm && downloads().retail;
   let retail;
   if (r) {
     const files = r.manifest_result && `${r.manifest_result.matched} of ${r.manifest_result.total} files match`;
@@ -2318,11 +2321,22 @@ function library() {
     retail = `<div class="row static"><div class="grow"><div class="name">${esc(installName(r))} <span class="muted small">${esc(tags.join("; "))}</span></div>
         <div class="sub">${esc(r.path)}${warn ? ` <span class="warn">— ${esc(warn)}</span>` : ""}</div></div>
         <div class="btns"><button class="btn" data-act="verify-retail">Verify</button><button class="btn" data-act="choose-retail">Change</button><button class="btn" data-act="forget-retail">Remove</button></div></div>`;
+    // The downloaded client's Remove deletes its folder, confirmed in place with what it frees.
+    if (r.downloaded && ui.retailDelete !== null) {
+      retail += `<div class="share-row confirm"><span class="warn">Delete the downloaded retail client? It frees ${gb(ui.retailDelete)}.</span>
+        <button class="btn mini-btn" data-act="retail-delete">Delete</button><button class="btn mini-btn" data-act="retail-delete-cancel">Cancel</button></div>`;
+    }
   } else {
-    // Asheron's Call's points at the community's guide to installing it; Asheron's Call 2 has none.
+    // Asheron's Call's points at the community's guide to installing it, and can download the
+    // end-of-retail client's install; Asheron's Call 2 has neither.
     retail = `<div class="row static"><div class="grow"><div class="sub">No retail client chosen. Show me where ${ac2Realm ? "ac2client.exe" : "acclient.exe"} is.</div></div>
-        <div class="btns"><button class="btn" data-act="choose-retail">Choose Folder</button>${ac2Realm ? "" : `<button class="btn" data-url="${GUIDE}">Open Community Guide</button>`}</div></div>`;
+        <div class="btns"><button class="btn" data-act="choose-retail">Choose Folder</button>${offer ? `<button class="btn" data-get-ask="${esc(offer.id)}" title="${esc(mb(offer.download))}" ${downloadGoing() ? "disabled" : ""}>Download</button>` : ""}${ac2Realm ? "" : `<button class="btn" data-url="${GUIDE}">Open Community Guide</button>`}</div></div>`;
   }
+  // Under the Retail row: how the retail client's download goes, or the explainer its Download
+  // folds out while no retail client is chosen.
+  const retailBelow = (offer ? getBelow([offer], r ? null
+    : `Dereth Network will try to fetch the end-of-retail client, ${offer.label}, from a community archive and verify it. It needs ${gb(offer.peak)} free while it unpacks; the client takes ${gb(offer.size)}.`) : "")
+    + (r && !ac2Realm ? retailFixes() : "");
   const d = ui.snap.dereth;
   const own = ac2Realm
     ? (ac2().here
@@ -2337,7 +2351,7 @@ function library() {
   // the art packs too, unless the player left them open.
   const folded = !ac2Realm;
   const clients = libFold("clients", "CLIENTS",
-    (retailHere() ? libFold("clients.retail", "RETAIL", `<div class="list">${retail}</div>`, { sub: true, closed: folded }) : "")
+    (retailHere() ? libFold("clients.retail", "RETAIL", `<div class="list">${retail}</div>${retailBelow}`, { sub: true, closed: folded }) : "")
     + libFold(ac2Realm ? "clients.auberean" : "clients.dereth", ac2Realm ? "AUBEREAN" : "DERETH", `<div class="list">${own}</div>`, { sub: true, closed: folded }),
     { closed: folded });
   const setRow = (d) => {
@@ -2664,10 +2678,26 @@ function setButtons(kind, { game = null, plain = false } = {}) {
   return buttons + setBelow(kind);
 }
 
+// Under the Retail row: a checkbox for each of the client fixes Dereth's host brings, or why the
+// chosen client starts without them.
+function retailFixes() {
+  const f = ui.snap.retail_fixes;
+  if (!f) return "";
+  if (!f.hosted) return `<div class="set-explain"><p class="muted">Starts without Dereth's plugins and fixes: not acclient 00.00.11.6096.</p></div>`;
+  const ticks = f.fixes.map((x) => `<label class="check small"><input type="checkbox" data-retail-fix="${esc(x.name)}" ${x.on ? "checked" : ""}>${esc(x.label)}</label>`).join("");
+  return `<div class="set-explain"><p class="muted">Starts with Dereth's plugins and these fixes:</p><div class="fix-list">${ticks}</div></div>`;
+}
+
 // Under a kind's buttons: how the download of one of its sets goes, or the explainer a Download
 // folds out.
 function setBelow(kind) {
-  const offers = downloads().offers.filter((o) => o.kind === kind);
+  return getBelow(downloads().offers.filter((o) => o.kind === kind),
+    "Dereth Network will try to fetch a community archive of the requested data files and verify them.");
+}
+
+// Under a Download: how the download of one of `offers` goes, or, when one was asked for, the
+// explainer `explain` with Download and Nevermind; no explainer when it is null.
+function getBelow(offers, explain) {
   const going = downloadGoing();
   const s = downloads().status;
   const mine = s && offers.some((o) => o.id === s.id) ? s : null;
@@ -2680,8 +2710,8 @@ function setBelow(kind) {
       : mine.stage === "failed" ? `<button class="btn" data-get-start="${esc(mine.id)}" ${going ? "disabled" : ""}>Try Again</button><button class="btn" data-url="${esc(downloads().guide || GUIDE)}">Open Community Guide</button><button class="btn" data-get-clear>Dismiss</button>`
       : `<button class="btn" data-get-clear>OK</button>`;
     below = `<div class="set-explain" ${live ? `data-get-live="${esc(mine.id)}"` : ""}><p class="${mine.stage === "failed" ? "warn" : "muted"}">${esc(downloadSaid(mine))}</p>${bar}<div class="btns end">${btns}</div></div>`;
-  } else if (asked) {
-    below = `<div class="set-explain"><p class="muted">Dereth Network will try to fetch a community archive of the requested data files and verify them.</p>
+  } else if (asked && explain) {
+    below = `<div class="set-explain"><p class="muted">${esc(explain)}</p>
       <div class="btns end"><button class="btn" data-get-start="${esc(asked.id)}" ${going ? "disabled" : ""}>Download</button><button class="btn" data-get-never>Nevermind</button></div></div>`;
   }
   return below;
@@ -2767,12 +2797,13 @@ function accounts() {
 
 // Plugins for the Dereth client, from plugin sources: each source is a list (`plugins.json`) of
 // plugins at their latest release. Dereth's own source is there from the start; others are added
-// by their list's address, once the player confirms it. The page has four sections, each folding
+// by their list's address, once the player confirms it. Above its sections, a line on what
+// plugins are. The page has four sections, each folding
 // as the Worlds list's do: the plugins installed, the ones the sources offer that are not, the
 // sources, and Make Your Own, which makes a new plugin. A plugin's row opens in place, one at a
 // time, to everything known about it. An
-// installed plugin updates only from its own source. Plugins are experimental: an installed plugin
-// is off in the client until the player turns it on there. Installed also lists the plugins in
+// installed plugin updates only from its own source. An installed plugin is off in the client
+// until the player turns it on there. Installed also lists the plugins in
 // folders on this computer, marked Local: the client loads them as they are on disk, never updated,
 // in place of an installed plugin of the same id. A folder is a plugin's own or a plugin repository
 // (the folders directly in it hold plugins), added in one step; taking it off the list deletes
@@ -2915,8 +2946,9 @@ function plugins() {
       <button class="btn mini-btn" data-act="plugin-open-made">Open folder</button></div>` : ""}`;
 
   return `<div class="column wide" style="height:100%">
-      <section class="panel grow"><header><h1>PLUGINS</h1><span class="tag">EXPERIMENTAL</span><button class="btn" data-act="plugins-refresh" ${busy ? "disabled" : ""}>Refresh</button></header>
+      <section class="panel grow"><header><h1>PLUGINS</h1><button class="btn" data-act="plugins-refresh" ${busy ? "disabled" : ""}>Refresh</button></header>
         <div class="scroll plugins-page">
+          <p class="muted">Plugins are like Decal for Dereth. You can build your own on our robust luau API, add others (from GitHub or elsewhere), or install any of the officially published Dereth Network plugins. Plugins are compatible with both <b>Dereth</b> and <b>Retail</b> clients.</p>
           ${pluginSection("installed", "INSTALLED", v.installed.length + v.local.length, `<div class="list">${installed}</div>${addFolder}${setting}`)}
           ${pluginSection("available", "AVAILABLE", shown.length, `${search}<div class="list">${available}</div>`)}
           ${pluginSection("sources", "SOURCES", v.sources.length, `<div class="list">${sources}</div>${add}`)}
@@ -3420,7 +3452,15 @@ document.addEventListener("click", async (ev) => {
       break;
     }
     case "verify-retail": await act("verify_retail", { game: realmGame() }); break;
-    case "forget-retail": await act("forget_retail", { game: realmGame() }); break;
+    case "forget-retail": {
+      const r = realmGame() === "auberean" ? ui.snap.state.auberean?.retail : ui.snap.state.retail;
+      // A downloaded client is deleted, so its Remove asks first; a chosen one is only forgotten.
+      if (r?.downloaded) { ui.retailDelete = (await act("retail_frees", { game: realmGame() })) ?? 0; render(); break; }
+      await act("forget_retail", { game: realmGame() });
+      break;
+    }
+    case "retail-delete": ui.retailDelete = null; await act("forget_retail", { game: realmGame(), delete: true }); break;
+    case "retail-delete-cancel": ui.retailDelete = null; render(); break;
     case "forget-all-accounts": await act("forget_all_accounts"); break;
     case "plugins-refresh": await pluginFetch("refresh_plugins", {}); break;
     case "art-refresh": await artFetch("refresh_art", {}); break;
@@ -3590,6 +3630,7 @@ document.addEventListener("change", async (ev) => {
   if (ui.addServer && (t.id === "srv-ruleset" || t.id === "srv-emulator" || t.id === "srv-era")) { ui.addServer[t.id.slice(4)] = t.value; return; }
   if (t.id === "world-era") { await act("set_custom_world_era", { slug: t.dataset.slug, era: t.value || null }); return; }
   if (t.id === "discord-presence") { await act("set_discord_presence", { on: t.checked }); return; }
+  if (t.dataset?.retailFix) { await act("set_retail_fix", { name: t.dataset.retailFix, on: t.checked }); return; }
   if (t.id === "update-components") { await act("set_update_components", { on: t.checked }); return; }
   if (t.dataset.artOn) { await act("set_art_pack_on", { id: t.dataset.artOn, on: t.checked }); return; }
   if (t.dataset.lookPart) { await act("set_ac2_look_part", { part: t.dataset.lookPart, on: t.checked }); return; }

@@ -127,6 +127,17 @@ impl Game {
         }
     }
 
+    /// The cargo arguments `cargo xtask build` (and so `run`) builds with: [`Self::selection`],
+    /// without xtask itself where that takes the workspace, since cargo may not replace the xtask
+    /// that is running it (Windows refuses to).
+    pub fn build_selection(self) -> Vec<&'static str> {
+        let mut argv = self.selection();
+        if argv.contains(&"--workspace") {
+            argv.extend(["--exclude", "xtask"]);
+        }
+        argv
+    }
+
     /// What a row's command covers, after the command: `--workspace` for both games, else the
     /// filter as typed.
     pub fn scope(self) -> &'static str {
@@ -291,7 +302,8 @@ mod tests {
     }
 
     /// **Each filter selects its crates with the arguments cargo takes**: both games are the
-    /// workspace, one game is the workspace without the other's or the other's alone.
+    /// workspace, one game is the workspace without the other's or the other's alone; and a
+    /// build of the workspace leaves out the xtask running it.
     #[test]
     fn each_filter_selects_its_crates_with_cargos_arguments() {
         assert_eq!(Game::All.selection(), ["--workspace"]);
@@ -304,6 +316,16 @@ mod tests {
             Game::Auberean.selection().join(" "),
             "-p auberean-* -p yalain -p yalain-* -p athenaeum-*"
         );
+        // A build leaves out the xtask running it, wherever it would take the workspace.
+        assert_eq!(
+            Game::All.build_selection(),
+            ["--workspace", "--exclude", "xtask"]
+        );
+        assert!(Game::Dereth
+            .build_selection()
+            .join(" ")
+            .ends_with("--exclude athenaeum-* --exclude xtask"));
+        assert_eq!(Game::Auberean.build_selection(), Game::Auberean.selection());
         assert!(Game::All.dereth() && Game::All.auberean());
         assert!(Game::Dereth.dereth() && !Game::Dereth.auberean());
         assert!(!Game::Auberean.dereth() && Game::Auberean.auberean());

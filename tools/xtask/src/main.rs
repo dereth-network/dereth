@@ -1,12 +1,13 @@
 //! The workspace task runner: the gate tiers, the clippy policy, the seams and the checks clippy
 //! cannot express.
 //!
-//! **Depends on** five of the workspace's crates: `dereth-dat`, for the tests' lookup of the retail
+//! **Depends on** six of the workspace's crates: `dereth-dat`, for the tests' lookup of the retail
 //! dats (`dereth_dat::testing`); `dereth-world-places`, for where each era's world database is
 //! kept, which the era acceptance reads; `dereth-plugin-package`, to pack and list Dereth's own
-//! plugin source (`package plugins`); and `dereth-assets` and `dereth-art-catalog`, to read packed
-//! art packs and list Dereth's own art pack source (`package art`). Otherwise it runs `cargo` and
-//! reads the workspace's files.
+//! plugin source (`package plugins`); `dereth-assets` and `dereth-art-catalog`, to read packed
+//! art packs and list Dereth's own art pack source (`package art`); and `dereth-retail-start`, to
+//! check the retail host library's `start` (`package retail-host-dll`). Otherwise it runs `cargo`
+//! and reads the workspace's files.
 //! **Used by**
 //! nothing: it is the `cargo xtask` binary (the alias is in `.cargo/config.toml`).
 //!
@@ -133,7 +134,9 @@ Tests:
   build [--game G] [ARGS]   cargo build of one game's products and tools, or both (ARGS go to cargo:
                             `cargo xtask build --game auberean --release`); on Windows, Asheron's
                             Call 2's also builds the retail client's friends library
-                            (auberean_friends.dll) beside the programs
+                            (auberean_friends.dll) beside the programs, and Asheron's Call's the
+                            retail host library (dereth_plugin_host_retail.dll, in release) where
+                            the checkout's launcher looks for it
   run [--debug] [--game G] [-- LAUNCHER-ARGS]
                             build the games' products (as build does) and the launcher, in release
                             unless --debug, then start the launcher, which plays and hosts with
@@ -175,7 +178,8 @@ Release and packaging:
                             checked and scanned, with MANIFEST.txt, release.json and SHA256SUMS
                             (lyceum/RELEASING.md)
   package launcher [--target <triple>]... [--out <dir>] [--allow-dirty] [--moltenvk <dir>]
-          [--friends-dll <file>] | --gather <dir> | --fetch <dir> [--wait] [--repo <owner/name>]
+          [--friends-dll <file>] [--retail-host-dll <file>] | --gather <dir>
+          | --fetch <dir> [--wait] [--repo <owner/name>]
                             the launcher's own release files, with no game client beside it;
                             --fetch gets the release of the version in the tree
   package auberean --launcher <dir> [--target <triple>]... [--out <dir>] [--allow-dirty]
@@ -190,6 +194,11 @@ Release and packaging:
                             the launcher's package carries: built on Windows for
                             i686-pc-windows-msvc with the C runtime linked in, and checked; a
                             launcher package on another host takes it with --friends-dll
+  package retail-host-dll [--out <dir>] [--allow-dirty]
+                            Asheron's Call's retail host library (dereth_plugin_host_retail.dll),
+                            which the launcher's Windows packages carry: built on Windows for
+                            i686-pc-windows-msvc with the C runtime linked in, and checked; a
+                            launcher package on another host takes it with --retail-host-dll
   package athenaeum [--target <triple>]... [--out <dir>] [--allow-dirty] | --gather <dir>
                             Asheron's Call 2's world builder: the editor and the athenaeum command,
                             with yalain and auberean beside them, built for this host and written
@@ -333,28 +342,33 @@ fn web(args: &[String]) -> i32 {
 }
 
 /// `cargo xtask build [--game G] [ARGS]`: cargo build of one game's products and tools, or both,
-/// with the retail AC2 client's friends library beside them on Windows.
+/// with, on Windows, the retail AC2 client's friends library beside them and Asheron's Call's
+/// retail host library where a launcher built in the checkout looks for it.
 fn build(args: &[String]) -> i32 {
     match Game::from_args(args) {
         Ok(game) => {
             let rest = Game::without_flag(args);
             let mut argv = vec!["build"];
-            argv.extend(game.selection());
+            argv.extend(game.build_selection());
             argv.extend(rest.iter().map(String::as_str));
             if !run(&workspace_root(), "cargo", &argv) {
-                1
-            } else if cfg!(windows) && game.auberean() {
-                // The retail client's friends library, beside the launcher built here.
-                match package::friends_dll::build_beside(&rest) {
-                    Ok(_) => 0,
-                    Err(e) => {
-                        eprintln!("the retail AC2 client's friends library: {e}");
-                        1
-                    }
-                }
-            } else {
-                0
+                return 1;
             }
+            // The retail client's friends library, beside the launcher built here.
+            if cfg!(windows) && game.auberean() {
+                if let Err(e) = package::friends_dll::build_beside(&rest) {
+                    eprintln!("the retail AC2 client's friends library: {e}");
+                    return 1;
+                }
+            }
+            // The retail host library, so a retail start runs the host of the tree just built.
+            if cfg!(windows) && game.dereth() {
+                if let Err(e) = package::retail_host_dll::build_for_checkout() {
+                    eprintln!("Asheron's Call's retail host library: {e}");
+                    return 1;
+                }
+            }
+            0
         }
         Err(e) => {
             eprintln!("{e}");

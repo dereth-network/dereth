@@ -1,5 +1,5 @@
-//! Behaviour: none (the launcher's download of a data set from the community's archive: tooling
-//! around the client, run against a host made in the test).
+//! Behaviour: none (the launcher's download of a data set, or the retail client's install, from
+//! the community's archive: tooling around the client, run against a host made in the test).
 
 use std::sync::Mutex;
 
@@ -230,6 +230,231 @@ fn a_downloaded_set_joins_the_library_as_one_the_launcher_made() {
 
 use crate::backend::{Backend, Shared};
 use std::sync::Arc;
+
+fn backend(dir: &Path) -> Shared {
+    Arc::new(Mutex::new(Backend::new(
+        dereth_launch::folders::Folders::single(dir.join("state")),
+        Vec::new(),
+        None,
+        Box::new(dereth_launch::vault::MemoryVault::default()),
+        "memory",
+        None,
+    )))
+}
+
+/// An install's archive, as the community's archive keeps one: the install in its folder `1`, with
+/// its program and the files under it, kept by the host; and the list that offers it.
+fn install_of(files: &[(String, Vec<u8>)]) -> (FakeHost, Catalogue) {
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    w.add_directory("1/", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    for (name, bytes) in files {
+        w.start_file(
+            format!("1/{name}"),
+            zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored),
+        )
+        .unwrap();
+        w.write_all(bytes).unwrap();
+    }
+    let archive = w.finish().unwrap().into_inner();
+    let file = host("InStall1", "install.zip", &archive, 4);
+    let exe = &files.iter().find(|(n, _)| n == "acclient.exe").unwrap().1;
+    let list = serde_json::json!({
+        "version": 1,
+        "guide": "https://www.accpp.net/manual-installation",
+        "sets": [],
+        "installs": [{
+            "id": "acclient-6096",
+            "label": "acclient 00.00.11.6096",
+            "page": "https://www.accpp.net/archive",
+            "archives": [{
+                "format": "zip",
+                "size": archive.len(),
+                "folder": "1",
+                "unpacked": files.iter().map(|(_, b)| b.len()).sum::<usize>(),
+                "mirrors": [{ "link": file.link() }],
+                "files": [{ "name": "acclient.exe", "size": exe.len(), "sha256": sha(exe) }]
+            }]
+        }]
+    });
+    let catalogue = Catalogue::parse(&list.to_string()).unwrap();
+    (
+        FakeHost {
+            file,
+            cut_after: Mutex::new(None),
+            gets: Mutex::new(Vec::new()),
+        },
+        catalogue,
+    )
+}
+
+/// A downloaded install whose `acclient.exe` is the file its list names, but not acclient
+/// 00.00.11.6096, is refused, says why, and leaves no folder to be taken for an install.
+#[test]
+fn a_downloaded_install_with_another_acclient_is_refused_and_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (net, catalogue) = install_of(&[
+        (
+            "acclient.exe".into(),
+            b"MZ not the end-of-retail client".to_vec(),
+        ),
+        ("Plugins/helper.dll".into(), b"MZ a library".to_vec()),
+    ]);
+    let install = catalogue.install("acclient-6096").unwrap();
+    let place = Place::in_library(&dir.path().join("library"), &install.id);
+    let end = run_install(install, &place, &net, &AtomicBool::new(false), &|_| {});
+    assert!(
+        matches!(&end, End::Failed(why) if why.contains("not acclient 00.00.11.6096")),
+        "{end:?}"
+    );
+    assert!(!place.set.exists(), "nothing half made");
+}
+
+/// Stopped part way, an install's download keeps what it downloaded and leaves no folder; the next
+/// try asks only for the rest.
+#[test]
+fn a_stopped_install_download_keeps_its_archive_and_no_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (net, catalogue) = install_of(&[("acclient.exe".into(), vec![7u8; 300_000])]);
+    let install = catalogue.install("acclient-6096").unwrap();
+    let place = Place::in_library(&dir.path().join("library"), &install.id);
+    let cancel = AtomicBool::new(false);
+    let end = run_install(install, &place, &net, &cancel, &|p| {
+        if p.stage == Stage::Downloading && p.done > 0 {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    });
+    assert_eq!(end, End::Cancelled);
+    assert!(!place.set.exists(), "no half an install");
+    let kept = std::fs::metadata(place.archives.join(&install.archive_names()[0]))
+        .unwrap()
+        .len();
+    assert!(kept > 0, "what was downloaded is kept");
+    net.gets.lock().unwrap().clear();
+    let _ = run_install(install, &place, &net, &AtomicBool::new(false), &|_| {});
+    let gets = net.gets.lock().unwrap().clone();
+    assert!(gets[0].contains(&format!("/{kept}-")), "{gets:?}");
+}
+
+/// The install is never started into a folder of that name the launcher did not leave unfinished,
+/// nor without room on the disk for the archive beside the install; neither touches a file.
+#[test]
+fn an_install_download_leaves_a_folder_there_alone_and_needs_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let (net, catalogue) = install_of(&[("acclient.exe".into(), b"MZ".to_vec())]);
+    let shared = backend(dir.path());
+    let net: Arc<dyn Net> = Arc::new(net);
+    let library = crate::backend::lock(&shared).library_folder();
+    let there = library.join("acclient-6096");
+    std::fs::create_dir_all(&there).unwrap();
+    std::fs::write(there.join("mine.txt"), b"the player's").unwrap();
+    let install = catalogue.install("acclient-6096").unwrap();
+    let why = Backend::start_get_install(&shared, net.clone(), install).unwrap_err();
+    assert!(why.contains("is there already"), "{why}");
+    assert_eq!(
+        std::fs::read(there.join("mine.txt")).unwrap(),
+        b"the player's"
+    );
+    // One that no disk has room for.
+    std::fs::remove_dir_all(&there).unwrap();
+    let mut huge = install.clone();
+    huge.archives[0].unpacked = Some(u64::MAX / 4);
+    let why = Backend::start_get_install(&shared, net, &huge).unwrap_err();
+    assert!(why.contains("needs") && why.contains("GB free"), "{why}");
+    assert!(!there.exists());
+    assert!(crate::backend::lock(&shared)
+        .snapshot()
+        .downloads
+        .status
+        .is_none());
+}
+
+/// The end-of-retail install, when a run has it (`DERETH_TEST_DAT_DIR`), downloaded through the
+/// launcher as the archive holds it: checked, it becomes the retail client, identified as acclient
+/// 00.00.11.6096 with every file of its manifest matching, kept in the launcher's library.
+#[test]
+fn a_downloaded_end_of_retail_install_is_the_retail_client_when_present() {
+    let real = dereth_dat::testing::dat_dir();
+    if !real.join("acclient.exe").is_file() {
+        return;
+    }
+    let build = dereth_launch::install::known_build_by_id("acclient-6096").unwrap();
+    // The program and every file of its manifest; the data files are left out, for size.
+    let files: Vec<(String, Vec<u8>)> = build
+        .manifest
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.split_once(" *"))
+        .map(|(_, path)| (path.to_owned(), std::fs::read(real.join(path)).unwrap()))
+        .collect();
+    let (net, catalogue) = install_of(&files);
+    let dir = tempfile::tempdir().unwrap();
+    let shared = backend(dir.path());
+    let worker = Backend::start_get_install(
+        &shared,
+        Arc::new(net),
+        catalogue.install("acclient-6096").unwrap(),
+    )
+    .unwrap();
+    worker.join().unwrap();
+    let b = crate::backend::lock(&shared);
+    let snap = b.snapshot();
+    assert_eq!(
+        snap.downloads.status.as_ref().map(|s| s.stage),
+        Some("done")
+    );
+    let retail = snap.state.retail.as_ref().expect("the retail client");
+    assert_eq!(retail.client_id, "acclient-6096");
+    assert_eq!(
+        retail.identified_by,
+        dereth_launch::install::IdentifiedBy::ManifestFull
+    );
+    assert_eq!(retail.path, b.library_folder().join("acclient-6096"));
+    assert!(!retail.path.join(INCOMPLETE).exists());
+}
+
+/// One real download of the retail client's install the built-in list offers, from the community's
+/// archive, into a folder of the runner's (`DERETH_TEST_GET_RETAIL_DIR`), checked as the launcher
+/// checks it before use. Never run by default: it reaches the network, fetches about 410 MB and
+/// writes about 1.4 GB.
+#[test]
+#[ignore = "downloads from the community's archive: DERETH_TEST_GET_RETAIL_DIR"]
+fn the_real_retail_install_downloads_from_the_community_archive() {
+    let dir = PathBuf::from(
+        std::env::var("DERETH_TEST_GET_RETAIL_DIR").expect("DERETH_TEST_GET_RETAIL_DIR"),
+    );
+    let catalogue = Catalogue::built_in();
+    let install = dereth_launch::downloads::retail_install(&catalogue).expect("on offer");
+    let place = Place::in_library(&dir, &install.id);
+    let began = std::time::Instant::now();
+    let last = Mutex::new(Stage::Asking);
+    let end = run_install(
+        install,
+        &place,
+        &Https::new(),
+        &AtomicBool::new(false),
+        &|p| {
+            let mut l = last.lock().unwrap();
+            if *l != p.stage {
+                eprintln!(
+                    "{}: {} at {:.1} s",
+                    install.id,
+                    p.stage.name(),
+                    began.elapsed().as_secs_f64()
+                );
+                *l = p.stage;
+            }
+        },
+    );
+    assert_eq!(end, End::Done(None));
+    let inst = dereth_launch::install::check_downloaded_retail(&place.set, 0).unwrap();
+    eprintln!(
+        "{}: {}",
+        inst.display_name(),
+        inst.manifest_result.unwrap().summary()
+    );
+}
 
 /// One real download of a set the built-in list offers, from the community's archive, into a
 /// folder of the runner's: `DERETH_TEST_GET_DATS` names the set, `DERETH_TEST_GET_DATS_DIR` the

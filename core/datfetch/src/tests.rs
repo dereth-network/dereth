@@ -7,7 +7,9 @@ use sha2::{Digest, Sha256};
 
 use crate::archive::Format;
 use crate::mega::FileRef;
-use crate::sources::{ArchiveSource, FileSource, Iterations, Mirror, SetKind, SetSource};
+use crate::sources::{
+    ArchiveSource, FileSource, InstallSource, Iterations, Mirror, SetKind, SetSource,
+};
 use crate::testing::{host, Hosted};
 use crate::{DownloadEnd, FailureKind, Fetch, Next, Step};
 
@@ -334,6 +336,8 @@ fn fixture() -> Fixture {
                 ],
                 files: vec![file("a.dat", &a), file("b.dat", &b)],
                 optional: false,
+                folder: None,
+                unpacked: None,
             },
             ArchiveSource {
                 format: Format::SevenZip,
@@ -344,6 +348,8 @@ fn fixture() -> Fixture {
                 }],
                 files: vec![file("c.dat", &c)],
                 optional: false,
+                folder: None,
+                unpacked: None,
             },
         ],
     };
@@ -664,4 +670,100 @@ fn progress_counts_the_download() {
         (p.stage, p.done, p.total, p.archive, p.archives),
         (crate::Stage::Downloading, 1500, f.cipher.len() as u64, 1, 2)
     );
+}
+
+/// An install's archive as 7-Zip packs one: its folder `1` holding a program (packed under the x86
+/// filter), a library in a folder of its own and an empty file; and a file beside the folder.
+fn install_fixture(
+    program_sha256: Option<String>,
+) -> (InstallSource, Host, BTreeMap<String, Vec<u8>>) {
+    let mut program = content(300_000, 5);
+    for i in (0..program.len()).step_by(29) {
+        program[i] = 0xE8;
+    }
+    let library = content(20_000, 6);
+    let mut w = sevenz_rust2::ArchiveWriter::new(std::io::Cursor::new(Vec::new())).unwrap();
+    w.set_content_methods(vec![
+        sevenz_rust2::EncoderMethod::LZMA2.into(),
+        sevenz_rust2::EncoderMethod::BCJ_X86_FILTER.into(),
+    ]);
+    for dir in ["1", "1/Plugins"] {
+        w.push_archive_entry::<&[u8]>(sevenz_rust2::ArchiveEntry::new_directory(dir), None)
+            .unwrap();
+    }
+    for (name, bytes) in [
+        ("1/acclient.exe", &program[..]),
+        ("1/Plugins/helper.dll", &library[..]),
+        ("1/empty.ini", &b""[..]),
+        ("readme.txt", &b"beside the install"[..]),
+    ] {
+        w.push_archive_entry(sevenz_rust2::ArchiveEntry::new_file(name), Some(bytes))
+            .unwrap();
+    }
+    let seven = w.finish().unwrap().into_inner();
+    let hosted = host("Install1", "install.7z", &seven, 9);
+    let install = InstallSource {
+        id: "test-client".into(),
+        label: "Test client".into(),
+        page: "https://example.com/".into(),
+        archives: vec![ArchiveSource {
+            format: Format::SevenZip,
+            size: seven.len() as u64,
+            mirrors: vec![Mirror {
+                link: hosted.link(),
+                key: None,
+            }],
+            files: vec![FileSource {
+                name: "acclient.exe".into(),
+                size: program.len() as u64,
+                sha256: Some(program_sha256.unwrap_or_else(|| sha(&program))),
+            }],
+            optional: false,
+            folder: Some("1".into()),
+            unpacked: Some((program.len() + library.len()) as u64),
+        }],
+    };
+    let plain = [
+        ("acclient.exe", program),
+        ("Plugins/helper.dll", library),
+        ("empty.ini", Vec::new()),
+    ]
+    .into_iter()
+    .map(|(n, b)| (n.to_owned(), b))
+    .collect();
+    let host = Host {
+        files: vec![hosted],
+        ..Host::default()
+    };
+    (install, host, plain)
+}
+
+/// An install ends as its folder in the archive, whole: every file under it at its path below
+/// it, the program packed under the x86 filter as it was, the empty file too; nothing beside the
+/// folder, and no archive left.
+#[test]
+fn an_install_ends_as_its_folder_whole() {
+    let (install, mut host, plain) = install_fixture(None);
+    let mut disk = Disk::default();
+    let mut fetch = Fetch::install(install, &[]).with_ranges(TEST_RANGE, TEST_WINDOW);
+    assert!(fetch.set().is_none(), "no data set");
+    assert!(matches!(
+        run(&mut fetch, &mut host, &mut disk),
+        Step::Done { .. }
+    ));
+    assert_eq!(disk.files, plain);
+    assert!(disk.archives.is_empty(), "{:?}", disk.archives.keys());
+}
+
+/// An install whose program is not the one listed, by its SHA-256, fails as damaged.
+#[test]
+fn an_install_with_another_program_is_refused() {
+    let (install, mut host, _) = install_fixture(Some("0".repeat(64)));
+    let mut disk = Disk::default();
+    let mut fetch = Fetch::install(install, &[]).with_ranges(TEST_RANGE, TEST_WINDOW);
+    let Step::Failed(f) = run(&mut fetch, &mut host, &mut disk) else {
+        panic!("refused")
+    };
+    assert_eq!(f.kind, FailureKind::Damaged);
+    assert!(f.message.contains("acclient.exe"), "{}", f.message);
 }

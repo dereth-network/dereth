@@ -317,10 +317,7 @@ fn program_file(name: &str) -> String {
 /// `here` that holds the workspace.
 pub fn build_folders(here: &Path) -> Vec<PathBuf> {
     let mut out = vec![here.to_path_buf()];
-    if let Some(workspace) = here
-        .ancestors()
-        .find(|a| a.join("Cargo.toml").is_file() && a.join("dereth/client/Cargo.toml").is_file())
-    {
+    if let Some(workspace) = checkout_of(here) {
         for profile in ["release", "test-release", "debug"] {
             let dir = workspace.join("target").join(profile);
             if !out.contains(&dir) {
@@ -329,6 +326,13 @@ pub fn build_folders(here: &Path) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// The checkout a development launcher in `here` was built in: the folder above it that holds
+/// the workspace.
+pub fn checkout_of(here: &Path) -> Option<&Path> {
+    here.ancestors()
+        .find(|a| a.join("Cargo.toml").is_file() && a.join("dereth/client/Cargo.toml").is_file())
 }
 
 /// The newest build of `program` in `folders`, by when it was written.

@@ -894,7 +894,6 @@ dependencies = [
  "dereth-primitives",
  "dereth-render-params",
  "dereth-ui-overlay",
- "raw-window-handle",
 ]
 
 [[package]]
@@ -971,6 +970,7 @@ dependencies = [
  "dereth-plugin-package",
  "dereth-plugin-template",
  "dereth-primitives",
+ "dereth-retail-start",
  "dereth-world-release",
  "flate2",
  "gilrs",
@@ -1060,6 +1060,15 @@ version = "0.0.0"
 dependencies = [
  "dereth-primitives",
  "glam",
+]
+
+[[package]]
+name = "dereth-retail-start"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+ "toml 1.1.6+spec-1.1.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

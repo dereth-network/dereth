@@ -134,9 +134,7 @@ pub fn preferences_file(
     var: &dyn Fn(&str) -> Option<OsString>,
     client_dir: Option<&Path>,
 ) -> Option<PathBuf> {
-    if let Some(dir) = var(SETTINGS_DIR_VAR).filter(|v| !v.is_empty()) {
-        let dir = PathBuf::from(dir);
-        let dir = client_dir.map_or_else(|| dir.clone(), |c| c.join(&dir));
+    if let Some(dir) = named_settings_dir(var, client_dir) {
         return Some(dir.join(PREFERENCES_FILE));
     }
     if let Some(beside) = client_dir
@@ -146,6 +144,30 @@ pub fn preferences_file(
         return Some(beside);
     }
     client_settings_dir(system, var).map(|d| d.join(PREFERENCES_FILE))
+}
+
+/// The settings folder the Dereth client in `client_dir` keeps its plugins in when the launcher
+/// starts it there, with their stores and what the player enabled: the folder
+/// `DERETH_SETTINGS_DIR` names, else the client's settings folder. A `UserPreferences.ini` in the
+/// client's folder moves its preferences alone, never its plugins, so unlike
+/// [`preferences_file`] this is never the client's own folder.
+#[must_use]
+pub fn settings_folder(
+    system: System,
+    var: &dyn Fn(&str) -> Option<OsString>,
+    client_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    named_settings_dir(var, client_dir).or_else(|| client_settings_dir(system, var))
+}
+
+/// The folder `DERETH_SETTINGS_DIR` names, a relative value taken against the client's folder
+/// (`client_dir`), where the client runs.
+fn named_settings_dir(
+    var: &dyn Fn(&str) -> Option<OsString>,
+    client_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    let dir = PathBuf::from(var(SETTINGS_DIR_VAR).filter(|v| !v.is_empty())?);
+    Some(client_dir.map_or_else(|| dir.clone(), |c| c.join(&dir)))
 }
 
 /// The interface the preferences file at `path` names, read as the client reads it. `None` when
@@ -354,6 +376,42 @@ mod tests {
             Some(client.join("UserPreferences.ini")),
             "an empty one is unset"
         );
+        let _ = std::fs::remove_dir_all(client);
+    }
+
+    /// The folder the client keeps its plugins in, which the retail host shares, follows the
+    /// settings variable as the preferences do, but never a file beside the client: that moves
+    /// the preferences alone.
+    #[test]
+    fn the_plugins_folder_follows_the_settings_variable_but_not_a_file_beside_the_client() {
+        let user = abs("user");
+        let named = abs("named");
+        let client = tmp("interface-plugins-folder");
+        std::fs::create_dir_all(&client).unwrap();
+        let home = [("APPDATA", user.as_str()), ("HOME", user.as_str())];
+        let own = settings_folder(System::HOST, &env(&home), Some(&client)).unwrap();
+        assert!(own.starts_with(&user), "{}", own.display());
+        assert_eq!(
+            Some(own.clone()),
+            preferences_file(System::HOST, &env(&home), Some(&client))
+                .and_then(|p| p.parent().map(Path::to_path_buf))
+        );
+
+        // A portable install's file moves the preferences, not the plugins.
+        std::fs::write(client.join("UserPreferences.ini"), "[UI]\n").unwrap();
+        assert_eq!(
+            settings_folder(System::HOST, &env(&home), Some(&client)),
+            Some(own)
+        );
+
+        // The variable moves both; a relative one is the client's folder's.
+        let with = |dir: &str| {
+            let mut pairs = home.to_vec();
+            pairs.push(("DERETH_SETTINGS_DIR", dir));
+            settings_folder(System::HOST, &env(&pairs), Some(&client))
+        };
+        assert_eq!(with(&named), Some(PathBuf::from(&named)));
+        assert_eq!(with("mine"), Some(client.join("mine")));
         let _ = std::fs::remove_dir_all(client);
     }
 

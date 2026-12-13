@@ -7668,6 +7668,7 @@ dependencies = [
  "dereth-dat",
  "dereth-launch",
  "dereth-plugin-package",
+ "dereth-retail-start",
  "dereth-world-places",
  "flate2",
  "minisign",

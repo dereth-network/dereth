@@ -152,7 +152,8 @@ fn a_macos_launcher_release_is_taken_as_a_bundle_that_keeps_its_program_runnable
     }
 }
 
-/// On Windows the program and the friends library are files in the zip's one folder.
+/// On Windows the program, the friends library and the retail host library are files in the zip's
+/// one folder.
 #[test]
 fn a_windows_launcher_release_is_taken_with_its_friends_library_beside_it() {
     let temp = temp("take-2");
@@ -162,6 +163,7 @@ fn a_windows_launcher_release_is_taken_with_its_friends_library_beside_it() {
         &[
             member("dereth.exe", b"launcher", true),
             member("auberean_friends.dll", b"library", false),
+            member("dereth_plugin_host_retail.dll", b"host", false),
         ],
         1_700_000_000,
     )
@@ -170,6 +172,7 @@ fn a_windows_launcher_release_is_taken_with_its_friends_library_beside_it() {
     let taken = launcher::take(temp.as_path(), t, V, &temp.as_path().join("stage")).unwrap();
     assert_eq!(std::fs::read(taken.bundle).unwrap(), b"launcher");
     assert_eq!(std::fs::read(taken.library).unwrap(), b"library");
+    assert_eq!(std::fs::read(taken.retail_host.unwrap()).unwrap(), b"host");
 }
 
 /// The tree names one version, and only that version's file is ever used: an older one in the same

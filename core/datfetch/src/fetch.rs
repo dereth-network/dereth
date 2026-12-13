@@ -1,11 +1,12 @@
-//! Getting one data set, step by step, with the caller doing the I/O.
+//! Getting one data set, or one client install, step by step, with the caller doing the I/O.
 //!
 //! [`Fetch::step`] says what to do next ([`Step`]): ask the host's API, download a range, read
 //! some of an archive kept so far, empty the files about to be written, or remove an archive. The
 //! caller does it and reports back through the one method each step names. Each archive is
 //! downloaded into storage the caller keeps (the archive's name is [`SetSource::archive_names`]),
 //! checked against the MAC its link carries, unpacked into the set's files, which are checked
-//! against their sizes and hashes, and then removed.
+//! against their sizes and hashes, and then removed. An install's archive is unpacked the same
+//! way, every file of its folder kept at its path below it ([`crate::sources::InstallSource`]).
 //!
 //! An archive is downloaded over several connections at once, each getting one range of it at a
 //! time ([`Fetch::next_range`]). What arrives is handed back for writing in order, so the archive
@@ -19,7 +20,7 @@ use sha2::{Digest, Sha256};
 
 use crate::archive::{ArchiveError, Index, IndexReader, Unpacker, READ_SIZE};
 use crate::mega::{ApiError, FileRef, MacCheck};
-use crate::sources::SetSource;
+use crate::sources::{safe_path, ArchiveSource, InstallSource, SetSource};
 
 /// How many times a download, or the API, is tried again before the fetch gives up.
 pub const ATTEMPTS: u32 = 5;
@@ -62,7 +63,8 @@ pub enum Step {
         offset: u64,
         len: u64,
     },
-    /// Create these files of the set, empty, then call [`Fetch::done`].
+    /// Create these files of the set, empty, then call [`Fetch::done`]. An install's are paths,
+    /// `/`-separated: make the folders they are in first.
     Prepare { files: Vec<String> },
     /// Remove the archive `archive`, then call [`Fetch::done`].
     Remove { archive: String },
@@ -254,10 +256,14 @@ struct Ranges {
     stop: Option<DownloadEnd>,
 }
 
-/// One data set being got.
+/// One data set, or one install, being got.
 #[derive(Debug)]
 pub struct Fetch {
-    set: SetSource,
+    /// The set being got; none for an install.
+    set: Option<SetSource>,
+    /// What the player is told it is.
+    label: String,
+    archives: Vec<ArchiveSource>,
     names: Vec<String>,
     archive: usize,
     mirror: usize,
@@ -283,12 +289,33 @@ impl Fetch {
     /// try before), under [`SetSource::archive_names`]; missing ones are none.
     #[must_use]
     pub fn new(set: SetSource, kept: &[u64]) -> Fetch {
-        let names = set.archive_names();
-        let kept = (0..set.archives.len())
-            .map(|i| kept.get(i).copied().unwrap_or(0).min(set.archives[i].size))
+        let (label, archives, names) =
+            (set.label.clone(), set.archives.clone(), set.archive_names());
+        Fetch::start(Some(set), label, archives, names, kept)
+    }
+
+    /// Get `install`, as [`Fetch::new`] gets a set; its archives are kept under
+    /// [`InstallSource::archive_names`].
+    #[must_use]
+    pub fn install(install: InstallSource, kept: &[u64]) -> Fetch {
+        let names = install.archive_names();
+        Fetch::start(None, install.label, install.archives, names, kept)
+    }
+
+    fn start(
+        set: Option<SetSource>,
+        label: String,
+        archives: Vec<ArchiveSource>,
+        names: Vec<String>,
+        kept: &[u64],
+    ) -> Fetch {
+        let kept = (0..archives.len())
+            .map(|i| kept.get(i).copied().unwrap_or(0).min(archives[i].size))
             .collect();
         let mut f = Fetch {
             set,
+            label,
+            archives,
             names,
             archive: 0,
             mirror: 0,
@@ -318,15 +345,15 @@ impl Fetch {
         self
     }
 
-    /// The set being got.
+    /// The set being got; none when it is an install.
     #[must_use]
-    pub fn set(&self) -> &SetSource {
-        &self.set
+    pub fn set(&self) -> Option<&SetSource> {
+        self.set.as_ref()
     }
 
     /// It cannot be had this way; an optional archive is given up instead, and the set goes on.
     fn fail(&mut self, kind: FailureKind, message: impl Into<String>) {
-        if self.set.archives[self.archive].optional {
+        if self.archives[self.archive].optional {
             self.state = State::Skip(message.into());
             return;
         }
@@ -338,7 +365,7 @@ impl Fetch {
 
     /// The names of the files of archive `i`.
     fn files_of(&self, i: usize) -> Vec<String> {
-        self.set.archives[i]
+        self.archives[i]
             .files
             .iter()
             .map(|f| f.name.clone())
@@ -361,7 +388,7 @@ impl Fetch {
     }
 
     fn size(&self) -> u64 {
-        self.set.archives[self.archive].size
+        self.archives[self.archive].size
     }
 
     /// Start on the current archive: an archive kept whole is checked without asking the host,
@@ -372,7 +399,7 @@ impl Fetch {
         self.redone = false;
         self.file = None;
         if self.kept[self.archive] == self.size() {
-            match self.set.archives[self.archive].mirrors[0].file() {
+            match self.archives[self.archive].mirrors[0].file() {
                 Ok(file) => {
                     self.state = State::Mac {
                         check: Box::new(file.mac()),
@@ -391,12 +418,12 @@ impl Fetch {
     fn next_mirror(&mut self, why: &str) {
         self.mirror += 1;
         self.attempts = 0;
-        if self.mirror >= self.set.archives[self.archive].mirrors.len() {
+        if self.mirror >= self.archives[self.archive].mirrors.len() {
             self.fail(
                 FailureKind::Gone,
                 format!(
                     "{} cannot be downloaded from the archive any more: {why}",
-                    self.set.label
+                    self.label
                 ),
             );
         } else {
@@ -411,7 +438,7 @@ impl Fetch {
         if self.attempts >= ATTEMPTS {
             self.fail(
                 kind,
-                format!("{} could not be downloaded: {why}", self.set.label),
+                format!("{} could not be downloaded: {why}", self.label),
             );
         } else {
             self.state = State::Ask {
@@ -426,7 +453,7 @@ impl Fetch {
         match &mut self.state {
             State::Ask { after_ms } => {
                 let after_ms = *after_ms;
-                let mirror = &self.set.archives[self.archive].mirrors[self.mirror];
+                let mirror = &self.archives[self.archive].mirrors[self.mirror];
                 match mirror.file() {
                     Ok(file) => {
                         self.seq += 1;
@@ -453,7 +480,7 @@ impl Fetch {
             State::Download { url } => {
                 let url = std::mem::take(url);
                 let from = self.kept[self.archive];
-                let to = self.set.archives[self.archive].size;
+                let to = self.archives[self.archive].size;
                 let mut list = Vec::new();
                 let mut at = from;
                 while at < to {
@@ -485,7 +512,7 @@ impl Fetch {
                 }
             }
             State::Mac { pos, .. } => {
-                let len = (self.set.archives[self.archive].size - *pos).min(READ_SIZE);
+                let len = (self.archives[self.archive].size - *pos).min(READ_SIZE);
                 Step::Read {
                     archive,
                     offset: *pos,
@@ -504,11 +531,7 @@ impl Fetch {
                 }),
             },
             State::Prepare(_) => Step::Prepare {
-                files: self.set.archives[self.archive]
-                    .files
-                    .iter()
-                    .map(|f| f.name.clone())
-                    .collect(),
+                files: self.outputs.iter().map(|o| o.name.clone()).collect(),
             },
             State::Unpack(u) => match u.next_read() {
                 Ok(Some((offset, len))) => Step::Read {
@@ -540,7 +563,7 @@ impl Fetch {
                 }
             }
             State::Done => Step::Done {
-                files: (0..self.set.archives.len())
+                files: (0..self.archives.len())
                     .filter(|i| !self.skipped.contains(i))
                     .flat_map(|i| self.files_of(i))
                     .collect(),
@@ -775,10 +798,7 @@ impl Fetch {
         };
         if check.matches() {
             let size = self.size();
-            self.state = State::Index(IndexReader::new(
-                self.set.archives[self.archive].format,
-                size,
-            ));
+            self.state = State::Index(IndexReader::new(self.archives[self.archive].format, size));
         } else if !self.redone {
             // Damaged in transit, or kept from a try that went wrong: once more from the start.
             self.redone = true;
@@ -788,18 +808,48 @@ impl Fetch {
         } else {
             self.fail(
                 FailureKind::Damaged,
-                format!("{} arrived damaged twice", self.set.label),
+                format!("{} arrived damaged twice", self.label),
             );
         }
     }
 
-    /// The archive's index is read: match its members to the files wanted.
+    /// The archive's index is read: match its members to the files wanted. For an archive taken by
+    /// its folder, that is every file under the folder, at its path below it.
     fn plan(&mut self, index: Index) {
-        let files = self.set.archives[self.archive].files.clone();
+        let archive = self.archives[self.archive].clone();
         self.outputs.clear();
         self.members.clear();
-        for f in &files {
-            let Some(m) = index.find(&f.name) else {
+        let mut picked: Vec<(usize, String)> = Vec::new();
+        if let Some(folder) = &archive.folder {
+            let prefix = format!("{folder}/");
+            for (m, member) in index.members.iter().enumerate() {
+                let name = member.name.replace('\\', "/");
+                let Some(path) = name.strip_prefix(&prefix) else {
+                    continue;
+                };
+                // A path that leaves the folder, or one a disk that ignores case would take for
+                // another's, is never written.
+                let clash = picked.iter().any(|(_, p)| p.eq_ignore_ascii_case(path));
+                if !safe_path(path) || clash {
+                    self.fail(
+                        FailureKind::Damaged,
+                        format!("the archive holds a file that cannot be written: {name}"),
+                    );
+                    return;
+                }
+                picked.push((m, path.to_owned()));
+            }
+        }
+        for f in &archive.files {
+            let found = if archive.folder.is_some() {
+                picked
+                    .iter()
+                    .find(|(_, p)| p.eq_ignore_ascii_case(&f.name))
+                    .map(|&(m, _)| m)
+            } else {
+                index.find(&f.name)
+            };
+            let Some(m) = found else {
                 self.fail(
                     FailureKind::Damaged,
                     format!("the archive no longer holds {}", f.name),
@@ -813,11 +863,21 @@ impl Fetch {
                 );
                 return;
             }
+            if archive.folder.is_none() {
+                picked.push((m, f.name.clone()));
+            }
+        }
+        for (m, name) in picked {
+            let sha256 = archive
+                .files
+                .iter()
+                .find(|f| f.name.eq_ignore_ascii_case(&name))
+                .and_then(|f| f.sha256.clone());
             self.members.push((m, self.outputs.len()));
             self.outputs.push(Output {
-                name: f.name.clone(),
-                size: f.size,
-                sha256: f.sha256.clone(),
+                name,
+                size: index.members[m].size,
+                sha256,
                 written: 0,
                 hash: Sha256::new(),
             });
@@ -847,7 +907,7 @@ impl Fetch {
                     .map(|b| format!("{b:02x}"))
                     .collect();
                 if &got != want {
-                    return Some(format!("{} is not the file this set expects", o.name));
+                    return Some(format!("{} is not the file listed", o.name));
                 }
             }
         }
@@ -863,7 +923,7 @@ impl Fetch {
                     self.skipped.push(self.archive);
                 }
                 self.kept[self.archive] = 0;
-                if self.archive + 1 < self.set.archives.len() {
+                if self.archive + 1 < self.archives.len() {
                     self.archive += 1;
                     self.begin_archive();
                 } else {
@@ -897,7 +957,7 @@ impl Fetch {
         Progress {
             stage,
             archive: self.archive + 1,
-            archives: self.set.archives.len(),
+            archives: self.archives.len(),
             done,
             total,
         }
