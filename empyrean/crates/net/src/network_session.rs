@@ -619,6 +619,7 @@ impl NetworkSession {
     }
 
     // ACE: NetworkSession.FlushPackets
+    // ACE upstream: 35002461 (the pin is still 6287abb6).
     /// Stamps and sends every queued packet, caching the sequenced ones for resend.
     fn flush_packets(&mut self, core: &SessionCore, io: &mut NetIo<'_>) {
         while let Some(mut packet) = self.packet_queue.pop_front() {
@@ -652,20 +653,24 @@ impl NetworkSession {
             }
 
             let is_nak = packet.has_flag(PacketFlags::REQUEST_RETRANSMIT);
+            let is_reject_retransmit = packet.has_flag(PacketFlags::REJECT_RETRANSMIT);
 
             // "If we are only ACKing, then we don't seem to have to increment the sequence"
-            packet.header.seq_id = if packet.flags() == PacketFlags::ACK_SEQUENCE || is_nak {
-                cd.packet_sequence.current_value
-            } else {
-                cd.packet_sequence.next_value()
-            };
+            // "The same goes for a NAK and for the reject of one: with a cleartext checksum they
+            // take no key, and the client takes the next key with every new sequence number"
+            packet.header.seq_id =
+                if packet.flags() == PacketFlags::ACK_SEQUENCE || is_nak || is_reject_retransmit {
+                    cd.packet_sequence.current_value
+                } else {
+                    cd.packet_sequence.next_value()
+                };
             packet.header.rec_id = self.server_id;
             packet.header.iteration = 0x01;
             packet.header.interval = portal_year_ticks_u16(io.now.portal_year_ticks);
 
             let sequence = packet.header.seq_id;
             self.send_packet(&mut packet, core, io);
-            if sequence >= 2 && !is_nak {
+            if sequence >= 2 && !is_nak && !is_reject_retransmit {
                 // `cachedPackets.TryAdd`: an existing entry for the sequence is kept.
                 self.cached_packets.entry(sequence).or_insert(packet);
             }

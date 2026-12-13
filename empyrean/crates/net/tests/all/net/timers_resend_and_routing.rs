@@ -642,3 +642,105 @@ fn a_nak_in_an_encrypted_packet_is_answered_and_the_rest_handled() {
     assert_eq!(resent.fragments, original.fragments);
     assert_eq!(net.statistics().c2s_requests_for_retransmit_aggregate, 1);
 }
+
+/// The server's `RejectRetransmit` goes out in clear, so it takes no checksum key, and the client
+/// takes a key for every new sequence number: the packet repeats the current sequence, as an ACK
+/// does, and is not kept for a resend. Every packet after it still verifies under the client's
+/// own key for its sequence.
+#[test]
+fn a_reject_retransmit_takes_no_sequence_and_later_packets_still_verify() {
+    use dereth_transport::session::SequenceWindow;
+    use dereth_transport::wire::ParsedPacket;
+    use empyrean_net::{AccountSelect, ServerNet};
+
+    /// Every packet the server sends at `at`, each checked by the client's receive window.
+    fn receive(
+        net: &mut ServerNet,
+        window: &mut SequenceWindow,
+        at: ClockSnapshot,
+    ) -> Vec<ParsedPacket> {
+        let out: Vec<_> = net.poll(at).collect();
+        let packets = parse_all(&out);
+        for p in &packets {
+            let verdict = window.accept(&p.header, |key| p.checksum_ok(key));
+            assert!(verdict.is_ok(), "sequence {}: {verdict:?}", p.header.seq_id);
+        }
+        packets
+    }
+
+    let mut net = server(Default::default());
+    let from = client_addr(62, 40_000);
+    let mut now = ClockSnapshot::at_seconds(1.0);
+    net.on_datagram(
+        PortKind::C2S,
+        from,
+        &login_request_datagram("reject", "pw", "1802"),
+        now,
+    );
+    let Some(Event::LoginRequest { session, .. }) = net.events().next() else {
+        panic!("login request")
+    };
+    assert_eq!(
+        net.account_select_callback(session, now),
+        AccountSelect::Continue
+    );
+    net.accept_login(session, 1, "reject".into(), 1);
+    let out: Vec<_> = net.poll(now).collect();
+    let (_, cr, _) = crate::common::find_connect_request(&out).expect("ConnectRequest");
+    net.on_datagram(
+        PortKind::S2C,
+        from,
+        &connect_response_datagram(cr.cookie, session.client_id),
+        now,
+    );
+    // The client's receive window over the server's key stream; a new connection starts it at 1.
+    let mut window = SequenceWindow::new(cr.seeds().server_to_client);
+    window.highest_id_received = 1;
+    let send_message = |net: &mut ServerNet| {
+        net.send(
+            session,
+            OutboundMessage {
+                group: GameMessageGroup::UIQueue,
+                data: message(0xF7B0, 40),
+            },
+        );
+    };
+    now = now.advanced(Duration::from_millis(10));
+    let mut received = receive(&mut net, &mut window, now);
+    send_message(&mut net);
+    now = now.advanced(Duration::from_millis(10));
+    received.extend(receive(&mut net, &mut window, now));
+    let current = received
+        .iter()
+        .map(|p| p.header.seq_id)
+        .max()
+        .expect("packets");
+    assert_eq!(current, 3, "the TimeSync, then the message");
+
+    let nak = client_packet(
+        session.client_id,
+        0,
+        &[(PacketFlags::REQUEST_RETRANSMIT, seq_list(&[999]))],
+    );
+    net.on_datagram(PortKind::C2S, from, &nak, now);
+    now = now.advanced(Duration::from_millis(10));
+    let reject = receive(&mut net, &mut window, now)
+        .into_iter()
+        .find(|p| p.header.header.contains(PacketFlags::REJECT_RETRANSMIT))
+        .expect("a RejectRetransmit");
+    send_message(&mut net);
+    now = now.advanced(Duration::from_millis(10));
+    let next = receive(&mut net, &mut window, now);
+
+    assert!(!reject.header.header.is_encrypted());
+    assert_eq!(reject.header.seq_id, current, "the current sequence again");
+    assert_eq!(next[0].header.seq_id, current + 1);
+    assert_eq!(
+        net.session(session)
+            .expect("live")
+            .network
+            .cached_sequences(),
+        vec![2, 3, 4],
+        "the reject is not kept for a resend"
+    );
+}
