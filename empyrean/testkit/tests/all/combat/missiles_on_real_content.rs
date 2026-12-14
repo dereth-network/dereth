@@ -286,6 +286,7 @@ mod real {
         let mut attacks = 0;
         let mut dones = 0;
         let mut closest = f32::MAX;
+        let full = b.health(b.g).unwrap_or(0);
         while b
             .ts
             .world
@@ -295,6 +296,11 @@ mod real {
         {
             if b.ts.seconds() - start >= 60.0 {
                 break;
+            }
+            // kept alive: a drudge swinging at its own speed (V593) outlasts a new character's
+            // darts, and what is shown here is where the missiles go, not who wins
+            if b.health(b.g).unwrap_or(0) < full / 2 {
+                b.admin_command("@heal");
             }
             let done =
                 decode::all_of::<CombatHandleAttackDoneEvent>(&b.ts.received_raw(id)[mark..]).len();
