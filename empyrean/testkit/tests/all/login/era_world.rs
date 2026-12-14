@@ -100,6 +100,14 @@ mod era_real {
     }
 
     fn enter_and_move(mut l: Loop) -> Loop {
+        // the run below checks the motion correction sends nothing back: without the half-second
+        // heartbeat of the player's own position, which would (`position_cadence` covers it)
+        assert!(empyrean_world::managers::property_manager::modify_bool(
+            &l.ts.world,
+            "player_own_position_heartbeat",
+            false
+        ));
+        empyrean_world::world_objects::player_tick::refresh_movement_options(&mut l.ts.world);
         let rules = l.ts.world.era;
         assert_eq!(
             rules.id,
