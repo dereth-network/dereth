@@ -56,7 +56,8 @@
 //!     or the rule it broke.
 //!   - `{"token": …, "op": "pack"}`: the items the pack's grid showed at the last frame and where,
 //!     `{"ok": true, "pack": [{"item", "x", "y", "width", "height"}]}` in the pixels the client
-//!     draws in, or null while it shows none.
+//!     draws in, or null while it shows none: each slot's item the one the client finds at its
+//!     middle, as a press there takes it.
 //!   - `{"token": …, "op": "snapshot"}`: what the plugins' windows showed at the last frame (the
 //!     screen, each window and where it was drawn, the host's question and its buttons while one
 //!     is up, the bar, the places a press acts on, and what the drawing has done), answered

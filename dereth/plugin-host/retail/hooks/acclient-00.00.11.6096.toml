@@ -194,6 +194,16 @@ fields = { items = 0x608, items_count = 0x610, item = 0x5FC }
 values = { method = 3 }
 what = "A list of items' hearing of its elements' messages, its own method by its place among them, which tells a list of items from any other element; the list keeps its slots' elements as a list (its first slot and its count at these places), and each slot the number of the item it shows at the last place."
 
+[[entry]]
+name = "list-item-at-point"
+kind = "call"
+group = "test.drag"
+address = 0x0046E360
+signature = "8B 54 24 04 56 57 8B F1 8B 4C 24 10 8D 44 24 10 50 51 52 8B CE 33 FF E8"
+convention = "thiscall"
+arguments = 2
+what = "Finds the element a list shows at a point, from the list's own corner, as a press there finds it; none where it shows none."
+
 # A test's look at the main chat (found by its number with find-ui-element): the lines the player entered in
 # its chat bar, which the up key brings back. Read only, and only with a test's depth probe.
 

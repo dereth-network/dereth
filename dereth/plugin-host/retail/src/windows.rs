@@ -248,6 +248,8 @@ type QuestionAsked = unsafe extern "thiscall" fn(*mut c_void, u32, u32, *mut c_v
 type PluginListAsked = unsafe extern "thiscall" fn(*mut c_void, u32) -> u32;
 type PluginAsked = unsafe extern "thiscall" fn(*mut c_void, u32, *mut c_void) -> u32;
 type FindElement = unsafe extern "thiscall" fn(*mut c_void, u32) -> *mut c_void;
+/// A list's element at a point from its own corner (`list-item-at-point`).
+type ItemAtPoint = unsafe extern "thiscall" fn(*mut c_void, i32, i32) -> *mut c_void;
 type DisplaySize = unsafe extern "thiscall" fn(*mut c_void) -> i32;
 type PlaceView = unsafe extern "thiscall" fn(*mut c_void, i32, i32);
 type ForceDisplay = unsafe extern "C" fn(u32, u32, u32);
@@ -544,11 +546,15 @@ struct PackPlaces {
     left: usize,
     top: usize,
     edges: [usize; 4],
+    /// The list's own finding of the element at a point, as a press finds it.
+    at_point: usize,
 }
 
 impl PackPlaces {
     /// Each item the grid shows, with its slot's place and size; none while there is no grid on
-    /// the screen.
+    /// the screen. The item is the one the client finds at the slot's middle, as a press there
+    /// finds it, which is not always the one the slot's own record names; a slot where the client
+    /// finds nothing is left out.
     fn slots(&self) -> Option<Vec<crate::hooks::PackSlot>> {
         // SAFETY: the table's `ui-elements` read, checked through its anchor: null until the
         // interface exists.
@@ -586,14 +592,17 @@ impl PackPlaces {
                 return Some(Vec::new());
             }
             let at = |base: *mut c_void, o: usize| *((base as usize + o) as *const i32);
+            let at_point: ItemAtPoint = std::mem::transmute(self.at_point);
+            #[allow(clippy::cast_possible_wrap)]
+            // LINT-OK: the screen's place is a whole number the client keeps unsigned, read signed.
+            let (gx, gy) = (left(grid) as i32, top(grid) as i32);
             let mut out = Vec::new();
             for k in 0..count {
                 let slot = *list.add(k);
                 if slot.is_null() {
                     continue;
                 }
-                let item = *((slot as usize + self.item) as *const u32);
-                if item == 0 {
+                if *((slot as usize + self.item) as *const u32) == 0 {
                     continue;
                 }
                 #[allow(clippy::cast_precision_loss, clippy::cast_possible_wrap)]
@@ -604,6 +613,18 @@ impl PackPlaces {
                     (at(slot, self.edges[2]) - at(slot, self.edges[0])) as f32,
                     (at(slot, self.edges[3]) - at(slot, self.edges[1])) as f32,
                 );
+                // The item a press at the slot's middle takes: the list's own finding there.
+                #[allow(clippy::cast_possible_truncation)]
+                // LINT-OK: a place on the screen, whole pixels.
+                let (mx, my) = ((x + w / 2.0) as i32 - gx, (y + h / 2.0) as i32 - gy);
+                let found = at_point(grid, mx, my);
+                if found.is_null() {
+                    continue;
+                }
+                let item = *((found as usize + self.item) as *const u32);
+                if item == 0 {
+                    continue;
+                }
                 out.push((item, x, y, w, h));
             }
             Some(out)
@@ -633,6 +654,7 @@ fn pack_places(table: &Table, at: &dyn Fn(&str) -> Option<usize>) -> Option<Pack
             field(find, "right")?,
             field(find, "bottom")?,
         ],
+        at_point: at("list-item-at-point")?,
     })
 }
 
