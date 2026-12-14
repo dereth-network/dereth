@@ -1550,9 +1550,29 @@ mod real_content {
                 .map(|m| guid_in(m))
                 .collect::<Vec<u32>>()
         };
+        // ACE started the character in its area's first Training Academy and we in any of them
+        // (V587). The Academies hold the same instances, so ours are the ones of the landblock it
+        // started in, compared by their number within it (a static's id is its landblock and
+        // that number).
         let theirs_statics = statics(&theirs, &tokens(&theirs, recorded_player));
         assert!(!theirs_statics.is_empty());
-        assert_eq!(statics(&ours, &ours_tokens), theirs_statics);
+        let ours_statics = statics(&ours, &ours_tokens);
+        let start_landblock = ts
+            .world
+            .objects
+            .get(ObjectGuid::new(guid))
+            .and_then(|p| p.get_position(PositionType::Location))
+            .expect("the player's location")
+            .cell()
+            >> 16;
+        assert!(
+            ours_statics
+                .iter()
+                .all(|&s| (s >> 12) & 0xFFFF == start_landblock),
+            "our statics are the start landblock's ({start_landblock:04X}): {ours_statics:08X?}"
+        );
+        let number = |v: &[u32]| v.iter().map(|&s| s & 0xFFF).collect::<Vec<u32>>();
+        assert_eq!(number(&ours_statics), number(&theirs_statics));
 
         let pd = |v: &[Vec<u8>]| -> LoginPlayerDescription {
             let m = v

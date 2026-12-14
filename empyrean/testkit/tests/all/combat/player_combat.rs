@@ -1627,8 +1627,16 @@ mod recorded_content_real {
             target: ObjectId(drudge.full()),
         });
         l.advance(0.5);
+        // the answer, and the target's health again if the player's heartbeat fell in these
+        // 0.5 s (`Player.HandleTargetVitals`): the drudge's, full
         let answers = l.since::<CombatQueryHealthResponse>(mark);
-        assert_eq!(answers.len(), 1, "the QueryHealth answer");
+        assert!(
+            !answers.is_empty()
+                && answers
+                    .iter()
+                    .all(|a| a.object.0 == drudge.full() && (a.health - 1.0).abs() < f32::EPSILON),
+            "the QueryHealth answer: {answers:?}"
+        );
         fight(&mut l, drudge);
         let updates = l.since::<CombatQueryHealthResponse>(mark);
         assert!(

@@ -85,7 +85,8 @@ pub(crate) mod real {
     /// `SpellId.Vitae`.
     pub(crate) const VITAE: u32 = 666;
 
-    /// The chargen spawn of start area 0 (Holtburg: the Training Academy).
+    /// The first chargen spawn of start area 0 (Holtburg: the first Training Academy, ACE's start;
+    /// a new character starts there or in a copy of it).
     pub(crate) const ACADEMY_CELL: u32 = 0x8602_01AD;
 
     /// `MotionCommand.WalkForward` and `RunForward`, `HoldKey.None` and `HoldKey.Run`.
@@ -681,13 +682,21 @@ pub(crate) mod real {
             );
         }
 
-        // PlayerFactory: Location and Sanctuary are the start area's first location
-        let start = l.ts.world.dats.portal_dat().char_gen().starter_areas[0].locations[0];
+        // PlayerFactory: Location and Sanctuary are one of the start area's locations (ACE's
+        // first; any of them, V587), its first Training Academy or a copy of it
+        let area = &l.ts.world.dats.portal_dat().char_gen().starter_areas[0];
+        assert_eq!(area.locations[0].cell.0, ACADEMY_CELL);
         let at = l.location();
-        assert_eq!((start.cell.0, at.cell()), (ACADEMY_CELL, ACADEMY_CELL));
-        assert_eq!(
-            (at.position_x, at.position_y),
-            (start.frame.origin.x, start.frame.origin.y)
+        assert!(
+            area.locations.iter().any(|start| (
+                start.cell.0,
+                start.frame.origin.x,
+                start.frame.origin.y
+            ) == (at.cell(), at.position_x, at.position_y)),
+            "starts at {:08X} {} {}, none of the area's locations",
+            at.cell(),
+            at.position_x,
+            at.position_y
         );
         let sanctuary =
             l.ts.world
@@ -697,7 +706,7 @@ pub(crate) mod real {
                 .expect("a Sanctuary");
         assert_eq!(
             (sanctuary.cell(), sanctuary.position_x, sanctuary.position_y),
-            (ACADEMY_CELL, at.position_x, at.position_y)
+            (at.cell(), at.position_x, at.position_y)
         );
         // starter gear: the Heavy Weapons dirk and the Healing kit, in the pack
         let pack = l.inventory_wcids();
@@ -729,7 +738,7 @@ pub(crate) mod real {
         l.advance(0.3);
         assert_eq!(
             (l.location().cell(), l.location().position_x),
-            (ACADEMY_CELL, a.position_x),
+            (start.cell(), a.position_x),
             "walked 1 m"
         );
 
@@ -789,7 +798,7 @@ pub(crate) mod real {
             1,
             "the jump's VectorUpdate"
         );
-        assert_eq!(l.location().cell(), ACADEMY_CELL, "landed in the hall");
+        assert_eq!(l.location().cell(), start.cell(), "landed in the hall");
         l.assert_all_decode(0, "2. walk, run, jump");
     }
 

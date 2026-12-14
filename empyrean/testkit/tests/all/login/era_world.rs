@@ -128,15 +128,28 @@ mod era_real {
             l.ts.world.objects.get(l.g).and_then(|o| {
                 o.get_property(empyrean_entity::enums::PropertyBool::RecallsDisabled)
             });
+        // One of the selected area's creation locations (V587): ACE's first, or a copy of it.
+        let one_of_the_areas = |cell: u32| {
+            l.ts.world.dats.portal_dat().char_gen().starter_areas[0]
+                .locations
+                .iter()
+                .any(|start| start.cell.0 == cell)
+        };
         match rules.start_positions {
             StartPositions::AtCharGenLocation | StartPositions::FromWorld => {
-                let dats = l.ts.world.dats.portal_dat();
-                let first = &dats.char_gen().starter_areas[0].locations[0];
-                assert_eq!(at.cell(), first.cell.0, "the selected creation location");
+                assert!(
+                    one_of_the_areas(at.cell()),
+                    "the selected creation location, not {:08X}",
+                    at.cell()
+                );
                 assert_eq!(recalls_disabled, None, "recalls are enabled");
             }
             StartPositions::FromCharGen => {
-                assert_eq!(at.cell(), ACADEMY_CELL, "the Training Academy");
+                assert!(
+                    one_of_the_areas(at.cell()),
+                    "a Training Academy, not {:08X}",
+                    at.cell()
+                );
                 assert_eq!(recalls_disabled, Some(true));
             }
             StartPositions::Towns(towns) => {

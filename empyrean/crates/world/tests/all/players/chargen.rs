@@ -2594,7 +2594,7 @@ mod real_content {
     }
 
     /// A character created in each starter area starts where the pack's era says: on the end of
-    /// retail in the area's first location with recalls disabled; on an era with listed towns
+    /// retail in one of the area's locations (V587) with recalls disabled; on an era with listed towns
     /// outdoors in the town's landblocks, on a cell the dats have, with recalls enabled.
     /// Divergence: V386
     #[test]
@@ -2632,7 +2632,11 @@ mod real_content {
                 empyrean_common::era::StartPositions::AtCharGenLocation
                 | empyrean_common::era::StartPositions::FromWorld
                 | empyrean_common::era::StartPositions::FromCharGen => {
-                    assert_eq!(cell, area.locations[0].cell.0, "{}", area.name);
+                    assert!(
+                        area.locations.iter().any(|l| l.cell.0 == cell),
+                        "{} starts in {cell:08X}, none of its locations",
+                        area.name
+                    );
                 }
                 empyrean_common::era::StartPositions::Towns(towns) => {
                     let town = empyrean_common::era::StartPositions::town(towns, &area.name);
@@ -2828,7 +2832,12 @@ mod real_content {
             .unwrap()
             .get(&PositionType::Location)
             .unwrap();
-        assert_eq!(loc.obj_cell_id, area.locations[0].cell.0);
+        // ACE starts it at the area's first location; we at any of them (V587).
+        assert!(
+            area.locations.iter().any(|l| l.cell.0 == loc.obj_cell_id),
+            "starts in {:08X}, none of the area's locations",
+            loc.obj_cell_id
+        );
         let (inventory, wielded) = possessions(&w, guid);
         assert!(!inventory.is_empty());
         assert!(!wielded.is_empty() || r.heritage_group == 6);
