@@ -28,7 +28,8 @@ is `ci tier1 --game auberean`.
   your branch's upstream when it tracks another branch, and the branches named in
   `XTASK_BASE_CANDIDATES` (separated by spaces): the one your branch has the fewest commits beyond.
   When a crate the web client builds changed, it also runs CI's clippy over the browser clients
-  for `wasm32-unknown-unknown`, which needs zig as building the web client does. It never runs
+  for `wasm32-unknown-unknown`, which needs zig 0.15 or later on the path (or named by `ZIG`), as
+  building the web client does; without it the check fails and says how to install it. It never runs
   the tests on a graphics device: for a changed crate that has them, it prints the command.
 - **`ci tier0` is exactly what CI runs. Run it before you push.** It builds everything, runs every
   test that needs no game data, clippy with every warning an error (over the tests that need the

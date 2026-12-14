@@ -239,25 +239,50 @@ fn target_rustflags(flags: &[String]) -> String {
     )
 }
 
+/// The zig the plugin engine's browser build needs, and how to get it.
+const ZIG_NEEDED: &str =
+    "the web client's plugin engine is C++ built for the browser with zig 0.15 or \
+     later; install it (Windows: `winget install --exact --id zig.zig`; macOS: `brew install zig`; \
+     Linux: https://ziglang.org/download/) and put it on the path, or name it with ZIG";
+
 /// zig's library folder, from `zig env`: where its C and C++ headers and its copies of the LLVM
 /// runtime sources are.
 fn zig_lib_dir(zig: &str) -> Result<PathBuf, String> {
-    let out = Command::new(zig).arg("env").output().map_err(|e| {
-        format!(
-            "the web client's plugin engine is C++ built for the browser with zig (0.15 or later): \
-             put zig on the path, or name it with ZIG ({e})"
-        )
-    })?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let line = text
-        .lines()
-        .find(|l| l.contains(".lib_dir"))
-        .ok_or_else(|| format!("`{zig} env` names no lib_dir"))?;
-    let dir = line
-        .split('"')
-        .nth(1)
-        .ok_or_else(|| format!("`{zig} env`: {line}"))?
-        .replace("\\\\", "\\");
+    let out = Command::new(zig)
+        .arg("env")
+        .output()
+        .map_err(|e| format!("{ZIG_NEEDED} (running `{zig}`: {e})"))?;
+    zig_env_lib_dir(zig, &String::from_utf8_lossy(&out.stdout))
+}
+
+/// The library folder in `zig env`'s output `text`, once its version is 0.15 or later. zig 0.15
+/// prints a ZON struct (`.lib_dir = "…"`); older ones print JSON (`"lib_dir": "…"`), and are refused
+/// by their version.
+fn zig_env_lib_dir(zig: &str, text: &str) -> Result<PathBuf, String> {
+    let field = |name: &str| {
+        text.lines()
+            .find(|l| {
+                let key = l.trim_start().trim_start_matches(['.', '"']);
+                key.starts_with(name)
+                    && key[name.len()..]
+                        .trim_start_matches('"')
+                        .trim_start()
+                        .starts_with(['=', ':'])
+            })
+            .and_then(|l| l.split_once(['=', ':']).map(|(_, v)| v))
+            .and_then(|v| v.split('"').nth(1))
+            .map(|v| v.replace("\\\\", "\\"))
+    };
+    let version =
+        field("version").ok_or_else(|| format!("`{zig} env` names no version; {ZIG_NEEDED}"))?;
+    let mut parts = version
+        .split(['.', '-', '+'])
+        .map(|p| p.parse::<u32>().unwrap_or(0));
+    let (major, minor) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    if (major, minor) < (0, 15) {
+        return Err(format!("`{zig}` is zig {version}; {ZIG_NEEDED}"));
+    }
+    let dir = field("lib_dir").ok_or_else(|| format!("`{zig} env` names no lib_dir"))?;
     Ok(PathBuf::from(dir))
 }
 
@@ -1064,6 +1089,41 @@ mod tests {
         vars.iter()
             .find(|(k, _)| k == name)
             .map_or("", |(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn zig_0_15_names_its_library_folder_in_its_zon_env() {
+        let text = ".{\n    .zig_exe = \"C:\\\\z\\\\zig.exe\",\n    .lib_dir = \"C:\\\\z\\\\lib\",\n    \
+                    .std_dir = \"C:\\\\z\\\\lib\\\\std\",\n    .version = \"0.15.2\",\n    .env = .{\n        \
+                    .ZIG_LIB_DIR = null,\n    },\n}\n";
+        assert_eq!(zig_env_lib_dir("zig", text), Ok(PathBuf::from(r"C:\z\lib")));
+        let dev = "{\n \"lib_dir\": \"/opt/zig/lib\",\n \"version\": \"0.16.0-dev.1+abc\"\n}\n";
+        assert_eq!(
+            zig_env_lib_dir("zig", dev),
+            Ok(PathBuf::from("/opt/zig/lib"))
+        );
+    }
+
+    #[test]
+    fn an_older_zig_is_refused_by_its_version_with_how_to_install_a_newer_one() {
+        let text = "{\n \"zig_exe\": \"/usr/bin/zig\",\n \"lib_dir\": \"/usr/lib/zig\",\n \
+                    \"std_dir\": \"/usr/lib/zig/std\",\n \"version\": \"0.14.1\"\n}\n";
+        let e = zig_env_lib_dir("zig", text).expect_err("0.14 is too old");
+        assert!(
+            e.contains("zig 0.14.1") && e.contains("0.15 or later"),
+            "{e}"
+        );
+        assert!(
+            e.contains("winget install --exact --id zig.zig") && e.contains("brew install zig"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn a_missing_zig_says_how_to_install_it() {
+        let e = zig_lib_dir("C:/no/such/zig.exe").expect_err("no zig there");
+        assert!(e.contains("winget install --exact --id zig.zig"), "{e}");
+        assert!(e.contains("name it with ZIG"), "{e}");
     }
 
     #[test]
