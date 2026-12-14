@@ -542,6 +542,13 @@ impl PhysicsWorld {
         self.cell_mut(cell).restriction_obj = obj;
     }
 
+    /// The house whose barrier fences `cell` ([`Self::set_cell_restriction`]); `None` where none
+    /// does, or the world holds no such cell.
+    #[must_use]
+    pub fn cell_restriction(&self, cell: CellId) -> Option<ObjectId> {
+        self.cells.get(&cell.0).and_then(|c| c.restriction_obj)
+    }
+
     /// The cells whose house refuses `mover` now: those a move's entry check would stop it at,
     /// among the cells whose gate keeper is in the world with its game record. None for a mover
     /// with no game record, one that is not a player, or one that bypasses restrictions. A cell

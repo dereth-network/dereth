@@ -9,7 +9,10 @@
 //! `0x8602_0110`, `0x8602_0120`), an outdoor crossing, and the `seen_outside` cell `0x2E6C_0381`.
 //! The ungated arm is also the station for the player's own room held off the window's block:
 //! the window walked off the academy leaves its block beyond the scenery it grows, and the room the
-//! player stands in, with the rooms it sees, is held and drawn all the same.
+//! player stands in, with the rooms it sees, is held and drawn all the same. Rooms held so in a
+//! block of houses' rooms (`0x5360`) are fenced by their houses' barriers, and their scripted
+//! statics' live objects are brought up, as the block's own bake would have them, and both go
+//! with the rooms when they are let go.
 //! Fixture: the retail dats and a census of their cells; fails without them or a device.
 //!
 //! Sections of this module:
@@ -263,6 +266,195 @@ fn the_academy_rooms_draw_and_the_window_stays_on_their_own_block() {
             "the gated arm painted only {} pixels; the window is right but the room is not \
              being drawn",
             after.painted
+        );
+    }
+}
+
+/// A house's room authored two blocks south of its own block and never seen from outdoors, which
+/// sees 33 rooms, six of them fenced by their house and one with a scripted static.
+const HOUSE_ROOM: u32 = 0x5360_0274;
+/// Another of the block's rooms, which sees 17, two of them fenced.
+const OTHER_HOUSE_ROOM: u32 = 0x5360_025D;
+const HOUSES: u16 = 0x5360;
+
+/// A room's record off the dat.
+fn room(store: &RetailDatStore, cell: u32) -> EnvCell {
+    let id = dereth_primitives::DataId(cell);
+    let bytes = store
+        .read_typed(DbType::Cell, id)
+        .expect("the cell is in the dat");
+    EnvCell::decode_payload(id, &bytes).expect("it decodes")
+}
+
+/// The house each of `rooms` is fenced by, off the dat, for those fenced.
+fn fences(
+    store: &RetailDatStore,
+    rooms: &std::collections::BTreeSet<u32>,
+) -> std::collections::BTreeMap<u32, u32> {
+    rooms
+        .iter()
+        .filter_map(|&c| {
+            room(store, c)
+                .restriction_obj
+                .filter(|o| *o != 0)
+                .map(|o| (c, o))
+        })
+        .collect()
+}
+
+/// Those of `rooms` that hold a static whose setup runs a script of its own, off the dat.
+fn scripted(
+    store: &RetailDatStore,
+    rooms: &std::collections::BTreeSet<u32>,
+) -> std::collections::BTreeSet<u32> {
+    let runs_a_script = |id: dereth_primitives::DataId| {
+        id.0 >> 24 == 0x02
+            && store
+                .read_typed(DbType::Setup, id)
+                .ok()
+                .and_then(|b| dereth_assets::Setup::decode_payload(id, &b).ok())
+                .is_some_and(|s| s.default_script_id.0 != 0)
+    };
+    rooms
+        .iter()
+        .copied()
+        .filter(|&c| {
+            room(store, c)
+                .static_objects
+                .iter()
+                .any(|e| runs_a_script(e.id))
+        })
+        .collect()
+}
+
+/// Behaviour: rendering.indoor.the-players-room-and-what-it-sees-are-held-whatever-block-owns-them
+///
+/// **The rooms held for the player are fenced, and their flames burn.** The ungated arm walks the
+/// window off a block of houses' rooms, so the rooms the player stands in and sees are held for the
+/// player: each is fenced by its house's barrier as the dat names it, and each room with a
+/// scripted static has its live objects. The player moves to another room that sees fewer of
+/// them, and then outdoors: the rooms let go take their barriers and their live objects with them,
+/// and those still held keep theirs.
+#[test]
+fn the_rooms_held_for_the_player_keep_their_barriers_and_their_scripted_statics() {
+    let store = store();
+    let mut gpu = crate::common::test_gpu(W, H);
+    let region = dereth_world_data::landblock::load_region(&store).expect("the region decodes");
+    let cfg = SceneConfig {
+        landblock: HOUSES,
+        start_cell: Some(CellId(HOUSE_ROOM)),
+        time_of_day: Some(0.1),
+        indoor_viewpoint_gate: false,
+        ..SceneConfig::default()
+    };
+    let mut scene = WorldScene::load(&store, &mut gpu, cfg).expect("the scene loads");
+    scene
+        .attach_character(&store, &region, &mut gpu)
+        .expect("the body is created");
+    let mut stream = ObjectStream::new();
+    let mut t = 0.0;
+    let mut frames = |scene: &mut WorldScene, gpu: &mut Gpu| {
+        for _ in 0..6 {
+            t += dereth_client_runtime::platform::clock::HEADLESS_STEP;
+            scene
+                .sync_objects(&store, gpu, &mut stream)
+                .expect("sync_objects");
+            scene.update(
+                dereth_client_runtime::camera::CameraInput::default(),
+                CharacterInput::default(),
+                LocalTime(t),
+                1.0 / 30.0,
+            );
+            scene.stream(&store, gpu).expect("stream");
+        }
+    };
+    let base = u32::from(HOUSES) << 16;
+    let of_the_block = |c: u32| c & 0xFFFF_0000 == base && c & 0xFFFF >= 0x100;
+    // The block's rooms held, those the body's physics fences and by which house, and the rooms
+    // whose scripted statics have live objects.
+    type Seen = (
+        std::collections::BTreeSet<u32>,
+        std::collections::BTreeMap<u32, u32>,
+        std::collections::BTreeSet<u32>,
+    );
+    let seen = |scene: &WorldScene| -> Seen {
+        let held: std::collections::BTreeSet<u32> = scene
+            .draw
+            .interior_looks()
+            .keys()
+            .map(|c| c.0)
+            .filter(|&c| of_the_block(c))
+            .collect();
+        let body = scene.character.as_ref().expect("a body");
+        let fenced = (0x0100..0x1000_u32)
+            .map(|k| base | k)
+            .filter_map(|c| body.world.cell_restriction(CellId(c)).map(|o| (c, o.0)))
+            .collect();
+        let hosts = scene
+            .draw
+            .emitter_host_cells()
+            .into_iter()
+            .map(|c| c.0)
+            .filter(|&c| of_the_block(c))
+            .collect();
+        (held, fenced, hosts)
+    };
+
+    frames(&mut scene, &mut gpu);
+    let window = scene.viewer_block().expect("the window has a block");
+    let own = block_xy(HOUSES);
+    assert!(
+        (window.0 - own.0).abs().max((window.1 - own.1).abs()) >= 2,
+        "the premise: the window {window:?} is off the houses' block {own:?}"
+    );
+    // Outdoors on the window's block, where no room is held for the player.
+    #[allow(clippy::cast_sign_loss)] // a window block index, 0..=254
+    let outdoors = Position::new(
+        CellId(((window.0 as u32) << 24) | ((window.1 as u32) << 16) | 0x0001),
+        Frame::new(Vec3::new(12.0, 12.0, 300.0), Quat::IDENTITY),
+    );
+    // Standing where the scene started; in another room, which sees fewer; outdoors, where every
+    // room held is let go with its barrier; and back in a room, held afresh while the window
+    // stands off its block, whose barriers only its holding gives it.
+    for (cell, after) in [
+        (Some(HOUSE_ROOM), "standing in the first room"),
+        (Some(OTHER_HOUSE_ROOM), "moved to a room that sees fewer"),
+        (None, "outdoors"),
+        (Some(OTHER_HOUSE_ROOM), "back in from outdoors"),
+    ] {
+        if after != "standing in the first room" {
+            let to = cell.map_or(outdoors, |c| {
+                Position::new(
+                    CellId(c),
+                    Frame::new(room(&store, c).frame.origin, Quat::IDENTITY),
+                )
+            });
+            scene.character.as_mut().expect("a body").teleport(to);
+            frames(&mut scene, &mut gpu);
+        }
+        let wanted = cell.map_or_else(Default::default, |c| room_and_what_it_sees(&store, c));
+        let (held, fenced, hosts) = seen(&scene);
+        eprintln!(
+            "{after}: {} rooms held, {} fenced, live objects in {} rooms",
+            held.len(),
+            fenced.len(),
+            hosts.len()
+        );
+        assert_eq!(held, wanted, "{after}: the rooms held for the player");
+        let want_fenced = fences(&store, &wanted);
+        let want_hosts = scripted(&store, &wanted);
+        assert_eq!(
+            want_fenced.is_empty() || want_hosts.is_empty(),
+            cell.is_none(),
+            "the premise: a room's are fenced, and some have scripted statics"
+        );
+        assert_eq!(
+            fenced, want_fenced,
+            "{after}: each held room fenced by its house"
+        );
+        assert_eq!(
+            hosts, want_hosts,
+            "{after}: the rooms with live objects are those with scripted statics"
         );
     }
 }

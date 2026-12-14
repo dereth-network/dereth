@@ -578,7 +578,7 @@ impl LandContext {
             cell_lights,
             emitters,
             hosts: Vec::new(),
-            hosts_spawned: false,
+            hosts_spawned: 0,
             #[cfg(feature = "remaster")]
             remaster,
         })

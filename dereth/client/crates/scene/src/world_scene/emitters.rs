@@ -69,13 +69,16 @@ impl SceneDraw {
         // --- the hosts ----------------------------------------------------------------
         // Host creation is deferred one frame from the bake.
         for (&(bx, by), block) in &mut self.blocks {
-            if block.hosts_spawned {
+            // Only the placements not yet offered one: the rooms held for the player add theirs
+            // to a block's after its own.
+            let from = block.hosts_spawned;
+            if from >= block.emitters.len() {
                 continue;
             }
-            block.hosts_spawned = true;
+            block.hosts_spawned = block.emitters.len();
             #[allow(clippy::cast_precision_loss)] // a block index, 0..=254
             let (ox, oy) = (bx as f32 * BLOCK_LENGTH, by as f32 * BLOCK_LENGTH);
-            for (slot, p) in block.emitters.iter().enumerate() {
+            for (slot, p) in block.emitters.iter().enumerate().skip(from) {
                 // `p.body` is this placement's `static_objects[i]`, already
                 // filled if [`Self::init_cell_statics`] has run for the block (`stream` runs
                 // before `sync_objects` in `App::frame`, so it normally has); `placement` is

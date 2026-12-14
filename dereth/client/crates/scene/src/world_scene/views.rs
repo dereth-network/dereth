@@ -1105,6 +1105,17 @@ impl SceneDraw {
         (resident, inside)
     }
 
+    /// The cell of each live object brought to life for a scripted static (a brazier, a lamp),
+    /// one entry per object.
+    #[must_use]
+    pub fn emitter_host_cells(&self) -> Vec<CellId> {
+        self.blocks
+            .values()
+            .flat_map(|b| &b.hosts)
+            .map(|h| h.cell)
+            .collect()
+    }
+
     /// Every resident interior cell, and whether its room is drawn from the other era's
     /// record of it ([`ObjectLook`]) rather than the world's.
     #[must_use]

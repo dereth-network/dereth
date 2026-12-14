@@ -1022,14 +1022,15 @@ impl SceneDraw {
     /// to; a block held at full detail adds its buildings' rooms on top. So the player always
     /// stands in a room the client can draw from the inside. Here the rooms are made as a bake of
     /// the block would make them, its pictures made on the frame, and kept with the block until
-    /// it is built again or released. Their scripted and animated statics are not brought to
-    /// life; the block's own bake does that once it grows its objects.
+    /// it is built again or released. Their scripted and animated statics come to life at the
+    /// next object sync, as a bake's do (with no bodies: the block holds no statics), and their
+    /// house barriers fence them, as the block's own bake would have them.
     ///
     /// A block still to be built, or one built with its objects, makes its rooms itself, so
     /// neither is touched: an arrival is built exactly as before.
     pub(super) fn hold_the_players_room(
         &mut self,
-        ws: &WorldState,
+        ws: &mut WorldState,
         store: &RetailDatStore,
         gpu: &mut Gpu,
     ) -> Result<(), WorldError> {
@@ -1118,6 +1119,13 @@ impl SceneDraw {
         if let Some(b) = self.blocks.get_mut(&key) {
             b.env_cells.extend(rooms);
             b.cell_lights.extend(lights);
+            // Hosts for the rooms' scripted statics at the next object sync, after those already
+            // offered one; the rooms' house barriers, registered below.
+            b.emitters.extend(emitters);
+            if !restrictions.is_empty() {
+                b.sim.cell_restrictions.extend(restrictions);
+                b.sim.restrictions_registered = false;
+            }
             b.cells_serial = super::next_cells_serial();
             b.levels_chosen = None;
             #[cfg(feature = "remaster")]
@@ -1127,6 +1135,8 @@ impl SceneDraw {
             self.players_room_held = Some((cell, b.cells_serial));
         }
         self.stats.rooms_held_for_the_player += count;
+        // Not left to a frame that builds a block: a frame of standing still builds none.
+        self.init_cell_restrictions(ws);
         Ok(())
     }
 
@@ -1149,6 +1159,35 @@ impl SceneDraw {
                 .partition(|c| wanted.contains(&c.id.0));
             b.env_cells = keep;
             b.cell_lights.retain(|l| wanted.contains(&l.cell.0));
+            // Their house barriers, which the body's physics has let go of with the rooms, and
+            // their scripted statics with the hosts brought to life for them.
+            b.sim
+                .cell_restrictions
+                .retain(|(c, _)| wanted.contains(&c.0));
+            let kept: Vec<bool> = b
+                .emitters
+                .iter()
+                .map(|p| wanted.contains(&p.cell.0))
+                .collect();
+            if kept.contains(&false) {
+                let mut moved_to = Vec::with_capacity(kept.len());
+                let mut n = 0;
+                for &k in &kept {
+                    moved_to.push(n);
+                    n += usize::from(k);
+                }
+                b.hosts_spawned = kept.iter().take(b.hosts_spawned).filter(|k| **k).count();
+                let mut at = 0;
+                b.emitters.retain(|_| {
+                    at += 1;
+                    kept[at - 1]
+                });
+                b.hosts
+                    .retain(|h| kept.get(h.placement).copied().unwrap_or(false));
+                for h in &mut b.hosts {
+                    h.placement = moved_to[h.placement];
+                }
+            }
             b.cells_serial = super::next_cells_serial();
             b.levels_chosen = None;
             #[cfg(feature = "remaster")]

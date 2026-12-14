@@ -595,11 +595,12 @@ struct BlockDraw {
     /// rather than at bake, because a `MotionDriver` needs the `Arc<RetailDatStore>` that
     /// only [`WorldScene::sync_objects`] is handed.
     hosts: Vec<EmitterHost>,
-    /// Whether that spawn has run. A separate flag rather than comparing host and emitter
-    /// counts, because a placement whose setup record will not load produces no host and
-    /// would otherwise be retried — and re-spawning a host restarts its emitters, which on a
-    /// permanent one is a flame that never gets past its first particle.
-    hosts_spawned: bool,
+    /// How many of `emitters`, from the first, that spawn has been run for. A count of its own
+    /// rather than comparing host and emitter counts, because a placement whose setup record
+    /// will not load produces no host and would otherwise be retried — and re-spawning a host
+    /// restarts its emitters, which on a permanent one is a flame that never gets past its first
+    /// particle.
+    hosts_spawned: usize,
     /// [`BakedObjects::objects_visual`], kept for the release.
     objects_visual: bool,
     /// Which build of the block this is, for the remaster's retained copy.
@@ -664,7 +665,7 @@ struct BakedObjects {
     /// rebuilds the terrain arrays and leaves static objects alone, so an LOD
     /// change must not restart a torch's flame.
     hosts: Vec<EmitterHost>,
-    hosts_spawned: bool,
+    hosts_spawned: usize,
     /// Whether a texture this bake wanted was left pending on the mip worker, so the bake has
     /// to be handed back and taken again. See [`crate::mip_worker`].
     textures_pending: bool,
