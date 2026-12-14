@@ -17,13 +17,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetCapture, GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL, VK_MENU, VK_SHIFT,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, GetClientRect, GetForegroundWindow, GetMessageTime, IsIconic, SetWindowLongW,
     GWL_WNDPROC, WM_CAPTURECHANGED, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
-    WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDPROC,
+    WM_MOUSEWHEEL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSCHAR, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDPROC,
 };
 
 use crate::draw::{Device, Saved, Texture, TextureDesc, Vertex};
@@ -323,6 +325,42 @@ fn event_of(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<Even
     }
 }
 
+/// A key or button message as the plugin command keys are matched against it, with the keys held
+/// as the system has them; none for any other message.
+#[allow(clippy::cast_possible_truncation)]
+fn press_of(msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<crate::keys::Press> {
+    use crate::keys::{button_offset, key_offset, Device, Press};
+    let button = |b: u32, down: bool| Some((Device::Mouse, button_offset(b), down));
+    let (device, offset, down) = match msg {
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
+            // A key held down repeats its message: only its first press counts.
+            if lparam as u32 & 0x4000_0000 != 0 {
+                return None;
+            }
+            (Device::Keyboard, key_offset(lparam as u32), true)
+        }
+        WM_KEYUP | WM_SYSKEYUP => (Device::Keyboard, key_offset(lparam as u32), false),
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => button(0, true)?,
+        WM_LBUTTONUP => button(0, false)?,
+        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => button(1, true)?,
+        WM_RBUTTONUP => button(1, false)?,
+        WM_MBUTTONDOWN | WM_MBUTTONDBLCLK => button(2, true)?,
+        WM_MBUTTONUP => button(2, false)?,
+        // The side buttons, numbered from one in the message's high half.
+        WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => button(2 + ((wparam >> 16) & 0xFFFF) as u32, true)?,
+        WM_XBUTTONUP => button(2 + ((wparam >> 16) & 0xFFFF) as u32, false)?,
+        _ => return None,
+    };
+    // SAFETY: none; the keys' state as the messages so far left it.
+    let held = |vk: u16| unsafe { GetKeyState(i32::from(vk)) } < 0;
+    Some(Press {
+        device,
+        offset,
+        meta: crate::keys::meta(held(VK_SHIFT), held(VK_CONTROL), held(VK_MENU)),
+        down,
+    })
+}
+
 /// The game window's procedure while the host runs: the layer first, then the client's own.
 unsafe extern "system" fn window_proc(
     hwnd: HWND,
@@ -369,6 +407,25 @@ unsafe extern "system" fn window_proc(
             }
             Some(_) => {}
         }
+    }
+    // The plugins' command keys: a key or button the client would hear is matched first, and one
+    // given to a command is kept from the client (unless the player is typing), its release too,
+    // and the character its press types. While the host's key prompt has every key, typed
+    // characters reach nothing.
+    let kept = std::panic::catch_unwind(|| {
+        if let Some(press) = press_of(msg, wparam, lparam) {
+            let typing = press.down && super::typing();
+            return crate::hooks::on_key_press(&super::HOOKS.0, press, typing);
+        }
+        matches!(msg, WM_CHAR | WM_SYSCHAR) && crate::hooks::on_typed(&super::HOOKS.0)
+    })
+    .unwrap_or(false);
+    if kept {
+        // A side button's message is answered as handled.
+        return LRESULT::from(matches!(
+            msg,
+            WM_XBUTTONDOWN | WM_XBUTTONUP | WM_XBUTTONDBLCLK
+        ));
     }
     let old = CLIENTS_PROC.load(Ordering::Relaxed);
     // The client handles a press of the player's here, on this call: a change of its selection

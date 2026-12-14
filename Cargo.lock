@@ -2306,6 +2306,7 @@ dependencies = [
  "dereth-client-sdk",
  "dereth-clipboard",
  "dereth-dat",
+ "dereth-input",
  "dereth-navigation",
  "dereth-plugin-host",
  "dereth-plugin-immediate",

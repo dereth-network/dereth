@@ -15,7 +15,8 @@
 //! - [`socket`]: the loopback socket a test drives the client through;
 //! - [`table`]: the hook table's rules and the check of a client image;
 //! - [`starter`]: the starter's command line and the settings it hands the host;
-//! - [`windows`]: the plugins' windows drawn with the client's device, and the mouse over them.
+//! - [`windows`]: the plugins' windows drawn with the client's device, and the mouse over them;
+//!   and the player's keys as the plugins reach them, on the client's own key map.
 
 mod actions;
 mod combat;

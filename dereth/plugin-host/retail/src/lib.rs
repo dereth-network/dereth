@@ -9,8 +9,9 @@
 //! the plugins' HTTPS and their bus between the player's clients (`dereth-plugin-net`), the travel's stores of a world's portals and places
 //! (`dereth-navigation`), and the plugins' windows drawn as the desktop draws them
 //! (`dereth-plugin-ui`, `dereth-ui-kit`, `dereth-ui-overlay`) from the game's pictures
-//! (`dereth-render-cpu`), the plugins' windows of their own drawing lowered as the desktop lowers
-//! them (`dereth-plugin-immediate`), and the system's clipboard for what those copy and paste
+//! (`dereth-render-cpu`), the game's action map for the player's keys (`dereth-input`), the
+//! plugins' windows of their own drawing lowered as the desktop lowers them
+//! (`dereth-plugin-immediate`), and the system's clipboard for what those copy and paste
 //! (`dereth-clipboard`, on Windows). **Used by** no crate: the launcher starts the client with
 //! the library loaded into it, through the start's library.
 //!
@@ -46,6 +47,7 @@
 //! | [`travel`] | the plugins' travel: a world's places and portals, learned, hinted and published; routes and journeys |
 //! | [`game_data`] | the game's data for the plugins (landblocks and cells), read off the client's thread and kept within a bound |
 //! | [`ui`] | the plugins' windows over the client, and the mouse and keys over them |
+//! | [`keys`] | the player's keys as the plugins reach them (`bindings`), on the client's own key map |
 //! | [`draw`] | the windows drawn with the client's graphics device, its state kept |
 //! | [`skin`] | the game's own window art, read from the install's data files |
 //! | [`capture`] | a test's picture of the client's frame, as PNG |
@@ -92,6 +94,7 @@ pub mod hooks;
 pub mod host;
 pub mod image;
 pub mod immediate;
+pub mod keys;
 pub mod lines;
 pub mod map_marks;
 pub mod peers;

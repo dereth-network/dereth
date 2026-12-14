@@ -759,7 +759,8 @@ impl Windows {
         let views = self.views.refresh(host);
         let bar = bar_items(host);
         let bar_at = bar_at(host);
-        let question = host.question();
+        // The key prompt says the keys are the install's, shared by every character on it.
+        let question = host.question().map(crate::keys::retail_question);
         let colours = Colours::retail_plain();
         let dt = self.last_time.map_or(0.0, |t| (now - t).max(0.0));
         self.last_time = Some(now);
@@ -1905,6 +1906,20 @@ pub fn on_window_message(
     let Some(h) = held.as_mut() else {
         return passed;
     };
+    // While the host's key prompt has every key, each key goes to the client, whose key path
+    // brings it to the prompt, and typed characters reach nothing.
+    if h.keys().catching() {
+        match event {
+            Event::Key { .. } => return passed,
+            Event::Char(_) => {
+                return Delivery {
+                    to_client: None,
+                    capture: Capture::Leave,
+                }
+            }
+            _ => {}
+        }
+    }
     let (windows, host, _) = h.windows();
     let routed = match host {
         Some(host) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

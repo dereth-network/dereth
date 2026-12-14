@@ -291,6 +291,8 @@ pub struct Fake<'a> {
     pub displays: Vec<Option<(u32, u32)>>,
     /// How many times it was crashed on purpose.
     pub crashes: usize,
+    /// Its key map, where it has one the host found.
+    pub keymap: Option<FakeKeys>,
 }
 
 impl<'a> Fake<'a> {
@@ -370,7 +372,181 @@ impl<'a> Fake<'a> {
             view_looks: std::cell::Cell::new(0),
             displays: Vec::new(),
             crashes: 0,
+            keymap: None,
         }
+    }
+}
+
+/// The device number the fake client gives its keyboard, in the low byte of each of its keys.
+pub const KEYBOARD: u32 = 1;
+
+/// A client's key map as the hooks reach it: its input maps' bindings, which maps share keys,
+/// who has every key and button, and its key page.
+#[derive(Debug, Default)]
+pub struct FakeKeys {
+    /// Each input map's bindings, in order: the key and its action.
+    pub maps: std::collections::BTreeMap<u32, Vec<(dereth_plugin_host_retail::keys::Control, u32)>>,
+    /// The maps that share keys with each (itself among them).
+    pub sharing: std::collections::BTreeMap<u32, Vec<u32>>,
+    pub catcher: Option<dereth_plugin_host_retail::keys::Catcher>,
+    /// Its key page is on the screen.
+    pub page: bool,
+    /// The player is typing into one of its lines.
+    pub typing: bool,
+    /// The keys its key page's rows were told changed, in order.
+    pub refreshed: Vec<dereth_plugin_host_retail::keys::Control>,
+    /// The host's handler set (true) and taken back (false), in order.
+    pub catches: Vec<bool>,
+    /// The keys held down on its keyboard, as it makes its keys: each with the keys held as it
+    /// went down.
+    pub down: std::collections::BTreeMap<u32, u32>,
+    /// The keys its key path handed to the game's key maps, each pressed or let go.
+    pub to_game: Vec<(u32, bool)>,
+}
+
+impl FakeKeys {
+    /// The key at `offset` on the keyboard, with `meta` held, as its key page binds it.
+    #[must_use]
+    pub fn key(offset: u32, meta: u32) -> dereth_plugin_host_retail::keys::Control {
+        dereth_plugin_host_retail::keys::Control {
+            key: offset << 16 | KEYBOARD,
+            meta,
+            activation: dereth_plugin_host_retail::keys::CLICK,
+        }
+    }
+
+    /// The keys `action` has in `map`.
+    #[must_use]
+    pub fn of(&self, action: u32, map: u32) -> Vec<dereth_plugin_host_retail::keys::Control> {
+        self.maps
+            .get(&map)
+            .map(|b| {
+                b.iter()
+                    .filter(|(_, a)| *a == action)
+                    .map(|(k, _)| *k)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn sharing_of(&self, map: u32) -> Vec<u32> {
+        self.sharing.get(&map).cloned().unwrap_or_else(|| vec![map])
+    }
+
+    /// The name its key page gives a key: the held keys, then the key's own.
+    #[must_use]
+    pub fn name(key: dereth_plugin_host_retail::keys::Control) -> String {
+        use dereth_plugin_host_retail::keys::{ALT, CTRL, SHIFT};
+        let own = match key.offset() {
+            0x01 => "Esc".to_owned(),
+            0x02..=0x0A => (key.offset() - 1).to_string(),
+            0x0B => "0".to_owned(),
+            0x10 => "Q".to_owned(),
+            0x11 => "W".to_owned(),
+            0x12 => "E".to_owned(),
+            0x3B..=0x44 => format!("F{}", key.offset() - 0x3A),
+            n => format!("Key{n:02X}"),
+        };
+        let mut name = String::new();
+        for (bit, word) in [(CTRL, "Ctrl"), (SHIFT, "Shift"), (ALT, "Alt")] {
+            if key.meta & bit != 0 {
+                name.push_str(word);
+                name.push('+');
+            }
+        }
+        name + &own
+    }
+}
+
+impl dereth_plugin_host_retail::keys::KeyMap for FakeKeys {
+    fn keys_of(
+        &mut self,
+        action: u32,
+        map: u32,
+    ) -> Option<Vec<dereth_plugin_host_retail::keys::Control>> {
+        Some(self.of(action, map))
+    }
+
+    fn key_name(&mut self, key: dereth_plugin_host_retail::keys::Control) -> Option<String> {
+        Some(Self::name(key))
+    }
+
+    fn clashes(
+        &mut self,
+        key: dereth_plugin_host_retail::keys::Control,
+        map: u32,
+    ) -> Vec<(dereth_plugin_host_retail::keys::Control, u32)> {
+        self.maps
+            .get(&map)
+            .map(|b| b.iter().filter(|(k, _)| k.clashes(&key)).copied().collect())
+            .unwrap_or_default()
+    }
+
+    fn bind(
+        &mut self,
+        key: dereth_plugin_host_retail::keys::Control,
+        action: u32,
+        map: u32,
+    ) -> bool {
+        // Refused while the key is bound in another map sharing keys with this one, as the
+        // client's own refuses it.
+        let elsewhere = self
+            .sharing_of(map)
+            .into_iter()
+            .filter(|m| *m != map)
+            .any(|m| {
+                self.maps
+                    .get(&m)
+                    .is_some_and(|b| b.iter().any(|(k, _)| k.clashes(&key)))
+            });
+        if elsewhere {
+            return false;
+        }
+        self.maps.entry(map).or_default().push((key, action));
+        true
+    }
+
+    fn unbind(&mut self, key: dereth_plugin_host_retail::keys::Control, map: u32) {
+        if let Some(b) = self.maps.get_mut(&map) {
+            if let Some(i) = b.iter().position(|(k, _)| k.clashes(&key)) {
+                b.remove(i);
+            }
+        }
+    }
+
+    fn refreshed(&mut self, key: dereth_plugin_host_retail::keys::Control) {
+        self.refreshed.push(key);
+    }
+
+    fn catch_keys(&mut self, on: bool) -> bool {
+        use dereth_plugin_host_retail::keys::Catcher;
+        self.catches.push(on);
+        let now = self.catcher.unwrap_or(Catcher::Nobody);
+        if on {
+            if now == Catcher::Other {
+                return false;
+            }
+            self.catcher = Some(Catcher::Host);
+            true
+        } else {
+            if now == Catcher::Host {
+                self.catcher = Some(Catcher::Nobody);
+            }
+            false
+        }
+    }
+
+    fn catcher(&mut self) -> dereth_plugin_host_retail::keys::Catcher {
+        self.catcher
+            .unwrap_or(dereth_plugin_host_retail::keys::Catcher::Nobody)
+    }
+
+    fn key_page_shown(&mut self) -> Option<bool> {
+        Some(self.page)
+    }
+
+    fn typing(&mut self) -> bool {
+        self.typing
     }
 }
 
@@ -936,6 +1112,40 @@ impl Client for Fake<'_> {
 
     fn return_action_number(&mut self) {
         self.number -= 1;
+    }
+
+    fn keymap(&mut self) -> Option<&mut dyn dereth_plugin_host_retail::keys::KeyMap> {
+        self.keymap
+            .as_mut()
+            .map(|k| k as &mut dyn dereth_plugin_host_retail::keys::KeyMap)
+    }
+
+    /// Its key path, as the client's: a key made with the held keys as its press had them, handed
+    /// to the host's handler while it has every key, else to the game's key maps.
+    fn test_key(&mut self, offset: u32, down: bool) -> bool {
+        use dereth_plugin_host_retail::keys::{meta, Catcher, Control, Device};
+        let Some(keys) = self.keymap.as_mut() else {
+            return false;
+        };
+        let held = |k: &FakeKeys, place: u32| k.down.contains_key(&place);
+        let now_meta = meta(held(keys, 0x2A), held(keys, 0x1D), held(keys, 0x38));
+        let meta_at = if down {
+            keys.down.insert(offset, now_meta);
+            now_meta
+        } else {
+            keys.down.remove(&offset).unwrap_or(now_meta)
+        };
+        let key = Control {
+            key: offset << 16 | KEYBOARD,
+            meta: meta_at,
+            activation: 0x8000_0000 | if down { 1 } else { 2 },
+        };
+        if keys.catcher == Some(Catcher::Host) {
+            dereth_plugin_host_retail::hooks::on_key_hit(self.hooks, key, Device::Keyboard);
+        } else {
+            keys.to_game.push((offset, down));
+        }
+        true
     }
 }
 

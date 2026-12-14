@@ -18,6 +18,10 @@
 //!   audit of its plugins: Dereth's own answer goes out in place of the client's.
 //! - [`on_player_moved`] runs at `player-moved`, as the client takes an action of the player's
 //!   movement keys: the next frame tells the plugins the player moved the character themselves.
+//! - [`on_key_hit`] runs as the client hands the host's handler of every key a key or button,
+//!   while the host's key prompt has them; [`on_key_press`] and [`on_typed`] as the client's
+//!   window hears a key, a button or a typed character the client would get: a plugin command
+//!   key's is kept from the client ([`crate::keys`]).
 //! - The plugins' windows are drawn at the end of each frame ([`crate::ui::on_frame`]).
 //!
 //! The frame also carries out what the plugins and the test socket ask of the session: entering
@@ -273,6 +277,18 @@ pub trait Client {
     fn send_action(&mut self, bytes: &[u8]) -> bool;
     /// Give the last number taken back, for an action that did not go (`return-action-number`).
     fn return_action_number(&mut self);
+    /// The client's key map, as the player's keys for the plugins reach it ([`crate::keys`]);
+    /// none where its calls were not all found.
+    fn keymap(&mut self) -> Option<&mut dyn crate::keys::KeyMap> {
+        None
+    }
+    /// A test's key, at its place on the keyboard, pressed or let go, given to the client's own
+    /// key path as its window's message would bring it (`keyboard-message`); whether the path was
+    /// found. Never sent to a window.
+    fn test_key(&mut self, offset: u32, down: bool) -> bool {
+        let _ = (offset, down);
+        false
+    }
 }
 
 /// The chat type of the host's own lines: the client's system lines.
@@ -425,6 +441,8 @@ pub struct Hooks {
     disconnect_closes: u8,
     /// Whether the client showed that screen at the last frame.
     showed_disconnected: bool,
+    /// The player's keys as the plugins reach them.
+    keys: crate::keys::Keys,
 }
 
 /// A test's host that runs its plugins unhurried ([`Hooks::unhurried`]) gives each entry this many
@@ -624,6 +642,7 @@ impl Hooks {
             disconnected_since: None,
             disconnect_closes: 0,
             showed_disconnected: false,
+            keys: crate::keys::Keys::default(),
         })
     }
 
@@ -714,7 +733,43 @@ impl Hooks {
     /// Keep the player's plugins, their stores and their data in the settings folder `folder`
     /// ([`Host::kept_in`]), from the host made at the next frame on.
     pub fn keep_in(&mut self, folder: std::path::PathBuf) {
+        // The keys given to the plugins' commands, in the host's own folder.
+        self.keys.keep_in(
+            folder
+                .join(crate::host::OWN_DIR)
+                .join(crate::keys::COMMAND_KEYS_FILE),
+        );
         self.folder = Some(folder);
+    }
+
+    /// Whether the client's key map was found, every call the player's keys for the plugins make
+    /// of it: the host offers `bindings` only where it was, once the game's action map is read.
+    pub fn keys_found(&mut self, found: bool) {
+        self.keys.found(found);
+        if !found {
+            self.log.push(
+                "bindings: the client's key map was not all found: bindings is not offered"
+                    .to_owned(),
+            );
+        }
+    }
+
+    /// The game's action map as `catalogue`, at once, as a test's host has it rather than from the
+    /// data files.
+    pub fn use_key_catalogue(&mut self, catalogue: crate::keys::Catalogue) {
+        self.keys.use_catalogue(catalogue);
+    }
+
+    /// The player's keys as the plugins reach them.
+    #[must_use]
+    pub fn keys(&self) -> &crate::keys::Keys {
+        &self.keys
+    }
+
+    /// The plugin host, once made, while it runs.
+    #[must_use]
+    pub fn host(&self) -> Option<&Host> {
+        self.host.as_ref()
     }
 
     /// Offer the plugins in `dirs`, the launcher's installs, as the desktop offers them
@@ -1047,6 +1102,16 @@ impl Hooks {
         self.log_session(now);
         // While the data files are being opened the host waits, so that what it offers of the
         // game's data is known from its first frame.
+        // The game's action map, for the player's keys, once the data files are read.
+        match self.game.take_action_map() {
+            Some(Ok(map)) => self
+                .keys
+                .use_catalogue(crate::keys::Catalogue::of_action_map(&map)),
+            Some(Err(why)) => self.log.push(format!(
+                "bindings: the game's action map was not read: bindings is not offered: {why}"
+            )),
+            None => {}
+        }
         if self.host.is_none() && !self.game.tables_pending() {
             let mut config = Host::config_with(
                 !self.paths_missing.contains(&"camera-control"),
@@ -1061,6 +1126,11 @@ impl Hooks {
                 "craft.recipes: the server offered no recipe answers (the retail client does not ask for them)"
                     .to_owned(),
             );
+            // The player's keys (`bindings`), where the client's key map was found and the game's
+            // action map read.
+            if self.keys.offered() {
+                config.capabilities.push(HostCapability::Bindings);
+            }
             config.unavailable = actions::not_yet(self.recipes_offered);
             config.unavailable_now = self.missing.clone();
             if self.unhurried {
@@ -1977,7 +2047,117 @@ pub fn on_frame(hooks: &Mutex<Option<Hooks>>, client: &mut dyn Client, now: f64)
         h.held = not_shown;
         h.log.extend(sent.into_iter().filter(|l| !l.is_empty()));
     }
+    serve_keys(hooks, client, now);
     crate::ui::on_frame(hooks, client, now);
+}
+
+/// The player's keys for the plugins, at a frame: the key a plugin asked for taken, what they
+/// asked done through the client's own key map, and what they may read handed over. With the
+/// host stopped, its handler of every key lets go. Then a test's keys, each routed as the
+/// client's window would route it: to a plugin command key first, else to the client's own key
+/// path. None of the key map's calls runs a hook.
+fn serve_keys(hooks: &Mutex<Option<Hooks>>, client: &mut dyn Client, now: f64) {
+    let test_keys = lock(hooks)
+        .as_mut()
+        .and_then(|h| h.socket.as_mut().map(TestSocket::take_test_keys))
+        .unwrap_or_default();
+    if let Some(keymap) = client.keymap() {
+        let mut held = lock(hooks);
+        if let Some(h) = held.as_mut() {
+            let served = catch_unwind(AssertUnwindSafe(|| match h.host.as_mut() {
+                Some(host) if !h.stopped => h.keys.serve(host.plugins_mut(), keymap, now),
+                _ => h.keys.stop(keymap),
+            }));
+            if served.is_err() {
+                h.keys.stop(keymap);
+                h.stop();
+            }
+            let told = h.keys.take_told();
+            h.log.extend(told);
+        }
+    }
+    for key in test_keys {
+        let mut said = Vec::new();
+        for (offset, down, meta) in key.steps() {
+            let typing = client.keymap().is_some_and(|k| k.typing());
+            let press = crate::keys::Press {
+                device: crate::keys::Device::Keyboard,
+                offset,
+                meta,
+                down,
+            };
+            let way = if on_key_press(hooks, press, typing) {
+                "kept by the host for a plugin's command"
+            } else if client.test_key(offset, down) {
+                "given to the client's key path"
+            } else {
+                "lost: the client's key path was not found"
+            };
+            said.push(format!(
+                "test key {offset:#04x} {}: {way}",
+                if down { "down" } else { "up" }
+            ));
+        }
+        if let Some(h) = lock(hooks).as_mut() {
+            h.log.extend(said);
+        }
+    }
+}
+
+/// The client's key path hands the host's handler of every key and button a key or button,
+/// `key`, on `device`: whether the handler keeps it from the game's key maps. With the host busy
+/// on this thread the key is kept and lost, as the handler has the keys only while the host's
+/// prompt waits for one.
+pub fn on_key_hit(
+    hooks: &Mutex<Option<Hooks>>,
+    key: crate::keys::Control,
+    device: crate::keys::Device,
+) -> bool {
+    match hooks.try_lock() {
+        Ok(mut g) => g.as_mut().is_some_and(|h| h.keys.key_hit(key, device)),
+        Err(std::sync::TryLockError::Poisoned(p)) => p
+            .into_inner()
+            .as_mut()
+            .is_some_and(|h| h.keys.key_hit(key, device)),
+        Err(std::sync::TryLockError::WouldBlock) => true,
+    }
+}
+
+/// A key or button the client's window heard and would hand the client, `typing` whether the
+/// player is typing into a line or box of the client's: whether the host keeps it from the client,
+/// as a plugin command key's (which runs its command at the next frame, as the player typing it
+/// would). With the host busy on this thread it goes to the client.
+pub fn on_key_press(hooks: &Mutex<Option<Hooks>>, press: crate::keys::Press, typing: bool) -> bool {
+    let mut held = match hooks.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return false,
+    };
+    let Some(h) = held.as_mut() else {
+        return false;
+    };
+    if h.stopped {
+        return false;
+    }
+    let (command, kept) = h.keys.press(press, typing);
+    if let (Some(i), Some(host)) = (command, h.host.as_mut()) {
+        host.plugins_mut().press_command_key(i);
+        h.log
+            .push(format!("bindings: a plugin's command key pressed ({i})"));
+    }
+    kept
+}
+
+/// A character typed in the client's window: whether the host keeps it from the client (while
+/// its key prompt has every key, and after a plugin command key's press).
+pub fn on_typed(hooks: &Mutex<Option<Hooks>>) -> bool {
+    match hooks.try_lock() {
+        Ok(mut g) => g.as_mut().is_some_and(|h| h.keys.typed()),
+        Err(std::sync::TryLockError::Poisoned(p)) => {
+            p.into_inner().as_mut().is_some_and(|h| h.keys.typed())
+        }
+        Err(std::sync::TryLockError::WouldBlock) => false,
+    }
 }
 
 /// The host's own calls into the client, under way until this is dropped (a call that panics

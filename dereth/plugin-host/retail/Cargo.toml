@@ -46,6 +46,9 @@ png.workspace = true
 dereth-plugin-host.workspace = true
 # The plugins' windows of their own drawing, lowered to the overlay's batches as the desktop does.
 dereth-plugin-immediate.workspace = true
+# The game's action map read from the install's data files: which actions a player may give a
+# key, in which input maps, and which maps share keys (the plugins' `bindings`).
+dereth-input.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # What the plugins' own windows copy goes on the system's clipboard, and a paste reads it.

@@ -3867,6 +3867,21 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "plugins.retail.a-key-given-to-a-plugins-command-runs-it-and-the-game-never-hears-it",
+        says: "In the retail client a key the player pressed in the host's prompt, given to one of \
+               a plugin's command lines, runs that line as the player typing it would, a gesture, \
+               and comes off the action that had it: the host takes the key from the client's \
+               window before the client hears it, unless the player is typing into one of the \
+               client's lines, and the client's own key map, which the player's key map file is \
+               written from, keeps the action's key. The keys given to commands are kept in the \
+               host's own folder for every character, and taken off again they run nothing.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1796-RETAIL-COMMAND-KEYS"),
+        station: "dereth-plugin-host-retail::cpu::windows::keys::the_contracts_command_keys_case_runs_as_its_expectations_say_and_the_game_never_hears_the_key",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.retail.a-plugin-hears-the-messages-the-client-receives-and-sends",
         says: "In the retail client, a plugin that reads the message stream hears each message \
                the client receives and each one it sends, as the client handles it, by name and \
@@ -3887,6 +3902,24 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1771-RETAIL-HOST-HELLO"),
         station: "dereth-plugin-host-retail::cpu::hello::start_hooks_the_client_and_a_plugin_says_hello_and_answers_its_command",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.a-plugin-reads-and-changes-the-players-keys-on-the-clients-own-key-map",
+        says: "In the retail client a plugin reads the keys on each action the game's key page \
+               lists, named as the page names them, and after the player's gesture gives a key the \
+               player pressed to an action, or takes one off, through the client's own key map and \
+               in the order its key page does: whatever the key clashes with in the maps sharing \
+               keys is taken off, a row already showing three keys gives up its first, bound to \
+               nothing, and a key taken off is bound to nothing; the key page's rows are told each \
+               change. A key an action the player may not change holds is refused, nothing changes \
+               while the game's key page is on the screen or taking a key, and the host writes no \
+               file: the client writes the key map when it ends. Without the client's key map the \
+               host does not offer the keys.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1796-RETAIL-BINDINGS"),
+        station: "dereth-plugin-host-retail::cpu::windows::keys::the_contracts_key_bindings_case_runs_as_its_expectations_say_on_the_clients_own_key_map",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4147,6 +4180,22 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1792-RETAIL-SELECTION-SOURCE"),
         station: "dereth-plugin-host-retail::cpu::actions::the_host_tells_whether_the_player_a_plugin_or_the_client_changed_the_selection",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.the-key-prompt-takes-the-players-next-key-before-the-game-hears-it",
+        says: "In the retail client, while a plugin asks the player for a key, the host's prompt \
+               takes every key and button where the game's key page takes its own, before any of \
+               the game's key maps, and no typed character reaches anything. The key is the next \
+               one pressed and let go, with the keys held as it went down, never the release of a \
+               key held from before the prompt; a pointer move and a plain left click are passed \
+               over and Esc cancels. The prompt waits while the game's key page is taking a key, \
+               and the host's handler is let go once the key is taken, and at any frame that finds \
+               it set with no key asked for.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1796-RETAIL-KEY-PROMPT"),
+        station: "dereth-plugin-host-retail::cpu::windows::keys::the_prompt_takes_the_next_key_pressed_not_the_release_of_one_held_from_before",
         tier: Tier::Cpu,
     },
     behaviour! {

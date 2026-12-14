@@ -507,6 +507,62 @@ pub const USED: &[Use] = &[
         Some(Convention::Cdecl),
         Some(3),
     ),
+    uses(
+        "catch-keys",
+        Kind::Call,
+        Some(Convention::Thiscall),
+        Some(2),
+    ),
+    uses(
+        "stop-catching-keys",
+        Kind::Call,
+        Some(Convention::Thiscall),
+        Some(2),
+    ),
+    uses(
+        "keys-of-action",
+        Kind::Call,
+        Some(Convention::Thiscall),
+        Some(3),
+    ),
+    uses("key-named", Kind::Call, Some(Convention::Thiscall), Some(2)),
+    uses(
+        "keys-clashing",
+        Kind::Call,
+        Some(Convention::Thiscall),
+        Some(3),
+    ),
+    uses("bind-key", Kind::Call, Some(Convention::Thiscall), Some(5)),
+    uses(
+        "unbind-key",
+        Kind::Call,
+        Some(Convention::Thiscall),
+        Some(4),
+    ),
+    uses(
+        "key-rows-refreshed",
+        Kind::Call,
+        Some(Convention::Cdecl),
+        Some(1),
+    ),
+    uses(
+        "device-of-control",
+        Kind::Call,
+        Some(Convention::Thiscall),
+        Some(1),
+    ),
+    uses(
+        "typing-text",
+        Kind::Call,
+        Some(Convention::Thiscall),
+        Some(0),
+    ),
+    uses(
+        "keyboard-message",
+        Kind::Call,
+        Some(Convention::Thiscall),
+        Some(1),
+    ),
 ];
 
 /// Why a table was refused.

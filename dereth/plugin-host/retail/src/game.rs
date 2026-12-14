@@ -59,6 +59,8 @@ const REMOVE_SHORTCUT: u32 = 0x019D;
 const CONFIRMATION_RESPONSE: u32 = 0x0275;
 /// The questions about a plugin's own act remembered, the newest kept.
 const QUESTIONS_KEPT: usize = 32;
+/// The game's action map, in the data files.
+const ACTION_MAP: u32 = 0x2600_0000;
 
 /// A rotation's heading about up, in degrees clockwise from north.
 #[must_use]
@@ -145,6 +147,9 @@ pub struct Game {
     tables: Option<Receiver<Result<RetailDatStore, String>>>,
     /// What became of the tables, once: for the host's log.
     tables_told: Option<String>,
+    /// The game's action map, read from the same files once they are open, or why not; taken by
+    /// the player's keys ([`crate::keys`]).
+    action_map: Option<Result<dereth_input::ActionMap, String>>,
     /// The contracts the server sent since the last call, for the host's log.
     quests_told: Vec<String>,
     /// The server offered answers to recipe queries (Empyrean's `ExtensionOffer`, 0xF7EF, with
@@ -186,6 +191,7 @@ impl Game {
             now: 0.0,
             tables: None,
             tables_told: None,
+            action_map: None,
             quests_told: Vec::new(),
             recipes_offered: false,
             data: None,
@@ -213,6 +219,11 @@ impl Game {
             Ok(_) => self.tables = Some(rx),
             Err(e) => self.tables_told = Some(format!("tables: no thread to read them: {e}")),
         }
+    }
+
+    /// The game's action map once the data files are read, or why it was not, once.
+    pub fn take_action_map(&mut self) -> Option<Result<dereth_input::ActionMap, String>> {
+        self.action_map.take()
     }
 
     /// Whether the data files are still being opened.
@@ -627,6 +638,15 @@ impl Game {
             self.tables_told = Some(match store {
                 Ok(store) => {
                     self.use_tables(&store);
+                    // The game's action map, which the client reads from the same file.
+                    self.action_map = Some(
+                        store
+                            .read_portal(dereth_client_sdk::primitives::DataId(ACTION_MAP))
+                            .map_err(|e| e.to_string())
+                            .and_then(|b| {
+                                dereth_input::ActionMap::read(&b).map_err(|e| e.to_string())
+                            }),
+                    );
                     let store = std::sync::Arc::new(store);
                     // The game's data for the plugins, and the game's own places, read from the
                     // same files off the client's thread.

@@ -62,6 +62,13 @@
 //!     screen, each window and where it was drawn, the host's question and its buttons while one
 //!     is up, the bar, the places a press acts on, and what the drawing has done), answered
 //!     `{"ok": true, "snapshot": {…}}`.
+//!   - `{"token": …, "op": "game_key", "scan": 63, "extended": false, "mods": ["ctrl"]}`: a key of
+//!     the keyboard, by its scan code, pressed and let go at the next frame with the keys named in
+//!     `mods` (`shift`, `ctrl`, `alt`) held round it, each press and release routed as the client's
+//!     window would route its message: to a plugin command key first, else to the client's own key
+//!     path, which hands it to the host's key prompt while one waits and to the game's key maps
+//!     otherwise. Never sent to a window; each step told in the host's log. Answered
+//!     `{"ok": true}`.
 //!   - `{"token": …, "op": "screenshot", "path": "….png"}`: a picture of the next frame, read back
 //!     from the client's graphics device after the plugins' windows are drawn and written to the
 //!     PNG file at `path`; answered `{"ok": true}` at once, and the snapshot's `screenshot` says
@@ -105,6 +112,8 @@ struct WindowsSide {
     input: Vec<TestInput>,
     /// Mouse messages to post to the client's own window, each request's in order.
     posted: Vec<Vec<crate::posted::Posted>>,
+    /// The keys to give the client's key path, in order.
+    keys: Vec<TestKey>,
     /// The items the pack's grid showed at the last frame, and where.
     pack: Value,
     screenshot: Option<PathBuf>,
@@ -176,6 +185,11 @@ impl TestSocket {
     /// request's in order.
     pub fn take_posted(&mut self) -> Vec<Vec<crate::posted::Posted>> {
         std::mem::take(&mut self.windows.posted)
+    }
+
+    /// The keys to give the client's key path asked for since the last call, in order.
+    pub fn take_test_keys(&mut self) -> Vec<TestKey> {
+        std::mem::take(&mut self.windows.keys)
     }
 
     /// Where the last picture of a frame asked for is to be written, if one was asked for since
@@ -479,6 +493,13 @@ fn answer(
             }
             _ => json!({ "ok": false, "error": "ui_drag needs from and to, each [x, y]" }),
         },
+        Some("game_key") => match test_key(&req) {
+            Ok(k) => {
+                windows.keys.push(k);
+                json!({ "ok": true })
+            }
+            Err(why) => json!({ "ok": false, "error": why }),
+        },
         Some("snapshot") => json!({ "ok": true, "snapshot": windows.snapshot }),
         // Mouse messages posted to the client's own window ([`crate::posted`]); the socket is a
         // test's alone.
@@ -506,6 +527,70 @@ fn answer(
             "error": "the ops are say, printed, enter, logout, model, ui_click, ui_drag, snapshot and screenshot"
         }),
     }
+}
+
+/// A test's key for the client's key path: its place on the keyboard (its scan code, the
+/// extended bit as 0x80) and the keys held round it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TestKey {
+    pub offset: u32,
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+}
+
+impl TestKey {
+    /// Its presses and releases in order, each its place, whether it goes down and the keys held
+    /// as it does: the held keys down, the key down and up, the held keys up.
+    #[must_use]
+    pub fn steps(&self) -> Vec<(u32, bool, u32)> {
+        /// The held keys' places: Shift, Ctrl and Alt on the left.
+        const HELD: [u32; 3] = [0x2A, 0x1D, 0x38];
+        let held = [self.shift, self.ctrl, self.alt];
+        let meta = crate::keys::meta(self.shift, self.ctrl, self.alt);
+        let mut out = Vec::new();
+        for (place, on) in HELD.iter().zip(held) {
+            if on {
+                out.push((*place, true, meta));
+            }
+        }
+        out.push((self.offset, true, meta));
+        out.push((self.offset, false, meta));
+        for (place, on) in HELD.iter().zip(held).rev() {
+            if on {
+                out.push((*place, false, meta));
+            }
+        }
+        out
+    }
+}
+
+/// The `game_key` request's key.
+fn test_key(req: &Value) -> Result<TestKey, &'static str> {
+    let scan = req
+        .get("scan")
+        .and_then(Value::as_u64)
+        .and_then(|s| u32::try_from(s).ok())
+        .filter(|s| (1..0x80).contains(s))
+        .ok_or("game_key needs a scan code from 1 to 127")?;
+    let extended = req
+        .get("extended")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mods: Vec<&str> = req
+        .get("mods")
+        .and_then(Value::as_array)
+        .map(|m| m.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if mods.iter().any(|m| !matches!(*m, "shift" | "ctrl" | "alt")) {
+        return Err("game_key's mods are shift, ctrl and alt");
+    }
+    Ok(TestKey {
+        offset: scan | if extended { 0x80 } else { 0 },
+        shift: mods.contains(&"shift"),
+        ctrl: mods.contains(&"ctrl"),
+        alt: mods.contains(&"alt"),
+    })
 }
 
 /// Number `key` of a request, as the pixels it names.

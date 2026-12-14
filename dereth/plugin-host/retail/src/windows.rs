@@ -7,6 +7,7 @@
 #![allow(unsafe_code)]
 
 pub(crate) mod crash;
+mod keymap;
 mod screen;
 mod watch;
 
@@ -181,6 +182,10 @@ struct Addresses {
     confirmation_asked: Option<usize>,
     plugin_list_asked: Option<usize>,
     plugin_asked: Option<usize>,
+    /// The client's key map and its handler of every key and button, where all were found.
+    keys: Option<keymap::KeyPlaces>,
+    /// A test's key path into the client, in a test's client only.
+    test_keys: Option<keymap::TestKeys>,
 }
 
 /// The world view, and where in it and in the body the movement and the place are.
@@ -1558,6 +1563,18 @@ impl Client for Retail {
         }
     }
 
+    fn keymap(&mut self) -> Option<&mut dyn crate::keys::KeyMap> {
+        if self.0.keys.is_some() {
+            Some(self)
+        } else {
+            None
+        }
+    }
+
+    fn test_key(&mut self, offset: u32, down: bool) -> bool {
+        Retail::test_key(self, offset, down)
+    }
+
     fn return_action_number(&mut self) {
         let Some(s) = self.0.sender else {
             return;
@@ -1599,6 +1616,14 @@ impl Retail {
     fn player_body(&self) -> Option<*mut c_void> {
         self.view_field(|w| w.player_body)
     }
+}
+
+/// Whether the player is typing into a line or box of the client's, where that can be told.
+fn typing() -> bool {
+    ADDRESSES
+        .get()
+        .and_then(|a| a.keys)
+        .is_some_and(|k| k.typing())
 }
 
 /// The client's own allocator: the C runtime's `malloc`, from the runtime library the client
@@ -2638,6 +2663,9 @@ fn begin(settings: &HostSettings) -> Result<usize, String> {
     {
         state.read_tables(dir);
     }
+    // The player's keys for the plugins, where the client's key map was found.
+    let keys = keymap::key_places(&table, &at);
+    state.keys_found(keys.is_some());
     let addresses = Addresses {
         frame_presented: tramp("frame-presented")?,
         drop_made: tramp("drop-made")
@@ -2771,6 +2799,12 @@ fn begin(settings: &HostSettings) -> Result<usize, String> {
             .flatten(),
         force_display: if settings.test {
             at("force-display-size")
+        } else {
+            None
+        },
+        keys,
+        test_keys: if settings.test {
+            keymap::test_keys(&at)
         } else {
             None
         },
