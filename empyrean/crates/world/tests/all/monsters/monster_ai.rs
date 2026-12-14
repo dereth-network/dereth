@@ -1326,6 +1326,65 @@ fn a_monsters_arrow_damages_what_it_hit_after_the_monster_turns_on_another() {
     assert_eq!(mite, 0, "the mite was not hit");
 }
 
+/// Divergence: V561
+/// An arrow that appears inside the creature it is aimed at (which has just closed to less than
+/// the arrow's spawn distance from the shooter) hits it, instead of flying out of its far side:
+/// the arrow's own sweep starts inside the body and never meets it.
+#[test]
+fn an_arrow_that_appears_inside_its_target_hits_it() {
+    let mut h = H::new();
+    lm::get_landblock(&mut h.w, lb_id(), false, false);
+    h.player(100.0, 101.0);
+    h.monster(100.0, 100.0);
+    h.arm_with_bow();
+    h.w.content = Arc::new(empyrean_content::MemContent::new().weenie(arrow_weenie()));
+    // a sure shot: the skill far above any defence here
+    let skills =
+        h.w.objects
+            .get_mut(MONSTER)
+            .unwrap()
+            .biota
+            .properties_skill
+            .get_or_insert_with(DotNetDict::new);
+    skills.insert(
+        Skill::MissileWeapons,
+        PropertiesSkill {
+            init_level: 500,
+            sac: SkillAdvancementClass::Trained,
+            ..PropertiesSkill::default()
+        },
+    );
+    h.w.objects
+        .get_mut(BOW)
+        .unwrap()
+        .set_property(PropertyInt::WeaponSkill, Skill::MissileWeapons.0);
+    combat::set_attack_target(&mut h.w, MONSTER, Some(PLAYER));
+
+    let health = |h: &H| {
+        let o = h.o(PLAYER);
+        o.health().current(o)
+    };
+    let before = health(&h);
+    // inside the player's body, flying on away from the monster
+    let inside = h.pos(PLAYER).pos() + Vector3::new(0.0, 0.1, 1.0);
+    let arrow = creature_missile::launch_projectile(
+        &mut h.w,
+        MONSTER,
+        Some(BOW),
+        ARROWS,
+        PLAYER,
+        inside,
+        empyrean_common::dotnet::numerics::Quaternion::IDENTITY,
+        Vector3::new(0.0, 20.0, 0.0),
+    )
+    .expect("an arrow");
+    assert!(
+        h.run_until(2.0, |h| h.w.objects.get(arrow).is_none()),
+        "the arrow is spent"
+    );
+    assert!(health(&h) < before, "the player was hit");
+}
+
 fn hits_peek(h: &H) -> u64 {
     let l =
         h.w.landblock_manager

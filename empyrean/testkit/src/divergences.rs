@@ -4977,7 +4977,8 @@ pub static DIVERGENCES: &[Divergence] = &[
         kind: "fix",
         headline: "An arrow reaches a creature that runs through it as it catches up with you, \
                    instead of flying on into the ground.",
-        tests: "`empyrean-testkit::all::combat::missiles_on_real_content::real::arrows_reach_a_chasing_holtburg_drudge_that_lunges_through_them`",
+        tests: "`empyrean-testkit::all::combat::missiles_on_real_content::real::arrows_reach_a_chasing_holtburg_drudge_that_lunges_through_them`, \
+                `empyrean-world::all::monsters::monster_ai::an_arrow_that_appears_inside_its_target_hits_it`",
     },
     Divergence {
         id: "V562",

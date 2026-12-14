@@ -1333,7 +1333,56 @@ pub fn update_object(w: &mut World, h: PhysHandle) -> bool {
     for (missile, target) in missiles_passed_through(w, h, &before_position) {
         crate::dispatch::on_collide_object::on_collide_object(w, missile, target);
     }
+    // DIVERGE: V561, and so is a missile's own step that began in it or crossed it
+    if let Some((missile, target)) = missile_through_its_target(w, h, &before_position) {
+        crate::dispatch::on_collide_object::on_collide_object(w, missile, target);
+    }
     stepped
+}
+
+/// Not ACE's (V561): the missile `h` and the creature it is aimed at, when the missile's step from
+/// `from` began inside the creature or crossed it and the step's own sweep did not hit it. A
+/// missile spawns a fixed distance in front of its shooter, and a creature that has just closed
+/// to less than that (a lunge at point-blank range, between two of its steps) stands where the
+/// missile appears: the missile's sweep, starting inside the body, never meets it, and the missile
+/// flies out of the far side. Measured as [`missiles_passed_through`] measures a creature's step:
+/// the nearest point of the missile's step to the creature's base, within both radii across and
+/// between its feet and the top of its height (each widened by the missile's radius).
+fn missile_through_its_target(
+    w: &World,
+    h: PhysHandle,
+    from: &PPosition,
+) -> Option<(empyrean_entity::ObjectGuid, empyrean_entity::ObjectGuid)> {
+    let missile = w.physics.get(h)?;
+    if !missile.state.is_missile()
+        || missile.projectile_target_id.0 == 0
+        || missile.cell.is_none()
+        || from.cell.0 == 0
+        || !is_active(w, h)
+    {
+        return None;
+    }
+    let target = empyrean_entity::ObjectGuid::new(missile.projectile_target_id.0);
+    let t = physics_obj(w, target)?;
+    let body = w.physics.get(t)?;
+    if !server_record(w, t).is_some_and(|e| e.weenie_obj.is_creature) || body.cell.is_none() {
+        return None;
+    }
+    let a = dereth_primitives::position::get_offset(&body.position, from);
+    let b = dereth_primitives::position::get_offset(&body.position, &missile.position);
+    let (dx, dy, dz) = (b.x - a.x, b.y - a.y, b.z - a.z);
+    let along = dx * dx + dy * dy;
+    let s = if along > 0.0 {
+        (-(a.x * dx + a.y * dy) / along).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (x, y, z) = (a.x + dx * s, a.y + dy * s, a.z + dz * s);
+    let reach = body.radius() + missile.radius();
+    let inside = x * x + y * y <= reach * reach
+        && z >= -missile.radius()
+        && z <= body.height() + missile.radius();
+    inside.then(|| (empyrean_entity::ObjectGuid::new(missile.id.0), target))
 }
 
 /// Not ACE's (V561): the missiles aimed at a creature whose step from `from` passed through them. A
