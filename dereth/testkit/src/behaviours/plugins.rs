@@ -3853,6 +3853,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.remote.a-host-whose-plugins-may-join-late-reads-the-message-stream-with-none-listening",
+        says: "A host that runs plugins able to join part-way through a session reads the game's \
+               message stream from the start, whether or not any plugin listens to it yet, so a \
+               mirror plugin enabled with the character already in the world is sent the state so \
+               far; a host with no such plugins keeps no copy of the stream while none listens.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-JOINS-LATE"),
+        station: "dereth-plugin-host::lib::tests::starting::a_host_whose_plugins_may_join_late_reads_the_message_stream_with_none_listening",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.remote.a-mirror-plugin-is-read-every-frame-whether-or-not-the-host-enters-it",
         says: "A plugin in mirror mode has what it sent read and answered every frame, whether \
                or not the host hands it an event that frame (one active in the world alone, at \

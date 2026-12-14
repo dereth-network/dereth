@@ -73,6 +73,10 @@ impl ScriptEngine for Checked {
     fn declined(&self, manifest: &Manifest, origin: &str, why: &str) {
         self.engine.declined(manifest, origin, why);
     }
+
+    fn joins_late(&self) -> bool {
+        self.engine.joins_late()
+    }
 }
 
 /// A [`Checked`] engine's VM.

@@ -169,6 +169,11 @@ impl ScriptEngine for RemoteEngine {
         "process"
     }
 
+    /// A mirror plugin may connect, or be enabled, with the character already in the world.
+    fn joins_late(&self) -> bool {
+        true
+    }
+
     fn handles(&self, _entry: &str) -> bool {
         matches!(self.admits, Admits::StandIn)
     }

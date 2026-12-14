@@ -3292,25 +3292,35 @@ impl PluginHost {
             .any(|s| s.state.status == Status::Running && s.state.active)
     }
 
-    /// Whether a running, active plugin listens to the message stream.
+    /// Whether the host reads the message stream: a running, active plugin listens to it, or a
+    /// plugin may join late and be sent the state so far, which the host keeps from the stream
+    /// ([`snapshot::Snapshot`]) only while it reads it.
     #[must_use]
     pub fn wants_messages(&self) -> bool {
         self.config.capabilities.contains(&HostCapability::Messages)
-            && self.plugins.iter().any(|s| {
-                s.state.status == Status::Running
-                    && s.state.active
-                    && s.state
-                        .subscriptions
-                        .iter()
-                        .any(|e| e.starts_with(messages::PREFIX))
-            })
+            && (self.engines.iter().any(|e| e.joins_late()) || self.listens_to_messages())
+    }
+
+    /// Whether a running, active plugin listens to the message stream.
+    fn listens_to_messages(&self) -> bool {
+        self.plugins.iter().any(|s| {
+            s.state.status == Status::Running
+                && s.state.active
+                && s.state
+                    .subscriptions
+                    .iter()
+                    .any(|e| e.starts_with(messages::PREFIX))
+        })
     }
 
     /// This frame's messages as events: each as its bytes (`messages.raw.received` or
     /// `messages.raw.sent`), where a plugin listens to them, then under its own name and again as
     /// `messages.any`, where a plugin listens to those.
     fn message_events(&self, frame: &HookFrame<'_>) -> Vec<(Target, Event)> {
-        if frame.messages.is_empty() || !self.wants_messages() {
+        if frame.messages.is_empty()
+            || !self.config.capabilities.contains(&HostCapability::Messages)
+            || !self.listens_to_messages()
+        {
             return Vec::new();
         }
         let listens = |raw: bool| {

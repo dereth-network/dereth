@@ -295,6 +295,13 @@ pub trait ScriptEngine: fmt::Debug {
     /// The VM could not be made.
     fn instantiate(&self, limits: Limits) -> Result<Box<dyn ScriptInstance>, ScriptError>;
 
+    /// Whether a plugin of this engine may join part-way through a session and ask for the state so
+    /// far (the mirror feed `snapshot`): a host with such an engine keeps the message stream from the
+    /// start, whether or not any plugin listens to it yet.
+    fn joins_late(&self) -> bool {
+        false
+    }
+
     /// The package `manifest` describes, from `origin`, will not run (the host refused it, `why`):
     /// what the engine holds for it (a connection waiting to be let in) is let go, told why.
     fn declined(&self, manifest: &Manifest, origin: &str, why: &str) {

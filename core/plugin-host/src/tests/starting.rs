@@ -193,3 +193,58 @@ fn a_plugin_whose_program_is_starting_shows_as_starting_and_a_failure_is_told() 
         "Test test.never failed to start: its program did not connect within 10 seconds"
     )));
 }
+
+/// An engine whose plugins may join part-way through a session, as a program's mirror plugin may.
+#[derive(Debug, Clone, Default)]
+struct JoinsLate(Programs);
+
+impl ScriptEngine for JoinsLate {
+    fn name(&self) -> &'static str {
+        "joins-late"
+    }
+
+    fn handles_package(&self, manifest: &Manifest) -> bool {
+        self.0.handles_package(manifest)
+    }
+
+    fn instantiate(&self, limits: Limits) -> Result<Box<dyn ScriptInstance>, ScriptError> {
+        self.0.instantiate(limits)
+    }
+
+    fn joins_late(&self) -> bool {
+        true
+    }
+}
+
+/// Behaviour: plugins.remote.a-host-whose-plugins-may-join-late-reads-the-message-stream-with-none-listening
+#[test]
+fn a_host_whose_plugins_may_join_late_reads_the_message_stream_with_none_listening() {
+    let host = |late: bool| {
+        let config = HostConfig::new(
+            "dereth-test",
+            vec![
+                dereth_plugin_api::HostCapability::Core,
+                dereth_plugin_api::HostCapability::Messages,
+            ],
+        );
+        let host = PluginHost::new(
+            config,
+            Box::new(LuauEngine::dereth()),
+            Box::new(StaticSource::default()),
+            Box::new(Shared::default()),
+        );
+        if late {
+            host.with_engine(Box::new(JoinsLate::default()))
+        } else {
+            host
+        }
+    };
+    assert!(
+        !host(false).wants_messages(),
+        "no plugin listens and none joins late: the client keeps no copy of the stream"
+    );
+    assert!(
+        host(true).wants_messages(),
+        "a plugin may join late: the stream is read from the start, for the state so far it is sent"
+    );
+}
