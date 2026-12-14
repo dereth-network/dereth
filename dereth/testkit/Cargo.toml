@@ -77,6 +77,10 @@ dereth-audio.workspace = true
 dereth-plugin-lua.workspace = true
 dereth-plugin-wasm = { workspace = true, default-features = true }
 toml.workspace = true
+# Plugins in processes of their own: the frames the driver's remote cases are checked in, and the
+# connection, the engine and the Rust client they run over.
+dereth-plugin-remote.workspace = true
+dereth-plugin-process.workspace = true
 # The scripted world's spell table (`plugins::scripted_spell_table`), so a plugin's casting runs
 # with no game data.
 dereth-assets = { path = "../../core/assets" }

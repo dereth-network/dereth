@@ -1,0 +1,35 @@
+[package]
+name = "dereth-plugin-process"
+description = "Out-of-process plugins over loopback TCP: the connection, the script engine that starts a plugin's program or takes a plugin that connects of its own accord, and a small client for a plugin written in Rust."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# Production dependencies (`cargo xtask seams`, `seam: plugin-process deps`). A browser has no
+# sockets and no processes, so for wasm32 the crate is empty and depends on nothing.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The values that cross, the engine's interface and the API schema the arguments are named by.
+dereth-plugin-api.workspace = true
+# The frames, their negotiation and an in-frame entry's turns.
+dereth-plugin-remote.workspace = true
+# The package made for a plugin that connects of its own accord.
+dereth-plugin-package.workspace = true
+# The token each connection proves (the system's random source).
+getrandom.workspace = true
+
+# The endpoint file's folder and the file itself, given an access list that lets in this account
+# alone as they are made.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+
+# NOT `[lints] workspace = true`: the workspace forbids unsafe code, and `forbid` cannot be lifted
+# by an inner `#[allow]`. `deny` here, with the exception on the Windows access-list module only.
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+cast_possible_truncation = "warn"
+undocumented_unsafe_blocks = "warn"

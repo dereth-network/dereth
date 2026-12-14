@@ -114,6 +114,7 @@ pub mod session;
 pub mod shown;
 pub mod sights;
 pub mod slot;
+pub mod snapshot;
 pub use dereth_plugin_package::source;
 pub mod status;
 pub mod storage;
@@ -129,7 +130,7 @@ use dereth_client_runtime::frame_hook::{FrameHook, HookFrame, PluginQueryAnswer}
 use dereth_plugin_api::audit::{self, AuditEntry};
 use dereth_plugin_api::{
     ApiVersion, AutoDomain, Backing, Context, Event, Game, HostCapability, Limits, Manifest,
-    ScriptEngine, ScriptError, ScriptErrorKind, ScriptInstance, Value, WorldPolicy,
+    ScriptEngine, ScriptError, ScriptErrorKind, ScriptInstance, Start, Value, WorldPolicy,
 };
 
 use crate::calls::{Call, Shared};
@@ -137,7 +138,7 @@ pub use crate::clock::{MachineClock, VmClock};
 pub use crate::net::{HttpRequest, HttpResponse, NoNet, PluginNet, TableNet};
 pub use crate::notes::{Note, Suspension};
 pub use crate::overlay::{OverlayView, Overlays};
-pub use crate::package::{Package, PackageError, PluginSource, StaticSource};
+pub use crate::package::{Package, PackageError, PluginArrivals, PluginSource, StaticSource};
 pub use crate::peers::{BusEndpoint, LocalBus, NoPeers, PeerMessage, PluginPeers};
 use crate::slot::{Scope, SlotState, Status, Window};
 pub use crate::storage::{MemoryFiles, MemoryStorage, NoFiles, PluginFiles, PluginStorage};
@@ -171,6 +172,9 @@ pub struct FoundInfo {
 
 /// The plugin panel's window id.
 pub const PANEL: &str = "panel";
+
+/// The plugin panel's word for a plugin whose program is starting.
+const STARTING: &str = "starting";
 
 /// What the panel and `/plugin list` say while there is no plugin.
 pub const NO_PLUGINS: &str = "No plugins yet.";
@@ -415,6 +419,8 @@ enum Why {
 #[derive(Debug)]
 enum Pending {
     Load(Package, Why),
+    /// A plugin that arrived of its own accord (a program that connected), to load.
+    Arrived(Package),
     Unload(String, Why),
     Reload(String, Why),
 }
@@ -423,7 +429,7 @@ impl Pending {
     /// The plugin it is for.
     fn id(&self) -> Option<String> {
         match self {
-            Self::Load(p, _) => p.manifest().ok().map(|m| m.id.to_string()),
+            Self::Load(p, _) | Self::Arrived(p) => p.manifest().ok().map(|m| m.id.to_string()),
             Self::Unload(id, _) | Self::Reload(id, _) => Some(id.clone()),
         }
     }
@@ -548,6 +554,8 @@ pub struct PluginHost {
     storage: Box<dyn PluginStorage>,
     plugins: Vec<Slot>,
     pending: VecDeque<Pending>,
+    /// Why the last package refused was, for an arrival's connection to be told.
+    refusal: Option<String>,
     observer: observe::Observer,
     /// The player's input since the last frame, in the order it came: each on a plugin's own
     /// window or bar button for that plugin, and each press on the game's map (no plugin's) for
@@ -634,6 +642,22 @@ pub struct PluginHost {
     entry_chunk: bool,
     /// The toasts the chat has been told of, while the interface shown draws none.
     toasts_told: Vec<(String, String, f64)>,
+    /// The plugins whose program is starting, each loaded once it is ready.
+    starting: Vec<Starting>,
+    /// Where plugins that arrive of their own accord come from.
+    arrivals: Option<Box<dyn PluginArrivals>>,
+}
+
+/// A plugin whose VM is starting what it runs in (its program), to be loaded once that is ready.
+#[derive(Debug)]
+struct Starting {
+    id: String,
+    package: Package,
+    vm: Box<dyn ScriptInstance>,
+    /// The state its last instance handed over, for a reload.
+    state: Option<Value>,
+    /// The windows it had open, for a reload.
+    open: Option<BTreeSet<String>>,
 }
 
 /// The part of the session a frame is in: the world while a character is in it, the character
@@ -717,6 +741,7 @@ impl PluginHost {
             storage,
             plugins: Vec::new(),
             pending: VecDeque::new(),
+            refusal: None,
             observer: observe::Observer::default(),
             ui_inbox: VecDeque::new(),
             immediate_screen: None,
@@ -761,7 +786,17 @@ impl PluginHost {
             last_frame: None,
             frame_gap: 0.0,
             entry_chunk: false,
+            starting: Vec::new(),
+            arrivals: None,
         }
+    }
+
+    /// The same host, loading the plugins that arrive of their own accord from `arrivals`, each
+    /// at the frame it arrives in.
+    #[must_use]
+    pub fn with_arrivals(mut self, arrivals: Box<dyn PluginArrivals>) -> Self {
+        self.arrivals = Some(arrivals);
+        self
     }
 
     /// The same host, also running packages whose entry `engine` handles (a compiled plugin's
@@ -970,6 +1005,13 @@ impl PluginHost {
 
     /// Keep a record of what the host does with its plugins from now on ([`Note`]), as a
     /// conformance fixture asks: none is kept otherwise.
+    /// The log of received messages a mirror plugin that joins late is sent
+    /// ([`snapshot::Snapshot`]).
+    #[must_use]
+    pub fn snapshot(&self) -> &snapshot::Snapshot {
+        &self.shared.snapshot
+    }
+
     pub fn keep_notes(&mut self) {
         self.shared.notes.get_or_insert_with(Vec::new);
     }
@@ -1164,6 +1206,7 @@ impl PluginHost {
                 .pending
                 .push_back(Pending::Unload(id.to_owned(), Why::Disable)),
             (false, None) => {
+                self.cancel_waiting(id);
                 let name = self.name_of(id);
                 self.tell_life(id, &name, "disabled");
             }
@@ -1478,14 +1521,21 @@ impl PluginHost {
                 info,
             })
             .collect();
+        // A plugin starting says so.
+        let waiting = |id: &str| -> Option<&'static str> {
+            self.starting.iter().any(|s| s.id == id).then_some(STARTING)
+        };
         for b in found {
             if !list.iter().any(|r| r.info.id == b.id) {
+                let status = waiting(&b.id)
+                    .unwrap_or(if b.on { "not loaded" } else { "disabled" })
+                    .to_owned();
                 list.push(PanelRow {
                     info: PluginInfo {
                         id: b.id,
                         name: b.name,
                         version: b.version,
-                        status: if b.on { "not loaded" } else { "disabled" }.to_owned(),
+                        status,
                         reason: None,
                         permissions: Vec::new(),
                         active: false,
@@ -1495,6 +1545,34 @@ impl PluginHost {
                     ticked: Some(b.on),
                 });
             }
+        }
+        // And one that is not found (a program that connected, or a package named to load).
+        let waiting_ids: Vec<(String, Option<dereth_plugin_api::Manifest>)> = self
+            .starting
+            .iter()
+            .map(|s| (s.id.clone(), s.package.manifest().ok()))
+            .collect();
+        for (id, m) in waiting_ids {
+            if list.iter().any(|r| r.info.id == id) {
+                continue;
+            }
+            list.push(PanelRow {
+                info: PluginInfo {
+                    status: waiting(&id).unwrap_or_default().to_owned(),
+                    name: m.as_ref().map_or_else(|| id.clone(), |m| m.name.clone()),
+                    version: m
+                        .as_ref()
+                        .map(|m| m.version.to_string())
+                        .unwrap_or_default(),
+                    id,
+                    reason: None,
+                    permissions: Vec::new(),
+                    active: false,
+                    contexts: Vec::new(),
+                },
+                running: false,
+                ticked: None,
+            });
         }
         list
     }
@@ -2591,6 +2669,12 @@ impl PluginHost {
         self.now = frame.local_time;
         // The status board's changes before this frame are heard in it; this frame's, in the next.
         self.shared.status.begin_frame();
+        // Every message the client received, into the log a mirror plugin that joins late is sent.
+        for m in frame.messages {
+            if m.dir == dereth_protocol::codecs::Dir::S2c {
+                self.shared.snapshot.take(&m.blob);
+            }
+        }
         self.frame_gap = self
             .last_frame
             .replace(frame.local_time)
@@ -2640,6 +2724,17 @@ impl PluginHost {
                 }
             }
         }
+        let arrived = self
+            .arrivals
+            .as_mut()
+            .map(|a| a.arrived())
+            .unwrap_or_default();
+        for a in arrived {
+            match a {
+                Ok(p) => self.pending.push_back(Pending::Arrived(p)),
+                Err(why) => self.host_log(format!("a plugin that connected was refused: {why}")),
+            }
+        }
         while let Some(op) = self.pending.pop_front() {
             match op {
                 Pending::Load(p, why) => {
@@ -2653,6 +2748,7 @@ impl PluginHost {
                         self.tell_life(&id, &name, done);
                     }
                 }
+                Pending::Arrived(p) => self.arrived(p, frame),
                 Pending::Unload(id, why) => {
                     let done = if why == Why::Disable {
                         "disabled"
@@ -2663,6 +2759,9 @@ impl PluginHost {
                         let name = self.name_of(&id);
                         self.unload(i, Some(frame));
                         self.tell_life(&id, &name, done);
+                    } else if self.cancel_waiting(&id) {
+                        let name = self.name_of(&id);
+                        self.tell_life(&id, &name, done);
                     } else if why != Why::Disable {
                         self.tell(&format!("no plugin {id} is loaded"));
                     }
@@ -2670,6 +2769,7 @@ impl PluginHost {
                 Pending::Reload(id, why) => self.reload(&id, Some(frame), why),
             }
         }
+        self.poll_starting(frame);
         self.reconcile_contexts(frame);
         self.note_appraisals(frame);
 
@@ -3060,6 +3160,7 @@ impl PluginHost {
             self.dispatch(*target, e, frame);
         }
         self.carry_on_long_work(frame);
+        self.service_connections(frame);
         let attacking = {
             let c = &frame.world.combat;
             c.repeat_attacking
@@ -4032,14 +4133,34 @@ impl PluginHost {
                 continue;
             }
             // Past its share of the frame, or the plugins past theirs, or with events still
-            // waiting before this one: it waits for a later frame.
-            if !self.plugins[i].state.backlog.is_empty() || !self.may_enter(i) {
+            // waiting before this one: it waits for a later frame. A plugin whose events only
+            // queue is handed each as it comes.
+            let queues = self.plugins[i]
+                .vm
+                .as_ref()
+                .is_some_and(|vm| vm.queues_events());
+            if !queues && (!self.plugins[i].state.backlog.is_empty() || !self.may_enter(i)) {
                 self.hold(i, e.clone());
                 continue;
             }
             self.shared.answering = answers_the_player(e);
             let _ = self.enter(i, Some(frame), |vm, call| vm.deliver(call, e));
             self.shared.answering = false;
+        }
+    }
+
+    /// Keep each running plugin's own connection going this frame, whether or not it was entered
+    /// with an event: a plugin in a process of its own has what it sent read and answered, for at
+    /// most its share of the frame, and what waits for it written, though it is inactive here.
+    fn service_connections(&mut self, frame: &HookFrame<'_>) {
+        for i in 0..self.plugins.len() {
+            if self.plugins[i]
+                .vm
+                .as_ref()
+                .is_some_and(|vm| vm.queues_events())
+            {
+                let _ = self.enter(i, Some(frame), |vm, call| vm.service(call));
+            }
         }
     }
 
@@ -4161,6 +4282,9 @@ impl PluginHost {
                 return None;
             }
             let mut vm = slot.vm.take()?;
+            // A plugin whose events only queue is never past its share of a frame: what the host
+            // spends answering it is held to that share as it answers.
+            let queues = vm.queues_events();
             let mut call = Call {
                 slot: &mut slot.state,
                 frame,
@@ -4173,7 +4297,12 @@ impl PluginHost {
             };
             let started = vm_clock.now();
             let result = body(&mut vm, &mut call);
-            let took = vm_clock.now().saturating_sub(started);
+            // A plugin the host waits for each frame however long it takes spends no share of it.
+            let took = if vm.holds_frames() {
+                web_time::Duration::ZERO
+            } else {
+                vm_clock.now().saturating_sub(started)
+            };
             slot.prints = call.prints;
             slot.vm = Some(vm);
             let st = &mut slot.state;
@@ -4182,15 +4311,20 @@ impl PluginHost {
             let before = st.frame_spent;
             st.frame_spent += took;
             *frame_spent += took;
-            if before < mine && st.frame_spent >= mine && !*loading && !*continuing {
+            if before < mine && st.frame_spent >= mine && !*loading && !*continuing && !queues {
                 st.frame_overruns.push_back(*now);
                 tracing::debug!(target: "dereth::plugin", "{}: over its share of a frame ({:.1} ms); what is still due waits for the next",
                     st.manifest.id, mine.as_secs_f64() * 1000.0);
             }
+            // Why the instance can run no more, once it cannot: it is suspended at once.
+            let mut ended = None;
             let outcome = match result {
                 Ok(r) => Some(r),
                 Err(err) => {
                     let text = err.to_string();
+                    if err.kind == ScriptErrorKind::Ended {
+                        ended = Some(err.message.clone());
+                    }
                     // Told in the chat, one line, the traceback in the log; a failure of the entry
                     // chunk is told as the plugin's failure to load.
                     if !*entry_chunk {
@@ -4229,7 +4363,9 @@ impl PluginHost {
             {
                 st.frame_overruns.pop_front();
             }
-            let reason = if st.errors.len() >= MAX_ERRORS {
+            let reason = if let Some(ended) = ended {
+                Some((Suspension::Ended, ended))
+            } else if st.errors.len() >= MAX_ERRORS {
                 Some((
                     Suspension::Faults,
                     format!("{MAX_ERRORS} errors within a minute"),
@@ -4252,6 +4388,9 @@ impl PluginHost {
                     plugin: st.manifest.id.to_string(),
                     why,
                 });
+                if let Some(vm) = slot.vm.as_mut() {
+                    vm.suspended(&reason);
+                }
                 st.status = Status::Suspended(reason.clone());
                 st.backlog.clear();
                 st.log(format!("suspended: {reason}"));
@@ -4274,10 +4413,107 @@ impl PluginHost {
     // ---------------------------------------------------------------------------------------------
 
     /// Refuse to load `what`, telling the player why. Answers nothing: nothing loaded.
+    /// A plugin that arrived of its own accord (a program that connected), loaded as any package
+    /// is. One whose id is listed but no longer running (a program that ended, its connection
+    /// gone) takes its place, the player's yes kept. One refused has what its engine holds for it
+    /// let go, told why, so its program is never left waiting.
+    fn arrived(&mut self, package: Package, frame: &HookFrame<'_>) {
+        let manifest = package.manifest().ok();
+        let origin = package.origin.clone();
+        let id = manifest
+            .as_ref()
+            .map(|m| m.id.to_string())
+            .unwrap_or_default();
+        if let Some(i) = self.index(&id) {
+            if self.plugins[i].state.status != Status::Running {
+                self.host_log(format!(
+                    "{id} connected again, in place of the one that ended"
+                ));
+                self.unload(i, Some(frame));
+            }
+        }
+        self.refusal = None;
+        if let Some(name) = self.load(package, Some(frame), None) {
+            self.tell_life(&id, &name, "loaded");
+        } else if let (Some(why), Some(m)) = (self.refusal.take(), manifest) {
+            if let Some(e) = self.engines.iter().position(|e| e.handles_package(&m)) {
+                self.engines[e].declined(&m, &origin, &why);
+            }
+        }
+    }
+
     fn refuse(&mut self, what: &str, why: &str) -> Option<String> {
+        self.refusal = Some(why.to_owned());
         self.host_log(format!("refused {what}: {why}"));
         self.tell(&format!("{what} was not loaded: {why}"));
         None
+    }
+
+    /// The plugin of `package`, whose program did not start: listed as stopped on that fault, its
+    /// reason in its record, as a plugin whose entry failed is, and the player told.
+    fn not_started(&mut self, package: Package, why: &str) {
+        let Ok(m) = package.manifest() else {
+            return;
+        };
+        let name = told_name(&m);
+        let mut state = SlotState::new(m, package, self.now);
+        state.log(why.to_owned());
+        state.status = Status::Faulted(why.to_owned());
+        self.plugins.push(Slot {
+            state,
+            vm: None,
+            prints: 0,
+        });
+        self.failed_to_start(&name, why);
+    }
+
+    /// Tell the player plugin `name`'s program did not start, and why.
+    fn failed_to_start(&mut self, name: &str, why: &str) {
+        self.host_log(format!("{name} failed to start: {why}"));
+        let first = why.lines().next().unwrap_or_default();
+        self.tell(&format!(
+            "{name} failed to start: {}",
+            shown::bounded(first, shown::LINE)
+        ));
+    }
+
+    /// Stop plugin `id` starting; answers whether it was.
+    fn cancel_waiting(&mut self, id: &str) -> bool {
+        let starting = self.starting.len();
+        self.starting.retain(|s| s.id != id);
+        let gone = self.starting.len() != starting;
+        if gone {
+            self.refresh_panel();
+        }
+        gone
+    }
+
+    /// Ask each plugin whose program is starting whether it is ready: one that is loads now, and
+    /// one that failed is told.
+    fn poll_starting(&mut self, frame: &HookFrame<'_>) {
+        let mut i = 0;
+        while i < self.starting.len() {
+            match self.starting[i].vm.start() {
+                Ok(Start::Starting) => i += 1,
+                Ok(Start::Ready) => {
+                    let s = self.starting.remove(i);
+                    if let Some(open) = s.open {
+                        self.carried_open.insert(s.id.clone(), open);
+                    }
+                    let loaded = self.finish_load(s.package, s.vm, Some(frame), s.state);
+                    self.carried_open.remove(&s.id);
+                    if let Some(name) = loaded {
+                        self.tell_life(&s.id, &name, "started");
+                    }
+                    self.refresh_panel();
+                }
+                Err(e) => {
+                    let s = self.starting.remove(i);
+                    self.not_started(s.package, &e.message);
+                    self.refresh_panel();
+                }
+            }
+        }
     }
 
     /// Load a package, if it passes the checks; answers the plugin's name as the chat tells it
@@ -4347,14 +4583,58 @@ impl PluginHost {
         if self.index(m.id.as_str()).is_some() {
             return self.refuse(&what, "a plugin with that id is already loaded");
         }
+        if self.starting.iter().any(|s| s.id == what) {
+            // It is starting already.
+            return None;
+        }
         let entry = m.entry.clone();
-        let Some(engine) = self.engines.iter().find(|e| e.handles(&entry)) else {
+        let Some(engine) = self.engines.iter().position(|e| e.handles_package(&m)) else {
+            if m.process.is_some() {
+                return self.refuse(&what, "this host does not start plugins as programs");
+            }
             return self.refuse(&what, &format!("no engine here runs its entry {entry}"));
         };
-        let vm = match engine.instantiate(self.config.limits) {
+        let mut vm = match self.engines[engine].instantiate(self.config.limits) {
             Ok(vm) => vm,
             Err(e) => return self.refuse(&what, &e.to_string()),
         };
+        vm.package(&m, &package.origin, &package.files);
+        match vm.start() {
+            Ok(Start::Ready) => self.finish_load(package, vm, frame, state),
+            Ok(Start::Starting) => {
+                self.host_log(format!("starting {what}"));
+                self.starting.push(Starting {
+                    open: self.carried_open.get(&what).cloned(),
+                    id: what,
+                    package,
+                    vm,
+                    state,
+                });
+                self.refresh_panel();
+                None
+            }
+            Err(e) => {
+                self.not_started(package, &e.message);
+                None
+            }
+        }
+    }
+
+    /// Load a package whose VM is made and ready for its entry; answers as [`Self::load`].
+    fn finish_load(
+        &mut self,
+        package: Package,
+        vm: Box<dyn ScriptInstance>,
+        frame: Option<&HookFrame<'_>>,
+        state: Option<Value>,
+    ) -> Option<String> {
+        let origin = package.origin.clone();
+        let m = match package.manifest() {
+            Ok(m) => m,
+            Err(e) => return self.refuse(&origin, &e.to_string()),
+        };
+        let what = m.id.to_string();
+        let entry = m.entry.clone();
         let source = if m.ubscript {
             ubscript_bootstrap(&entry, &m.name)
         } else {

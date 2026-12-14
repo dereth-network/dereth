@@ -1,6 +1,8 @@
 //! The plugins under each interface. A plugin's hotkey, its marks in the world, its windows and
 //! HUDs work under the modern, the classic and the Horizon interface alike; a file a plugin asks
-//! for is asked in a dialog of the interface's own, answered by its buttons; switching interfaces with plugins loaded leaves nothing of the last
+//! for is asked in a dialog of the interface's own, answered by its buttons, as is whether a
+//! program that connects as a plugin is let in; a plugin in mirror mode is told what the window and
+//! the camera show; switching interfaces with plugins loaded leaves nothing of the last
 //! interface behind; a plugin that enters the world takes the screen there as the player's own
 //! entry does; a creature a plugin selects is asked for its health as the player's own
 //! selection asks, and an item it selects is not; the Casting line of a plugin's cast names the
@@ -1927,6 +1929,66 @@ fn a_press_on_each_interfaces_map_reaches_the_plugins_with_the_place_under_the_p
     c.finish();
 }
 
+/// Programs that connect as plugins, from a listener of this test's own: each arrives as it proves
+/// the token.
+#[derive(Debug)]
+struct Arrivals(dereth_plugin_process::AttachPoint);
+
+impl dereth_plugin_host::PluginArrivals for Arrivals {
+    fn arrived(&mut self) -> Vec<Result<Package, String>> {
+        self.0.poll_now().into_iter().collect()
+    }
+}
+
+/// A desktop's plugin host that lets in the programs that connect to `point`, and fills the frame
+/// facts a window and its drawing show.
+fn connecting_host(point: dereth_plugin_process::AttachPoint) -> PluginHost {
+    use dereth_plugin_api::HostCapability as C;
+    use dereth_plugin_host::observe::{GAME_FACTS, SCREEN_FACTS};
+    let mut config = HostConfig::new("dereth-desktop", vec![C::Core, C::UiWindow, C::Messages]);
+    config.facts = [GAME_FACTS, SCREEN_FACTS].concat();
+    config.limits.call_budget_ms = UNHURRIED_BUDGET_MS;
+    let facts = dereth_plugin_process::HostFacts {
+        game: "dereth".into(),
+        host_name: config.name.clone(),
+        host_version: config.version.clone(),
+        capabilities: config.backings(),
+        unavailable: Vec::new(),
+        facts: config.facts.iter().map(|s| (*s).to_owned()).collect(),
+    };
+    let engine = dereth_plugin_process::RemoteEngine::new(
+        std::rc::Rc::new(dereth_plugin_process::StandInLauncher { argv: Vec::new() }),
+        dereth_plugin_process::Admits::Host,
+        facts,
+    )
+    .starting_across_frames()
+    .with_attached(point.attached());
+    let mut host = PluginHost::new(
+        config,
+        Box::new(dereth_plugin_lua::LuauEngine::dereth()),
+        Box::new(dereth_plugin_host::StaticSource::default()),
+        Box::new(MemoryStorage::default()),
+    )
+    .with_engine(Box::new(engine))
+    .with_arrivals(Box::new(Arrivals(point)));
+    host.load_all();
+    host
+}
+
+/// The manifest a program that connects as plugin `id` names: active before the world too.
+fn side_manifest(id: &str) -> dereth_plugin_api::Value {
+    use dereth_plugin_api::Value;
+    Value::map()
+        .with("id", id)
+        .with("name", "Side")
+        .with("version", "1.0.0")
+        .with("api", "0.8")
+        .with(
+            "contexts",
+            Value::List(vec![Value::from("pregame"), Value::from("world")]),
+        )
+}
+
 /// Frames until `done` holds; a guard against a hang only.
 fn frames_until(c: &mut Client, mut done: impl FnMut(&mut Client) -> bool) {
     let guard = std::time::Instant::now();
@@ -1938,6 +2000,241 @@ fn frames_until(c: &mut Client, mut done: impl FnMut(&mut Client) -> bool) {
         c.frame();
         std::thread::yield_now();
     }
+}
+
+/// The facts of the frames a mirror plugin is sent, each as the plugin read it.
+fn facts_until(
+    rx: &std::sync::mpsc::Receiver<dereth_plugin_api::Value>,
+    mut want: impl FnMut(&dereth_plugin_api::Value) -> bool,
+) -> dereth_plugin_api::Value {
+    loop {
+        let f = rx
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("a frame");
+        if want(&f) {
+            return f;
+        }
+    }
+}
+
+/// Under each interface a mirror plugin is told where that interface draws the game's radar: a
+/// square-ish box inside the window, near its top right, in a place of each interface's own; and
+/// nothing under an interface that shows none (the classic one at its character list here, as
+/// this client has no session to put it in the world).
+///
+/// Behaviour: plugins.remote.a-mirror-plugin-is-told-where-the-radar-is
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn a_mirror_plugin_is_told_where_each_interface_draws_the_radar() {
+    let mut c = Client::new("radar");
+    let point =
+        dereth_plugin_process::AttachPoint::open_as("dereth-desktop", None).expect("listening");
+    let (endpoint, token) = (point.endpoint().to_owned(), point.token().to_owned());
+    c.install(connecting_host(point));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let side = std::thread::spawn(move || {
+        dereth_plugin_process::client::mirror(
+            &endpoint,
+            &token,
+            side_manifest("test.mirror"),
+            &["frame.facts"],
+            |f| tx.send(f.facts.clone()).is_ok(),
+        )
+    });
+    frames_until(&mut c, |c| {
+        c.host()
+            .plugins()
+            .iter()
+            .any(|p| p.id == "test.mirror" && p.status == "running")
+    });
+    // The radar the frames drawn under `interface` tell, once they tell one at all.
+    let radar = |c: &mut Client, interface: Interface| {
+        c.choose(interface);
+        while rx.try_recv().is_ok() {}
+        let mut told = dereth_plugin_api::Value::Nil;
+        for _ in 0..10 {
+            c.frame();
+            while let Ok(f) = rx.try_recv() {
+                assert!(
+                    f.as_map().is_some_and(|m| m.contains_key("radar")),
+                    "{interface:?}: the fact is filled"
+                );
+                told = f.get("radar").clone();
+            }
+        }
+        told
+    };
+    let mut seen = Vec::new();
+    for interface in [Interface::Modern, Interface::Horizon] {
+        let r = radar(&mut c, interface);
+        let n = |k: &str| {
+            r.get(k)
+                .as_i64()
+                .unwrap_or_else(|| panic!("{interface:?}: the radar's {k}"))
+        };
+        let (x, y, w, h) = (n("x"), n("y"), n("width"), n("height"));
+        assert!(
+            (60..=320).contains(&w) && (60..=320).contains(&h) && (w - h).abs() <= w / 4,
+            "{interface:?}: a radar's size, {w} by {h}"
+        );
+        assert!(
+            x >= 0 && y >= 0 && x + w <= 800 && y + h <= 600,
+            "{interface:?}: inside the window, at ({x}, {y})"
+        );
+        assert!(
+            x + w / 2 > 400 && y + h / 2 < 300,
+            "{interface:?}: near the top right, at ({x}, {y})"
+        );
+        seen.push((x, y, w, h));
+    }
+    assert_ne!(
+        seen[0], seen[1],
+        "Modern and Horizon place it each their own way"
+    );
+    assert!(
+        radar(&mut c, Interface::Classic).is_nil(),
+        "the classic character list shows no radar"
+    );
+    let host = c.app.remove_frame_hook().expect("the plugin host");
+    drop(host);
+    side.join().expect("the program's thread").expect("it ran");
+    c.finish();
+}
+
+/// Behaviour: plugins.remote.a-mirror-plugin-on-the-desktop-is-told-the-window-the-pick-where-input-goes-and-the-camera
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn a_mirror_plugin_on_the_desktop_is_told_the_window_the_pick_where_input_goes_and_the_camera() {
+    use dereth_plugin_api::Value;
+    let mut c = Client::new("facts");
+    let point =
+        dereth_plugin_process::AttachPoint::open_as("dereth-desktop", None).expect("listening");
+    let (endpoint, token) = (point.endpoint().to_owned(), point.token().to_owned());
+    c.install(connecting_host(point));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let side = std::thread::spawn(move || {
+        dereth_plugin_process::client::mirror(
+            &endpoint,
+            &token,
+            side_manifest("test.mirror"),
+            &["frame.facts", "chat.lines"],
+            |f| tx.send(f.facts.clone()).is_ok(),
+        )
+    });
+    frames_until(&mut c, |c| {
+        c.host()
+            .plugins()
+            .iter()
+            .any(|p| p.id == "test.mirror" && p.status == "running")
+    });
+    c.frames(2);
+
+    // The window: the one in use, 800 by 600; and the camera, whose projection of the player's
+    // place lands where the client's own projection does.
+    let f = facts_until(&rx, |f| !f.get("camera").is_nil());
+    assert_eq!(
+        f.get("window").to_json(),
+        r#"{"foreground":true,"height":600,"minimized":false,"width":800}"#
+    );
+    let numbers = |v: &Value| -> [f64; 16] {
+        let l = v.as_list().expect("16 numbers");
+        assert_eq!(l.len(), 16);
+        std::array::from_fn(|i| l[i].as_f64().expect("a number"))
+    };
+    let camera = f.get("camera");
+    let viewport = camera.get("viewport");
+    let at = |k: &str| u32::try_from(viewport.get(k).as_i64().expect("a number")).expect("pixels");
+    let facts = dereth_client_runtime::frame_hook::CameraFacts {
+        view: numbers(camera.get("view")),
+        projection: numbers(camera.get("projection")),
+        viewport: [at("x"), at("y"), at("width"), at("height")],
+    };
+    let place = f.get("player_place");
+    let n = |k: &str| place.get(k).as_f64().expect("a number");
+    let (x, y) = facts
+        .project([n("x"), n("y"), n("z")])
+        .expect("the player is before the camera");
+    #[allow(clippy::cast_possible_truncation)]
+    let pos = dereth_primitives::Position {
+        cell: dereth_primitives::CellId(
+            u32::try_from(place.get("cell").as_i64().expect("a cell")).expect("a cell"),
+        ),
+        frame: dereth_primitives::Frame::new(
+            dereth_primitives::Vec3::new(n("x") as f32, n("y") as f32, n("z") as f32),
+            dereth_primitives::Quat::IDENTITY,
+        ),
+    };
+    let (sx, sy) = c.app.screen_point(&pos).expect("the client projects it");
+    assert!(
+        (x - f64::from(sx)).abs() <= 1.0 && (y - f64::from(sy)).abs() <= 1.0,
+        "the camera puts the player at ({x}, {y}); the client at ({sx}, {sy})"
+    );
+    assert!(f.get("pick").is_nil(), "nothing under the pointer");
+    assert_eq!(
+        f.get("input").to_json(),
+        r#"{"pointer":false,"text":false}"#
+    );
+
+    // The object under the pointer.
+    c.app
+        .probe_mut()
+        .interaction_mut()
+        .pick
+        .set_found_object(dereth_primitives::ObjectId(0x8000_1234), -1);
+    c.frame();
+    facts_until(&rx, |f| f.get("pick").as_i64() == Some(0x8000_1234));
+
+    // The pointer over the interface rather than the world.
+    let over = (0..60)
+        .flat_map(|i| (0..80).map(move |j| (j * 10, i * 10)))
+        .find(|&p| !c.shell.pointer_over_game_view(p))
+        .expect("somewhere on the interface");
+    c.event(HostEvent::CursorMoved {
+        x: f64::from(over.0),
+        y: f64::from(over.1),
+    });
+    c.frames(2);
+    facts_until(&rx, |f| {
+        f.get("input").get("pointer").as_bool() == Some(true)
+    });
+
+    // A text field with the keyboard: the chat line, opened with Enter.
+    c.event(HostEvent::CursorMoved { x: 400.0, y: 250.0 });
+    let enter = Key::new(0x0D, 0x1C);
+    c.key(enter, true);
+    c.frame();
+    c.key(enter, false);
+    c.frames(2);
+    assert!(
+        Shell::typing(&mut c.shell),
+        "the chat line has the keyboard"
+    );
+    facts_until(&rx, |f| f.get("input").get("text").as_bool() == Some(true));
+
+    let host = c.app.remove_frame_hook().expect("the plugin host");
+    drop(host);
+    let welcome = side.join().expect("the plugin's thread").expect("it ran");
+    assert_eq!(
+        welcome.facts,
+        [
+            "time",
+            "selection",
+            "player_place",
+            "player_input",
+            "pick",
+            "window",
+            "input",
+            "camera",
+            "radar"
+        ]
+    );
+    c.finish();
 }
 
 /// The account's one character.

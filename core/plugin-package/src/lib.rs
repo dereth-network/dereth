@@ -77,6 +77,9 @@ pub enum PackageError {
     TooLarge,
     /// The entry file named by the manifest is not in the package.
     NoEntry(String),
+    /// The package starts a program of its own (`[process]`): it is installed only from a folder
+    /// the player names, never from a plugin source.
+    RunsAProgram,
 }
 
 impl std::fmt::Display for PackageError {
@@ -91,6 +94,10 @@ impl std::fmt::Display for PackageError {
                 "the package holds more than {MAX_FILES} files or {MAX_BYTES} bytes"
             ),
             Self::NoEntry(e) => write!(f, "the entry file {e:?} is not in the package"),
+            Self::RunsAProgram => f.write_str(
+                "the package starts a program of its own, so it is installed only from a folder \
+                 you name, never from a plugin source",
+            ),
         }
     }
 }
@@ -116,23 +123,28 @@ pub fn toml_to_value(v: &toml::Value) -> Value {
 }
 
 impl Package {
-    /// Check the package's files and read its manifest.
+    /// Check the package's files and read its manifest. A package whose manifest has a
+    /// `[process]` table starts a program of its own, with the player's rights, so it may hold any
+    /// kind of file; every other holds only [`ALLOWED_EXTENSIONS`].
     ///
     /// # Errors
     /// [`PackageError`]: a missing or invalid manifest, a file a package may not hold, too many
-    /// files or bytes, or a missing entry file.
+    /// files or bytes, or a missing entry file (which one that starts a program does not need).
     pub fn manifest(&self) -> Result<Manifest, PackageError> {
         if self.files.len() > MAX_FILES
             || self.files.values().map(Vec::len).sum::<usize>() > MAX_BYTES
         {
             return Err(PackageError::TooLarge);
         }
+        let runs_a_program = self.runs_a_program();
         for path in self.files.keys() {
             let ext = path
                 .rsplit_once('.')
                 .map(|(_, e)| e.to_ascii_lowercase())
                 .unwrap_or_default();
-            if !is_package_path(path) || !ALLOWED_EXTENSIONS.contains(&ext.as_str()) {
+            if !is_package_path(path)
+                || !(runs_a_program || ALLOWED_EXTENSIONS.contains(&ext.as_str()))
+            {
                 return Err(PackageError::BadFile(path.clone()));
             }
         }
@@ -159,6 +171,15 @@ impl Package {
         }
     }
 
+    /// Whether the package's manifest, as far as it reads, has a `[process]` table.
+    fn runs_a_program(&self) -> bool {
+        self.files
+            .get(MANIFEST_FILE)
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .and_then(|t| toml::from_str::<toml::Table>(t).ok())
+            .is_some_and(|t| t.contains_key("process"))
+    }
+
     fn read_manifest(&self) -> Result<Manifest, PackageError> {
         let Some(bytes) = self.files.get(MANIFEST_FILE) else {
             // A script written for UtilityBelt's scripting comes as its folder alone.
@@ -173,7 +194,8 @@ impl Package {
             toml::from_str(text).map_err(|e| PackageError::ManifestSyntax(e.to_string()))?;
         let m = Manifest::from_value(&toml_to_value(&toml::Value::Table(table)))
             .map_err(PackageError::Manifest)?;
-        if !self.files.contains_key(&m.entry) {
+        // A package that starts a program needs no entry file: its program is its entry.
+        if m.process.is_none() && !self.files.contains_key(&m.entry) {
             return Err(PackageError::NoEntry(m.entry));
         }
         Ok(m)
@@ -375,6 +397,28 @@ mod tests {
         assert_eq!(
             package(&[("plugin.toml", "api = 3\nid = \"X\"")]).declared(),
             super::Declared::default()
+        );
+    }
+
+    #[test]
+    fn a_package_that_starts_a_program_may_hold_any_file_and_no_other_may() {
+        let runs = format!(
+            "{MANIFEST}entry = \"main.py\"\n[process]\ncommand = [\"python3\", \"main.py\"]\n"
+        );
+        let p = package(&[("plugin.toml", &runs), ("main.py", "print(1)")]);
+        assert!(p.manifest().expect("a program's package").process.is_some());
+        // Its program is its entry: it needs no entry file.
+        let no_entry = format!("{MANIFEST}[process]\ncommand = [\"./plugin\"]\n");
+        let p = package(&[("plugin.toml", &no_entry), ("plugin", "")]);
+        assert!(p
+            .manifest()
+            .expect("a program's package, no entry file")
+            .process
+            .is_some());
+        let plain = format!("{MANIFEST}entry = \"main.py\"\n");
+        assert_eq!(
+            package(&[("plugin.toml", &plain), ("main.py", "")]).manifest(),
+            Err(PackageError::BadFile("main.py".into()))
         );
     }
 

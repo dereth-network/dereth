@@ -21,6 +21,9 @@ lua = ["dep:dereth-plugin-lua"]
 # The interpreter compiled plugins run in (`plugin_wasm::interp`). The browser runs them in its own
 # WebAssembly and leaves it off.
 wasm-interpreter = ["dereth-plugin-wasm/interpreter"]
+# Plugins in processes of their own, over loopback TCP (`plugin_process`). A browser has no sockets
+# and no processes, and leaves it off.
+process-plugins = ["dep:dereth-plugin-process", "dereth-plugin-disk/process"]
 
 [dependencies]
 dereth-client-runtime.workspace = true
@@ -42,6 +45,8 @@ dereth-plugin-api.workspace = true
 dereth-plugin-host.workspace = true
 dereth-plugin-disk.workspace = true
 dereth-plugin-lua = { workspace = true, optional = true }
+dereth-plugin-process = { workspace = true, optional = true }
+dereth-plugin-remote.workspace = true
 dereth-plugin-wasm.workspace = true
 
 [lints]

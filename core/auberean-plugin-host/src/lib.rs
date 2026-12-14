@@ -1114,7 +1114,10 @@ impl PluginHost {
             return self.refuse(&what, "a plugin with that id is already loaded");
         }
         let entry = m.entry.clone();
-        let Some(engine) = self.engines.iter().find(|e| e.handles(&entry)) else {
+        let Some(engine) = self.engines.iter().find(|e| e.handles_package(&m)) else {
+            if m.process.is_some() {
+                return self.refuse(&what, "this host does not start plugins as programs");
+            }
             return self.refuse(&what, &format!("no engine here runs its entry {entry}"));
         };
         let vm = match engine.instantiate(self.config.limits) {

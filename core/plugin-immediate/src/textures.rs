@@ -1,6 +1,7 @@
 //! A plugin's textures for its windows of its own drawing, by ids of its own: RGBA, 8 bits a
 //! channel, straight alpha. Made whole, or made cleared and filled region by region, so no one
-//! upload need be large; released by id, and all of them when the plugin goes. What changed since the presentation last took it is kept for it.
+//! upload need be larger than a plugin process's attachment may be; released by id, and all of
+//! them when the plugin goes. What changed since the presentation last took it is kept for it.
 
 use std::collections::{BTreeMap, BTreeSet};
 

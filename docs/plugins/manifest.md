@@ -28,6 +28,10 @@ contexts = ["world"]              # optional: where it is active; world, pregame
 replaces = ["example.oldname"]   # optional: ids this plugin takes the place of
 ubscript = true                   # optional: a script written for UtilityBelt's scripting
 
+[process]                         # optional (API 0.8): the plugin runs as a program of its own
+command = ["python3", "-B", "main.py"]   # the program and its arguments, run in the package's folder
+windows = ["py", "-3", "-B", "main.py"]  # optional: the same on Windows, where it differs
+
 [hosts]                           # optional
 exclude = ["dereth-headless"]     # hosts (by host.name) it does not run in
 
@@ -58,7 +62,7 @@ domains = ["example.org"]         # the hosts its HTTPS requests may reach, and 
   game ("it is a plugin for Auberean, not Dereth"). The types of the interface are the same for
   both; what a plugin reads, hears and asks of the game is its game's own.
 - `entry`: a relative `/`-separated path inside the package, with no empty, `.` or `..` part, and
-  the file must exist. A
+  the file must exist, except in a package with a `[process]` table, whose program is its entry. A
   `.lua` or `.luau` entry runs in the Lua engine; a `.wasm` entry is a compiled plugin
   ([wasm.md](wasm.md)). A host with no engine for the entry refuses the package with that reason.
 - Every permission must be one of [permissions.md](permissions.md), and its value is the reason
@@ -87,6 +91,12 @@ domains = ["example.org"]         # the hosts its HTTPS requests may reach, and 
   its entry runs with UtilityBelt's script API as its globals, and is `index.lua` when the
   manifest names none.
 
+- `process`: how to start the plugin as a program of its own, which reaches its host over a local
+  socket ([remote.md](remote.md)). `command` is a non-empty list: the program and its arguments,
+  run in the package's folder. `windows` is the same on Windows, where it differs. A host starts
+  one as it is enabled, and only from a folder the player names; a host that starts no programs
+  refuses the package.
+
 **A script's folder.** A folder holding `index.lua` and no `plugin.toml` is a script written for
 UtilityBelt's scripting, and a package: its manifest is the host's, the id `ubscript.<the
 folder's name>` (lowercase, each run of other characters a `-`), the name the folder's, the entry
@@ -100,7 +110,8 @@ folder's name>` (lowercase, each run of other characters a `-`), the name the fo
   `.png`, `.ttf`, `.otf`, `.wav` (sounds, [audio.md](audio.md)), the automation file formats
   `.utl`, `.nav`, `.met`, a compiled plugin's `.wasm` ([wasm.md](wasm.md)), and `.sig` (a file some
   older packages carry: kept as any other file, and read as no signature). No native code
-  and no executables.
+  and no executables. A package with a `[process]` table may hold any file: it runs a program of
+  its own anyway, and is never installed from a plugin source.
 - At most 2,000 files and 64 MiB.
 - `require("lib.util")` loads `lib/util.lua` (or `lib/util.luau`) from the package, once.
 

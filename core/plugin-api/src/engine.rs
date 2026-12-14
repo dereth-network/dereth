@@ -10,6 +10,7 @@
 use std::fmt;
 
 use crate::event::Event;
+use crate::manifest::Manifest;
 use crate::value::Value;
 
 /// What a VM may use.
@@ -63,8 +64,9 @@ pub fn entry_budgets(name: &str) -> f64 {
 /// The most bytes of one line a plugin writes to its console; a longer line is cut there.
 pub const CONSOLE_LINE_BYTES: usize = 4096;
 
-/// The most bytes one [`crate::Value::Bytes`] may hold, counted apart from [`COPY_BYTES`], so a
-/// host whose address space is small (a 32-bit one) never needs one larger block.
+/// The most bytes one [`crate::Value::Bytes`] may hold, counted apart from [`COPY_BYTES`]: a
+/// plugin process's binary attachment is held to the same, so a host whose address space is small
+/// (a 32-bit one) never needs one larger block.
 pub const BYTES_MAX: usize = 16 << 20;
 
 /// Why a copy into the host is refused for its size.
@@ -164,7 +166,8 @@ pub enum CallError {
     Failed(String),
     /// What the operation answers is still being read: asked again later (from the next frame
     /// on), it answers. No error: a Lua plugin's call answers `nil, "pending"`, a compiled
-    /// plugin's the error `pending`.
+    /// plugin's the error `pending`, a socket plugin's the failure `unavailable` with the text
+    /// `pending`.
     Pending,
 }
 
@@ -203,6 +206,13 @@ pub trait HostCalls {
     /// The source of a module in the plugin's own package, for `require`: `name` is the module name
     /// (`"lib.util"`), the answer the file's text.
     fn module_source(&mut self, name: &str) -> Option<String>;
+
+    /// The mirror feed `snapshot`: the received messages that bring a client that has just entered
+    /// the world to the present, in the order they came; empty outside the world. `None` from a
+    /// host that keeps none.
+    fn snapshot(&mut self) -> Option<Vec<Vec<u8>>> {
+        None
+    }
 }
 
 /// Where the time a plugin's entries into its VM take is read from: by the engine against each
@@ -224,6 +234,8 @@ pub enum ScriptErrorKind {
     Budget,
     /// The VM reached its memory limit.
     Memory,
+    /// The instance can run no more: the program it ran in ended, or its connection was lost.
+    Ended,
 }
 
 /// A failure inside a VM, with the message and, for runtime errors, a traceback.
@@ -250,6 +262,7 @@ impl fmt::Display for ScriptError {
             ScriptErrorKind::Runtime => "error",
             ScriptErrorKind::Budget => "stopped: over its time budget",
             ScriptErrorKind::Memory => "stopped: out of memory",
+            ScriptErrorKind::Ended => "gone",
         };
         write!(f, "{what}: {}", self.message)
     }
@@ -269,15 +282,59 @@ pub trait ScriptEngine: fmt::Debug {
         e.ends_with(".lua") || e.ends_with(".luau")
     }
 
+    /// Whether it runs the package `manifest` describes: by default one with no `[process]` table
+    /// whose entry it [`handles`](Self::handles). A plugin that runs as a program of its own goes
+    /// only to an engine that starts programs.
+    fn handles_package(&self, manifest: &Manifest) -> bool {
+        manifest.process.is_none() && self.handles(&manifest.entry)
+    }
+
     /// A fresh, sandboxed VM with the plugin API's Lua-level bindings installed.
     ///
     /// # Errors
     /// The VM could not be made.
     fn instantiate(&self, limits: Limits) -> Result<Box<dyn ScriptInstance>, ScriptError>;
+
+    /// The package `manifest` describes, from `origin`, will not run (the host refused it, `why`):
+    /// what the engine holds for it (a connection waiting to be let in) is let go, told why.
+    fn declined(&self, manifest: &Manifest, origin: &str, why: &str) {
+        let _ = (manifest, origin, why);
+    }
+}
+
+/// Whether a plugin's VM is ready for its entry ([`ScriptInstance::start`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    /// It is: the entry runs now.
+    Ready,
+    /// What it runs in is still starting: ask again at the next frame.
+    Starting,
 }
 
 /// One plugin's VM.
 pub trait ScriptInstance: fmt::Debug {
+    /// The package about to be loaded into this VM, before its entry is: its manifest, where it came
+    /// from (a folder's path, a zip's) and its files by path. An engine that runs the plugin
+    /// outside the host needs them to start it; the others ignore them.
+    fn package(
+        &mut self,
+        manifest: &Manifest,
+        origin: &str,
+        files: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) {
+        let _ = (manifest, origin, files);
+    }
+
+    /// Start what the plugin runs in, where that takes longer than a frame (a program of its own):
+    /// asked after [`Self::package`] and before the entry, and again each frame while it answers
+    /// [`Start::Starting`]. By default it is ready at once.
+    ///
+    /// # Errors
+    /// It could not be started, or gave up: the text says why, for the player.
+    fn start(&mut self) -> Result<Start, ScriptError> {
+        Ok(Start::Ready)
+    }
+
     /// Compile and run a chunk (the plugin's entry file) at the VM's top level.
     ///
     /// # Errors
@@ -318,6 +375,41 @@ pub trait ScriptInstance: fmt::Debug {
 
     /// The bytes the VM holds.
     fn memory_used(&self) -> usize;
+
+    /// Whether the host waits for it each frame however long it takes (a plugin in its own
+    /// process in lockstep, for tests and replays): its time is then no part of any frame's
+    /// share.
+    fn holds_frames(&self) -> bool {
+        false
+    }
+
+    /// Whether delivering an event only queues it for the plugin, which keeps a connection of its
+    /// own that [`Self::service`] keeps going (a plugin in its own process in mirror mode). Such a
+    /// plugin is handed every event as it comes, never held to a share of the frame nor suspended
+    /// for one: [`Self::service`] answers its calls for at most its share of each frame, and the
+    /// rest wait for the next.
+    fn queues_events(&self) -> bool {
+        false
+    }
+
+    /// Keep the plugin's own connection going, every host frame, whether or not the host enters
+    /// the plugin with an event then: a plugin in a process of its own in mirror mode has what it
+    /// sent read and answered, and what waits for it written. Nothing for a plugin the host runs
+    /// itself.
+    ///
+    /// # Errors
+    /// The plugin is gone, or broke the protocol: the text says why.
+    fn service(&mut self, host: &mut dyn HostCalls) -> Result<(), ScriptError> {
+        let _ = host;
+        Ok(())
+    }
+
+    /// The host suspended the plugin and will not enter it again until it is loaded afresh: a
+    /// plugin in a process of its own is told why and let go. Nothing for a plugin the host runs
+    /// itself.
+    fn suspended(&mut self, why: &str) {
+        let _ = why;
+    }
 }
 
 #[cfg(test)]

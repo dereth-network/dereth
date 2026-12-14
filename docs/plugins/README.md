@@ -56,6 +56,7 @@ operation, permission, capability, UI node and limit, generated from the code.
 | [ubscript.md](ubscript.md) | scripts written for UtilityBelt's scripting, run as they are: its script API, HUDs and ImGui, and what it answers |
 | [ubscript-messages.md](ubscript-messages.md) | the messages and fields of the message stream the UtilityBelt library reads |
 | [wasm.md](wasm.md) | compiled plugins: WebAssembly components against [`wit/dereth-plugin.wit`](wit/dereth-plugin.wit), generated with [`dereth.d.luau`](dereth.d.luau) from the API's schema, and building one |
+| [remote.md](remote.md) | plugins in their own process, in any language: the messages, the two modes, the local socket, and what Dereth's clients offer over it |
 | [audit.md](audit.md) | the answer to a server that asks which plugins are running |
 | [auberean.md](auberean.md) | plugins for Auberean, the Asheron's Call 2 client: what they hear of the game and ask of it |
 | [parity.md](parity.md) | Dereth's samples beside the plugins players know, feature by feature |

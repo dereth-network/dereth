@@ -1742,6 +1742,7 @@ dependencies = [
  "dereth-plugin-immediate",
  "dereth-plugin-lua",
  "dereth-plugin-net",
+ "dereth-plugin-process",
  "dereth-plugin-wasm",
  "dereth-primitives",
  "dereth-priority",
@@ -1852,6 +1853,8 @@ dependencies = [
  "dereth-plugin-disk",
  "dereth-plugin-host",
  "dereth-plugin-lua",
+ "dereth-plugin-process",
+ "dereth-plugin-remote",
  "dereth-plugin-wasm",
  "dereth-primitives",
  "dereth-protocol",
@@ -1883,6 +1886,7 @@ dependencies = [
  "dereth-plugin-host",
  "dereth-plugin-immediate",
  "dereth-plugin-lua",
+ "dereth-plugin-process",
  "dereth-plugin-ui",
  "dereth-primitives",
  "dereth-protocol",
@@ -2273,6 +2277,7 @@ version = "0.0.0"
 dependencies = [
  "dereth-plugin-api",
  "dereth-plugin-host",
+ "dereth-plugin-process",
  "tracing",
 ]
 
@@ -2359,6 +2364,24 @@ dependencies = [
  "sha2",
  "toml",
  "zip",
+]
+
+[[package]]
+name = "dereth-plugin-process"
+version = "0.0.0"
+dependencies = [
+ "dereth-plugin-api",
+ "dereth-plugin-package",
+ "dereth-plugin-remote",
+ "getrandom 0.4.3",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "dereth-plugin-remote"
+version = "0.0.0"
+dependencies = [
+ "dereth-plugin-api",
 ]
 
 [[package]]
@@ -2621,6 +2644,8 @@ dependencies = [
  "dereth-plugin-host",
  "dereth-plugin-immediate",
  "dereth-plugin-lua",
+ "dereth-plugin-process",
+ "dereth-plugin-remote",
  "dereth-plugin-wasm",
  "dereth-primitives",
  "dereth-protocol",

@@ -7,7 +7,8 @@
 //! `dereth-client-contract`, `dereth-client-net`, `dereth-input`, `dereth-ui`, `dereth-ui-screens`,
 //! `dereth-primitives`, `dereth-dat`, `dereth-physics`, `dereth-transport`, `dereth-protocol`), and
 //! the plugin host its plugin driver runs (`dereth-plugin-api`, `dereth-plugin-host`,
-//! `dereth-plugin-lua` and `dereth-plugin-wasm`, and `dereth-plugin-immediate` for the
+//! `dereth-plugin-lua` and `dereth-plugin-wasm`, `dereth-plugin-remote` and
+//! `dereth-plugin-process` for a plugin in its own process, and `dereth-plugin-immediate` for the
 //! input on a plugin's own windows, `dereth-assets` for the scripted world's spell table,
 //! `dereth-navigation` for its journeys and `dereth-audio` for its game sounds, with `toml` for
 //! the conformance cases' expectations).
@@ -67,6 +68,7 @@ pub mod outbound;
 pub mod player;
 pub mod plugin_reference;
 pub mod plugins;
+pub mod remote;
 pub mod replay;
 mod scenarios;
 pub mod scripted_keys;

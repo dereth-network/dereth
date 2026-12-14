@@ -38,11 +38,11 @@ pub mod version;
 pub use capability::{Backing, HostCapability};
 pub use engine::{
     CallError, HostCalls, Limits, ScriptEngine, ScriptError, ScriptErrorKind, ScriptInstance,
-    VmClock,
+    Start, VmClock,
 };
 pub use event::Event;
 pub use game::Game;
-pub use manifest::{Context, Manifest, ManifestError, PluginId};
+pub use manifest::{Context, Manifest, ManifestError, PluginId, Process};
 pub use permission::{AutoDomain, Availability, Permission};
 pub use policy::{DomainRule, WorldPolicy};
 pub use ui::{NodeKind, UiError, UiNode};

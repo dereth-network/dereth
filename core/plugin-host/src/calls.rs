@@ -73,6 +73,9 @@ pub const SCOPE_QUOTA: usize = 16 << 20;
 #[derive(Debug, Default)]
 pub struct Shared {
     pub next_timer: i64,
+    /// The received messages that bring a client just entered the world to the present, for a
+    /// mirror plugin that joins late.
+    pub snapshot: crate::snapshot::Snapshot,
     /// An event answering one of the player's gestures is being delivered: a window the plugin
     /// opens now is the player's.
     pub answering: bool,
@@ -3228,6 +3231,19 @@ impl HostCalls for Call<'_, '_> {
 
     fn module_source(&mut self, name: &str) -> Option<String> {
         self.slot.package.module(name)
+    }
+
+    fn snapshot(&mut self) -> Option<Vec<Vec<u8>>> {
+        // Outside a frame (a plugin loaded between frames), the phase the last frame left.
+        let phase = self
+            .frame
+            .map_or_else(|| self.shared.session.phase(), |f| f.session.phase);
+        let in_world = phase == dereth_client_runtime::frame_hook::SessionPhase::InWorld;
+        Some(if in_world {
+            self.shared.snapshot.messages()
+        } else {
+            Vec::new()
+        })
     }
 }
 

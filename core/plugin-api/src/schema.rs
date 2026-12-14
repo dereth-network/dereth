@@ -257,7 +257,7 @@ pub const OPS: &[Op] = &[
     Op { name: "overlay.batch", since: V0_10, lua: None, params: &[p("batch", Ty::Value)], result: None,
          doc: "Replace this plugin's batch of world drawing: lines, rings and filled triangles, drawn until the next (`draw.batch`); nil draws none. A triangle's `points` may be packed as a path's are, or as `{ x, y, z }` lists in the player's landblock." },
     Op { name: "data.landblock", since: FIRST, lua: None, params: &[p("landblock", Ty::Int)], result: Some(Ty::Value),
-         doc: "A landblock of the game's data (`0xXXYY`, or a cell within it): its 9 by 9 heights, terrain and roads, and its cells, or null. A host still reading it answers pending (Lua: `nil, \"pending\"`; a compiled plugin: the error `pending`): asked again, from the next frame on, it answers. Pending is no error." },
+         doc: "A landblock of the game's data (`0xXXYY`, or a cell within it): its 9 by 9 heights, terrain and roads, and its cells, or null. A host still reading it answers pending (Lua: `nil, \"pending\"`; a compiled plugin: the error `pending`; over the socket: `unavailable` with the text `pending`): asked again, from the next frame on, it answers. Pending is no error." },
     Op { name: "data.cell", since: FIRST, lua: None, params: &[p("cell", Ty::Int)], result: Some(Ty::Value),
          doc: "A dungeon or building cell of the game's data: its place, its portals and the cells seen from it, its floor's outline and its box, or null. A host still reading it answers pending, as `data.landblock` does." },
     Op { name: "retail_ui.set", since: FIRST, lua: None, params: &[p("panel", Ty::Str), p("state", Ty::Value)], result: None,

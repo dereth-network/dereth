@@ -319,3 +319,18 @@ fn an_entry_names_its_game_and_runs_only_in_that_games_hosts() {
         read.skipped
     );
 }
+
+#[test]
+fn a_package_that_starts_a_program_is_never_listed_in_a_source() {
+    let runs = package(
+        "org.example.runs",
+        "1.0.0",
+        "0.8",
+        "[process]\ncommand = [\"python3\", \"main.py\"]\n",
+    )
+    .to_zip();
+    assert!(matches!(
+        Entry::for_zip(&runs, "runs.zip", "", ""),
+        Err(crate::PackageError::RunsAProgram)
+    ));
+}

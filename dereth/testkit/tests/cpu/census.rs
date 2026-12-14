@@ -45,6 +45,7 @@ static FILES: &[ScenarioFile] = &[
     plugins::selection_source::SCENARIOS,
     plugins::pace::SCENARIOS,
     plugins::status::SCENARIOS,
+    plugins::remote::SCENARIOS,
     plugins::shapes::SCENARIOS,
     plugins::chat_lines::SCENARIOS,
     plugins::tank_fellows::SCENARIOS,

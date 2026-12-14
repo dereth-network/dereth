@@ -198,6 +198,9 @@ impl Entry {
     ) -> Result<Self, crate::PackageError> {
         let package = Package::from_zip(zip, bytes)?;
         let m = package.manifest()?;
+        if m.process.is_some() {
+            return Err(crate::PackageError::RunsAProgram);
+        }
         if m.ubscript && !package.files.contains_key(crate::MANIFEST_FILE) {
             // A script with no manifest has no version to update by.
             return Err(crate::PackageError::NoManifest);
@@ -244,6 +247,11 @@ impl Entry {
         let m = package
             .manifest()
             .map_err(|e| Mismatch::NotAPackage(e.to_string()))?;
+        if m.process.is_some() {
+            return Err(Mismatch::NotAPackage(
+                crate::PackageError::RunsAProgram.to_string(),
+            ));
+        }
         let says = |field, listed: String, package: String| {
             if listed == package {
                 Ok(())

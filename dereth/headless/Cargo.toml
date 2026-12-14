@@ -28,7 +28,7 @@ retail-dats = []
 # is the whole of what this binary is, and every type that crosses that seam -- the snapshot, the
 # input actions, the session state, the capture reader, the dat store's directory -- is one of the
 # crates the SDK re-exports.
-dereth-client-sdk = { workspace = true, features = ["lua", "wasm-interpreter"] }
+dereth-client-sdk = { workspace = true, features = ["lua", "wasm-interpreter", "process-plugins"] }
 thiserror.workspace = true
 # Ctrl+C, and a termination request, stop the client at its next frame so it logs out.
 ctrlc = { workspace = true, features = ["termination"] }

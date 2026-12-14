@@ -41,3 +41,11 @@ impl PluginSource for StaticSource {
         self.packages.clone()
     }
 }
+
+/// Plugins that arrive of their own accord: programs the player started, which connect to the host
+/// as plugins with the endpoint's token. Each is loaded as it arrives.
+pub trait PluginArrivals: std::fmt::Debug {
+    /// The packages of the plugins that arrived since the last call, and why each one turned away
+    /// was.
+    fn arrived(&mut self) -> Vec<Result<Package, String>>;
+}

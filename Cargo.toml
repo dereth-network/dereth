@@ -55,6 +55,8 @@ members = [
     # The plugin host: the interface as types, the host and the Lua engine.
     "core/plugin-api",
     "core/plugin-package",
+    "core/plugin-remote",
+    "core/plugin-process",
     "core/plugin-wasm",
     "core/plugin-host",
     # Plugins' folders on disk (packages found, stores, data folders), for the products that keep them.
@@ -321,6 +323,8 @@ dereth-plugin-lua = { path = "core/plugin-lua" }
 dereth-plugin-disk = { path = "core/plugin-disk" }
 dereth-plugin-net = { path = "dereth/plugin-net" }
 dereth-plugin-package = { path = "core/plugin-package" }
+dereth-plugin-process = { path = "core/plugin-process" }
+dereth-plugin-remote = { path = "core/plugin-remote" }
 dereth-plugin-template = { path = "core/plugin-template" }
 dereth-plugin-ui = { path = "dereth/client/crates/plugin-ui" }
 dereth-plugin-wasm = { path = "core/plugin-wasm", default-features = false }

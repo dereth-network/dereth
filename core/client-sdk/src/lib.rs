@@ -6,8 +6,9 @@
 //! are expressed in (`dereth-primitives`, `dereth-dat`, `dereth-assets`, `dereth-physics`,
 //! `dereth-animation`, `dereth-world-data`, `dereth-landscape`, `dereth-transport`,
 //! `dereth-protocol`, `dereth-rules`), and the plugin host (`dereth-plugin-api`,
-//! `dereth-plugin-host`, `dereth-plugin-wasm`, the plugins' folders (`dereth-plugin-disk`), and
-//! with the `lua` feature `dereth-plugin-lua`). **Used by** the headless client (`dereth-headless`), and by
+//! `dereth-plugin-host`, `dereth-plugin-wasm`, `dereth-plugin-remote`, the plugins' folders
+//! (`dereth-plugin-disk`), with the `lua` feature
+//! `dereth-plugin-lua`, and with the `process-plugins` feature `dereth-plugin-process`). **Used by** the headless client (`dereth-headless`), and by
 //! any other client or tool built on this code.
 //!
 //! **Must never** reach the product: nothing under `dereth/client/` is in any of its dependency
@@ -20,7 +21,8 @@
 //! [`assets`], [`physics`], [`animation`], [`world_data`], [`landscape`], [`transport`],
 //! [`protocol`] and [`rules`]. [`actions`] is the action seam: the retail action vocabulary and the
 //! handlers the runtime runs actions through. [`plugins`] is the plugin host, [`plugin_api`] the
-//! plugin interface, [`plugin_wasm`] the compiled plugins' engine and, with the `lua` feature,
+//! plugin interface, [`plugin_wasm`] the compiled plugins' engine, [`plugin_remote`] the frames of
+//! plugins in processes of their own and, with the `lua` feature,
 //! `plugin_lua` the Luau engine. Every re-export is the crate itself, so
 //! `dereth_client_sdk::protocol::X` and `dereth_protocol::X` are the same type.
 
@@ -41,6 +43,9 @@ pub use dereth_plugin_disk as plugin_disk;
 pub use dereth_plugin_host as plugins;
 #[cfg(feature = "lua")]
 pub use dereth_plugin_lua as plugin_lua;
+#[cfg(feature = "process-plugins")]
+pub use dereth_plugin_process as plugin_process;
+pub use dereth_plugin_remote as plugin_remote;
 pub use dereth_plugin_wasm as plugin_wasm;
 pub use dereth_primitives as primitives;
 pub use dereth_primitives::num;

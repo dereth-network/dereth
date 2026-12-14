@@ -56,6 +56,8 @@ pub enum Suspension {
     Budget,
     /// Over its share of a frame too often within a minute.
     Frame,
+    /// Its engine can run it no more.
+    Ended,
 }
 
 impl Suspension {
@@ -66,6 +68,7 @@ impl Suspension {
             Self::Faults => "faults",
             Self::Budget => "budget",
             Self::Frame => "frame",
+            Self::Ended => "ended",
         }
     }
 }

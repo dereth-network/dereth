@@ -3827,6 +3827,305 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.remote.a-host-frame-too-large-for-one-frame-reaches-a-mirror-plugin-whole",
+        says: "A host frame whose messages pass what one frame on the wire may carry (more than \
+               1,024 messages, or more than 32 MiB, as a world's first moments can) reaches a \
+               plugin in mirror mode whole, as several frames, every one but the last marked \
+               `more` and the facts on the last: its messages and events in order, and the \
+               plugin kept.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-SPLIT"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_a_host_frame_too_large_for_one_frame_reaches_a_mirror_plugin_whole",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.a-mirror-plugin-is-read-every-frame-whether-or-not-the-host-enters-it",
+        says: "A plugin in mirror mode has what it sent read and answered every frame, whether \
+               or not the host hands it an event that frame (one active in the world alone, at \
+               the character list): a sidecar drawing its windows there, sending more than its \
+               connection holds and reading nothing meanwhile, has every call answered, and \
+               neither side waits on the other.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-SERVICED"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_a_mirror_plugin_is_read_every_frame_whether_or_not_the_host_enters_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.a-mirror-plugin-is-told-where-the-radar-is",
+        says: "A plugin in mirror mode on the desktop client is told, each frame, where the shown \
+               interface draws the game's radar: its box on the screen in pixels, in each \
+               interface's own place, or nothing while none is shown.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-RADAR-FACT"),
+        station: "dereth-client-shell::lib::front_end::plugin_tests::a_mirror_plugin_is_told_where_each_interface_draws_the_radar",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.remote.a-mirror-plugin-joining-late-reads-the-snapshot-before-the-stream",
+        says: "A mirror plugin that joins in the world and asks for the snapshot reads it first, as \
+               frames marked as the snapshot, then the host's frames from its first; one that joins \
+               before the world reads an empty snapshot.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-MIRROR-SNAPSHOT-WIRE"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_a_mirror_plugin_joining_late_reads_the_snapshot_before_the_stream",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.a-mirror-plugin-keeps-its-own-copy-and-its-action-is-carried-out-and-answered",
+        says: "A plugin that connects of its own accord in mirror mode is sent, each frame, the game's \
+               messages as they crossed the wire (ordered events in their envelopes), the events it \
+               hears and the frame's facts; from them it keeps its own copy of the player and the \
+               objects, and an action it asks for goes through the host's queue, is carried out, \
+               and is answered. The events of its own windows (the area they are drawn in) reach \
+               it without its subscribing.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-MIRROR"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_a_mirror_plugin_keeps_its_own_copy_and_its_action_is_carried_out_and_answered",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.a-mirror-plugin-on-the-desktop-is-told-the-window-the-pick-where-input-goes-and-the-camera",
+        says: "A plugin in mirror mode on the desktop client is told, each frame, the window (in use or \
+               not, minimized or not, its size), the object under the pointer, whether a text field \
+               has the keyboard and whether the pointer is over the interface, and the camera: its \
+               view and projection in the player's landblock and the viewport, which put the \
+               player where the client's own projection does. The welcome lists those facts.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-DESKTOP-FACTS"),
+        station: "dereth-client-shell::lib::front_end::plugin_tests::a_mirror_plugin_on_the_desktop_is_told_the_window_the_pick_where_input_goes_and_the_camera",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.remote.a-mirror-plugin-sending-large-calls-while-behind-is-read-and-answered-in-order",
+        says: "A plugin in mirror mode that sends calls far larger than its connection holds, \
+               reading nothing meanwhile, while the host keeps sending it frames, holds neither \
+               side: the host reads its calls every frame before it writes and never waits to \
+               write, so its frames go on and every call is answered; once the plugin reads, it is \
+               sent every frame and every answer, in order.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-TWO-WAY"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_a_mirror_plugin_sending_large_calls_while_behind_is_read_and_answered_in_order",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.a-mirror-plugin-that-joins-late-is-sent-the-state-so-far",
+        says: "A mirror plugin that asks for the snapshot is sent first the received messages that bring a \
+               client that has just entered the world to the present, then the stream: on recorded \
+               sessions, joined anywhere, a client fed only those holds what the client that played \
+               holds, and every message type the client receives has its rule.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-MIRROR-SNAPSHOT"),
+        station: "dereth-testkit::cpu::plugins::snapshot::a_client_fed_only_the_snapshot_holds_what_the_client_that_played_holds",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.a-mirror-plugin-that-sends-faster-than-the-host-answers-is-slowed-not-stopped",
+        says: "A plugin in mirror mode that sends calls faster than the host answers them is \
+               slowed, never suspended or held: each frame the host answers its calls for at most \
+               its share of the frame (two entry budgets), finishing the one it started, and the \
+               rest wait in its connection; it is handed every game message and every frame's \
+               facts all the while, and every call is answered once, in order.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-THROTTLED"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_a_mirror_plugin_that_sends_faster_than_the_host_answers_is_slowed_not_stopped",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.a-mirror-plugin-that-stalls-is-kept-and-catches-up-on-merged-frames",
+        says: "A plugin in mirror mode that reads nothing for a while, as in a long first tick in \
+               the world, is kept: the host holds what it has not read, merging the frames that \
+               wait into one (their messages and events in order, the latest facts and frame \
+               number), and once it reads it is sent every message and every event once.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-STALL"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_a_mirror_plugin_that_stalls_is_kept_and_catches_up_on_merged_frames",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.a-mirror-plugin-that-stops-reading-is-dropped-once-its-backlog-passes-the-bound",
+        says: "A plugin in mirror mode that never reads again is disconnected, as having stopped \
+               reading, once more than the welcome's backlog bound (64 MiB) waits for it, never \
+               by a clock and never before; the host's frames go on until then, and no frame is \
+               written twice or left half-written for another.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-BACKLOG"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_a_mirror_plugin_that_stops_reading_is_dropped_once_its_backlog_passes_the_bound",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.a-package-that-runs-as-a-program-starts-it-as-it-loads",
+        says: "A package whose manifest says how to start it as a program is started in its folder as \
+               it loads, given its endpoint and token, nothing asked of the player, and it answers \
+               its command.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-PROCESS"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_a_package_that_runs_as_a_program_starts_it_as_it_loads",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.a-plugin-in-its-own-process-logs-the-character-out",
+        says: "A plugin in a process of its own logs the character out with session.logout, asked \
+               for through act.request as any action is: the call answers the action's id and the \
+               client's log-off goes out.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-LOGOUT"),
+        station: "dereth-headless::dat::presentation::plugin_sidecar_session::a_sidecar_logs_the_character_out",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.remote.a-plugin-in-lockstep-may-take-longer-than-an-entrys-budget",
+        says: "A plugin that keeps its own copy of the game in lockstep may take longer than an \
+               entry's budget over a frame, up to five seconds, as tests and replays need: the host \
+               waits for it each frame and counts none of that time against it or the frame; one in \
+               free pace is held to the budget as before.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-LOCKSTEP"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_a_plugin_in_lockstep_may_take_longer_than_an_entrys_budget",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.a-plugin-whose-program-is-starting-shows-as-starting-and-a-failure-is-told",
+        says: "A plugin whose program takes frames to start starts as it is enabled, nothing asked \
+               of the player, is listed as starting while the frames go on, and runs once its \
+               program is ready; one whose program never starts is stopped as \
+               faulted with the reason, and the player is told it failed to start, and why.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-STARTING"),
+        station: "dereth-plugin-host::lib::tests::starting::a_plugin_whose_program_is_starting_shows_as_starting_and_a_failure_is_told",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.a-program-that-ended-connects-again-in-its-place-and-one-refused-is-told-why",
+        says: "A program the player starts that ended, still listed, connects again with its id and \
+               takes its place, run at once on the player's kept yes. A program that connects and \
+               is refused (another of its id still runs, say) is told why and its connection \
+               closed: it is never left waiting for a welcome.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-REJOIN"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_a_program_that_ended_connects_again_in_its_place_and_one_refused_is_told_why",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.a-program-the-player-starts-connects-to-the-desktop-through-its-endpoint-file-with-its-token",
+        says: "The desktop client writes an endpoint file for each client running in its settings \
+               folder, where only the player's account can read it, and removes the files of \
+               clients no longer running. A program the player starts connects through it; one \
+               without the token is closed unanswered, and one that proves it is let in as a \
+               plugin, nothing asked of the player, and answers its command. The file goes with \
+               the client.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-DESKTOP-ATTACH"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_a_program_the_player_starts_connects_to_the_desktop_through_its_endpoint_file_with_its_token",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.a-python-plugin-in-its-own-process-passes-the-core-cases-over-the-socket",
+        says: "A Python program in its own process, standing in for each case's Lua over the socket \
+               binding, produces what the core cases for commands, chat lines, the order of \
+               events and the store expect, through the conformance driver unchanged.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-PYTHON"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_a_python_plugin_in_its_own_process_passes_the_core_cases_over_the_socket",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.a-rust-plugin-in-its-own-process-passes-the-core-cases-over-the-socket",
+        says: "A plugin in Rust connecting over the socket binding as a process would, standing in for \
+               each case's Lua, produces what the same four core cases expect.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-RUST"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_a_rust_plugin_in_its_own_process_passes_the_core_cases_over_the_socket",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.a-suspended-plugin-in-its-own-process-is-let-go",
+        says: "A plugin in its own process in in-frame mode that the host suspends (past its \
+               share of a frame, again and again) is told why with a goodbye and its connection \
+               closes, though it stays listed as suspended: it is never left waiting on a host \
+               that will not enter it again.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-SUSPENDED"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_a_suspended_plugin_in_its_own_process_is_let_go",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.an-entry-past-its-budget-fails-and-its-late-calls-are-answered-late",
+        says: "An out-of-process plugin's entry that has not finished within its budget fails as over its \
+               budget and the plugin is told; a call it makes from that entry afterwards is answered \
+               late, its finish is passed over, and its next entry runs.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-BUDGET"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_an_entry_past_its_budget_fails_and_its_late_calls_are_answered_late",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.only-a-connection-that-proves-the-token-is-let-in",
+        says: "A connection to a plugin's endpoint whose hello has a wrong token, or none, is closed \
+               with nothing said and has no plugin loaded for it, whether the host started the \
+               plugin or waits for one to connect; the connection that proves the token is let in \
+               and runs. The endpoint file is the player's alone and goes when the host stops \
+               listening.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-TOKEN"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_only_a_connection_that_proves_the_token_is_let_in",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.the-desktop-starts-a-packages-program-as-it-is-enabled-and-it-answers",
+        says: "A package in the desktop client's plugins folder that runs as a program starts as it \
+               is enabled, nothing asked of the player: its program starts while the frames go on, \
+               it runs, and it answers its command. At the next start it starts again.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-DESKTOP-PROCESS"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_the_desktop_starts_a_packages_program_as_it_is_enabled_and_it_answers",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.remote.the-headless-client-ends-with-the-sidecar-it-was-told-to-end-with",
+        says: "Told to end with a plugin that connects of its own accord, the headless client, once \
+               that plugin has run, ends its run when the plugin goes (its connection lost or its \
+               program ended) and logs the character out as it shuts down; a plugin in its own \
+               process that goes is suspended at once.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-EXIT"),
+        station: "dereth-headless::dat::presentation::plugin_sidecar_session::the_headless_client_ends_when_its_sidecar_goes",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.remote.the-welcome-names-the-hosts-api-version",
+        says: "The welcome a plugin in its own process reads names the plugin API version the host \
+               implements, and lists no extensions: the desktop and headless hosts offer none.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-REMOTE-WELCOME"),
+        station: "dereth-testkit::cpu::plugins::remote::the_welcome_names_the_hosts_api_version",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.results.every-result-a-plugin-reads-is-the-shape-the-schema-declares",
         says: "Every answer of a host operation whose result the plugin API's schema declares is \
                the shape it declares: each field it declares, of its type, and no other but in a \

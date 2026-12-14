@@ -1422,6 +1422,51 @@ pub fn scripted_spell_table() -> dereth_assets::tables::SpellTable {
 }
 
 /// A message on the ordered event queue, as the session delivers it.
+/// The session's events for one received message, as the raw message feed carries it (its type
+/// first, an ordered game event's header kept): what the session told when the message arrived.
+#[must_use]
+pub fn received_events(blob: &[u8]) -> Vec<SessionEvent> {
+    use dereth_primitives::NetQueue;
+    let Some((recipient, op, body)) = dereth_plugin_host::snapshot::split(blob) else {
+        return Vec::new();
+    };
+    let whole = &blob[blob.len() - body.len() - 4..];
+    let mut out = Vec::new();
+    if recipient != 0 {
+        let stamp = u32::from_le_bytes([blob[8], blob[9], blob[10], blob[11]]);
+        out.push(SessionEvent::OrderedEnvelope {
+            iid: ObjectId(recipient),
+            stamp,
+        });
+    }
+    let opcode = dereth_protocol::Opcode(op);
+    match op {
+        0x0013 => {
+            if let Ok(d) = dereth_protocol::read_body(body) {
+                out.push(SessionEvent::PlayerDescription(Box::new(d)));
+            }
+        }
+        0xF746 => {
+            if let Some(id) = body.get(..4) {
+                out.push(SessionEvent::PlayerCreated(ObjectId(u32::from_le_bytes([
+                    id[0], id[1], id[2], id[3],
+                ]))));
+            }
+        }
+        _ if opcode.info().and_then(|i| i.recv_queue) == Some(NetQueue::WorldObjects) => {
+            out.push(SessionEvent::WorldObject {
+                opcode,
+                body: body.to_vec(),
+            });
+        }
+        _ => out.push(SessionEvent::UiEvent {
+            opcode,
+            blob: whole.to_vec(),
+        }),
+    }
+    out
+}
+
 pub fn ui_event<M: Message>(m: &M) -> SessionEvent {
     let mut w = dereth_protocol::archive::Writer::new();
     w.u32(M::OPCODE.0);
@@ -1805,6 +1850,8 @@ pub struct PluginRun {
     server_takes_control: bool,
     /// The frame's messages, received and sent, for the message stream.
     messages: Vec<WireMessage>,
+    /// Every message received, in order, where kept ([`Self::keep_history`]).
+    history: Option<Vec<Vec<u8>>>,
     /// A session the requests sent are written through, to give the stream their bytes.
     wire: dereth_client_net::client_session::Session<Discard>,
     /// The scripted world's travel: journeys over the case's portals.
@@ -2151,8 +2198,8 @@ impl PluginRun {
         run
     }
 
-    /// A host offering what the headless client offers, `engine` asked first for each package,
-    /// configured by `f`.
+    /// A host offering what the headless client offers, `engine` asked first for each package (a
+    /// plugin in its own process standing in for a case's Lua), configured by `f`.
     #[must_use]
     pub fn with_engine(
         engine: Box<dyn dereth_plugin_api::engine::ScriptEngine>,
@@ -2246,6 +2293,7 @@ impl PluginRun {
             played: Vec::new(),
             server_takes_control: false,
             messages: Vec::new(),
+            history: None,
             wire: {
                 let mut s = dereth_client_net::client_session::Session::new(Discard);
                 s.keep_sent(true);
@@ -2788,6 +2836,38 @@ impl PluginRun {
             self.places.out_of_world.remove(&id);
         }
         self.frame();
+    }
+
+    /// Messages as the client received them (each as its bytes, as the raw message feed carries
+    /// them), applied as a recorded session's are: through the object stream, then the HUD and
+    /// interaction; then a frame runs.
+    pub fn receive(&mut self, blobs: &[Vec<u8>]) {
+        let events: Vec<SessionEvent> = blobs.iter().flat_map(|b| received_events(b)).collect();
+        let now = LocalTime(self.now);
+        for e in &events {
+            let _ = self.objects.apply_event(e, now);
+        }
+        self.apply(&events);
+        self.frame();
+    }
+
+    /// Keep every message received from now on ([`Self::history`]).
+    pub fn keep_history(&mut self) {
+        self.history.get_or_insert_with(Vec::new);
+    }
+
+    /// Every message received since [`Self::keep_history`], in order, as the raw feed carries it.
+    #[must_use]
+    pub fn history(&self) -> &[Vec<u8>] {
+        self.history.as_deref().unwrap_or_default()
+    }
+
+    /// [`Self::receive`], one message a frame, as a client applies messages that arrive over a
+    /// while.
+    pub fn receive_each(&mut self, blobs: &[Vec<u8>]) {
+        for b in blobs {
+            self.receive(std::slice::from_ref(b));
+        }
     }
 
     /// The server sends `events` now: they are applied as a frame applies them, then a frame runs.
@@ -3830,6 +3910,14 @@ impl PluginRun {
         let outcomes = std::mem::take(&mut self.outcomes);
         let typed = std::mem::take(&mut self.typed);
         let messages = std::mem::take(&mut self.messages);
+        if let Some(h) = self.history.as_mut() {
+            h.extend(
+                messages
+                    .iter()
+                    .filter(|m| m.dir == dereth_protocol::codecs::Dir::S2c)
+                    .map(|m| m.blob.clone()),
+            );
+        }
         let locked = std::mem::take(&mut self.lock_answers);
         let body = self.scripted_body();
         let light = self

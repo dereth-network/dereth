@@ -831,6 +831,68 @@ op! {
     }
 }
 
+/// The extension's own messages, which no retail client or server knows (only this client and
+/// Empyrean send and read them), ascending: none is in [`OPCODES`], so [`Opcode::name`] answers
+/// `None` for each, and the client takes each where it handles the data exchange.
+pub static EXTENSION_OPCODES: &[OpcodeInfo] = &[
+    OpcodeInfo {
+        opcode: Opcode::DDD_OVERLAY_MANIFEST,
+        name: "DDD_OverlayManifestMessage",
+        direction: Direction::S2C,
+        send_queue: None,
+        recv_queue: Some(NetQueue::ClientCache),
+    },
+    OpcodeInfo {
+        opcode: Opcode::DDD_BULK_OFFER,
+        name: "DDD_BulkOfferMessage",
+        direction: Direction::S2C,
+        send_queue: None,
+        recv_queue: Some(NetQueue::ClientCache),
+    },
+    OpcodeInfo {
+        opcode: Opcode::DDD_BULK_DECLINE,
+        name: "DDD_BulkDeclineMessage",
+        direction: Direction::C2S,
+        send_queue: Some(NetQueue::ClientCache),
+        recv_queue: None,
+    },
+    OpcodeInfo {
+        opcode: Opcode::EXTENSION_OFFER,
+        name: "ExtensionOffer",
+        direction: Direction::S2C,
+        send_queue: None,
+        recv_queue: Some(NetQueue::ClientCache),
+    },
+    OpcodeInfo {
+        opcode: Opcode::RECIPE_QUERY,
+        name: "RecipeQuery",
+        direction: Direction::C2S,
+        send_queue: Some(NetQueue::ClientCache),
+        recv_queue: None,
+    },
+    OpcodeInfo {
+        opcode: Opcode::RECIPE_ANSWER,
+        name: "RecipeAnswer",
+        direction: Direction::S2C,
+        send_queue: None,
+        recv_queue: Some(NetQueue::ClientCache),
+    },
+    OpcodeInfo {
+        opcode: Opcode::WORLD_PLACES,
+        name: "WorldPlaces",
+        direction: Direction::S2C,
+        send_queue: None,
+        recv_queue: Some(NetQueue::ClientCache),
+    },
+    OpcodeInfo {
+        opcode: Opcode::DDD_DATA_PART,
+        name: "DDD_DataPartMessage",
+        direction: Direction::S2C,
+        send_queue: None,
+        recv_queue: Some(NetQueue::ClientCache),
+    },
+];
+
 impl Opcode {
     /// The master table row for this opcode, if the client knows it.
     #[must_use]
@@ -866,6 +928,36 @@ mod tests {
         }
         for i in OPCODES {
             assert_eq!(i.opcode.info().map(|x| x.name), Some(i.name));
+        }
+    }
+
+    /// The extension's own messages are listed apart, ascending, none of them a retail row, each
+    /// the type its message's own encoding writes.
+    #[test]
+    fn the_extensions_messages_are_listed_apart_and_none_is_a_retail_row() {
+        use crate::admin::{
+            DddBulkDecline, DddBulkOffer, DddDataPart, DddOverlayManifest, ExtensionOffer,
+            RecipeAnswer, RecipeQuery, WorldPlaces,
+        };
+        use crate::Message;
+        assert_eq!(
+            EXTENSION_OPCODES
+                .iter()
+                .map(|i| i.opcode)
+                .collect::<Vec<_>>(),
+            [
+                DddOverlayManifest::OPCODE,
+                DddBulkOffer::OPCODE,
+                DddBulkDecline::OPCODE,
+                ExtensionOffer::OPCODE,
+                RecipeQuery::OPCODE,
+                RecipeAnswer::OPCODE,
+                WorldPlaces::OPCODE,
+                DddDataPart::OPCODE,
+            ]
+        );
+        for i in EXTENSION_OPCODES {
+            assert!(i.opcode.info().is_none(), "{}", i.name);
         }
     }
 

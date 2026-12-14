@@ -2,8 +2,10 @@
 //! the shapes the plugin API's schema declares for the game, each fault kept for
 //! [`assert_shapes`].
 
+use std::collections::BTreeMap;
+
 use crate::engine::{CallError, HostCalls, Limits, ScriptEngine, ScriptError, ScriptInstance};
-use crate::{schema, Event, Game, Value};
+use crate::{schema, Event, Game, Manifest, Start, Value};
 
 thread_local! {
     /// What [`Checked`] found wrong with the events delivered and the results answered since the
@@ -55,6 +57,10 @@ impl ScriptEngine for Checked {
         self.engine.handles(entry)
     }
 
+    fn handles_package(&self, manifest: &Manifest) -> bool {
+        self.engine.handles_package(manifest)
+    }
+
     fn instantiate(&self, limits: Limits) -> Result<Box<dyn ScriptInstance>, ScriptError> {
         self.engine.instantiate(limits).map(|vm| {
             Box::new(CheckedVm {
@@ -62,6 +68,10 @@ impl ScriptEngine for Checked {
                 vm,
             }) as Box<dyn ScriptInstance>
         })
+    }
+
+    fn declined(&self, manifest: &Manifest, origin: &str, why: &str) {
+        self.engine.declined(manifest, origin, why);
     }
 }
 
@@ -73,6 +83,14 @@ struct CheckedVm {
 }
 
 impl ScriptInstance for CheckedVm {
+    fn package(&mut self, manifest: &Manifest, origin: &str, files: &BTreeMap<String, Vec<u8>>) {
+        self.vm.package(manifest, origin, files);
+    }
+
+    fn start(&mut self) -> Result<Start, ScriptError> {
+        self.vm.start()
+    }
+
     fn load(
         &mut self,
         host: &mut dyn HostCalls,
@@ -122,6 +140,25 @@ impl ScriptInstance for CheckedVm {
     fn memory_used(&self) -> usize {
         self.vm.memory_used()
     }
+
+    fn holds_frames(&self) -> bool {
+        self.vm.holds_frames()
+    }
+
+    fn queues_events(&self) -> bool {
+        self.vm.queues_events()
+    }
+
+    fn service(&mut self, host: &mut dyn HostCalls) -> Result<(), ScriptError> {
+        self.vm.service(&mut CheckedHost {
+            game: self.game,
+            host,
+        })
+    }
+
+    fn suspended(&mut self, why: &str) {
+        self.vm.suspended(why);
+    }
 }
 
 /// The host as a [`Checked`] engine's VM reaches it: an answer whose shape the schema declares is
@@ -153,5 +190,9 @@ impl HostCalls for CheckedHost<'_> {
 
     fn module_source(&mut self, name: &str) -> Option<String> {
         self.host.module_source(name)
+    }
+
+    fn snapshot(&mut self) -> Option<Vec<Vec<u8>>> {
+        self.host.snapshot()
     }
 }

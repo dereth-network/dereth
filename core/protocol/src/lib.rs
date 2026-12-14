@@ -60,7 +60,7 @@ pub mod wrap;
 
 pub use archive::{Reader, Writer};
 pub use error::MessageError;
-pub use opcodes::{Direction, Opcode, OpcodeInfo, OPCODES};
+pub use opcodes::{Direction, Opcode, OpcodeInfo, EXTENSION_OPCODES, OPCODES};
 pub use order::{OrderedActionHeader, OrderedEventHeader};
 
 /// One protocol message body.

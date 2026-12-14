@@ -54,6 +54,10 @@ dereth-headless -- the dere client with no window and no graphics device
   --plugin-policy <file>  the world's plugin policy document
   --plugin-budget <ms>  how long a plugin's entry may run before it is stopped (default:
                        the host's own); a run on a busy machine may raise it
+  --plugin-listen <file>  listen for plugins that start of their own accord, and write where
+                       they connect, with the token they prove, to <file> (yours alone)
+  --exit-with-plugin <id>  once the plugin <id> has run, log out and end when it goes (its
+                       connection lost or its program ended)
   --peers <dir>        the plugins' bus between clients reaches the other headless clients
                        naming the same folder (loopback only)
   --nav-published <file>  the server's published portal table or places, for the client's
@@ -98,6 +102,8 @@ Script: one command per line, `#` starts a comment.
                                   (or cap seconds), then where it stands
   quit                            stop and shut the client down
   plugin load <dir or zip> | unload <id> | reload <id> | list | console <id>
+  plugin wait <id> [<secs>]       wait for a plugin to connect of its own accord (with
+                                  --plugin-listen) and load it, at most secs (30)
   ui dump | ui layout | ui click <plugin> <window> <node> | ui set <plugin> <window> <node> <json>
   ui close <plugin> <window> | ui resize <plugin> <window> <width> <height> | ui bar <plugin>
                                   a plugin window's tree or its layout, or input on it (every
@@ -199,6 +205,10 @@ fn real_main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                     .map_err(|_| format!("--plugin-budget {v}: want milliseconds"))?;
                 opts.plugin_call_budget_ms = Some(ms);
             }
+            "--plugin-listen" => {
+                opts.plugin_listen = Some(PathBuf::from(value("--plugin-listen")?))
+            }
+            "--exit-with-plugin" => opts.exit_with_plugin = Some(value("--exit-with-plugin")?),
             "--log" => log = Some(value("--log")?),
             "--nav-published" => {
                 opts.nav_published = Some(PathBuf::from(value("--nav-published")?));

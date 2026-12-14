@@ -762,7 +762,7 @@ Replace this plugin's batch of world drawing: lines, rings and filled triangles,
 
 ### `data.landblock`
 
-A landblock of the game's data (`0xXXYY`, or a cell within it): its 9 by 9 heights, terrain and roads, and its cells, or null. A host still reading it answers pending (Lua: `nil, "pending"`; a compiled plugin: the error `pending`): asked again, from the next frame on, it answers. Pending is no error.
+A landblock of the game's data (`0xXXYY`, or a cell within it): its 9 by 9 heights, terrain and roads, and its cells, or null. A host still reading it answers pending (Lua: `nil, "pending"`; a compiled plugin: the error `pending`; over the socket: `unavailable` with the text `pending`): asked again, from the next frame on, it answers. Pending is no error.
 
 - WIT: `data-landblock: func(landblock: s64) -> result<value, string>`
 - Lua: through the Lua API ([api.md](../api.md))

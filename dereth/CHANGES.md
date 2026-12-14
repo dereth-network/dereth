@@ -24,6 +24,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
   - they can answer fellowship invitations, allegiance oaths and Yes/No questions for you;
   - they can share a status board, and tell who changed the selection;
   - their actions no longer wait in line, and their movement turns while running;
+  - they can run as programs of their own, in any language;
   - a plugin made for a newer client says so when it can't load.
 - On a Mac, the client opened in the background stays behind.
 - Learned places and portals now survive crashes and two clients at once.

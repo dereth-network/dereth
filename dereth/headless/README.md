@@ -72,8 +72,28 @@ machine, each with its own account, store and log.
 - `--plugin-data <dir>`, `--plugin-store <dir>`: the plugins' data folders and stores (in memory
   when absent).
 - `--plugin-policy <file>`: the world's plugin policy, as its world entry publishes it.
+- `--plugin-listen <file>`: listen for plugins that start of their own accord, and write where
+  they connect, with the token they prove, to `<file>` (readable by you alone). Any plugin that
+  proves the token is let in.
+- `--exit-with-plugin <id>`: once that plugin has run, log out and end when it goes.
 - `--nav-published <file>`: the server's published portal table or places, for journeys and the
   world's places.
 - `--world-status <url>`: the world's status document (`http://`), and the portal table and places
   it names as published.
 - `--log <filter>`: the log on stderr (`info` by default).
+
+## A plugin in a program of its own
+
+With `--plugin-listen`, the script command `plugin wait <id> [<secs>]` waits for the plugin to
+connect and loads it (30 seconds at most by default). A program that keeps its own copy of the
+game this way, and ends the client when it stops:
+
+```
+dereth-headless --connect 127.0.0.1:9000 --account bot --password-file bot-password.txt \
+  --world --plugin-listen endpoint.json --exit-with-plugin example.sidecar \
+  --script sidecar.script
+```
+
+with `sidecar.script` holding `enter Bot`, `plugin wait example.sidecar` and `run forever`, and
+the program started with `endpoint.json`. [remote.md](../../docs/plugins/remote.md) has the
+protocol and what the headless client offers over it.

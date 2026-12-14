@@ -4516,6 +4516,8 @@ fn a_plugin_hears_the_screen_once_it_is_active_and_not_before() {
     );
 }
 
+mod starting;
+
 /// The mark the last frame put on `request`, which it asked for once.
 fn mark_of(
     h: &Harness,

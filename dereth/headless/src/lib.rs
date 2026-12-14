@@ -37,6 +37,7 @@
 //! | `position` | where the body stands: its cell and block-local origin |
 //! | `quit` | stop and shut the client down |
 //! | `plugin load <folder>` / `unload <id>` / `reload <id>` / `list` / `console <id>` | manage plugins ([`plugins`]) |
+//! | `plugin wait <id> [<secs>]` | wait for a plugin to connect of its own accord (`--plugin-listen`), and load it |
 //! | `ui dump` | every plugin window's declared tree |
 //! | `ui layout` | every open plugin window laid out, each character a cell: each node's place and size |
 //! | `ui click <plugin> <window> <node>` / `ui set … <node> <json>` / `ui close <plugin> <window>` / `ui resize <plugin> <window> <width> <height>` | a player's input on a plugin window |
@@ -62,6 +63,7 @@ pub mod dialogs;
 pub mod near;
 pub mod plugins;
 pub mod published;
+pub use dereth_client_sdk::plugin_process as remote;
 pub mod run;
 pub mod script;
 

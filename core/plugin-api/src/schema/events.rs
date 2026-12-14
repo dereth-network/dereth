@@ -29,8 +29,8 @@ pub enum Shape {
     Str,
     /// Any value: what another plugin sent, an action's answer.
     Any,
-    /// Bytes: a Luau `buffer`; for a compiled plugin, `null`, the bytes being answered by
-    /// `events.bytes`.
+    /// Bytes: a Luau `buffer`; over the socket, a byte attachment of the frame; for a compiled
+    /// plugin, `null`, the bytes being answered by `events.bytes`.
     Bytes,
     /// Nothing: the data is nil.
     Nil,
@@ -771,7 +771,7 @@ const LEARNED: Union = Union {
 
 /// The events that reach the plugin they are about without subscribing, which a plugin does not
 /// subscribe to: a Lua plugin hears them through the Lua API (its timers, its commands, its
-/// reload), a compiled plugin as events.
+/// reload), a compiled or socket plugin as events.
 #[rustfmt::skip]
 pub const INTERNAL: &[EventDef] = &[
     EventDef {
@@ -1161,8 +1161,8 @@ fn dereth_tables() -> String {
     named_table(&mut s, NAMED);
     s.push_str(
         "\nThe events a plugin does not subscribe to, which reach it without: a Lua plugin hears \
-         them through the Lua interface (its timers, its commands, its reload), a compiled plugin \
-         as events ([wasm.md](wasm.md)).\n\n",
+         them through the Lua interface (its timers, its commands, its reload), a compiled or \
+         socket plugin as events ([wasm.md](wasm.md), [remote.md](remote.md)).\n\n",
     );
     table(&mut s, "| event | its data |\n", INTERNAL.iter().map(row));
     s.push_str("\nThe message stream's events ([the message stream](messages.md)):\n\n");

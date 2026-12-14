@@ -1,0 +1,9 @@
+id = "example.remote-hello"
+name = "Hello from Python"
+version = "0.1.0"
+api = "0.8"
+description = "A plugin in its own process: answers /pyhello and counts the chat lines it hears."
+
+[process]
+command = ["python3", "-B", "main.py"]
+windows = ["py", "-3", "-B", "main.py"]

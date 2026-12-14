@@ -101,6 +101,12 @@ pub struct Options {
     /// host's own. A test that runs a large plugin on a busy machine raises it, so that the
     /// plugin's work, not the machine's speed, decides what happens.
     pub plugin_call_budget_ms: Option<f64>,
+    /// `--plugin-listen <file>`: listen for plugins that start of their own accord, writing where
+    /// they connect, and the token they prove, to the file.
+    pub plugin_listen: Option<PathBuf>,
+    /// `--exit-with-plugin <id>`: once the plugin has run, its going (its connection lost, its
+    /// program ended, or it unloaded) ends the run, and the client logs out as it shuts down.
+    pub exit_with_plugin: Option<String>,
     /// Once the recording no longer drives the body, tell the client its own position, where its
     /// body stands, every half second, as a live server's own positions follow the body. Off, the
     /// client hears only what the recording sent.
@@ -136,6 +142,8 @@ impl Default for Options {
             nav_published: None,
             world_status: None,
             plugin_call_budget_ms: None,
+            plugin_listen: None,
+            exit_with_plugin: None,
             echo_own_position: false,
             stop: Arc::new(AtomicBool::new(false)),
         }
@@ -184,6 +192,9 @@ pub enum RunError {
     Io(#[from] std::io::Error),
     #[error("{0}")]
     Plugin(String),
+    /// The plugin `--exit-with-plugin` names went.
+    #[error("the plugin {0} went, and the client with it")]
+    PluginLeft(String),
     #[error("the connection was lost: {0}")]
     Disconnected(String),
 }
@@ -375,6 +386,10 @@ pub(crate) struct Run<'a> {
     pub(crate) quit: bool,
     /// An `enter` took a character into the world.
     pub(crate) entered: bool,
+    /// Where plugins that start of their own accord connect (`--plugin-listen`).
+    attach: Option<crate::remote::AttachPoint>,
+    /// The plugin `--exit-with-plugin` names has been seen running.
+    exit_plugin_ran: bool,
 }
 
 /// The platform a run's frames go on. A run connected to a server keeps the server's time, on the
@@ -387,6 +402,9 @@ fn platform(connected: bool, width: u32, height: u32) -> Platform {
         Platform::headless(width, height)
     }
 }
+
+/// How long a plugin that connected has to say its hello before it is let go.
+const ATTACH_HELLO_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl<'a> Run<'a> {
     pub(crate) fn new(opts: &Options, out: &'a mut dyn Write) -> Result<Self, RunError> {
@@ -490,8 +508,10 @@ impl<'a> Run<'a> {
             pace: pace(opts.connect.is_some()),
             quit: false,
             entered: false,
+            attach: None,
+            exit_plugin_ran: false,
         };
-        if !run.opts.plugins.is_empty() {
+        if !run.opts.plugins.is_empty() || run.opts.plugin_listen.is_some() {
             run.plugin_host();
         }
         let (w, h) = run.app.presentation().size();
@@ -521,6 +541,18 @@ impl<'a> Run<'a> {
     }
 
     pub(crate) fn script(&mut self, commands: &[Command]) -> Result<(), RunError> {
+        match self.commands(commands) {
+            // The plugin the run lives with went: the script ends there, as at a `quit`.
+            Err(RunError::PluginLeft(id)) => {
+                self.quit = true;
+                let frames = self.frames;
+                self.line(format!("plugin {id} went frames={frames}"))
+            }
+            other => other,
+        }
+    }
+
+    fn commands(&mut self, commands: &[Command]) -> Result<(), RunError> {
         for c in commands {
             self.commands += 1;
             match c {
@@ -587,6 +619,13 @@ impl<'a> Run<'a> {
         // Frames stepped faster than the clock wait for the travel's plans, as the clock would
         // have; frames at the clock's pace never do.
         self.app.travel.wait_for_plans = !self.paced;
+        // A plugin that connected of its own accord since the last frame is loaded in this one.
+        let connected = self.attach.as_ref().and_then(|a| a.poll(ATTACH_HELLO_WAIT));
+        match connected {
+            Some(Ok(package)) => self.plugin_host().request_load(package),
+            Some(Err(e)) => tracing::warn!("a plugin that connected was refused: {e}"),
+            None => {}
+        }
         if !self.app.frame(&mut self.shell) {
             // A client whose session ended shuts itself down with it: the reason is the server's.
             if let Some(SessionState::Disconnected(why)) =
@@ -599,6 +638,27 @@ impl<'a> Run<'a> {
         self.frames += 1;
         if self.opts.echo_own_position && !self.recording_drives {
             self.echo_own_position();
+        }
+        self.end_with_plugin()
+    }
+
+    /// With `--exit-with-plugin`, end the run once the plugin that ran has gone: the stop is set,
+    /// so the client logs out as it shuts down and a daemon does not connect again.
+    fn end_with_plugin(&mut self) -> Result<(), RunError> {
+        let Some(id) = self.opts.exit_with_plugin.clone() else {
+            return Ok(());
+        };
+        let running = self.existing_host().is_some_and(|h| {
+            h.plugins()
+                .iter()
+                .any(|p| p.id == id && p.status == "running")
+        });
+        if running {
+            self.exit_plugin_ran = true;
+        } else if self.exit_plugin_ran {
+            tracing::info!("the plugin {id} went: the client logs out and ends");
+            self.opts.stop.store(true, Ordering::Relaxed);
+            return Err(RunError::PluginLeft(id));
         }
         Ok(())
     }
@@ -1482,6 +1542,16 @@ impl Run<'_> {
             if let Some(ms) = self.opts.plugin_call_budget_ms {
                 config.limits.call_budget_ms = ms;
             }
+            let mut processes = crate::plugins::process_engine(&config);
+            if let Some(file) = &self.opts.plugin_listen {
+                match crate::remote::AttachPoint::open(Some(file)) {
+                    Ok(point) => {
+                        processes = processes.with_attached(point.attached());
+                        self.attach = Some(point);
+                    }
+                    Err(e) => tracing::warn!("--plugin-listen: {e}"),
+                }
+            }
             let mut host = PluginHost::new(
                 config,
                 Box::new(dereth_client_sdk::plugin_lua::LuauEngine::dereth()),
@@ -1493,6 +1563,7 @@ impl Run<'_> {
             .with_engine(Box::new(
                 dereth_client_sdk::plugin_wasm::WasmEngine::interpreted(),
             ))
+            .with_engine(Box::new(processes))
             // The other headless clients that name the same folder, or a bus with no one else on
             // it.
             .with_peers(
@@ -1620,6 +1691,38 @@ impl Run<'_> {
                 self.plugin_list()
             }
             PluginCommand::List => self.plugin_list(),
+            PluginCommand::Wait(id, secs) => {
+                self.plugin_host();
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(*secs);
+                loop {
+                    if self
+                        .existing_host()
+                        .is_some_and(|h| h.plugins().iter().any(|p| p.id == *id))
+                    {
+                        return self.plugin_list();
+                    }
+                    let Some(point) = self.attach.as_ref() else {
+                        return Err(RunError::Plugin(
+                            "plugin wait needs --plugin-listen".to_owned(),
+                        ));
+                    };
+                    // No frame runs while it waits: the client is where it was when the plugin
+                    // comes, and the plugin hears everything from its first frame on.
+                    match point.poll(ATTACH_HELLO_WAIT) {
+                        Some(Ok(package)) => {
+                            self.plugin_host().request_load(package);
+                            self.frame()?;
+                        }
+                        Some(Err(e)) => tracing::warn!("a plugin that connected was refused: {e}"),
+                        None if std::time::Instant::now() >= until => {
+                            return Err(RunError::Plugin(format!(
+                                "{id} did not connect within {secs} seconds"
+                            )));
+                        }
+                        None => std::thread::sleep(std::time::Duration::from_millis(5)),
+                    }
+                }
+            }
             PluginCommand::Console(id) => {
                 let lines = self
                     .plugin_host()

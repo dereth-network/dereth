@@ -254,6 +254,31 @@ pub struct Manifest {
     /// holding `index.lua` and no manifest): its entry runs with UtilityBelt's script API as its
     /// globals, and `index.lua` is its entry when it names none.
     pub ubscript: bool,
+    /// How to start the plugin as a program of its own (`[process]`), when it runs in its own
+    /// process rather than in one of the host's engines.
+    pub process: Option<Process>,
+}
+
+/// How a plugin that runs in its own process is started (`[process]`): the program and its
+/// arguments, run in the package's folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Process {
+    /// The program and its arguments (`command`).
+    pub command: Vec<String>,
+    /// The same on Windows, where it differs (`windows`); empty when it does not.
+    pub windows: Vec<String>,
+}
+
+impl Process {
+    /// The command for this system: `windows` on Windows where it is given, else `command`.
+    #[must_use]
+    pub fn command(&self, on_windows: bool) -> &[String] {
+        if on_windows && !self.windows.is_empty() {
+            &self.windows
+        } else {
+            &self.command
+        }
+    }
 }
 
 /// The entry file of a script written for UtilityBelt's scripting.
@@ -354,6 +379,7 @@ const TOP_KEYS: &[&str] = &[
     "contexts",
     "replaces",
     "ubscript",
+    "process",
 ];
 
 fn string(doc: &Value, key: &'static str, required: bool) -> Result<Option<String>, ManifestError> {
@@ -575,6 +601,19 @@ impl Manifest {
                 replaces.push(old);
             }
         }
+        let process = doc.get("process");
+        only_keys(process, "process", &["command", "windows"])?;
+        let process = match process {
+            Value::Nil => None,
+            p => {
+                let command = strings(p.get("command"), "process.command")?;
+                let windows = strings(p.get("windows"), "process.windows")?;
+                if command.is_empty() {
+                    return Err(ManifestError::Missing("process.command"));
+                }
+                Some(Process { command, windows })
+            }
+        };
         Ok(Self {
             id,
             name,
@@ -584,6 +623,7 @@ impl Manifest {
             entry,
             contexts,
             replaces,
+            process,
             description: string(doc, "description", false)?.unwrap_or_default(),
             authors: strings(doc.get("authors"), "authors")?,
             license: string(doc, "license", false)?.unwrap_or_default(),
@@ -650,6 +690,7 @@ impl Manifest {
             contexts: vec![Context::World],
             replaces: Vec::new(),
             ubscript: true,
+            process: None,
         }
     }
 
@@ -1043,6 +1084,37 @@ mod tests {
             "unknown game \"ac2\" (one of \"dereth\", \"auberean\")"
         );
         assert!(Manifest::from_value(&minimal().with("game", true)).is_err());
+    }
+
+    #[test]
+    fn a_process_table_names_the_command_and_its_windows_form() {
+        let doc = minimal().with(
+            "process",
+            Value::map()
+                .with(
+                    "command",
+                    Value::List(vec!["python3".into(), "main.py".into()]),
+                )
+                .with("windows", Value::List(vec!["py".into(), "main.py".into()])),
+        );
+        let m = Manifest::from_value(&doc).expect("valid");
+        let p = m.process.expect("a process");
+        assert_eq!(p.command(false), ["python3", "main.py"]);
+        assert_eq!(p.command(true), ["py", "main.py"]);
+        let empty = minimal().with("process", Value::map().with("command", Value::List(vec![])));
+        assert_eq!(
+            Manifest::from_value(&empty),
+            Err(ManifestError::Missing("process.command"))
+        );
+        let odd = minimal().with("process", Value::map().with("cmd", "x"));
+        assert_eq!(
+            Manifest::from_value(&odd),
+            Err(ManifestError::UnknownKey("process.cmd".into()))
+        );
+        assert_eq!(
+            Manifest::from_value(&minimal()).expect("valid").process,
+            None
+        );
     }
 
     #[test]

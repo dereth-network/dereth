@@ -1,6 +1,6 @@
 [package]
 name = "dereth-plugin-disk"
-description = "Plugins' folders on disk, for the products that keep them: packages found under folders, stores as files, and each plugin's data folder."
+description = "Plugins' folders on disk, for the products that keep them: packages found under folders, stores as files, each plugin's data folder, and the programs that connect as plugins through the settings folder."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,6 +14,13 @@ dereth-plugin-api.workspace = true
 dereth-plugin-host.workspace = true
 # A store that could not be written, told.
 tracing.workspace = true
+# The programs that connect as plugins (`process`).
+dereth-plugin-process = { workspace = true, optional = true }
+
+[features]
+# The programs that connect as plugins through the settings folder's endpoint file, and the host's
+# facts for their welcome.
+process = ["dep:dereth-plugin-process"]
 
 [lints]
 workspace = true

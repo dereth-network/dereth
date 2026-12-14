@@ -58,7 +58,9 @@
 //! 11. **The plugin host's crates** keep to their layers. `dereth-plugin-api` (the interface
 //!     as types) depends directly on [`PLUGIN_API_DIRECT`] only; `dereth-plugin-package` (packages
 //!     as files) on [`PLUGIN_PACKAGE_DIRECT`] only; `dereth-plugin-wasm` (compiled plugins) on
-//!     [`PLUGIN_WASM_DIRECT`] only; `dereth-plugin-lua` (the engine)
+//!     [`PLUGIN_WASM_DIRECT`] only; `dereth-plugin-remote` (the frames of plugins in processes of
+//!     their own) on [`PLUGIN_REMOTE_DIRECT`] only, opening no socket itself; `dereth-plugin-process`
+//!     (their sockets and processes) on [`PLUGIN_PROCESS_DIRECT`] only; `dereth-plugin-lua` (the engine)
 //!     on [`PLUGIN_LUA_DIRECT`] only, with no other `dereth-*` crate in its tree, and holds its
 //!     `unsafe` to the Rust half of the VM's C runtime in a browser, compiled for wasm32 only
 //!     ([`plugin_lua_code_violations`]); and
@@ -330,6 +332,22 @@ pub const PLUGIN_WASM_DIRECT: &[&str] = &[
     "scoped-tls-hkt",
     "web-time",
     "wasmi",
+];
+
+/// `dereth-plugin-remote`'s allowed direct production dependencies: the interface alone. The
+/// socket, the process and the clock are its products'.
+pub const PLUGIN_REMOTE_DIRECT: &[&str] = &["dereth-plugin-api"];
+
+/// `dereth-plugin-process`'s allowed direct production dependencies: the interface, the frames and
+/// the package, the token's random source, and the system's own interface for the endpoint file's
+/// access list on Windows. It is the I/O half of `dereth-plugin-remote`: the
+/// socket and the process are its own, and the host is not.
+pub const PLUGIN_PROCESS_DIRECT: &[&str] = &[
+    "dereth-plugin-api",
+    "dereth-plugin-remote",
+    "dereth-plugin-package",
+    "getrandom",
+    "windows-sys",
 ];
 
 /// The one file of `dereth-plugin-lua` allowed `unsafe`: the Rust half of the Luau VM's C runtime in
@@ -787,6 +805,7 @@ pub fn plugin_layer_violations(krate: &str, tree: &[TreeEntry], direct: &[&str])
         if e.depth > 0
             && e.name.starts_with("dereth-")
             && !["dereth-primitives", "dereth-plugin-api", krate].contains(&e.name.as_str())
+            && !direct.contains(&e.name.as_str())
         {
             out.push(format!(
                 "{krate}'s tree contains `{}` (depth {})",
@@ -1685,6 +1704,10 @@ pub fn reports() -> Vec<Report> {
         .map(|t| plugin_layer_violations("dereth-plugin-package", &t, PLUGIN_PACKAGE_DIRECT));
     let plugin_wasm = cargo_tree(&ws, "dereth-plugin-wasm", "normal")
         .map(|t| plugin_layer_violations("dereth-plugin-wasm", &t, PLUGIN_WASM_DIRECT));
+    let plugin_remote = cargo_tree(&ws, "dereth-plugin-remote", "normal")
+        .map(|t| plugin_layer_violations("dereth-plugin-remote", &t, PLUGIN_REMOTE_DIRECT));
+    let plugin_process = cargo_tree(&ws, "dereth-plugin-process", "normal")
+        .map(|t| plugin_layer_violations("dereth-plugin-process", &t, PLUGIN_PROCESS_DIRECT));
     let plugin_lua = cargo_tree(&ws, "dereth-plugin-lua", "normal")
         .map(|t| plugin_layer_violations("dereth-plugin-lua", &t, PLUGIN_LUA_DIRECT));
     let plugin_host = cargo_tree(&ws, "dereth-plugin-host", "normal").map(|t| {
@@ -1912,6 +1935,22 @@ pub fn reports() -> Vec<Report> {
             format!(
                 "direct deps within {}; no other dereth-* or platform crate",
                 PLUGIN_WASM_DIRECT.join(", ")
+            ),
+        ),
+        row(
+            "seam: plugin-remote deps",
+            plugin_remote,
+            format!(
+                "direct deps within {}; no other dereth-* or platform crate",
+                PLUGIN_REMOTE_DIRECT.join(", ")
+            ),
+        ),
+        row(
+            "seam: plugin-process deps",
+            plugin_process,
+            format!(
+                "direct deps within {}; no other dereth-* or platform crate",
+                PLUGIN_PROCESS_DIRECT.join(", ")
             ),
         ),
         row(

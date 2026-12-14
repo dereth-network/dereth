@@ -175,6 +175,32 @@ pub fn host_config(world: bool) -> HostConfig {
     config
 }
 
+/// The engine for plugins in processes of their own, starting each package's `[process]` command
+/// as it loads.
+#[must_use]
+pub fn process_engine(config: &HostConfig) -> crate::remote::RemoteEngine {
+    crate::remote::RemoteEngine::new(
+        std::rc::Rc::new(crate::remote::ProcessLauncher),
+        crate::remote::Admits::Host,
+        host_facts(config),
+    )
+}
+
+/// What a host configured as `config` says of itself in each welcome.
+#[must_use]
+pub fn host_facts(config: &HostConfig) -> crate::remote::HostFacts {
+    crate::remote::HostFacts {
+        game: dereth_client_sdk::plugin_api::Game::Dereth
+            .name()
+            .to_owned(),
+        host_name: config.name.clone(),
+        host_version: config.version.clone(),
+        capabilities: config.backings(),
+        unavailable: config.unavailable.iter().map(|s| (*s).to_owned()).collect(),
+        facts: config.facts.iter().map(|s| (*s).to_owned()).collect(),
+    }
+}
+
 /// The screen the plugins' windows of their own drawing are kept on, in pixels, one to one with
 /// theirs.
 pub const IMMEDIATE_SCREEN: (f64, f64) = (800.0, 600.0);
@@ -341,16 +367,16 @@ mod tests {
     /// the plugins' own windows and their text; everything else it offers it backs fully.
     #[test]
     fn the_headless_client_says_it_keeps_the_windows_it_draws_nowhere() {
-        let capabilities = super::host_config(false).backings();
+        let facts = super::host_facts(&super::host_config(false));
         for cap in [
             "ui.window",
             "ui.hud",
             "ui.immediate",
             "ui.immediate.textinput",
         ] {
-            assert_eq!(capabilities.get(cap).as_str(), Some("kept"), "{cap}");
+            assert_eq!(facts.capabilities.get(cap).as_str(), Some("kept"), "{cap}");
         }
-        assert_eq!(capabilities.get("core").as_str(), Some("full"));
+        assert_eq!(facts.capabilities.get("core").as_str(), Some("full"));
     }
 
     /// The headless client draws nothing, so it offers nothing that needs the game drawn (the
@@ -358,16 +384,16 @@ mod tests {
     #[test]
     fn the_headless_client_offers_nothing_that_needs_the_game_drawn() {
         for world in [false, true] {
-            let capabilities = super::host_config(world).backings();
+            let facts = super::host_facts(&super::host_config(world));
             for cap in dereth_client_sdk::plugin_api::HostCapability::ALL {
                 if cap.needs_drawing() {
                     assert!(
-                        capabilities.get(cap.name()).is_nil(),
+                        facts.capabilities.get(cap.name()).is_nil(),
                         "{cap} with world {world}"
                     );
                 }
             }
-            assert!(capabilities.get("world.light").is_nil());
+            assert!(facts.capabilities.get("world.light").is_nil());
         }
     }
 

@@ -1,16 +1,22 @@
 //! Plugins' folders on disk, for the products that keep them: packages found under folders, stores
-//! as files, and each plugin's data folder.
+//! as files, each plugin's data folder, and the programs that connect as plugins through the
+//! settings folder.
 //!
 //! The products that keep them are the desktop and headless clients and the retail client's host:
 //! packages found under folders, each a folder or a zip ([`DirSource`]); each plugin's stores as
-//! JSON files ([`DirStorage`]); and each plugin's data folder ([`DirFiles`]).
+//! JSON files ([`DirStorage`]); and each plugin's data folder ([`DirFiles`]). With the `process`
+//! feature, the programs that connect as plugins through the endpoint file in the settings folder
+//! (`Sidecars`), and what the host tells each in its welcome (`host_facts`). Despite its name,
+//! this crate is also where a host's attach point for plugins in their own process lives, behind
+//! that feature.
 //!
 //! **Depends on** the plugin interface (`dereth-plugin-api`) and the plugin host
-//! (`dereth-plugin-host`). **Used by** the desktop client (`dereth-client`), and through the
+//! (`dereth-plugin-host`), and with the `process` feature the plugins in their own process
+//! (`dereth-plugin-process`). **Used by** the desktop client (`dereth-client`), and through the
 //! client SDK (`dereth-client-sdk`) by the headless client and the retail client's host.
 //!
-//! **Must never** open a socket or start a process, or reach the game: it reads and writes the
-//! player's folders.
+//! **Must never** open a socket or start a process of its own (those are
+//! `dereth-plugin-process`'s), or reach the game: it reads and writes the player's folders.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -257,3 +263,9 @@ impl dereth_plugin_host::PluginFiles for DirFiles {
         std::fs::write(&p, bytes).map_err(|e| format!("{}: {e}", p.display()))
     }
 }
+
+// A browser has no sockets and no processes.
+#[cfg(all(feature = "process", not(target_arch = "wasm32")))]
+mod sidecars;
+#[cfg(all(feature = "process", not(target_arch = "wasm32")))]
+pub use sidecars::{host_facts, Sidecars};

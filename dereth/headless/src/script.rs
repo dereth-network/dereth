@@ -238,6 +238,9 @@ pub enum PluginCommand {
     List,
     /// `plugin console <id>`: the plugin's console lines.
     Console(String),
+    /// `plugin wait <id> [<secs>]`: wait for the plugin to connect of its own accord
+    /// (`--plugin-listen`), and load it; at most `secs` whole seconds (30 by default).
+    Wait(String, u64),
 }
 
 /// `immediate ...`: the plugins' windows of their own drawing, kept on an 800 by 600 screen.
@@ -597,7 +600,18 @@ fn parse_args(n: usize, verb: &str, args: &[&str]) -> Result<Command, ScriptErro
         ("plugin", ["reload", id]) => Ok(Command::Plugin(PluginCommand::Reload((*id).to_owned()))),
         ("plugin", ["list"]) => Ok(Command::Plugin(PluginCommand::List)),
         ("plugin", ["console", id]) => Ok(Command::Plugin(PluginCommand::Console((*id).to_owned()))),
-        ("plugin", _) => Err(err(n, "plugin takes load <folder>, unload <id>, reload <id>, list or console <id>")),
+        ("plugin", ["wait", id, rest @ ..]) if rest.len() <= 1 => {
+            let secs = match rest.first() {
+                None => 30,
+                Some(s) => s
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|s| *s > 0)
+                    .ok_or_else(|| err(n, "plugin wait takes <id> [<secs>]"))?,
+            };
+            Ok(Command::Plugin(PluginCommand::Wait((*id).to_owned(), secs)))
+        }
+        ("plugin", _) => Err(err(n, "plugin takes load <folder>, unload <id>, reload <id>, list, console <id> or wait <id> [<secs>]")),
         ("immediate", ["dump"]) => Ok(Command::Immediate(ImmediateCommand::Dump)),
         ("immediate", ["copied"]) => Ok(Command::Immediate(ImmediateCommand::Copied)),
         ("immediate", ["pointer" | "press", x, y, rest @ ..]) if rest.len() <= 1 => {
@@ -713,6 +727,14 @@ mod tests {
         );
         assert!(parse("answer maybe").is_err());
         assert!(parse("plugin").is_err());
+        assert_eq!(
+            parse("plugin wait test.sidecar\nplugin wait test.sidecar 5\n").expect("parses"),
+            vec![
+                Command::Plugin(PluginCommand::Wait("test.sidecar".into(), 30)),
+                Command::Plugin(PluginCommand::Wait("test.sidecar".into(), 5)),
+            ]
+        );
+        assert!(parse("plugin wait test.sidecar soon").is_err());
         assert!(parse("ui set a b c").is_err());
     }
 

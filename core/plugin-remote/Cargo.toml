@@ -1,0 +1,16 @@
+[package]
+name = "dereth-plugin-remote"
+description = "Out-of-process plugins: the frames of the plugin contract's socket binding, their negotiation and an in-frame entry's turns, with no socket, no process and no I/O in it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# Production dependencies (`cargo xtask seams`, `seam: plugin-remote deps`).
+[dependencies]
+# The values that cross, the engine's errors, the API schema the arguments are named by.
+dereth-plugin-api.workspace = true
+
+[lints]
+workspace = true

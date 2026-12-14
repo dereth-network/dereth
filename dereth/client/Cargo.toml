@@ -76,10 +76,13 @@ dereth-plugin-api.workspace = true
 dereth-plugin-host.workspace = true
 # Plugins' HTTPS.
 dereth-plugin-net.workspace = true
-# Plugins' folders on disk.
-dereth-plugin-disk.workspace = true
+# Plugins' folders on disk, and the programs that connect as plugins through them.
+dereth-plugin-disk = { workspace = true, features = ["process"] }
 dereth-plugin-lua.workspace = true
 dereth-plugin-wasm = { workspace = true, default-features = true }
+# Plugins in processes of their own: the packages' programs it starts, and the programs the player
+# starts that connect to it.
+dereth-plugin-process.workspace = true
 # The game's data files, read for the plugins that draw maps.
 dereth-dat.workspace = true
 # Plugins' HTTPS requests to the domains their manifests list, and a world policy published at a

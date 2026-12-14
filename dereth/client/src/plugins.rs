@@ -21,6 +21,11 @@
 //! a file or an `https://` URL, which the launcher passes from the world's entry. Each plugin's
 //! data folder ([`DirFiles`]) is `plugin-data/<id>` in the settings
 //! folder: the player puts files there for it (a profile, a route) and it saves files there.
+//!
+//! A package with a `[process]` table runs as a program of its own, started across frames as it is
+//! enabled; a program the player starts connects as a plugin through the endpoint file
+//! `plugin-endpoints/<process id>.json` in the settings folder, proving its token
+//! ([`Sidecars`]).
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -33,7 +38,7 @@ use dereth_plugin_host::{HttpRequest, HttpResponse, PeerMessage, PluginPeers};
 use dereth_plugin_net::PublicOnly;
 use dereth_plugin_net::ThreadNet;
 
-pub use dereth_plugin_disk::{DirFiles, DirSource, DirStorage};
+pub use dereth_plugin_disk::{DirFiles, DirSource, DirStorage, Sidecars};
 
 /// The plugins folder's name in the settings folder, and of the folder of plugins that come with
 /// the client, beside its program.
@@ -387,6 +392,30 @@ impl DesktopPlugins {
             &[dereth_plugin_host::observe::DRAG_FACT],
         ]
         .concat();
+        let facts = dereth_plugin_disk::host_facts(&config);
+        let mut processes = dereth_plugin_process::RemoteEngine::new(
+            std::rc::Rc::new(dereth_plugin_process::ProcessLauncher),
+            dereth_plugin_process::Admits::Host,
+            facts,
+        )
+        .starting_across_frames();
+        let sidecars = self.settings_dir.as_deref().and_then(|dir| {
+            let opened = dereth_plugin_process::endpoint_file_in(dir)
+                .map_err(|e| e.to_string())
+                .and_then(|file| {
+                    dereth_plugin_process::AttachPoint::open_as(&config.name, Some(&file))
+                });
+            match opened {
+                Ok(point) => Some(point),
+                Err(e) => {
+                    tracing::warn!("programs cannot connect as plugins: {e}");
+                    None
+                }
+            }
+        });
+        if let Some(point) = &sidecars {
+            processes = processes.with_attached(point.attached());
+        }
         // `DERETH_PLUGIN_PROFILE=1`: each Lua plugin writes where its time goes to its console
         // (and so to the log, `dereth::plugin` at debug) every half minute.
         config.limits.profile =
@@ -398,12 +427,16 @@ impl DesktopPlugins {
             storage,
         )
         .with_engine(Box::new(dereth_plugin_wasm::WasmEngine::interpreted()))
+        .with_engine(Box::new(processes))
         .with_net(Box::new(ThreadNet::new(USER_AGENT)))
         .with_found(Box::new(DirSource::new(own)))
         .with_offered(Box::new(DirSource::new(self.offered_dirs.clone())))
         .with_found(Box::new(DirSource::new(
             self.bundled_dir.iter().cloned().collect(),
         )));
+        if let Some(point) = sidecars {
+            host = host.with_arrivals(Box::new(Sidecars(point)));
+        }
         if let Some(dir) = &self.settings_dir {
             host = host.with_files(Box::new(DirFiles {
                 root: dir.join(DATA_DIR_NAME),

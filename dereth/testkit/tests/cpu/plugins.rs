@@ -83,6 +83,10 @@ pub(crate) mod ubscript;
 /// The author's tool's plugin template: its plugin runs.
 pub(crate) mod template;
 
+/// Plugins in processes of their own, over the socket binding.
+pub(crate) mod remote;
+pub(crate) mod snapshot;
+
 /// The character's contracts: the spec's `quests` and `quests-flags` conformance cases, and the
 /// Quest Tracker sample.
 pub(crate) mod quests;
@@ -4116,11 +4120,11 @@ fn the_specs_event_tables_are_what_the_schema_generates() {
     );
 }
 
-/// The compiled-plugin interface (WIT) and the Luau definitions in the spec are what the API's
-/// schema generates, and each Lua function the schema names is a function of the Lua API.
-/// `DERETH_TEST_GOLDEN=1` rewrites the two files.
+/// The compiled-plugin interface (WIT), the Luau definitions and the frames of plugins in their
+/// own process (JSON Schema) in the spec are what the API's schema generates, and each Lua function
+/// the schema names is a function of the Lua API. `DERETH_TEST_GOLDEN=1` rewrites the three files.
 #[test]
-fn the_wit_interface_and_the_luau_definitions_are_what_the_schema_generates() {
+fn the_wit_interface_the_luau_definitions_and_the_frames_schema_are_what_the_schema_generates() {
     use dereth_plugin_api::{schema, Game};
     let root = dereth_testkit::conformance::workspace_root();
     for (file, text) in [
@@ -4131,6 +4135,10 @@ fn the_wit_interface_and_the_luau_definitions_are_what_the_schema_generates() {
         (
             "docs/plugins/dereth.d.luau",
             schema::luau_definitions(Game::Dereth),
+        ),
+        (
+            "docs/plugins/remote/frames.schema.json",
+            dereth_plugin_remote::schema::frames(Game::Dereth),
         ),
     ] {
         let path = root.join(file);

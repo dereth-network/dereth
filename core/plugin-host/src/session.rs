@@ -78,6 +78,12 @@ pub struct Session {
 }
 
 impl Session {
+    /// The session's phase as of the last frame.
+    #[must_use]
+    pub fn phase(&self) -> SessionPhase {
+        self.phase
+    }
+
     /// The operations asked for since the last call.
     pub fn take_requests(&mut self) -> Vec<SessionRequest> {
         std::mem::take(&mut self.outbox)

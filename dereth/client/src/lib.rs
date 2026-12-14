@@ -7,7 +7,7 @@
 //! console (`dereth-console`) and shared application state (`dereth-client-runtime`), the
 //! background threads' priority (`dereth-priority`), and the plugin
 //! host and its engines (`dereth-plugin-api`, `dereth-plugin-host`, `dereth-plugin-lua`,
-//! `dereth-plugin-wasm`), the plugins' folders and HTTPS
+//! `dereth-plugin-wasm`, `dereth-plugin-process`), the plugins' folders and HTTPS
 //! (`dereth-plugin-disk`, `dereth-plugin-net`), the game data plugins read (`dereth-dat`) and the player's settings the
 //! plugin host follows (`dereth-client-contract`). On Linux, `dereth-launch` registers its desktop
 //! entry.
