@@ -486,5 +486,11 @@ fn a_stream_that_has_all_arrived_reports_what_is_applied_until_the_last_record()
     assert_eq!(rest.len(), 3);
     assert_eq!(d.applying(), None, "every record is applied");
     d.note_progress();
+    // The end comes after the stream is marked whole, so it may not have arrived yet: wait for it.
+    assert!(d.wait(GUARD), "the stream's end arrives");
+    assert!(
+        d.drain(usize::MAX).is_empty(),
+        "nothing after the last record"
+    );
     assert_eq!(d.ended(), Some(&Ok(())));
 }
