@@ -523,8 +523,8 @@ pub static ROWS: &[Behaviour] = &[
                inside, whichever block they belong to: a room authored far from its own block, \
                whose block the window holds beyond the scenery it grows, is drawn as any other, \
                and only those rooms of that block are made. The rooms held so are fenced by their \
-               houses' barriers and their scripted statics come to life, as those of any room do, \
-               and both go with the rooms when they are let go.",
+               houses' barriers, their statics are solid and their scripted statics come to life, \
+               as those of any room do, and all three go with the rooms when they are let go.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-1644-PLAYERS-ROOM"),
         station: "dereth-client::gpu::world::dungeon_landblock_window::the_players_room_off_the_windows_block_is_drawn_from_the_inside",

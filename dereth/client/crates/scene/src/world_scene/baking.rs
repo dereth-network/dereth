@@ -1022,9 +1022,10 @@ impl SceneDraw {
     /// to; a block held at full detail adds its buildings' rooms on top. So the player always
     /// stands in a room the client can draw from the inside. Here the rooms are made as a bake of
     /// the block would make them, its pictures made on the frame, and kept with the block until
-    /// it is built again or released. Their scripted and animated statics come to life at the
-    /// next object sync, as a bake's do (with no bodies: the block holds no statics), and their
-    /// house barriers fence them, as the block's own bake would have them.
+    /// it is built again or released. Their statics are made solid, their scripted and animated
+    /// statics come to life at the next object sync on those bodies, and their house barriers
+    /// fence them, as the block's own bake would have them; the body's physics lets go of the
+    /// bodies and the barriers with the rooms ([`world_build::hold_the_players_rooms`]).
     ///
     /// A block still to be built, or one built with its objects, makes its rooms itself, so
     /// neither is touched: an arrival is built exactly as before.
@@ -1114,8 +1115,25 @@ impl SceneDraw {
         if let Some(look) = self.land.objects.as_mut() {
             look.cache.forget_provisional();
         }
-        let (rooms, _, lights) = made?;
+        let (rooms, statics, lights) = made?;
         let count = rooms.len() as u64;
+        // The rooms' statics made solid, a room whose statics already have bodies (kept from the
+        // block's own bake) keeping those; and each scripted one's live object on its body.
+        let bodies = {
+            let WorldState {
+                character,
+                cell_static_objects,
+                ..
+            } = &mut *ws;
+            character.as_mut().map_or_else(Vec::new, |c| {
+                cell_static_objects.init(store, &mut c.world, &statics)
+            })
+        };
+        for p in &mut emitters {
+            if let crate::particles::StaticSlot::Cell(i) = p.slot {
+                p.body = bodies.get(i).copied().flatten();
+            }
+        }
         if let Some(b) = self.blocks.get_mut(&key) {
             b.env_cells.extend(rooms);
             b.cell_lights.extend(lights);

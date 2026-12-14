@@ -10,9 +10,9 @@
 //! The ungated arm is also the station for the player's own room held off the window's block:
 //! the window walked off the academy leaves its block beyond the scenery it grows, and the room the
 //! player stands in, with the rooms it sees, is held and drawn all the same. Rooms held so in a
-//! block of houses' rooms (`0x5360`) are fenced by their houses' barriers, and their scripted
-//! statics' live objects are brought up, as the block's own bake would have them, and both go
-//! with the rooms when they are let go.
+//! block of houses' rooms (`0x5360`) are fenced by their houses' barriers, their statics are
+//! solid and their scripted statics' live objects are brought up, as the block's own bake would
+//! have them, and all three go with the rooms when they are let go.
 //! Fixture: the retail dats and a census of their cells; fails without them or a device.
 //!
 //! Sections of this module:
@@ -302,6 +302,18 @@ fn fences(
         .collect()
 }
 
+/// Those of `rooms` that hold a static object at all, off the dat.
+fn furnished(
+    store: &RetailDatStore,
+    rooms: &std::collections::BTreeSet<u32>,
+) -> std::collections::BTreeSet<u32> {
+    rooms
+        .iter()
+        .copied()
+        .filter(|&c| room(store, c).static_objects.iter().any(|e| e.id.0 != 0))
+        .collect()
+}
+
 /// Those of `rooms` that hold a static whose setup runs a script of its own, off the dat.
 fn scripted(
     store: &RetailDatStore,
@@ -329,14 +341,15 @@ fn scripted(
 
 /// Behaviour: rendering.indoor.the-players-room-and-what-it-sees-are-held-whatever-block-owns-them
 ///
-/// **The rooms held for the player are fenced, and their flames burn.** The ungated arm walks the
-/// window off a block of houses' rooms, so the rooms the player stands in and sees are held for the
-/// player: each is fenced by its house's barrier as the dat names it, and each room with a
-/// scripted static has its live objects. The player moves to another room that sees fewer of
-/// them, and then outdoors: the rooms let go take their barriers and their live objects with them,
-/// and those still held keep theirs.
+/// **The rooms held for the player are fenced, their furniture is solid and their flames burn.**
+/// The ungated arm walks the window off a block of houses' rooms, so the rooms the player stands
+/// in and sees are held for the player: each is fenced by its house's barrier as the dat names it,
+/// each room with statics has their bodies, and each room with a scripted static has its live
+/// objects. The player moves to another room that sees fewer of them, then outdoors, and back:
+/// the rooms let go take their barriers, bodies and live objects with them, those still held keep
+/// theirs, and the rooms held again have each as many bodies as the block's own bake gave them.
 #[test]
-fn the_rooms_held_for_the_player_keep_their_barriers_and_their_scripted_statics() {
+fn the_rooms_held_for_the_player_keep_their_barriers_statics_and_scripted_statics() {
     let store = store();
     let mut gpu = crate::common::test_gpu(W, H);
     let region = dereth_world_data::landblock::load_region(&store).expect("the region decodes");
@@ -370,12 +383,14 @@ fn the_rooms_held_for_the_player_keep_their_barriers_and_their_scripted_statics(
     };
     let base = u32::from(HOUSES) << 16;
     let of_the_block = |c: u32| c & 0xFFFF_0000 == base && c & 0xFFFF >= 0x100;
-    // The block's rooms held, those the body's physics fences and by which house, and the rooms
-    // whose scripted statics have live objects.
+    // The block's rooms held, those the body's physics fences and by which house, the rooms
+    // whose scripted statics have live objects, and the rooms whose statics physics has taken,
+    // with how many bodies each.
     type Seen = (
         std::collections::BTreeSet<u32>,
         std::collections::BTreeMap<u32, u32>,
         std::collections::BTreeSet<u32>,
+        std::collections::BTreeMap<u32, usize>,
     );
     let seen = |scene: &WorldScene| -> Seen {
         let held: std::collections::BTreeSet<u32> = scene
@@ -397,7 +412,14 @@ fn the_rooms_held_for_the_player_keep_their_barriers_and_their_scripted_statics(
             .map(|c| c.0)
             .filter(|&c| of_the_block(c))
             .collect();
-        (held, fenced, hosts)
+        let solid = scene
+            .cell_static_objects
+            .registered_cells()
+            .into_iter()
+            .filter(|c| of_the_block(c.0))
+            .map(|c| (c.0, scene.cell_static_objects.handles(c).len()))
+            .collect();
+        (held, fenced, hosts, solid)
     };
 
     frames(&mut scene, &mut gpu);
@@ -413,14 +435,16 @@ fn the_rooms_held_for_the_player_keep_their_barriers_and_their_scripted_statics(
         CellId(((window.0 as u32) << 24) | ((window.1 as u32) << 16) | 0x0001),
         Frame::new(Vec3::new(12.0, 12.0, 300.0), Quat::IDENTITY),
     );
-    // Standing where the scene started; in another room, which sees fewer; outdoors, where every
-    // room held is let go with its barrier; and back in a room, held afresh while the window
-    // stands off its block, whose barriers only its holding gives it.
+    // Standing where the scene started, in rooms the block's own bake made solid; in another room,
+    // which sees fewer; outdoors, where every room held is let go with its barrier and its bodies;
+    // and back in the first room, held afresh while the window stands off its block, whose
+    // barriers and bodies only its holding gives it.
+    let mut baked: Option<std::collections::BTreeMap<u32, usize>> = None;
     for (cell, after) in [
         (Some(HOUSE_ROOM), "standing in the first room"),
         (Some(OTHER_HOUSE_ROOM), "moved to a room that sees fewer"),
         (None, "outdoors"),
-        (Some(OTHER_HOUSE_ROOM), "back in from outdoors"),
+        (Some(HOUSE_ROOM), "back in from outdoors"),
     ] {
         if after != "standing in the first room" {
             let to = cell.map_or(outdoors, |c| {
@@ -433,12 +457,14 @@ fn the_rooms_held_for_the_player_keep_their_barriers_and_their_scripted_statics(
             frames(&mut scene, &mut gpu);
         }
         let wanted = cell.map_or_else(Default::default, |c| room_and_what_it_sees(&store, c));
-        let (held, fenced, hosts) = seen(&scene);
+        let (held, fenced, hosts, solid) = seen(&scene);
         eprintln!(
-            "{after}: {} rooms held, {} fenced, live objects in {} rooms",
+            "{after}: {} rooms held, {} fenced, live objects in {} rooms, {} bodies in {} rooms",
             held.len(),
             fenced.len(),
-            hosts.len()
+            hosts.len(),
+            solid.values().sum::<usize>(),
+            solid.len()
         );
         assert_eq!(held, wanted, "{after}: the rooms held for the player");
         let want_fenced = fences(&store, &wanted);
@@ -456,6 +482,30 @@ fn the_rooms_held_for_the_player_keep_their_barriers_and_their_scripted_statics(
             hosts, want_hosts,
             "{after}: the rooms with live objects are those with scripted statics"
         );
+        assert_eq!(
+            solid
+                .keys()
+                .copied()
+                .collect::<std::collections::BTreeSet<u32>>(),
+            furnished(&store, &wanted),
+            "{after}: the rooms whose statics physics has taken are the furnished ones held"
+        );
+        match &baked {
+            None => {
+                assert!(
+                    solid.values().any(|n| *n > 0),
+                    "the premise: the block's own bake made some of its furniture solid"
+                );
+                baked = Some(solid);
+            }
+            Some(b) if cell == Some(HOUSE_ROOM) => {
+                assert_eq!(
+                    &solid, b,
+                    "{after}: each room as solid as the block's bake made it"
+                );
+            }
+            Some(_) => {}
+        }
     }
 }
 
