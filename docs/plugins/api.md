@@ -539,8 +539,9 @@ blocks reads nil:
 
 Its fields also give `obj.uses` and `obj.max_uses` (a kit's or a tool's), `obj.max_stack`,
 `obj.slot` (where it is worn or wielded), `obj.material`, `obj.workmanship`, `obj.plural`,
-`obj.monarch`, `obj.spells` (the spell ids its last appraisal listed) and `obj.appraised`
-(whether the client holds an appraisal of it).
+`obj.monarch`, `obj.spells` (the spell ids its last appraisal listed), `obj.appraised`
+(whether the client holds an appraisal of it) and `obj.open` (whether a door stands open, as the
+client's own animation of it has it: the server opens and closes a door by its motion alone).
 
 A **property condition** in `find`'s `where` is `{ type, key, op, value }`: `type` one of `int`,
 `int64`, `float`, `string`, `bool`, `did`, `iid`; `key` the property number; `op` one of `==`,

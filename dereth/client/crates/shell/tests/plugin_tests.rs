@@ -3,15 +3,17 @@
 //! for is asked in a dialog of the interface's own, answered by its buttons; switching interfaces with plugins loaded leaves nothing of the last
 //! interface behind; a plugin that enters the world takes the screen there as the player's own
 //! entry does; a creature a plugin selects is asked for its health as the player's own
-//! selection asks, and an item it selects is not; and the Casting line of a plugin's cast names
-//! the cast, where the player's own names none.
+//! selection asks, and an item it selects is not; the Casting line of a plugin's cast names the
+//! cast, where the player's own names none; and a door the server opens by its motion alone reads
+//! open to a plugin once the client's body of it stands open.
 //!
 //! Fixture: the client at the gameplay screen on the retail dats, on a device-free presentation
 //! that builds the world, with a body loaded, the classic and Horizon interfaces brought up beside
 //! the modern one (Horizon with no art), and a plugin host with the Luau engine installed as the
 //! frame hook. Input is the window's: events queued as the window queues them. The tests that
 //! enter the world start instead from a connection to a stand-in server, whose messages reach the
-//! client through its own transport and session; the cast's, with the modern interface alone.
+//! client through its own transport and session; the cast's, with the modern interface alone. The
+//! door's test has the modern interface alone, and the door comes by the server's create.
 
 use super::*;
 use crate::{app::CoreApp, platform::host::NullHost};
@@ -174,6 +176,18 @@ impl Client {
     /// The client at the gameplay screen with a body in the world, the three interfaces up and
     /// the modern one shown.
     fn new(tag: &str) -> Self {
+        Self::in_world(tag, true)
+    }
+
+    /// The client at the gameplay screen with a body in the world, with the modern interface
+    /// alone.
+    fn modern(tag: &str) -> Self {
+        Self::in_world(tag, false)
+    }
+
+    /// The client at the gameplay screen with a body in the world, the modern interface shown and,
+    /// with `every_interface`, the classic and Horizon interfaces up beside it.
+    fn in_world(tag: &str, every_interface: bool) -> Self {
         let state =
             std::env::temp_dir().join(format!("dereth-plugins-{tag}-{}", std::process::id()));
         let cfg = dereth_client_runtime::config::Config {
@@ -214,8 +228,10 @@ impl Client {
             assert!(app.frame(&mut shell));
         }
         let mut c = Self { app, shell, state };
-        c.install_horizon(dereth_horizon::options::StartScreen::Game);
-        c.install_classic();
+        if every_interface {
+            c.install_horizon(dereth_horizon::options::StartScreen::Game);
+            c.install_classic();
+        }
         let files = std::sync::Arc::clone(c.app.probe().dat_store());
         let cfg = dereth_client_runtime::scene::SceneConfig {
             land_radius: 0,
@@ -604,6 +620,159 @@ ui.window({ id = "main", title = "Batch", ui.hotkey({ id = "go", command = "none
     c.ctrl_f5();
     c.frames(2);
     assert_eq!(c.fill_triangles(), 0, "nil draws none");
+    c.finish();
+}
+
+/// A plugin that says, on its command, whether the door stands open.
+const DOOR_READER: &str = r#"
+commands.add("door", "is the door open", function()
+	local o = game.world:get(0x70001801)
+	print("open", o and o.open)
+end)
+"#;
+
+/// Behaviour: plugins.host.a-door-is-open-or-shut-as-the-clients-own-body-of-it-is
+/// A door the server opens and closes by its motion alone, as the retail servers and Empyrean do,
+/// is open to a plugin once the client's animation of it has made its body ethereal, and shut again
+/// once the close has made it solid; the server's description of it says solid throughout.
+///
+/// Falsified by a read of the server's description alone: the door reads shut while it stands
+/// open.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn a_door_the_server_opens_by_its_motion_is_open_to_a_plugin_while_its_body_is() {
+    use dereth_client_net::client_session::SessionEvent;
+    use dereth_primitives::{LocalTime, ObjectId};
+    use dereth_protocol::movement::{
+        InterpretedMotionState, MovementBody, MovementBuffer, MovementSetObjectMovement,
+    };
+    use dereth_protocol::objects::{ItemCreateObject, ObjectCreatePayload};
+    use dereth_protocol::types::physicsdesc;
+    use dereth_protocol::Opcode;
+    const DOOR: ObjectId = ObjectId(0x7000_1801);
+    /// The physics state's bit for a body everything passes through.
+    const ETHEREAL: u32 = 0x4;
+    /// The most frames the door's animation is given to open or close it: ten seconds.
+    const FRAMES: usize = 300;
+
+    let mut c = Client::modern("door");
+    let mut doors = package("test.doors", DOOR_READER, "");
+    let manifest = doors.files.get_mut("plugin.toml").expect("a manifest");
+    *manifest = String::from_utf8_lossy(manifest)
+        .replace("api = \"0.6\"", "api = \"0.16\"")
+        .into_bytes();
+    c.install(plugin_host(vec![doors]));
+    c.frames(3);
+
+    let at = c
+        .app
+        .world_state()
+        .and_then(|w| w.character.as_ref())
+        .map(dereth_client_runtime::character::Character::position)
+        .expect("the player's body");
+    let apply = |c: &mut Client, opcode: Opcode, body: Vec<u8>| {
+        let now = LocalTime(c.app.clock().local_time);
+        c.app
+            .probe_mut()
+            .objects_mut()
+            .apply_event(&SessionEvent::WorldObject { opcode, body }, now);
+    };
+    // A door ten metres from the body, shut: the Training Academy's door as a recorded session
+    // describes it.
+    let mut create = ObjectCreatePayload {
+        id: DOOR,
+        ..ObjectCreatePayload::default()
+    };
+    create.physicsdesc.bitfield |=
+        physicsdesc::flags::SETUP | physicsdesc::flags::MTABLE | physicsdesc::flags::POSITION;
+    create.physicsdesc.setup_id = Some(0x0200_05DA);
+    create.physicsdesc.mtable_id = Some(0x0900_0086);
+    create.physicsdesc.state = 0x0001_0018;
+    create.physicsdesc.position = Some(dereth_protocol::types::PositionWire {
+        objcell_id: at.cell.0,
+        frame: dereth_protocol::types::Frame {
+            origin: dereth_protocol::types::Vec3 {
+                x: at.frame.origin.x + 10.0,
+                y: at.frame.origin.y,
+                z: at.frame.origin.z,
+            },
+            orientation: dereth_protocol::types::Quat::default(),
+        },
+    });
+    create.physicsdesc.timestamps.instance = 1;
+    create.wdesc.name = "Door".to_owned();
+    create.wdesc.bitfield = 0x0000_1000;
+    let body = dereth_protocol::write_body(&ItemCreateObject(create)).expect("the create encodes");
+    apply(&mut c, Opcode::ITEM_CREATE_OBJECT, body);
+    c.frames(3);
+
+    let body_open = |c: &Client| {
+        let ch = c.app.world_state()?.character.as_ref()?;
+        let h = ch.world.by_object_id(DOOR)?;
+        ch.world.get(h).map(|o| o.state.is_ethereal())
+    };
+    let server_says_open = |c: &Client| {
+        c.app
+            .objects()
+            .physics_state(DOOR)
+            .map(|s| s & ETHEREAL != 0)
+    };
+    let read = |c: &mut Client| {
+        c.run("test.doors", "door");
+        c.console("test.doors").last().cloned().unwrap_or_default()
+    };
+    assert_eq!(body_open(&c), Some(false), "the door's body stands shut");
+    assert_eq!(read(&mut c), "open\tfalse");
+
+    // The server's motion for the door, as it opens and closes one: no state of its own.
+    let mut stamp = 0u16;
+    let mut motion = |c: &mut Client, command: dereth_animation::MotionCommand| {
+        stamp += 1;
+        let p = c.app.objects().presence(DOOR).expect("the door");
+        let movement = MovementSetObjectMovement::encode_movement(&MovementBuffer {
+            movement_timestamp: p.movement_ts.wrapping_add(stamp),
+            server_control_timestamp: p.server_control_ts.wrapping_add(stamp),
+            autonomous: false,
+            body: MovementBody {
+                current_style: 61, // NonCombat in the retail command_ids table.
+                interpreted: Some(InterpretedMotionState {
+                    current_style: Some(61),
+                    forward_command: command.to_index(),
+                    ..InterpretedMotionState::default()
+                }),
+                ..MovementBody::default()
+            },
+        })
+        .expect("the movement encodes");
+        let m = MovementSetObjectMovement {
+            id: DOOR,
+            instance_sequence: p.instance,
+            movement,
+        };
+        let body = dereth_protocol::write_body(&m).expect("the motion encodes");
+        apply(c, Opcode::MOVEMENT_SET_OBJECT_MOVEMENT, body);
+    };
+    let until = |c: &mut Client, open: bool| {
+        for _ in 0..FRAMES {
+            if body_open(c) == Some(open) {
+                return;
+            }
+            c.frame();
+        }
+        panic!("the door's body never came to open = {open}");
+    };
+
+    motion(&mut c, dereth_animation::MotionCommand::ON);
+    until(&mut c, true);
+    assert_eq!(server_says_open(&c), Some(false), "the server said nothing");
+    assert_eq!(read(&mut c), "open\ttrue", "open as its body is");
+
+    motion(&mut c, dereth_animation::MotionCommand::OFF);
+    until(&mut c, false);
+    assert_eq!(read(&mut c), "open\tfalse", "shut as its body is");
     c.finish();
 }
 

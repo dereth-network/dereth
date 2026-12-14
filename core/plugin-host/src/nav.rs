@@ -110,8 +110,6 @@ pub const DOOR_ACROSS: f64 = 1.0;
 /// a journey's walk gives a door.
 pub const DOOR_WAIT: f64 = 4.0;
 pub const DOOR_TRIES: u32 = 4;
-/// The physics state of an object that bodies pass through: a door standing open.
-const ETHEREAL: u32 = 0x0000_0004;
 /// The most points one move along takes.
 pub const PATH_POINTS: usize = 4096;
 /// How many frames what a movement ran with stays held once it has arrived, for the plugin's
@@ -1376,12 +1374,7 @@ impl Nav {
         toward: Option<&Position>,
         now: f64,
     ) -> Option<Option<Result<Value, String>>> {
-        let open = |id: ObjectId| {
-            frame
-                .world
-                .physics(id)
-                .is_some_and(|p| p.state & ETHEREAL != 0)
-        };
+        let open = |id: ObjectId| crate::reads::open(frame, id) == Some(true);
         let door = match r.door {
             Some((d, ..)) => d,
             None => {

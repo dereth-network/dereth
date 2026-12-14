@@ -21,7 +21,7 @@ pub const SIGHT_RADIUS: f32 = 0.15;
 /// How near the far end the sphere must come for the line to be clear, metres.
 const REACH: f32 = 0.1;
 
-/// The world a line of sight is swept through, for one frame.
+/// The world a line of sight is swept through, for one frame, whose bodies the frame also reads.
 pub struct Sight<'w> {
     world: RefCell<&'w mut PhysicsWorld>,
     mover: PhysHandle,
@@ -41,6 +41,15 @@ impl<'w> Sight<'w> {
             world: RefCell::new(world),
             mover,
         }
+    }
+
+    /// Whether object `id`'s body lets everything pass (ethereal) as the client simulates it: a
+    /// door's own animation opens and shuts its body. `None` where the client holds no body for it.
+    #[must_use]
+    pub fn ethereal(&self, id: ObjectId) -> Option<bool> {
+        let world = self.world.try_borrow().ok()?;
+        let body = world.by_object_id(id)?;
+        world.get(body).map(|o| o.state.is_ethereal())
     }
 
     /// Whether the straight line from `from` to `to` is clear; `None` when the sweep cannot be

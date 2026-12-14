@@ -57,9 +57,6 @@ pub const RETAIL_PAGES: &[&str] = &[
     "help",
 ];
 
-/// The physics state's ethereal bit: set on a door while it stands open.
-const ETHEREAL: u32 = 0x0000_0004;
-
 /// The most local chat lines one plugin may print in one frame.
 pub const PRINTS_PER_FRAME: usize = 50;
 
@@ -525,7 +522,7 @@ impl Call<'_, '_> {
                     .get(&id.0)
                     .map(|(_, t)| *t - self.slot.loaded_at),
             ),
-            "open" => Value::from(f.world.physics(id).map(|p| p.state & ETHEREAL != 0)),
+            "open" => Value::from(crate::reads::open(f, id)),
             _ => Value::Nil,
         })
     }

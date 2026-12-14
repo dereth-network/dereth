@@ -13,6 +13,19 @@ use dereth_primitives::ObjectId;
 use dereth_protocol::types::AppraisalProfile;
 use dereth_rules::weenie::{bitfield, item_type};
 
+/// Whether object `id` stands open, its body one everything passes (ethereal): as the client's
+/// own body of it is where the frame has one, since a door's animation opens and shuts its body
+/// and the server never says so; else as the server described it. `None` for an object the client
+/// does not know.
+#[must_use]
+pub fn open(f: &dereth_client_runtime::frame_hook::HookFrame<'_>, id: ObjectId) -> Option<bool> {
+    /// The physics state's ethereal bit.
+    const ETHEREAL: u32 = 0x0000_0004;
+    f.places
+        .ethereal(id)
+        .or_else(|| f.world.physics(id).map(|p| p.state & ETHEREAL != 0))
+}
+
 /// An object's class, as a number and a name. The numbers are the ones loot profiles store.
 #[must_use]
 pub fn class_of(w: &Weenie) -> (u32, &'static str) {

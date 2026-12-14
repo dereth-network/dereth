@@ -215,6 +215,10 @@ pub struct ScriptedPlaces {
     pub closed_doors: std::collections::BTreeMap<u32, Position>,
     /// Those of them that are locked, by id: a journey that would go through one stops at it.
     pub locked_doors: std::collections::BTreeSet<u32>,
+    /// The doors that were closed and have opened, by id. As on the desktop, a door's opening
+    /// makes the body the client simulates for it ethereal and leaves the state the server
+    /// described as it was: the server tells it by the door's motion alone.
+    pub opened_doors: std::collections::BTreeSet<u32>,
     /// The walls, each a straight stretch between two places on the ground. A wall stops the
     /// character running into it and blocks a line of sight across it.
     pub walls: Vec<(Position, Position)>,
@@ -336,6 +340,16 @@ impl Places for ScriptedPlaces {
 
     fn autorun(&self) -> bool {
         self.autorun
+    }
+
+    fn ethereal(&self, id: ObjectId) -> Option<bool> {
+        if self.opened_doors.contains(&id.0) {
+            Some(true)
+        } else if self.closed_doors.contains_key(&id.0) {
+            Some(false)
+        } else {
+            None
+        }
     }
 
     fn sight(&self, from: &Position, to: &Position) -> Option<bool> {
@@ -1113,9 +1127,6 @@ const DOOR_FLAG: u32 = 0x0000_1000;
 
 /// The integer property of a lock's resistance to picking, which a door's appraisal tells.
 const RESIST_LOCKPICK: u32 = 173;
-
-/// The physics state of an open door: ethereal, walked through.
-const ETHEREAL: u32 = 0x0000_0004;
 
 /// The scripted server: the world's objects, as it answers for them.
 #[derive(Debug, Clone, Default)]
@@ -3801,7 +3812,8 @@ impl PluginRun {
             &mut |_, _| {},
         );
         self.chat.extend(lines);
-        // Doors used a moment ago open: ethereal, and walked through.
+        // Doors used a moment ago open: their bodies ethereal, and walked through. The server
+        // says so by the door's motion alone, so the state it described stays as it was.
         while self
             .door_openings
             .front()
@@ -3810,10 +3822,8 @@ impl PluginRun {
             let Some((_, door)) = self.door_openings.pop_front() else {
                 break;
             };
-            self.objects
-                .world
-                .set_physics_state(ObjectId(door), ETHEREAL);
             self.places.closed_doors.remove(&door);
+            self.places.opened_doors.insert(door);
         }
         self.pregame_step();
         let chat = std::mem::take(&mut self.chat);

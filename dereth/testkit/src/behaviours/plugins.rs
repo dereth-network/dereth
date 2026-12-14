@@ -1898,6 +1898,21 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.host.a-door-is-open-or-shut-as-the-clients-own-body-of-it-is",
+        says: "A door is open or shut, to a plugin's read of it, as the body the client \
+               simulates for it is: the server tells a door's opening and closing \
+               by its motion alone, and the client's animation of the door makes its body ethereal \
+               and solid again. A door the server opened by its motion reads open once its body is \
+               ethereal, and shut once the close has made it solid, though the server's description \
+               of it says solid throughout; an object the client holds no body for is as the server \
+               described it.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1801-DESKTOP-DOORS"),
+        station: "dereth-client-shell::lib::front_end::plugin_tests::a_door_the_server_opens_by_its_motion_is_open_to_a_plugin_while_its_body_is",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "plugins.host.a-host-that-draws-nothing-passes-every-core-case",
         says: "A host that draws nothing (a headless or a terminal client) offers none of the \
                capabilities that need the game drawn (the overlays, presses on the map, picks in \

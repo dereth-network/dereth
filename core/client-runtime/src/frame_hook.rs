@@ -516,6 +516,12 @@ pub trait Places {
     fn out_of_world(&self, _id: dereth_primitives::ObjectId) -> bool {
         false
     }
+    /// Whether an object's body lets everything pass (ethereal) as the client simulates it, which
+    /// for a door is whether it stands open: the door's animation opens and shuts its body, and the
+    /// server never says so. `None` where the client holds no body for it.
+    fn ethereal(&self, _id: dereth_primitives::ObjectId) -> Option<bool> {
+        None
+    }
     /// Whether the run lock (autorun) is on.
     fn autorun(&self) -> bool;
     /// Whether a straight line from `from` to `to` is clear of the world (its walls, the ground,
@@ -660,7 +666,7 @@ impl Places for NoPlaces {
 }
 
 /// Positions read from the object stream, with the player's from its simulated body, and lines of
-/// sight through the body's world where there is one.
+/// sight through, and the bodies of, the body's world where there is one.
 #[derive(Debug)]
 pub struct StreamPlaces<'a> {
     pub player: Option<dereth_primitives::Position>,
@@ -693,6 +699,10 @@ impl Places for StreamPlaces<'_> {
 
     fn autorun(&self) -> bool {
         self.autorun
+    }
+
+    fn ethereal(&self, id: dereth_primitives::ObjectId) -> Option<bool> {
+        self.sight?.ethereal(id)
     }
 
     fn sight(

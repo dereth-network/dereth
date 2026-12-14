@@ -353,7 +353,8 @@ end)
 }
 
 /// A move along whose leg runs through a shut door stops at it, uses it, and once it stands open
-/// runs on through it to its last point.
+/// runs on through it to its last point. The door opens as the desktop's does: its body turns
+/// ethereal, and the state the server described stays shut.
 fn a_path_move_opens_a_shut_door_across_its_way_and_runs_on() {
     let mut run = through_a_door(false);
     run.type_line("/go");
