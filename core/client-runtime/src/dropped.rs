@@ -35,6 +35,14 @@
 //! Recording a drop does **not** mean the opcode should get a receiver: many opcodes a static
 //! listing would call unhandled never arrive in the recorded retail sessions at all, and some
 //! (`0xF7E2`, `0xF7E4`, `0xF7E5`, `0xF7E7`) are never dropped at all.
+//!
+//! # What retail drops too
+//!
+//! Two messages the retail server sends have no handler in the retail client either, which drops
+//! them: `0x01C8 Allegiance_AllegianceUpdateDone`, every few seconds for a character in an
+//! allegiance, and `0x00B5 Writing_BookModifyPageResponse`, after a book's page is changed. They
+//! are counted like any other, and never announced
+//! ([`DROPPED_AS_RETAIL_DROPS`](crate::dropped::DROPPED_AS_RETAIL_DROPS)).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -75,6 +83,13 @@ pub struct Drop {
     pub opcode: Opcode,
     pub count: u64,
 }
+
+/// The messages the retail client drops too, having no handler for them: counted, never
+/// announced.
+pub const DROPPED_AS_RETAIL_DROPS: [Opcode; 2] = [
+    Opcode::ALLEGIANCE_ALLEGIANCE_UPDATE_DONE,
+    Opcode::WRITING_BOOK_MODIFY_PAGE_RESPONSE,
+];
 
 thread_local! {
     static LEDGER: RefCell<BTreeMap<(Site, u32), u64>> = const { RefCell::new(BTreeMap::new()) };
@@ -126,7 +141,7 @@ pub fn record(site: Site, opcode: Opcode) -> u64 {
         *slot += 1;
         *slot
     });
-    if unreceived(opcode) {
+    if unreceived(opcode) && !DROPPED_AS_RETAIL_DROPS.contains(&opcode) {
         ANNOUNCED.with(|a| {
             if a.borrow_mut().insert(opcode.0) {
                 let line = format!(

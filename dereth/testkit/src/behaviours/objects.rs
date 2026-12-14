@@ -18,7 +18,9 @@ pub static ROWS: &[Behaviour] = &[
         says: "A message this client has no receiver for is reported once, naming the message, the part \
                of the client that refused it and how many have arrived there; ten arrivals cost one \
                report and ten counts, a second unknown message gets its own report, and a message that \
-               does have a receiver is never reported at all.",
+               does have a receiver is never reported at all. The two the retail client has no \
+               receiver for either, an allegiance's update-done and a book page's answer, are \
+               counted and never reported.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-P2-1"),
         station: "dereth-testkit::cpu::objects::scenario_an_unreceived_message_names_itself_once",
