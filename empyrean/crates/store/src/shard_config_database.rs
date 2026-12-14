@@ -58,4 +58,14 @@ pub trait ShardConfigDatabase {
     fn save_double(&mut self, stat: &ConfigPropertiesDouble);
     // ACE: ShardConfigDatabase.SaveString
     fn save_string(&mut self, stat: &ConfigPropertiesString);
+
+    /// Not ACE (V-only-changed-settings-are-stored): deletes the row of `key`, if there is one, so
+    /// the setting follows the server's default again.
+    fn remove_bool(&mut self, key: &str);
+    /// Not ACE: see [`remove_bool`](Self::remove_bool).
+    fn remove_long(&mut self, key: &str);
+    /// Not ACE: see [`remove_bool`](Self::remove_bool).
+    fn remove_double(&mut self, key: &str);
+    /// Not ACE: see [`remove_bool`](Self::remove_bool).
+    fn remove_string(&mut self, key: &str);
 }

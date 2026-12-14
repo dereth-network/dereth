@@ -168,7 +168,8 @@ fn the_world_loop_runs_the_property_worker_every_300_seconds() {
     ts.advance(299.0);
     assert_eq!(written(), Some(true));
     ts.advance(1.1);
-    assert_eq!(written(), Some(false), "and again 300 s later");
+    // back to its default, a setting has no row (V-only-changed-settings-are-stored)
+    assert_eq!(written(), None, "and again 300 s later");
 }
 
 #[test]

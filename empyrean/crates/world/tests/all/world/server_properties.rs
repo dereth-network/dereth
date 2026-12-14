@@ -338,23 +338,11 @@ fn modify_persists_on_resync_and_a_restart_reads_it_back() {
 
         pm::resync_variables(&mut w);
 
-        // Every default was modified by LoadDefaultProperties, so all of them are written.
-        assert_eq!(
-            db(&config).get_all_bools().len(),
-            dpm::DEFAULT_BOOLEAN_PROPERTIES.len()
-        );
-        assert_eq!(
-            db(&config).get_all_longs().len(),
-            dpm::DEFAULT_LONG_PROPERTIES.len()
-        );
-        assert_eq!(
-            db(&config).get_all_doubles().len(),
-            dpm::DEFAULT_DOUBLE_PROPERTIES.len()
-        );
-        assert_eq!(
-            db(&config).get_all_strings().len(),
-            dpm::DEFAULT_STRING_PROPERTIES.len()
-        );
+        // Only the four changes are written (V-only-changed-settings-are-stored).
+        assert_eq!(db(&config).get_all_bools().len(), 1);
+        assert_eq!(db(&config).get_all_longs().len(), 1);
+        assert_eq!(db(&config).get_all_doubles().len(), 1);
+        assert_eq!(db(&config).get_all_strings().len(), 1);
         let row = db(&config).get_bool("world_closed").expect("written");
         assert!(row.value);
         assert_eq!(
@@ -369,10 +357,21 @@ fn modify_persists_on_resync_and_a_restart_reads_it_back() {
             Some(false)
         );
 
-        // A second save of a row that exists updates it (SaveBool, not AddBool).
+        // A second save of a row that exists updates it (SaveLong, not AddLong).
+        assert!(pm::modify_long(&w, "max_chars_per_account", 21));
+        pm::do_work(&w);
+        assert_eq!(
+            db(&config)
+                .get_long("max_chars_per_account")
+                .expect("row")
+                .value,
+            21
+        );
+        assert!(pm::modify_long(&w, "max_chars_per_account", 20));
+        // Changed back to its default, a setting has no row; changed again, it has one.
         assert!(pm::modify_bool(&w, "world_closed", false));
         pm::do_work(&w);
-        assert!(!db(&config).get_bool("world_closed").expect("row").value);
+        assert!(db(&config).get_bool("world_closed").is_none());
         assert!(pm::modify_bool(&w, "world_closed", true));
         pm::do_work(&w);
         drop(w);
@@ -428,9 +427,10 @@ fn an_eras_property_defaults_replace_aces_and_the_database_still_wins() {
     assert!(b(&w, "corpse_destroy_pyreals"));
 }
 
-/// Divergence: V550
-/// A new shard starts with the own-position heartbeat on and stores it on; a shard an older
-/// release stored its old default (off) in starts with it on too, with the current description.
+/// Divergence: V550, V-only-changed-settings-are-stored
+/// A new shard starts with the own-position heartbeat on and stores nothing; a shard an older
+/// release stored its old default (off) in starts with it on too, and its row, now the default, is
+/// gone.
 #[test]
 fn the_own_position_heartbeat_starts_on_in_a_new_shard_and_in_one_that_stored_the_old_default() {
     use empyrean_store::sqlite_shard::{SHARD_MIGRATIONS, SHARD_SCHEMA};
@@ -452,13 +452,13 @@ fn the_own_position_heartbeat_starts_on_in_a_new_shard_and_in_one_that_stored_th
         player_tick::own_position_heartbeat_enabled(w)
     };
 
-    // New: on, and the first write stores it on; a restart reads it back.
+    // New: on, and the first write stores nothing; a restart is on again.
     let new = dir.join("new.db");
     let config = open(&new);
     let mut w = started(&config);
     assert!(heartbeat_on(&mut w));
     pm::resync_variables(&mut w);
-    assert!(db(&config).get_bool(KEY).expect("written").value);
+    assert!(db(&config).get_bool(KEY).is_none());
     drop(w);
     drop(config);
     assert!(heartbeat_on(&mut started(&open(&new))));
@@ -478,13 +478,9 @@ fn the_own_position_heartbeat_starts_on_in_a_new_shard_and_in_one_that_stored_th
     drop(conn);
     let config = open(&older);
     assert!(heartbeat_on(&mut started(&config)));
-    assert_eq!(
-        db(&config).get_bool(KEY).expect("kept").description,
-        dpm::DEFAULT_BOOLEAN_PROPERTIES
-            .get(KEY)
-            .expect("an option")
-            .description,
-        "the stored description is the current one"
+    assert!(
+        db(&config).get_bool(KEY).is_none(),
+        "turned on, the row is the default, and the first start deletes it"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -546,17 +542,181 @@ fn a_launch_account_holds_five_characters_unless_the_operator_says_otherwise() {
     assert_eq!(limit(&w), 12, "and stays after the next sync");
 }
 
+/// Every row of the four `config_properties_*` tables, as (key, value) text.
+fn stored(config: &ShardConfigHandle) -> Vec<(String, String)> {
+    let mut db = db(config);
+    let mut rows: Vec<(String, String)> = Vec::new();
+    rows.extend(
+        db.get_all_bools()
+            .into_iter()
+            .map(|r| (r.key, r.value.to_string())),
+    );
+    rows.extend(
+        db.get_all_longs()
+            .into_iter()
+            .map(|r| (r.key, r.value.to_string())),
+    );
+    rows.extend(
+        db.get_all_doubles()
+            .into_iter()
+            .map(|r| (r.key, r.value.to_string())),
+    );
+    rows.extend(db.get_all_strings().into_iter().map(|r| (r.key, r.value)));
+    rows
+}
+
+/// Divergence: V-only-changed-settings-are-stored
+/// A fresh shard stores no server property: every one is the server's own default, through a
+/// start, a sync and a restart.
+#[test]
+fn a_fresh_shard_stores_no_setting() {
+    for config in [
+        shard_config_handle(Box::new(MemShard::new())),
+        shard_config_handle(Box::new(SqliteShard::open_in_memory().expect("sqlite"))),
+    ] {
+        let mut w = started(&config);
+        // the defaults are the code's: none is marked to be written
+        let marked = |w: &World| {
+            (
+                w.property_manager
+                    .cached_bool("world_closed")
+                    .map(|e| e.modified),
+                w.property_manager
+                    .cached_double("xp_modifier")
+                    .map(|e| e.modified),
+            )
+        };
+        assert_eq!(marked(&w), (Some(false), Some(false)));
+        pm::resync_variables(&mut w);
+        pm::do_work(&w);
+        drop(w);
+        let w = started(&config);
+        pm::do_work(&w);
+        assert_eq!(stored(&config), Vec::new());
+        assert!(
+            !pm::get_bool(&w, "world_closed", true, true).item,
+            "the default"
+        );
+    }
+}
+
+/// Divergence: V-only-changed-settings-are-stored
+/// An operator's change is one row; `reset` puts the default back and deletes the row at once, and
+/// the next sync and restart keep the default.
+#[test]
+fn an_operators_change_is_one_row_and_reset_deletes_it() {
+    for config in [
+        shard_config_handle(Box::new(MemShard::new())),
+        shard_config_handle(Box::new(SqliteShard::open_in_memory().expect("sqlite"))),
+    ] {
+        let mut w = started(&config);
+        assert!(pm::modify_long(&w, "max_chars_per_account", 20));
+        pm::resync_variables(&mut w);
+        assert_eq!(
+            stored(&config),
+            vec![("max_chars_per_account".to_owned(), "20".to_owned())]
+        );
+
+        let default = dpm::DEFAULT_LONG_PROPERTIES
+            .get("max_chars_per_account")
+            .expect("a property")
+            .item;
+        assert_eq!(
+            pm::reset(&w, "max_chars_per_account"),
+            Some(default.to_string())
+        );
+        assert_eq!(stored(&config), Vec::new(), "deleted at once");
+        assert_eq!(
+            pm::get_long(&w, "max_chars_per_account", 0, true).item,
+            default
+        );
+        pm::do_work(&w);
+        assert_eq!(stored(&config), Vec::new(), "and not written back");
+        drop(w);
+        let w = started(&config);
+        assert_eq!(
+            pm::get_long(&w, "max_chars_per_account", 0, true).item,
+            default
+        );
+        assert_eq!(pm::reset(&w, "no_such_property"), None);
+    }
+}
+
+/// Divergence: V-only-changed-settings-are-stored
+/// The first start after a shard held every default (as ACE's first start writes them, each with
+/// its description of the day) deletes the rows equal to today's default, the era's own where it
+/// has one, and keeps and lists the rows that differ, each with its reset. A row of a property no
+/// table has is left alone. The next start lists nothing.
+#[test]
+fn the_first_start_deletes_stored_defaults_and_lists_the_rest() {
+    for config in [
+        shard_config_handle(Box::new(MemShard::new())),
+        shard_config_handle(Box::new(SqliteShard::open_in_memory().expect("sqlite"))),
+    ] {
+        {
+            let mut db = db(&config);
+            db.add_bool("world_closed", false, Some("an older release's words"));
+            db.add_bool("item_dispel", true, None);
+            db.add_long("max_chars_per_account", 7, None);
+            db.add_double("xp_modifier", 1.0, None);
+            db.add_string("retired_property", "kept", None);
+        }
+        let mut w = world_at(1000);
+        // Infiltration's own default of item_dispel is true, end of retail's false.
+        w.era = empyrean_common::era::EraId::Infiltration.rules();
+        pm::install_shard_config(&mut w, config.clone());
+        let default = dpm::DEFAULT_LONG_PROPERTIES
+            .get("max_chars_per_account")
+            .expect("a property")
+            .item;
+        let kept = pm::initialize(&mut w, true);
+        assert_eq!(
+            kept,
+            vec![pm::KeptSetting {
+                key: "max_chars_per_account".into(),
+                value: "7".into(),
+                default: default.to_string(),
+            }]
+        );
+        assert_eq!(
+            kept[0].to_string(),
+            format!(
+                "max_chars_per_account is 7 (the default is {default}): resetproperty \
+                 max_chars_per_account"
+            )
+        );
+        let mut rows = stored(&config);
+        rows.sort();
+        assert_eq!(
+            rows,
+            vec![
+                ("max_chars_per_account".to_owned(), "7".to_owned()),
+                ("retired_property".to_owned(), "kept".to_owned()),
+            ]
+        );
+        assert_eq!(pm::get_long(&w, "max_chars_per_account", 0, true).item, 7);
+        assert!(pm::get_bool(&w, "item_dispel", false, true).item);
+
+        let mut w = world_at(2000);
+        w.era = empyrean_common::era::EraId::Infiltration.rules();
+        pm::install_shard_config(&mut w, config.clone());
+        assert_eq!(pm::initialize(&mut w, true), Vec::new(), "listed once");
+        assert_eq!(stored(&config).len(), 2);
+    }
+}
+
 #[test]
 fn get_of_an_unknown_key_reads_the_database_then_caches_as_ace_does() {
     let config = shard_config_handle(Box::new(MemShard::new()));
     let mut w = started(&config);
 
-    // Not in the database: the fallback, cached as modified (so the next DoWork writes it).
+    // Not in the database: the fallback, cached as not modified, so it is never written
+    // (V-only-changed-settings-are-stored; ACE caches it modified and its next DoWork writes it).
     assert!(pm::get_bool(&w, "no_such_bool", true, true).item);
     assert_eq!(
         w.property_manager.cached_bool("no_such_bool"),
         Some(ConfigurationEntry {
-            modified: true,
+            modified: false,
             item: true,
             description: None
         })
@@ -595,14 +755,9 @@ fn get_of_an_unknown_key_reads_the_database_then_caches_as_ace_does() {
     assert!(!pm::modify_bool(&w, "WORLD_CLOSED", true));
     assert!(!pm::modify_long(&w, "xp_modifier", 1));
 
-    // The next DoWork writes the cached fallback and reloads the changed row.
+    // The next DoWork writes no fallback and reloads the changed row.
     pm::resync_variables(&mut w);
-    assert!(
-        db(&config)
-            .get_bool("no_such_bool")
-            .expect("fallback written")
-            .value
-    );
+    assert!(db(&config).get_bool("no_such_bool").is_none());
     assert_eq!(pm::get_string(&w, "shard_only", "", true).item, "y");
 }
 
@@ -715,7 +870,7 @@ fn the_worker_runs_every_300_seconds_from_initialize() {
     // A late iteration keeps the period (AutoReset): due 1600, then 1900.
     pm::modify_bool(&w, "world_closed", false);
     at(&mut w, 1650.0);
-    assert_eq!(written("world_closed"), Some(false));
+    assert_eq!(written("world_closed"), None, "back to its default: no row");
     assert_eq!(
         w.property_manager.worker_timer_due(),
         Some(Duration::from_secs(1900))

@@ -17,6 +17,8 @@
 //!   short form for a line in the Global room.
 //! - [`reload_dat_overlay`]: `reload-dat-overlay`, a new name: the world's data overlay read again
 //!   and landblocks built again from it, for a world builder's live loop.
+//! - [`reset_property`]: `resetproperty`, a new name: a server property back to its default, its
+//!   stored value deleted (V-only-changed-settings-are-stored).
 //! - [`save_world`]: `save-world`, a new name: every player and what the world keeps saved now, as
 //!   a clean shutdown saves them, with the world left running.
 //! - [`playtest_character`]: `playtest-character`, a new name: a world builder's playtest
@@ -41,6 +43,7 @@ pub mod help_commands;
 pub mod playtest_character;
 pub mod reload_dat_overlay;
 pub mod report_bug;
+pub mod reset_property;
 pub mod save_world;
 pub mod source;
 pub mod treasure;
@@ -57,6 +60,7 @@ pub fn command_handlers() -> Vec<CommandHandlerInfo> {
     all.extend(reload_dat_overlay::command_handlers());
     all.extend(playtest_character::command_handlers());
     all.extend(save_world::command_handlers());
+    all.extend(reset_property::command_handlers());
     all.extend(character_file::command_handlers());
     all.extend(treasure::command_handlers());
     all

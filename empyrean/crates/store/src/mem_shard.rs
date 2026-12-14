@@ -695,7 +695,7 @@ impl ShardDatabase for MemShard {
 }
 
 macro_rules! mem_config {
-    ($exists:ident, $add:ident, $get:ident, $get_all:ident, $save:ident, $map:ident, $model:ident, $vty:ty, $conv:expr) => {
+    ($exists:ident, $add:ident, $get:ident, $get_all:ident, $save:ident, $remove:ident, $map:ident, $model:ident, $vty:ty, $conv:expr) => {
         fn $exists(&mut self, key: &str) -> bool {
             self.state.$map.contains_key(&coll_key(key))
         }
@@ -724,6 +724,10 @@ macro_rules! mem_config {
             row.value = stat.value.clone();
             row.description = stat.description.clone();
         }
+
+        fn $remove(&mut self, key: &str) {
+            self.state.$map.remove(&coll_key(key));
+        }
     };
 }
 
@@ -734,6 +738,7 @@ impl ShardConfigDatabase for MemShard {
         get_bool,
         get_all_bools,
         save_bool,
+        remove_bool,
         config_bool,
         ConfigPropertiesBoolean,
         bool,
@@ -745,6 +750,7 @@ impl ShardConfigDatabase for MemShard {
         get_long,
         get_all_longs,
         save_long,
+        remove_long,
         config_long,
         ConfigPropertiesLong,
         i64,
@@ -756,6 +762,7 @@ impl ShardConfigDatabase for MemShard {
         get_double,
         get_all_doubles,
         save_double,
+        remove_double,
         config_double,
         ConfigPropertiesDouble,
         f64,
@@ -767,6 +774,7 @@ impl ShardConfigDatabase for MemShard {
         get_string,
         get_all_strings,
         save_string,
+        remove_string,
         config_string,
         ConfigPropertiesString,
         &str,

@@ -13,6 +13,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+- Server properties are stored only when you change them; `resetproperty` puts one back.
 - Players using OpenAC can now log in.
 - Fixed the ping clients measure to the server.
 - Fixed long stalls after a packet from the server was lost.

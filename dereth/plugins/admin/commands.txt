@@ -121,6 +121,7 @@ fetchstring	Properties	-	<name>	Read a text property
 modifystring	Properties	confirm	<name> <value>	Write a text property
 modifypropertydesc	Properties	confirm	<STRING, BOOL, DOUBLE, LONG> <name> <text>	Describe a property
 resyncproperties	Properties	confirm	-	Resync the properties database
+resetproperty	Properties	confirm	<name>	Put a property back to its default
 setlbenviron	Environment	-	(effect name or id, or list)	This landblock's environment; blank resets
 setglobalenviron	Environment	confirm	(effect name or id, or list)	Every landblock's environment; blank resets
 playsound	Effects	-	<sound> (volume) (guid)	Play a sound

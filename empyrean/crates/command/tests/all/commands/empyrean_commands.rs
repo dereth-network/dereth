@@ -13,7 +13,7 @@ use empyrean_entity::enums::AccessLevel;
 pub const REPLACED: [&str; 1] = ["reportbug"];
 
 /// Commands only Empyrean has.
-pub const EMPYREAN_NAMES: [&str; 13] = [
+pub const EMPYREAN_NAMES: [&str; 14] = [
     "emphelp",
     "empcommands",
     "empversion",
@@ -27,6 +27,7 @@ pub const EMPYREAN_NAMES: [&str; 13] = [
     "import-character",
     "import-treasure",
     "roll-treasure",
+    "resetproperty",
 ];
 
 /// ACE's names for Empyrean's commands: ACE's rows, listed as "Same as @<ours> (ACE's name).".
@@ -369,6 +370,49 @@ fn save_world_saves_now_and_says_saved_once_the_database_has_answered() {
     assert_eq!(
         save_world::saving_message(1, 1),
         "Saving 1 player and 1 landblock..."
+    );
+}
+
+/// Divergence: V-only-changed-settings-are-stored
+/// `resetproperty` is an admin's, from the console too: a changed property goes back to its
+/// default at once, its stored row deleted; a name no table has is refused.
+#[test]
+fn resetproperty_puts_a_changed_property_back_to_its_default_at_once() {
+    use empyrean_command::empyrean::reset_property;
+    use empyrean_world::managers::property_manager as pm;
+    let _table = super::command_manager::initialized_table();
+    let rows = command_manager::get_command_by_name("resetproperty");
+    assert_eq!(rows.len(), 1, "registered once");
+    assert_eq!(rows[0].attribute.access, AccessLevel::Admin);
+    assert_eq!(rows[0].attribute.parameter_count, 1);
+    let mut ts = empyrean_testkit::TestServer::new();
+    let w = &mut ts.world;
+    let config = w.property_manager.shard_config.clone();
+    let stored = || {
+        config
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_bool("world_closed")
+            .map(|r| r.value)
+    };
+    assert!(pm::modify_bool(w, "world_closed", true));
+    pm::do_work(w);
+    assert_eq!(stored(), Some(true), "the change is stored");
+
+    command_manager::start_console_capture();
+    reset_property::handle_reset_property(w, None, &["world_closed".to_owned()]);
+    assert_eq!(
+        command_manager::take_console_output(),
+        ["world_closed is back to its default, false."]
+    );
+    assert!(!pm::get_bool(w, "world_closed", true, true).item);
+    assert_eq!(stored(), None, "its row is gone at once");
+
+    command_manager::start_console_capture();
+    reset_property::handle_reset_property(w, None, &["no_such_property".to_owned()]);
+    assert_eq!(
+        command_manager::take_console_output(),
+        ["Unknown property was not reset. Type showprops for a list of properties."]
     );
 }
 

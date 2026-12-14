@@ -1056,7 +1056,7 @@ fn write_character_rows(c: &Connection, ch: &Character) -> Result<(), StoreError
 // ---------------------------------------------------------------------------------------------
 
 macro_rules! config_table {
-    ($exists:ident, $add:ident, $get:ident, $get_all:ident, $save:ident, $table:literal, $model:ident, $vty:ty) => {
+    ($exists:ident, $add:ident, $get:ident, $get_all:ident, $save:ident, $remove:ident, $table:literal, $model:ident, $vty:ty) => {
         fn $exists(&mut self, key: &str) -> bool {
             self.conn
                 .query_row(concat!("SELECT EXISTS (SELECT 1 FROM ", $table, " WHERE \"key\" = ?1)"), [key], |r| r.get(0))
@@ -1096,6 +1096,12 @@ macro_rules! config_table {
                 .unwrap_or_else(|e| panic!("DbUpdateException: {e}"));
             assert!(n == 1, "DbUpdateConcurrencyException: expected to affect 1 row(s), but actually affected {n} row(s)");
         }
+
+        fn $remove(&mut self, key: &str) {
+            self.conn
+                .execute(concat!("DELETE FROM ", $table, " WHERE \"key\" = ?1"), [key])
+                .unwrap_or_else(|e| panic!("DbUpdateException: {e}"));
+        }
     };
 }
 
@@ -1106,6 +1112,7 @@ impl ShardConfigDatabase for SqliteShard {
         get_bool,
         get_all_bools,
         save_bool,
+        remove_bool,
         "config_properties_boolean",
         ConfigPropertiesBoolean,
         bool
@@ -1116,6 +1123,7 @@ impl ShardConfigDatabase for SqliteShard {
         get_long,
         get_all_longs,
         save_long,
+        remove_long,
         "config_properties_long",
         ConfigPropertiesLong,
         i64
@@ -1126,6 +1134,7 @@ impl ShardConfigDatabase for SqliteShard {
         get_double,
         get_all_doubles,
         save_double,
+        remove_double,
         "config_properties_double",
         ConfigPropertiesDouble,
         f64
@@ -1136,6 +1145,7 @@ impl ShardConfigDatabase for SqliteShard {
         get_string,
         get_all_strings,
         save_string,
+        remove_string,
         "config_properties_string",
         ConfigPropertiesString,
         &str

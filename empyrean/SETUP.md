@@ -864,8 +864,12 @@ supported tool, do not hand-load a production shard; start fresh, or keep the AC
 existing characters.
 
 **Server properties** (the values set with `/modifybool`, `/modifylong`, `/modifydouble` and
-`/modifystring`) are stored in the shard, as in ACE, so they would only come across with the shard.
-On a fresh Empyrean shard, set them again; `/showprops` lists them.
+`/modifystring`) are stored in the shard, so they would only come across with the shard. On a fresh
+Empyrean shard, set them again; `/showprops` lists them. Unlike ACE, the shard stores only the
+properties you changed: every other one follows the server's own default, and `/resetproperty
+<name>` puts a changed one back to its default. The first start of a shard that stored every
+default (as ACE does, and Empyrean did before) deletes the stored defaults and lists, in the log,
+the stored values that differ, each with its `resetproperty` line.
 
 ### 7.4 What behaves differently from ACE
 

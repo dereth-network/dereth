@@ -5403,6 +5403,18 @@ pub static DIVERGENCES: &[Divergence] = &[
         tests: "`empyrean-world::all::physics::hub_doors::real_content::a_closed_facility_hub_door_stops_a_body_alike_from_both_faces`, \
                 `empyrean-world::all::physics::hub_doors::real_content::a_facility_hub_door_opened_and_closed_again_stops_a_body_alike_from_both_faces`",
     },
+    Divergence {
+        id: "V-only-changed-settings-are-stored",
+        kind: "fix",
+        headline: "A shard stores only the server properties an operator changed, so the rest \
+                   follow the server's own defaults, and `resetproperty` puts one back to its \
+                   default. The first start after a shard stored every default deletes those \
+                   rows and lists the ones it keeps.",
+        tests: "`empyrean-world::all::world::server_properties::a_fresh_shard_stores_no_setting`, \
+                `empyrean-world::all::world::server_properties::an_operators_change_is_one_row_and_reset_deletes_it`, \
+                `empyrean-world::all::world::server_properties::the_first_start_deletes_stored_defaults_and_lists_the_rest`, \
+                `empyrean-command::all::commands::empyrean_commands::resetproperty_puts_a_changed_property_back_to_its_default_at_once`",
+    },
 ];
 
 #[cfg(test)]

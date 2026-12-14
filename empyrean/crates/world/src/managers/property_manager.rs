@@ -167,19 +167,37 @@ pub const WORKER_INTERVAL: Duration = Duration::from_millis(300_000);
 /// DIVERGE: ACE forces `content_folder` to `/ace/Content` on every start inside a container
 /// (`DOTNET_RUNNING_IN_CONTAINER`); Empyrean has no container special case, so a container sets
 /// the folder like any other install (brand).
-pub fn initialize(w: &mut World, load_default_values: bool) {
+///
+/// DIVERGE (V-only-changed-settings-are-stored): the defaults are loaded as the code's, never
+/// written; the shard holds a row only for a setting an operator changed. Rows equal to today's
+/// default are deleted first ([`settle_stored_defaults`]), and when some were (the first start after
+/// a shard held every default), the rows kept are returned and logged, each with its reset.
+pub fn initialize(w: &mut World, load_default_values: bool) -> Vec<KeptSetting> {
     if load_default_values {
         default_property_manager::load_default_properties(&w.property_manager);
         // DIVERGE: the era's own defaults (`EraRules::property_defaults`, ClassicACE's
         // per-ruleset overrides after the defaults); a value in the database still wins.
         for (key, value) in w.era.property_defaults {
-            default_property_manager::modify_bool(&w.property_manager, key, *value);
+            default_property_manager::load_default_bool(&w.property_manager, key, *value);
         }
         for (key, value) in w.era.long_property_defaults {
-            default_property_manager::modify_long(&w.property_manager, key, *value);
+            default_property_manager::load_default_long(&w.property_manager, key, *value);
         }
         for (key, value) in w.era.string_property_defaults {
-            default_property_manager::modify_string(&w.property_manager, key, value);
+            default_property_manager::load_default_string(&w.property_manager, key, value);
+        }
+    }
+
+    let kept = settle_stored_defaults(w);
+    if !kept.is_empty() {
+        log::warn!(
+            "The shard keeps {} server properties that differ from the defaults: an operator's \
+             choices, or an older release's defaults. Each follows the default again after \
+             `resetproperty <name>` (`@resetproperty` in game):",
+            kept.len()
+        );
+        for k in &kept {
+            log::warn!("  {k}");
         }
     }
 
@@ -192,6 +210,190 @@ pub fn initialize(w: &mut World, load_default_values: bool) {
     };
     timer.start(w.now.monotonic);
     w.property_manager.worker_thread = Some(timer);
+    kept
+}
+
+/// Not ACE (V-only-changed-settings-are-stored): a stored server property that differs from
+/// today's default, kept when the stored defaults were deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptSetting {
+    pub key: String,
+    /// The stored value, as text.
+    pub value: String,
+    /// Today's default, as text.
+    pub default: String,
+}
+
+impl std::fmt::Display for KeptSetting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} is {} (the default is {}): resetproperty {}",
+            self.key, self.value, self.default, self.key
+        )
+    }
+}
+
+/// Not ACE (V-only-changed-settings-are-stored): today's default of a boolean property, the
+/// era's own where it has one, with the table's description.
+fn default_bool(w: &World, key: &str) -> Option<Property<bool>> {
+    let d = default_property_manager::DEFAULT_BOOLEAN_PROPERTIES.get(key)?;
+    let item = w
+        .era
+        .property_defaults
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map_or(d.item, |(_, v)| *v);
+    Some(Property::new(item, d.description.clone()))
+}
+
+/// Not ACE: see [`default_bool`].
+fn default_long(w: &World, key: &str) -> Option<Property<i64>> {
+    let d = default_property_manager::DEFAULT_LONG_PROPERTIES.get(key)?;
+    let item = w
+        .era
+        .long_property_defaults
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map_or(d.item, |(_, v)| *v);
+    Some(Property::new(item, d.description.clone()))
+}
+
+/// Not ACE: see [`default_bool`] (no era has double defaults of its own).
+fn default_double(_w: &World, key: &str) -> Option<Property<f64>> {
+    default_property_manager::DEFAULT_DOUBLE_PROPERTIES
+        .get(key)
+        .cloned()
+}
+
+/// Not ACE: see [`default_bool`].
+fn default_string(w: &World, key: &str) -> Option<Property<String>> {
+    let d = default_property_manager::DEFAULT_STRING_PROPERTIES.get(key)?;
+    let item = w
+        .era
+        .string_property_defaults
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map_or_else(|| d.item.clone(), |(_, v)| (*v).to_owned());
+    Some(Property::new(item, d.description.clone()))
+}
+
+/// Not ACE (V-only-changed-settings-are-stored): deletes every stored row of a known property
+/// whose value is today's default (its description, the text of whichever release wrote it, does
+/// not count), and answers the rows of known properties that differ when any row was deleted:
+/// the first start after a shard held every default, as ACE's first start writes them. Rows of
+/// keys no table holds are left alone.
+fn settle_stored_defaults(w: &World) -> Vec<KeptSetting> {
+    let mut db = w.property_manager.shard_config();
+    let mut removed = 0usize;
+    let mut kept = Vec::new();
+    for row in db.get_all_bools() {
+        let Some(d) = default_bool(w, &row.key) else {
+            continue;
+        };
+        if row.value == d.item {
+            db.remove_bool(&row.key);
+            removed += 1;
+        } else {
+            kept.push(KeptSetting {
+                value: row.value.to_string(),
+                default: d.item.to_string(),
+                key: row.key,
+            });
+        }
+    }
+    for row in db.get_all_longs() {
+        let Some(d) = default_long(w, &row.key) else {
+            continue;
+        };
+        if row.value == d.item {
+            db.remove_long(&row.key);
+            removed += 1;
+        } else {
+            kept.push(KeptSetting {
+                value: row.value.to_string(),
+                default: d.item.to_string(),
+                key: row.key,
+            });
+        }
+    }
+    for row in db.get_all_doubles() {
+        let Some(d) = default_double(w, &row.key) else {
+            continue;
+        };
+        if same_value(row.value, d.item) {
+            db.remove_double(&row.key);
+            removed += 1;
+        } else {
+            kept.push(KeptSetting {
+                value: row.value.to_string(),
+                default: d.item.to_string(),
+                key: row.key,
+            });
+        }
+    }
+    for row in db.get_all_strings() {
+        let Some(d) = default_string(w, &row.key) else {
+            continue;
+        };
+        if row.value == d.item {
+            db.remove_string(&row.key);
+            removed += 1;
+        } else {
+            kept.push(KeptSetting {
+                value: format!("{:?}", row.value),
+                default: format!("{:?}", d.item),
+                key: row.key,
+            });
+        }
+    }
+    if removed == 0 {
+        return Vec::new();
+    }
+    kept
+}
+
+/// Not ACE (V-only-changed-settings-are-stored): puts `key` back to today's default, with the
+/// default's description, and deletes its stored row at once, so the setting follows the default
+/// from now on. Answers the default as text, or `None` when no default table has the key.
+pub fn reset(w: &World, key: &str) -> Option<String> {
+    let pm = &w.property_manager;
+    if let Some(d) = default_bool(w, key) {
+        pm.caches().bools.insert(
+            key.to_owned(),
+            ConfigurationEntry::with_description(false, d.item, d.description),
+        );
+        pm.shard_config().remove_bool(key);
+        return Some(d.item.to_string());
+    }
+    if let Some(d) = default_long(w, key) {
+        pm.caches().longs.insert(
+            key.to_owned(),
+            ConfigurationEntry::with_description(false, d.item, d.description),
+        );
+        pm.shard_config().remove_long(key);
+        return Some(d.item.to_string());
+    }
+    if let Some(d) = default_double(w, key) {
+        // as ModifyDouble does, so the cantrip tables follow the rate
+        modify_double(w, key, d.item, false);
+        pm.caches().doubles.insert(
+            key.to_owned(),
+            ConfigurationEntry::with_description(false, d.item, d.description),
+        );
+        pm.shard_config().remove_double(key);
+        return Some(d.item.to_string());
+    }
+    if let Some(d) = default_string(w, key) {
+        let shown = format!("{:?}", d.item);
+        pm.caches().strings.insert(
+            key.to_owned(),
+            ConfigurationEntry::with_description(false, d.item, d.description),
+        );
+        pm.shard_config().remove_string(key);
+        return Some(shown);
+    }
+    None
 }
 
 /// Not ACE: installs `DatabaseManager.ShardConfig` (the host's, before [`initialize`]).
@@ -317,7 +519,9 @@ pub fn get_bool(w: &World, key: &str, fallback: bool, cache_fallback: bool) -> P
     if !use_fallback || cache_fallback {
         pm.caches().bools.insert(
             key.to_owned(),
-            ConfigurationEntry::with_description(use_fallback, value, description.clone()),
+            // DIVERGE (V-only-changed-settings-are-stored): a fallback is the code's value, not an
+            // operator's, so it is cached unmodified and never written (ACE marks it modified)
+            ConfigurationEntry::with_description(false, value, description.clone()),
         );
     }
 
@@ -359,7 +563,9 @@ pub fn get_long(w: &World, key: &str, fallback: i64, cache_fallback: bool) -> Pr
     if !use_fallback || cache_fallback {
         pm.caches().longs.insert(
             key.to_owned(),
-            ConfigurationEntry::with_description(use_fallback, value, description.clone()),
+            // DIVERGE (V-only-changed-settings-are-stored): a fallback is the code's value, not an
+            // operator's, so it is cached unmodified and never written (ACE marks it modified)
+            ConfigurationEntry::with_description(false, value, description.clone()),
         );
     }
 
@@ -401,7 +607,9 @@ pub fn get_double(w: &World, key: &str, fallback: f64, cache_fallback: bool) -> 
     if !use_fallback || cache_fallback {
         pm.caches().doubles.insert(
             key.to_owned(),
-            ConfigurationEntry::with_description(use_fallback, value, description.clone()),
+            // DIVERGE (V-only-changed-settings-are-stored): a fallback is the code's value, not an
+            // operator's, so it is cached unmodified and never written (ACE marks it modified)
+            ConfigurationEntry::with_description(false, value, description.clone()),
         );
     }
 
@@ -487,7 +695,8 @@ pub fn get_string(w: &World, key: &str, fallback: &str, cache_fallback: bool) ->
     if !use_fallback || cache_fallback {
         pm.caches().strings.insert(
             key.to_owned(),
-            ConfigurationEntry::with_description(use_fallback, value.clone(), description.clone()),
+            // DIVERGE (V-only-changed-settings-are-stored): as get_bool's fallback
+            ConfigurationEntry::with_description(false, value.clone(), description.clone()),
         );
     }
 
@@ -510,6 +719,23 @@ pub fn modify_string_description(w: &World, key: &str, description: Option<&str>
     }
 }
 
+/// Not ACE (V-only-changed-settings-are-stored): the entries of `keys`, whose rows were deleted,
+/// no longer modified (the database load that follows a write leaves entries without a row as
+/// they are).
+fn unmark<T>(cache: &mut BTreeMap<String, ConfigurationEntry<T>>, keys: &[String]) {
+    for key in keys {
+        if let Some(e) = cache.get_mut(key) {
+            e.modified = false;
+        }
+    }
+}
+
+/// Whether two stored doubles are the same value, as the defaults are written back unchanged.
+#[allow(clippy::float_cmp)]
+fn same_value(a: f64, b: f64) -> bool {
+    a == b
+}
+
 /// The modified entries of one cache, as (key, item, description), collected before the database
 /// calls (the cache lock is not held across them).
 fn modified<T: Clone>(
@@ -527,8 +753,16 @@ fn modified<T: Clone>(
 fn write_bool_to_db(w: &World) {
     let pm = &w.property_manager;
     let entries = modified(&pm.caches().bools);
+    let mut back_to_default = Vec::new();
     let mut db = pm.shard_config();
     for (key, item, description) in entries {
+        // DIVERGE (V-only-changed-settings-are-stored): a setting at today's default, with the
+        // default's description, has no row: ACE writes it like any other
+        if default_bool(w, &key).is_some_and(|d| d.item == item && d.description == description) {
+            db.remove_bool(&key);
+            back_to_default.push(key);
+            continue;
+        }
         // this probably should be upsert. This does 2 queries per modified datapoint.
         // perhaps run a transaction to queue all the queries at once.
         if db.bool_exists(&key) {
@@ -541,6 +775,8 @@ fn write_bool_to_db(w: &World) {
             db.add_bool(&key, item, description.as_deref());
         }
     }
+    drop(db);
+    unmark(&mut pm.caches().bools, &back_to_default);
 }
 
 // ACE: PropertyManager.WriteLongToDB
@@ -548,8 +784,16 @@ fn write_bool_to_db(w: &World) {
 fn write_long_to_db(w: &World) {
     let pm = &w.property_manager;
     let entries = modified(&pm.caches().longs);
+    let mut back_to_default = Vec::new();
     let mut db = pm.shard_config();
     for (key, item, description) in entries {
+        // DIVERGE (V-only-changed-settings-are-stored): a setting at today's default, with the
+        // default's description, has no row: ACE writes it like any other
+        if default_long(w, &key).is_some_and(|d| d.item == item && d.description == description) {
+            db.remove_long(&key);
+            back_to_default.push(key);
+            continue;
+        }
         // todo: see boolean section for caveat in this approach
         if db.long_exists(&key) {
             db.save_long(&ConfigPropertiesLong {
@@ -561,6 +805,8 @@ fn write_long_to_db(w: &World) {
             db.add_long(&key, item, description.as_deref());
         }
     }
+    drop(db);
+    unmark(&mut pm.caches().longs, &back_to_default);
 }
 
 // ACE: PropertyManager.WriteDoubleToDB
@@ -568,8 +814,18 @@ fn write_long_to_db(w: &World) {
 fn write_double_to_db(w: &World) {
     let pm = &w.property_manager;
     let entries = modified(&pm.caches().doubles);
+    let mut back_to_default = Vec::new();
     let mut db = pm.shard_config();
     for (key, item, description) in entries {
+        // DIVERGE (V-only-changed-settings-are-stored): a setting at today's default, with the
+        // default's description, has no row: ACE writes it like any other
+        if default_double(w, &key)
+            .is_some_and(|d| same_value(d.item, item) && d.description == description)
+        {
+            db.remove_double(&key);
+            back_to_default.push(key);
+            continue;
+        }
         // todo: see boolean section for caveat in this approach
         if db.double_exists(&key) {
             db.save_double(&ConfigPropertiesDouble {
@@ -581,6 +837,8 @@ fn write_double_to_db(w: &World) {
             db.add_double(&key, item, description.as_deref());
         }
     }
+    drop(db);
+    unmark(&mut pm.caches().doubles, &back_to_default);
 }
 
 // ACE: PropertyManager.WriteStringToDB
@@ -588,8 +846,16 @@ fn write_double_to_db(w: &World) {
 fn write_string_to_db(w: &World) {
     let pm = &w.property_manager;
     let entries = modified(&pm.caches().strings);
+    let mut back_to_default = Vec::new();
     let mut db = pm.shard_config();
     for (key, item, description) in entries {
+        // DIVERGE (V-only-changed-settings-are-stored): a setting at today's default, with the
+        // default's description, has no row: ACE writes it like any other
+        if default_string(w, &key).is_some_and(|d| d.item == item && d.description == description) {
+            db.remove_string(&key);
+            back_to_default.push(key);
+            continue;
+        }
         // todo: see boolean section for caveat in this approach
         if db.string_exists(&key) {
             db.save_string(&ConfigPropertiesString {
@@ -601,6 +867,8 @@ fn write_string_to_db(w: &World) {
             db.add_string(&key, &item, description.as_deref());
         }
     }
+    drop(db);
+    unmark(&mut pm.caches().strings, &back_to_default);
 }
 
 // ACE: PropertyManager.DoWork
@@ -801,26 +1069,71 @@ pub mod default_property_manager {
 
     // ACE: DefaultPropertyManager.LoadDefaultProperties
     /// Place any default properties to load in here.
+    ///
+    /// DIVERGE (V-only-changed-settings-are-stored): each default is cached as it is, not
+    /// modified, so it is never written to the shard (ACE modifies each, and its next `DoWork`
+    /// writes them all).
     pub fn load_default_properties(pm: &PropertyManagerState) {
         //bool
         for (key, value) in DEFAULT_BOOLEAN_PROPERTIES.iter() {
-            modify_bool(pm, key, value.item);
+            load_default_bool(pm, key, value.item);
         }
 
         //float
         for (key, value) in DEFAULT_DOUBLE_PROPERTIES.iter() {
-            modify_double_in(pm, key, value.item);
+            load_default(&mut lock(&pm.caches).doubles, key, value.item, value);
         }
 
         //int
         for (key, value) in DEFAULT_LONG_PROPERTIES.iter() {
-            modify_long(pm, key, value.item);
+            load_default_long(pm, key, value.item);
         }
 
         //string
         for (key, value) in DEFAULT_STRING_PROPERTIES.iter() {
-            modify_string(pm, key, &value.item);
+            load_default_string(pm, key, &value.item);
         }
+    }
+
+    /// Not ACE (V-only-changed-settings-are-stored): `key`'s entry is `item`, its default (the
+    /// table's, or the era's own), with the table's description, and not modified.
+    fn load_default<T>(
+        cache: &mut std::collections::BTreeMap<String, ConfigurationEntry<T>>,
+        key: &str,
+        item: T,
+        default: &Property<T>,
+    ) {
+        cache.insert(
+            key.to_owned(),
+            ConfigurationEntry::with_description(false, item, default.description.clone()),
+        );
+    }
+
+    /// Not ACE: [`load_default`] of a boolean property; false for a key the table lacks.
+    pub(super) fn load_default_bool(pm: &PropertyManagerState, key: &str, item: bool) -> bool {
+        let Some(default) = DEFAULT_BOOLEAN_PROPERTIES.get(key) else {
+            return false;
+        };
+        load_default(&mut lock(&pm.caches).bools, key, item, default);
+        true
+    }
+
+    /// Not ACE: [`load_default`] of an integer property; false for a key the table lacks.
+    pub(super) fn load_default_long(pm: &PropertyManagerState, key: &str, item: i64) -> bool {
+        let Some(default) = DEFAULT_LONG_PROPERTIES.get(key) else {
+            return false;
+        };
+        load_default(&mut lock(&pm.caches).longs, key, item, default);
+        true
+    }
+
+    /// Not ACE: [`load_default`] of a text property; false for a key the table lacks.
+    pub(super) fn load_default_string(pm: &PropertyManagerState, key: &str, item: &str) -> bool {
+        let Some(default) = DEFAULT_STRING_PROPERTIES.get(key) else {
+            return false;
+        };
+        load_default(&mut lock(&pm.caches).strings, key, item.to_owned(), default);
+        true
     }
 
     /// The body of `PropertyManager.ModifyBool` over the state.
