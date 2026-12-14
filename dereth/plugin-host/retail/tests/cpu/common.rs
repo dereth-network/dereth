@@ -293,6 +293,8 @@ pub struct Fake<'a> {
     pub crashes: usize,
     /// Its key map, where it has one the host found.
     pub keymap: Option<FakeKeys>,
+    /// Its sound, where it has one the host found.
+    pub sound: Option<FakeSound>,
 }
 
 impl<'a> Fake<'a> {
@@ -373,6 +375,7 @@ impl<'a> Fake<'a> {
             displays: Vec::new(),
             crashes: 0,
             keymap: None,
+            sound: None,
         }
     }
 }
@@ -547,6 +550,104 @@ impl dereth_plugin_host_retail::keys::KeyMap for FakeKeys {
 
     fn typing(&mut self) -> bool {
         self.typing
+    }
+}
+
+/// A client's sound as the hooks reach it: its device, the player's settings, its sixteen voices
+/// and the host's buffers it made.
+#[derive(Debug)]
+pub struct FakeSound {
+    /// It has a sound device.
+    pub device: bool,
+    pub settings: dereth_plugin_host_retail::sound::Settings,
+    /// The player's sound volume, from 0 to 1.
+    pub volume: f32,
+    /// Its voices: each the tag of the buffer it was made of, whether it is playing, and the
+    /// buffer's handle.
+    pub voices: Vec<(u32, bool, u64)>,
+    /// The buffers made, each its handle, tag and samples; and those let go.
+    pub made: Vec<(u64, u32, usize)>,
+    pub released: Vec<u64>,
+    /// The voices started, each its buffer and loudness, in order.
+    pub started: Vec<(u64, i32)>,
+}
+
+impl Default for FakeSound {
+    fn default() -> Self {
+        Self {
+            device: true,
+            settings: dereth_plugin_host_retail::sound::Settings {
+                interface_on: true,
+                only_when_active: false,
+                active: true,
+            },
+            volume: 1.0,
+            voices: Vec::new(),
+            made: Vec::new(),
+            released: Vec::new(),
+            started: Vec::new(),
+        }
+    }
+}
+
+impl FakeSound {
+    /// The voices stop playing, as each sound ends.
+    pub fn end_all(&mut self) {
+        for v in &mut self.voices {
+            v.1 = false;
+        }
+    }
+}
+
+impl dereth_plugin_host_retail::sound::SoundOut for FakeSound {
+    fn ready(&mut self) -> bool {
+        self.device
+    }
+
+    fn settings(&mut self) -> Option<dereth_plugin_host_retail::sound::Settings> {
+        Some(self.settings)
+    }
+
+    fn voices(&mut self) -> Vec<(u32, bool)> {
+        self.voices.iter().map(|&(t, p, _)| (t, p)).collect()
+    }
+
+    fn make(&mut self, tag: u32, pcm: &[i16]) -> Option<u64> {
+        let handle = self.made.len() as u64 + 1;
+        self.made.push((handle, tag, pcm.len()));
+        Some(handle)
+    }
+
+    /// As the client's: the volume by the player's sound volume, in decibels rounded up, too quiet
+    /// to hear below fifty under full.
+    fn loudness(&mut self, volume: f32) -> Option<i32> {
+        let a = (volume * self.volume).min(1.0);
+        if a <= 0.0 {
+            return None;
+        }
+        let db = dereth_client_sdk::num::to_i32_f64(
+            (20.0 * dereth_client_sdk::num::math::log10(f64::from(a))).ceil(),
+        );
+        (db >= -50).then_some(db)
+    }
+
+    /// As the client's: the first voice not playing takes it, else none does.
+    fn start(&mut self, handle: u64, loudness: i32) {
+        let Some(&(_, tag, _)) = self.made.iter().find(|m| m.0 == handle) else {
+            return;
+        };
+        if let Some(v) = self.voices.iter_mut().find(|v| !v.1) {
+            *v = (tag, true, handle);
+        } else if self.voices.len() < 16 {
+            self.voices.push((tag, true, handle));
+        } else {
+            return;
+        }
+        self.started.push((handle, loudness));
+    }
+
+    fn release(&mut self, handle: u64) {
+        self.released.push(handle);
     }
 }
 
@@ -832,6 +933,12 @@ impl Client for Fake<'_> {
 
     fn fellowship_box(&self) -> Option<bool> {
         self.fellowship_box
+    }
+
+    fn sound(&mut self) -> Option<&mut dyn dereth_plugin_host_retail::sound::SoundOut> {
+        self.sound
+            .as_mut()
+            .map(|s| s as &mut dyn dereth_plugin_host_retail::sound::SoundOut)
     }
 
     fn set_last_input(&mut self, t: f64) -> bool {

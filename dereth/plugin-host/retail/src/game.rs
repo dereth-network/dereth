@@ -226,6 +226,12 @@ impl Game {
         self.action_map.take()
     }
 
+    /// The game's data for the plugins read from `records` rather than the data files, as a test's
+    /// host has it.
+    pub fn use_game_data(&mut self, records: std::sync::Arc<dyn crate::game_data::Records>) {
+        self.data = Some(crate::game_data::GameData::start(records));
+    }
+
     /// Whether the data files are still being opened.
     #[must_use]
     pub fn tables_pending(&self) -> bool {

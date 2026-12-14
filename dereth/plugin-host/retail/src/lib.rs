@@ -50,6 +50,7 @@
 //! | [`keys`] | the player's keys as the plugins reach them (`bindings`), on the client's own key map |
 //! | [`draw`] | the windows drawn with the client's graphics device, its state kept |
 //! | [`skin`] | the game's own window art, read from the install's data files |
+//! | [`sound`] | the plugins' sounds, played as the client plays its interface sounds, on its own device and voices |
 //! | [`capture`] | a test's picture of the client's frame, as PNG |
 //! | [`fixes`] | the client fixes: faults of the client's own mended by changing its code at start, each a switch |
 //!
@@ -101,6 +102,7 @@ pub mod peers;
 pub mod posted;
 pub mod radar_marks;
 pub mod skin;
+pub mod sound;
 pub mod table;
 pub mod test_socket;
 pub mod travel;

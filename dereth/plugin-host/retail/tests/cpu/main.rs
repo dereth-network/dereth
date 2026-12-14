@@ -8,7 +8,8 @@
 //! - [`movement`]: movement by the client's own turn, run lock, keys and jump, and the player's
 //!   own movement by the client's movement keys;
 //! - [`hello`]: start hooks the client, a plugin says hello and answers its command, what the host
-//!   offers on the client's paths it found, and the host's own lines for its log;
+//!   offers on the client's paths it found, and the host's own lines for its log; and the plugins'
+//!   sounds, played as the client plays its interface sounds;
 //! - [`intake`]: recorded sessions' messages, as the client hands them over, reach the host's session;
 //! - [`messages`]: the message stream plugins read, both ways;
 //! - [`pregame`]: the session: the character list, entering the world and logging off;

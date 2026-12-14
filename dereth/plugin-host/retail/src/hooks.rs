@@ -219,6 +219,11 @@ pub trait Client {
     fn device(&mut self) -> Option<Box<dyn crate::draw::Device + '_>> {
         None
     }
+    /// The client's sound, as the plugins' sounds reach it ([`crate::sound`]); none where its
+    /// places were not all found.
+    fn sound(&mut self) -> Option<&mut dyn crate::sound::SoundOut> {
+        None
+    }
     /// The game's clock, in seconds: the server's time as the client keeps it, set from the
     /// server's time at each synchronization (`game-clock`); none when it can't be read.
     fn game_time(&self) -> Option<f64> {
@@ -395,6 +400,8 @@ pub struct Hooks {
     peers_told: Option<crate::peers::Telling>,
     /// The trade window's panel number, from the table.
     trade_panel: Option<u32>,
+    /// The plugins' sounds' buffers on the client's device.
+    voices: crate::sound::Voices,
     /// The settings folder the host keeps the player's plugins, their stores and their data in;
     /// none keeps nothing on disk.
     folder: Option<std::path::PathBuf>,
@@ -504,6 +511,9 @@ struct Read {
     dialogs: Option<u32>,
     fellowship_box: Option<bool>,
     window: Option<WindowSeen>,
+    /// Whether the client has a sound device the plugins' sounds can be played on; none where its
+    /// sound was not all found.
+    sound_ready: Option<bool>,
 }
 
 /// The client's window as a frame reads it ([`Client::window`]).
@@ -528,6 +538,10 @@ const GIVE_UP_AFTER: f64 = 60.0;
 /// The most lines logged of requests not sent.
 const MAX_NOT_SENT_LINES: usize = 200;
 
+/// How long, from the first frame, the host waits for the client's sound device before it is made
+/// without one, in seconds.
+const SOUND_WAIT: f64 = 20.0;
+
 /// How long, from the first frame, each message taken in is logged.
 pub const LOG_MESSAGES_FOR: f64 = 30.0;
 /// The most message lines logged.
@@ -549,6 +563,8 @@ struct Work {
     answered: Vec<(i32, u32)>,
     /// A test's client entering the world: its last input set to the game's clock now.
     touch: Option<f64>,
+    /// The plugins' sounds, decoded, to play.
+    sounds: Vec<dereth_client_sdk::runtime::frame_hook::HookSound>,
 }
 
 impl Hooks {
@@ -619,6 +635,7 @@ impl Hooks {
             peers_dir: None,
             peers_told: None,
             trade_panel: table.entry("show-panel").and_then(|e| e.value("trade")),
+            voices: crate::sound::Voices::default(),
             folder: None,
             offered: Vec::new(),
             window_place: None,
@@ -1023,6 +1040,7 @@ impl Hooks {
             dialogs,
             fellowship_box,
             window,
+            sound_ready,
         } = read;
         self.dialogs = dialogs;
         self.fellowship_box = fellowship_box;
@@ -1100,8 +1118,6 @@ impl Hooks {
             self.log.extend(told);
         }
         self.log_session(now);
-        // While the data files are being opened the host waits, so that what it offers of the
-        // game's data is known from its first frame.
         // The game's action map, for the player's keys, once the data files are read.
         match self.game.take_action_map() {
             Some(Ok(map)) => self
@@ -1112,7 +1128,15 @@ impl Hooks {
             )),
             None => {}
         }
-        if self.host.is_none() && !self.game.tables_pending() {
+        // While the data files are being opened the host waits, so that what it offers of the
+        // game's data is known from its first frame; and so it does for the client's sound
+        // device, which the client makes once its interface is up, until the character screen
+        // (or the world, or a while), so that what it offers of sounds is known too.
+        let sound_settled = sound_ready != Some(false)
+            || screen == Some(self.character_list)
+            || screen == Some(self.in_world)
+            || self.first_frame.is_some_and(|f| now - f >= SOUND_WAIT);
+        if self.host.is_none() && !self.game.tables_pending() && sound_settled {
             let mut config = Host::config_with(
                 !self.paths_missing.contains(&"camera-control"),
                 !self.paths_missing.contains(&"scene-drawn"),
@@ -1130,6 +1154,16 @@ impl Hooks {
             // action map read.
             if self.keys.offered() {
                 config.capabilities.push(HostCapability::Bindings);
+            }
+            // The plugins' sounds (`audio.play`), where the client has a sound device they can be
+            // played on as its own interface sounds are.
+            if sound_ready == Some(true) {
+                config.capabilities.push(HostCapability::AudioPlay);
+            } else {
+                self.log.push(
+                    "audio.play: not offered: the client has no sound device, or its sound was not all found"
+                        .to_owned(),
+                );
             }
             config.unavailable = actions::not_yet(self.recipes_offered);
             config.unavailable_now = self.missing.clone();
@@ -1563,6 +1597,7 @@ impl Hooks {
             actions,
             answered: self.boxes_to_close(now),
             touch: self.touch.take(),
+            sounds: std::mem::take(&mut frame.sounds),
         }
     }
 
@@ -1757,8 +1792,9 @@ pub fn on_frame(hooks: &Mutex<Option<Hooks>>, client: &mut dyn Client, now: f64)
         dialogs: client.open_dialogs(),
         fellowship_box: client.fellowship_box(),
         window: client.window(),
+        sound_ready: client.sound().map(|s| s.ready()),
     };
-    let work = {
+    let mut work = {
         let mut held = lock(hooks);
         let Some(h) = held.as_mut() else {
             return;
@@ -1785,6 +1821,7 @@ pub fn on_frame(hooks: &Mutex<Option<Hooks>>, client: &mut dyn Client, now: f64)
             }
         }
     };
+    let sounds = std::mem::take(&mut work.sounds);
     // The host's own calls: an action of the movement keys any of them gives the client's handler
     // of the keys is the host's, not the player's.
     let own = OwnCalls::begin(hooks);
@@ -2048,6 +2085,7 @@ pub fn on_frame(hooks: &Mutex<Option<Hooks>>, client: &mut dyn Client, now: f64)
         h.log.extend(sent.into_iter().filter(|l| !l.is_empty()));
     }
     serve_keys(hooks, client, now);
+    play_sounds(hooks, client, sounds, now);
     crate::ui::on_frame(hooks, client, now);
 }
 
@@ -2158,6 +2196,34 @@ pub fn on_typed(hooks: &Mutex<Option<Hooks>>) -> bool {
         }
         Err(std::sync::TryLockError::WouldBlock) => false,
     }
+}
+
+/// The plugins' sounds at a frame, each played as the client plays an interface sound
+/// ([`crate::sound`]), and the plugins' voices watched while any of their buffers is kept. None
+/// of the client's sound calls runs a hook.
+fn play_sounds(
+    hooks: &Mutex<Option<Hooks>>,
+    client: &mut dyn Client,
+    sounds: Vec<dereth_client_sdk::runtime::frame_hook::HookSound>,
+    now: f64,
+) {
+    let Some(out) = client.sound() else {
+        return;
+    };
+    let mut held = lock(hooks);
+    let Some(h) = held.as_mut() else {
+        return;
+    };
+    let played = catch_unwind(AssertUnwindSafe(|| {
+        h.voices.play(out, sounds, now);
+        h.voices.watch(out);
+    }));
+    if played.is_err() {
+        h.log
+            .push("sound: playing the plugins' sounds met a fault".to_owned());
+    }
+    let told = h.voices.take_told();
+    h.log.extend(told);
 }
 
 /// The host's own calls into the client, under way until this is dropped (a call that panics

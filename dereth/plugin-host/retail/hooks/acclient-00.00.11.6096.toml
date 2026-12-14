@@ -1237,3 +1237,71 @@ signature = "83 EC 18 53 8B 5C 24 20 8B 43 0C 55 56 8B F1 8B C8 81 E1 00 00 00 C
 convention = "thiscall"
 arguments = 1
 what = "Makes a key message (a key pressed or let go) into the client's own key and hands it on: to the handler that takes every key while one does, else to the game's key maps."
+
+# A plugin's sounds (`audio.play`), each played as one of the game's own interface sounds is: a buffer
+# of the host's made on the client's own sound device once for each sound, and each play the
+# client's own, under the player's sound settings and on the client's own voices.
+
+[[entry]]
+name = "sound-device"
+kind = "read"
+group = "audio"
+address = 0x00870758
+anchor = { address = 0x00553A50, operand = 1, signature = "A1 ?? ?? ?? ?? C3 90 90 90 90 90 90 90 90 90 90" }
+fields = { direct_sound = 0x18 }
+what = "The client's sound device, none where it has no sound; it keeps the system's sound interface it made at its field."
+
+[[entry]]
+name = "interface-sounds-on"
+kind = "read"
+group = "audio"
+address = 0x00820084
+anchor = { address = 0x005515F0, operand = 2, signature = "51 A0 ?? ?? ?? ?? 84 C0 74 73 A0 ?? ?? ?? ?? 84 C0 74 09 A0 ?? ?? ?? ??" }
+what = "Whether the player has the interface's sounds on, a byte the client reads before it plays each of them."
+
+[[entry]]
+name = "sound-only-when-active"
+kind = "read"
+group = "audio"
+address = 0x0082008C
+anchor = { address = 0x005515F0, operand = 0xB, signature = "51 A0 ?? ?? ?? ?? 84 C0 74 73 A0 ?? ?? ?? ?? 84 C0 74 09 A0 ?? ?? ?? ??" }
+what = "Whether the player has the client's sounds play only while it is the application in use, a byte."
+
+[[entry]]
+name = "sound-voices"
+kind = "read"
+group = "audio"
+address = 0x00870520
+anchor = { address = 0x00550B26, operand = 0xB, signature = "8B 6C 24 20 8B C6 C1 E0 04 8B B8 ?? ?? ?? ?? 85 FF 74 7F" }
+fields = { stride = 0x10 }
+values = { count = 16 }
+what = "The client's voices, as many as the value, each a sound it plays first in its place (the places as far apart as the field), or none."
+
+[[entry]]
+name = "sound-attenuation"
+kind = "call"
+group = "audio"
+address = 0x00550C30
+signature = "D9 44 24 04 D8 1D ?? ?? ?? ?? DF E0 F6 C4 05 7A 06 D9 44 24 08"
+convention = "cdecl"
+arguments = 4
+what = "Works out how loud a sound plays from how far away it is and its own volume, by the player's sound volume (an ambient sound's by the ambient volume), written where its third argument points; none when too quiet to hear."
+
+[[entry]]
+name = "sound-voice-start"
+kind = "call"
+group = "audio"
+address = 0x00550AD0
+signature = "A0 ?? ?? ?? ?? 83 EC 0C 84 C0 74 0D A0 ?? ?? ?? ?? 84 C0 0F 84"
+convention = "cdecl"
+arguments = 3
+fields = { priority = 0xC, template = 0x1C, device = 0x0, buffer = 0x4, tag = 0x10, size = 0x14, placed = 0x18, wave = 0x1C }
+what = "Plays a sound on the first of the client's voices free (or one playing something less wanted), at a balance and a loudness, a copy of the sound's buffer made for it; the sound keeps how much it is wanted and its buffer at the first two places, and a buffer its device, its system buffer, a tag the client never reads, its size, whether it is placed in the world and its wave at the rest."
+
+[[entry]]
+name = "no-data-id"
+kind = "read"
+group = "audio"
+address = 0x00870734
+anchor = { address = 0x005534D0, operand = 0x20, signature = "53 55 56 8B F1 57 33 FF 8D 5E 04 8D 6E 08 89 3B 89 7D 00 89 7E 0C 89 7E 10 89 7E 14 89 7E 18 A1" }
+what = "The client's id of no data: a sound buffer of none is never read again from the data files when its system buffer is lost."

@@ -3997,6 +3997,23 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "plugins.retail.a-plugins-sound-plays-as-the-games-own-interface-sounds-do",
+        says: "In the retail client a plugin's sound, one of the game's by its id or a WAV file \
+               of its package, plays as the client plays its own interface sounds: a buffer of \
+               the host's on the client's own sound device, made once for each sound, and each \
+               play on one of the client's own voices at the loudness the client works out for an \
+               interface sound of that volume, by the player's sound volume. With the interface's \
+               sounds off, or the client behind with sounds playing only while it is in use, the \
+               sound is not heard; the plugins hold at most four of the client's voices at once; \
+               the buffers are kept within a bound and let go only once no voice holds them. \
+               Without a sound device the host does not offer sounds.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1798-RETAIL-SOUNDS"),
+        station: "dereth-plugin-host-retail::cpu::hello::sound::the_contracts_sounds_case_plays_a_game_sound_and_a_file_on_the_clients_own_voices",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.retail.a-plugins-window-shows-the-games-icons-from-the-installed-files",
         says: "In the retail client a plugin's window shows a game icon by its id (`ui.icons`), \
                read from the installed client's data files the first time it is shown; an id the \

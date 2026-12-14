@@ -9,6 +9,7 @@
 pub(crate) mod crash;
 mod keymap;
 mod screen;
+mod sound;
 mod watch;
 
 use std::collections::BTreeMap;
@@ -130,6 +131,8 @@ struct Addresses {
     open_vendor: Option<usize>,
     /// The view fit's places, when the fix is on and all were found.
     view: Option<ViewPlaces>,
+    /// The client's sound, for the plugins' sounds, where all its places were found.
+    sound: Option<sound::SoundPlaces>,
     /// The client's own change of its display's size, for a test's request.
     force_display: Option<usize>,
     /// The client's own combat and spellcasting, each where found.
@@ -819,6 +822,14 @@ impl Client for Retail {
                 say(chat, value, window);
             }
         });
+    }
+
+    fn sound(&mut self) -> Option<&mut dyn crate::sound::SoundOut> {
+        if self.0.sound.is_some() {
+            Some(self)
+        } else {
+            None
+        }
     }
 
     fn device(&mut self) -> Option<Box<dyn crate::draw::Device + '_>> {
@@ -2797,6 +2808,7 @@ fn begin(settings: &HostSettings) -> Result<usize, String> {
             .is_on("view-fit")
             .then(|| view_places(&table, &at))
             .flatten(),
+        sound: sound::sound_places(&table, &at),
         force_display: if settings.test {
             at("force-display-size")
         } else {

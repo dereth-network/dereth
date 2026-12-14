@@ -102,6 +102,9 @@ impl Records for RetailDatStore {
     }
 }
 
+/// The game's sounds: its wave records.
+const GAME_SOUNDS: std::ops::RangeInclusive<u32> = 0x0A00_0000..=0x0AFF_FFFF;
+
 /// Which file a record is from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum File {
@@ -259,6 +262,8 @@ pub struct GameData {
     kept: Arc<Mutex<Kept>>,
     asks: Sender<Ask>,
     bound: usize,
+    /// The records themselves, for the game's sounds, read at once on the asking thread.
+    records: Arc<dyn Records>,
 }
 
 impl std::fmt::Debug for GameData {
@@ -294,11 +299,17 @@ impl GameData {
         }));
         let (asks, taken) = channel();
         let theirs = Arc::clone(&kept);
+        let ours = Arc::clone(&records);
         std::thread::Builder::new()
             .name("dereth-retail-game-data".to_owned())
             .spawn(move || read(&records, &theirs, &taken, bound))
             .map_err(|e| format!("no thread to read the game's data: {e}"))?;
-        Ok(Self { kept, asks, bound })
+        Ok(Self {
+            kept,
+            asks,
+            bound,
+            records: ours,
+        })
     }
 
     /// What the feed holds now.
@@ -466,7 +477,13 @@ impl PluginGameData for GameData {
         }
     }
 
+    /// A record of the portal file as kept; one of the game's sounds (a wave, a megabyte at
+    /// most, which the plugin host keeps once decoded) is read at once, as the client reads its
+    /// own when it loads a sound.
     fn read_portal(&self, id: u32) -> Option<Vec<u8>> {
+        if GAME_SOUNDS.contains(&id) {
+            return self.records.portal(id);
+        }
         match self.portal_now(id, 0.0) {
             Read::Bytes(b) => Some(b),
             Read::Absent | Read::Pending => None,

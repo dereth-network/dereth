@@ -119,6 +119,8 @@ pub struct Frame {
     pub camera: Vec<(CameraKey, bool)>,
     /// The plugins' requests of the travel (plans, routes, journeys), in order.
     pub travel: Vec<dereth_client_sdk::runtime::travel::TravelRequest>,
+    /// The plugins' sounds, decoded, in order.
+    pub sounds: Vec<dereth_client_sdk::runtime::frame_hook::HookSound>,
 }
 
 /// The game a frame shows the plugins: the session, the world and the player, where things are,
@@ -389,6 +391,7 @@ impl Host {
             nav: out.nav,
             camera: out.camera,
             travel: out.travel,
+            sounds: out.sounds,
         }
     }
 

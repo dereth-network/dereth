@@ -538,3 +538,75 @@ fn the_movement_keys_handler_and_the_jumps_put_down_are_where_the_table_says() {
     });
     assert!(ends_by_put_down, "the loss of control puts the jump down");
 }
+
+/// The plugins' sounds go through the client's own start of a voice and its own copy of a sound's
+/// buffer into a voice: the start reads how much a sound is wanted and its buffer at the table's
+/// places, the copy reads a buffer's system buffer, tag, size, placing and wave at the table's
+/// places and the sound interface at the device's field, and the voices stand as far apart as the
+/// table says.
+#[test]
+fn the_sounds_places_are_where_the_clients_own_start_and_copy_read_them() {
+    let path = dereth_dat::testing::dat_dir().join("acclient.exe");
+    let file = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let table = Table::built_in().expect("the table");
+    let image = mapped(&file);
+    let base = table.client.image_base as usize;
+    let entry = |name: &str| table.entry(name).expect(name);
+    let byte = |entry_name: &str, field: &str| {
+        u8::try_from(entry(entry_name).field(field).expect(field)).expect("a byte's offset")
+    };
+    let holds = |at: u32, len: usize, instruction: &[u8]| {
+        let at = at as usize - base;
+        image[at..at + len]
+            .windows(instruction.len())
+            .any(|w| w == instruction)
+    };
+    let start = entry("sound-voice-start").address;
+    // `fcomp [ebp + wanted]` and `mov ecx, [ebp + buffer]`, the sound at `ebp`.
+    assert!(holds(
+        start,
+        0x160,
+        &[0xD8, 0x5D, byte("sound-voice-start", "priority")]
+    ));
+    assert!(holds(
+        start,
+        0x160,
+        &[0x8B, 0x4D, byte("sound-voice-start", "template")]
+    ));
+    // The copy, where the no-data id is read: the buffer it copies at `edi`.
+    let copy = entry("no-data-id")
+        .anchor
+        .as_ref()
+        .expect("its anchor")
+        .address;
+    for (op, field) in [
+        ([0x8B, 0x4F], "buffer"),
+        ([0x8B, 0x47], "size"),
+        ([0x8B, 0x4F], "tag"),
+        ([0x8B, 0x57], "placed"),
+        ([0x8B, 0x47], "wave"),
+    ] {
+        assert!(
+            holds(
+                copy,
+                0x70,
+                &[op[0], op[1], byte("sound-voice-start", field)]
+            ),
+            "{field}"
+        );
+    }
+    // `mov eax, [eax + interface]`, the device in `eax`.
+    assert!(holds(
+        copy,
+        0x70,
+        &[0x8B, 0x40, byte("sound-device", "direct_sound")]
+    ));
+    // The voices' place: `shl eax, 4`, so each stands sixteen bytes on.
+    let voices = entry("sound-voices")
+        .anchor
+        .as_ref()
+        .expect("its anchor")
+        .address;
+    assert!(holds(voices, 0x10, &[0xC1, 0xE0, 0x04]));
+    assert_eq!(entry("sound-voices").field("stride"), Some(16));
+}
