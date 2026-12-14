@@ -3964,6 +3964,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "plugins.retail.a-plugins-window-shows-the-games-icons-from-the-installed-files",
+        says: "In the retail client a plugin's window shows a game icon by its id (`ui.icons`), \
+               read from the installed client's data files the first time it is shown; an id the \
+               data has no picture for shows none. The host offers the icons where it read the \
+               data files, and not where they would not open.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1792-RETAIL-ICONS"),
+        station: "dereth-plugin-host-retail::dat::skin::the_retail_skin_shows_a_game_icon_from_the_installed_data",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "plugins.retail.a-question-a-plugin-answers-opens-no-dialog-in-the-retail-client",
         says: "In the retail client, a question the server asks that is a plugin's to answer by \
                Dereth's own rule (a craft question about the plugin's own combine, or a Yes/No \
@@ -4122,6 +4134,19 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1771-RETAIL-MODEL"),
         station: "dereth-plugin-host-retail::model::recordings::the_hosts_model_matches_dereths_own_object_for_object_on_six_recordings",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.retail.the-host-tells-who-changed-the-selection",
+        says: "In the retail client `world.selection_changed` says who changed the selection: the \
+               player, by the mouse or a key, where the client selected while it handled the \
+               player's press; a plugin, named, where its action asked for it; and the client \
+               itself for any other change, one after a press that selected something else \
+               included.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1792-RETAIL-SELECTION-SOURCE"),
+        station: "dereth-plugin-host-retail::cpu::actions::the_host_tells_whether_the_player_a_plugin_or_the_client_changed_the_selection",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4288,6 +4313,18 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-1790-RETAIL-GAME-DATA"),
         station: "dereth-plugin-host-retail::dat::game_data::a_plugin_reads_the_same_landblock_and_dungeon_cell_as_in_dereths_own_client",
         tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.retail.the-plugins-read-the-shortcut-bar-as-the-player-changes-it",
+        says: "In the retail client the plugins read the shortcut bar (`toolbar`): as the \
+               character's description gives it at login, and with each object the player drops \
+               on it or takes off, as the client tells the server, changed at the next frame for \
+               `toolbar.changed` and `toolbar.get` alike.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1792-RETAIL-TOOLBAR"),
+        station: "dereth-plugin-host-retail::cpu::actions::the_plugins_read_the_shortcut_bar_as_the_player_changes_it",
+        tier: Tier::Cpu,
     },
     behaviour! {
         id: "plugins.retail.the-plugins-talk-to-the-players-other-retail-clients-on-this-machine",

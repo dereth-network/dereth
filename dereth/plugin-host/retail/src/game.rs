@@ -19,6 +19,7 @@ use std::sync::mpsc::{channel, Receiver};
 use dereth_client_sdk::contract::chat::interface::ChatMessage;
 use dereth_client_sdk::contract::UiRequest;
 use dereth_client_sdk::dat::RetailDatStore;
+use dereth_client_sdk::model::selection::SelectionSource;
 use dereth_client_sdk::model::{NullSink, Request, World};
 use dereth_client_sdk::net::client_session::{Session, SessionEvent};
 use dereth_client_sdk::primitives::{
@@ -49,6 +50,11 @@ const USE: u32 = 0x0036;
 const USE_ON: u32 = 0x0035;
 /// The game action that ends a trade, which the client sends as its trade window is closed.
 const TRADE_CLOSE: u32 = 0x01F7;
+/// The game actions that put an object in a slot of the shortcut bar and empty one
+/// (`Character_AddShortCut` and `Character_RemoveShortCut`): the client sends them as the player
+/// drops something on the bar or takes it off.
+const ADD_SHORTCUT: u32 = 0x019C;
+const REMOVE_SHORTCUT: u32 = 0x019D;
 /// `Character_ConfirmationResponse`: an answer to a question the server put.
 const CONFIRMATION_RESPONSE: u32 = 0x0275;
 /// The questions about a plugin's own act remembered, the newest kept.
@@ -394,19 +400,29 @@ impl Game {
         ))
     }
 
-    /// The client has object `id` selected (zero: nothing), as the model's selection.
-    pub fn selected(&mut self, id: u32) {
+    /// The client has object `id` selected (zero: nothing), as the model's selection; a change was
+    /// made by `by`.
+    pub fn selected(&mut self, id: u32, by: SelectionSource) {
         let id = (id != 0).then_some(ObjectId(id));
-        self.objects
-            .world
-            .set_selected_object(id, false, &mut NullSink);
+        let world = &mut self.objects.world;
+        world.selecting_for = by;
+        world.set_selected_object(id, false, &mut NullSink);
+        world.selecting_for = SelectionSource::Client;
     }
 
-    /// The plugins' actions at `now`, through Dereth's interaction step: what it would send.
-    pub fn interact(&mut self, requests: Vec<UiRequest>, now: f64) -> Vec<Request> {
+    /// The plugins' actions at `now`, each with its mark (`marks`, in the same order), through
+    /// Dereth's interaction step: what it would send. A selection one makes is the plugins'.
+    pub fn interact(
+        &mut self,
+        requests: Vec<UiRequest>,
+        marks: Vec<Option<dereth_client_sdk::contract::feedback::RequestTag>>,
+        now: f64,
+    ) -> Vec<Request> {
         let world = &mut self.objects.world;
         if !requests.is_empty() {
-            self.interaction.queue(Vec::new(), requests);
+            let marks = marks.into_iter().chain(std::iter::repeat(None));
+            self.interaction
+                .queue_marked(requests.into_iter().zip(marks));
             let _ = self.interaction.run_ui_requests_with_chat_focus(
                 world,
                 self.hud.player_desc_received,
@@ -491,7 +507,8 @@ impl Game {
 
     /// A game action the client sent. Its give or use, whoever asked for it, is the last the
     /// client sent: a question that follows it is a plugin's only when the plugin asked for it. Its
-    /// trade close is its trade window closed.
+    /// trade close is its trade window closed. Its shortcut put in a slot or taken out is the
+    /// model's shortcut bar changed, as the client's own bar changed: the server says nothing back.
     fn action_sent(&mut self, blob: &[u8]) {
         use dereth_client_sdk::model::questions::Act;
         let word = |at: usize| {
@@ -525,6 +542,22 @@ impl Game {
             // The client closed its trade window (its close, or the plugins' close through it): the
             // model's window closes as Dereth's own close leaves it. A close the model made itself
             // has closed it already.
+            (Some(ADD_SHORTCUT), Some(index), Some(object)) => {
+                if let Ok(index) = i32::try_from(index) {
+                    world.player_system.add_shortcut(
+                        dereth_client_sdk::protocol::login::ShortCutData {
+                            index,
+                            object_id: ObjectId(object),
+                            spell_id: word(20).unwrap_or(0),
+                        },
+                    );
+                }
+            }
+            (Some(REMOVE_SHORTCUT), Some(index), _) => {
+                if let Ok(index) = usize::try_from(index) {
+                    world.player_system.remove_shortcut(index);
+                }
+            }
             (Some(TRADE_CLOSE), ..) if world.trade.open => {
                 world.close_trade_window(
                     ServerTime(self.now),

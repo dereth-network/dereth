@@ -2282,3 +2282,227 @@ fn recipe_queries_are_offered_only_after_the_servers_offer() {
         assert_eq!(told, offered);
     }
 }
+
+/// A plugin that tells each change of the selection with who made it, and selects an object on its
+/// command.
+fn hears_the_selection() -> dereth_client_sdk::plugins::Package {
+    let manifest = "id = \"test.sel\"\nname = \"Selection\"\nversion = \"0.1.0\"\napi = \"0.16\"\n\
+                    contexts = [\"pregame\", \"world\"]\n";
+    let main = "on(\"world.selection_changed\", function(e)\n\
+                \tchat.print(\"sel \" .. tostring(e.id) .. \" \" .. e.source .. \" \" .. tostring(e.plugin))\n\
+                end)\n\
+                commands.add(\"pick\", \"\", function(args) act.select(tonumber(args)) end)\n";
+    dereth_client_sdk::plugins::Package {
+        origin: "sel".to_owned(),
+        files: [
+            ("plugin.toml".to_owned(), manifest.as_bytes().to_vec()),
+            ("main.lua".to_owned(), main.as_bytes().to_vec()),
+        ]
+        .into_iter()
+        .collect(),
+    }
+}
+
+/// The host tells who changed the selection: the player, by the mouse or a key, where the client selected while it handled the player's press; a
+/// plugin, where its action asked for it, naming the plugin; and the client itself for any other
+/// change, one after a press that selected something else included.
+/// Behaviour: plugins.retail.the-host-tells-who-changed-the-selection
+#[test]
+fn the_host_tells_whether_the_player_a_plugin_or_the_client_changed_the_selection() {
+    use dereth_plugin_host_retail::hooks::on_player_selected;
+    let table = Table::built_in().expect("the table");
+    let hooks = Mutex::new(Some(
+        Hooks::with_packages(&table, None, vec![hears_the_selection()]).expect("hooks"),
+    ));
+    let mut client = Fake::new(&hooks);
+    client.screen = Some(screen(&table, "in_world"));
+    // The recorded session, until the character is in the world.
+    let mut time = 0.0;
+    let mut log = Vec::new();
+    for b in &Corpus::shared("fellowship-two-monarch").blobs {
+        time = seconds(b);
+        if b.dir == Direction::ServerToClient {
+            on_message(&hooks, &b.payload);
+        } else {
+            on_sent(&hooks, &b.payload, time);
+        }
+        on_frame(&hooks, &mut client, time);
+        log.extend(take_log(&hooks));
+        if log.iter().any(|l| l == "session: in_world") {
+            break;
+        }
+    }
+    assert!(log.iter().any(|l| l == "session: in_world"), "{log:?}");
+    // Objects the player and the client select, and the player's own character, which the
+    // plugin selects (an object the world holds).
+    let me = {
+        let held = hooks.lock().expect("the hooks");
+        held.as_ref()
+            .expect("hooks")
+            .game()
+            .world()
+            .player
+            .expect("in the world")
+            .0
+    };
+    let ids = [me, 0x5000_0101, 0x5000_0102, 0x5000_0103, me];
+    let mut frame = |client: &mut Fake| {
+        time += 0.05;
+        on_frame(&hooks, client, time);
+    };
+    client.selection = 0;
+    for _ in 0..3 {
+        frame(&mut client);
+    }
+    client.chat.clear();
+    // The player's click selects the first, a key of the player's the second.
+    client.selection = ids[1];
+    on_player_selected(&hooks, ids[1], true);
+    frame(&mut client);
+    client.selection = ids[2];
+    on_player_selected(&hooks, ids[2], false);
+    frame(&mut client);
+    // The client lets the selection go, then selects the third after a press that selected
+    // another.
+    client.selection = 0;
+    frame(&mut client);
+    on_player_selected(&hooks, 0x5000_0109, true);
+    client.selection = ids[3];
+    frame(&mut client);
+    // A plugin selects the fourth.
+    assert!(on_line_typed(&hooks, &format!("/pick {}", ids[4])));
+    for _ in 0..6 {
+        frame(&mut client);
+    }
+    let told: Vec<&str> = client
+        .chat
+        .iter()
+        .map(String::as_str)
+        .filter(|l| l.starts_with("sel "))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            format!("sel {} mouse nil", ids[1]),
+            format!("sel {} keyboard nil", ids[2]),
+            "sel nil client nil".to_owned(),
+            format!("sel {} client nil", ids[3]),
+            format!("sel {} plugin test.sel", ids[4]),
+        ],
+        "{:?}",
+        client.chat
+    );
+}
+
+/// A plugin that tells the shortcut bar at each change, and on its command.
+fn reads_the_bar() -> Package {
+    let manifest = "id = \"test.bar\"\nname = \"Bar\"\nversion = \"0.1.0\"\napi = \"0.16\"\n\
+                    contexts = [\"pregame\", \"world\"]\n[capabilities]\nrequired = [\"toolbar\"]\n";
+    let main = "local function told(slots)\n\
+                \tlocal out = {}\n\
+                \tfor _, s in ipairs(slots) do out[#out + 1] = s.slot .. \"=\" .. tostring(s.item) end\n\
+                \treturn table.concat(out, \",\")\n\
+                end\n\
+                on(\"toolbar.changed\", function(e) chat.print(\"changed \" .. told(e.slots)) end)\n\
+                commands.add(\"bar\", \"\", function() local b = toolbar.get(); chat.print(\"bar \" .. (b and told(b.slots) or \"nil\")) end)\n";
+    Package {
+        origin: "bar".to_owned(),
+        files: [
+            ("plugin.toml".to_owned(), manifest.as_bytes().to_vec()),
+            ("main.lua".to_owned(), main.as_bytes().to_vec()),
+        ]
+        .into_iter()
+        .collect(),
+    }
+}
+
+/// A shortcut game action as the client sends it: the action's envelope, the action, and its
+/// words.
+fn shortcut_sent(action: u32, words: &[u32]) -> Vec<u8> {
+    let mut b = GAME_ACTION_ENVELOPE.to_le_bytes().to_vec();
+    b.extend(9_u32.to_le_bytes());
+    b.extend(action.to_le_bytes());
+    for w in words {
+        b.extend(w.to_le_bytes());
+    }
+    b
+}
+
+/// The game actions' envelope.
+const GAME_ACTION_ENVELOPE: u32 = 0xF7B1;
+
+/// In the retail client the plugins read the shortcut bar (`toolbar`): each object the player
+/// drops on it and each one taken off, as the client tells the server, is the plugins' bar
+/// changed at the next frame, and what `toolbar.get` reads.
+/// Behaviour: plugins.retail.the-plugins-read-the-shortcut-bar-as-the-player-changes-it
+#[test]
+fn the_plugins_read_the_shortcut_bar_as_the_player_changes_it() {
+    let table = Table::built_in().expect("the table");
+    let hooks = Mutex::new(Some(
+        Hooks::with_packages(&table, None, vec![reads_the_bar()]).expect("hooks"),
+    ));
+    let mut client = Fake::new(&hooks);
+    client.screen = Some(screen(&table, "in_world"));
+    // The recorded session, until the character is in the world.
+    let mut time = 0.0;
+    let mut log = Vec::new();
+    for b in &Corpus::shared("fellowship-two-monarch").blobs {
+        time = seconds(b);
+        if b.dir == Direction::ServerToClient {
+            on_message(&hooks, &b.payload);
+        } else {
+            on_sent(&hooks, &b.payload, time);
+        }
+        on_frame(&hooks, &mut client, time);
+        log.extend(take_log(&hooks));
+        if log.iter().any(|l| l == "session: in_world") {
+            break;
+        }
+    }
+    assert!(log.iter().any(|l| l == "session: in_world"), "{log:?}");
+    for _ in 0..3 {
+        time += 0.05;
+        on_frame(&hooks, &mut client, time);
+    }
+    client.chat.clear();
+    let read = |client: &mut Fake, time: &mut f64| {
+        assert!(on_line_typed(&hooks, "/bar"));
+        for _ in 0..3 {
+            *time += 0.05;
+            on_frame(&hooks, client, *time);
+        }
+    };
+    read(&mut client, &mut time);
+    let before = client.chat.last().cloned().expect("the bar read");
+    assert!(before.starts_with("bar "), "{before}");
+    client.chat.clear();
+    // The player drops an item on the third slot, then another on the eighth, and takes the
+    // first off.
+    on_sent(&hooks, &shortcut_sent(0x019C, &[2, 0x5000_0201, 0]), time);
+    time += 0.05;
+    on_frame(&hooks, &mut client, time);
+    on_sent(&hooks, &shortcut_sent(0x019C, &[7, 0x5000_0202, 0]), time);
+    time += 0.05;
+    on_frame(&hooks, &mut client, time);
+    on_sent(&hooks, &shortcut_sent(0x019D, &[2]), time);
+    time += 0.05;
+    on_frame(&hooks, &mut client, time);
+    read(&mut client, &mut time);
+    let base = before.strip_prefix("bar ").unwrap_or_default();
+    let with = |extra: &str| -> String {
+        if base.is_empty() {
+            extra.to_owned()
+        } else {
+            format!("{base},{extra}")
+        }
+    };
+    assert_eq!(
+        client.chat,
+        [
+            format!("changed {}", with("3=1342177793")),
+            format!("changed {}", with("3=1342177793,8=1342177794")),
+            format!("changed {}", with("8=1342177794")),
+            format!("bar {}", with("8=1342177794")),
+        ],
+    );
+}

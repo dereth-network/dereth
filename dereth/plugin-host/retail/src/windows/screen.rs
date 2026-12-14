@@ -22,7 +22,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, GetClientRect, GetForegroundWindow, GetMessageTime, IsIconic, SetWindowLongW,
     GWL_WNDPROC, WM_CAPTURECHANGED, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDPROC,
+    WM_MOUSEWHEEL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDPROC,
 };
 
 use crate::draw::{Device, Saved, Texture, TextureDesc, Vertex};
@@ -45,6 +46,9 @@ static PLACES: OnceLock<Places> = OnceLock::new();
 /// The window subclassed, and the client's own procedure for it.
 static WINDOW: AtomicUsize = AtomicUsize::new(0);
 static CLIENTS_PROC: AtomicUsize = AtomicUsize::new(0);
+/// Where the client keeps the id of the object it has selected, from the table; zero where it was
+/// not found.
+pub(super) static SELECTED_AT: AtomicUsize = AtomicUsize::new(0);
 /// The size of what was last drawn on, width in the high half: the window's pixels are scaled to
 /// it.
 static TARGET: AtomicUsize = AtomicUsize::new(0);
@@ -367,12 +371,45 @@ unsafe extern "system" fn window_proc(
         }
     }
     let old = CLIENTS_PROC.load(Ordering::Relaxed);
+    // The client handles a press of the player's here, on this call: a change of its selection
+    // made while it does is the player's own, by the mouse or a key.
+    let pressed = players_press(msg);
+    let before = pressed.and_then(|_| selected());
     // SAFETY: the client's own procedure for this window, as `subclass` found it, called as the
     // system would have called it.
-    unsafe {
+    let answer = unsafe {
         let old: WNDPROC = std::mem::transmute::<usize, WNDPROC>(old);
         CallWindowProcW(old, hwnd, msg, wparam, lparam)
+    };
+    if let (Some(mouse), Some(before)) = (pressed, before) {
+        if let Some(after) = selected().filter(|a| *a != before) {
+            let _ = std::panic::catch_unwind(|| {
+                crate::hooks::on_player_selected(&super::HOOKS.0, after, mouse);
+            });
+        }
     }
+    answer
+}
+
+/// Whether `msg` is a press of the player's that the client may select with: `Some(true)` for the
+/// mouse's buttons and wheel, `Some(false)` for a key.
+fn players_press(msg: u32) -> Option<bool> {
+    match msg {
+        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP
+        | WM_RBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_MBUTTONDBLCLK | WM_MOUSEWHEEL
+        | WM_XBUTTONDOWN | WM_XBUTTONUP | WM_XBUTTONDBLCLK => Some(true),
+        WM_KEYDOWN | WM_KEYUP | WM_CHAR | WM_SYSKEYDOWN | WM_SYSKEYUP => Some(false),
+        _ => None,
+    }
+}
+
+/// The id of the object the client has selected (zero for none); `None` where the table did not
+/// find where it keeps it.
+fn selected() -> Option<u32> {
+    let at = SELECTED_AT.load(Ordering::Relaxed);
+    // SAFETY: the table's `selected-object` read, checked through its anchor: the selected
+    // object's id, a word of the client's own data.
+    (at != 0).then(|| unsafe { *(at as *const u32) })
 }
 
 /// The client's Direct3D 9 device.

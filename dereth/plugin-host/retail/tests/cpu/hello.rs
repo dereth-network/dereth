@@ -300,11 +300,13 @@ fn a_fixs_hook_is_armed_only_when_the_fix_is_on() {
     assert_eq!(off.entries.len(), table.entries.len() - hooks.len());
 }
 
-/// A plugin that asks whether the host offers the game's data at load, in the world.
+/// A plugin that asks whether the host offers the game's data and its icons at load, in the
+/// world.
 fn asks_for_data() -> dereth_client_sdk::plugins::Package {
     let manifest = "id = \"test.data\"\nname = \"Data\"\nversion = \"0.1.0\"\napi = \"0.16\"\n\
-                    [capabilities]\noptional = [\"game.data\"]\n";
-    let main = "print(\"game.data \" .. tostring(host.has(\"game.data\")))\n";
+                    [capabilities]\noptional = [\"game.data\", \"ui.icons\"]\n";
+    let main = "print(\"game.data \" .. tostring(host.has(\"game.data\")))\n\
+                print(\"ui.icons \" .. tostring(host.has(\"ui.icons\")))\n";
     dereth_client_sdk::plugins::Package {
         origin: "data".to_owned(),
         files: [
@@ -316,11 +318,11 @@ fn asks_for_data() -> dereth_client_sdk::plugins::Package {
     }
 }
 
-/// Where the data files do not open, the host does not offer the game's data, and its log says
-/// why.
+/// Where the data files do not open, the host offers neither the game's data nor its icons, and
+/// its log says why.
 /// Behaviour: plugins.retail.the-plugins-read-the-games-data-from-the-installed-clients-files
 #[test]
-fn without_the_data_files_the_host_offers_no_game_data_and_says_why() {
+fn without_the_data_files_the_host_offers_no_game_data_or_icons_and_says_why() {
     let table = Table::built_in().expect("the table");
     let empty = std::env::temp_dir().join(format!("dereth-retail-no-dats-{}", std::process::id()));
     std::fs::create_dir_all(&empty).expect("a folder");
@@ -337,7 +339,7 @@ fn without_the_data_files_the_host_offers_no_game_data_and_says_why() {
         time += 0.05;
         on_frame(&hooks, &mut client, time);
         log.extend(take_log(&hooks));
-        if client.chat.iter().any(|l| l.contains("game.data ")) {
+        if client.chat.iter().any(|l| l.contains("ui.icons ")) {
             break;
         }
         std::thread::yield_now();
@@ -345,6 +347,11 @@ fn without_the_data_files_the_host_offers_no_game_data_and_says_why() {
     let _ = std::fs::remove_dir_all(&empty);
     assert!(
         client.chat.iter().any(|l| l.ends_with("game.data false")),
+        "{:?}",
+        client.chat
+    );
+    assert!(
+        client.chat.iter().any(|l| l.ends_with("ui.icons false")),
         "{:?}",
         client.chat
     );
@@ -569,14 +576,13 @@ fn the_plugin_hosts_own_lines_reach_the_hosts_log() {
     );
 }
 
-/// The host offers the status board between its plugins, and says `unknown` for who changed the
-/// selection: it learns the selection from the client each frame, after the client changed it.
-/// Behaviour: plugins.events.a-host-that-cannot-tell-who-changed-the-selection-says-unknown
+/// The host offers the status board between its plugins, and can tell who changed the selection
+/// (each change's source is the actions' test's).
 #[test]
-fn the_host_offers_the_status_board_and_cannot_tell_who_changed_the_selection() {
+fn the_host_offers_the_status_board_and_tells_who_changed_the_selection() {
     let config = dereth_plugin_host_retail::host::Host::config();
     assert!(config
         .capabilities
         .contains(&dereth_client_sdk::plugin_api::HostCapability::Status));
-    assert!(!config.selection_source);
+    assert!(config.selection_source);
 }

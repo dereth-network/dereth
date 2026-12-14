@@ -110,6 +110,9 @@ pub struct Frame {
     pub session: Vec<SessionRequest>,
     /// The plugins' actions, for Dereth's interaction step.
     pub requests: Vec<UiRequest>,
+    /// Each action's mark, in the same order: who asked for it, for what it leads to (a selection
+    /// it makes is the plugin's).
+    pub request_marks: Vec<Option<dereth_client_sdk::contract::feedback::RequestTag>>,
     /// The plugins' movements, in order.
     pub nav: Vec<NavRequest>,
     /// The plugins' camera controls, each pressed or let go, in order.
@@ -239,12 +242,16 @@ impl Host {
                 HostCapability::PeersLocal,
                 // The status board between the plugins this host runs.
                 HostCapability::Status,
+                // The shortcut bar: the player's from the character's description, and each
+                // change the client sends as the player drops something on it or takes it off.
+                HostCapability::Toolbar,
             ],
         );
         config.version = env!("CARGO_PKG_VERSION").to_owned();
-        // The host learns the selection from the client each frame, so it cannot tell the
-        // player's click from the client's own change: each change says `unknown`.
-        config.selection_source = false;
+        // Who changed the selection: the player, where the client selected while it handled the
+        // player's press in the window's procedure; a plugin, where its action asked; else the
+        // client itself.
+        config.selection_source = true;
         config
     }
 
@@ -364,7 +371,8 @@ impl Host {
             // read from the client.
             .with_control(seen.player_input, false);
         self.plugins.step(&mut frame);
-        let out = frame.into_output();
+        let mut out = frame.into_output();
+        let (requests, request_marks) = out.take_marked_requests().into_iter().unzip();
         Frame {
             lines: out
                 .printed
@@ -376,7 +384,8 @@ impl Host {
                 .collect(),
             verbs: out.verbs,
             session: out.session,
-            requests: out.requests,
+            requests,
+            request_marks,
             nav: out.nav,
             camera: out.camera,
             travel: out.travel,

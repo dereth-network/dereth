@@ -33,6 +33,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use dereth_client_sdk::model::selection::SelectionSource;
 use dereth_client_sdk::primitives::{ObjectId, Position};
 use dereth_client_sdk::runtime::frame_hook::{ScreenFacts, SessionRequest};
 
@@ -354,6 +355,9 @@ pub struct Hooks {
     /// The player moved the character themselves (an action of the movement keys reached the
     /// client's handler of them) since the last frame.
     player_moved: bool,
+    /// The object the player's own press (`true` the mouse's, `false` a key's) selected since the
+    /// last frame, as the window's procedure saw the client select it.
+    player_selected: Option<(u32, bool)>,
     /// The host's own calls into the client are under way: an action of the movement keys that
     /// reaches the client's handler meanwhile is the host's, never the player's.
     own_calls: bool,
@@ -588,6 +592,7 @@ impl Hooks {
             questions_shown: false,
             asked_plugins: VecDeque::new(),
             player_moved: false,
+            player_selected: None,
             own_calls: false,
             recipes_offered: false,
             saying_for_plugins: false,
@@ -991,8 +996,17 @@ impl Hooks {
         if self.questions_shown {
             self.game.forget_plugins_questions();
         }
+        // Who changed it: the player, where the client selected it while handling the player's
+        // press; the client itself otherwise. A plugin's selection is the plugins' already, made
+        // in the model as it was asked.
+        let pressed = self.player_selected.take();
         if let Some(id) = selected {
-            self.game.selected(id);
+            let by = match pressed {
+                Some((p, true)) if p == id => SelectionSource::Mouse,
+                Some((p, false)) if p == id => SelectionSource::Keyboard,
+                _ => SelectionSource::Client,
+            };
+            self.game.selected(id, by);
         }
         // The client's stance, which its own stance changes keep and the server may not echo.
         if let Some(mode) = stance {
@@ -1052,10 +1066,12 @@ impl Hooks {
             if self.unhurried {
                 config.limits.call_budget_ms = UNHURRIED_BUDGET_MS;
             }
-            // The game's data (`game.data`), where the data files were read.
+            // The game's data (`game.data`), and its icons in the plugins' windows (`ui.icons`),
+            // where the data files were read.
             let data = match self.game.game_data() {
                 Some(Ok(data)) => {
                     config.capabilities.push(HostCapability::GameData);
+                    config.capabilities.push(HostCapability::UiIcons);
                     Some(Box::new(data.clone()) as Box<dyn PluginGameData>)
                 }
                 Some(Err(why)) => {
@@ -1255,7 +1271,10 @@ impl Hooks {
         let mut travel_said = Vec::new();
         for c in self.game.take_travel_commands() {
             match actions::travel_out(c) {
-                Some(actions::TravelOut::Ui(r)) => frame.requests.push(r),
+                Some(actions::TravelOut::Ui(r)) => {
+                    frame.requests.push(r);
+                    frame.request_marks.push(None);
+                }
                 Some(actions::TravelOut::Nav(n)) => frame.nav.extend(n),
                 Some(actions::TravelOut::Say(text)) => travel_said.push(text),
                 None => {}
@@ -1309,7 +1328,7 @@ impl Hooks {
             missing: self.paths_missing.clone(),
             trade_panel: self.trade_panel,
         };
-        for r in self.game.interact(frame.requests, now) {
+        for r in self.game.interact(frame.requests, frame.request_marks, now) {
             let game = &self.game;
             match actions::route(&r, &asked, &paths, |id| game.stack_of(id)) {
                 Some(out) => actions.push(out),
@@ -2006,6 +2025,16 @@ pub fn on_player_moved(hooks: &Mutex<Option<Hooks>>, action: u32, _pressed: bool
         return;
     }
     h.player_moved = true;
+}
+
+/// The client selected object `id` (zero: nothing) while it handled a press of the player's: the
+/// mouse's (`mouse`) or a key's. The next frame tells the change as the player's.
+pub fn on_player_selected(hooks: &Mutex<Option<Hooks>>, id: u32, mouse: bool) {
+    if let Some(h) = lock(hooks).as_mut() {
+        if !h.own_calls {
+            h.player_selected = Some((id, mouse));
+        }
+    }
 }
 
 /// A message the client queued from the server, whole, its type first: the session takes it at

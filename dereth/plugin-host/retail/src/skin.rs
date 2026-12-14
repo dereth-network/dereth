@@ -1,6 +1,7 @@
-//! The skin plugin windows are drawn in inside the retail client: the game's own window art and
-//! label font, cut from the install's data files as the desktop client cuts them for its retail
-//! skin ([`dereth_plugin_ui::skin::retail`]).
+//! The skin plugin windows are drawn in inside the retail client: the game's own window art,
+//! label font and icons, cut from the install's data files as the desktop client cuts them for its
+//! retail skin ([`dereth_plugin_ui::skin::retail`]); an icon is read the first time a window shows
+//! it ([`DatIcons`]).
 //!
 //! The files are opened for reading beside the client's own handles, never written. Reading them
 //! takes a moment, so the host reads them away from the client's thread ([`load_in_background`])
@@ -17,7 +18,7 @@ use dereth_client_sdk::dat::RetailDatStore;
 use dereth_client_sdk::primitives::{AssetSource, DataId, TextureFormat};
 use dereth_plugin_ui::skin::{self, RETAIL};
 use dereth_render_cpu::{decode_surface, ExpandedPalette, PixelFormatId, SourcePixels};
-use dereth_ui_kit::art::{Art, GivenFont, Image};
+use dereth_ui_kit::art::{Art, ArtSource, GivenFont, Image};
 
 /// The plain skin: the retail skin's colours with no art and no font of the game's, for a host
 /// that has no data files to read (a test, or a client whose files would not open).
@@ -31,7 +32,8 @@ pub fn plain() -> Art {
 /// # Errors
 /// The files would not open.
 pub fn retail(dir: &Path) -> Result<Art, String> {
-    let store = RetailDatStore::open_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let store =
+        Arc::new(RetailDatStore::open_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?);
     let lookup = TextureLookup::new(&store, 2);
     let mut pictures: BTreeMap<u32, Option<Image>> = BTreeMap::new();
     for part in RETAIL {
@@ -42,7 +44,32 @@ pub fn retail(dir: &Path) -> Result<Art, String> {
         }
     }
     let load = |id: u32| pictures.get(&id).cloned().flatten();
-    Ok(skin::retail(font(&store, &lookup), None, &load))
+    let icons: Arc<dyn ArtSource> = Arc::new(DatIcons {
+        store: Arc::clone(&store),
+    });
+    Ok(skin::retail(font(&store, &lookup), Some(icons), &load))
+}
+
+/// The game's icons from the install's data files, for a window that shows one (`ui.icons`).
+#[derive(Debug)]
+pub struct DatIcons {
+    store: Arc<RetailDatStore>,
+}
+
+impl ArtSource for DatIcons {
+    fn icon(&self, did: u32) -> Option<Image> {
+        picture(&TextureLookup::new(&self.store, 2), did)
+    }
+
+    fn fresh(&self) -> Arc<dyn ArtSource> {
+        Arc::new(Self {
+            store: Arc::clone(&self.store),
+        })
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 /// The retail skin read from `dir` away from the caller's thread: its answer arrives on the

@@ -2650,7 +2650,13 @@ fn begin(settings: &HostSettings) -> Result<usize, String> {
             .map_or(0, |e| e.address as usize),
         sender,
         select_object: at("select-object"),
-        selected_object: at("selected-object"),
+        selected_object: {
+            let selected = at("selected-object");
+            // Read again round each of the player's presses the client handles, to tell the
+            // player's own change of the selection.
+            screen::SELECTED_AT.store(selected.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+            selected
+        },
         game_clock: at("game-clock"),
         input_manager: at("input-manager").zip(field("input-manager", "last_input").ok()),
         dialogs: at("dialogs-on-screen").zip(at("grouped-dialogs-on-screen")),

@@ -68,7 +68,7 @@ fn package(main: &str) -> Package {
             (
                 "plugin.toml".to_owned(),
                 b"id = \"test.maps\"\nname = \"Maps\"\nversion = \"1.0.0\"\napi = \"0.16\"\n\
-                  contexts = [\"pregame\", \"world\"]\n[capabilities]\nrequired = [\"game.data\"]\n"
+                  contexts = [\"pregame\", \"world\"]\n[capabilities]\nrequired = [\"game.data\"]\noptional = [\"ui.icons\"]\n"
                     .to_vec(),
             ),
             ("main.lua".to_owned(), format!("{READ}{main}").into_bytes()),
@@ -129,7 +129,8 @@ fn a_plugin_reads_the_same_landblock_and_dungeon_cell_as_in_dereths_own_client()
         &table,
         None,
         vec![package(
-            "commands.add(\"maps\", \"\", function() local r, why = read(); print(\"maps \" .. (r and sum(r) or (tostring(r) .. \" \" .. tostring(why)))) end)\n",
+            "print(\"icons \" .. tostring(host.has(\"ui.icons\")))\n\
+             commands.add(\"maps\", \"\", function() local r, why = read(); print(\"maps \" .. (r and sum(r) or (tostring(r) .. \" \" .. tostring(why)))) end)\n",
         )],
     )
     .expect("hooks");
@@ -179,6 +180,12 @@ fn a_plugin_reads_the_same_landblock_and_dungeon_cell_as_in_dereths_own_client()
         "pending until in: {told:?}"
     );
     assert!(asked >= 2, "{asked}");
+    // Where it reads the data files, it offers the game's icons in the plugins' windows too.
+    assert!(
+        client.chat.iter().any(|l| l.ends_with("icons true")),
+        "{:?}",
+        client.chat
+    );
     assert!(answer.ends_with(&own), "{answer}\n{own}");
     assert!(
         !log.iter().any(|l| l.starts_with("the game's data: ")),
