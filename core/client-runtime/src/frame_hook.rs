@@ -473,7 +473,9 @@ impl WireMessage {
                 envelope = None;
                 continue;
             };
-            if let (E::UiEvent { .. }, Some((iid, stamp))) = (e, envelope.take()) {
+            if let (E::UiEvent { .. } | E::PlayerDescription(_), Some((iid, stamp))) =
+                (e, envelope.take())
+            {
                 let mut whole = Vec::with_capacity(12 + m.blob.len());
                 whole.extend_from_slice(&dereth_protocol::OrderedEventHeader::MAGIC.to_le_bytes());
                 whole.extend_from_slice(&iid.0.to_le_bytes());

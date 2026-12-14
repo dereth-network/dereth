@@ -890,8 +890,8 @@ impl<T: Transport> Session<T> {
     /// The UI queue's opcode switch.
     ///
     /// The blob begins with its own type dword, or with the `OrderedEventHeader` it was ordered by,
-    /// which is taken off here and told as [`SessionEvent::OrderedEnvelope`] before the `UiEvent` it
-    /// came with. Every arm goes through [`dereth_protocol::read_checked`], which is the **second** half of
+    /// which is taken off here and told as [`SessionEvent::OrderedEnvelope`] before the game event it
+    /// came with (a `UiEvent`, or the player's description). Every arm goes through [`dereth_protocol::read_checked`], which is the **second** half of
     /// the double opcode check: a message whose body disagrees with the arm it was routed to is
     /// dropped silently, not panicked on. The check is not redundant with the switch, because
     /// replayed blobs re-enter here from the parked list and from the crucial-events replay.
@@ -949,6 +949,12 @@ impl<T: Transport> Session<T> {
             Opcode::LOGIN_PLAYER_DESCRIPTION => {
                 let d = decode!(LoginPlayerDescription);
                 self.flow.player_description_received(&mut actions);
+                if let Some(h) = envelope {
+                    self.events.push(SessionEvent::OrderedEnvelope {
+                        iid: h.iid,
+                        stamp: h.stamp,
+                    });
+                }
                 self.events
                     .push(SessionEvent::PlayerDescription(Box::new(d)));
                 // The crucial-events gate opens — replay everything held, in order.

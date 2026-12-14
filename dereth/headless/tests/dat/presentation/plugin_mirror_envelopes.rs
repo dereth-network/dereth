@@ -15,13 +15,17 @@ use super::sidecar;
 /// The ordered-event envelope's type.
 const ORDERED_EVENT: u32 = 0xF7B0;
 
+/// `Login_PlayerDescription`, the game event the client gets its character from.
+const PLAYER_DESCRIPTION: u32 = 0x0013;
+
 fn dword(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
 
 /// Behaviour: plugins.remote.a-mirror-plugin-keeps-its-own-copy-and-its-action-is-carried-out-and-answered
 /// The sidecar connects before the login, in lockstep, and hears the login and a minute of play:
-/// every game event of a type that came in an envelope came in one, and many did.
+/// every game event of a type that came in an envelope came in one, and many did, the player's
+/// description among them.
 ///
 /// Falsified by a client that hands its frame hook each session event on its own: the envelope,
 /// told as an event of its own just before its game event, is lost, and every game event arrives
@@ -83,4 +87,10 @@ fn a_sidecar_on_the_headless_client_hears_game_events_in_their_envelopes() {
         .map(|t| format!("0x{t:04X}"))
         .collect();
     assert!(both.is_empty(), "these came bare too: {both:?}");
+    // The player's description is a game event too, ordered like the rest: it came in its
+    // envelope, never bare.
+    assert!(
+        enveloped.contains(&PLAYER_DESCRIPTION) && !bare.contains(&PLAYER_DESCRIPTION),
+        "the player's description came bare"
+    );
 }
