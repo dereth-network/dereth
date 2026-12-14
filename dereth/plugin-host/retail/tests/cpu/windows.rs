@@ -4121,3 +4121,65 @@ mod keys {
         let _ = CTRL;
     }
 }
+
+/// While a test looks (its depth probe here), every drag the client ends is told: where the client
+/// last saw the pointer, and what the release landed on (a slot of the pack's grid and its item, an
+/// element by its number, or nothing); with no test looking, nothing is told.
+/// Behaviour: plugins.retail.a-client-drag-let-go-over-a-plugin-window-ends-on-nothing
+#[test]
+fn each_drag_the_client_ends_is_told_where_it_landed_while_a_test_looks() {
+    use dereth_plugin_host_retail::hooks::DropSeen;
+    use dereth_plugin_host_retail::ui::on_drop_seen;
+    let table = Table::built_in().expect("the table");
+    let hooks = Mutex::new(Some(
+        Hooks::with_packages(&table, None, Vec::new()).expect("hooks"),
+    ));
+    let seen = DropSeen {
+        client_at: Some((612, 418)),
+        element: Some(0),
+        slot: Some((3, 0x5000_0A11)),
+        mark: Some(0x1000_0046),
+        waiting: Some((4, 0x5000_0A11)),
+    };
+    on_drop_seen(&hooks, &seen);
+    assert!(
+        dereth_plugin_host_retail::hooks::take_log(&hooks)
+            .iter()
+            .all(|l| !l.starts_with("drag: the client's drag ended")),
+        "nothing told with no test looking"
+    );
+    hooks
+        .lock()
+        .expect("the hooks")
+        .as_mut()
+        .expect("hooks")
+        .probe_depth(true);
+    on_drop_seen(&hooks, &seen);
+    on_drop_seen(
+        &hooks,
+        &DropSeen {
+            client_at: Some((-1, -1)),
+            waiting: Some((0, 0)),
+            ..DropSeen::default()
+        },
+    );
+    on_drop_seen(
+        &hooks,
+        &DropSeen {
+            element: Some(0x1000_049A),
+            ..DropSeen::default()
+        },
+    );
+    let told: Vec<String> = dereth_plugin_host_retail::hooks::take_log(&hooks)
+        .into_iter()
+        .filter(|l| l.starts_with("drag: the client's drag ended"))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            "drag: the client's drag ended with its pointer at 612,418, let go on slot 3 of the pack's grid (the slot that shows 0x50000a11), its drag mark 0x10000046; an inventory request of kind 4 waits on the server for 0x50000a11",
+            "drag: the client's drag ended with its pointer at -1,-1, let go on nothing; no inventory request waits",
+            "drag: the client's drag ended with its pointer at somewhere it can't tell, let go on element 0x1000049a; its inventory request can't be told"
+        ]
+    );
+}

@@ -67,6 +67,20 @@ pub struct ChatBar {
 /// client draws in.
 pub type PackSlot = (u32, f32, f32, f32, f32);
 
+/// What a test sees of the client's drag ending, where its release landed: where the client last
+/// saw the pointer, and the element it was let go over (its number, and its slot of the pack's grid
+/// with the item there, where it is one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DropSeen {
+    pub client_at: Option<(i32, i32)>,
+    pub element: Option<u32>,
+    pub slot: Option<(usize, u32)>,
+    /// The state of the mark the slot let go on showed while the drag was over it.
+    pub mark: Option<u32>,
+    /// The client's inventory request waiting on the server: its kind and its item.
+    pub waiting: Option<(u32, u32)>,
+}
+
 /// The client, as the hooks reach it.
 pub trait Client {
     /// The screen the client shows now (`screen-now`), when it can be read.
@@ -207,6 +221,11 @@ pub trait Client {
     /// Whether the client carries a drag now, and the drag's icon (zero for none); none where it
     /// can't be told. A test's look.
     fn client_drag(&mut self) -> Option<(bool, usize)> {
+        None
+    }
+    /// The client's inventory request waiting on the server's answer, its kind and its item
+    /// (kind zero for none); none where it can't be told. A test's look.
+    fn inventory_request(&mut self) -> Option<(u32, u32)> {
         None
     }
     /// Whether the client's game window has the pointer's capture now; none where it can't be

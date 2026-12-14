@@ -1520,6 +1520,13 @@ pub fn on_frame(hooks: &Mutex<Option<Hooks>>, client: &mut dyn Client, now: f64)
         .is_some_and(|h| h.windows().2.is_some());
     let pack = if testing { client.pack_slots() } else { None };
     let drag = if testing { client.client_drag() } else { None };
+    let waiting = if testing {
+        client.inventory_request()
+    } else {
+        None
+    };
+    // What the press picked up: the client selects the item a press on its slot takes.
+    let picked = if testing { client.selected() } else { None };
     let radar = client.radar();
     let map = client.map();
     // With a test's depth probe, the lines the main chat's bar keeps to bring back.
@@ -1625,7 +1632,11 @@ pub fn on_frame(hooks: &Mutex<Option<Hooks>>, client: &mut dyn Client, now: f64)
         if now_dragging != windows.drag_told {
             told.push(match drag {
                 Some((true, icon)) if icon != 0 => {
-                    format!("drag: the client is dragging (its icon at {icon:#x})")
+                    format!(
+                        "drag: the client is dragging {} (its icon at {icon:#x}); {}",
+                        picked.map_or("what it can't tell".to_owned(), |p| format!("{p:#010x}")),
+                        request_waiting(waiting)
+                    )
                 }
                 Some(_) => "drag: the client is not dragging".to_owned(),
                 None => "drag: the client's drag can't be told".to_owned(),
@@ -1635,9 +1646,26 @@ pub fn on_frame(hooks: &Mutex<Option<Hooks>>, client: &mut dyn Client, now: f64)
     }
     // A test's mouse messages, posted below once the host is let go; and the window's capture a
     // few frames after a press, which the client must have let go of.
-    windows
-        .posting
-        .extend(posting.into_iter().map(crate::posted::Posting::new));
+    for plan in posting {
+        if plan.continues {
+            // Going on with the press held open, or told it has none to go on with.
+            match windows.posting.back_mut() {
+                Some(p) if p.waiting_to_go_on() => p.go_on(plan.messages),
+                _ => told.push(
+                    "post: a request going on with a held press found none held: not posted"
+                        .to_owned(),
+                ),
+            }
+        } else if plan.hold {
+            windows
+                .posting
+                .push_back(crate::posted::Posting::held_open(plan.messages));
+        } else {
+            windows
+                .posting
+                .push_back(crate::posted::Posting::new(plan.messages));
+        }
+    }
     let check_capture = if windows.posting.is_empty() {
         windows.capture_check = windows.capture_check.saturating_sub(1);
         windows.capture_check == 1
@@ -1658,7 +1686,7 @@ pub fn on_frame(hooks: &Mutex<Option<Hooks>>, client: &mut dyn Client, now: f64)
             .and_then(|h| h.windows().0.posting.front_mut().map(std::mem::take))
     };
     if let Some(mut p) = next {
-        said.extend(p.step(&mut |m, down| client.post_mouse(m, down)));
+        said.extend(p.step(&mut |m, down| client.post_mouse(m, down), now));
         if let Some(h) = lock(hooks).as_mut() {
             let w = h.windows().0;
             if p.done() {
@@ -1955,6 +1983,54 @@ pub fn on_drop(hooks: &Mutex<Option<Hooks>>) -> bool {
         "drag: let go over a window of the plugins at {x:.0},{y:.0}: it ends on nothing"
     ));
     true
+}
+
+/// A test's account of the client's drag ending (`seen`), every one: where the client last saw
+/// the pointer and what the release landed on; told only while a test looks (its socket open, or
+/// its depth probe).
+pub fn on_drop_seen(hooks: &Mutex<Option<Hooks>>, seen: &crate::hooks::DropSeen) {
+    let mut held = match hooks.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
+    let Some(h) = held.as_mut() else {
+        return;
+    };
+    let (windows, _, socket) = h.windows();
+    if socket.is_none() && !windows.depth_probe {
+        return;
+    }
+    let at = seen
+        .client_at
+        .map_or("somewhere it can't tell".to_owned(), |(x, y)| {
+            format!("{x},{y}")
+        });
+    let on = match (seen.element, seen.slot) {
+        (_, Some((k, item))) => {
+            format!("slot {k} of the pack's grid (the slot that shows {item:#010x})")
+        }
+        (Some(n), None) => format!("element {n:#010x}"),
+        (None, None) => "nothing".to_owned(),
+    };
+    let mark = seen
+        .mark
+        .map_or(String::new(), |m| format!(", its drag mark {m:#x}"));
+    h.tell(format!(
+        "drag: the client's drag ended with its pointer at {at}, let go on {on}{mark}; {}",
+        request_waiting(seen.waiting)
+    ));
+}
+
+/// The client's inventory request waiting on the server, in a test's words.
+fn request_waiting(waiting: Option<(u32, u32)>) -> String {
+    match waiting {
+        None => "its inventory request can't be told".to_owned(),
+        Some((0, _)) => "no inventory request waits".to_owned(),
+        Some((kind, item)) => {
+            format!("an inventory request of kind {kind} waits on the server for {item:#010x}")
+        }
+    }
 }
 
 pub fn on_event(hooks: &Mutex<Option<Hooks>>, event: Event, time_ms: u32) -> Routed {

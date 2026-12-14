@@ -726,7 +726,8 @@ fn a_test_programs_mouse_messages_are_posted_to_the_clients_own_window_and_let_g
     assert_eq!(client.posted.len(), 1, "one message a frame");
     on_frame(&hooks, &mut client, 100.0);
     assert_eq!(client.posted.len(), 2, "one message a frame");
-    // The client starts its drag as the moves come: the host tells it.
+    // The client starts its drag as the moves come, the item pressed selected: the host tells it.
+    client.selection = 0x5000_0A11;
     client.drag = Some((true, 0x0BAD_F00D));
     for _ in 0..12 {
         on_frame(&hooks, &mut client, 100.0);
@@ -776,8 +777,60 @@ fn a_test_programs_mouse_messages_are_posted_to_the_clients_own_window_and_let_g
     assert_eq!(
         drags,
         [
-            "drag: the client is dragging (its icon at 0xbadf00d)",
+            "drag: the client is dragging 0x50000a11 (its icon at 0xbadf00d); its inventory request can't be told",
             "drag: the client is not dragging"
+        ]
+    );
+    // A press held open for the request that goes on with it: its moves and up come after the
+    // held ones; and one that goes on with no press held is told and not posted.
+    client.refuse_post_at = None;
+    client.posted.clear();
+    let _ = dereth_plugin_host_retail::hooks::take_log(&hooks);
+    let a = ask(
+        json!({ "token": token, "op": "post", "continue": true, "events": [
+            { "kind": "up", "x": 5, "y": 5 }] }),
+        &mut client,
+    );
+    assert_eq!(a, json!({ "ok": true }));
+    on_frame(&hooks, &mut client, 100.0);
+    assert!(client.posted.is_empty());
+    assert!(dereth_plugin_host_retail::hooks::take_log(&hooks)
+        .iter()
+        .any(|l| l.starts_with("post: a request going on with a held press found none held")));
+    let a = ask(
+        json!({ "token": token, "op": "post", "hold": true, "events": [
+            { "kind": "move", "x": 40, "y": 40 },
+            { "kind": "down", "x": 40, "y": 40 },
+            { "kind": "move", "x": 46, "y": 46 }] }),
+        &mut client,
+    );
+    assert_eq!(a, json!({ "ok": true }));
+    for _ in 0..3 {
+        on_frame(&hooks, &mut client, 100.0);
+    }
+    let a = ask(
+        json!({ "token": token, "op": "post", "continue": true, "events": [
+            { "kind": "move", "x": 90, "y": 90 },
+            { "kind": "up", "x": 90, "y": 90 }] }),
+        &mut client,
+    );
+    assert_eq!(a, json!({ "ok": true }));
+    for _ in 0..4 {
+        on_frame(&hooks, &mut client, 100.0);
+    }
+    let sent: Vec<(Kind, f32, bool)> = client
+        .posted
+        .iter()
+        .map(|(m, d)| (m.kind, m.x, *d))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (Kind::Move, 40.0, false),
+            (Kind::Down, 40.0, true),
+            (Kind::Move, 46.0, true),
+            (Kind::Move, 90.0, true),
+            (Kind::Up, 90.0, false)
         ]
     );
     drop(hooks);

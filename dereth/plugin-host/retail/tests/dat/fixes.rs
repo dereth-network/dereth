@@ -1273,3 +1273,47 @@ fn the_pack_grids_places_are_the_clients_own() {
         "{grids:x?}, the list's type {list_type:x}"
     );
 }
+
+/// The places a test's account of each drag's ending reads, in the installed client: an element's
+/// number where the finding of an element by its number compares it, and the pointer's place where
+/// the mouse handler stores a move's place, across then down.
+/// Behaviour: plugins.retail.a-client-drag-let-go-over-a-plugin-window-ends-on-nothing
+#[test]
+fn a_drops_account_reads_the_element_number_and_pointer_where_the_client_keeps_them() {
+    let dir = dereth_dat::testing::dat_dir();
+    let file = std::fs::read(dir.join("acclient.exe")).expect("the client");
+    let table = Table::built_in().expect("the table");
+    let image = mapped(&file);
+    let base = table.client.image_base;
+    let at = |va: u32| (va - base) as usize;
+    let find = table.entry("find-ui-element").expect("find-ui-element");
+    let number = find.field("number").expect("number").to_le_bytes();
+    let body = &image[at(find.address)..at(find.address) + 48];
+    let mut compare = vec![0x39, 0x99];
+    compare.extend(number);
+    assert!(
+        body.windows(compare.len()).any(|w| w == compare.as_slice()),
+        "the finding compares each element's number at its place"
+    );
+    let input = table.entry("input-manager").expect("input-manager");
+    let (px, py) = (
+        u8::try_from(input.field("pointer_x").expect("x")).expect("small"),
+        u8::try_from(input.field("pointer_y").expect("y")).expect("small"),
+    );
+    // A move's place stored: its across, read signed from the message and kept at its place, then
+    // its down, kept at its own.
+    let stored = [
+        0x0F, 0xBF, 0x48, 0x0C, 0x89, 0x4E, px, 0x0F, 0xBF, 0x50, 0x0E,
+    ];
+    let (code_at, code) = code_section(&file, &image, base);
+    let _ = code_at;
+    let found: Vec<usize> = code
+        .windows(stored.len())
+        .enumerate()
+        .filter(|(_, w)| *w == stored)
+        .map(|(o, _)| o)
+        .collect();
+    assert_eq!(found.len(), 1, "one place stores a move's place");
+    let tail = &code[found[0] + stored.len()..found[0] + stored.len() + 4];
+    assert_eq!(tail, [0x5F, 0x89, 0x56, py], "the down stored at its place");
+}

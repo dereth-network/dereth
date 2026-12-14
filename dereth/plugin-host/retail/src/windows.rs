@@ -80,6 +80,15 @@ struct Addresses {
     /// Where the interface's keeper of elements is (`ui-elements`), and where it keeps whether a
     /// drag is under way and the drag's icon: a test's look.
     drag_state: Option<(usize, usize, usize)>,
+    /// For a test's account of each drag's ending: where an element keeps its number, and where
+    /// the client's keyboard and mouse handler is and keeps the pointer's place.
+    drop_seen: Option<(usize, usize, usize, usize)>,
+    /// For the same account: where a list's item keeps the mark a drag over it shows, and where
+    /// the mark keeps its state.
+    drag_mark: Option<(usize, usize)>,
+    /// The client's inventory request waiting on the server (`inventory-request`): where it is,
+    /// and where it keeps its kind and its item.
+    inventory_request: Option<(usize, usize, usize)>,
     line_typed: usize,
     say_line: usize,
     print_chat_line: usize,
@@ -559,6 +568,34 @@ struct PackPlaces {
 }
 
 impl PackPlaces {
+    /// Which of the grid's slots `element` is, and the item it holds; none where it is none of
+    /// them.
+    fn slot_of(&self, element: usize) -> Option<(usize, u32)> {
+        // SAFETY: as `slots`: the keeper, the grid found by its number and checked by its method,
+        // and its list of slots where the table says.
+        unsafe {
+            let elements = *(self.elements as *const *mut c_void);
+            if elements.is_null() {
+                return None;
+            }
+            let find: FindElement = std::mem::transmute(self.find);
+            let grid = find(elements, self.id);
+            if grid.is_null()
+                || *(*(grid as *const *const usize)).add(self.method.1) != self.method.0
+            {
+                return None;
+            }
+            let count = (*((grid as usize + self.count) as *const u32)).min(512) as usize;
+            let list = *((grid as usize + self.items) as *const *const usize);
+            if list.is_null() {
+                return None;
+            }
+            (0..count)
+                .find(|&k| *list.add(k) == element)
+                .map(|k| (k, *((element + self.item) as *const u32)))
+        }
+    }
+
     /// Each item the grid shows, with its slot's place and size; none while there is no grid on
     /// the screen. The item is the one the client finds at the slot's middle, as a press there
     /// finds it, which is not always the one the slot's own record names; a slot where the client
@@ -854,6 +891,13 @@ impl Client for Retail {
 
     fn window_captures(&mut self) -> Option<bool> {
         screen::window_captures()
+    }
+
+    fn inventory_request(&mut self) -> Option<(u32, u32)> {
+        let (r, kind, item) = self.0.inventory_request?;
+        // SAFETY: the table's `inventory-request` read, checked through its anchor: the client's
+        // own two words, always there.
+        unsafe { Some((*((r + kind) as *const u32), *((r + item) as *const u32))) }
     }
 
     fn client_drag(&mut self) -> Option<(bool, usize)> {
@@ -1978,6 +2022,40 @@ unsafe extern "thiscall" fn drop_made(this: *mut c_void) -> u32 {
     let Some((original, target)) = ADDRESSES.get().and_then(|a| a.drop_made) else {
         return 0;
     };
+    // A test's account of where the release landed, every one.
+    if let Some(a) = ADDRESSES.get() {
+        // SAFETY: the keeper's element let go over, at the table's place; that element's number
+        // where an element keeps it; the client's handler of the mouse and where it keeps the
+        // pointer's place, read through the table's `input-manager`.
+        let seen = unsafe {
+            let element = *((this as usize + target) as *const usize);
+            let mut seen = crate::hooks::DropSeen::default();
+            if let Some((number, im, px, py)) = a.drop_seen {
+                if element != 0 {
+                    seen.element = Some(*((element + number) as *const u32));
+                    seen.slot = a.pack.and_then(|p| p.slot_of(element));
+                    if let (Some(_), Some((mark, state))) = (seen.slot, a.drag_mark) {
+                        let m = *((element + mark) as *const usize);
+                        if m != 0 {
+                            seen.mark = Some(*((m + state) as *const u32));
+                        }
+                    }
+                }
+                if let Some((r, kind, item)) = a.inventory_request {
+                    seen.waiting = Some((*((r + kind) as *const u32), *((r + item) as *const u32)));
+                }
+                let handler = *(im as *const usize);
+                if handler != 0 {
+                    seen.client_at = Some((
+                        *((handler + px) as *const i32),
+                        *((handler + py) as *const i32),
+                    ));
+                }
+            }
+            seen
+        };
+        let _ = catch_unwind(|| crate::ui::on_drop_seen(&HOOKS.0, &seen));
+    }
     if catch_unwind(|| crate::ui::on_drop(&HOOKS.0)).unwrap_or(false) {
         // SAFETY: the interface's keeper of elements, as the client called its drag's ending on
         // it: the element the drag was let go over, at the table's place.
@@ -2682,6 +2760,24 @@ fn begin(settings: &HostSettings) -> Result<usize, String> {
         drop_made: tramp("drop-made")
             .ok()
             .zip(field("drop-made", "target").ok()),
+        drop_seen: at("input-manager").and_then(|im| {
+            Some((
+                field("find-ui-element", "number").ok()?,
+                im,
+                field("input-manager", "pointer_x").ok()?,
+                field("input-manager", "pointer_y").ok()?,
+            ))
+        }),
+        drag_mark: field("find-ui-element", "drag_mark")
+            .ok()
+            .zip(field("find-ui-element", "mark_state").ok()),
+        inventory_request: at("inventory-request").and_then(|r| {
+            Some((
+                r,
+                field("inventory-request", "kind").ok()?,
+                field("inventory-request", "item").ok()?,
+            ))
+        }),
         drag_state: at("ui-elements").and_then(|e| {
             Some((
                 e,

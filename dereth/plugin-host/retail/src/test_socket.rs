@@ -53,7 +53,9 @@
 //!     mouse messages posted to the client's own game window at the next frame, so the client
 //!     itself carries a press or a drag as a player's ([`crate::posted`]): moves and the left
 //!     button only, a down always let go, each told in the host's log; answered `{"ok": true}`,
-//!     or the rule it broke.
+//!     or the rule it broke. With `"hold": true` the down's press is held open for a request with
+//!     `"continue": true` (its moves and its up), and let go by itself 0.7 s after its down without
+//!     one. A drag's up waits 0.15 s after its last move, the pointer resting there.
 //!   - `{"token": …, "op": "pack"}`: the items the pack's grid showed at the last frame and where,
 //!     `{"ok": true, "pack": [{"item", "x", "y", "width", "height"}]}` in the pixels the client
 //!     draws in, or null while it shows none: each slot's item the one the client finds at its
@@ -111,7 +113,7 @@ pub struct TestSocket {
 struct WindowsSide {
     input: Vec<TestInput>,
     /// Mouse messages to post to the client's own window, each request's in order.
-    posted: Vec<Vec<crate::posted::Posted>>,
+    posted: Vec<crate::posted::Plan>,
     /// The keys to give the client's key path, in order.
     keys: Vec<TestKey>,
     /// The items the pack's grid showed at the last frame, and where.
@@ -183,7 +185,7 @@ impl TestSocket {
 
     /// The mouse messages to post to the client's own window asked for since the last call, each
     /// request's in order.
-    pub fn take_posted(&mut self) -> Vec<Vec<crate::posted::Posted>> {
+    pub fn take_posted(&mut self) -> Vec<crate::posted::Plan> {
         std::mem::take(&mut self.windows.posted)
     }
 
