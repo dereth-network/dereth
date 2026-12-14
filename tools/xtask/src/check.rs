@@ -4,7 +4,10 @@
 //! and the whole-repository lints that take seconds. What "changed" means:
 //!
 //! * the files `git diff` reports against the merge base of `HEAD` and the base branch, staged,
-//!   unstaged and untracked alike (so on the base branch itself it is the uncommitted work);
+//!   unstaged and untracked alike (so on the base branch itself it is the uncommitted work); when
+//!   `HEAD` does not descend from the base (a fold, which rewrites the base from an early commit,
+//!   leaves the merge base before every later commit), against the base's own tree instead, so only
+//!   what differs from the base is checked;
 //! * the base is `--base <ref>`, else `$XTASK_BASE`, else the nearest of the branches work is made
 //!   from: `main` and `landed`, each local and on `origin`; the current branch's upstream when that
 //!   is another branch than its own name on the remote (a branch made from a long-running one); and
@@ -483,16 +486,45 @@ fn reverse_dependents(
     found.difference(roots).cloned().collect()
 }
 
-/// The changed files, absolute and normalised, or why they could not be listed.
-fn changed_files(ws: &Path, base: &str) -> Result<(String, Vec<String>), String> {
+/// What the changed files were taken against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ChangedFrom {
+    /// `HEAD` descends from the base: the merge base, which is the base itself.
+    MergeBase(String),
+    /// `HEAD` does not descend from the base (a fold rewrote it): the base's own tree, since the
+    /// merge base would lie before every commit the rewrite replaced.
+    BaseTree,
+}
+
+/// The changed files, absolute and normalised, and what they were taken against; or why they could
+/// not be listed.
+fn changed_files(ws: &Path, base: &str) -> Result<(ChangedFrom, Vec<String>), String> {
     let top = git(ws, &["rev-parse", "--show-toplevel"]).ok_or("not a git checkout")?;
     let top = norm(top.trim());
-    let merge_base = git(ws, &["merge-base", "HEAD", base])
-        .ok_or_else(|| format!("no merge base between HEAD and {base}"))?;
-    let merge_base = merge_base.trim().to_owned();
+    let from = if git(ws, &["merge-base", "--is-ancestor", base, "HEAD"]).is_some() {
+        let merge_base = git(ws, &["merge-base", "HEAD", base])
+            .ok_or_else(|| format!("no merge base between HEAD and {base}"))?;
+        ChangedFrom::MergeBase(merge_base.trim().to_owned())
+    } else {
+        git(
+            ws,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{base}^{{commit}}"),
+            ],
+        )
+        .ok_or_else(|| format!("{base} names no commit"))?;
+        ChangedFrom::BaseTree
+    };
+    let against = match &from {
+        ChangedFrom::MergeBase(c) => c.as_str(),
+        ChangedFrom::BaseTree => base,
+    };
     let mut rel: Vec<String> = Vec::new();
     for args in [
-        &["diff", "--name-only", merge_base.as_str()][..],
+        &["diff", "--name-only", against][..],
         &["ls-files", "--others", "--exclude-standard", "--full-name"],
     ] {
         let out = git(ws, args).ok_or_else(|| format!("git {} failed", args.join(" ")))?;
@@ -506,7 +538,7 @@ fn changed_files(ws: &Path, base: &str) -> Result<(String, Vec<String>), String>
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    Ok((merge_base, files))
+    Ok((from, files))
 }
 
 fn value_of<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
@@ -721,18 +753,25 @@ pub fn check(args: &[String]) -> i32 {
             );
         }
         let base = base.name().to_owned();
-        let (merge_base, files) = match changed_files(&ws, &base) {
+        let (from, files) = match changed_files(&ws, &base) {
             Ok(x) => x,
             Err(e) => {
                 eprintln!("check: {e}");
                 return 2;
             }
         };
-        let short = &merge_base[..merge_base.len().min(10)];
-        println!(
-            "check: {} file(s) changed since {base} (merge base {short})",
-            files.len()
-        );
+        match &from {
+            ChangedFrom::MergeBase(c) => println!(
+                "check: {} file(s) changed since {base} (merge base {})",
+                files.len(),
+                &c[..c.len().min(10)]
+            ),
+            ChangedFrom::BaseTree => println!(
+                "check: {} file(s) differ from {base}'s tree (HEAD does not descend from it, as \
+                 after a fold, so the two trees are compared)",
+                files.len()
+            ),
+        }
         let ws_dir = norm(&ws.to_string_lossy());
         relative = files
             .iter()
@@ -1505,6 +1544,91 @@ mod tests {
         // Negative control: a crate that is not tested gets no command.
         let untested: BTreeSet<String> = ["dereth-primitives".to_owned()].into();
         assert!(gpu_commands(&root, &untested, &dirs, Profile::TestRelease).is_empty());
+    }
+
+    /// **A fold's candidate is checked for what differs from its base, a descendant for what it
+    /// adds.** The base holds three commits after the root, one file each. A fold rewrites the
+    /// first of them and replays the other two, so it does not descend from the base and its merge
+    /// base is the root: its changes are the one file that differs from the base's tree, with any
+    /// uncommitted work, not the three since the root. A branch made on the base is taken against
+    /// the merge base, the base itself, as before.
+    #[test]
+    fn a_rewritten_branch_is_compared_with_the_bases_tree_and_a_descendant_with_the_merge_base() {
+        let dir = std::env::temp_dir().join(format!("xtask-check-fold-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch folder");
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=check",
+                    "-c",
+                    "user.email=check@example.invalid",
+                ])
+                .args([
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "init.defaultBranch=main",
+                ])
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .expect("git runs");
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        let write = |name: &str, text: &str| {
+            std::fs::write(dir.join(name), text).expect("a scratch file");
+        };
+        let commit = |name: &str, text: &str| {
+            write(name, text);
+            run(&["add", name]);
+            run(&["commit", "-q", "-m", name]);
+        };
+        run(&["init", "-q"]);
+        for f in ["a.txt", "b.txt", "c.txt"] {
+            commit(f, "0");
+        }
+        let root = run(&["rev-parse", "HEAD"]);
+        for f in ["a.txt", "b.txt", "c.txt"] {
+            commit(f, "1");
+        }
+        run(&["branch", "base"]);
+        let top = norm(&run(&["rev-parse", "--show-toplevel"]));
+        let names = |files: Vec<String>| -> Vec<String> {
+            files
+                .iter()
+                .map(|f| f.strip_prefix(&format!("{top}/")).unwrap_or(f).to_owned())
+                .collect()
+        };
+
+        // The fold: the first of the three rewritten, the other two replayed.
+        run(&["checkout", "-q", "-b", "fold", &root]);
+        commit("a.txt", "2");
+        commit("b.txt", "1");
+        commit("c.txt", "1");
+        let (from, files) = changed_files(&dir, "base").expect("listed");
+        assert_eq!(from, ChangedFrom::BaseTree);
+        assert_eq!(names(files), ["a.txt"]);
+        // Uncommitted work and a new file count, as on any branch.
+        write("b.txt", "3");
+        write("d.txt", "0");
+        let (_, files) = changed_files(&dir, "base").expect("listed");
+        assert_eq!(names(files), ["a.txt", "b.txt", "d.txt"]);
+        std::fs::remove_file(dir.join("d.txt")).expect("removed");
+
+        // A branch made on the base: its own change, since the merge base.
+        run(&["checkout", "-q", "-f", "-b", "after", "base"]);
+        commit("c.txt", "2");
+        let (from, files) = changed_files(&dir, "base").expect("listed");
+        assert_eq!(from, ChangedFrom::MergeBase(run(&["rev-parse", "base"])));
+        assert_eq!(names(files), ["c.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `-p` is read wherever it appears, in either spelling.
