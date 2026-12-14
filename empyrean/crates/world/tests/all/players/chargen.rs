@@ -1848,6 +1848,39 @@ fn a_starter_area_of_one_place_always_starts_there() {
     }
 }
 
+/// **Choosing a new character's spot leaves the server's other draws as they were**: ACE makes no
+/// such draw, so creations in an area of three places are followed by the same draws as creations
+/// in an area of one.
+///
+/// Divergence: V587
+#[test]
+fn choosing_a_start_spot_leaves_aces_own_draws_as_they_were() {
+    let one = char_gen();
+    let mut three = char_gen();
+    let at = Frame::new(
+        Vec3::new(12.32, 28.48, 0.005),
+        Quat::new(0.6, 0.0, 0.0, 0.8),
+    );
+    three.starter_areas[0].locations = [0x8602_01AD, 0x8603_01AD, 0x8604_01AD]
+        .iter()
+        .map(|&c| DatPosition::new(CellId(c), at))
+        .collect();
+    let then = |cg: &empyrean_dat::file_types::CharGen| {
+        let starts = starts_over(cg, None, empyrean_common::era::EraId::Eor, 0, 8, 0x5EED);
+        let draws: Vec<i32> = (0..8)
+            .map(|_| empyrean_common::thread_safe_random::ThreadSafeRandom::next(0, 1_000_000))
+            .collect();
+        (starts, draws)
+    };
+    let (_, after_one) = then(&one);
+    let (starts, after_three) = then(&three);
+    assert!(
+        starts.iter().any(|&lb| lb != 0x8602),
+        "the area of three drew its spots: {starts:04X?}"
+    );
+    assert_eq!(after_three, after_one);
+}
+
 /// **A world's starting area of several points starts at each of them**: `Start: Arwic` and
 /// `Start: Arwic #2` are two spots of Arwic, and over many creations a character choosing Arwic
 /// starts at both; the world's creation table offers Arwic once, with both spots.

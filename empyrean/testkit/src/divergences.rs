@@ -5216,6 +5216,7 @@ pub static DIVERGENCES: &[Divergence] = &[
                    gives an area several spots with `Start: <area> #2` points.",
         tests: "`empyrean-world::all::players::chargen::a_new_character_starts_at_each_of_its_starter_areas_places_over_many_creations`, \
                 `empyrean-world::all::players::chargen::a_starter_area_of_one_place_always_starts_there`, \
+                `empyrean-world::all::players::chargen::choosing_a_start_spot_leaves_aces_own_draws_as_they_were`, \
                 `empyrean-world::all::players::chargen::a_worlds_starting_area_of_several_points_starts_at_each_of_them`, \
                 `dereth-assets::lib::tables::tests::several_points_of_one_starting_area_are_one_area_with_several_spots`, \
                 `dereth-assets::lib::tables::tests::a_starting_areas_name_is_its_points_less_a_spot_number`, \

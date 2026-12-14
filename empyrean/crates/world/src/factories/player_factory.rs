@@ -1010,13 +1010,15 @@ pub fn world_start_spots(w: &World) -> Vec<(String, Position)> {
 
 /// Not ACE (V587): which of an area's `n` spots a new character starts at, chosen evenly as
 /// retail's server spread new characters over a town's Training Academies. One spot draws no
-/// number.
+/// number. ACE makes no such draw, so it comes from the port's own stream and leaves ACE's draws
+/// as they were.
 fn spot_of(n: usize) -> usize {
     if n <= 1 {
         return 0;
     }
-    let last = i32::try_from(n - 1).unwrap_or(i32::MAX);
-    usize::try_from(ThreadSafeRandom::next(0, last)).unwrap_or(0)
+    let n = i32::try_from(n).unwrap_or(i32::MAX);
+    let spot = empyrean_common::random::with_port_rng(|r| r.next_range(0, n));
+    usize::try_from(spot).unwrap_or(0)
 }
 
 /// A location of the selected character-generation area: its first in ACE.
