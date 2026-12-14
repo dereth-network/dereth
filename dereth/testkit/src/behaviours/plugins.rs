@@ -2556,6 +2556,19 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "plugins.nav.a-journey-to-a-person-named-by-a-place-ends-within-use-range-of-them",
+        says: "A journey to an object whose own place no walk gets to ends within its use range, \
+               measured between the two bodies as a use is (3 metres where its use radius is not \
+               known), and one to a place given a reach ends within that reach: Holtburg's elder \
+               shopkeeper, in a booth no walk gets into, is reached at his window, and an object \
+               used from nearer than a body gets fails as out of use range.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1840-USE-RANGE"),
+        station: "dereth-client-runtime::lib::travel::tests::a_walk_to_use_an_object_ends_inside_its_use_range_between_the_two_bodies",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.nav.a-journey-to-someone-behind-a-counter-ends-within-reach-of-them",
         says: "A journey to someone no walk reaches, a shopkeeper in a booth with a window onto \
                the street, walks to the place nearest them that a walk reaches, within reach of \
@@ -5054,6 +5067,17 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAVIGATOR-PLACES"),
         station: "dereth-testkit::cpu::plugins::navigator::scenario_the_navigator_finds_places_by_name_and_type_and_points_at_the_nearest",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.samples.the-navigator-goes-to-someone-a-place-names-within-use-range",
+        says: "The Navigator's journey to a shopkeeper or someone else a place names ends within \
+               3 metres of them where no walk gets to them, by Go or by name; one to a lifestone \
+               goes to its place.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1840-NAVIGATOR-NEAR"),
+        station: "dereth-testkit::cpu::plugins::navigator::scenario_the_navigator_goes_to_someone_a_place_names_within_use_range",
         tier: Tier::Cpu,
     },
     behaviour! {

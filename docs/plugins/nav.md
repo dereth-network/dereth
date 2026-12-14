@@ -273,11 +273,16 @@ and where the hand-back sends is where a portal out of that dungeon sends, as th
 that known portal sends) or `{ recall = "lifestone" | "marketplace" | spell }` (where that recall
 landed the character last). A journey to an object whose own place no walk reaches (a
 shopkeeper behind a counter, someone in a booth with a window onto the street) ends at the place
-nearest it that a walk does reach, within 3 meters of it, the distance most people are used from.
-`opts`:
+nearest it that a walk does reach, within its use range: its use radius, measured between the two
+bodies as a use is, or 3 meters, the distance most people are used from, where its use radius is
+not known. A place given `near` ends the same way within `near` meters of it: someone a place names
+(a shopkeeper the places list), who may stand where no walk gets. One that no walk comes within
+range of fails `no_route: no walk comes within use range of it (N m)` (an object), or
+`no_route: no walk comes within N m of it` (a place). `opts`:
 
 | key | default | |
 |---|---|---|
+| `near` | | for a place: how near it, in meters (more than 0, at most 50), the journey ends where no walk gets to the place itself |
 | `portals` | `true` | `false` leaves portals out |
 | `recalls` | `true` | `false` leaves the character's recalls out |
 | `show` | `true` | `false`: the host does not draw it |

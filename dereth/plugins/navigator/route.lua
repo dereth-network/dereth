@@ -69,13 +69,25 @@ function R.leg_rows(legs)
 	return rows
 end
 
--- The plans to `target` by each way, in a task: `done(plans)` with each `{ way, legs, seconds }`
--- the client found, best first, a plan equal to one before it left out.
-function R.plan_all(target, done)
+-- `opts` with the destination `dest`'s reach: how near someone a place names a journey ends.
+function R.near(opts, dest)
+	local o = {}
+	for k, v in pairs(opts or {}) do
+		o[k] = v
+	end
+	if dest ~= nil and dest.object == nil then
+		o.near = dest.near
+	end
+	return o
+end
+
+-- The plans to `target` (the destination `dest`) by each way, in a task: `done(plans)` with each
+-- `{ way, legs, seconds }` the client found, best first, a plan equal to one before it left out.
+function R.plan_all(target, dest, done)
 	task.spawn(function()
 		local plans, seen = {}, {}
 		for _, way in ipairs(R.WAYS) do
-			local ok, r = pawait(nav.plan(target, R.with_falls(way.opts)))
+			local ok, r = pawait(nav.plan(target, R.with_falls(R.near(way.opts, dest))))
 			if ok and r ~= nil then
 				local key = R.legs_text(r.legs)
 				if not seen[key] then
@@ -127,7 +139,13 @@ function R.go(target, name, opts, tell)
 			return
 		end
 		local ok, r = pawait(p)
-		tell.line(ok and ("Arrived at " .. name .. ".") or ("Stopped: " .. tostring(r) .. "."))
+		if ok then
+			tell.line("Arrived at " .. name .. ".")
+		elseif string.find(tostring(r), "^no_route: no walk comes within") then
+			tell.line("Can't get within use range of " .. name .. ".")
+		else
+			tell.line("Stopped: " .. tostring(r) .. ".")
+		end
 		tell.ended()
 	end)
 end

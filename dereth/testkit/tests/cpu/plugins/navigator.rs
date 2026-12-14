@@ -12,6 +12,7 @@ use dereth_testkit::plugins::{read_package, PluginRun, ScriptedObject};
 use dereth_testkit::scripted_travel::ScriptedPortal;
 
 dereth_testkit::scenarios! {
+    scenario_the_navigator_goes_to_someone_a_place_names_within_use_range => the_navigator_goes_to_someone_a_place_names_within_use_range ["plugins.samples.the-navigator-goes-to-someone-a-place-names-within-use-range"],
     scenario_the_navigator_searches_a_whole_eras_places_and_keeps_running => the_navigator_searches_a_whole_eras_places_and_keeps_running ["plugins.samples.the-navigator-finds-places-by-name-and-type-and-points-at-the-nearest"],
     scenario_the_navigator_says_what_it_knows_before_a_search => the_navigator_says_what_it_knows_before_a_search ["plugins.samples.the-navigator-says-what-it-knows-before-a-search"],
     scenario_a_plugins_journey_hands_a_token_back_only_when_it_says_it_may => a_plugins_journey_hands_a_token_back_only_when_it_says_it_may ["plugins.nav.handing-a-token-back-asks-the-player-first"],
@@ -192,6 +193,52 @@ fn the_navigator_finds_places_by_name_and_type_and_points_at_the_nearest() {
     note_asserted(
         "plugins.samples.the-navigator-finds-places-by-name-and-type-and-points-at-the-nearest",
     );
+}
+
+/// A shopkeeper or someone else a place names may stand where no walk gets (behind a counter):
+/// the Navigator's journey to them ends within 3 metres, the distance most people are used from,
+/// by `/nav go` or `/nav travel <name>`; a journey to a lifestone goes to the lifestone's place.
+fn the_navigator_goes_to_someone_a_place_names_within_use_range() {
+    use dereth_client_runtime::travel::TravelTarget;
+    use dereth_navigation::{EdgeSource, PlaceKind};
+    let mut run = navigator();
+    run.scripted_world("Tester", Vec::new());
+    run.scripted_portals(&portals(), Vec::new());
+    run.learn_place(
+        PlaceKind::Lifestone,
+        EdgeSource::Learned,
+        "Life Stone",
+        (42.21, 33.81),
+    );
+    run.learn_place(
+        PlaceKind::Vendor,
+        EdgeSource::Published,
+        "Grocer",
+        (42.19, 33.79),
+    );
+    run.advance(0.5);
+    let near = |run: &PluginRun| match run.last_journey_target() {
+        Some(TravelTarget::Near(_, r)) => Some(r),
+        _ => None,
+    };
+    run.type_line("/nav nearest vendor");
+    run.type_line("/nav go");
+    run.advance(0.5);
+    assert_eq!(near(&run), Some(3.0), "{:?}", run.last_journey_target());
+    run.type_line("/nav stop");
+    run.type_line("/nav nearest lifestone");
+    run.type_line("/nav go");
+    run.advance(0.5);
+    assert!(
+        matches!(run.last_journey_target(), Some(TravelTarget::Place(_))),
+        "{:?}",
+        run.last_journey_target()
+    );
+    run.type_line("/nav stop");
+    run.type_line("/nav travel Grocer");
+    run.advance(0.5);
+    assert_eq!(near(&run), Some(3.0), "{:?}", run.last_journey_target());
+    note_asserted("plugins.samples.the-navigator-goes-to-someone-a-place-names-within-use-range");
 }
 
 /// `/nav save` keeps where the character stands under a name, outdoors by its coordinates and in

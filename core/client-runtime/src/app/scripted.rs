@@ -141,6 +141,14 @@ impl<S: Shell> App<S> {
         let objects = &self.objects;
         let object =
             |id: dereth_primitives::ObjectId| objects.presence(id).and_then(|p| p.position);
+        let use_of = |id: dereth_primitives::ObjectId| {
+            let p = objects.presence(id)?;
+            Some(crate::travel::ObjectUse {
+                use_radius: objects.world.weenie(id).and_then(|w| w.pwd.use_radius),
+                setup: p.setup_id.map(|d| d.0),
+                scale: p.scale,
+            })
+        };
         let holds = |name: &str| feed::held(&objects.world, name);
         let answer = self.interaction.take_travel_answer();
         // The character's body, which a portal's reach is measured for.
@@ -182,6 +190,7 @@ impl<S: Shell> App<S> {
             fizzled: std::mem::take(&mut self.travel_fizzles) > 0,
             portal_refused: self.travel_portal_refused.take(),
             object: &object,
+            use_of: &use_of,
             hand_backs,
             holds: &holds,
             answer,

@@ -112,8 +112,12 @@ pub enum HandBacks {
 pub enum TravelTarget {
     /// A place.
     Place(Position),
-    /// An object, where it is when the journey is planned.
+    /// An object, where it is when the journey is planned. A walk that cannot get to it ends
+    /// within its use range ([`use_reach`]).
     Object(ObjectId),
+    /// A place, as near it as a walk gets within this many meters where no walk gets to it
+    /// (someone a place names: a shopkeeper behind a counter).
+    Near(Position, f32),
     /// A cell: an interior cell's middle, or a land cell's middle on the ground.
     Cell(CellId),
 }
@@ -578,6 +582,8 @@ pub struct TravelInput<'a> {
     pub portal_refused: Option<u32>,
     /// Where an object is.
     pub object: &'a dyn Fn(ObjectId) -> Option<Position>,
+    /// What a walk to use an object needs to know of it.
+    pub use_of: &'a dyn Fn(ObjectId) -> Option<ObjectUse>,
     /// The people in sight who send the character on for a token handed back.
     pub hand_backs: Vec<HandBackSeen>,
     /// An item of this name the character holds, if any.
@@ -589,6 +595,15 @@ pub struct TravelInput<'a> {
     pub body: Vec<reach::BodySphere>,
     /// Whether the character is dead: its body's forward motion is `Dead`.
     pub dead: bool,
+}
+
+/// What a walk to use an object needs to know of it: its use radius, when its description gives
+/// one, and its body (its setup and scale), whose cylinder the use is measured from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ObjectUse {
+    pub use_radius: Option<f32>,
+    pub setup: Option<u32>,
+    pub scale: f32,
 }
 
 impl std::fmt::Debug for TravelInput<'_> {
@@ -955,6 +970,9 @@ struct Trip {
     purpose: Purpose,
     target: TravelTarget,
     goal: Option<Position>,
+    /// How near the goal the last walk ends where no walk gets to it: an object's use range, or a
+    /// place's own; `None` to go to the goal itself.
+    reach: Option<f32>,
     allow: TravelAllow,
     journey: Option<Journey>,
     /// The legs as shown, the first walk's doors among them.
@@ -1064,9 +1082,22 @@ const PORTAL_REACH: f32 = 3.0;
 /// least a step must carry the body to be looked at as one.
 const LANDS_WITHIN: f32 = 5.0;
 /// An object whose own place a body cannot walk to (a shopkeeper behind a counter, someone in a
-/// booth with a window to the street) is walked to within this of it: inside the distance an
-/// object is used from.
+/// booth with a window to the street), and whose use radius is not known, is walked to within this
+/// of it: inside the distance most objects are used from.
 pub const OBJECT_REACH: f32 = 3.0;
+/// How far inside an object's use range a walk to it ends, meters: a body stops within a third of
+/// a meter of where it was walked to, and the server's last word of where it stood may lag.
+pub const USE_MARGIN: f32 = 0.5;
+
+/// How far from an object's middle a walk to use it ends: within its use radius, which a use
+/// measures between the two bodies' cylinders (`object_radius` and `body_radius` across), less
+/// [`USE_MARGIN`], and at least that margin; [`OBJECT_REACH`] when its use radius is not known.
+#[must_use]
+pub fn use_reach(use_radius: Option<f32>, object_radius: f32, body_radius: f32) -> f32 {
+    use_radius.map_or(OBJECT_REACH, |u| {
+        (u.max(0.0) + object_radius.max(0.0) + body_radius.max(0.0) - USE_MARGIN).max(USE_MARGIN)
+    })
+}
 /// The spell that sends a character to where the last portal it used sent it.
 pub const PORTAL_RECALL: u32 = 2645;
 /// The server's word that a cast fizzled (`Communication_WeenieError` code).
@@ -1480,6 +1511,8 @@ pub struct Travel {
     /// Each portal body's reach for that body, by setup and scale: `None` for one whose setup does
     /// not read.
     reaches: HashMap<(u32, u32), Option<f32>>,
+    /// Each body's cylinder radius, by setup and scale: `None` for one whose setup does not read.
+    radii: HashMap<(u32, u32), Option<f32>>,
     planning: Option<Planning>,
     /// The bound the planning keeps its dungeon regions within, where one is asked for
     /// ([`Self::bound_regions`]).
@@ -1571,6 +1604,7 @@ impl Travel {
             dats: None,
             body: Vec::new(),
             reaches: HashMap::new(),
+            radii: HashMap::new(),
             planning: None,
             region_bound: None,
             jobs: 0,
@@ -2323,10 +2357,57 @@ impl Travel {
     /// Where a target is, as the frame knows it: the planning takes it to a place to stand.
     fn goal_of(target: TravelTarget, input: &TravelInput<'_>) -> Option<Goal> {
         match target {
-            TravelTarget::Place(p) => Some(Goal::Place(p)),
+            TravelTarget::Place(p) | TravelTarget::Near(p, _) => Some(Goal::Place(p)),
             TravelTarget::Object(o) => (input.object)(o).map(Goal::Place),
             TravelTarget::Cell(c) => Some(Goal::Cell(c)),
         }
+    }
+
+    /// How near `target` a walk that cannot get to it ends: an object's use range, a place's own
+    /// reach, or `None` (to the goal itself).
+    fn reach_of(&mut self, target: TravelTarget, input: &TravelInput<'_>) -> Option<f32> {
+        match target {
+            TravelTarget::Object(o) => {
+                let used = (input.use_of)(o);
+                let object_radius = used
+                    .and_then(|u| Some((u.setup?, u.scale)))
+                    .and_then(|(setup, scale)| self.radius_of(setup, scale))
+                    .unwrap_or(0.0);
+                let body_radius = if input.body.is_empty() {
+                    &reach::HUMAN_BODY[..]
+                } else {
+                    &input.body[..]
+                }
+                .iter()
+                .map(|b| b.radius)
+                .fold(0.0, f32::max);
+                Some(use_reach(
+                    used.and_then(|u| u.use_radius),
+                    object_radius,
+                    body_radius,
+                ))
+            }
+            TravelTarget::Near(_, reach) => Some(reach),
+            TravelTarget::Place(_) | TravelTarget::Cell(_) => None,
+        }
+    }
+
+    /// The cylinder radius of a body of `setup` at `scale`; `None` when its setup does not read.
+    fn radius_of(&mut self, setup: u32, scale: f32) -> Option<f32> {
+        let key = (setup, scale.to_bits());
+        if let Some(r) = self.radii.get(&key) {
+            return *r;
+        }
+        let measured = self.dats.as_ref().and_then(|store| {
+            dereth_world_data::env_cells::static_geometry(
+                store,
+                DataId(setup),
+                &mut dereth_world_data::setup::SetupPartStats::default(),
+            )
+            .map(|g| g.radius * scale)
+        });
+        self.radii.insert(key, measured);
+        measured
     }
 
     /// The teleports the character can use now under `allow`, less those that failed on `trip`.
@@ -2370,15 +2451,15 @@ impl Travel {
     }
 
     /// Ask the planning for the journey from `from` to `to` under `allow`, less the recalls in
-    /// `disabled`; its job, or `None` with no planning. `object` says the journey ends at an
-    /// object, so a journey that is one walk ends within reach of it.
+    /// `disabled`; its job, or `None` with no planning. A journey whose last walk cannot get to
+    /// `to` ends within `reach` of it, where that is given.
     fn ask_journey(
         &mut self,
         from: &Position,
         to: Goal,
         allow: TravelAllow,
         disabled: &BTreeSet<Recall>,
-        object: bool,
+        reach: Option<f32>,
     ) -> Option<u64> {
         self.marketplace_from_places();
         let teleports = self.teleports(allow, disabled);
@@ -2435,7 +2516,7 @@ impl Travel {
             refused,
             teleports,
             hand_backs,
-            reach: object.then_some(OBJECT_REACH),
+            reach,
             // Only a drop the character lands from unhurt, or that costs it no more than its
             // share of health; none with its jump unknown.
             highest_drop: self.character.highest_drop(allow.fall_share),
@@ -2492,8 +2573,8 @@ impl Travel {
             Some(g) => (Goal::Place(g), t.allow, t.disabled.clone()),
             None => return,
         };
-        let object = matches!(t.target, TravelTarget::Object(_));
-        self.ask_trip(from, goal, allow, &disabled, object, reason, out);
+        let reach = t.reach;
+        self.ask_trip(from, goal, allow, &disabled, reach, reason, out);
     }
 
     /// Ask for the trip's journey from `from` to `goal`, and stand while it is planned.
@@ -2504,7 +2585,7 @@ impl Travel {
         goal: Goal,
         allow: TravelAllow,
         disabled: &BTreeSet<Recall>,
-        object: bool,
+        reach: Option<f32>,
         reason: Option<String>,
         out: &mut Vec<TravelCommand>,
     ) {
@@ -2524,7 +2605,7 @@ impl Travel {
             c.highest_drop(allow.fall_share),
             self.stance
         );
-        let Some(job) = self.ask_journey(from, goal, allow, disabled, object) else {
+        let Some(job) = self.ask_journey(from, goal, allow, disabled, reach) else {
             self.end(out, Some(from), Some("no_path"));
             return;
         };
@@ -3301,12 +3382,12 @@ impl Travel {
     /// Ask for the route as far toward `to` as one window holds; the body stands until it comes,
     /// and then follows it.
     fn walk_toward(&mut self, here: &Position, to: &Position, out: &mut Vec<TravelCommand>) {
-        // The walk to the object a journey goes to ends within reach of it.
+        // The walk to what a journey goes to ends within its reach: an object's use range.
         let reach = self
             .trip
             .as_ref()
-            .filter(|t| matches!(t.target, TravelTarget::Object(_)) && t.goal == Some(*to))
-            .map(|_| OBJECT_REACH)
+            .filter(|t| t.goal == Some(*to))
+            .and_then(|t| t.reach)
             .or_else(|| match self.trip.as_ref().and_then(|t| t.step.as_ref()) {
                 // A lever is used from within reach; a plate is stood on.
                 Some(Step::Lever { door, .. }) => {
@@ -3421,6 +3502,16 @@ impl Travel {
                         .shut
                         .as_ref()
                         .map_or_else(|| String::from(DOOR_SHUT), |w| format!("{DOOR_SHUT}: {w}")),
+                    _ if t.reach.is_some() && matches!(t.target, TravelTarget::Object(_)) => {
+                        format!(
+                            "no_route: no walk comes within use range of it ({:.1} m)",
+                            t.reach.unwrap_or(OBJECT_REACH)
+                        )
+                    }
+                    _ if t.reach.is_some() => format!(
+                        "no_route: no walk comes within {:.1} m of it",
+                        t.reach.unwrap_or(OBJECT_REACH)
+                    ),
                     _ if on_foot => format!(
                         "no_route: no walk was found there, and no portal known leads there \
                          ({known})"
@@ -3762,8 +3853,8 @@ impl Travel {
                     let asked = (|| {
                         let from = input.at.ok_or("no_position")?;
                         let goal = Self::goal_of(target, input).ok_or("no_target")?;
-                        let object = matches!(target, TravelTarget::Object(_));
-                        self.ask_journey(&from, goal, allow, &BTreeSet::new(), object)
+                        let reach = self.reach_of(target, input);
+                        self.ask_journey(&from, goal, allow, &BTreeSet::new(), reach)
                             .ok_or("no_world")
                     })();
                     match asked {
@@ -3801,11 +3892,11 @@ impl Travel {
                         let from = from.or(input.at).ok_or("no_position")?;
                         let goal = Self::goal_of(target, input).ok_or("no_target")?;
                         input.land.ok_or("no_world")?;
-                        let reach = match (target, near) {
-                            (TravelTarget::Object(_), near) => {
-                                Some(near.map_or(OBJECT_REACH, |n| n.max(OBJECT_REACH)))
-                            }
-                            (_, near) => near,
+                        // A walk to an object ends within its use range at the furthest, as one to
+                        // a place within the place's own reach.
+                        let reach = match (self.reach_of(target, input), near) {
+                            (Some(own), near) => Some(near.map_or(own, |n| n.max(own))),
+                            (None, near) => near,
                         };
                         let job = self.job();
                         self.planning.as_mut().ok_or("no_world")?.ask(Job::Route {
@@ -3932,13 +4023,12 @@ impl Travel {
                 Purpose::LearnRecalls => self.next_recall(&p, &mut out),
                 Purpose::Go => match Self::goal_of(target, input) {
                     Some(goal) => {
-                        let (allow, object) = self
-                            .trip
-                            .as_ref()
-                            .map_or((TravelAllow::default(), false), |t| {
-                                (t.allow, matches!(t.target, TravelTarget::Object(_)))
-                            });
-                        self.ask_trip(&p, goal, allow, &BTreeSet::new(), object, None, &mut out);
+                        let reach = self.reach_of(target, input);
+                        let allow = self.trip.as_mut().map_or(TravelAllow::default(), |t| {
+                            t.reach = reach;
+                            t.allow
+                        });
+                        self.ask_trip(&p, goal, allow, &BTreeSet::new(), reach, None, &mut out);
                     }
                     None => self.end(&mut out, Some(&p), Some("no_target")),
                 },
@@ -4745,6 +4835,7 @@ impl Trip {
             purpose,
             target,
             goal: None,
+            reach: None,
             allow,
             journey: None,
             view: Vec::new(),
@@ -7034,14 +7125,36 @@ mod tests {
             to: Position,
             fps: f64,
         ) -> (Vec<Seen>, bool) {
+            let (seen, ended) = walk_to(
+                land,
+                store,
+                from,
+                TravelTarget::Place(to),
+                &|_| None,
+                &|_| None,
+                fps,
+            );
+            (seen, ended.is_ok())
+        }
+
+        /// A trip to `target`, as [`walk`] walks one, `object` and `use_of` telling of the
+        /// objects: what it saw, and `Ok` with where it arrived or `Err` with why it failed.
+        pub(super) fn walk_to(
+            land: &Arc<DatLandSource>,
+            store: &Arc<RetailDatStore>,
+            from: Position,
+            target: TravelTarget,
+            object: &dyn Fn(ObjectId) -> Option<Position>,
+            use_of: &dyn Fn(ObjectId) -> Option<ObjectUse>,
+            fps: f64,
+        ) -> (Vec<Seen>, Result<Position, String>) {
             let mut travel = Travel::new(StoreFiles::default());
             travel.wait_for_plans = true;
             travel.request(TravelRequest::Go {
                 id: 1,
-                target: TravelTarget::Place(to),
+                target,
                 allow: TravelAllow::default(),
             });
-            let object = |_: ObjectId| None;
             let holds = |_: &str| None;
             let (mut here, mut heading) = (from, 0.0_f32);
             let (mut forward, mut walking, mut turn) = (false, false, None::<bool>);
@@ -7067,7 +7180,8 @@ mod tests {
                     player_input: false,
                     fizzled: false,
                     portal_refused: None,
-                    object: &object,
+                    object,
+                    use_of,
                     hand_backs: Vec::new(),
                     holds: &holds,
                     answer: None,
@@ -7083,18 +7197,12 @@ mod tests {
                         _ => {}
                     }
                 }
-                let events = travel.take_events();
-                if events
-                    .iter()
-                    .any(|e| matches!(e, TravelEvent::Arrived { .. }))
-                {
-                    return (seen, true);
-                }
-                if events
-                    .iter()
-                    .any(|e| matches!(e, TravelEvent::Failed { .. }))
-                {
-                    return (seen, false);
+                for e in travel.take_events() {
+                    match e {
+                        TravelEvent::Arrived { .. } => return (seen, Ok(here)),
+                        TravelEvent::Failed { reason, .. } => return (seen, Err(reason)),
+                        _ => {}
+                    }
                 }
                 if let Some(v) = travel
                     .view()
@@ -7127,7 +7235,7 @@ mod tests {
                     }
                 }
             }
-            (seen, false)
+            (seen, Err(String::from("never ended")))
         }
 
         /// How much of `way` a guide drawn by the plugin host's rule shows ahead of `here`: from
@@ -7175,6 +7283,83 @@ mod tests {
             }
             length
         }
+    }
+
+    /// Holtburg's elder shopkeeper keeps a booth no walk gets into, opening onto the street through
+    /// a window. From the street, a trip to his own spot finds no way; one to him as a place with a
+    /// reach, or to him as the object he is, ends at his window, within his use range (his own 5
+    /// metres between the two bodies); and an object used from no further than his window lets a
+    /// body come is said to be out of use range.
+    ///
+    /// Behaviour: plugins.nav.a-journey-to-a-person-named-by-a-place-ends-within-use-range-of-them
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_trip_to_holtburgs_elder_shopkeeper_ends_at_his_window_within_his_use_range() {
+        let store = Arc::new(dereth_dat::testing::open_store_or_fail());
+        let region = dereth_world_data::landblock::load_region(&store).expect("the region");
+        let land = Arc::new(DatLandSource::new(Arc::clone(&store), &region).expect("the land"));
+        let shopkeeper = Position::new(
+            CellId(0xA9B4_0141),
+            Frame::new(Vec3::new(139.234, 18.329, 94.005), Quat::IDENTITY),
+        );
+        let z = land
+            .ground_height(LandblockId(0xA9B4), 139.2, 26.0)
+            .expect("terrain");
+        let mut cell = CellId(0xA9B4_0001);
+        let mut o = Vec3::new(139.2, 26.0, z);
+        assert!(dereth_physics::landdefs::adjust_to_outside(
+            &mut cell, &mut o
+        ));
+        let street = Position::new(cell, Frame::new(o, Quat::IDENTITY));
+        let him = ObjectId(0x7A9B_4001);
+        let object = |id: ObjectId| (id == him).then_some(shopkeeper);
+        let trip = |target: TravelTarget, use_radius: Option<f32>| {
+            let use_of = |id: ObjectId| {
+                (id == him).then_some(ObjectUse {
+                    use_radius,
+                    setup: None,
+                    scale: 1.0,
+                })
+            };
+            walked::walk_to(&land, &store, street, target, &object, &use_of, 30.0).1
+        };
+        let far = |p: &Position| dereth_navigation::global_distance(p, &shopkeeper);
+        // His spot as a place: no walk gets there.
+        let ended = trip(TravelTarget::Place(shopkeeper), None);
+        assert!(ended.is_err(), "{ended:?}");
+        // As a place within 3 metres, and as himself with his 5 metres: at his window.
+        let ended = trip(TravelTarget::Near(shopkeeper, OBJECT_REACH), None).expect("arrives");
+        assert!(far(&ended) <= OBJECT_REACH + 0.5, "{}", far(&ended));
+        let ended = trip(TravelTarget::Object(him), Some(5.0)).expect("arrives");
+        assert!(
+            far(&ended) <= use_reach(Some(5.0), 0.0, 0.48) + 0.5,
+            "{}",
+            far(&ended)
+        );
+        // Used from no further than 0.6 metres, he is out of reach of every walk.
+        let ended = trip(TravelTarget::Object(him), Some(0.6));
+        assert!(
+            ended
+                .as_ref()
+                .is_err_and(|e| e.starts_with("no_route: no walk comes within use range of it")),
+            "{ended:?}"
+        );
+    }
+
+    /// An object's use range is measured between the two bodies, as a use is: a walk to it ends
+    /// within its use radius and both radii, less a margin, at least the margin; 3 metres where
+    /// its use radius is not known.
+    ///
+    /// Behaviour: plugins.nav.a-journey-to-a-person-named-by-a-place-ends-within-use-range-of-them
+    #[test]
+    fn a_walk_to_use_an_object_ends_inside_its_use_range_between_the_two_bodies() {
+        assert!((use_reach(Some(5.0), 0.3, 0.48) - 5.28).abs() < 1e-5);
+        assert!((use_reach(Some(0.0), 0.0, 0.0) - USE_MARGIN).abs() < 1e-6);
+        assert!((use_reach(Some(-0.1), 0.2, 0.2) - USE_MARGIN).abs() < 1e-6);
+        assert!((use_reach(None, 0.3, 0.48) - OBJECT_REACH).abs() < 1e-6);
     }
 
     /// A long walk over open land, through several windows of landblocks, at 10 and at 60 frames
@@ -7333,6 +7518,7 @@ mod tests {
                     fizzled: false,
                     portal_refused: None,
                     object: &object,
+                    use_of: &|_| None,
                     hand_backs: Vec::new(),
                     holds: &holds,
                     answer: None,

@@ -43,7 +43,7 @@ use dereth_client_sdk::runtime::map_places::MapPlacesBuild;
 use dereth_client_sdk::runtime::objects::ObjectStream;
 use dereth_client_sdk::runtime::travel::feed::{self, Bodies};
 use dereth_client_sdk::runtime::travel::{
-    Answered, Fetched, PlacesFrame, PublishedReading, StoreFiles, Travel, TravelCommand,
+    Answered, Fetched, ObjectUse, PlacesFrame, PublishedReading, StoreFiles, Travel, TravelCommand,
     TravelInput, TravelRequest, TravelStatus, WorldObstacle,
 };
 use dereth_client_sdk::world_data::land_source::DatLandSource;
@@ -394,6 +394,14 @@ impl RetailTravel {
             self.travel.door_answered_locked(*door);
         }
         let object = |id: ObjectId| d.objects.presence(id).and_then(|p| p.position);
+        let use_of = |id: ObjectId| {
+            let p = d.objects.presence(id)?;
+            Some(ObjectUse {
+                use_radius: model.weenie(id).and_then(|w| w.pwd.use_radius),
+                setup: p.setup_id.map(|s| s.0),
+                scale: p.scale,
+            })
+        };
         let holds = |name: &str| feed::held(model, name);
         let world = d.world.map(|n| self.world_key(n));
         let commands = self.travel.use_time(&TravelInput {
@@ -414,6 +422,7 @@ impl RetailTravel {
             fizzled: std::mem::take(&mut self.fizzles) > 0,
             portal_refused: self.portal_refused.take(),
             object: &object,
+            use_of: &use_of,
             hand_backs,
             holds: &holds,
             answer: self.answer.take(),

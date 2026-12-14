@@ -30,6 +30,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Learned places and portals now survive crashes and two clients at once.
 - Dungeon journeys now take the same ledge for a drop every time.
 - Plugins: doors now read as open once they open.
+- Plugins: journeys to a shopkeeper behind a counter now end within use range of them.
 
 ## 0.5.5 (2026-12-07)
 - Web: no more console errors on worlds that don't publish places.

@@ -336,7 +336,9 @@ end
 
 -- A journey's target: an object, a place, a cell alone, a known portal's destination, a recall's
 -- landing.
-local function journey_target(t)
+-- Where a journey goes, as the host takes it; `near` (meters) is how near a place it ends where no
+-- walk gets to the place itself.
+local function journey_target(t, near)
 	t = id_or(t)
 	if type(t) == "number" then
 		return { object = t }
@@ -347,7 +349,7 @@ local function journey_target(t)
 	if type(t) == "table" and t.cell ~= nil and t.x == nil and t.ns == nil then
 		return { cell = t.cell }
 	end
-	return { position = t }
+	return { position = t, near = near }
 end
 
 api.combat = {
@@ -447,7 +449,9 @@ api.nav = {
 	-- `nav.path_to(target, opts)`: a journey there, by walking, portals and recalls, as one
 	-- promise. `target` is an object, a place, `{ cell = 0x… }`, `{ portal = "name" }` (where a
 	-- known portal sends) or `{ recall = "lifestone" | "marketplace" | spell }` (where a recall
-	-- landed). `opts`: `portals`, `recalls` (false leaves them out), `show` (false: the host does
+	-- landed). A walk that cannot get to an object ends within its use range. `opts`: `near`
+	-- (meters: a place's own reach, as near it as a walk gets where no walk gets to it, for
+	-- someone a place names), `portals`, `recalls` (false leaves them out), `show` (false: the host does
 	-- not draw it), `hand_backs` (true: it may hand a token back, leaving the Training Academy for
 	-- good; otherwise such a journey fails at once), `max_fall_health_share` (0 to 1: the drops off
 	-- ledges may cost, together, up to that share of the character's health; 0, the default, only
@@ -456,7 +460,7 @@ api.nav = {
 	path_to = function(target, opts)
 		opts = opts or {}
 		local p = request("nav.path_to", {
-			target = journey_target(target),
+			target = journey_target(target, opts.near),
 			opts = {
 				portals = opts.portals,
 				recalls = opts.recalls,
@@ -492,7 +496,7 @@ api.nav = {
 	plan = function(target, opts)
 		opts = opts or {}
 		return request("nav.plan", {
-			target = journey_target(target),
+			target = journey_target(target, opts.near),
 			opts = {
 				portals = opts.portals,
 				recalls = opts.recalls,

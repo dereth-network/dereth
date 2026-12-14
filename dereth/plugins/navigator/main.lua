@@ -163,7 +163,7 @@ local function remember()
 	end
 	local t = nil
 	if target ~= nil and target.object == nil and target.place ~= nil then
-		t = { name = target.name, place = target.place, travel = target.travel }
+		t = { name = target.name, place = target.place, travel = target.travel, near = target.near }
 	end
 	w.nav = { id = me(), target = t, clicks = clicks, chat = C.recent, falls = R.fall_share }
 end
@@ -366,12 +366,13 @@ local function mark()
 	end
 end
 
--- Make a place (`place`) or an object (`object`, an id) the destination. Whatever this plugin had
+-- Make a place (`place`) or an object (`object`, an id) the destination; `near`, for someone a
+-- place names, how near them a journey ends where no walk gets to them. Whatever this plugin had
 -- the character traveling to before stops: it was going somewhere else.
-local function destine(name, place, travel, object)
+local function destine(name, place, travel, object, near)
 	halt()
 	way = nil
-	target = { name = name, place = place, travel = travel or place, object = object }
+	target = { name = name, place = place, travel = travel or place, object = object, near = near }
 	mark()
 	show_target()
 	sync_buttons()
@@ -379,7 +380,7 @@ local function destine(name, place, travel, object)
 end
 
 local function destine_at(l)
-	destine(l.name, l.place, l.target)
+	destine(l.name, l.place, l.target, nil, l.near)
 	say("Destination: " .. l.name .. " (" .. P.long(l.place) .. ").")
 end
 
@@ -552,7 +553,7 @@ local function go(opts)
 	if host.has("nav.journey") then
 		local id = start()
 		set_status("Going to " .. t.name .. "...")
-		R.go(to, t.name, opts, teller(id))
+		R.go(to, t.name, R.near(opts, t), teller(id))
 		follow_trail(id)
 		return
 	end
@@ -575,7 +576,7 @@ local function find_routes()
 		return
 	end
 	local t = target
-	R.plan_all(t.object or t.travel, function(plans)
+	R.plan_all(t.object or t.travel, t, function(plans)
 		for _, p in ipairs(plans) do
 			say(string.format("%s to %s: %s (about %d s).", p.way.name, t.name, R.legs_text(p.legs),
 				math.floor(p.seconds + 0.5)))
@@ -603,7 +604,7 @@ local function journey_target(rest)
 	end
 	local l = L.named(rest)
 	if l then
-		return l.target or l.place, l.name
+		return l.target or l.place, l.name, l.near
 	end
 	return nil
 end
@@ -626,7 +627,8 @@ local function restore()
 	C.recent = n.chat or {}
 	set_falls(n.falls)
 	if n.target ~= nil and n.target.place ~= nil and target == nil then
-		target = { name = n.target.name, place = n.target.place, travel = n.target.travel or n.target.place }
+		target = { name = n.target.name, place = n.target.place, travel = n.target.travel or n.target.place,
+			near = n.target.near }
 		mark()
 		show_target()
 		sync_buttons()
@@ -874,7 +876,7 @@ on("ui.selected", function(e)
 		delete(l)
 		return
 	end
-	destine(l.name, l.place, l.target)
+	destine(l.name, l.place, l.target, nil, l.near)
 	if l.saved ~= nil then
 		win:get("save_name").value = l.saved
 	end
@@ -906,7 +908,7 @@ on("ui.clicked", function(e)
 		local sel = win:get("results").selected
 		local l = type(sel) == "table" and found[sel[1]] or found[sel]
 		if l ~= nil and (target == nil or target.name ~= l.name or target.place ~= l.place) then
-			destine(l.name, l.place, l.target)
+			destine(l.name, l.place, l.target, nil, l.near)
 		end
 		go()
 	elseif e.id == "stop" then
@@ -1025,12 +1027,12 @@ commands.add("nav", "get from point A to point B: /nav <place | coordinates | fi
 			say("This client does not make journeys.")
 			return
 		end
-		local to, name = journey_target(rest)
+		local to, name, near = journey_target(rest)
 		if to == nil then
 			say("No place, coordinates, cell or portal in " .. rest .. ".")
 		elseif verb == "plan" then
 			task.spawn(function()
-				local ok, r = pawait(nav.plan(to, R.with_falls()))
+				local ok, r = pawait(nav.plan(to, R.with_falls({ near = near })))
 				local line = ok and string.format("To %s: %s (about %d s).", name, R.legs_text(r.legs), math.floor(r.seconds + 0.5))
 					or ("No way to " .. name .. ": " .. tostring(r) .. ".")
 				say(line)
@@ -1039,7 +1041,7 @@ commands.add("nav", "get from point A to point B: /nav <place | coordinates | fi
 		else
 			local id = start()
 			set_status("Going to " .. name .. "...")
-			R.go(to, name, nil, teller(id))
+			R.go(to, name, { near = near }, teller(id))
 			follow_trail(id)
 		end
 	elseif verb == "route" and words[2] then

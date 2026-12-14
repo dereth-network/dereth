@@ -2646,6 +2646,12 @@ impl PluginRun {
         self.travel.last_allow()
     }
 
+    /// Where the last journey a plugin asked for went, as the travel was given it.
+    #[must_use]
+    pub fn last_journey_target(&self) -> Option<dereth_client_runtime::travel::TravelTarget> {
+        self.travel.last_target()
+    }
+
     /// The messages the client sent for the plugins, as the requests themselves, in order.
     #[must_use]
     pub fn requests(&self) -> &[Request] {

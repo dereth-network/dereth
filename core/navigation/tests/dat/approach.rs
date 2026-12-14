@@ -100,3 +100,24 @@ fn a_route_to_holtburgs_elder_shopkeeper_ends_outside_his_window_from_the_street
         );
     }
 }
+
+/// Behaviour: plugins.nav.a-journey-to-a-person-named-by-a-place-ends-within-use-range-of-them
+#[test]
+fn a_route_to_holtburgs_elder_shopkeepers_own_spot_finds_none_and_one_within_his_use_range_ends_at_his_window(
+) {
+    let mut d = outdoors(0xA9B4, 1);
+    let street = ground(&d, 0xA9B4, 139.2, 26.0);
+    // His own spot, as a place with no reach: no walk gets there.
+    assert!(
+        d.nav.plan(&street, &shopkeeper()).is_err(),
+        "a walk into his booth"
+    );
+    // Within his use range (5 m between the two bodies): at his window.
+    let reach = dereth_client_runtime::travel::use_reach(Some(5.0), 0.3, 0.48);
+    let route = d
+        .nav
+        .plan_near(&street, &shopkeeper(), reach)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(route.goal_offset <= reach, "{}", route.goal_offset);
+    assert!(walk_along(&mut d, &route), "the route is walked");
+}

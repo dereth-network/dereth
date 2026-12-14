@@ -926,9 +926,24 @@ impl Call<'_, '_> {
             )?));
         }
         if !args.get("position").is_nil() {
-            return Ok(TravelTarget::Place(crate::places::from_value(
-                args.get("position"),
-            )?));
+            let at = crate::places::from_value(args.get("position"))?;
+            // Someone a place names (a shopkeeper behind a counter): as near as a walk gets,
+            // within `near` meters.
+            return match args.get("near") {
+                v if v.is_nil() => Ok(TravelTarget::Place(at)),
+                v => v
+                    .as_f64()
+                    .filter(|n| *n > 0.0 && *n <= MAX_NEAR)
+                    .map(|n| {
+                        #[allow(clippy::cast_possible_truncation)] // LINT-OK: metres up to 50
+                        TravelTarget::Near(at, n as f32)
+                    })
+                    .ok_or_else(|| {
+                        bad(format!(
+                            "a journey's near is metres, more than 0 and at most {MAX_NEAR}"
+                        ))
+                    }),
+            };
         }
         if let Some(cell) = args.get("cell").as_i64() {
             return u32::try_from(cell)

@@ -22,6 +22,10 @@ local L = {}
 L.TYPES = { "all", "town", "landmark", "dungeon", "destination", "portal", "lifestone", "vendor", "npc",
 	"house", "recall", "saved" }
 
+-- How near a person a place names a journey ends where no walk gets to them, meters: the distance
+-- most people are used from.
+L.USE_NEAR = 3
+
 -- The kinds of the client's places each type lists.
 local PLACE_KINDS = {
 	town = { "town" },
@@ -129,7 +133,10 @@ local function client_places(want, kind, out, limit)
 					if t == "house" and e.owner ~= nil then
 						n = e.owner .. "'s " .. string.lower(e.name)
 					end
-					table.insert(out, { name = n, type = t, place = P.plain(e.at), source = e.source, far = e.far })
+					-- Someone at a place (a shopkeeper behind a counter) is gone to within use range.
+					local near = (t == "vendor" or t == "npc") and L.USE_NEAR or nil
+					table.insert(out, { name = n, type = t, place = P.plain(e.at), source = e.source, far = e.far,
+						near = near })
 				end
 			end
 		end

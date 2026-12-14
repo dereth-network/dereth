@@ -572,6 +572,8 @@ pub struct ScriptedTravel {
     requests: VecDeque<TravelRequest>,
     /// What the last journey asked for was allowed.
     last_allow: Option<TravelAllow>,
+    /// Where the last journey asked for went, as the travel was given it.
+    last_target: Option<TravelTarget>,
     trip: Option<Trip>,
     /// What it told this frame, and the journey in progress, for the next frame's hook.
     pub status: TravelStatus,
@@ -589,6 +591,7 @@ impl Default for ScriptedTravel {
             recalls: Vec::new(),
             requests: VecDeque::new(),
             last_allow: None,
+            last_target: None,
             trip: None,
             status: TravelStatus::default(),
             moves: Vec::new(),
@@ -657,6 +660,12 @@ impl ScriptedTravel {
     #[must_use]
     pub fn last_allow(&self) -> Option<TravelAllow> {
         self.last_allow
+    }
+
+    /// Where the last journey asked for went, as the travel was given it.
+    #[must_use]
+    pub fn last_target(&self) -> Option<TravelTarget> {
+        self.last_target
     }
 
     /// Ask something of the travel, taken up at the next step.
@@ -860,6 +869,7 @@ impl ScriptedTravel {
                 }
                 TravelRequest::Go { id, target, allow } => {
                     self.last_allow = Some(allow);
+                    self.last_target = Some(target);
                     if self.trip.is_some() {
                         self.end(&mut events, now, here.as_ref(), Some("replaced"));
                     }
@@ -976,7 +986,7 @@ impl ScriptedTravel {
 
     fn target(&self, target: TravelTarget, places: &ScriptedPlaces) -> Option<Position> {
         match target {
-            TravelTarget::Place(p) => Some(p),
+            TravelTarget::Place(p) | TravelTarget::Near(p, _) => Some(p),
             TravelTarget::Object(o) => places.objects.get(&o.0).copied(),
             TravelTarget::Cell(_) => None,
         }
