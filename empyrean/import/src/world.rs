@@ -6,6 +6,7 @@
 //! empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]... [--captures <folder>]
 //! empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]... [--captures <folder>]
 //! empyrean-import world plan --world <world.toml> [--previous <manifest.json>]
+//! empyrean-import world diff --world <world.toml> --against <world.toml> [--dumps <folder>]
 //! empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>
 //! empyrean-import world cutover --pack <world.pack> --shard <shard database>
 //! ```
@@ -896,7 +897,7 @@ fn run_build(args: &[String]) -> Result<bool, String> {
     Ok(true)
 }
 
-const USAGE: &str = "usage: empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]... [--captures <folder>] [--land <folder> [--report <file>]]\n       empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]... [--captures <folder>]\n       empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]... [--captures <folder>]\n       empyrean-import world plan --world <world.toml> [--previous <manifest.json>]\n       empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>\n       empyrean-import world cutover --pack <world.pack> --shard <shard database>";
+const USAGE: &str = "usage: empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]... [--captures <folder>] [--land <folder> [--report <file>]]\n       empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]... [--captures <folder>]\n       empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]... [--captures <folder>]\n       empyrean-import world plan --world <world.toml> [--previous <manifest.json>]\n       empyrean-import world diff --world <world.toml> --against <world.toml> [--dumps <folder>]\n       empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>\n       empyrean-import world cutover --pack <world.pack> --shard <shard database>";
 
 /// `empyrean-import world ...`.
 pub fn run(args: &[String]) -> ExitCode {
@@ -905,6 +906,7 @@ pub fn run(args: &[String]) -> ExitCode {
         Some("build") => run_build(&args[1..]),
         Some("release") => release::run(&args[1..]),
         Some("plan") => release::run_plan(&args[1..]),
+        Some("diff") => diff::run(&args[1..]),
         Some("cutover") => cutover::run(&args[1..]),
         _ => Err(USAGE.into()),
     };
@@ -919,6 +921,7 @@ pub fn run(args: &[String]) -> ExitCode {
 }
 
 pub mod cutover;
+pub mod diff;
 pub mod digest;
 pub mod release;
 pub mod restores;

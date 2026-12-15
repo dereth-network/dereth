@@ -163,6 +163,20 @@ pub struct Inputs {
 /// # Errors
 /// A world file or lineage that doesn't read, and a file that doesn't.
 pub fn inputs_of(world: &Path) -> Result<Inputs, String> {
+    layers_of(world).map(|(inputs, _)| inputs)
+}
+
+/// Each layer's own digest, by its id: its digest's text without the `below` line, so it moves
+/// when the layer's own files do and not when a layer below it does.
+///
+/// # Errors
+/// What [`inputs_of`] finds.
+pub fn own_digests(world: &Path) -> Result<Vec<(String, String)>, String> {
+    layers_of(world).map(|(i, own)| i.layers.into_iter().map(|l| l.id).zip(own).collect())
+}
+
+/// [`inputs_of`], and each layer's own digest ([`own_digests`]).
+fn layers_of(world: &Path) -> Result<(Inputs, Vec<String>), String> {
     let dir = world.parent().unwrap_or(Path::new("."));
     let lineage =
         Lineage::read_world_file::<Ac1World>(&DiskStore, world).map_err(|e| e.to_string())?;
@@ -177,15 +191,18 @@ pub fn inputs_of(world: &Path) -> Result<Inputs, String> {
         .and_then(|v| u64::try_from(v).ok())
         .ok_or_else(|| format!("{}: no format_version", world.display()))?;
     let mut layers = Vec::with_capacity(lineage.layers.len());
+    let mut owns = Vec::with_capacity(lineage.layers.len());
     let mut below: Option<String> = None;
     for def in &lineage.layers {
-        let mut text = format!("{LAYER}\nlayer {}\n", def.id);
+        let head = format!("{LAYER}\nlayer {}\n", def.id);
+        let mut own = String::new();
+        let mut text = head.clone();
         let mut files: Vec<PathBuf> = Vec::new();
         match &below {
             None => {
-                text.push_str("world ");
-                text.push_str(&canonical(&toml::Value::Table(world_part(&file))));
-                text.push('\n');
+                own.push_str("world ");
+                own.push_str(&canonical(&toml::Value::Table(world_part(&file))));
+                own.push('\n');
                 files.extend(
                     BASE_FILES
                         .iter()
@@ -199,13 +216,15 @@ pub fn inputs_of(world: &Path) -> Result<Inputs, String> {
             }
         }
         for f in &files {
-            line(&mut text, dir, f)?;
+            line(&mut own, dir, f)?;
         }
         for pack in &def.packs {
             for rel in pack_files(pack)? {
-                line(&mut text, dir, &pack.join(rel))?;
+                line(&mut own, dir, &pack.join(rel))?;
             }
         }
+        text.push_str(&own);
+        owns.push(hex(&Sha256::digest(format!("{head}{own}").as_bytes())));
         let digest = hex(&Sha256::digest(text.as_bytes()));
         layers.push(LayerInputs {
             id: def.id.clone(),
@@ -219,11 +238,14 @@ pub fn inputs_of(world: &Path) -> Result<Inputs, String> {
         below = Some(digest);
     }
     let land = land_of(dir, &file)?;
-    Ok(Inputs {
-        format_version,
-        layers,
-        land,
-    })
+    Ok((
+        Inputs {
+            format_version,
+            layers,
+            land,
+        },
+        owns,
+    ))
 }
 
 /// What of the world file the base's digest covers: all of it but `lineage`, which the layers

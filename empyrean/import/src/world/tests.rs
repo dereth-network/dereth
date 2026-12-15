@@ -5168,3 +5168,107 @@ fn a_records_step_is_carried_in_the_recipe_and_its_capture_checked() {
         checks[1].errors()
     );
 }
+
+/// `world diff` names each layer whose own files change, new or removed, with what its folded
+/// world adds, removes and changes against the base's, by kind, then the newest layer, which
+/// every change below it reaches; a layer whose world doesn't fold says so with its error; two
+/// copies of one world change nothing.
+#[test]
+fn a_changes_diff_names_its_layers_and_what_their_worlds_change() {
+    use super::diff::{diff, markdown, Counts, Own};
+    let dir = Scratch::new("diff");
+    let rows = |value: u32| format!("[[weenie]]\nclass = 11\nint = {{ Value = {value} }}\n");
+    let (five, six) = (rows(5), rows(6));
+    let base = world(
+        &dir.0.join("base"),
+        &sample(),
+        &[
+            ("1999-12-sudden-season", Some(five.as_str())),
+            ("2000-01-dark-thaw", None),
+        ],
+    );
+    let same = diff(&base, &base, None).expect("diffs");
+    assert!(same.layers.is_empty() && same.newest.is_none(), "{same:?}");
+    assert!(markdown(&same).contains("No layer's files change."));
+
+    let head = world(
+        &dir.0.join("head"),
+        &sample(),
+        &[
+            ("1999-12-sudden-season", Some(six.as_str())),
+            ("2000-01-dark-thaw", None),
+            (
+                "2000-02-shadows",
+                Some("[[weenie]]\nclass = 12\nint = { Value = 9 }\n"),
+            ),
+        ],
+    );
+    let d = diff(&head, &base, None).expect("diffs");
+    type Named<'a> = (&'a str, Own, Vec<(&'a str, Counts)>);
+    let got: Vec<Named> = d
+        .layers
+        .iter()
+        .map(|l| {
+            (
+                l.id.as_str(),
+                l.own,
+                l.world.iter().map(|(k, c)| (k.as_str(), *c)).collect(),
+            )
+        })
+        .collect();
+    let changed = |n| Counts {
+        changed: n,
+        ..Counts::default()
+    };
+    assert_eq!(
+        got,
+        [
+            (
+                "1999-12-sudden-season",
+                Own::Changed,
+                vec![("weenie", changed(1))]
+            ),
+            ("2000-02-shadows", Own::Added, vec![("weenie", changed(2))]),
+        ]
+    );
+    // The newest layer is named already.
+    assert!(d.newest.is_none());
+    let text = markdown(&d);
+    assert!(text.contains("2 of 4 layers' own files change."), "{text}");
+    assert!(
+        text.contains("| `1999-12-sudden-season` | changed | weenie: 1 changed |"),
+        "{text}"
+    );
+
+    // Back the other way the new layer is the base's alone, and the newest layer reaches it.
+    let back = diff(&base, &head, None).expect("diffs");
+    assert_eq!(back.layers[1].own, Own::Removed);
+    let newest = back.newest.expect("the newest layer");
+    assert_eq!(
+        (newest.id.as_str(), newest.own),
+        ("2000-01-dark-thaw", Own::Same)
+    );
+    assert_eq!(newest.world.get("weenie"), Some(&changed(1)));
+
+    // A row the fold refuses: the layer doesn't fold, and says why.
+    let broken = world(
+        &dir.0.join("broken"),
+        &sample(),
+        &[
+            (
+                "1999-12-sudden-season",
+                Some("[[rules]]\nformulas = { teleporting_cows = true }\n"),
+            ),
+            ("2000-01-dark-thaw", None),
+        ],
+    );
+    let d = diff(&broken, &base, None).expect("diffs");
+    assert!(
+        d.layers[0]
+            .errors
+            .iter()
+            .any(|e| e.contains("teleporting_cows")),
+        "{d:?}"
+    );
+    assert!(markdown(&d).contains("doesn't fold: "), "{}", markdown(&d));
+}
