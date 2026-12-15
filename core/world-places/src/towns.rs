@@ -14,6 +14,9 @@
 //!    within [`SPREAD`] landblocks of each other, a name shaped as a portal's to a place is kept over
 //!    a bare one, then the one more portals lead to, and a named landmark is kept over both.
 //!
+//! A point of interest named `Start: <area>`, where a world that says so starts new characters, is
+//! no landmark.
+//!
 //! A drop point outdoors with at least [`VENDORS`] vendors placed within a landblock of it is a
 //! town; a named landmark that is not is kept as a landmark, and a name read from portals alone is
 //! not kept. The vendors are what confirm a bare name: without them it is any portal's name.
@@ -119,6 +122,11 @@ pub fn find(
     // The database's named landmarks, one per portal named (its fullest name).
     let mut marks: BTreeMap<u32, (String, Spot)> = BTreeMap::new();
     for l in content.landmarks() {
+        // A world that starts new characters at its points of interest names each `Start:
+        // <area>`: where a character starts, not a place.
+        if l.name.trim_start().starts_with("Start:") {
+            continue;
+        }
         let Some(w) = weenie(l.wcid) else { continue };
         let Some(at) = destination(&w, &Spot::at(0, [0.0; 3])) else {
             continue;

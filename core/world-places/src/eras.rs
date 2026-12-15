@@ -1,7 +1,8 @@
 //! Where each era's public world database is published, and how a copy of it is named in a cache.
 //!
-//! Every era is a layer of `empyrean-world` (`dereth-network/empyrean-world`), the world a Dereth
-//! server hosts: the world SQL its newest release's manifest names for the layer, zipped
+//! Every era is a layer of the world a Dereth server hosts, `empyrean-world`
+//! (`dereth-network/empyrean-world`) for the three AC1 eras and `empyrean-world-newdereth` for New
+//! Dereth: the world SQL its newest release's manifest names for the layer, zipped
 //! ([`Form::Layer`]).
 //!
 //! | Era | Layer | Until a release zips its world SQL |
@@ -9,11 +10,11 @@
 //! | end of retail | `2014-05-may-patch`, its checkpoint | the dump it is converted from: ACE's world database with its patches (`ACEmulator/ACE-World-16PY-Patches`), pinned with the SHA-256 of its zip |
 //! | Infiltration | `2005-02-infiltration`, its checkpoint | ACE's February 2005 world database (`ACEmulator/ACE-World-16PY`), pinned the same way |
 //! | Launch | `base` | the base layer's world SQL (`base.world.sql`) in one `empyrean-world` release, pinned with the SHA-256 of the SQL |
-//! | New Dereth | its own world (`dereth-network/empyrean-world-newdereth`) | none yet |
+//! | New Dereth | `2026-12-emergence`, Emergence, its own world's written layer | the layer's world SQL (`2026-12-emergence.world.sql`) in one `empyrean-world-newdereth` release, pinned with the SHA-256 of the SQL |
 //!
 //! A copy is kept as one file per release: a layer's zip as it came, `<asset prefix><tag>.sql.zip`,
 //! the release being the one holding it; the dumps' SQL under its own name, so a cache a server's
-//! import tool keeps holds the same files under the same names; the base's unzipped SQL as
+//! import tool keeps holds the same files under the same names; a layer's unzipped SQL as
 //! `<asset prefix><tag>.sql`.
 
 use dereth_primitives::EraId;
@@ -104,9 +105,26 @@ const fn layer_of(
     layer: &'static str,
     fallback: &'static EraDatabase,
 ) -> EraDatabase {
+    layer_in(
+        "dereth-network/empyrean-world",
+        era,
+        asset_prefix,
+        layer,
+        fallback,
+    )
+}
+
+/// A layer of the world released in `repository`, read through its newest release's manifest.
+const fn layer_in(
+    repository: &'static str,
+    era: EraId,
+    asset_prefix: &'static str,
+    layer: &'static str,
+    fallback: &'static EraDatabase,
+) -> EraDatabase {
     EraDatabase {
         era,
-        repository: "dereth-network/empyrean-world",
+        repository,
         asset_prefix,
         tag: "",
         sha256: "",
@@ -137,22 +155,31 @@ pub const INFILTRATION: EraDatabase = layer_of(
 pub const LAUNCH: EraDatabase =
     layer_of(EraId::Launch, "empyrean-world-base-", "base", &LAUNCH_SQL);
 
-/// New Dereth, Emergence: its world database (`dereth-network/empyrean-world-newdereth`), a built
-/// world's zip; nothing is released in that form yet.
-pub const NEW_DERETH: EraDatabase = EraDatabase {
+/// Emergence's world SQL in one `empyrean-world-newdereth` release, unzipped: what New Dereth
+/// reads until a release zips it.
+pub const NEW_DERETH_SQL: EraDatabase = EraDatabase {
     era: EraId::NewDereth,
     repository: "dereth-network/empyrean-world-newdereth",
-    asset_prefix: "empyrean-world-newdereth-",
-    tag: "",
-    sha256: "",
-    form: Form::BuiltWorld,
-    asset: "",
+    asset_prefix: "empyrean-world-newdereth-2026-12-emergence-",
+    tag: "v0.1.5",
+    sha256: "fc579488592c9a10d923a1f88f61d9671a76822cc86e5d6221b5050347a4e59a",
+    form: Form::Sql,
+    asset: "2026-12-emergence.world.sql",
     layer: "",
     fallback: None,
 };
 
-/// Every era's database that has a release.
-pub const ALL: [EraDatabase; 3] = [LAUNCH, INFILTRATION, EOR];
+/// New Dereth, Emergence: `empyrean-world-newdereth`'s written layer.
+pub const NEW_DERETH: EraDatabase = layer_in(
+    "dereth-network/empyrean-world-newdereth",
+    EraId::NewDereth,
+    "empyrean-world-newdereth-2026-12-emergence-",
+    "2026-12-emergence",
+    &NEW_DERETH_SQL,
+);
+
+/// Every era's database.
+pub const ALL: [EraDatabase; 4] = [LAUNCH, INFILTRATION, EOR, NEW_DERETH];
 
 impl EraDatabase {
     /// The database of `era`.
@@ -297,16 +324,19 @@ mod tests {
             (EraId::Launch, &LAUNCH, "base"),
             (EraId::Infiltration, &INFILTRATION, "2005-02-infiltration"),
             (EraId::Eor, &EOR, "2014-05-may-patch"),
+            (EraId::NewDereth, &NEW_DERETH, "2026-12-emergence"),
         ] {
             assert_eq!(EraDatabase::of(era), db);
-            assert_eq!(
-                (db.form, db.layer, db.world()),
-                (Form::Layer, layer, "empyrean-world")
-            );
+            let world = if era == EraId::NewDereth {
+                "empyrean-world-newdereth"
+            } else {
+                "empyrean-world"
+            };
+            assert_eq!((db.form, db.layer, db.world()), (Form::Layer, layer, world));
             assert!(!db.pinned());
             assert_eq!(
                 db.kept_file("v0.1.2"),
-                format!("empyrean-world-{layer}-v0.1.2.sql.zip")
+                format!("{world}-{layer}-v0.1.2.sql.zip")
             );
             assert!(db.fallback.is_some_and(EraDatabase::pinned));
         }
@@ -333,12 +363,12 @@ mod tests {
             LAUNCH_SQL.sql_name("v0.1.1"),
             "empyrean-world-base-v0.1.1.sql"
         );
-        assert!(!NEW_DERETH.pinned());
-        assert!(NEW_DERETH.is_world_asset("empyrean-world-newdereth-3c564fdf.zip", "v0.3.0"));
-        assert!(
-            !NEW_DERETH.is_world_asset("empyrean-world-newdereth-3c564fdf-source.zip", "v0.3.0")
+        assert_eq!(
+            NEW_DERETH_SQL.download_url(NEW_DERETH_SQL.tag),
+            "https://github.com/dereth-network/empyrean-world-newdereth/releases/download/v0.1.5/2026-12-emergence.world.sql"
         );
-        assert!(NEW_DERETH.is_sql_member("empyrean-world-newdereth/world.sql", "v0.3.0"));
+        assert!(NEW_DERETH_SQL.is_world_asset("2026-12-emergence.world.sql", "v0.1.5"));
+        assert!(!NEW_DERETH_SQL.is_world_asset("2026-12-emergence.pack", "v0.1.5"));
     }
 
     /// A folder keeps the newest release of a layer's world SQL it holds, by version and not by

@@ -547,11 +547,18 @@ mod tests {
         }
     }
 
-    /// A database following its newest release of a built world's zip, as New Dereth's is.
+    /// A database following its newest release of a built world's zip.
     fn newest_built() -> EraDatabase {
         EraDatabase {
+            era: dereth_primitives::EraId::NewDereth,
+            repository: "a/world",
             asset_prefix: "a-world-",
-            ..dereth_world_places::eras::NEW_DERETH
+            tag: "",
+            sha256: "",
+            form: dereth_world_places::eras::Form::BuiltWorld,
+            asset: "",
+            layer: "",
+            fallback: None,
         }
     }
 

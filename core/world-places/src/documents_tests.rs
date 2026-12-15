@@ -381,6 +381,8 @@ fn a_portal_says_whom_it_admits_and_when_it_stands() {
     assert_eq!(requires(8), only("-", "-", "-"));
 }
 
+/// A town is a named landmark, or a named drop point vendors stand round; a point of interest
+/// named `Start: <area>` is where new characters start, and no place.
 #[test]
 fn towns_are_named_landmarks_and_the_named_drop_points_vendors_stand_round() {
     let holtburg = Spot::at(0xA9B4_0019, [84.0, 7.1, 94.0]);
@@ -411,7 +413,16 @@ fn towns_are_named_landmarks_and_the_named_drop_points_vendors_stand_round() {
             "Lonely Hut",
             Some(Spot::at(0x2020_0001, [1.0; 3])),
         ))
+        // Where new characters start, in a world whose start markers are its points of
+        // interest: no place, and no name for the portal it is beside.
+        .with_weenie(portal(
+            10,
+            "Gateway",
+            Some(Spot::at(0xA9B4_0021, [90.0, 9.0, 94.0])),
+        ))
         .with_landmark("Holtburg", 1)
+        .with_landmark("Start: Holtburg", 1)
+        .with_landmark("Start: Holtburg #2", 10)
         .with_landmark("Bandit Castle", 2);
     let mut guid = 100;
     let mut place = |w: WorldContent, wcid: u32, cell: u32| {

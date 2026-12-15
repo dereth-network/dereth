@@ -31,8 +31,14 @@ pub const RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
 /// The most requests that wait at once for packages being built; any more are told to come back.
 pub const MAX_WAITING: usize = 64;
 
-/// The name the documents give the world: the package is the era's, not any one world's.
-const WORLD: &str = "Dereth";
+/// The name the documents give the world: the package is the era's, not any one world's, so it
+/// is the game's world of the era, Dereth or New Dereth.
+fn world_of(era: EraId) -> &'static str {
+    match era {
+        EraId::NewDereth => "New Dereth",
+        _ => "Dereth",
+    }
+}
 
 /// One era's package: its two documents, as the client's stores read them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,7 +207,7 @@ fn fetch_and_build(era: EraId, cache: &std::path::Path, log: &Log) -> Result<Pac
         log.line(&format!("places {}: {line}", era.name()));
     })?;
     let content = dereth_places::read_database(EraDatabase::of(era), &path)?;
-    let docs = WorldPlaces::of(&content).documents(WORLD, Source::Hint);
+    let docs = WorldPlaces::of(&content).documents(world_of(era), Source::Hint);
     log.line(&format!(
         "places {}: built from {tag} ({} and {} bytes)",
         era.name(),
@@ -261,6 +267,14 @@ mod tests {
     use std::sync::mpsc;
 
     #[test]
+    fn an_eras_package_names_its_games_world() {
+        assert_eq!(world_of(EraId::NewDereth), "New Dereth");
+        for era in [EraId::Launch, EraId::Infiltration, EraId::Eor] {
+            assert_eq!(world_of(era), "Dereth");
+        }
+    }
+
+    #[test]
     fn a_places_path_names_an_era_and_a_document_or_is_unknown() {
         let doc = |e, d| Some(Route::Document(e, d));
         assert_eq!(
@@ -270,6 +284,10 @@ mod tests {
         assert_eq!(
             route("/places/infiltration/places?x=1"),
             doc(EraId::Infiltration, Document::Places)
+        );
+        assert_eq!(
+            route("/places/newdereth/places"),
+            doc(EraId::NewDereth, Document::Places)
         );
         assert_eq!(
             route("/relay/places/launch/portals/"),

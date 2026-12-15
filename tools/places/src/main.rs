@@ -9,20 +9,20 @@
 //! **Must never** write anywhere but the cache folder and the folder it is given.
 //!
 //! ```text
-//! dereth-places build --era <launch|infiltration|eor> [--sql <dump.sql | release.zip>] [--cache <folder>]
+//! dereth-places build --era <launch|infiltration|eor|newdereth> [--sql <dump.sql | release.zip>] [--cache <folder>]
 //!                     [--out <folder>] [--world <name>] [--source hint|published]
 //! dereth-places fetch --era <era> [--cache <folder>]
 //! ```
 //!
-//! - `fetch` downloads the era's database ([`dereth_world_places::eras`]): its `empyrean-world`
-//!   layer's world SQL, zipped, where the newest release's manifest names it, checked against the
-//!   SHA-256 of the SQL the manifest names and kept as it came; until a release zips it, the
-//!   pinned database the layer falls back on (the checkpoints' dumps, the base's SQL), checked
-//!   against its pinned SHA-256. A release already in the cache is not downloaded again.
+//! - `fetch` downloads the era's database ([`dereth_world_places::eras`]): its layer's world SQL
+//!   (`empyrean-world`'s, or `empyrean-world-newdereth`'s for New Dereth), zipped, where the
+//!   newest release's manifest names it, checked against the SHA-256 of the SQL the manifest names
+//!   and kept as it came; until a release zips it, the pinned database the layer falls back on
+//!   (the checkpoints' dumps, a layer's unzipped SQL), checked against its pinned SHA-256. A release already in the cache is not downloaded again.
 //! - `build` reads the era's database (the cached copy, fetched first when it is not there, or the
 //!   dump or zip `--sql` names) and writes `portals.tsv` and `places.tsv` into `--out`
 //!   (default `places-<era>` in the current folder). `--world` names the world the documents are
-//!   of (default `Dereth`); `--source` says where their knowledge came from (default `hint`: a
+//!   of (default `Dereth`, `New Dereth` for its era); `--source` says where their knowledge came from (default `hint`: a
 //!   world built from the public database may have changed it).
 //! - The cache is the per-user folder that Empyrean's import tool keeps the same databases in,
 //!   under the same names: `%LOCALAPPDATA%\Empyrean\world-database` on Windows,
@@ -44,9 +44,9 @@ use dereth_world_places::Source;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: dereth-places build --era launch|infiltration|eor [--sql <dump.sql | release.zip>] [--cache <folder>]\n\
+        "usage: dereth-places build --era launch|infiltration|eor|newdereth [--sql <dump.sql | release.zip>] [--cache <folder>]\n\
          \x20                          [--out <folder>] [--world <name>] [--source hint|published]\n\
-         \x20      dereth-places fetch --era launch|infiltration|eor [--cache <folder>]"
+         \x20      dereth-places fetch --era launch|infiltration|eor|newdereth [--cache <folder>]"
     );
     ExitCode::from(2)
 }
@@ -205,7 +205,11 @@ fn build(o: &Options) -> Result<(), String> {
         .out
         .clone()
         .unwrap_or_else(|| PathBuf::from(format!("places-{}", era.name())));
-    let world = o.world.as_deref().unwrap_or("Dereth");
+    let world = o.world.as_deref().unwrap_or(if era == EraId::NewDereth {
+        "New Dereth"
+    } else {
+        "Dereth"
+    });
     let b = dereth_places::build(&content, world, o.source.unwrap_or(Source::Hint), &out)?;
     println!(
         "{}: {} portals ({} spawned), {} places, {} towns and {} landmarks into {} (read in {:.1}s, built in {:.1}s)",

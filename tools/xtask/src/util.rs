@@ -435,7 +435,11 @@ pub fn world_database_shortfall() -> Vec<String> {
             "no world-database folder (set DERETH_TEST_WORLD_DATABASES, or LOCALAPPDATA/HOME)",
         )),
         Some(dir) => {
-            for db in dereth_world_places::eras::ALL {
+            // The acceptance walks the AC1 eras; New Dereth's database is not among what it reads.
+            for db in dereth_world_places::eras::ALL
+                .iter()
+                .filter(|db| db.era.name() != "newdereth")
+            {
                 let era = db.era.name();
                 let names: Vec<String> = std::fs::read_dir(&dir)
                     .into_iter()
