@@ -11,6 +11,7 @@ release's own section, dated, and opens a new empty one in the same commit as th
 refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+- Kept in step with Dereth 0.5.6; no new editor features.
 
 ## 0.3.6 (2026-12-07)
 - macOS, wgpu renderer: the editor window no longer starts gray on multi-display Macs, and wide-color displays show true colors.
