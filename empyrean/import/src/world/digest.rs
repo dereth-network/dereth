@@ -116,6 +116,7 @@ pub fn restore_of(r: &dereth_pack::lineage::Restore) -> RestoreRecipe {
                 RestoreStep::UpTo { iteration, held } => {
                     json!({ "up_to": iteration, "held": held })
                 }
+                RestoreStep::Records { ids, from } => json!({ "records": ids, "from": from }),
             })
             .collect();
         files.insert(name.clone(), json!({ "base": f.base, "steps": steps }));

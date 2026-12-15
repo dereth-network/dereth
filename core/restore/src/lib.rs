@@ -58,6 +58,9 @@ pub enum RestoreError {
     /// A landblock info an adds step had to look into will not decode.
     #[error("landblock info {id}: {why}")]
     Info { id: DataId, why: String },
+    /// A record a records step names that its capture doesn't hold.
+    #[error("{id}: not in the capture")]
+    Lacks { id: DataId },
 }
 
 /// What one step did.
@@ -271,6 +274,31 @@ impl<'a> Composer<'a> {
             self.held.insert(id.raw(), Held::From { file: at, hash });
             step.taken += 1;
             if self.cell && is_info(id.raw()) && self.flag_land(land_of(id.raw()))? {
+                step.flagged += 1;
+            }
+        }
+        Ok(step)
+    }
+
+    /// The records `ids` as `file` holds them, whatever their version: a state the month's own
+    /// captures don't hold, from the nearest capture that does. A block whose land record says it
+    /// has no info, and that gains one here, has the flag set.
+    ///
+    /// # Errors
+    /// A record `file` doesn't hold, or one that will not read.
+    pub fn records(&mut self, file: &'a DatFile, ids: &[u32]) -> Result<Step, RestoreError> {
+        let at = self.add_file(file);
+        let mut step = Step::default();
+        for &raw in ids {
+            let id = DataId(raw);
+            if file.base_entry(id).is_none() {
+                return Err(RestoreError::Lacks { id });
+            }
+            let hash = record_hash(&file.read(id)?);
+            self.note_version(raw, hash);
+            self.held.insert(raw, Held::From { file: at, hash });
+            step.taken += 1;
+            if self.cell && is_info(raw) && self.flag_land(land_of(raw))? {
                 step.flagged += 1;
             }
         }

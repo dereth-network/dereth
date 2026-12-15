@@ -114,7 +114,10 @@
 //! # patches/1999-11-launch/restore.toml
 //! [portal]
 //! base = 2112                                    # the base pair's file of this iteration
-//! steps = [{ whole = "portal-1999-10-09" }]      # a whole capture: the month's records are its
+//! steps = [
+//!   { whole = "portal-1999-10-09" },             # a whole capture: the month's records are its
+//!   { records = [0x13000000], from = "portal-2002-01-03" }, # these, as that capture holds them
+//! ]
 //!
 //! [cell]
 //! base = 1593
@@ -208,6 +211,9 @@ pub enum RestoreStep {
     /// Each record at its newest version among the base's and the `held` captures', no later
     /// than `iteration`.
     UpTo { iteration: u32, held: Vec<String> },
+    /// The named records as the capture `from` holds them, whatever their version: a state the
+    /// month's own captures don't hold, such as a season, from the nearest capture that does.
+    Records { ids: Vec<u32>, from: String },
 }
 
 impl Restore {
@@ -227,6 +233,9 @@ impl Restore {
                         out.insert(capture.as_str());
                     }
                     RestoreStep::UpTo { held, .. } => out.extend(held.iter().map(String::as_str)),
+                    RestoreStep::Records { from, .. } => {
+                        out.insert(from.as_str());
+                    }
                 }
             }
         }
@@ -368,6 +377,8 @@ struct RestoreStepRow {
     adds: Option<String>,
     up_to: Option<u32>,
     held: Option<Vec<String>>,
+    records: Option<Vec<u32>>,
+    from: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -828,8 +839,9 @@ fn read_features<D: Dialect>(
 ///
 /// # Errors
 /// A file that does not read; a table for no data file a restore builds; a file with no steps; a
-/// step that is not exactly one of `whole` (with `removes` or not), `partial`, `adds` and `up_to`
-/// (with its `held`); a capture's id that is not one (lowercase letters, digits and hyphens).
+/// step that is not exactly one of `whole` (with `removes` or not), `partial`, `adds`, `up_to`
+/// (with its `held`) and `records` (with its `from`, each record once); a capture's id that is not
+/// one (lowercase letters, digits and hyphens).
 fn read_restore<D: Dialect>(
     store: &dyn SourceStore,
     path: &Path,
@@ -879,13 +891,29 @@ fn read_restore<D: Dialect>(
                 s.partial.is_some(),
                 s.adds.is_some(),
                 s.up_to.is_some(),
+                s.records.is_some(),
             ];
             let n = k + 1;
             if one.iter().filter(|b| **b).count() != 1 {
                 return Err(Error::source(
                     &whole,
-                    format!("[{name}] step {n}: one of whole, partial, adds or up_to"),
+                    format!("[{name}] step {n}: one of whole, partial, adds, up_to or records"),
                 ));
+            }
+            if s.from.is_some() != s.records.is_some() {
+                return Err(Error::source(
+                    &whole,
+                    format!("[{name}] step {n}: records and from go together"),
+                ));
+            }
+            if let Some(ids) = &s.records {
+                let distinct: std::collections::BTreeSet<&u32> = ids.iter().collect();
+                if ids.is_empty() || distinct.len() != ids.len() {
+                    return Err(Error::source(
+                        &whole,
+                        format!("[{name}] step {n}: records names each record once, at least one"),
+                    ));
+                }
             }
             if s.removes.is_some() && s.whole.is_none() {
                 return Err(Error::source(
@@ -898,6 +926,13 @@ fn read_restore<D: Dialect>(
                     &whole,
                     format!("[{name}] step {n}: held goes with up_to"),
                 ));
+            }
+            if let (Some(ids), Some(from)) = (s.records, &s.from) {
+                steps.push(RestoreStep::Records {
+                    ids,
+                    from: id(from)?,
+                });
+                continue;
             }
             steps.push(match (s.whole, s.partial, s.adds, s.up_to) {
                 (Some(c), ..) => RestoreStep::Whole {

@@ -3,9 +3,10 @@
 //!
 //! The recipe is an object of each data file it restores (`portal`, `cell`), each
 //! `{ "base": <the base pair's file's iteration>, "steps": [...] }`, a step one of
-//! `{ "whole": <capture>, "removes": <bool> }`, `{ "partial": <capture> }`, `{ "adds": <capture> }`
-//! and `{ "up_to": <iteration>, "held": [<capture>, ...] }`, each capture by its id in the
-//! archive's list of captures. A world's `restore.toml` has the same shape.
+//! `{ "whole": <capture>, "removes": <bool> }`, `{ "partial": <capture> }`, `{ "adds": <capture> }`,
+//! `{ "up_to": <iteration>, "held": [<capture>, ...] }` and
+//! `{ "records": [<record id>, ...], "from": <capture> }`, each capture by its id in the archive's
+//! list of captures. A world's `restore.toml` has the same shape.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -39,6 +40,7 @@ pub enum Step {
     Partial(String),
     Adds(String),
     UpTo { iteration: u32, held: Vec<String> },
+    Records { ids: Vec<u32>, from: String },
 }
 
 impl Step {
@@ -50,6 +52,7 @@ impl Step {
                 vec![capture.as_str()]
             }
             Self::UpTo { held, .. } => held.iter().map(String::as_str).collect(),
+            Self::Records { from, .. } => vec![from.as_str()],
         }
     }
 }
@@ -118,6 +121,17 @@ impl Recipe {
                             .map(|h| h.iter().map(id).collect::<Result<_, _>>())
                             .transpose()?
                             .unwrap_or_default(),
+                    }
+                } else if let Some(ids) = s["records"].as_array() {
+                    let ids = ids
+                        .iter()
+                        .map(|v| v.as_u64().and_then(|i| u32::try_from(i).ok()))
+                        .collect::<Option<Vec<u32>>>()
+                        .filter(|ids| !ids.is_empty())
+                        .ok_or_else(|| format!("{name}: records names no record ids"))?;
+                    Step::Records {
+                        ids,
+                        from: id(&s["from"])?,
                     }
                 } else {
                     return Err(format!("{name}: a step of no kind"));
@@ -199,6 +213,10 @@ pub fn build(
                         .map(drop)
                         .map_err(|e| e.to_string())
                 }
+                Step::Records { ids, from } => month
+                    .records(&opened[from.as_str()], ids)
+                    .map(drop)
+                    .map_err(|e| e.to_string()),
             };
             done.map_err(|e| BuildError::Failed(format!("[{name}]: {e}")))?;
         }

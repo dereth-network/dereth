@@ -5128,3 +5128,43 @@ fn a_restored_base_is_checked_on_its_month_and_named_in_its_digest() {
         checks[0].reports
     );
 }
+
+/// A records step goes into the release's recipe as written, and its capture is checked against
+/// the archive's list like any other.
+#[test]
+fn a_records_step_is_carried_in_the_recipe_and_its_capture_checked() {
+    let dir = Scratch::new("restore-records");
+    let path = restored_world(&dir.0, "portal-1999-10-09");
+    let restore = dir
+        .0
+        .join("patches")
+        .join("1999-12-sudden-season")
+        .join("restore.toml");
+    std::fs::write(
+        &restore,
+        "[portal]\nbase = 5\nsteps = [\n  { whole = \"portal-1999-10-09\" },\n  { records = [0x13000000], from = \"portal-2002-01-03\" },\n]\n",
+    )
+    .expect("restore.toml");
+    let inputs = super::digest::inputs_of(&path).expect("inputs");
+    let r = inputs.layers[1].restore.clone().expect("its restore");
+    assert_eq!(
+        r.recipe["portal"]["steps"][1],
+        serde_json::json!({ "records": [0x1300_0000], "from": "portal-2002-01-03" })
+    );
+    let checks = super::open(&path, None, &[]).expect("opened").check();
+    assert!(checks[1].errors().is_empty(), "{:?}", checks[1].errors());
+    std::fs::write(
+        &restore,
+        "[portal]\nbase = 5\nsteps = [{ records = [0x13000000], from = \"cell-2002-01-03\" }]\n",
+    )
+    .expect("restore.toml");
+    let checks = super::open(&path, None, &[]).expect("opened").check();
+    assert!(
+        checks[1]
+            .errors()
+            .iter()
+            .any(|e| e.contains("cell-2002-01-03")),
+        "{:?}",
+        checks[1].errors()
+    );
+}

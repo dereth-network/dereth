@@ -40,6 +40,7 @@ pub fn wrong(restore: &Restore, catalogue: &Catalogue) -> Vec<String> {
                 | RestoreStep::Partial(capture)
                 | RestoreStep::Adds(capture) => vec![capture],
                 RestoreStep::UpTo { held, .. } => held.iter().collect(),
+                RestoreStep::Records { from, .. } => vec![from],
             };
             for id in named {
                 match catalogue.capture(id) {

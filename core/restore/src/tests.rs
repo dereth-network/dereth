@@ -214,6 +214,28 @@ fn up_to_an_iteration_takes_each_records_newest_version_no_later_and_drops_later
     assert_eq!(read(&files, 4).as_deref(), Some(&b"d-three"[..]));
 }
 
+/// A records step takes the named records as its capture holds them, whatever their version, and
+/// leaves the rest; a record the capture lacks is an error.
+#[test]
+fn named_records_come_as_their_capture_holds_them_whatever_their_version() {
+    let scratch = ScratchDir::new("restore-records").expect("scratch");
+    let d = scratch.path();
+    let base = later(d, "base", &[(1, b"a-ten", 10), (2, b"b-ten", 10)]);
+    // An older capture, a season the month's own files don't hold.
+    let winter = later(d, "winter", &[(1, b"a-winter", 4), (2, b"b-winter", 4)]);
+    let mut month = Composer::new(&base, true);
+    let step = month.records(&winter, &[1]).expect("records");
+    assert_eq!(step.taken, 1);
+    let files = laid(&month, &base, d);
+    assert_eq!(read(&files, 1).as_deref(), Some(&b"a-winter"[..]));
+    assert_eq!(read(&files, 2).as_deref(), Some(&b"b-ten"[..]));
+    let mut month = Composer::new(&base, true);
+    assert!(matches!(
+        month.records(&winter, &[3]),
+        Err(super::RestoreError::Lacks { .. })
+    ));
+}
+
 #[test]
 fn the_same_base_and_steps_write_the_same_bytes() {
     let scratch = ScratchDir::new("restore-same").expect("scratch");
@@ -279,4 +301,24 @@ fn a_recipe_read_from_its_json_builds_the_month_from_the_files_it_names() {
     assert!(
         Recipe::from_json(&serde_json::json!({ "highres": { "base": 1, "steps": [] } })).is_err()
     );
+    // A records step reads back with its ids and its capture, and names that capture.
+    let records = Recipe::from_json(&serde_json::json!({
+        "portal": { "base": 2112, "steps": [{ "records": [318_767_104], "from": "portal-2002-01-03" }] }
+    }))
+    .expect("a recipe");
+    assert_eq!(
+        records.files["portal"].steps,
+        [Step::Records {
+            ids: vec![0x1300_0000],
+            from: "portal-2002-01-03".into()
+        }]
+    );
+    assert_eq!(
+        records.captures().into_iter().collect::<Vec<_>>(),
+        ["portal-2002-01-03"]
+    );
+    assert!(Recipe::from_json(&serde_json::json!({
+        "portal": { "base": 1, "steps": [{ "records": [], "from": "x" }] }
+    }))
+    .is_err());
 }

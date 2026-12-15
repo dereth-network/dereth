@@ -1023,7 +1023,10 @@ fn a_patch_says_how_its_months_data_files_are_built_from_a_base_and_captures() {
         &w("patches/2005-02-later/restore.toml"),
         b"[portal]
 base = 2112
-steps = [{ whole = \"portal-1999-10-09\" }]
+steps = [
+  { whole = \"portal-1999-10-09\" },
+  { records = [0x13000000, 0x050025F2], from = \"portal-2002-01-03\" },
+]
 
 [cell]
 base = 1593
@@ -1044,10 +1047,16 @@ steps = [
     assert_eq!(r.files["portal"].base, 2112);
     assert_eq!(
         r.files["portal"].steps,
-        [RestoreStep::Whole {
-            capture: "portal-1999-10-09".into(),
-            removes: false
-        }]
+        [
+            RestoreStep::Whole {
+                capture: "portal-1999-10-09".into(),
+                removes: false
+            },
+            RestoreStep::Records {
+                ids: vec![0x1300_0000, 0x0500_25F2],
+                from: "portal-2002-01-03".into()
+            },
+        ]
     );
     assert_eq!(
         r.files["cell"].steps,
@@ -1071,7 +1080,8 @@ steps = [
             "cell-1999-10-31",
             "cell-2000-02-29",
             "cell-2005-08-17",
-            "portal-1999-10-09"
+            "portal-1999-10-09",
+            "portal-2002-01-03"
         ]
     );
 
@@ -1089,7 +1099,19 @@ steps = [
     bad("[cell]\nbase = 1\nsteps = []\n", "has no steps");
     bad(
         "[cell]\nbase = 1\nsteps = [{ whole = \"a\", adds = \"b\" }]\n",
-        "one of whole, partial, adds or up_to",
+        "one of whole, partial, adds, up_to or records",
+    );
+    bad(
+        "[portal]\nbase = 1\nsteps = [{ records = [1] }]\n",
+        "records and from go together",
+    );
+    bad(
+        "[portal]\nbase = 1\nsteps = [{ records = [1, 1], from = \"a\" }]\n",
+        "names each record once",
+    );
+    bad(
+        "[portal]\nbase = 1\nsteps = [{ records = [], from = \"a\" }]\n",
+        "names each record once",
     );
     bad(
         "[cell]\nbase = 1\nsteps = [{ adds = \"b\", removes = true }]\n",
