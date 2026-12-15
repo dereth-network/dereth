@@ -148,7 +148,7 @@ CONTRIBUTING.md lists the ones that point at game data and world packs. The othe
 | Variable | What it does |
 |---|---|
 | `DERETH_TEST_RENDERER` | `d3d12` or `wgpu` runs the GPU tests on that backend instead of Vulkan |
-| `DERETH_TEST_GPU` | `software` asks for a software rasterizer. By default tests use the hardware GPU, and software only where there is none |
+| `DERETH_TEST_GPU` | `software` asks for a software rasterizer. By default tests use the hardware GPU, and software only where there is none. `hardware` refuses a software rasterizer: a test then fails naming the adapter, and `cargo xtask sweep` reports the machine as unable to host the run |
 | `DERETH_TEST_DXC_DIR` | the folder holding DXC's `dxcompiler.dll`, for Direct3D 12 test devices; the GPU tier's DXC test needs it |
 | `DERETH_TEST_FFMPEG` | the FFmpeg the intro-movie test decodes with, else `ffmpeg` on `PATH` |
 | `DERETH_TEST_CAPTURES`, `DERETH_TEST_NETBLOBS`, `DERETH_TEST_CORPUS_ROOT` | recordings or a message corpus other than the ones in `fixtures/` |

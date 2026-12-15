@@ -704,6 +704,15 @@ pub fn shard_binary(pkg: &str, tier: &str, opts: &ShardOpts, out: &mut Out) -> i
     let summary = outcome.summary;
     let results = outcome.results;
     let wall = t0.elapsed().as_secs_f64();
+    if let Some(why) = results.iter().find_map(|r| cant_host(&r.blob)) {
+        out.say("");
+        out.say(format!("CAN'T HOST: {why}"));
+        out.say(
+            "VERDICT: not run. This machine gives the run no hardware GPU, so nothing here has \
+             passed or failed.",
+        );
+        return 1;
+    }
     out.say("");
     // Three figures, because one would be the wrong one for somebody: the slowest shard is what
     // sharding moves; the process total is what the machine spent; the total includes the build in
@@ -987,6 +996,19 @@ pub enum RowState {
     NoTests,
     /// It ran tests; the red list decides the rest.
     Scored(Score),
+}
+
+/// The start of the line a gpu test binary gives when `DERETH_TEST_GPU=hardware` got a software
+/// rasterizer (the renderer's `device::HARDWARE_REFUSED`, kept in step with it).
+pub const HARDWARE_REFUSED: &str = "DERETH_TEST_GPU=hardware refuses";
+
+/// The refusal in a run's output, from its marker to the end of its line: the machine cannot host
+/// a run that asked for a hardware GPU. `None` when the output holds none.
+pub fn cant_host(blob: &str) -> Option<&str> {
+    blob.lines().find_map(|l| {
+        l.find(HARDWARE_REFUSED)
+            .map(|i| l[i..].trim_end().trim_end_matches(['"', '\'']))
+    })
 }
 
 /// The state of one target's row, as a pure function of its numbers.
@@ -1421,6 +1443,8 @@ fn run_sweep(a: &Args, opts: &ShardOpts, out: &mut Out) -> i32 {
     let (mut seen, mut unexpected, mut red_list_bad) = (0usize, 0usize, 0usize);
     let (mut expected_red, mut fixed_red, mut no_result, mut no_tests) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut unhosted: Vec<String> = Vec::new();
+    let mut unhosted_why: Option<String> = None;
     let mut aborted_at: Option<(usize, String, f64)> = None;
     let total = chosen.len();
     for (i, pick) in chosen.iter().enumerate() {
@@ -1456,6 +1480,25 @@ fn run_sweep(a: &Args, opts: &ShardOpts, out: &mut Out) -> i32 {
             None => run_one(&ws, pick, &env, opts.profile),
         };
         let key = pick.suite.as_deref().unwrap_or("");
+        if let Some(why) = cant_host(&row.blob) {
+            unhosted.push(name.clone());
+            unhosted_why.get_or_insert_with(|| why.to_owned());
+            out.say(format!(
+                "[{i}/{total}] {name:<52} CAN'T HOST  ({:.1} s)",
+                row.secs
+            ));
+            record(
+                out,
+                pick,
+                "CANT-HOST",
+                String::new(),
+                String::new(),
+                row.secs,
+                &[],
+                &row.blob,
+            );
+            continue;
+        }
         let state = match row_state(KNOWN_RED, &pick.name(), key, row.passed, row.failed) {
             RowState::NoResult => {
                 no_result.push(name.clone());
@@ -1610,6 +1653,15 @@ fn run_sweep(a: &Args, opts: &ShardOpts, out: &mut Out) -> i32 {
         out.say(format!("NO RESULT LINE from: {}", no_result.join(", ")));
         out.say("  A target that emits no result line has NOT passed. It did not run.");
     }
+    if let Some(why) = &unhosted_why {
+        out.say(format!("CAN'T HOST: {why}"));
+        out.say(format!(
+            "  {} target(s) asked for a hardware GPU this machine doesn't give them. They did not \
+             run, and have NOT passed: {}",
+            unhosted.len(),
+            unhosted.join(", ")
+        ));
+    }
     if !no_tests.is_empty() {
         out.say(format!("RAN NO TESTS: {}", no_tests.join(", ")));
         out.say("  A binary that ran zero tests has NOT passed either. Usually a crate gated");
@@ -1639,12 +1691,13 @@ fn run_sweep(a: &Args, opts: &ShardOpts, out: &mut Out) -> i32 {
                 if fixed_red.len() == 1 { "Y" } else { "IES" }
             ));
         }
-    } else if !no_result.is_empty() || !no_tests.is_empty() {
+    } else if !no_result.is_empty() || !no_tests.is_empty() || !unhosted.is_empty() {
         // Not "green". Nothing failed, but something did not run, and rounding that to green is the
         // failure this sweep exists to prevent -- including on its own summary line, which once
         // said "green" while printing RAN NO TESTS three lines above.
         let mut both = no_result.clone();
         both.extend(no_tests.iter().cloned());
+        both.extend(unhosted.iter().cloned());
         out.say(format!(
             "VERDICT: nothing failed, but {} target(s) did not run: {}",
             both.len(),
@@ -1674,7 +1727,7 @@ fn run_sweep(a: &Args, opts: &ShardOpts, out: &mut Out) -> i32 {
     }
     sweep_exit(
         red_list_bad,
-        no_result.len() + no_tests.len(),
+        no_result.len() + no_tests.len() + unhosted.len(),
         aborted_at.is_some(),
     )
 }
@@ -1943,6 +1996,25 @@ mod tests {
     /// A row with no result line did not run; zero tests is its own state (by design only for a
     /// listed binary); a run of tests goes to the red list; and anything that did not run, ran
     /// nothing or was cut short by the disk fails the sweep even when nothing is red.
+    #[test]
+    fn a_run_refused_a_software_rasterizer_is_told_as_one_the_machine_cannot_host() {
+        let blob = "running 3 tests\ntest a ... FAILED\n\n---- a stdout ----\nthread 'a' panicked at x.rs:1:1:\n\
+                    the gpu tier needs a device (64x64) and none opened: device: \
+                    DERETH_TEST_GPU=hardware refuses llvmpipe (LLVM 20.1.2, 256 bits), a software \
+                    rasterizer on vulkan: no hardware GPU reaches this process, so nothing runs on it\n\
+                    test result: FAILED. 0 passed; 3 failed\n";
+        assert_eq!(
+            cant_host(blob),
+            Some(
+                "DERETH_TEST_GPU=hardware refuses llvmpipe (LLVM 20.1.2, 256 bits), a software \
+                 rasterizer on vulkan: no hardware GPU reaches this process, so nothing runs on it"
+            )
+        );
+        assert_eq!(cant_host("test result: ok. 3 passed; 0 failed\n"), None);
+        // Not run is never a pass: the sweep's exit counts it with the targets that did not run.
+        assert_eq!(sweep_exit(0, 1, false), 1);
+    }
+
     #[test]
     fn a_target_that_did_not_run_or_ran_nothing_is_never_a_pass() {
         let t: &[(&str, &str, &str)] = &[("owned", "owner", "a cause long enough to act on")];

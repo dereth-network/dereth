@@ -189,7 +189,8 @@ impl DeviceConfig {
 
 /// The adapter the test-only `DERETH_TEST_GPU=hardware|software` names, in a test build; `None`
 /// when it is unset or unrecognised (a test build then prefers hardware), and always `None` outside
-/// a test build.
+/// a test build. `hardware` is a demand, not a preference: `Gpu::new_on` refuses a software
+/// rasterizer then ([`hardware_refusal`]).
 #[must_use]
 pub fn test_adapter_override() -> Option<AdapterKind> {
     #[cfg(any(test, feature = "test-support"))]
@@ -209,6 +210,30 @@ pub fn test_adapter_override() -> Option<AdapterKind> {
     {
         None
     }
+}
+
+/// The start of the line a test build gives when `DERETH_TEST_GPU=hardware` gets a software
+/// rasterizer. `cargo xtask sweep` reads it to report the machine as unable to host the run, so the
+/// two are kept in step.
+pub const HARDWARE_REFUSED: &str = "DERETH_TEST_GPU=hardware refuses";
+
+/// Why a device on the adapter `name` of `kind` is refused, on `backend`, when the test-only
+/// adapter override `asked` for hardware: a software rasterizer would answer for a GPU that was not
+/// there. `None` when the device stands.
+#[must_use]
+pub fn hardware_refusal(
+    asked: Option<AdapterKind>,
+    kind: AdapterKind,
+    name: &str,
+    backend: Backend,
+) -> Option<String> {
+    (asked == Some(AdapterKind::Hardware) && kind == AdapterKind::Software).then(|| {
+        format!(
+            "{HARDWARE_REFUSED} {name}, a software rasterizer on {}: no hardware GPU reaches \
+             this process, so nothing runs on it",
+            backend.name()
+        )
+    })
 }
 
 /// A texture's slot in the descriptor budget.
@@ -658,18 +683,34 @@ impl Gpu {
         window: Option<WindowHandles>,
         cfg: &DeviceConfig,
     ) -> Result<Self, RenderError> {
-        match backend {
+        let gpu = match backend {
             #[cfg(feature = "vulkan")]
-            Backend::Vulkan => Ok(Self::Vulkan(crate::vulkan::Gpu::new(window, cfg)?)),
+            Backend::Vulkan => Self::Vulkan(crate::vulkan::Gpu::new(window, cfg)?),
             #[cfg(all(windows, feature = "d3d12"))]
-            Backend::D3d12 => Ok(Self::D3d12(crate::d3d12::Gpu::new(window, cfg)?)),
+            Backend::D3d12 => Self::D3d12(crate::d3d12::Gpu::new(window, cfg)?),
             #[cfg(feature = "wgpu")]
-            Backend::Wgpu => Ok(Self::Wgpu(crate::wgpu::Gpu::new(window, cfg)?)),
-            Backend::Vulkan => Err(RenderError::Unsupported("this build has no Vulkan backend")),
-            Backend::D3d12 => Err(RenderError::Unsupported(
-                "this build has no Direct3D 12 backend",
-            )),
-            Backend::Wgpu => Err(RenderError::Unsupported("this build has no wgpu backend")),
+            Backend::Wgpu => Self::Wgpu(crate::wgpu::Gpu::new(window, cfg)?),
+            Backend::Vulkan => {
+                return Err(RenderError::Unsupported("this build has no Vulkan backend"))
+            }
+            Backend::D3d12 => {
+                return Err(RenderError::Unsupported(
+                    "this build has no Direct3D 12 backend",
+                ))
+            }
+            Backend::Wgpu => {
+                return Err(RenderError::Unsupported("this build has no wgpu backend"))
+            }
+        };
+        // A run that asked for hardware is never answered by a software rasterizer.
+        match hardware_refusal(
+            test_adapter_override(),
+            gpu.adapter_kind(),
+            gpu.adapter_name(),
+            backend,
+        ) {
+            Some(why) => Err(RenderError::Device(why)),
+            None => Ok(gpu),
         }
     }
 
@@ -1441,6 +1482,40 @@ pub struct DeviceObjects {
 
 #[cfg(test)]
 mod tests {
+    /// Behaviour: none (the test harness's own guard: a run that asked for a hardware GPU is
+    /// refused a software rasterizer, in one line the sweep recognizes).
+    #[test]
+    fn a_run_that_asked_for_hardware_refuses_a_software_rasterizer_by_name() {
+        use super::{hardware_refusal, AdapterKind, Backend, HARDWARE_REFUSED};
+        let why = hardware_refusal(
+            Some(AdapterKind::Hardware),
+            AdapterKind::Software,
+            "llvmpipe (LLVM 20.1.2, 256 bits)",
+            Backend::Vulkan,
+        )
+        .expect("refused");
+        assert!(why.starts_with(HARDWARE_REFUSED), "{why}");
+        assert!(
+            why.contains("llvmpipe (LLVM 20.1.2, 256 bits)") && why.contains("vulkan"),
+            "{why}"
+        );
+        assert!(!why.contains('\n'), "one line: {why}");
+        // A hardware device stands; so does any device when hardware was not asked for.
+        let hw = hardware_refusal(
+            Some(AdapterKind::Hardware),
+            AdapterKind::Hardware,
+            "RTX",
+            Backend::Vulkan,
+        );
+        assert_eq!(hw, None);
+        for asked in [None, Some(AdapterKind::Software)] {
+            assert_eq!(
+                hardware_refusal(asked, AdapterKind::Software, "WARP", Backend::D3d12),
+                None
+            );
+        }
+    }
+
     /// Behaviour: none (when the device lets the remaster draw).
     #[test]
     #[cfg(feature = "remaster")]
