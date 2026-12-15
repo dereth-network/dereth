@@ -14,7 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
-## 0.5.6 (2026-12-15)
+## 0.5.7 (2026-12-15)
 - New Dereth's towns and portals now appear on the map and in the Navigator.
 - Dereth's plugins now run in the retail client.
 - New plugin functionality:
