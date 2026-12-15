@@ -442,3 +442,25 @@ fn what_a_started_program_writes_is_read_line_by_line_for_the_plugins_console() 
     assert_eq!(got, ["one", "two"]);
     child.stop();
 }
+
+/// Behaviour: plugins.remote.a-programs-output-reaches-its-console-each-frame-and-what-waits-is-capped
+#[test]
+fn a_programs_output_keeps_its_newest_lines_as_they_come_and_says_how_many_went() {
+    let out = crate::Output::default();
+    for i in 0..crate::OUTPUT_KEPT + 5 {
+        out.push(format!("line {i}"));
+        assert!(
+            out.lock().lines.len() <= crate::OUTPUT_KEPT,
+            "held as written"
+        );
+    }
+    let taken = out.take();
+    assert_eq!(taken.len(), crate::OUTPUT_KEPT + 1);
+    assert_eq!(taken[0], "(5 earlier lines of its output were let go)");
+    assert_eq!(taken[1], "line 5");
+    assert_eq!(taken.last().map(String::as_str), Some("line 1004"));
+    // Taken, nothing waits and nothing more is said to have gone.
+    assert!(out.take().is_empty());
+    out.push("again".into());
+    assert_eq!(out.take(), ["again"]);
+}

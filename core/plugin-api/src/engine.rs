@@ -399,10 +399,17 @@ pub trait ScriptInstance: fmt::Debug {
         false
     }
 
+    /// Whether [`Self::service`] has work every host frame: a plugin whose events only queue
+    /// ([`Self::queues_events`]), or one whose program the host started, whose output goes to the
+    /// plugin's console as it is written. False for a plugin the host runs itself.
+    fn wants_service(&self) -> bool {
+        self.queues_events()
+    }
+
     /// Keep the plugin's own connection going, every host frame, whether or not the host enters
-    /// the plugin with an event then: a plugin in a process of its own in mirror mode has what it
-    /// sent read and answered, and what waits for it written. Nothing for a plugin the host runs
-    /// itself.
+    /// the plugin with an event then: a plugin in a process of its own has what its program wrote
+    /// told to its console, and in mirror mode what it sent read and answered, and what waits for
+    /// it written. Nothing for a plugin the host runs itself.
     ///
     /// # Errors
     /// The plugin is gone, or broke the protocol: the text says why.

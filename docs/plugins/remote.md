@@ -472,7 +472,8 @@ platforms = ["windows"]                   # optional: the systems it runs on; ev
     extension), else the system's program of that name (`python3`, `py`);
   - an absolute path is itself.
 - It opens no console window of its own, and what it writes on its standard output and error goes to the
-  plugin's console, line by line.
+  plugin's console, line by line, on the next frame. At most 1,000 lines wait: past them the oldest
+  are let go, and the console says how many.
 
 ## Dereth's hosts
 

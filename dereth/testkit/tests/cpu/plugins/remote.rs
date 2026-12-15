@@ -4,6 +4,7 @@
 //! or stops reading, an entry past its budget, and a program the player starts or that ends.
 
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use dereth_plugin_api::{Manifest, Value};
 use dereth_plugin_host::Package;
@@ -30,6 +31,7 @@ dereth_testkit::scenarios! {
     scenario_a_mirror_plugin_that_stops_reading_is_dropped_once_its_backlog_passes_the_bound => a_mirror_plugin_that_stops_reading_is_dropped_once_its_backlog_passes_the_bound ["plugins.remote.a-mirror-plugin-that-stops-reading-is-dropped-once-its-backlog-passes-the-bound"],
     scenario_a_mirror_plugin_sending_large_calls_while_behind_is_read_and_answered_in_order => a_mirror_plugin_sending_large_calls_while_behind_is_read_and_answered_in_order ["plugins.remote.a-mirror-plugin-sending-large-calls-while-behind-is-read-and-answered-in-order"],
     scenario_a_plugin_in_lockstep_may_take_longer_than_an_entrys_budget => a_plugin_in_lockstep_may_take_longer_than_an_entrys_budget ["plugins.remote.a-plugin-in-lockstep-may-take-longer-than-an-entrys-budget"],
+    scenario_an_in_frame_programs_output_reaches_its_console_on_the_next_frame_without_an_event => an_in_frame_programs_output_reaches_its_console_on_the_next_frame_without_an_event ["plugins.remote.a-programs-output-reaches-its-console-each-frame-and-what-waits-is-capped"],
     scenario_only_a_connection_that_proves_the_token_is_let_in => only_a_connection_that_proves_the_token_is_let_in ["plugins.remote.only-a-connection-that-proves-the-token-is-let-in"],
     scenario_a_program_that_ended_connects_again_in_its_place_and_one_refused_is_told_why => a_program_that_ended_connects_again_in_its_place_and_one_refused_is_told_why ["plugins.remote.a-program-that-ended-connects-again-in-its-place-and-one-refused-is-told-why"],
     scenario_a_program_the_player_starts_connects_to_the_desktop_through_its_endpoint_file_with_its_token => a_program_the_player_starts_connects_to_the_desktop_through_its_endpoint_file_with_its_token ["plugins.remote.a-program-the-player-starts-connects-to-the-desktop-through-its-endpoint-file-with-its-token"],
@@ -276,6 +278,74 @@ impl dereth_plugin_process::client::Handler for Says {
         }
         Ok(Value::Nil)
     }
+}
+
+/// A started program whose output is what the test writes into `writes`.
+#[derive(Debug)]
+struct Writing {
+    plugin: ThreadPlugin,
+    writes: Arc<Mutex<Vec<String>>>,
+}
+
+impl Started for Writing {
+    fn ended(&mut self) -> Option<String> {
+        self.plugin.ended()
+    }
+
+    fn stop(&mut self) {
+        self.plugin.stop();
+    }
+
+    fn output(&mut self) -> Vec<String> {
+        std::mem::take(&mut *self.writes.lock().expect("the lines"))
+    }
+}
+
+/// Starts an in-frame plugin that hears no events, whose program writes what the test gives it.
+#[derive(Debug)]
+struct Writer(Arc<Mutex<Vec<String>>>);
+
+impl Launcher for Writer {
+    fn start(
+        &self,
+        _manifest: &Manifest,
+        _origin: &str,
+        endpoint: &str,
+        token: &str,
+    ) -> Result<Box<dyn Started>, String> {
+        let (endpoint, token) = (endpoint.to_owned(), token.to_owned());
+        Ok(Box::new(Writing {
+            plugin: ThreadPlugin::spawn(move || {
+                dereth_plugin_process::client::serve(&endpoint, &token, |_| {
+                    Box::new(Says("ready".into()))
+                })
+                .map(|_| ())
+            }),
+            writes: Arc::clone(&self.0),
+        }))
+    }
+}
+
+fn an_in_frame_programs_output_reaches_its_console_on_the_next_frame_without_an_event() {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let mut run = PluginRun::with_engine(engine(Rc::new(Writer(Arc::clone(&writes)))), |_| {});
+    run.load(package(
+        "test.writes",
+        "contexts = [\"pregame\", \"world\"]\n",
+    ));
+    run.frame();
+    assert_eq!(run.status("test.writes"), "running");
+    assert_eq!(run.console("test.writes"), ["ready"]);
+    // The program writes while the plugin hears nothing: the next frame tells it all the same.
+    writes
+        .lock()
+        .expect("the lines")
+        .extend(["one".to_owned(), "two".to_owned()]);
+    run.frame();
+    assert_eq!(run.console("test.writes"), ["ready", "one", "two"]);
+    note_asserted(
+        "plugins.remote.a-programs-output-reaches-its-console-each-frame-and-what-waits-is-capped",
+    );
 }
 
 fn only_a_connection_that_proves_the_token_is_let_in() {

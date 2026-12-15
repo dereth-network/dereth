@@ -917,6 +917,10 @@ impl ScriptInstance for RemoteInstance {
         self.mirror.is_some() && self.link.is_some() && self.ended.is_none()
     }
 
+    fn wants_service(&self) -> bool {
+        self.started.is_some() || self.queues_events()
+    }
+
     fn service(&mut self, host: &mut dyn HostCalls) -> Result<(), ScriptError> {
         self.tell_output(host);
         if !self.queues_events() {

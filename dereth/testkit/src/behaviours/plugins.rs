@@ -4088,6 +4088,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.remote.a-programs-output-reaches-its-console-each-frame-and-what-waits-is-capped",
+        says: "What a plugin's program writes reaches the plugin's console on the next host frame, \
+               whether or not the plugin is entered with an event then, in frame or in mirror \
+               mode. At most 1,000 lines wait at once: past them the oldest are let go as new \
+               ones come, and the console is told how many went.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1859-OUTPUT"),
+        station: "dereth-testkit::cpu::plugins::remote::scenario_an_in_frame_programs_output_reaches_its_console_on_the_next_frame_without_an_event",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.remote.a-python-plugin-in-its-own-process-passes-the-core-cases-over-the-socket",
         says: "A Python program in its own process, standing in for each case's Lua over the socket \
                binding, produces what the core cases for commands, chat lines, the order of \

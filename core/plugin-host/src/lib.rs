@@ -4160,14 +4160,15 @@ impl PluginHost {
     }
 
     /// Keep each running plugin's own connection going this frame, whether or not it was entered
-    /// with an event: a plugin in a process of its own has what it sent read and answered, for at
-    /// most its share of the frame, and what waits for it written, though it is inactive here.
+    /// with an event: a plugin in a process of its own has what its program wrote told to its
+    /// console, and in mirror mode what it sent read and answered, for at most its share of the
+    /// frame, and what waits for it written, though it is inactive here.
     fn service_connections(&mut self, frame: &HookFrame<'_>) {
         for i in 0..self.plugins.len() {
             if self.plugins[i]
                 .vm
                 .as_ref()
-                .is_some_and(|vm| vm.queues_events())
+                .is_some_and(|vm| vm.wants_service())
             {
                 let _ = self.enter(i, Some(frame), |vm, call| vm.service(call));
             }

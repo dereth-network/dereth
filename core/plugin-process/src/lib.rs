@@ -43,14 +43,68 @@ pub use engine::{Admits, Attached, HostFacts, Launcher, RemoteEngine, Started, A
 pub use transport::{Connection, Listener, RecvError, ENV_ENDPOINT, ENV_TOKEN};
 
 /// The most lines a program's output keeps waiting for the plugin's console; past them the oldest
-/// are let go.
+/// are let go as new ones come.
 const OUTPUT_KEPT: usize = 1000;
+
+/// The lines a program wrote that wait for the plugin's console, at most [`OUTPUT_KEPT`], and how
+/// many older ones were let go to keep it so.
+#[derive(Debug, Default)]
+struct Waiting {
+    lines: std::collections::VecDeque<String>,
+    let_go: usize,
+    /// Readers still reading: none, and nothing more will come.
+    readers: usize,
+}
+
+/// What a program wrote, shared by the threads that read it and the process that takes it.
+#[derive(Debug, Default)]
+struct Output {
+    waiting: std::sync::Mutex<Waiting>,
+    came: std::sync::Condvar,
+}
+
+impl Output {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Waiting> {
+        self.waiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn push(&self, line: String) {
+        let mut w = self.lock();
+        if w.lines.len() >= OUTPUT_KEPT {
+            w.lines.pop_front();
+            w.let_go += 1;
+        }
+        w.lines.push_back(line);
+        self.came.notify_all();
+    }
+
+    fn reader_done(&self) {
+        self.lock().readers -= 1;
+        self.came.notify_all();
+    }
+
+    /// Every line waiting, a line saying how many were let go first when any were.
+    fn take(&self) -> Vec<String> {
+        let mut w = self.lock();
+        let mut out = Vec::with_capacity(w.lines.len() + 1);
+        let let_go = std::mem::take(&mut w.let_go);
+        if let_go > 0 {
+            out.push(format!(
+                "({let_go} earlier lines of its output were let go)"
+            ));
+        }
+        out.extend(w.lines.drain(..));
+        out
+    }
+}
 
 /// A started process, and the lines it writes.
 #[derive(Debug)]
 pub struct ChildProcess {
     child: Option<Child>,
-    output: Option<std::sync::mpsc::Receiver<String>>,
+    output: Option<std::sync::Arc<Output>>,
 }
 
 impl Started for ChildProcess {
@@ -71,14 +125,7 @@ impl Started for ChildProcess {
     }
 
     fn output(&mut self) -> Vec<String> {
-        let Some(rx) = self.output.as_ref() else {
-            return Vec::new();
-        };
-        let mut lines: std::collections::VecDeque<String> = rx.try_iter().collect();
-        while lines.len() > OUTPUT_KEPT {
-            lines.pop_front();
-        }
-        lines.into()
+        self.output.as_ref().map_or_else(Vec::new, |o| o.take())
     }
 }
 
@@ -87,7 +134,13 @@ impl ChildProcess {
     /// `guard`, which only guards a test against a hang.
     #[cfg(test)]
     pub(crate) fn next_line(&mut self, guard: std::time::Duration) -> Option<String> {
-        self.output.as_ref()?.recv_timeout(guard).ok()
+        let o = self.output.as_ref()?;
+        let w = o.lock();
+        let (mut w, _) = o
+            .came
+            .wait_timeout_while(w, guard, |w| w.lines.is_empty() && w.readers > 0)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        w.lines.pop_front()
     }
 }
 
@@ -97,19 +150,23 @@ impl Drop for ChildProcess {
     }
 }
 
-/// Read `from` line by line on a thread of its own, each line sent on `to`, until it ends.
-fn read_lines(from: impl std::io::Read + Send + 'static, to: std::sync::mpsc::Sender<String>) {
-    let _ = std::thread::Builder::new()
+/// Read `from` line by line on a thread of its own, each line kept in `to`, until it ends.
+fn read_lines(from: impl std::io::Read + Send + 'static, to: std::sync::Arc<Output>) {
+    to.lock().readers += 1;
+    let reading = to.clone();
+    let started = std::thread::Builder::new()
         .name("plugin-output".into())
         .spawn(move || {
             use std::io::BufRead as _;
             for line in std::io::BufReader::new(from).lines() {
                 let Ok(line) = line else { break };
-                if to.send(line).is_err() {
-                    break;
-                }
+                reading.push(line);
             }
+            reading.reader_done();
         });
+    if started.is_err() {
+        to.reader_done();
+    }
 }
 
 /// Start `argv` in `dir` with the endpoint and token in its environment. Its standard output and
@@ -143,12 +200,12 @@ pub fn spawn(
         c.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = c.spawn().map_err(|e| format!("{program}: {e}"))?;
-    let (to, output) = std::sync::mpsc::channel();
+    let output = std::sync::Arc::new(Output::default());
     if let Some(out) = child.stdout.take() {
-        read_lines(out, to.clone());
+        read_lines(out, output.clone());
     }
     if let Some(err) = child.stderr.take() {
-        read_lines(err, to);
+        read_lines(err, output.clone());
     }
     Ok(ChildProcess {
         child: Some(child),

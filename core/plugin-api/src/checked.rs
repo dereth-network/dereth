@@ -153,6 +153,10 @@ impl ScriptInstance for CheckedVm {
         self.vm.queues_events()
     }
 
+    fn wants_service(&self) -> bool {
+        self.vm.wants_service()
+    }
+
     fn service(&mut self, host: &mut dyn HostCalls) -> Result<(), ScriptError> {
         self.vm.service(&mut CheckedHost {
             game: self.game,
