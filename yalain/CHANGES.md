@@ -7,6 +7,9 @@ what they see, not how it was done.
 
 ## Unreleased
 
+## 0.10.5 (2026-12-15)
+- No changes of its own; built with the latest shared code.
+
 ## 0.10.4 (2026-12-07)
 
 - New `yalain world lacks` lists what your players will miss because your game files lack it.
