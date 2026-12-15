@@ -38,6 +38,11 @@ pub const INSTALLED_PATH: &str = "plugins/installed.json";
 pub const UNREADABLE_SOURCE: &str =
     "Couldn't read this source here. Its host may not let web pages read it.";
 
+/// What the page says of a list a source includes that it could not read: a page can read only
+/// what its host lets pages read, which no GitHub release download does.
+pub const UNREADABLE_INCLUDED: &str =
+    "web pages can't read it here (its host doesn't let them); the desktop launcher does.";
+
 /// Where the page keeps plugin `id`'s zip: among the plugins the client finds.
 #[must_use]
 pub fn zip_path(id: &str) -> String {
@@ -150,6 +155,14 @@ impl Keep for PageKeep {
 }
 
 /// The name of the plugin whose zip `shelf` lists at `url`; the address itself when none does.
+/// Whether `url` is a list one of the sources includes.
+fn included(shelf: &Shelf<PageKeep>, url: &str) -> bool {
+    shelf
+        .sources
+        .iter()
+        .any(|s| shelf.includes_of(&s.url).iter().any(|i| i == url))
+}
+
 fn name_at(shelf: &Shelf<PageKeep>, url: &str) -> String {
     shelf
         .sources
@@ -365,6 +378,8 @@ impl PageShelf {
         let read = fetched(body, error, || {
             if self.shelf.source(&asked).is_some() {
                 UNREADABLE_SOURCE.to_owned()
+            } else if included(&self.shelf, &asked) {
+                UNREADABLE_INCLUDED.to_owned()
             } else {
                 unreadable_zip(&name_at(&self.shelf, &asked))
             }
@@ -378,7 +393,11 @@ impl PageShelf {
         loop {
             let download = walk.next(&mut self.shelf, read.take(), now)?;
             if desktop_only(&download.url) {
-                read = Some(Err(desktop_words(&name_at(&self.shelf, &download.url))));
+                read = Some(Err(if included(&self.shelf, &download.url) {
+                    UNREADABLE_INCLUDED.to_owned()
+                } else {
+                    desktop_words(&name_at(&self.shelf, &download.url))
+                }));
                 continue;
             }
             self.asked = Some(download.url.clone());
@@ -402,7 +421,9 @@ mod tests {
     //! the browser).
     use super::*;
     use dereth_launch::plugins::FIRST_PARTY;
-    use dereth_launch::testing::{plugin_list as list, plugin_zip as zip};
+    use dereth_launch::testing::{
+        plugin_list as list, plugin_list_including as including, plugin_zip as zip,
+    };
 
     const OTHER: &str = "https://example.github.io/plugins/plugins.json";
     const CHAT: &str = "[permissions]\n\"chat.send\" = \"Says hello.\"\n";
@@ -688,6 +709,38 @@ mod tests {
     }
 
     /// The page's policy lets it read Dereth's source and any other `https://` host a player adds.
+    /// A list Dereth's own includes that the page cannot read (a GitHub release download, which
+    /// it never asks for, or a host that lets no page read it) is skipped with a plain note, and
+    /// Dereth's own plugins are offered as ever.
+    #[test]
+    fn an_included_list_the_page_cannot_read_is_skipped_with_a_plain_note() {
+        let mut page = PageShelf::default();
+        let release = "https://github.com/someone/bridge/releases/latest/download/plugins.json";
+        let elsewhere = "https://lists.example.org/plugins.json";
+        let own = zip("network.dereth.meter", "1.0.0", &api(), "");
+        let ours = including(&[&own], &[release, elsewhere]);
+        let first = page.refresh_start().expect("Dereth's source first");
+        assert_eq!(first.url, FIRST_PARTY);
+        let next = page
+            .refresh_next(Some(ours), None, 1)
+            .expect("then the list it includes that the page may read");
+        assert_eq!(
+            next.url, elsewhere,
+            "a GitHub release download is never asked for"
+        );
+        assert!(page.refresh_next(None, None, 1).is_none());
+        assert_eq!(
+            page.refresh_done(),
+            format!(
+                "Dereth: skipped the list it includes at {release}: {UNREADABLE_INCLUDED}\n\
+                 Dereth: skipped the list it includes at {elsewhere}: {UNREADABLE_INCLUDED}"
+            )
+        );
+        let view = page.view();
+        assert_eq!(view["sources"][0]["problem"], Value::Null);
+        assert_eq!(state(&view, FIRST_PARTY, "network.dereth.meter"), "install");
+    }
+
     #[test]
     fn the_pages_policy_lets_it_read_any_https_source() {
         let headers = include_str!("../../www/_headers");

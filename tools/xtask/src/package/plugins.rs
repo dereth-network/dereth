@@ -3,11 +3,14 @@
 //! and the web client both read it.
 //!
 //! ```text
-//! cargo xtask package plugins [--out <dir>]
+//! cargo xtask package plugins [--out <dir>] [--include <url>]...
 //! ```
 //!
 //! writes the source into `<target dir>/package/plugins/` (or `--out`): `plugins.json`, and each
-//! plugin's zip at `<id>/<id>-<version>-<hash>.zip`, which the list names relative to itself. The
+//! plugin's zip at `<id>/<id>-<version>-<hash>.zip`, which the list names relative to itself. Each
+//! `--include` names another list, by its `https://` address, that the list includes: launchers
+//! offer its plugins as this source's own. The addresses are given when the source is made, so the
+//! tree names none. The
 //! hash is the start of the zip's SHA-256, so a zip whose bytes change under the same version (a
 //! deploy from a branch, a change that kept its version) has a name of its own: its host keeps
 //! each zip a year as immutable, and a browser keeps what it fetched under the old name. Every folder
@@ -118,6 +121,7 @@ pub fn from_listing(
     let mut list = Catalog {
         name: NAME.to_owned(),
         plugins: Vec::new(),
+        include: Vec::new(),
     };
     let mut out = Vec::new();
     for (folder, files) in folders {
@@ -208,36 +212,88 @@ fn tracked(ws: &Path) -> Result<Vec<String>, String> {
 }
 
 /// The source, from the tree as git tracks it: each file's path on the source's host and its
-/// bytes, with the sample folders [`PUBLISHED`] holds back.
+/// bytes, with the sample folders [`PUBLISHED`] holds back. Its list includes the lists at
+/// `include` ([`include_lists`]).
 ///
 /// # Errors
 /// As [`from_listing`], or git could not list the files, or the [`PUBLISHED`] file does not read.
-pub fn source(ws: &Path) -> Result<(Files, Vec<String>), String> {
+pub fn source(ws: &Path, include: &[String]) -> Result<(Files, Vec<String>), String> {
     let tracked = tracked(ws)?;
     let text = super::read(&ws.join(TREE).join(PUBLISHED))?;
     let publish = publish_list(&String::from_utf8_lossy(&text))?;
-    let files = from_listing(
+    let mut files = from_listing(
         &tracked,
         &publish,
         &|p| super::read(&ws.join(p)),
         &|folder| super::git(ws, &["log", "-1", "--format=%cs", "--", folder]),
     )?;
+    include_lists(&mut files, include)?;
     Ok((files, held_back(&tracked, &publish)))
 }
 
-pub const USAGE: &str = "usage: cargo xtask package plugins [--out <dir>]";
+/// An address the source's list may include: `https://`, and no more than the list holds.
+///
+/// # Errors
+/// Not an `https://` address.
+pub fn include_address(url: &str) -> Result<String, String> {
+    let url = url.trim();
+    if url.len() > 8
+        && url[..8].eq_ignore_ascii_case("https://")
+        && !url.chars().any(char::is_whitespace)
+        && dereth_plugin_package::catalog::is_source_address(url)
+    {
+        Ok(url.to_owned())
+    } else {
+        Err(format!("--include {url:?}: not an https:// address"))
+    }
+}
+
+/// Have the source's list (`files`' [`LIST`]) include the lists at `include`, in that order.
+///
+/// # Errors
+/// No list among `files`, more than the list may include, or an address that is not `https://`.
+pub fn include_lists(files: &mut Files, include: &[String]) -> Result<(), String> {
+    if include.is_empty() {
+        return Ok(());
+    }
+    let max = dereth_plugin_package::catalog::MAX_INCLUDES;
+    if include.len() > max {
+        return Err(format!("a list includes at most {max} lists"));
+    }
+    let (_, bytes) = files
+        .iter_mut()
+        .find(|(path, _)| path == LIST)
+        .ok_or("the source has no list")?;
+    let mut list = Catalog::parse(bytes).map_err(|e| e.to_string())?.catalog;
+    for url in include {
+        let url = include_address(url)?;
+        if !list.include.contains(&url) {
+            list.include.push(url);
+        }
+    }
+    *bytes = list.to_json().into_bytes();
+    Ok(())
+}
+
+pub const USAGE: &str =
+    "usage: cargo xtask package plugins [--out <dir>] [--include <https://...plugins.json>]...";
 
 /// `cargo xtask package plugins ...`.
 pub fn package(args: &[String]) -> i32 {
-    let out = match args {
-        [] => crate::util::target_dir().join("package").join("plugins"),
-        [flag, dir] if flag == "--out" => PathBuf::from(dir),
-        _ => {
-            eprintln!("{USAGE}");
-            return 2;
+    let mut out = crate::util::target_dir().join("package").join("plugins");
+    let mut include = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match (a.as_str(), it.next()) {
+            ("--out", Some(dir)) => out = PathBuf::from(dir),
+            ("--include", Some(url)) => include.push(url.clone()),
+            _ => {
+                eprintln!("{USAGE}");
+                return 2;
+            }
         }
-    };
-    match write_source(&crate::util::workspace_root(), &out) {
+    }
+    match write_source(&crate::util::workspace_root(), &out, &include) {
         Ok(said) => {
             println!("{said}");
             0
@@ -250,8 +306,8 @@ pub fn package(args: &[String]) -> i32 {
 }
 
 /// Write the source into `out`, replacing what a run before left there.
-fn write_source(ws: &Path, out: &Path) -> Result<String, String> {
-    let (files, held) = source(ws)?;
+fn write_source(ws: &Path, out: &Path, include: &[String]) -> Result<String, String> {
+    let (files, held) = source(ws, include)?;
     if out.exists() {
         std::fs::remove_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     }
@@ -348,7 +404,7 @@ mod tests {
     #[test]
     fn the_trees_published_list_names_samples_and_holds_back_the_rest() {
         let ws = workspace_root();
-        let (files, held) = source(&ws).expect("the source");
+        let (files, held) = source(&ws, &[]).expect("the source");
         let list = Catalog::parse(&files.iter().find(|(p, _)| p == LIST).expect("the list").1)
             .expect("reads")
             .catalog;
@@ -397,6 +453,47 @@ mod tests {
             Ok(vec!["a".to_owned(), "b".to_owned()])
         );
         assert!(publish_list("published = [\"a\"]\n").is_err());
+    }
+
+    /// The list names the lists it includes, after its name, and reads back with them; nothing
+    /// else in the source changes.
+    #[test]
+    fn the_list_includes_the_lists_named_when_the_source_is_made() {
+        let (tracked, bytes) = files(&[
+            (
+                "dereth/plugins/a/plugin.toml",
+                &manifest("network.dereth.a", "1.0.0"),
+            ),
+            ("dereth/plugins/a/main.lua", "print(1)"),
+        ]);
+        let read = |p: &str| bytes.get(p).cloned().ok_or_else(|| format!("{p}: missing"));
+        let dated = |_: &str| Ok("2026-12-14".to_owned());
+        let plain = from_listing(&tracked, &every(&tracked), &read, &dated).expect("the source");
+        let mut files = plain.clone();
+        let a = "https://example.org/a/releases/latest/download/plugins.json".to_owned();
+        include_lists(&mut files, &[a.clone(), a.clone()]).expect("included");
+        let (_, text) = files.iter().find(|(p, _)| p == LIST).expect("the list");
+        let read = catalog::Catalog::parse(text).expect("a list");
+        assert_eq!(read.catalog.include, std::slice::from_ref(&a));
+        assert!(read.skipped.is_empty(), "{:?}", read.skipped);
+        assert_eq!(read.catalog.plugins.len(), 1);
+        assert!(String::from_utf8_lossy(text).contains(&format!("\"include\": [\"{a}\"]")));
+        let zips = |f: &Files| {
+            f.iter()
+                .filter(|(p, _)| p != LIST)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(zips(&files), zips(&plain));
+        // None named: the list is as it was.
+        let mut same = plain.clone();
+        include_lists(&mut same, &[]).expect("nothing to include");
+        assert_eq!(same, plain);
+        assert!(include_lists(&mut same, &["http://example.org/plugins.json".to_owned()]).is_err());
+        let many: Vec<String> = (0..=catalog::MAX_INCLUDES)
+            .map(|i| format!("https://example.org/{i}.json"))
+            .collect();
+        assert!(include_lists(&mut same, &many).is_err());
     }
 
     #[test]

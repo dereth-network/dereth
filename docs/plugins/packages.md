@@ -71,7 +71,9 @@ and deploys them to GitHub Pages, with no branch to keep ([publishing.md](guide/
 Dereth's own source has a host of its own, `https://plugins.dereth.network/plugins.json`:
 `cargo xtask deploy plugins` builds it from the samples in `dereth/plugins/` that
 `dereth/plugins/published.toml` names, and puts it on its Cloudflare Pages project, with headers
-that let any page read it, the list kept five minutes and each versioned zip a year.
+that let any page read it, the list kept five minutes and each versioned zip a year. Its list may
+include others (`--include <url>`, [sources.md](sources.md#including-lists)), whose plugins the
+launcher offers as Dereth's own.
 
 ## The author's tool
 

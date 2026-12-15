@@ -2,7 +2,7 @@
 //! host of `https://plugins.dereth.network/plugins.json`.
 //!
 //! ```text
-//! cargo xtask deploy plugins [--project <name>] [--force] [--dry-run]
+//! cargo xtask deploy plugins [--project <name>] [--include <url>]... [--force] [--dry-run]
 //! ```
 //!
 //! 1. **The tree.** The source is built from the checkout as it is, so the checkout must be a
@@ -11,7 +11,11 @@
 //!    deployed is what anyone can build from it, unless **`--force`** deploys a commit of a
 //!    branch, to try plugins before they reach `main`.
 //! 2. **The source**, as `cargo xtask package plugins` writes it ([`package::plugins::source`]):
-//!    `plugins.json`, and each plugin's zip at `<id>/<id>-<version>-<hash>.zip`.
+//!    `plugins.json`, and each plugin's zip at `<id>/<id>-<version>-<hash>.zip`. Each
+//!    **`--include`** names another list, by its `https://` address, that `plugins.json` includes:
+//!    launchers offer its plugins as Dereth's own, so they update on their own as Dereth's do.
+//!    With none given, the addresses are read from [`INCLUDE_VAR`] (separated by spaces), so a
+//!    deploy that names none keeps them.
 //! 3. **`_headers`** beside them ([`HEADERS`]): every file readable from any page
 //!    (`Access-Control-Allow-Origin: *`, which the web client needs, since it reads the source
 //!    from another host), the list kept five minutes, and each zip, whose name carries its
@@ -31,11 +35,15 @@ use crate::package;
 
 use super::{check_project, find_wrangler, wrangler_args, Programs, Real};
 
-pub const USAGE: &str =
-    "usage: cargo xtask deploy plugins [--project <name>] [--force] [--dry-run]";
+pub const USAGE: &str = "usage: cargo xtask deploy plugins [--project <name>] \
+     [--include <https://...plugins.json>]... [--force] [--dry-run]";
 
 /// The variable the Pages project is read from when `--project` is not given.
 pub const PROJECT_VAR: &str = "DERETH_PLUGINS_PAGES_PROJECT";
+
+/// The variable the included lists' addresses are read from, separated by spaces, when no
+/// `--include` is given.
+pub const INCLUDE_VAR: &str = "DERETH_PLUGINS_INCLUDE";
 
 /// The host's headers for the source: every file readable from any page, the list short-lived,
 /// the versioned zips immutable.
@@ -52,6 +60,8 @@ pub const HEADERS: &str = "\
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Options {
     project: String,
+    /// The lists the source's list includes, by their addresses.
+    include: Vec<String>,
     /// Deploy a commit `main` does not have.
     force: bool,
     dry_run: bool,
@@ -61,6 +71,7 @@ struct Options {
 fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Options, String> {
     let mut it = args.iter();
     let (mut project, mut force, mut dry_run) = (None, false, false);
+    let mut include = Vec::new();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--project" => {
@@ -70,9 +81,23 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Option
                         .ok_or_else(|| format!("--project needs a value\n{USAGE}"))?,
                 );
             }
+            "--include" => {
+                let url = it
+                    .next()
+                    .ok_or_else(|| format!("--include needs an address\n{USAGE}"))?;
+                include.push(package::plugins::include_address(url)?);
+            }
             "--force" => force = true,
             "--dry-run" => dry_run = true,
             other => return Err(format!("unexpected argument `{other}`\n{USAGE}")),
+        }
+    }
+    if include.is_empty() {
+        for url in env(INCLUDE_VAR).unwrap_or_default().split_whitespace() {
+            include.push(
+                package::plugins::include_address(url)
+                    .map_err(|e| format!("{INCLUDE_VAR}: {e}"))?,
+            );
         }
     }
     let project = project
@@ -88,6 +113,7 @@ fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Option
     check_project(&project)?;
     Ok(Options {
         project,
+        include,
         force,
         dry_run,
     })
@@ -164,7 +190,10 @@ pub fn deploy(args: &[String]) -> i32 {
     let work = std::env::temp_dir().join(format!("dereth-plugins-deploy-{}", std::process::id()));
     let git = |args: &[&str]| package::git(&ws, args);
     let source = || {
-        let (files, held) = package::plugins::source(&ws)?;
+        let (files, held) = package::plugins::source(&ws, &o.include)?;
+        for url in &o.include {
+            println!("deploy: the list includes {url}");
+        }
         let said = package::plugins::said_held_back(&held);
         if !said.is_empty() {
             println!("deploy: {}", said.trim());
@@ -296,6 +325,7 @@ mod tests {
             parse(&args("--project mine --dry-run"), &none),
             Ok(Options {
                 project: "mine".into(),
+                include: Vec::new(),
                 force: false,
                 dry_run: true
             })
@@ -310,6 +340,56 @@ mod tests {
         assert!(parse(&args("--branch x"), &set).is_err());
     }
 
+    /// The lists the source's list includes are named on the command line, by their `https://`
+    /// addresses, in order.
+    #[test]
+    fn the_lists_the_source_includes_are_named_by_their_https_addresses() {
+        let args = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let set = |k: &str| (k == PROJECT_VAR).then(|| "dereth-plugins".to_owned());
+        let a = "https://example.org/a/releases/latest/download/plugins.json";
+        let b = "https://example.net/plugins.json";
+        assert_eq!(
+            parse(
+                &args(&format!("--include {a} --dry-run --include {b}")),
+                &set
+            )
+            .map(|o| o.include),
+            Ok(vec![a.to_owned(), b.to_owned()])
+        );
+        for bad in [
+            "http://example.org/plugins.json",
+            "http://127.0.0.1/plugins.json",
+            "example.org/plugins.json",
+            "https://",
+        ] {
+            assert!(
+                parse(&args(&format!("--include {bad}")), &set).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(parse(&args("--include"), &set).is_err());
+        // With none given, they come from the variable; one given replaces it.
+        let both = |k: &str| match k {
+            PROJECT_VAR => Some("dereth-plugins".to_owned()),
+            INCLUDE_VAR => Some(format!(" {a}  {b} ")),
+            _ => None,
+        };
+        assert_eq!(
+            parse(&[], &both).map(|o| o.include),
+            Ok(vec![a.to_owned(), b.to_owned()])
+        );
+        assert_eq!(
+            parse(&args(&format!("--include {b}")), &both).map(|o| o.include),
+            Ok(vec![b.to_owned()])
+        );
+        let bad = |k: &str| match k {
+            PROJECT_VAR => Some("dereth-plugins".to_owned()),
+            INCLUDE_VAR => Some("http://example.org/plugins.json".to_owned()),
+            _ => None,
+        };
+        assert!(parse(&[], &bad).is_err_and(|e| e.contains(INCLUDE_VAR)));
+    }
+
     /// A clean checkout on `main` is built, staged with its headers and handed to wrangler; a dry
     /// run hands nothing over and keeps the folder.
     #[test]
@@ -317,6 +397,7 @@ mod tests {
         let dir = work("deploy");
         let o = Options {
             project: "dereth-plugins".into(),
+            include: Vec::new(),
             force: false,
             dry_run: false,
         };
@@ -355,6 +436,7 @@ mod tests {
         let dir = work("refused");
         let o = Options {
             project: "dereth-plugins".into(),
+            include: Vec::new(),
             force: false,
             dry_run: false,
         };
@@ -390,6 +472,7 @@ mod tests {
         let dir = work("forced");
         let o = Options {
             project: "dereth-plugins".into(),
+            include: Vec::new(),
             force: true,
             dry_run: false,
         };

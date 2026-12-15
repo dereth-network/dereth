@@ -7,6 +7,12 @@
 //! page has said that Dereth does not review them. The plugins every source lists are offered
 //! together, each saying which source lists it, and the player installs each one by itself.
 //!
+//! A source's list may **include** other lists by their addresses ([`Catalog::include`]): the
+//! launcher reads each one right after the list that names it, one level deep, and offers its
+//! plugins as the including source's own, so they install, update and update on their own as that
+//! source's do. An included list that cannot be read is skipped with a note on the source's row
+//! (its last list read stays in use), and never keeps the rest of the source from being read.
+//!
 //! What a source lists is checked before anything is kept: the zip must be the file the entry
 //! names and its manifest must say what the entry says ([`Entry::check`]), the client must run
 //! the API version it asks for, and an id under `network.dereth.` installs only from Dereth's own
@@ -132,12 +138,28 @@ pub struct Source {
     /// The last list read whole, as its text.
     #[serde(default)]
     list: Option<String>,
-    /// That list, read.
+    /// The lists that list includes, each as last read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    included: Vec<Included>,
+    /// That list, read, with the plugins of the lists it includes after its own.
     #[serde(skip)]
     pub catalog: Catalog,
-    /// The entries of that list that did not read, one line each.
+    /// The entries of those lists that did not read, and the included lists that could not be
+    /// read, one line each.
     #[serde(skip)]
     pub skipped: Vec<String>,
+}
+
+/// A list a source's list includes, and the last of it read.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Included {
+    url: String,
+    /// The last list read whole, as its text.
+    #[serde(default)]
+    list: Option<String>,
+    /// Why the last read failed, until a read succeeds; the last list read stays in use.
+    #[serde(default)]
+    error: Option<String>,
 }
 
 impl Source {
@@ -167,15 +189,109 @@ impl Source {
     }
 
     fn take_list(&mut self, text: String) {
-        match Catalog::parse(text.as_bytes()) {
-            Ok(read) => {
-                self.catalog = read.catalog;
-                self.skipped = read.skipped;
-                self.list = Some(text);
-            }
-            Err(_) => self.list = None,
-        }
+        self.list = Some(text);
+        self.assemble();
     }
+
+    /// Its catalog and its skipped lines, from its own list's text and the lists it includes:
+    /// their entries after its own, each zip's address read against its own list's, an id the
+    /// source lists already set aside. The included lists its list no longer names are forgotten.
+    fn assemble(&mut self) {
+        let Some(read) = self
+            .list
+            .as_ref()
+            .and_then(|text| Catalog::parse(text.as_bytes()).ok())
+        else {
+            self.list = None;
+            self.included.clear();
+            self.catalog = Catalog::default();
+            self.skipped.clear();
+            return;
+        };
+        let mut catalog = read.catalog;
+        let mut skipped = read.skipped;
+        let old = std::mem::take(&mut self.included);
+        self.included = catalog
+            .include
+            .iter()
+            .map(|url| {
+                old.iter()
+                    .find(|i| &i.url == url)
+                    .cloned()
+                    .unwrap_or_else(|| Included {
+                        url: url.clone(),
+                        ..Included::default()
+                    })
+            })
+            .collect();
+        for inc in &self.included {
+            if let Some(e) = &inc.error {
+                skipped.push(format!("included list {}: {e}", inc.url));
+            }
+            let Some(read) = inc
+                .list
+                .as_ref()
+                .and_then(|text| Catalog::parse(text.as_bytes()).ok())
+            else {
+                continue;
+            };
+            skipped.extend(read.skipped.iter().map(|l| format!("{}: {l}", inc.url)));
+            for mut e in read.catalog.plugins {
+                if catalog.get(e.id.as_str()).is_some() {
+                    skipped.push(format!(
+                        "{}: {}: listed already; the first is kept",
+                        inc.url, e.id
+                    ));
+                    continue;
+                }
+                match catalog::resolve(&inc.url, &e.zip) {
+                    Some(zip) => e.zip = zip,
+                    None => {
+                        skipped.push(format!(
+                            "{}: {}: its zip {:?} is not an https:// address",
+                            inc.url, e.id, e.zip
+                        ));
+                        continue;
+                    }
+                }
+                catalog.plugins.push(e);
+            }
+        }
+        self.catalog = catalog;
+        self.skipped = skipped;
+    }
+
+    /// The ids it lists now, when its list has been read before.
+    fn listed(&self) -> Option<Vec<String>> {
+        self.read_at.map(|_| {
+            self.catalog
+                .plugins
+                .iter()
+                .map(|e| e.id.to_string())
+                .collect()
+        })
+    }
+}
+
+/// A list's bytes as its text, when they read as a list.
+fn list_text(bytes: Vec<u8>) -> Result<String, String> {
+    Catalog::parse(&bytes).map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The names of the plugins `source` lists that `before` (the ids it listed) did not: none when
+/// it had not been read before.
+fn news(source: &Source, before: Option<&[String]>) -> Vec<String> {
+    let Some(before) = before else {
+        return Vec::new();
+    };
+    source
+        .catalog
+        .plugins
+        .iter()
+        .filter(|e| !before.iter().any(|id| id == e.id.as_str()))
+        .map(|e| e.name.clone())
+        .collect()
 }
 
 /// The host of an `https://` address, or the address itself.
@@ -988,37 +1104,69 @@ impl<K: Keep> Shelf<K> {
         now: u64,
     ) -> Result<Vec<String>, PluginError> {
         let source = self.source_mut(url)?;
-        let read = fetched.and_then(|bytes| {
-            let read = Catalog::parse(&bytes).map_err(|e| e.to_string())?;
-            Ok((String::from_utf8_lossy(&bytes).into_owned(), read))
-        });
-        let mut new = Vec::new();
-        match read {
-            Ok((text, read)) => {
-                if source.read_at.is_some() {
-                    new = read
-                        .catalog
-                        .plugins
-                        .iter()
-                        .filter(|e| source.catalog.get(e.id.as_str()).is_none())
-                        .map(|e| e.name.clone())
-                        .collect();
-                }
-                source.catalog = read.catalog;
-                source.skipped = read.skipped;
+        let before = source.listed();
+        match fetched.and_then(list_text) {
+            Ok(text) => {
                 source.list = Some(text);
                 source.read_at = Some(now);
                 source.error = None;
+                source.assemble();
             }
             Err(e) => source.error = Some(e),
         }
+        let new = news(source, before.as_deref());
         self.save_sources()?;
         Ok(new)
     }
 
+    /// The lists the source at `url` includes, to read after its own ([`Shelf::record_include`]).
+    #[must_use]
+    pub fn includes_of(&self, url: &str) -> Vec<String> {
+        self.source(url)
+            .map(|s| s.included.iter().map(|i| i.url.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// What reading the list at `include`, which the source at `url` includes, came to: its bytes,
+    /// or why they could not be fetched. A list that reads replaces the last of it, its plugins
+    /// the source's own; one that does not leaves the last in use. Answers the note for the page
+    /// when it could not be read: the source's own list and the rest are read as ever.
+    ///
+    /// # Errors
+    /// Not a source, or the folder could not be written.
+    pub fn record_include(
+        &mut self,
+        url: &str,
+        include: &str,
+        fetched: Result<Vec<u8>, String>,
+    ) -> Result<Option<String>, PluginError> {
+        let source = self.source_mut(url)?;
+        let Some(inc) = source.included.iter_mut().find(|i| i.url == include) else {
+            return Ok(None);
+        };
+        let failed = match fetched.and_then(list_text) {
+            Ok(text) => {
+                inc.list = Some(text);
+                inc.error = None;
+                None
+            }
+            Err(e) => {
+                inc.error = Some(e.clone());
+                Some(format!(
+                    "{}: skipped the list it includes at {include}: {e}",
+                    source.label()
+                ))
+            }
+        };
+        source.assemble();
+        self.save_sources()?;
+        Ok(failed)
+    }
+
     /// What reading the source at `url` came to, in words for the page, a line each: why its list
     /// could not be read, and the plugins it lists now that it did not (`new`, as
-    /// [`Shelf::record_read`] answered).
+    /// [`Shelf::record_read`] answered; [`Refresh`] says them once the lists it includes are read
+    /// too).
     #[must_use]
     pub fn said_of_read(&self, url: &str, new: &[String]) -> Vec<String> {
         let (failed, news) = self.read_lines(url, new);
@@ -1500,17 +1648,22 @@ fn availability(entry: &Entry, first_party: bool, host: ApiVersion) -> Availabil
 
 // ----- refreshing ------------------------------------------------------------------------------
 
-/// Reading every source again, then applying the updates the setting lets apply on their own: the
-/// launcher's Refresh, and its read at every start. A walk the caller drives as it fetches: each
-/// step takes what the last download brought and answers the next one to make, and the walk ends
-/// with what is new, in words ([`Refresh::said`]): the plugins a source lists now that it did not,
-/// the updates applied and waiting, and the sources that could not be read. A source that cannot
-/// be read holds nothing else up. At start the failures are left out ([`Refresh::said_at_start`]):
-/// a source that could not be read says so on its own row.
+/// Reading every source again, each followed by the lists it includes, then applying the updates
+/// the setting lets apply on their own: the launcher's Refresh, and its read at every start. A walk
+/// the caller drives as it fetches: each step takes what the last download brought and answers the
+/// next one to make, and the walk ends with what is new, in words ([`Refresh::said`]): the plugins
+/// a source lists now that it did not, the updates applied and waiting, and the sources and
+/// included lists that could not be read. A list that cannot be read holds nothing else up. At
+/// start the failures are left out ([`Refresh::said_at_start`]): a source that could not be read
+/// says so on its own row.
 #[derive(Debug, Clone, Default)]
 pub struct Refresh {
     /// The sources still to read.
     sources: VecDeque<String>,
+    /// The source being read, and the ids it listed before (`None` when it had not been read).
+    reading: Option<(String, Option<Vec<String>>)>,
+    /// The lists it includes, still to read.
+    includes: VecDeque<String>,
     /// The updates still to apply, once every source has been read.
     updates: Option<VecDeque<String>>,
     /// What the download being made is for.
@@ -1532,6 +1685,8 @@ enum Line {
 enum Fetching {
     /// The source at this address's list.
     List(String),
+    /// A list the source being read includes, at this address.
+    Include(String),
     /// This installed plugin's newer release.
     Zip(String),
 }
@@ -1557,13 +1712,23 @@ impl Refresh {
         let fetched = fetched.unwrap_or_else(|| Err("no answer".to_owned()));
         match self.fetching.take() {
             Some(Fetching::List(url)) => {
-                let new = shelf.record_read(&url, fetched, now).unwrap_or_else(|e| {
+                if let Err(e) = shelf.record_read(&url, fetched, now) {
                     self.lines.push((Line::Failed, e.to_string()));
-                    Vec::new()
-                });
-                let (failed, news) = shelf.read_lines(&url, &new);
+                }
+                let (failed, _) = shelf.read_lines(&url, &[]);
                 self.lines.extend(failed.map(|l| (Line::Failed, l)));
-                self.lines.extend(news.map(|l| (Line::News, l)));
+                self.includes = shelf.includes_of(&url).into();
+            }
+            Some(Fetching::Include(include)) => {
+                let url = self
+                    .reading
+                    .as_ref()
+                    .map(|(u, _)| u.clone())
+                    .unwrap_or_default();
+                match shelf.record_include(&url, &include, fetched) {
+                    Ok(failed) => self.lines.extend(failed.map(|l| (Line::Failed, l))),
+                    Err(e) => self.lines.push((Line::Failed, e.to_string())),
+                }
             }
             Some(Fetching::Zip(id)) => {
                 let said = fetched.and_then(|zip| {
@@ -1579,7 +1744,23 @@ impl Refresh {
             }
             None => {}
         }
+        if let Some(include) = self.includes.pop_front() {
+            self.fetching = Some(Fetching::Include(include.clone()));
+            return Some(Download {
+                url: include,
+                limit: MAX_LIST,
+            });
+        }
+        // The source and the lists it includes are read: what it lists now that it did not.
+        if let Some((url, before)) = self.reading.take() {
+            if let Some(s) = shelf.source(&url) {
+                let (_, said) = shelf.read_lines(&url, &news(s, before.as_deref()));
+                self.lines.extend(said.map(|l| (Line::News, l)));
+            }
+        }
         if let Some(url) = self.sources.pop_front() {
+            let before = shelf.source(&url).and_then(Source::listed);
+            self.reading = Some((url.clone(), before));
             self.fetching = Some(Fetching::List(url.clone()));
             return Some(Download {
                 url,

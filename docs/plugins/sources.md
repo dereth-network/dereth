@@ -57,6 +57,7 @@ SHA-256 for every zip and a check of each zip against its entry.
 |---|---|---|
 | `format` | required | the format's version, the integer `1`. A host refuses a list of a higher format whole ("update the client"), and one with none. |
 | `name` | optional | the source's name, as a launcher shows it; else the address's host. |
+| `include` | optional | other lists whose plugins this source lists as its own, by their addresses ([including lists](#including-lists)). |
 | `plugins` | required | the plugins, one entry each. |
 
 ## An entry
@@ -93,6 +94,25 @@ format. `format` changes only when an old host would read the new list wrongly.
 **Reading leniently.** An entry that does not read (a field missing or of the wrong kind, an id
 that is not one, an id in the `dereth.` namespace, a second entry for one id) is set aside with
 the reason, and the others are read. A launcher shows how many were set aside.
+
+## Including lists
+
+A list may name other lists, `"include": ["https://example.org/more/plugins.json"]`, each an
+`https://` address or plain `http://` to this computer, at most 16. A launcher reads each one right
+after the list that names it and offers its plugins as the including source's own: they install
+from that source, update from it, and update on their own when that source's do. So a source can
+take in a list that is made and hosted elsewhere, such as one a repository's release workflow
+publishes with each release, without copying its entries.
+
+- **One level deep.** An included list's own `include` is not read.
+- **Each zip is where its own list says:** a relative `zip` is read against the included list's
+  address, not the including one's.
+- **The including list wins.** An id it lists itself, or that an earlier included list lists, is
+  set aside in a later one.
+- **A list that cannot be read is skipped with a note.** The including list and the others are
+  read as ever; the last copy read of the one that failed stays in use, as a source's own does.
+  Each included list is bounded in size as a source's list is.
+- An address that is not one a source may have is set aside, with the reason.
 
 ## Checking a release
 

@@ -351,6 +351,16 @@ pub fn plugin_list(zips: &[&[u8]]) -> Vec<u8> {
     c.to_json().into_bytes()
 }
 
+/// [`plugin_list`], including the lists at `include`.
+#[must_use]
+pub fn plugin_list_including(zips: &[&[u8]], include: &[&str]) -> Vec<u8> {
+    let mut c = dereth_plugin_package::catalog::Catalog::parse(&plugin_list(zips))
+        .expect("a list")
+        .catalog;
+    c.include = include.iter().map(|s| (*s).to_owned()).collect();
+    c.to_json().into_bytes()
+}
+
 /// A packed art pack holding only its manifest, which names `id` and `version` (and `id` as its
 /// name).
 #[must_use]

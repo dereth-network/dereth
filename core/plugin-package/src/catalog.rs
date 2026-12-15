@@ -35,6 +35,9 @@ pub const MAX_BYTES: usize = 4 << 20;
 /// The most JSON values a list may hold, counted as it is read.
 const MAX_VALUES: usize = 500_000;
 
+/// The most lists a list may include ([`Catalog::include`]); the rest are set aside.
+pub const MAX_INCLUDES: usize = 16;
+
 /// One source's list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Catalog {
@@ -42,6 +45,10 @@ pub struct Catalog {
     pub name: String,
     /// The plugins it lists, one entry each, by id.
     pub plugins: Vec<Entry>,
+    /// The addresses of other lists (`include`) whose plugins the source lists as its own, each
+    /// an `https://` address or `http://` to this computer ([`is_source_address`]). A reader
+    /// follows them one level deep: an included list's own includes are not read.
+    pub include: Vec<String>,
 }
 
 /// One plugin's latest release, as its source lists it.
@@ -522,9 +529,31 @@ impl Catalog {
                     .trim()
                     .to_owned(),
                 plugins: Vec::new(),
+                include: Vec::new(),
             },
             skipped: Vec::new(),
         };
+        match doc.get("include") {
+            Value::Nil => {}
+            Value::List(l) => {
+                for v in l {
+                    match v.as_str().map(str::trim) {
+                        Some(u) if read.catalog.include.iter().any(|i| i == u) => {}
+                        Some(u) if !is_source_address(u) => read.skipped.push(format!(
+                            "include {u:?}: not an https:// address (or http:// to this computer)"
+                        )),
+                        Some(u) if read.catalog.include.len() >= MAX_INCLUDES => read.skipped.push(
+                            format!("include {u}: more than {MAX_INCLUDES} lists included"),
+                        ),
+                        Some(u) => read.catalog.include.push(u.to_owned()),
+                        None => read
+                            .skipped
+                            .push("include: an address that is not text".into()),
+                    }
+                }
+            }
+            _ => read.skipped.push("include: not a list of addresses".into()),
+        }
         for (i, e) in list.iter().enumerate() {
             let label = e
                 .get("id")
@@ -560,14 +589,17 @@ impl Catalog {
         None
     }
 
-    /// The list as `plugins.json`'s text: the format, the name when there is one, and each entry
-    /// with its fields in a fixed order, one to a line.
+    /// The list as `plugins.json`'s text: the format, the name and the lists it includes when
+    /// there are, and each entry with its fields in a fixed order, one to a line.
     #[must_use]
     pub fn to_json(&self) -> String {
         let mut out = String::from("{\n");
         let _ = writeln!(out, "  \"format\": {FORMAT},");
         if !self.name.is_empty() {
             let _ = writeln!(out, "  \"name\": {},", json_str(&self.name));
+        }
+        if !self.include.is_empty() {
+            let _ = writeln!(out, "  \"include\": {},", json_list(&self.include));
         }
         if self.plugins.is_empty() {
             out.push_str("  \"plugins\": []\n}\n");

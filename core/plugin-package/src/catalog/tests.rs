@@ -1,4 +1,4 @@
-use super::{resolve, Catalog, CatalogError, Entry, Mismatch, FORMAT};
+use super::{resolve, Catalog, CatalogError, Entry, Mismatch, FORMAT, MAX_INCLUDES};
 use crate::Package;
 
 fn package(id: &str, version: &str, api: &str, extra: &str) -> Package {
@@ -50,6 +50,7 @@ fn a_list_reads_back_as_it_was_written() {
     let mut c = Catalog {
         name: "Example's plugins".into(),
         plugins: Vec::new(),
+        include: Vec::new(),
     };
     c.put(entry());
     let other = package("org.example.alpha", "0.1.0", "0.1", "").to_zip();
@@ -127,6 +128,51 @@ fn keys_it_does_not_know_are_ignored_and_a_bad_entry_is_set_aside() {
         "{:?}",
         read.skipped
     );
+}
+
+#[test]
+fn a_list_names_the_lists_it_includes_and_an_address_no_source_may_have_is_set_aside() {
+    let text = r#"{"format": 1, "plugins": [], "include": [
+        "https://example.org/a/plugins.json", " http://127.0.0.1:9/b.json ",
+        "https://example.org/a/plugins.json", "http://example.org/c.json", 7]}"#;
+    let read = Catalog::parse(text.as_bytes()).expect("reads");
+    assert_eq!(
+        read.catalog.include,
+        [
+            "https://example.org/a/plugins.json",
+            "http://127.0.0.1:9/b.json"
+        ]
+    );
+    assert_eq!(read.skipped.len(), 2, "{:?}", read.skipped);
+    assert!(read.skipped[0].contains("http://example.org/c.json"));
+    // Written, it names them after its name, and reads back the same.
+    let written = read.catalog.to_json();
+    assert!(
+        written.contains(
+            "\"include\": [\"https://example.org/a/plugins.json\", \"http://127.0.0.1:9/b.json\"],"
+        ),
+        "{written}"
+    );
+    let back = Catalog::parse(written.as_bytes()).expect("reads");
+    assert_eq!(back.catalog, read.catalog);
+    // One that is no list is set aside whole; past the most a list includes, the rest are.
+    let one =
+        Catalog::parse(br#"{"format": 1, "plugins": [], "include": "https://example.org/a.json"}"#)
+            .expect("reads");
+    assert!(one.catalog.include.is_empty());
+    assert_eq!(one.skipped.len(), 1);
+    let many: Vec<String> = (0..MAX_INCLUDES + 3)
+        .map(|i| format!("\"https://example.org/{i}.json\""))
+        .collect();
+    let text = format!(
+        r#"{{"format": 1, "plugins": [], "include": [{}]}}"#,
+        many.join(",")
+    );
+    let read = Catalog::parse(text.as_bytes()).expect("reads");
+    assert_eq!(read.catalog.include.len(), MAX_INCLUDES);
+    assert_eq!(read.skipped.len(), 3);
+    // A list that includes none says nothing of it.
+    assert!(!Catalog::default().to_json().contains("include"));
 }
 
 #[test]
@@ -378,6 +424,7 @@ fn a_package_that_runs_as_a_program_is_listed_as_one_with_its_platforms() {
     let list = Catalog {
         name: String::new(),
         plugins: vec![e.clone()],
+        include: Vec::new(),
     };
     let read = Catalog::parse(list.to_json().as_bytes()).expect("a list");
     assert_eq!(read.catalog.plugins, std::slice::from_ref(&e));

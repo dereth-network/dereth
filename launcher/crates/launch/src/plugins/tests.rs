@@ -5,7 +5,9 @@ use super::{
     AutoUpdate, Availability, Keep, PluginError, Refresh, Shelf, FIRST_PARTY, INSTALLED_FILE,
     SOURCES_FILE,
 };
-use crate::testing::{plugin_list as list, plugin_zip as zip, write_plugin_folder};
+use crate::testing::{
+    plugin_list as list, plugin_list_including as including, plugin_zip as zip, write_plugin_folder,
+};
 use dereth_plugin_api::ApiVersion;
 
 /// A folder of its own for each test, removed when it ends.
@@ -793,6 +795,210 @@ Updated Meter to 1.1.0."
     }
     assert_eq!(asked, [FIRST_PARTY, OTHER]);
     assert_eq!(walk.said(&shelf), "1 plugin update is waiting.");
+}
+
+// ----- included lists ------------------------------------------------------------------------------
+
+/// Where an included list is in these tests, and the zips it names beside it.
+const INCLUDED: &str = "https://example.github.io/rynth/plugins.json";
+
+/// A whole Refresh walk, each download answered by `served`: the addresses asked for, and what the
+/// walk said.
+fn walk(
+    shelf: &mut Shelf<Memory>,
+    now: u64,
+    served: &dyn Fn(&str) -> Result<Vec<u8>, String>,
+) -> (Vec<String>, String) {
+    let mut w = Refresh::new(shelf);
+    let mut asked = Vec::new();
+    let mut fetched = None;
+    while let Some(d) = w.next(shelf, fetched.take(), now) {
+        fetched = Some(served(&d.url));
+        asked.push(d.url);
+    }
+    (asked, w.said(shelf))
+}
+
+#[test]
+fn an_included_lists_plugins_are_the_including_sources_own_and_update_on_their_own() {
+    let mut shelf = Shelf::load(Memory::default());
+    let mine = zip("network.dereth.xpmeter", "1.0.0", "0.7", "");
+    let rynth = zip("org.example.rynth", "1.0.0", "0.7", "");
+    let also_mine = zip("network.dereth.xpmeter", "9.0.0", "0.7", "");
+    // The included list includes another in turn, which is never read: one level deep.
+    let theirs = including(
+        &[&rynth, &also_mine],
+        &["https://example.org/deeper/plugins.json"],
+    );
+    let ours = including(&[&mine], &[INCLUDED]);
+    let served = |url: &str| -> Result<Vec<u8>, String> {
+        match url {
+            FIRST_PARTY => Ok(ours.clone()),
+            INCLUDED => Ok(theirs.clone()),
+            _ => Err(format!("{url} was not to be asked for")),
+        }
+    };
+    let (asked, said) = walk(&mut shelf, 1, &served);
+    assert_eq!(asked, [FIRST_PARTY, INCLUDED]);
+    assert_eq!(said, "", "nothing is new the first time a source is read");
+
+    // Its plugins are Dereth's own source's, after the source's own; an id the source lists
+    // already is kept as the source lists it.
+    let s = shelf.source(FIRST_PARTY).expect("Dereth's source");
+    let listed: Vec<(&str, String)> = s
+        .catalog
+        .plugins
+        .iter()
+        .map(|e| (e.id.as_str(), e.version.to_string()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("network.dereth.xpmeter", "1.0.0".to_owned()),
+            ("org.example.rynth", "1.0.0".to_owned())
+        ]
+    );
+    assert_eq!(s.error, None);
+    assert!(
+        s.skipped
+            .iter()
+            .any(|l| l.contains("network.dereth.xpmeter") && l.contains("listed already")),
+        "{:?}",
+        s.skipped
+    );
+    let view = shelf.view();
+    let offered = view
+        .available
+        .iter()
+        .find(|a| a.id == "org.example.rynth")
+        .expect("offered");
+    assert_eq!(
+        (offered.source.as_str(), offered.source_name.as_str()),
+        (FIRST_PARTY, "Dereth")
+    );
+    // Its zip is where the included list says, read against that list's own address.
+    let at = "https://example.github.io/rynth/org.example.rynth.zip";
+    assert_eq!(
+        shelf.zip_of(FIRST_PARTY, "org.example.rynth").as_deref(),
+        Some(at)
+    );
+    assert_eq!(
+        shelf
+            .plan_install(FIRST_PARTY, "org.example.rynth")
+            .map(|d| d.url),
+        Ok(at.to_owned())
+    );
+    shelf
+        .install(FIRST_PARTY, "org.example.rynth", &rynth)
+        .expect("installed");
+    assert_eq!(
+        shelf.get("org.example.rynth").map(|p| p.source.as_str()),
+        Some(FIRST_PARTY)
+    );
+
+    // Loaded again from what it kept, the included list's plugins are still the source's.
+    let Memory { records, zips } = std::mem::take(&mut shelf.keep);
+    let mut shelf = Shelf::load(Memory { records, zips });
+    assert_eq!(
+        shelf.zip_of(FIRST_PARTY, "org.example.rynth").as_deref(),
+        Some(at)
+    );
+
+    // A new release in the included list updates on its own at the setting a launcher starts
+    // with, only Dereth's own; a plugin it lists now that it did not is new from Dereth.
+    assert_eq!(shelf.auto_update, AutoUpdate::FirstParty);
+    let rynth2 = zip("org.example.rynth", "1.1.0", "0.7", "");
+    let other = zip("org.example.other", "1.0.0", "0.7", "");
+    let theirs2 = list(&[&rynth2, &other]);
+    let served = |url: &str| -> Result<Vec<u8>, String> {
+        match url {
+            FIRST_PARTY => Ok(ours.clone()),
+            INCLUDED => Ok(theirs2.clone()),
+            "https://example.github.io/rynth/org.example.rynth.zip" => Ok(rynth2.clone()),
+            _ => Err(format!("{url} was not to be asked for")),
+        }
+    };
+    let (asked, said) = walk(&mut shelf, 2, &served);
+    assert_eq!(asked, [FIRST_PARTY, INCLUDED, at]);
+    assert_eq!(said, "New from Dereth: Meter.\nUpdated Meter to 1.1.0.");
+    assert_eq!(
+        shelf
+            .get("org.example.rynth")
+            .map(|p| p.release.version.as_str()),
+        Some("1.1.0")
+    );
+
+    // A list that no longer includes it no longer offers its plugins.
+    let (asked, _) = walk(&mut shelf, 3, &|url: &str| match url {
+        FIRST_PARTY => Ok(list(&[&mine])),
+        _ => Err(format!("{url} was not to be asked for")),
+    });
+    assert_eq!(asked, [FIRST_PARTY]);
+    assert!(shelf.zip_of(FIRST_PARTY, "org.example.rynth").is_none());
+}
+
+#[test]
+fn an_included_list_that_cannot_be_read_is_skipped_with_a_note() {
+    let mut shelf = Shelf::load(Memory::default());
+    let mine = zip("network.dereth.xpmeter", "1.0.0", "0.7", "");
+    let rynth = zip("org.example.rynth", "1.0.0", "0.7", "");
+    let here = "http://127.0.0.1:8123/plugins.json";
+    let ours = including(
+        &[&mine],
+        &[INCLUDED, here, "http://example.org/plugins.json"],
+    );
+    // Offline: the source's own list reads as ever, and each list it includes is skipped with a
+    // note. A plain http:// address to another computer is never asked for.
+    let (asked, said) = walk(&mut shelf, 1, &|url: &str| match url {
+        FIRST_PARTY => Ok(ours.clone()),
+        INCLUDED => Err("offline".to_owned()),
+        here_ if here_ == here => Ok(b"<html>not found</html>".to_vec()),
+        _ => Err(format!("{url} was not to be asked for")),
+    });
+    assert_eq!(asked, [FIRST_PARTY, INCLUDED, here]);
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines.len(), 2, "{said}");
+    assert_eq!(
+        lines[0],
+        format!("Dereth: skipped the list it includes at {INCLUDED}: offline")
+    );
+    assert!(
+        lines[1].starts_with(&format!(
+            "Dereth: skipped the list it includes at {here}: not a plugin list"
+        )),
+        "{said}"
+    );
+    let s = shelf.source(FIRST_PARTY).expect("Dereth's source");
+    assert_eq!(s.error, None, "the source itself was read");
+    assert_eq!(s.catalog.plugins.len(), 1);
+    let row = &shelf.view().sources[0];
+    assert_eq!(row.plugins, 1);
+    for needle in [INCLUDED, here, "http://example.org/plugins.json"] {
+        assert!(
+            row.skipped.iter().any(|l| l.contains(needle)),
+            "{needle}: {:?}",
+            row.skipped
+        );
+    }
+
+    // Read once, then offline again: the last list read stays in use, and the note says why
+    // it was not read this time.
+    let (_, said) = walk(&mut shelf, 2, &|url: &str| match url {
+        FIRST_PARTY => Ok(ours.clone()),
+        INCLUDED => Ok(list(&[&rynth])),
+        _ => Ok(list(&[])),
+    });
+    assert_eq!(said, "New from Dereth: Meter.");
+    let (_, said) = walk(&mut shelf, 3, &|url: &str| match url {
+        FIRST_PARTY => Ok(ours.clone()),
+        INCLUDED => Err("offline".to_owned()),
+        _ => Ok(list(&[])),
+    });
+    assert_eq!(
+        said,
+        format!("Dereth: skipped the list it includes at {INCLUDED}: offline")
+    );
+    assert!(shelf.zip_of(FIRST_PARTY, "org.example.rynth").is_some());
 }
 
 // ----- folders on this computer -------------------------------------------------------------------

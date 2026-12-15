@@ -430,7 +430,7 @@ Dereth's source and the sources the player added, each to its own host.
 `cargo xtask deploy plugins` puts Dereth's plugin source on a Cloudflare Pages project of its own:
 
 ```text
-cargo xtask deploy plugins [--project <name>] [--force] [--dry-run]
+cargo xtask deploy plugins [--project <name>] [--include <url>]... [--force] [--dry-run]
 ```
 
 - **What it deploys:** the source as `cargo xtask package plugins` builds it (`plugins.json`, and
@@ -438,6 +438,11 @@ cargo xtask deploy plugins [--project <name>] [--force] [--dry-run]
   `dereth/plugins/published.toml` names, saying which it holds back, and a `_headers` file: every file readable from any page (`Access-Control-Allow-Origin: *`), the
   list kept five minutes, and each zip kept a year as immutable. A zip's name carries its version
   and the start of its SHA-256, so changed bytes are always a new name.
+- **Included lists:** each `--include <url>` (an `https://` address) is written into `plugins.json`
+  as a list it includes: launchers read it after Dereth's and offer its plugins as Dereth's own, so
+  they update on their own as Dereth's do ([sources.md](../../docs/plugins/sources.md#including-lists)).
+  With no `--include`, the addresses come from `DERETH_PLUGINS_INCLUDE` (separated by spaces), so
+  set it once and every deploy keeps them; the tree names none.
 - **From what:** a checkout of a commit `main` has. It refuses uncommitted changes to tracked
   files, and a `HEAD` that is not an ancestor of `origin/main` (fetch first if it was pushed from
   elsewhere). **`--force`** deploys a branch's commit instead, to try plugins before they reach
