@@ -37,6 +37,14 @@
 //! workspace-level file). That clippy runs in the environment the web client's developer runner
 //! prints for building its plugin engine's C++, so it needs zig, as building the web client does.
 //!
+//! The launcher app ([`LAUNCHER`]) is a Cargo workspace of its own, which the main one doesn't
+//! hold (only its `crates/launch` is a member of the main one), so its clippy and tests run
+//! besides, in its folder, when the change reaches it: a file of its own changed (in `launcher/`,
+//! outside `launcher/crates/`), or a crate it takes by path, or one those take in, changed (or a
+//! crate named with `-p` is one). A workspace-level file of the main workspace doesn't reach it:
+//! the launcher keeps its own lock file. A test whose oracle is the machine's own retail install
+//! passes on a machine that has it whole or not at all.
+//!
 //! The tests on a graphics device are never run here: for each tested crate with a `gpu` test
 //! binary, the command that runs it is printed after the table, to run on a machine with a
 //! hardware device.
@@ -57,6 +65,9 @@ const REMOTE: &str = "origin";
 
 /// The browser clients' packages, which CI's web job lints for `wasm32-unknown-unknown`.
 const BROWSER_PACKAGES: &[&str] = &["dereth-web", "dereth-web-front", "auberean-web"];
+
+/// The launcher app's folder: a Cargo workspace of its own.
+const LAUNCHER: &str = "launcher";
 
 /// The browser's target.
 const BROWSER_TARGET: &str = "wasm32-unknown-unknown";
@@ -613,6 +624,39 @@ fn browser_lint(
         .collect()
 }
 
+/// The crates of the main workspace the launcher app takes by path, by name: each dependency of
+/// its manifest `text` given as `<name> = { path = ... }`.
+fn launcher_deps(text: &str) -> BTreeSet<String> {
+    text.lines()
+        .filter_map(|l| {
+            let (name, rest) = l.split_once('=')?;
+            let name = name.trim();
+            let plain = !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            (plain && rest.contains("path =")).then(|| name.to_owned())
+        })
+        .collect()
+}
+
+/// Whether the change reaches the launcher app: a file of its own changed (`relative`, from the
+/// workspace's folder: in `launcher/` but not in `launcher/crates/`, whose crates are the main
+/// workspace's), or one of the crates it takes (`deps`) is among `reached`, the crates the change
+/// made or reached.
+fn reaches_launcher(
+    relative: &[String],
+    reached: &BTreeSet<String>,
+    deps: &BTreeSet<String>,
+) -> bool {
+    let own = format!("{LAUNCHER}/");
+    let members = format!("{LAUNCHER}/crates/");
+    relative
+        .iter()
+        .any(|f| f.starts_with(&own) && !f.starts_with(&members))
+        || reached.iter().any(|c| deps.contains(c))
+}
+
 /// Clippy's arguments for the browser clients, as CI's web job runs it.
 fn browser_clippy_args<'a>(packages: &[&'a str]) -> Vec<&'a str> {
     let mut argv = vec!["clippy", "--locked"];
@@ -729,6 +773,8 @@ pub fn check(args: &[String]) -> i32 {
     let named = packages(args);
     let mut relative: Vec<String> = Vec::new();
     let mut workspace_file = false;
+    // The crates the change made or reached, as the launcher app takes them in.
+    let reached: BTreeSet<String>;
     let (tested, linted) = if named.is_empty() {
         let base = match base_ref(&ws, value_of(args, "--base")) {
             Ok(b) => b,
@@ -780,6 +826,7 @@ pub fn check(args: &[String]) -> i32 {
             .collect();
         let sel = select(&files, &ws_dir, &meta.dirs);
         workspace_file = sel.workspace_file;
+        reached = &sel.changed | &reverse_dependents(&sel.changed, &meta.deps);
         let mut linted = sel.changed.clone();
         if sel.workspace_file {
             println!("  a workspace-level file changed: clippy covers every crate");
@@ -803,6 +850,7 @@ pub fn check(args: &[String]) -> i32 {
             return 2;
         }
         let set: BTreeSet<String> = named.into_iter().collect();
+        reached = set.clone();
         (set.clone(), set)
     };
     let (tested, left_out) = keep_game(game, tested);
@@ -837,6 +885,14 @@ pub fn check(args: &[String]) -> i32 {
         println!("  also linted for {BROWSER_TARGET}: {}", browser.join(", "));
     }
     let gpu = gpu_commands(&ws, &tested, &meta.dirs, profile);
+    let launcher = ws.join(LAUNCHER);
+    let launcher_reached = std::fs::read_to_string(launcher.join("Cargo.toml"))
+        .is_ok_and(|text| reaches_launcher(&relative, &reached, &launcher_deps(&text)));
+    if launcher_reached {
+        println!(
+            "  the launcher app, a workspace of its own, is reached: its clippy and tests run too"
+        );
+    }
 
     let mut reports = Vec::new();
     if !linted.is_empty() {
@@ -870,6 +926,23 @@ pub fn check(args: &[String]) -> i32 {
     }
     if !browser.is_empty() {
         reports.push(browser_clippy(&ws, profile, &browser));
+    }
+    if launcher_reached {
+        let mut argv = vec!["clippy"];
+        argv.extend_from_slice(profile.cargo_args());
+        argv.extend(["--all-targets", "--", "-D", "warnings"]);
+        reports.push(step(
+            "launcher: cargo clippy -D warnings",
+            run(&launcher, "cargo", &argv),
+            "its own workspace",
+        ));
+        let mut argv = vec!["test"];
+        argv.extend_from_slice(profile.cargo_args());
+        reports.push(step(
+            "launcher: cargo test",
+            run(&launcher, "cargo", &argv),
+            "its own workspace",
+        ));
     }
     reports.extend(crate::cheap_lints());
     let code = print_table("xtask check -- before each commit", &reports);
@@ -1000,6 +1073,77 @@ mod tests {
             ["client", "dat", "ui"]
         );
         assert!(reverse_dependents(&BTreeSet::new(), &deps).is_empty());
+    }
+
+    /// The crates the launcher app takes by path are read from its manifest, its own crate and the
+    /// main workspace's alike, and nothing else is: not a crate from the registry, not a key of
+    /// another table.
+    #[test]
+    fn the_launchers_path_dependencies_are_read_from_its_manifest() {
+        let text = "[package]\nname = \"dereth-launcher\"\n\n[dependencies]\n\
+                    dereth-launch = { path = \"crates/launch\" }\n\
+                    dereth-pack = { path = \"../core/pack\" }\n\
+                    tauri = { version = \"2\", features = [] }\n\
+                    # dereth-commented = { path = \"../x\" }\n\
+                    [dev-dependencies]\n\
+                    dereth-dat = { path = \"../core/dat\", features = [\"test-support\"] }\n";
+        assert_eq!(
+            launcher_deps(text).into_iter().collect::<Vec<_>>(),
+            ["dereth-dat", "dereth-launch", "dereth-pack"]
+        );
+        // The real manifest names the crates the main workspace shares with it.
+        let real = std::fs::read_to_string(workspace_root().join(LAUNCHER).join("Cargo.toml"))
+            .expect("the launcher's manifest");
+        let deps = launcher_deps(&real);
+        for name in [
+            "dereth-launch",
+            "dereth-pack",
+            "dereth-datfetch",
+            "dereth-dat",
+        ] {
+            assert!(deps.contains(name), "{name} in {deps:?}");
+        }
+    }
+
+    /// **The launcher app is checked when the change reaches it**: a file of its own, or a crate
+    /// it takes in (changed, or reached through one that changed); not a file of its `crates/`
+    /// alone (they are the main workspace's, and reach it as crates), nor an unrelated crate.
+    #[test]
+    fn a_change_reaches_the_launcher_through_its_own_files_or_the_crates_it_takes() {
+        let deps: BTreeSet<String> = ["dereth-launch".to_owned(), "dereth-pack".to_owned()].into();
+        let crates =
+            |c: &[&str]| -> BTreeSet<String> { c.iter().map(|s| (*s).to_owned()).collect() };
+        let rel = |p: &[&str]| -> Vec<String> { p.iter().map(|s| (*s).to_owned()).collect() };
+        assert!(reaches_launcher(
+            &rel(&["launcher/src/main.rs"]),
+            &crates(&[]),
+            &deps
+        ));
+        assert!(reaches_launcher(
+            &rel(&["launcher/web/app.js"]),
+            &crates(&[]),
+            &deps
+        ));
+        assert!(reaches_launcher(
+            &rel(&["launcher/Cargo.lock"]),
+            &crates(&[]),
+            &deps
+        ));
+        assert!(reaches_launcher(
+            &rel(&[]),
+            &crates(&["dereth-pack"]),
+            &deps
+        ));
+        assert!(!reaches_launcher(
+            &rel(&["launcher/crates/launch/src/lib.rs"]),
+            &crates(&["empyrean-world"]),
+            &deps
+        ));
+        assert!(!reaches_launcher(
+            &rel(&["launchers.md", "core/pack/README.md"]),
+            &crates(&["dereth-client"]),
+            &deps
+        ));
     }
 
     /// **Clippy lints the retail-dats tests of the crates that have them**: the feature is asked

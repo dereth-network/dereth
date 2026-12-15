@@ -29,7 +29,9 @@ is `ci tier1 --game auberean`.
   `XTASK_BASE_CANDIDATES` (separated by spaces): the one your branch has the fewest commits beyond.
   When a crate the web client builds changed, it also runs CI's clippy over the browser clients
   for `wasm32-unknown-unknown`, which needs zig 0.15 or later on the path (or named by `ZIG`), as
-  building the web client does; without it the check fails and says how to install it. It never runs
+  building the web client does; without it the check fails and says how to install it. The launcher
+  app (`launcher/`) is a workspace of its own: when a file of it, or a crate it takes in, changed,
+  the check runs its clippy and its tests too, in its folder. It never runs
   the tests on a graphics device: for a changed crate that has them, it prints the command.
 - **`ci tier0` is exactly what CI runs. Run it before you push.** It builds everything, runs every
   test that needs no game data, clippy with every warning an error (over the tests that need the
