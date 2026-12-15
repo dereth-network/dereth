@@ -621,6 +621,16 @@ fn get_dats(b: State<'_, Shared>, id: String) -> Cmd<()> {
     Backend::get_dats(b.inner(), std::sync::Arc::new(downloads::Https::new()), &id)
 }
 
+/// Download the single data files a hosted world's past month is built from into the library.
+#[tauri::command]
+fn get_captures(b: State<'_, Shared>, ids: Vec<String>) -> Cmd<()> {
+    Backend::get_captures(
+        b.inner(),
+        std::sync::Arc::new(downloads::Https::new()),
+        &ids,
+    )
+}
+
 #[tauri::command]
 fn cancel_get_dats(b: State<'_, Shared>) {
     lock(&b).cancel_get_dats();
@@ -1472,6 +1482,7 @@ fn main() {
             remove_art_source,
             install_art_pack,
             get_dats,
+            get_captures,
             cancel_get_dats,
             cancel_job,
             clear_get_dats,

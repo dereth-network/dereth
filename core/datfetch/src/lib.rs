@@ -25,7 +25,7 @@ pub mod mega;
 pub mod sources;
 
 pub use fetch::{DownloadEnd, Failure, FailureKind, Fetch, Next, Progress, Stage, Step, Write};
-pub use sources::{Catalogue, InstallSource, SetSource};
+pub use sources::{CaptureSource, Catalogue, InstallSource, SetSource};
 
 #[cfg(any(test, feature = "testing"))]
 #[doc(hidden)]

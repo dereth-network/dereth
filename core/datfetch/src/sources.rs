@@ -1,6 +1,8 @@
 //! The data sets on offer and where each is kept: a JSON document, so the links can be changed
 //! without a release of anything that reads it. The one built in is `sources.json` at the crate's
-//! root. Beside the sets it lists whole client installs, each a folder of an archive taken whole.
+//! root. Beside the sets it lists whole client installs, each a folder of an archive taken whole,
+//! and single captures: one data file as a player's client held it at some time, which a host
+//! builds a past month of the game from.
 
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +25,38 @@ pub struct Catalogue {
     /// The client installs on offer, each a client's whole folder with its data files beside it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub installs: Vec<InstallSource>,
+    /// The single data files on offer, each a capture of one file at one time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub captures: Vec<CaptureSource>,
+}
+
+/// The data files a capture can be of.
+pub const CAPTURE_FILES: &[&str] = &[
+    "portal.dat",
+    "cell.dat",
+    "client_portal.dat",
+    "client_cell_1.dat",
+];
+
+/// One data file as a player's client held it at some time: the portal or the cell file of the
+/// pair before Throne of Destiny or of the later files. A capture of the cell file holds only what
+/// that client was sent, unless it is `whole`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptureSource {
+    /// Its id, also the name of the folder it is kept in.
+    pub id: String,
+    /// Where the archive keeps it, as it names it.
+    pub label: String,
+    /// Which data file it is ([`CAPTURE_FILES`]).
+    pub file: String,
+    /// The iteration it reports: the header's for a file before Throne of Destiny, the newest of
+    /// its list for a later one.
+    pub iteration: u32,
+    /// Whether it holds the whole file, not only what one client was sent.
+    #[serde(default)]
+    pub whole: bool,
+    /// Its one archive, holding the file.
+    pub archives: Vec<ArchiveSource>,
 }
 
 /// Which files a set is: Asheron's Call's four later ones, or its pair from before Throne of
@@ -146,6 +180,7 @@ impl Catalogue {
             guide: String::new(),
             sets: Vec::new(),
             installs: Vec::new(),
+            captures: Vec::new(),
         })
     }
 
@@ -171,7 +206,36 @@ impl Catalogue {
                 return Err(CatalogueError(format!("{}: a set's id", install.id)));
             }
         }
+        let mut ids = std::collections::BTreeSet::new();
+        for capture in &c.captures {
+            check_id(&capture.id)?;
+            check_archives(&capture.id, &capture.archives, false)?;
+            if !CAPTURE_FILES.contains(&capture.file.as_str()) {
+                return Err(CatalogueError(format!(
+                    "{}: no data file {:?}",
+                    capture.id, capture.file
+                )));
+            }
+            let files: Vec<&FileSource> = capture.archives.iter().flat_map(|a| &a.files).collect();
+            if capture.archives.len() != 1 || files.len() != 1 || files[0].sha256.is_none() {
+                return Err(CatalogueError(format!(
+                    "{}: a capture is one archive holding its one file, with its hash",
+                    capture.id
+                )));
+            }
+            let taken = c.sets.iter().any(|s| s.id == capture.id)
+                || c.installs.iter().any(|s| s.id == capture.id);
+            if taken || !ids.insert(capture.id.as_str()) {
+                return Err(CatalogueError(format!("{}: an id twice", capture.id)));
+            }
+        }
         Ok(c)
+    }
+
+    /// The capture with id `id`.
+    #[must_use]
+    pub fn capture(&self, id: &str) -> Option<&CaptureSource> {
+        self.captures.iter().find(|s| s.id == id)
     }
 
     /// The set with id `id`.
@@ -331,6 +395,29 @@ impl InstallSource {
     #[must_use]
     pub fn archive_names(&self) -> Vec<String> {
         names_of(&self.id, &self.archives)
+    }
+}
+
+impl CaptureSource {
+    /// The bytes downloaded.
+    #[must_use]
+    pub fn download_bytes(&self) -> u64 {
+        self.archives.iter().map(|a| a.size).sum()
+    }
+
+    /// The name its archive is kept under while it is downloaded and unpacked.
+    #[must_use]
+    pub fn archive_names(&self) -> Vec<String> {
+        names_of(&self.id, &self.archives)
+    }
+
+    /// The file it ends with, as the archive names it.
+    #[must_use]
+    pub fn file_name(&self) -> Option<&str> {
+        self.archives
+            .first()
+            .and_then(|a| a.files.first())
+            .map(|f| f.name.as_str())
     }
 }
 
@@ -503,6 +590,53 @@ mod tests {
         assert_eq!(i.install_bytes(), 1_442_465_134);
         assert_eq!(i.peak_bytes(), 409_983_186 + 1_442_465_134);
         assert_eq!(i.archive_names(), ["acclient-6096-1.7z"]);
+    }
+
+    /// The list offers the captures a past month is built from: each of a data file it names,
+    /// one archive holding that file with its hash, and every id once.
+    #[test]
+    fn the_built_in_list_offers_captures_of_each_data_file() {
+        let c = Catalogue::built_in();
+        assert!(c.captures.len() >= 150, "{} captures", c.captures.len());
+        let cd = c
+            .capture("cell-1999-10-09")
+            .expect("the retail CD's cell file");
+        assert_eq!(
+            (cd.file.as_str(), cd.iteration, cd.whole),
+            ("cell.dat", 67, true)
+        );
+        assert_eq!(cd.file_name(), Some("cell.dat"));
+        assert_eq!(cd.archive_names(), ["cell-1999-10-09-1.7z"]);
+        assert_eq!(cd.download_bytes(), cd.archives[0].size);
+        let partial = c
+            .capture("cell-1999-10-31")
+            .expect("the end of beta's cell file");
+        assert!(!partial.whole);
+        for file in CAPTURE_FILES {
+            assert!(c.captures.iter().any(|x| x.file == *file), "{file}");
+        }
+    }
+
+    /// A capture of no data file it knows, one without its file's hash, or with an id already
+    /// taken is refused.
+    #[test]
+    fn refuses_a_capture_it_cannot_use() {
+        let good = BUILT_IN;
+        for (from, to) in [
+            ("\"file\": \"cell.dat\"", "\"file\": \"acclient.exe\""),
+            (
+                "\"sha256\": \"35de0c9b111e6f073d15a3656ab54d7d018d625c1586d543cf82e637856124c4\"",
+                "\"sha256\": null",
+            ),
+            ("\"id\": \"cell-1999-10-31\"", "\"id\": \"cell-1999-10-09\""),
+            ("\"id\": \"cell-1999-10-31\"", "\"id\": \"infiltration\""),
+        ] {
+            assert!(good.contains(from), "{from}");
+            assert!(
+                Catalogue::parse(&good.replacen(from, to, 1)).is_err(),
+                "{to}"
+            );
+        }
     }
 
     /// A list with a link that does not read, a bad id, a bad hash or another version is refused;

@@ -3,11 +3,12 @@
 //! with this module doing the requests, reads and writes, in a thread of its own and one more for
 //! each connection of a download.
 //!
-//! A set's files are written to its folder in the library (`<library>/<set id>`), and an install's
-//! to its own (`<library>/<install id>`), which holds [`INCOMPLETE`] until every file is in and
-//! checked, and is only added to the Library then. Its archives are kept in `<library>/downloads`
-//! until each is unpacked, so a download stopped part way goes on from where it stopped the next
-//! time.
+//! A set's files are written to its folder in the library (`<library>/<set id>`), an install's
+//! to its own (`<library>/<install id>`), and a capture's (one data file a host builds a past
+//! month of the game from, never a set of the Library's) to `<library>/captures/<capture id>`.
+//! Each folder holds [`INCOMPLETE`] until every file is in and checked; a set or an install is only
+//! added to the Library then. The archives are kept in `<library>/downloads` until each is
+//! unpacked, so a download stopped part way goes on from where it stopped the next time.
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write as _};
@@ -17,7 +18,8 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use dereth_datfetch::{
-    Catalogue, DownloadEnd, Fetch, InstallSource, Next, Progress, SetSource, Stage, Step,
+    CaptureSource, Catalogue, DownloadEnd, Fetch, InstallSource, Next, Progress, SetSource, Stage,
+    Step,
 };
 use dereth_launch::datset::{self, DatFileState, SetKind};
 use dereth_launch::downloads::{self, INCOMPLETE};
@@ -25,6 +27,10 @@ use serde::Serialize;
 
 /// The folder a set's archives are kept in while it is got.
 pub const DOWNLOADS: &str = "downloads";
+
+/// The folder in the library a host's captures are kept in, each in a folder of its id: single
+/// data files a past month of the game is built from, never a data set of the Library's own.
+pub const CAPTURES: &str = "captures";
 
 /// How a download is going, as the Library shows it in line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -46,6 +52,19 @@ pub struct Status {
 
 impl Status {
     pub fn starting(source: &SetSource) -> Status {
+        Status {
+            id: source.id.clone(),
+            label: source.label.clone(),
+            stage: Stage::Asking.name(),
+            archive: 1,
+            archives: source.archives.len(),
+            done: 0,
+            total: 0,
+            message: None,
+        }
+    }
+
+    pub fn starting_capture(source: &CaptureSource) -> Status {
         Status {
             id: source.id.clone(),
             label: source.label.clone(),
@@ -209,6 +228,17 @@ impl Place {
     }
 }
 
+impl Place {
+    /// Capture `id`'s place in the library folder `library`.
+    #[must_use]
+    pub fn for_capture(library: &Path, id: &str) -> Place {
+        Place {
+            set: library.join(CAPTURES).join(id),
+            archives: library.join(DOWNLOADS),
+        }
+    }
+}
+
 /// The set `id` on offer in `catalogue`, by the kind of set it ends as.
 #[must_use]
 pub fn source<'a>(catalogue: &'a Catalogue, id: &str) -> Option<(&'a SetSource, SetKind)> {
@@ -266,6 +296,55 @@ pub fn run(
         let _ = std::fs::remove_dir_all(&place.set);
     }
     end
+}
+
+/// Get the capture `source` into `place` as [`run`] gets a set. Its folder is whole once its file,
+/// checked by its hash as it was written, opens as a data file reporting the iteration it is listed
+/// with; anything else is removed, and says why.
+pub fn run_capture(
+    source: &CaptureSource,
+    place: &Place,
+    net: &dyn Net,
+    cancel: &AtomicBool,
+    report: &(dyn Fn(Progress) + Sync),
+) -> End {
+    let fetch = Fetch::capture(source.clone(), &kept(place, &source.archive_names()));
+    let check = |dir: &Path| check_capture(source, dir);
+    let end = get(fetch, &source.label, place, net, cancel, report, &check);
+    if !matches!(end, End::Done(_)) {
+        let _ = std::fs::remove_dir_all(&place.set);
+    }
+    end
+}
+
+/// Whether the library folder `library` keeps the capture `source` whole: its folder is there, no
+/// download left it unfinished, and it holds the file.
+#[must_use]
+pub fn capture_held(library: &Path, source: &CaptureSource) -> bool {
+    let dir = Place::for_capture(library, &source.id).set;
+    dir.is_dir()
+        && !dir.join(INCOMPLETE).exists()
+        && source.file_name().is_some_and(|n| dir.join(n).is_file())
+}
+
+/// Whether the capture `source` in `dir` is the file it is listed as: a data file whose iteration
+/// is the one listed.
+fn check_capture(source: &CaptureSource, dir: &Path) -> Result<(), String> {
+    let name = source.file_name().ok_or("the capture lists no file")?;
+    let path = dir.join(name);
+    let file = dereth_dat::DatFile::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let iteration = dereth_dat::overlay::base_iterations(&file)
+        .into_iter()
+        .max()
+        .unwrap_or(0);
+    if iteration == source.iteration {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} reports iteration {iteration}, not {}",
+            source.label, source.iteration
+        ))
+    }
 }
 
 /// Get `source`, the retail client's install, into `place` as [`run`] gets a set. Its folder is

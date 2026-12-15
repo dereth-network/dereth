@@ -294,6 +294,14 @@ impl Fetch {
         Fetch::start(Some(set), label, archives, names, kept)
     }
 
+    /// Get `capture`, as [`Fetch::new`] gets a set; its archive is kept under
+    /// [`crate::CaptureSource::archive_names`].
+    #[must_use]
+    pub fn capture(capture: crate::CaptureSource, kept: &[u64]) -> Fetch {
+        let names = capture.archive_names();
+        Fetch::start(None, capture.label, capture.archives, names, kept)
+    }
+
     /// Get `install`, as [`Fetch::new`] gets a set; its archives are kept under
     /// [`InstallSource::archive_names`].
     #[must_use]

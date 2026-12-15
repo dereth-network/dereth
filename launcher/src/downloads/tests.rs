@@ -498,3 +498,80 @@ fn a_real_set_downloads_from_the_community_archive() {
         );
     }
 }
+
+/// One cell file captured at iteration `iteration`, zipped and kept by the host, and a list that
+/// offers it as a capture listed at iteration `listed`.
+fn one_capture(iteration: u32, listed: u32) -> (FakeHost, Catalogue) {
+    let cell = dereth_dat::testing::classic_container(
+        0x100,
+        iteration,
+        &[(0x0101_FFFF, vec![7; 252]), (0x0101_FFFE, vec![9; 16])],
+    );
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    w.start_file(
+        "CELL.DAT",
+        zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated),
+    )
+    .unwrap();
+    w.write_all(&cell).unwrap();
+    let archive = w.finish().unwrap().into_inner();
+    let file = host("CaPtUrE1", "cell.zip", &archive, 5);
+    let list = serde_json::json!({
+        "version": 1,
+        "guide": "https://www.accpp.net/manual-installation",
+        "sets": [],
+        "captures": [{
+            "id": "cell-2002-06-07",
+            "label": "2002-06-07 (Iteration 1335 - Complete)",
+            "file": "cell.dat",
+            "iteration": listed,
+            "whole": true,
+            "archives": [{
+                "format": "zip",
+                "size": archive.len(),
+                "mirrors": [{ "link": file.link() }],
+                "files": [{ "name": "CELL.DAT", "size": cell.len(), "sha256": sha(&cell) }]
+            }]
+        }]
+    });
+    let catalogue = Catalogue::parse(&list.to_string()).unwrap();
+    (
+        FakeHost {
+            file,
+            cut_after: Mutex::new(None),
+            gets: Mutex::new(Vec::new()),
+        },
+        catalogue,
+    )
+}
+
+/// A capture is got into its own folder under the library's captures, whole once its file reports
+/// the iteration it is listed with; one that reports another is not kept.
+#[test]
+fn a_capture_is_downloaded_into_the_captures_folder_and_checked_by_its_iteration() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library");
+    let (net, catalogue) = one_capture(1335, 1335);
+    let source = catalogue.capture("cell-2002-06-07").unwrap();
+    assert!(!capture_held(&library, source));
+    let place = Place::for_capture(&library, &source.id);
+    assert_eq!(place.set, library.join("captures").join("cell-2002-06-07"));
+    let end = run_capture(source, &place, &net, &AtomicBool::new(false), &|_| {});
+    assert_eq!(end, End::Done(None));
+    assert!(place.set.join("CELL.DAT").is_file());
+    assert!(capture_held(&library, source));
+
+    let other = tempfile::tempdir().unwrap();
+    let library = other.path().join("library");
+    let (net, catalogue) = one_capture(1334, 1335);
+    let source = catalogue.capture("cell-2002-06-07").unwrap();
+    let place = Place::for_capture(&library, &source.id);
+    let end = run_capture(source, &place, &net, &AtomicBool::new(false), &|_| {});
+    assert!(
+        matches!(&end, End::Failed(why) if why.contains("reports iteration 1334, not 1335")),
+        "{end:?}"
+    );
+    assert!(!place.set.exists(), "nothing kept");
+    assert!(!capture_held(&library, source));
+}

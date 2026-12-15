@@ -2301,6 +2301,86 @@ impl Backend {
         }))
     }
 
+    /// Get the captures `ids` into the library's captures folder (`<library>/captures/<id>`), one
+    /// after another in a thread, each the library doesn't keep whole already: the single data
+    /// files a host builds a past month of the game from. Each is shown as the Library shows a
+    /// download; the first that fails ends the rest.
+    ///
+    /// # Errors
+    /// Another download is going, or an id is not a capture the archive offers.
+    pub(crate) fn start_get_captures(
+        shared: &Shared,
+        net: Arc<dyn crate::downloads::Net>,
+        catalogue: &Catalogue,
+        ids: &[String],
+    ) -> Result<std::thread::JoinHandle<()>, String> {
+        let (wanted, library, cancel) = {
+            let b = lock(shared);
+            if b.download
+                .as_ref()
+                .is_some_and(crate::downloads::Status::going)
+            {
+                return Err("Another download is still going.".into());
+            }
+            let library = b.library_dir();
+            let mut wanted = Vec::new();
+            for id in ids {
+                let source = catalogue
+                    .capture(id)
+                    .ok_or_else(|| format!("{id} is not a capture the archive offers."))?;
+                if !crate::downloads::capture_held(&library, source) {
+                    wanted.push(source.clone());
+                }
+            }
+            b.download_cancel.store(false, Ordering::Relaxed);
+            (wanted, library, b.download_cancel.clone())
+        };
+        let shared = shared.clone();
+        Ok(std::thread::spawn(move || {
+            for source in wanted {
+                lock(&shared).download = Some(crate::downloads::Status::starting_capture(&source));
+                let progress_to = shared.clone();
+                let report = move |p| {
+                    if let Some(s) = lock(&progress_to).download.as_mut() {
+                        s.at(p);
+                    }
+                };
+                let place = crate::downloads::Place::for_capture(&library, &source.id);
+                let end =
+                    crate::downloads::run_capture(&source, &place, net.as_ref(), &cancel, &report);
+                let mut b = lock(&shared);
+                let Some(s) = b.download.as_mut() else {
+                    return;
+                };
+                match end {
+                    crate::downloads::End::Done(_) => s.stage = "done",
+                    crate::downloads::End::Cancelled => {
+                        s.stage = "cancelled";
+                        return;
+                    }
+                    crate::downloads::End::Failed(why) => {
+                        eprintln!("dereth-launcher: downloading {} failed: {why}", s.label);
+                        s.stage = "failed";
+                        s.message = Some(why);
+                        return;
+                    }
+                }
+            }
+        }))
+    }
+
+    /// [`Self::start_get_captures`] from the built-in list.
+    ///
+    /// # Errors
+    /// As [`Self::start_get_captures`].
+    pub fn get_captures(
+        shared: &Shared,
+        net: Arc<dyn crate::downloads::Net>,
+        ids: &[String],
+    ) -> Result<(), String> {
+        Self::start_get_captures(shared, net, catalogue(), ids).map(drop)
+    }
+
     /// Download the retail client's install `install` into the library (`<library>/<install id>`),
     /// in a thread, as [`Self::get_dats`] downloads a set: the launcher's own folder, kept with the
     /// data sets it downloads, so it is never a folder of the player's. When it is in and checked it
