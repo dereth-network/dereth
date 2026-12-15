@@ -160,6 +160,8 @@ pub fn host_config(world: bool) -> HostConfig {
         caps.push(HostCapability::CraftRecipes);
     }
     let mut config = HostConfig::new("dereth-headless", caps);
+    // Its plugins' programs' output is printed with the chat, as a person running it reads it.
+    config.print_program_output = true;
     // Windows and HUDs, and the plugins' windows of their own drawing and the text for them, are
     // kept for a script to read and drive, and drawn nowhere.
     for cap in [

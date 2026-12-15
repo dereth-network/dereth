@@ -54,6 +54,16 @@ pub trait PluginFiles: std::fmt::Debug {
     /// # Errors
     /// The host could not write it.
     fn write(&mut self, plugin: &str, path: &str, bytes: &[u8]) -> Result<(), String>;
+
+    /// Add `bytes` to the end of one file, making it when it isn't there.
+    ///
+    /// # Errors
+    /// The host could not write it.
+    fn append(&mut self, plugin: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let mut all = self.read(plugin, path).unwrap_or_default();
+        all.extend_from_slice(bytes);
+        self.write(plugin, path, &all)
+    }
 }
 
 /// No data folder: nothing to read and nowhere to write.

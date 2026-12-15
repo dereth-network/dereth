@@ -248,3 +248,157 @@ fn a_host_whose_plugins_may_join_late_reads_the_message_stream_with_none_listeni
         "a plugin may join late: the stream is read from the start, for the state so far it is sent"
     );
 }
+
+/// The lines each plugin's program writes, by id, the test's to give.
+type Writes = Rc<RefCell<BTreeMap<String, Vec<String>>>>;
+
+/// An engine whose plugins' programs write what the test gives them, read every frame.
+#[derive(Debug, Clone, Default)]
+struct Writing {
+    writes: Writes,
+}
+
+impl ScriptEngine for Writing {
+    fn name(&self) -> &'static str {
+        "writing"
+    }
+
+    fn handles_package(&self, manifest: &Manifest) -> bool {
+        manifest.process.is_some()
+    }
+
+    fn instantiate(&self, _limits: Limits) -> Result<Box<dyn ScriptInstance>, ScriptError> {
+        Ok(Box::new(Writer {
+            writes: self.writes.clone(),
+            id: String::new(),
+        }))
+    }
+}
+
+#[derive(Debug)]
+struct Writer {
+    writes: Writes,
+    id: String,
+}
+
+impl ScriptInstance for Writer {
+    fn package(&mut self, manifest: &Manifest, _origin: &str, _files: &BTreeMap<String, Vec<u8>>) {
+        self.id = manifest.id.to_string();
+    }
+
+    fn load(
+        &mut self,
+        _host: &mut dyn HostCalls,
+        _name: &str,
+        _src: &str,
+    ) -> Result<(), ScriptError> {
+        Ok(())
+    }
+
+    fn deliver(&mut self, _host: &mut dyn HostCalls, _event: &Event) -> Result<Value, ScriptError> {
+        Ok(Value::Nil)
+    }
+
+    fn memory_used(&self) -> usize {
+        0
+    }
+
+    fn wants_service(&self) -> bool {
+        true
+    }
+
+    fn service(&mut self, host: &mut dyn HostCalls) -> Result<(), ScriptError> {
+        let lines = self
+            .writes
+            .borrow_mut()
+            .get_mut(&self.id)
+            .map(std::mem::take)
+            .unwrap_or_default();
+        for line in lines {
+            host.output(&line);
+        }
+        Ok(())
+    }
+}
+
+/// The plugins' data folders, shared with the test.
+#[derive(Debug, Clone, Default)]
+struct Folders(Rc<RefCell<crate::storage::MemoryFiles>>);
+
+impl crate::storage::PluginFiles for Folders {
+    fn list(&mut self, plugin: &str) -> Vec<String> {
+        self.0.borrow_mut().list(plugin)
+    }
+
+    fn read(&mut self, plugin: &str, path: &str) -> Option<Vec<u8>> {
+        self.0.borrow_mut().read(plugin, path)
+    }
+
+    fn write(&mut self, plugin: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
+        self.0.borrow_mut().write(plugin, path, bytes)
+    }
+}
+
+/// What a program writes goes to the plugin's record and to `program.log` in its data folder,
+/// begun afresh when it loads; never to the chat, unless the host prints it (a headless one).
+/// Behaviour: plugins.remote.a-programs-output-reaches-its-console-each-frame-and-what-waits-is-capped
+#[test]
+fn a_programs_output_goes_to_its_log_and_not_the_chat() {
+    for prints in [false, true] {
+        let engine = Writing::default();
+        let folders = Folders::default();
+        let mut config =
+            HostConfig::new("dereth-test", vec![dereth_plugin_api::HostCapability::Core]);
+        config.print_program_output = prints;
+        let mut host = PluginHost::new(
+            config,
+            Box::new(LuauEngine::dereth()),
+            Box::new(StaticSource::default()),
+            Box::new(Shared::default()),
+        )
+        .with_engine(Box::new(engine.clone()))
+        .with_found(Box::new(StaticSource {
+            packages: vec![program("test.sidecar", "v1")],
+        }))
+        .with_files(Box::new(folders.clone()));
+        host.load_all();
+        let mut h = programs(Vec::new(), Shared::default(), &Programs::default());
+        h.host = host;
+        h.frame();
+        h.host.set_ticked("test.sidecar", true).expect("found");
+        h.frame();
+        assert_eq!(status(&h, "test.sidecar"), "running");
+        let said = |h: &Harness, line: &str| h.printed_text().iter().any(|l| l.ends_with(line));
+        engine.writes.borrow_mut().insert(
+            "test.sidecar".into(),
+            vec!["sidecar: ready".into(), "sidecar: 3 plugins".into()],
+        );
+        h.frame();
+        assert_eq!(said(&h, "sidecar: ready"), prints, "{:?}", h.printed_text());
+        assert!(h
+            .console("test.sidecar")
+            .ends_with(&["sidecar: ready".to_owned(), "sidecar: 3 plugins".to_owned()]));
+        let log = |f: &Folders| {
+            f.0.borrow()
+                .files
+                .get(&(
+                    "test.sidecar".to_owned(),
+                    crate::slot::PROGRAM_LOG.to_owned(),
+                ))
+                .map(|b| String::from_utf8_lossy(b).into_owned())
+        };
+        assert_eq!(
+            log(&folders).as_deref(),
+            Some("sidecar: ready\nsidecar: 3 plugins\n")
+        );
+        // Loaded again, the program's log begins afresh.
+        h.host.reload("test.sidecar", None, crate::Why::Reload);
+        h.frame();
+        engine
+            .writes
+            .borrow_mut()
+            .insert("test.sidecar".into(), vec!["sidecar: again".into()]);
+        h.frame();
+        assert_eq!(log(&folders).as_deref(), Some("sidecar: again\n"));
+    }
+}

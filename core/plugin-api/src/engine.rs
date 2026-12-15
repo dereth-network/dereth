@@ -203,6 +203,13 @@ pub trait HostCalls {
         self.console(line);
     }
 
+    /// A line the plugin's program wrote on its standard output or error: kept in its record and
+    /// its log, never told in the chat, where only what the plugin says through the interface
+    /// goes.
+    fn output(&mut self, line: &str) {
+        self.note(line);
+    }
+
     /// The source of a module in the plugin's own package, for `require`: `name` is the module name
     /// (`"lib.util"`), the answer the file's text.
     fn module_source(&mut self, name: &str) -> Option<String>;

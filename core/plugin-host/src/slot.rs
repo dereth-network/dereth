@@ -96,6 +96,13 @@ pub const CONSOLE_LINES: usize = 200;
 /// The most bytes a plugin's record keeps: the oldest lines go first.
 pub const CONSOLE_BYTES: usize = 256 << 10;
 
+/// The file in a plugin's data folder its program's output is kept in, begun afresh each time the
+/// plugin loads.
+pub const PROGRAM_LOG: &str = "program.log";
+
+/// The most bytes [`PROGRAM_LOG`] takes in one load; past them the rest is in the record alone.
+pub const PROGRAM_LOG_BYTES: usize = 4 << 20;
+
 /// The host's state for one plugin, apart from its VM.
 #[derive(Debug)]
 pub struct SlotState {
@@ -130,6 +137,10 @@ pub struct SlotState {
     pub console: VecDeque<String>,
     /// The bytes of the record's lines.
     pub console_bytes: usize,
+    /// The bytes its program's output file ([`PROGRAM_LOG`]) holds from this load, and whether it
+    /// is full.
+    pub program_log_bytes: usize,
+    pub program_log_full: bool,
     /// When the plugin was loaded, on the local clock.
     pub loaded_at: f64,
     /// Until when, on the local clock, the player's last gesture on the plugin's own surface
@@ -199,6 +210,8 @@ impl SlotState {
             backlog_dropped: false,
             console: VecDeque::new(),
             console_bytes: 0,
+            program_log_bytes: 0,
+            program_log_full: false,
             loaded_at: now,
             activation_until: f64::NEG_INFINITY,
             loot_profiles: Vec::new(),

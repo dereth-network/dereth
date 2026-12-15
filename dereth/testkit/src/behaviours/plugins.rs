@@ -4033,7 +4033,7 @@ pub static ROWS: &[Behaviour] = &[
                refused where that path lands outside the folder or names no file in it; a bare \
                name is the folder's file of that name where there is one (its .exe on Windows), \
                else the system's program. The program opens no console window of its own, and \
-               what it writes reaches the plugin's console line by line.",
+               what it writes reaches the plugin's log line by line, never the player's chat.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1857-PROGRAM"),
@@ -4103,10 +4103,12 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "plugins.remote.a-programs-output-reaches-its-console-each-frame-and-what-waits-is-capped",
-        says: "What a plugin's program writes reaches the plugin's console on the next host frame, \
+        says: "What a plugin's program writes reaches the plugin's log on the next host frame, \
                whether or not the plugin is entered with an event then, in frame or in mirror \
-               mode. At most 1,000 lines wait at once: past them the oldest are let go as new \
-               ones come, and the console is told how many went.",
+               mode: its record, and program.log in its data folder, begun afresh at each load. \
+               It never reaches the player's chat, where only what the plugin says through the \
+               interface goes; a headless host prints it. At most 1,000 lines wait at once: past \
+               them the oldest are let go as new ones come, and the log is told how many went.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1859-OUTPUT"),

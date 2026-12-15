@@ -253,6 +253,10 @@ pub struct HostConfig {
     /// The frame facts it fills (`frame.facts`): [`observe::GAME_FACTS`], and
     /// [`observe::SCREEN_FACTS`] where it draws a window.
     pub facts: Vec<&'static str>,
+    /// Whether what a plugin's program writes on its standard output and error is printed too, as
+    /// a line under the plugin's name, where a host has no chat to keep clear: the headless
+    /// client's. Elsewhere it goes to the plugin's log alone.
+    pub print_program_output: bool,
 }
 
 impl HostConfig {
@@ -285,6 +289,7 @@ impl HostConfig {
             panel_switches: Vec::new(),
             backing: BTreeMap::new(),
             facts: observe::GAME_FACTS.to_vec(),
+            print_program_output: false,
         }
     }
 

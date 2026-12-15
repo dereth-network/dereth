@@ -262,6 +262,20 @@ impl dereth_plugin_host::PluginFiles for DirFiles {
         }
         std::fs::write(&p, bytes).map_err(|e| format!("{}: {e}", p.display()))
     }
+
+    fn append(&mut self, plugin: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
+        use std::io::Write as _;
+        let p = self.root.join(plugin).join(path);
+        if let Some(dir) = p.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&p)
+            .and_then(|mut f| f.write_all(bytes))
+            .map_err(|e| format!("{}: {e}", p.display()))
+    }
 }
 
 // A browser has no sockets and no processes.

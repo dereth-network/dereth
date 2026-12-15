@@ -341,13 +341,13 @@ impl RemoteInstance {
         }
     }
 
-    /// What its program wrote since the last look, each line to the plugin's console.
+    /// What its program wrote since the last look, each line to the plugin's log.
     fn tell_output(&mut self, host: &mut dyn HostCalls) {
         let Some(started) = self.started.as_mut() else {
             return;
         };
         for line in started.output() {
-            host.console(&line);
+            host.output(&line);
         }
     }
 

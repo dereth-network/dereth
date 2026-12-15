@@ -1693,6 +1693,36 @@ impl Call<'_, '_> {
     }
 }
 
+impl Call<'_, '_> {
+    /// Add a line of the program's output to its log file in the plugin's data folder
+    /// ([`crate::slot::PROGRAM_LOG`]): the file begun afresh with the load's first line, and no more
+    /// once it holds [`crate::slot::PROGRAM_LOG_BYTES`].
+    fn keep_output(&mut self, line: &str) {
+        use crate::slot::{PROGRAM_LOG, PROGRAM_LOG_BYTES};
+        if self.slot.program_log_full {
+            return;
+        }
+        let mut text = format!("{line}\n");
+        if self.slot.program_log_bytes + text.len() > PROGRAM_LOG_BYTES {
+            text = "(the rest of the program's output is in the plugin's record only)\n".to_owned();
+            self.slot.program_log_full = true;
+        }
+        let id = self.slot.manifest.id.to_string();
+        let kept = if self.slot.program_log_bytes == 0 {
+            self.files.write(&id, PROGRAM_LOG, text.as_bytes())
+        } else {
+            self.files.append(&id, PROGRAM_LOG, text.as_bytes())
+        };
+        match kept {
+            Ok(()) => self.slot.program_log_bytes += text.len(),
+            Err(e) => {
+                tracing::warn!(target: "dereth::plugin", "{id}: its program's log: {e}");
+                self.slot.program_log_full = true;
+            }
+        }
+    }
+}
+
 impl HostCalls for Call<'_, '_> {
     #[allow(clippy::too_many_lines)]
     fn call(&mut self, op: &str, args: &[Value]) -> Result<Value, CallError> {
@@ -3242,6 +3272,19 @@ impl HostCalls for Call<'_, '_> {
 
     fn note(&mut self, line: &str) {
         self.slot.log(line);
+    }
+
+    fn output(&mut self, line: &str) {
+        self.slot.log(line);
+        self.keep_output(line);
+        // A host with no chat to keep clear prints it, under the plugin's name, within the
+        // plugin's lines a frame.
+        if self.config.print_program_output && self.prints < PRINTS_PER_FRAME {
+            self.prints += 1;
+            self.shared
+                .printed
+                .push(crate::printed_line(&self.slot.manifest, line));
+        }
     }
 
     fn module_source(&mut self, name: &str) -> Option<String> {

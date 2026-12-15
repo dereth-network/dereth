@@ -2561,6 +2561,9 @@ impl dereth_plugin_api::engine::HostCalls for Metered<'_> {
     fn note(&mut self, line: &str) {
         self.host.note(line);
     }
+    fn output(&mut self, line: &str) {
+        self.host.output(line);
+    }
     fn module_source(&mut self, name: &str) -> Option<String> {
         self.host.module_source(name)
     }

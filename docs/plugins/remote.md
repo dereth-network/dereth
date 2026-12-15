@@ -471,9 +471,11 @@ platforms = ["windows"]                   # optional: the systems it runs on; ev
   - a bare name is the folder's file of that name where there is one (on Windows, its `.exe` where the name has no
     extension), else the system's program of that name (`python3`, `py`);
   - an absolute path is itself.
-- It opens no console window of its own, and what it writes on its standard output and error goes to the
-  plugin's console, line by line, on the next frame. At most 1,000 lines wait: past them the oldest
-  are let go, and the console says how many.
+- It opens no console window of its own. What it writes on its standard output and error goes to the
+  plugin's log, line by line, on the next frame: `program.log` in the plugin's data folder, begun
+  afresh each time the plugin loads (up to 4 MiB a load). It never reaches the player's chat, where
+  only what the plugin says through the interface goes; the headless client prints it. At most
+  1,000 lines wait: past them the oldest are let go, and the log says how many.
 
 ## Dereth's hosts
 
