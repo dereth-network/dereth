@@ -3,7 +3,8 @@
 //!
 //! **Depends on** `empyrean-common` and the content crate (`empyrean-content`), whose importer it
 //! runs, for `dat-overlay` on the data-file container (`dereth-dat`, `dereth-primitives`), for
-//! `restore` on a month's restore writer (`dereth-restore`), the
+//! `restore` on a month's restore writer (`dereth-restore`), for `world` restores on the archive's
+//! list of captures (`dereth-datfetch`), the
 //! spell table's records (`dereth-assets`) and the Launch spell fixes (`empyrean-dat`), for
 //! `spawns` on the entity enums (`empyrean-entity`), for `schema` on the treasure enums a
 //! world's own loot pools name (`empyrean-tables`), for `world` on a world's rows

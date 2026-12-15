@@ -307,14 +307,22 @@ fn read_layers(
             checkpoint,
             pending,
             drift: p.drift.clone(),
-            iterations: p
-                .patch
-                .as_ref()
-                .map(|x| x.iterations.clone())
-                .unwrap_or_default(),
+            iterations: {
+                // A file the patch's month restores is the base pair's of the restore's iteration.
+                let mut its = p
+                    .patch
+                    .as_ref()
+                    .map(|x| x.iterations.clone())
+                    .unwrap_or_default();
+                for (name, f) in p.restore.iter().flat_map(|r| &r.files) {
+                    its.insert(name.clone(), f.base);
+                }
+                its
+            },
             written: p.patch.as_ref().is_some_and(|x| x.written),
             features: p.features.clone(),
             migrations: p.migrations.clone(),
+            restore: p.restore.clone(),
         });
     }
     layers.keying = keying;

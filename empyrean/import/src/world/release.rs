@@ -142,6 +142,8 @@ pub struct Layer {
     /// The version of the release its digest or its pack last changed in; `None` in a manifest
     /// made before layers had one.
     pub version: Option<String>,
+    /// How its month's data files are built, when it says: the recipe and its digest.
+    pub restore: Option<super::digest::RestoreRecipe>,
 }
 
 /// A release's manifest: the world it is of, the release, every layer, and what made it.
@@ -218,6 +220,9 @@ impl Manifest {
                 }
                 if let Some(v) = &l.version {
                     o["version"] = v.clone().into();
+                }
+                if let Some(r) = &l.restore {
+                    o["restore"] = json!({ "digest": r.digest, "recipe": r.recipe });
                 }
                 o
             })
@@ -302,6 +307,13 @@ impl Manifest {
                 pack,
                 digest: opt(l, "digest"),
                 version: opt(l, "version"),
+                restore: match &l["restore"] {
+                    Value::Object(_) => Some(super::digest::RestoreRecipe {
+                        digest: s(&l["restore"], "digest")?,
+                        recipe: l["restore"]["recipe"].clone(),
+                    }),
+                    _ => None,
+                },
             });
         }
         let land = match &v["land"] {
@@ -871,6 +883,7 @@ pub fn release(
             pack,
             digest: Some(digest),
             version: Some(kept.unwrap_or_else(|| version.to_owned())),
+            restore: of.inputs.layers[n].restore.clone(),
         });
     }
     let manifest = Manifest {
@@ -1154,6 +1167,7 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
     let mut builder: Option<String> = None;
     let mut dumps: Option<PathBuf> = None;
     let mut dats: Vec<PathBuf> = Vec::new();
+    let mut captures: Option<PathBuf> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = || {
@@ -1163,6 +1177,7 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
         };
         match a.as_str() {
             "--world" => world = Some(value()?.into()),
+            "--captures" => captures = Some(value()?.into()),
             "--version" => version = Some(value()?),
             "--out" => out = Some(value()?.into()),
             "--previous" => previous = Some(value()?.into()),
@@ -1200,7 +1215,7 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
         }
         _ => None,
     };
-    let open = || super::open(&world, dumps.as_deref(), &dats);
+    let open = || super::open_with(&world, dumps.as_deref(), &dats, captures.as_deref());
     let keys_at = |layer: &str| Ok(super::cutover::keys_at(&world, layer)?.and_then(|(_, k)| k));
     let calendar_at = |era| super::calendar_of(&world, era);
     let table_rows_at = |layer: &str| super::table_rows_of(&world, Some(layer));

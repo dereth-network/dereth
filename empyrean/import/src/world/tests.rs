@@ -322,8 +322,8 @@ fn every_layer_is_checked_and_a_layer_that_changes_nothing_has_the_world_below_i
     );
     // The world up to the second patch builds; the third, which breaks a reference, doesn't, and
     // nor does any above it.
-    content(&path, Some("2000-01-dark-thaw"), None, &[]).expect("builds");
-    let e = content(&path, None, None, &[]).expect_err("refused");
+    content(&path, Some("2000-01-dark-thaw"), None, &[], None).expect("builds");
+    let e = content(&path, None, None, &[], None).expect_err("refused");
     assert!(
         e.contains("nothing below or in this layer sets quest nothing"),
         "{e}"
@@ -386,7 +386,7 @@ fn each_layer_has_the_systems_its_patches_dates_give_it() {
     assert_eq!(on(3, "ratings"), EraId::Eor.features().ratings);
 
     let pack = |layer: &str| {
-        let c = content(&path, Some(layer), None, &[]).expect("builds");
+        let c = content(&path, Some(layer), None, &[], None).expect("builds");
         let p = Pack::from_bytes(pack_of(&c).expect("a pack")).expect("reads");
         let rules = p.get::<WorldRules>(TableId::RULES, 1).expect("reads");
         (c.era, p.era(), rules)
@@ -487,9 +487,9 @@ rotation = [1.0, 0.0, 0.0, 0.0]
             ("2000-01-dark-thaw", None),
         ],
     );
-    content(&path, Some("base"), None, &[]).expect("the base builds");
+    content(&path, Some("base"), None, &[], None).expect("the base builds");
     for layer in [Some("1999-12-sudden-season"), None] {
-        let e = content(&path, layer, None, &[]).expect_err("refused");
+        let e = content(&path, layer, None, &[], None).expect_err("refused");
         assert_eq!(
             e,
             "1999-12-sudden-season: spawn 0x7A9B4002: class 4000 is in no weenie"
@@ -508,14 +508,14 @@ fn a_world_built_at_a_layer_is_its_rows_pack_and_its_world_sql_builds_the_same_p
             Some("[[weenie]]\nclass = 11\nint = { Value = 5 }\n"),
         )],
     );
-    let base = content(&path, Some("base"), None, &[]).expect("the base");
+    let base = content(&path, Some("base"), None, &[], None).expect("the base");
     let mut want = sample();
     empyrean_world_db::number(&mut want);
     let built = Pack::from_bytes(pack_of(&base).expect("a pack")).expect("reads");
     let original = Pack::from_bytes(pack_of(&want).expect("a pack")).expect("reads");
     assert_eq!(built.header().content_hash, original.header().content_hash);
     // The last layer's SQL builds its pack back, every record equal, ids aside.
-    let last = content(&path, None, None, &[]).expect("the last layer");
+    let last = content(&path, None, None, &[], None).expect("the last layer");
     assert!(last.weenies[1]
         .weenie_properties_int
         .iter()
@@ -822,7 +822,7 @@ fn a_layer_that_swaps_loot_to_aces_does_all_three_parts_at_once_and_each_part_al
         &source_loot(),
         &[("1999-12-sudden-season", Some(policy))],
     );
-    let e = content(&path, None, None, &[]).expect_err("refused");
+    let e = content(&path, None, None, &[], None).expect_err("refused");
     assert!(e.contains("loot-policy: the world has none"), "{e}");
     let dir = Scratch::new("swap-built");
     let path = world(
@@ -830,7 +830,7 @@ fn a_layer_that_swaps_loot_to_aces_does_all_three_parts_at_once_and_each_part_al
         &source_loot(),
         &[("1999-12-sudden-season", Some(&format!("{both}\n{death}")))],
     );
-    let c = content(&path, None, None, &[]).expect("the swap builds");
+    let c = content(&path, None, None, &[], None).expect("the swap builds");
     assert!(c.loot_policies.is_empty() && c.grouped_treasure.is_empty());
     assert_eq!(c.treasure_death.len(), 1);
     pack_of(&c).expect("a pack");
@@ -957,14 +957,14 @@ fn a_swap_that_drops_the_type_a_chests_treasure_generator_names_fails_and_bringi
     assert!(checks[0].errors().is_empty(), "{:?}", checks[0].errors());
     let broken = "weenie 14 generator[0]: treasure type 98 is in no death-treasure, grouped-treasure or wielded-treasure";
     assert_eq!(checks[1].errors(), [broken]);
-    let e = content(&path, None, None, &[]).expect_err("refused");
+    let e = content(&path, None, None, &[], None).expect_err("refused");
     assert_eq!(e, format!("1999-12-sudden-season: {broken}"));
     // The swap that brings the chest's type too passes, and builds.
     let dir = Scratch::new("chest-swap-whole");
     let rows = format!("{swap}\n{}\n{}", death_row(99), death_row(98));
     let (path, checks) = checked(&dir, &base, &[("1999-12-sudden-season", Some(&rows))]);
     assert!(checks[1].errors().is_empty(), "{:?}", checks[1].errors());
-    content(&path, None, None, &[]).expect("builds");
+    content(&path, None, None, &[], None).expect("builds");
 }
 
 #[test]
@@ -1002,7 +1002,7 @@ fn a_treasure_generator_naming_a_treasure_type_that_is_no_class_passes() {
         &[("1999-12-sudden-season", Some(&rows))],
     );
     assert!(checks[1].errors().is_empty(), "{:?}", checks[1].errors());
-    content(&path, None, None, &[]).expect("builds");
+    content(&path, None, None, &[], None).expect("builds");
 }
 
 #[test]
@@ -1261,8 +1261,8 @@ fn a_layer_naming_a_record_its_data_files_lack_fails_and_a_layer_whose_files_are
     // Without data files, closure isn't checked; a build with them is refused.
     let (lines, errors) = check_lines(super::open(&path, None, &[]).expect("opened"));
     assert_eq!(errors, 0, "{lines:?}");
-    content(&path, None, None, &[]).expect("builds");
-    let e = content(&path, None, None, &given).expect_err("refused");
+    content(&path, None, None, &[], None).expect("builds");
+    let e = content(&path, None, None, &given, None).expect_err("refused");
     assert!(e.contains("2000-01-dark-thaw: portal 0x06000001"), "{e}");
 }
 
@@ -1483,7 +1483,7 @@ fn the_report_lists_every_destination_tried_with_its_verdict_and_the_rows_that_s
             + 1
     };
 
-    let c = content(&path, None, None, &[]).expect("the world");
+    let c = content(&path, None, None, &[], None).expect("the world");
     let mut w = flat_world(pillar);
     let said = super::standing::check_in(&mut w, &c);
     let file = dir.0.join("report.json");
@@ -1859,7 +1859,7 @@ fn a_room_is_there_by_its_landblocks_claimed_count_and_a_partial_files_whole_rec
         checks[2].warnings,
         ["cell 0xA9B40101: not among the 1 rooms landblock A9B4's info claims in the cell file of iteration 3 (named by spawn 0x7A9B4002); not an error until the layer is written"]
     );
-    content(&path, None, None, &[dats]).expect("builds");
+    content(&path, None, None, &[dats], None).expect("builds");
 }
 
 /// A world checked on its land is checked on the land as the server serves it: an AC1 dungeon the
@@ -2076,7 +2076,7 @@ fn a_placed_portals_destination_outside_its_room_after_the_room_changes_is_the_l
             "landblock A9B4: 1 of the rooms the world names changed between cell 2 with portal 1 and cell 2 with portal 2 (1 changed shape); 3 points in them, 0 of them outside their room now",
         ]
     );
-    let e = content(&path, None, None, &[dats]).expect_err("refused");
+    let e = content(&path, None, None, &[dats], None).expect_err("refused");
     assert!(e.contains("1999-12-sudden-season: room 0xA9B40100"), "{e}");
 }
 
@@ -2118,7 +2118,7 @@ mod launch {
         assert_eq!(errors, 0, "{lines:?}");
         let mut hashes = BTreeMap::new();
         for id in &ids {
-            let c = content(&path, Some(id), None, &[]).expect("builds");
+            let c = content(&path, Some(id), None, &[], None).expect("builds");
             let p = Pack::from_bytes(pack_of(&c).expect("a pack")).expect("reads");
             hashes.insert(id.clone(), p.header().content_hash);
         }
@@ -2130,7 +2130,7 @@ mod launch {
             1,
             "empty layers change nothing"
         );
-        let c = content(&path, Some("base"), None, &[]).expect("the base");
+        let c = content(&path, Some("base"), None, &[], None).expect("the base");
         let found = differences(&original, &pack_from_sql(&c)).expect("compared");
         assert!(
             found.is_empty(),
@@ -2333,7 +2333,7 @@ fn a_release_packs_the_written_layers_once_and_its_manifest_names_every_layers_w
     for (n, layer) in [(0, "base"), (3, "2000-02-shadows")] {
         let bytes = std::fs::read(first.join(format!("{layer}.pack"))).expect("the pack");
         let built =
-            pack_of(&content(&path, Some(layer), None, &[]).expect("builds")).expect("packs");
+            pack_of(&content(&path, Some(layer), None, &[], None).expect("builds")).expect("packs");
         assert!(
             bytes == built,
             "{layer}: the pack is what world build makes"
@@ -3004,6 +3004,7 @@ fn each_layer_builds_in_the_era_its_last_checkpoint_names() {
                 written,
                 digest: format!("digest of {id}"),
                 table_rows: None,
+                restore: None,
             })
             .collect(),
         land: None,
@@ -3331,7 +3332,7 @@ fn a_pack_above_a_re_keying_checkpoint_carries_its_keys_and_a_numbered_shard_mov
     let base = built("base");
     assert_eq!(base.count(TableId::WORLD_KEYS), 0);
     let unkeyed = Pack::from_bytes(
-        pack_of(&content(&path, Some("2005-03-later"), Some(&dumps), &[]).expect("builds"))
+        pack_of(&content(&path, Some("2005-03-later"), Some(&dumps), &[], None).expect("builds"))
             .expect("packs"),
     )
     .expect("reads");
@@ -4559,7 +4560,7 @@ fn a_worlds_table_rows_ride_in_its_pack_in_layer_order() {
         ["2000-01-first", "2000-02-second"]
     );
 
-    let c = content(&path, None, None, &[]).expect("the world");
+    let c = content(&path, None, None, &[], None).expect("the world");
     let bytes = super::pack_keyed(&c, None, None, &all, &[]).expect("the pack");
     let p = Pack::from_bytes(bytes).expect("it reads");
     let carried: Vec<TableRows> = p
@@ -4918,5 +4919,156 @@ fn a_layer_that_only_migrates_characters_things_has_a_pack_of_its_own() {
     assert_eq!(
         std::fs::read(&built).expect("built"),
         std::fs::read(out.join(&pack(2).asset)).expect("released")
+    );
+}
+
+/// A world whose patch's month is restored: the base names portal iteration 1, and the patch
+/// restores the portal from the base pair's file of iteration 5 by the capture `capture` (an id
+/// the archive's list offers, or not).
+fn restored_world(dir: &Path, capture: &str) -> PathBuf {
+    restored_world_with(dir, capture, None)
+}
+
+/// [`restored_world`], its patch with `rows` of its own.
+fn restored_world_with(dir: &Path, capture: &str, rows: Option<&str>) -> PathBuf {
+    let path = world(dir, &drawn(), &[("1999-12-sudden-season", rows)]);
+    append(&path, "\n[land]\nportal_iteration = 1\n");
+    let patch = dir.join("patches").join("1999-12-sudden-season");
+    append(&patch.join("patch.toml"), "status = \"written\"\n");
+    std::fs::write(
+        patch.join("restore.toml"),
+        format!("[portal]\nbase = 5\nsteps = [{{ whole = \"{capture}\" }}]\n"),
+    )
+    .expect("restore.toml");
+    path
+}
+
+/// A restored layer's closure is checked on its month's files: the base pair's with its restore
+/// over them, built from the captures given. Without the captures it says why it isn't checked;
+/// a capture the archive doesn't offer, or of another file, is the layer's error.
+#[test]
+fn a_restored_layer_is_checked_on_its_base_with_its_restore_over_it() {
+    use dereth_dat::container::PORTAL_DATFILE;
+    let dir = Scratch::new("restored");
+    let path = restored_world(&dir.0, "portal-1999-10-09");
+    let dats = dir.0.join("dats");
+    // The base layer's own portal, and the later base pair's, which lacks the chest's icon.
+    dat(
+        &dats.join("own"),
+        "portal.dat",
+        PORTAL_DATFILE,
+        1,
+        &[0x0200_0001, 0x0600_0001],
+    );
+    dat(
+        &dats.join("base"),
+        "portal.dat",
+        PORTAL_DATFILE,
+        5,
+        &[0x0200_0001],
+    );
+    let captures = dir.0.join("captures");
+    let capture = |ids: &[u32]| {
+        dat(
+            &captures.join("portal-1999-10-09"),
+            "portal.dat",
+            PORTAL_DATFILE,
+            3,
+            ids,
+        );
+    };
+    let check = |captures: Option<&Path>| {
+        super::open_with(&path, None, std::slice::from_ref(&dats), captures)
+            .expect("opened")
+            .check()
+    };
+    // The month's capture holds the icon: the restore brings it.
+    capture(&[0x0200_0001, 0x0600_0001]);
+    let checks = check(Some(&captures));
+    assert!(checks[1].errors().is_empty(), "{:?}", checks[1].errors());
+    // A capture without it: the month lacks it, said of its files with the restore.
+    capture(&[0x0200_0001]);
+    let checks = check(Some(&captures));
+    assert_eq!(
+        checks[1].errors(),
+        ["portal 0x06000001: in no portal file of iteration 5 with its month's restore (named by weenie 10 did.Icon)"]
+    );
+    // No captures given: not checked, and said why.
+    let checks = check(None);
+    assert!(checks[1].errors().is_empty(), "{:?}", checks[1].errors());
+    assert!(
+        checks[1]
+            .reports
+            .iter()
+            .any(|r| r.contains("its restore needs the data files and the captures it names")),
+        "{:?}",
+        checks[1].reports
+    );
+    // A capture the archive doesn't offer, or one of another file, is wrong whatever is given,
+    // and whether or not the layer changes the world too.
+    let rows = "[[weenie]]\nclass = 11\nint = { Value = 5 }\n";
+    for (id, why, rows) in [
+        ("portal-1900-01-01", "doesn't offer", None),
+        ("cell-1999-10-09", "a capture of cell.dat", None),
+        ("portal-1900-01-01", "doesn't offer", Some(rows)),
+    ] {
+        let other = Scratch::new(&format!("restored-{id}-{}", rows.is_some()));
+        let path = restored_world_with(&other.0, id, rows);
+        let checks = super::open(&path, None, &[]).expect("opened").check();
+        assert!(
+            checks[1].errors().iter().any(|e| e.contains(why)),
+            "{id}: {:?}",
+            checks[1].errors()
+        );
+    }
+}
+
+/// A release carries each restored layer's recipe and its digest, read back as written; a recipe
+/// that changes changes its digest.
+#[test]
+fn a_release_carries_a_layers_restore_recipe_and_its_digest() {
+    let dir = Scratch::new("restore-recipe");
+    let path = restored_world(&dir.0, "portal-1999-10-09");
+    let inputs = super::digest::inputs_of(&path).expect("inputs");
+    assert!(inputs.layers[0].restore.is_none());
+    let r = inputs.layers[1].restore.clone().expect("its restore");
+    assert_eq!(
+        r.recipe,
+        serde_json::json!({ "portal": { "base": 5, "steps": [{ "whole": "portal-1999-10-09", "removes": false }] } })
+    );
+    let layer = super::release::Layer {
+        id: "1999-12-sudden-season".into(),
+        dataset_id: "d".into(),
+        era: "launch".into(),
+        written: true,
+        pack: None,
+        digest: Some("x".into()),
+        version: Some("0.1.0".into()),
+        restore: Some(r.clone()),
+    };
+    let m = super::release::Manifest {
+        world: "w".into(),
+        release: "v0.1.0".into(),
+        layers: vec![layer],
+        previous: None,
+        format_version: Some(1),
+        builder: None,
+        land: None,
+    };
+    assert_eq!(
+        super::release::Manifest::parse(&m.to_json()).expect("reads"),
+        m
+    );
+    let other = Scratch::new("restore-recipe-2");
+    let changed = restored_world(&other.0, "portal-2000-02-29");
+    let r2 = super::digest::inputs_of(&changed).expect("inputs").layers[1]
+        .restore
+        .clone()
+        .expect("its restore");
+    assert_ne!(r2.digest, r.digest);
+    assert_ne!(
+        super::digest::inputs_of(&changed).expect("inputs").layers[1].digest,
+        inputs.layers[1].digest,
+        "the layer's digest moves with its restore"
     );
 }

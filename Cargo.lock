@@ -3152,6 +3152,7 @@ version = "0.6.0"
 dependencies = [
  "dereth-assets",
  "dereth-dat",
+ "dereth-datfetch",
  "dereth-pack",
  "dereth-physics",
  "dereth-primitives",

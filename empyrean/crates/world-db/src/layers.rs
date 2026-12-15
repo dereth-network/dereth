@@ -33,7 +33,7 @@ use std::path::Path;
 use dereth_pack::conflict::{Item, Override};
 use dereth_pack::fold::{fold, fold_each, resolve, Folded, Input, Merge, Resolved, Snapshot};
 pub use dereth_pack::fold::{Finding, Severity};
-use dereth_pack::lineage::{Ack, Features, Migrate, MigrateTo, BASE};
+use dereth_pack::lineage::{Ack, Features, Migrate, MigrateTo, Restore, BASE};
 use dereth_pack::pack::PackHeader;
 use dereth_pack::provenance::{Provenance, Source};
 use dereth_pack::records::{self, Kinds, RowKinds};
@@ -561,6 +561,21 @@ pub struct PatchLayer {
     pub features: Option<Features>,
     /// What becomes of characters' things it removes or renames (its `migrations.toml`).
     pub migrations: Vec<Migrate>,
+    /// How its month's data files are built (its `restore.toml`): the files it restores are the
+    /// base pair's of the iterations `iterations` names, with the restore over them.
+    pub restore: Option<Restore>,
+}
+
+/// A layer's restore as a check was given it ([`Folding::with_restored`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Restored {
+    /// Built: the overlay folder it lies in, over the layer's files.
+    Built(std::path::PathBuf),
+    /// Not built, and so its closure not checked; the line says why.
+    NotChecked(String),
+    /// Wrong as it is written (a capture the archive doesn't offer, of another file): an error of
+    /// the layer.
+    Wrong(String),
 }
 
 /// A checkpoint's world as rows, and its acknowledged drift.
@@ -702,6 +717,11 @@ pub struct Folding {
     written: Vec<bool>,
     /// What each layer says becomes of characters' things it removes or renames.
     migrations: Vec<Vec<Migrate>>,
+    /// Each layer's restore, if it has one, and what a check was given of each built.
+    restores: Vec<Option<Restore>>,
+    restored: BTreeMap<String, Restored>,
+    /// What the restores built for a check lie in, kept while the layers are.
+    kept: Vec<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
     /// The data files a check looks a layer's records up in; none, and closure isn't checked.
     dats: Option<crate::closure::Dats>,
 }
@@ -883,6 +903,9 @@ impl Folding {
             iterations: vec![layers.base_iterations],
             written: vec![true],
             migrations: vec![Vec::new()],
+            restores: vec![None],
+            restored: BTreeMap::new(),
+            kept: Vec::new(),
             dats: None,
         };
         let mut switches = Vec::with_capacity(layers.patches.len());
@@ -897,6 +920,7 @@ impl Folding {
             };
             switches.push((p.id.clone(), p.features));
             let migrations = p.migrations;
+            let restore = p.restore;
             let written = p.written || p.checkpoint.is_some() || p.pending.is_some();
             let (merge, k) =
                 delta_of(&p.packs, &p.overrides).map_err(|e| format!("{}: {e}", p.id))?;
@@ -911,6 +935,7 @@ impl Folding {
                 *f.iterations.last_mut().expect("a layer was pushed") = iterations;
                 *f.written.last_mut().expect("a layer was pushed") = written;
                 *f.migrations.last_mut().expect("a layer was pushed") = migrations;
+                *f.restores.last_mut().expect("a layer was pushed") = restore;
                 if let Some(e) = era {
                     *f.eras.last_mut().expect("a layer was pushed") = e;
                 }
@@ -933,6 +958,7 @@ impl Folding {
             *f.iterations.last_mut().expect("a layer was pushed") = iterations;
             *f.written.last_mut().expect("a layer was pushed") = written;
             *f.migrations.last_mut().expect("a layer was pushed") = migrations;
+            *f.restores.last_mut().expect("a layer was pushed") = restore;
             if let Some(e) = era {
                 *f.eras.last_mut().expect("a layer was pushed") = e;
             }
@@ -963,6 +989,30 @@ impl Folding {
         self
     }
 
+    /// Each layer with a restore, by id, with its restore, lowest first.
+    #[must_use]
+    pub fn restores(&self) -> Vec<(String, Restore)> {
+        self.ids
+            .iter()
+            .zip(&self.restores)
+            .filter_map(|(id, r)| r.clone().map(|r| (id.clone(), r)))
+            .collect()
+    }
+
+    /// The layers, a check given what was made of each layer's restore, by layer id: a layer whose
+    /// restore was built is looked up in its files with the restore over them. `keep` is what the
+    /// built restores lie in, kept as long as the layers are.
+    #[must_use]
+    pub fn with_restored(
+        mut self,
+        restored: BTreeMap<String, Restored>,
+        keep: std::sync::Arc<dyn std::any::Any + Send + Sync>,
+    ) -> Self {
+        self.restored = restored;
+        self.kept.push(keep);
+        self
+    }
+
     /// The world with one more layer on top: `input`, the kinds of the items it sets in `kinds`,
     /// and the classes its snapshot has.
     pub fn push(&mut self, input: Input<Value>, kinds: Kinds, snapshot_classes: BTreeSet<u32>) {
@@ -975,6 +1025,7 @@ impl Folding {
         self.iterations.push(BTreeMap::new());
         self.written.push(true);
         self.migrations.push(Vec::new());
+        self.restores.push(None);
         // A layer keeps the era of the one below it until told otherwise, and its systems.
         let below = self.eras.last().copied().unwrap_or_default();
         self.eras.push(below);
@@ -1193,13 +1244,17 @@ impl Folding {
         let iterations = std::mem::take(&mut self.iterations);
         let written = std::mem::take(&mut self.written);
         let migrations = std::mem::take(&mut self.migrations);
+        let restores = std::mem::take(&mut self.restores);
+        let restored = std::mem::take(&mut self.restored);
+        let ids = self.ids.clone();
         let has_dats = dats.is_some();
         // A layer names data files of its own to look the world below it up in.
         let own_files = |n: usize| has_dats && iterations.get(n).is_some_and(|i| !i.is_empty());
         let migrates = |n: usize| migrations.get(n).is_some_and(|m| !m.is_empty());
         // A layer is looked at when it changes the world, names data files of its own, or says
         // what becomes of characters' things.
-        let looked_at = |n: usize| changes[n] || own_files(n) || migrates(n);
+        let restores_files = |n: usize| restores.get(n).is_some_and(Option::is_some);
+        let looked_at = |n: usize| changes[n] || own_files(n) || migrates(n) || restores_files(n);
         // The world at each layer looked at: what it breaks, what a snapshot brings, and reports.
         let mut own: Vec<Own> = vec![Own::default(); inputs.len()];
         let mut below: BTreeSet<String> = BTreeSet::new();
@@ -1218,6 +1273,11 @@ impl Folding {
                 }
                 let mut o = Own::default();
                 let layer_written = written.get(n).copied().unwrap_or(true);
+                // A restore written wrong is the layer's error, whatever files were given.
+                let restore = restores_files(n).then(|| restored.get(&ids[n])).flatten();
+                if let Some(Restored::Wrong(e)) = restore {
+                    o.problems.push(e.clone());
+                }
                 let its_migrations = migrations.get(n).map_or(&[][..], Vec::as_slice);
                 if !changes[n] {
                     if let Some(h) = &held_below {
@@ -1226,7 +1286,7 @@ impl Folding {
                 }
                 if changes[n] {
                     let (content, problems) = self.content_of_layer(&read, n, world);
-                    o.problems = problems;
+                    o.problems.extend(problems);
                     named = None;
                     match content {
                         Err(e) if n == last => {
@@ -1284,7 +1344,26 @@ impl Folding {
                 if let (Some(files), Some(names)) = (&mut files, &named) {
                     let empty = BTreeMap::new();
                     let its = iterations.get(n).unwrap_or(&empty);
-                    match files.layer(names, its, snapshots[n]) {
+                    let said = match restore {
+                        _ if !restores_files(n) => files.layer(names, its, snapshots[n]),
+                        Some(Restored::Built(dir)) => {
+                            files.layer_restored(names, its, dir, snapshots[n])
+                        }
+                        Some(Restored::NotChecked(why)) => {
+                            o.reports.push(why.clone());
+                            own[n] = o;
+                            return;
+                        }
+                        Some(Restored::Wrong(_)) | None => {
+                            o.reports.push(
+                                "closure not checked: the layer's month is restored, and its restore wasn't built"
+                                    .into(),
+                            );
+                            own[n] = o;
+                            return;
+                        }
+                    };
+                    match said {
                         Ok(said) => {
                             if layer_written {
                                 o.problems.extend(said.errors);

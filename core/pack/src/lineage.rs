@@ -14,6 +14,7 @@
 //! patches/<yyyy-mm>-<name>/drift.toml       for a checkpoint: every disagreement, kept or given to the snapshot
 //! patches/<yyyy-mm>-<name>/features.toml    the game's systems it turns on or off, and the era it starts
 //! patches/<yyyy-mm>-<name>/migrations.toml  what becomes of characters' things it removes or renames
+//! patches/<yyyy-mm>-<name>/restore.toml     how its month's data files are built from a base pair and captures
 //! ```
 //!
 //! ```toml
@@ -100,6 +101,28 @@
 //! refund = { pyreals = 250 }     # ... with what is given for it, by the game's names
 //! reason = "Dark Thaw: the old robe is no more"
 //! ```
+//!
+//! A patch's **restore** says how its month's data files are made when the game's files of that
+//! month aren't the base's: from the base pair's file of an iteration, with records of captures of
+//! that month and those around it laid over it, step by step, as a host builds it. Each data file
+//! it restores is a table; a file it names none of is the one `patch.toml` names, as without a
+//! restore. Captures are named by their ids in the archive's list of captures.
+//!
+//! ```toml
+//! # patches/1999-11-launch/restore.toml
+//! [portal]
+//! base = 2112                                    # the base pair's file of this iteration
+//! steps = [{ whole = "portal-1999-10-09" }]      # a whole capture: the month's records are its
+//!
+//! [cell]
+//! base = 1593
+//! steps = [
+//!   { whole = "cell-1999-10-09", removes = true }, # and what it lacks is gone that month
+//!   { partial = "cell-1999-10-31" },              # what one player was sent, laid over
+//!   { adds = "cell-2000-02-29" },                 # a later capture's added records
+//!   { up_to = 52, held = ["cell-2005-08-17"] },   # each record's newest version by that iteration
+//! ]
+//! ```
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -152,6 +175,61 @@ pub struct LayerDef {
     /// What becomes of characters' things the patch removes or renames (its `migrations.toml`),
     /// in the order it lists them; empty for the base and a patch with none.
     pub migrations: Vec<Migrate>,
+    /// How the patch's month's data files are built (its `restore.toml`); `None` for the base and
+    /// a patch with none.
+    pub restore: Option<Restore>,
+}
+
+/// A patch's `restore.toml`, read: each data file it restores, by name (`portal`, `cell`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Restore {
+    pub files: BTreeMap<String, RestoreFile>,
+}
+
+/// How one data file of a month is built: from the base pair's file of iteration `base`, by its
+/// steps in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestoreFile {
+    pub base: u32,
+    pub steps: Vec<RestoreStep>,
+}
+
+/// One step of a restore, each naming captures by their ids in the archive's list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RestoreStep {
+    /// A whole capture: the month's records are its; with `removes`, what it lacks is gone.
+    Whole { capture: String, removes: bool },
+    /// A capture of what one player was sent, its records laid over the month's.
+    Partial(String),
+    /// A later capture's added records.
+    Adds(String),
+    /// Each record at its newest version among the base's and the `held` captures', no later
+    /// than `iteration`.
+    UpTo { iteration: u32, held: Vec<String> },
+}
+
+impl Restore {
+    /// The data files it restores, by name.
+    pub const FILES: &'static [&'static str] = &["portal", "cell"];
+
+    /// Every capture it names, once each, in order of their ids.
+    #[must_use]
+    pub fn captures(&self) -> std::collections::BTreeSet<&str> {
+        let mut out = std::collections::BTreeSet::new();
+        for f in self.files.values() {
+            for s in &f.steps {
+                match s {
+                    RestoreStep::Whole { capture, .. }
+                    | RestoreStep::Partial(capture)
+                    | RestoreStep::Adds(capture) => {
+                        out.insert(capture.as_str());
+                    }
+                    RestoreStep::UpTo { held, .. } => out.extend(held.iter().map(String::as_str)),
+                }
+            }
+        }
+        out
+    }
 }
 
 impl LayerDef {
@@ -270,6 +348,24 @@ struct MigrateRow {
     remove: bool,
     refund: Option<BTreeMap<String, u64>>,
     reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoreFileRow {
+    base: u32,
+    steps: Vec<RestoreStepRow>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoreStepRow {
+    whole: Option<String>,
+    removes: Option<bool>,
+    partial: Option<String>,
+    adds: Option<String>,
+    up_to: Option<u32>,
+    held: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -502,6 +598,7 @@ impl Lineage {
             drift: Vec::new(),
             features: None,
             migrations: Vec::new(),
+            restore: None,
         }];
         let world = Loc::new(&dir.join("world.toml"), 0);
         let mut last_date: Option<String> = None;
@@ -646,6 +743,7 @@ impl Lineage {
             };
             let features = read_features::<D>(store, &pdir.join("features.toml"))?;
             let migrations = read_migrations::<D>(store, &pdir.join("migrations.toml"))?;
+            let restore = read_restore::<D>(store, &pdir.join("restore.toml"))?;
             layers.push(LayerDef {
                 id: id.clone(),
                 dir: pdir,
@@ -663,6 +761,7 @@ impl Lineage {
                 drift,
                 features,
                 migrations,
+                restore,
             });
         }
         Ok(Self { layers })
@@ -721,6 +820,111 @@ fn read_features<D: Dialect>(
         off: file.features_off,
         era: file.era,
     }))
+}
+
+/// The patch's restore at `path` (its `restore.toml`), when it has the file.
+///
+/// # Errors
+/// A file that does not read; a table for no data file a restore builds; a file with no steps; a
+/// step that is not exactly one of `whole` (with `removes` or not), `partial`, `adds` and `up_to`
+/// (with its `held`); a capture's id that is not one (lowercase letters, digits and hyphens).
+fn read_restore<D: Dialect>(
+    store: &dyn SourceStore,
+    path: &Path,
+) -> Result<Option<Restore>, Error> {
+    if !store.is_file(path) {
+        return Ok(None);
+    }
+    let text = store.read_to_string(path).map_err(|e| Error::io(path, e))?;
+    crate::format::check::<D>(path, &text)?;
+    let mut table: toml::Table = toml::from_str(&text).map_err(|e| Error::toml(path, &text, &e))?;
+    table.remove("format_version");
+    let whole = Loc::new(path, 0);
+    let id = |c: &str| {
+        let ok = !c.is_empty()
+            && c.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        if ok {
+            Ok(c.to_owned())
+        } else {
+            Err(Error::source(
+                &whole,
+                format!("{c:?} is not a capture's id (lowercase letters, digits and hyphens)"),
+            ))
+        }
+    };
+    let mut files = BTreeMap::new();
+    for (name, value) in table {
+        if !Restore::FILES.contains(&name.as_str()) {
+            return Err(Error::source(
+                &whole,
+                format!(
+                    "[{name}] is no data file a restore builds: one of {}",
+                    Restore::FILES.join(", ")
+                ),
+            ));
+        }
+        let row: RestoreFileRow = value
+            .try_into()
+            .map_err(|e: toml::de::Error| Error::source(&whole, format!("[{name}]: {e}")))?;
+        if row.steps.is_empty() {
+            return Err(Error::source(&whole, format!("[{name}] has no steps")));
+        }
+        let mut steps = Vec::new();
+        for (k, s) in row.steps.into_iter().enumerate() {
+            let one = [
+                s.whole.is_some(),
+                s.partial.is_some(),
+                s.adds.is_some(),
+                s.up_to.is_some(),
+            ];
+            let n = k + 1;
+            if one.iter().filter(|b| **b).count() != 1 {
+                return Err(Error::source(
+                    &whole,
+                    format!("[{name}] step {n}: one of whole, partial, adds or up_to"),
+                ));
+            }
+            if s.removes.is_some() && s.whole.is_none() {
+                return Err(Error::source(
+                    &whole,
+                    format!("[{name}] step {n}: removes goes with whole"),
+                ));
+            }
+            if s.held.is_some() && s.up_to.is_none() {
+                return Err(Error::source(
+                    &whole,
+                    format!("[{name}] step {n}: held goes with up_to"),
+                ));
+            }
+            steps.push(match (s.whole, s.partial, s.adds, s.up_to) {
+                (Some(c), ..) => RestoreStep::Whole {
+                    capture: id(&c)?,
+                    removes: s.removes.unwrap_or(false),
+                },
+                (_, Some(c), ..) => RestoreStep::Partial(id(&c)?),
+                (_, _, Some(c), _) => RestoreStep::Adds(id(&c)?),
+                (_, _, _, Some(iteration)) => RestoreStep::UpTo {
+                    iteration,
+                    held: s
+                        .held
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|c| id(c))
+                        .collect::<Result<_, _>>()?,
+                },
+                _ => unreachable!("one of the four, checked above"),
+            });
+        }
+        files.insert(
+            name,
+            RestoreFile {
+                base: row.base,
+                steps,
+            },
+        );
+    }
+    Ok(Some(Restore { files }))
 }
 
 /// The patch's migrations at `path` (its `migrations.toml`), in its order; none without the file.

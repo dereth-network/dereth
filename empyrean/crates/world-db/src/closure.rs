@@ -514,10 +514,18 @@ impl Dats {
     fn has(&self, name: &str, iteration: u32) -> bool {
         self.files.contains_key(&(name.to_owned(), iteration))
     }
+
+    /// The file given as `name` (`portal`, `cell`, ...) of `iteration`, when one is.
+    #[must_use]
+    pub fn path(&self, name: &str, iteration: u32) -> Option<&Path> {
+        self.files
+            .get(&(name.to_owned(), iteration))
+            .map(PathBuf::as_path)
+    }
 }
 
 /// A data file opened: its name and iteration, its records, (a cell file) whether it is whole,
-/// and whether a land's overlay lies over it.
+/// and whether a land's overlay, or a month's restore, lies over it.
 #[derive(Debug)]
 struct Opened {
     name: String,
@@ -525,6 +533,7 @@ struct Opened {
     dat: DatFile,
     whole: bool,
     land: bool,
+    restored: bool,
 }
 
 impl Opened {
@@ -546,6 +555,7 @@ impl Opened {
             dat,
             whole,
             land,
+            restored: false,
         }
     }
 
@@ -554,6 +564,11 @@ impl Opened {
     fn which(&self) -> String {
         if self.land {
             format!("{} file of the land", self.name)
+        } else if self.restored {
+            format!(
+                "{} file of iteration {} with its month's restore",
+                self.name, self.iteration
+            )
         } else {
             format!("{} file of iteration {}", self.name, self.iteration)
         }
@@ -1093,7 +1108,11 @@ impl Rooms {
 #[derive(Debug, Default)]
 pub struct Checker {
     dats: Dats,
-    open: BTreeMap<(String, u32), Arc<Opened>>,
+    /// The files open, by name and iteration and the restore over them, if any.
+    open: BTreeMap<(String, u32, Option<PathBuf>), Arc<Opened>>,
+    /// The overlay folder of the month's restore laid over the files the layer being looked at
+    /// names ([`Self::layer_restored`]).
+    restore: Option<PathBuf>,
     below: Below,
     rooms: Rooms,
     portal: Option<Arc<Opened>>,
@@ -1114,16 +1133,53 @@ impl Checker {
 
     /// The file `name` at `iteration`, opened; `None` where it isn't given.
     fn file(&mut self, name: &str, iteration: u32) -> R<Option<Arc<Opened>>> {
-        let key = (name.to_owned(), iteration);
+        let key = (name.to_owned(), iteration, self.restore.clone());
         if let Some(f) = self.open.get(&key) {
             return Ok(Some(f.clone()));
         }
-        let Some(path) = self.dats.files.get(&key) else {
+        let Some(path) = self.dats.files.get(&(name.to_owned(), iteration)) else {
             return Ok(None);
         };
-        let f = Arc::new(Opened::open(name, iteration, path)?);
+        let mut opened = Opened::open(name, iteration, path)?;
+        if let Some(dir) = &self.restore {
+            let target = match name {
+                n if n == File::Portal.name() => Some(dereth_dat::ModernDat::Portal),
+                n if n == File::Cell.name() => Some(dereth_dat::ModernDat::Cell),
+                _ => None,
+            };
+            let overlay = dereth_dat::overlay::OverlayDir::new(dir)
+                .map_err(|e| format!("{}: {e}", dir.display()))?;
+            if let Some(target) = target.filter(|t| overlay.holds(*t)) {
+                let layer = overlay
+                    .layer_over(target, &opened.dat, None)
+                    .map_err(|e| format!("{}: {e}", dir.display()))?
+                    .ok_or_else(|| format!("{}: made over another file", dir.display()))?;
+                let dat = opened.dat.layered(Arc::new(layer));
+                opened = Opened::of(name, iteration, dat, false);
+                opened.restored = true;
+            }
+        }
+        let f = Arc::new(opened);
         self.open.insert(key, f.clone());
         Ok(Some(f))
+    }
+
+    /// [`Self::layer`] of a layer whose month's files are those it names with the restore in the
+    /// overlay folder `dir` laid over them.
+    ///
+    /// # Errors
+    /// As [`Self::layer`], and an overlay that doesn't read or was made over other files.
+    pub fn layer_restored(
+        &mut self,
+        named: &Named,
+        iterations: &BTreeMap<String, u32>,
+        dir: &Path,
+        snapshot: bool,
+    ) -> R<Said> {
+        self.restore = Some(dir.to_path_buf());
+        let out = self.layer(named, iterations, snapshot);
+        self.restore = None;
+        out
     }
 
     /// The land's files, by name: of each, the given file of the highest iteration the land's
@@ -1209,7 +1265,7 @@ impl Checker {
             keep.extend(p.portal.clone());
         }
         for (name, n) in iterations {
-            if let Some(f) = self.open.get(&(name.clone(), *n)) {
+            if let Some(f) = self.open.get(&(name.clone(), *n, self.restore.clone())) {
                 keep.push(f.clone());
             }
         }

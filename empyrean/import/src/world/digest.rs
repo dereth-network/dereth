@@ -84,6 +84,48 @@ pub struct LayerInputs {
     /// The digest of the world's own table rows up to the layer, which its pack carries
     /// ([`super::table_rows_digest`]); `None` when there are none.
     pub table_rows: Option<String>,
+    /// How its month's data files are built, when it says ([`restore_of`]).
+    pub restore: Option<RestoreRecipe>,
+}
+
+/// A layer's restore as a release carries it: the recipe as JSON, of the shape its `restore.toml`
+/// has, and the SHA-256, in lowercase hex, of `dereth-world-restore 1\n` and that JSON written
+/// with no spaces and its keys in order. A host builds the month's files from the release alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreRecipe {
+    pub recipe: serde_json::Value,
+    pub digest: String,
+}
+
+/// The release's form of a layer's restore.
+#[must_use]
+pub fn restore_of(r: &dereth_pack::lineage::Restore) -> RestoreRecipe {
+    use dereth_pack::lineage::RestoreStep;
+    use serde_json::{json, Map, Value};
+    let mut files = Map::new();
+    for (name, f) in &r.files {
+        let steps: Vec<Value> = f
+            .steps
+            .iter()
+            .map(|s| match s {
+                RestoreStep::Whole { capture, removes } => {
+                    json!({ "whole": capture, "removes": removes })
+                }
+                RestoreStep::Partial(c) => json!({ "partial": c }),
+                RestoreStep::Adds(c) => json!({ "adds": c }),
+                RestoreStep::UpTo { iteration, held } => {
+                    json!({ "up_to": iteration, "held": held })
+                }
+            })
+            .collect();
+        files.insert(name.clone(), json!({ "base": f.base, "steps": steps }));
+    }
+    let recipe = Value::Object(files);
+    let text = format!("dereth-world-restore 1\n{recipe}");
+    RestoreRecipe {
+        digest: hex(&Sha256::digest(text.as_bytes())),
+        recipe,
+    }
 }
 
 /// The land a world's files pin: the digest of its recipe, and the content and generation its
@@ -171,6 +213,7 @@ pub fn inputs_of(world: &Path) -> Result<Inputs, String> {
                 || def.patch.as_ref().is_some_and(|p| p.written),
             digest: digest.clone(),
             table_rows: super::table_rows_digest(&super::table_rows_of(world, Some(&def.id))?),
+            restore: def.restore.as_ref().map(restore_of),
         });
         below = Some(digest);
     }

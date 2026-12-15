@@ -1015,6 +1015,100 @@ reason = \"Later: taken away, nothing given\"
     bad(&one("remove = true\nwhen = 3\n"), "unknown field");
 }
 
+#[test]
+fn a_patch_says_how_its_months_data_files_are_built_from_a_base_and_captures() {
+    use dereth_pack::lineage::RestoreStep;
+    let s = store();
+    s.write(
+        &w("patches/2005-02-later/restore.toml"),
+        b"[portal]
+base = 2112
+steps = [{ whole = \"portal-1999-10-09\" }]
+
+[cell]
+base = 1593
+steps = [
+  { whole = \"cell-1999-10-09\", removes = true },
+  { partial = \"cell-1999-10-31\" },
+  { adds = \"cell-2000-02-29\" },
+  { up_to = 52, held = [\"cell-2005-08-17\"] },
+]
+",
+    )
+    .unwrap();
+    let l = read(&s).unwrap();
+    // The base, and a patch with no restore.toml, are their files as they name them.
+    assert!(l.layers[0].restore.is_none());
+    assert!(l.layers[1].restore.is_none());
+    let r = l.layers[2].restore.as_ref().expect("its restore");
+    assert_eq!(r.files["portal"].base, 2112);
+    assert_eq!(
+        r.files["portal"].steps,
+        [RestoreStep::Whole {
+            capture: "portal-1999-10-09".into(),
+            removes: false
+        }]
+    );
+    assert_eq!(
+        r.files["cell"].steps,
+        [
+            RestoreStep::Whole {
+                capture: "cell-1999-10-09".into(),
+                removes: true
+            },
+            RestoreStep::Partial("cell-1999-10-31".into()),
+            RestoreStep::Adds("cell-2000-02-29".into()),
+            RestoreStep::UpTo {
+                iteration: 52,
+                held: vec!["cell-2005-08-17".into()]
+            },
+        ]
+    );
+    assert_eq!(
+        r.captures().into_iter().collect::<Vec<_>>(),
+        [
+            "cell-1999-10-09",
+            "cell-1999-10-31",
+            "cell-2000-02-29",
+            "cell-2005-08-17",
+            "portal-1999-10-09"
+        ]
+    );
+
+    let bad = |text: &str, why: &str| {
+        let s = store();
+        s.write(&w("patches/2005-02-later/restore.toml"), text.as_bytes())
+            .unwrap();
+        let e = read(&s).unwrap_err().to_string();
+        assert!(e.contains(why), "{text}: {e}");
+    };
+    bad(
+        "[highres]\nbase = 1\nsteps = [{ adds = \"x\" }]\n",
+        "no data file a restore builds",
+    );
+    bad("[cell]\nbase = 1\nsteps = []\n", "has no steps");
+    bad(
+        "[cell]\nbase = 1\nsteps = [{ whole = \"a\", adds = \"b\" }]\n",
+        "one of whole, partial, adds or up_to",
+    );
+    bad(
+        "[cell]\nbase = 1\nsteps = [{ adds = \"b\", removes = true }]\n",
+        "removes goes with whole",
+    );
+    bad(
+        "[cell]\nbase = 1\nsteps = [{ adds = \"b\", held = [] }]\n",
+        "held goes with up_to",
+    );
+    bad(
+        "[cell]\nbase = 1\nsteps = [{ adds = \"Cell 2000\" }]\n",
+        "is not a capture's id",
+    );
+    bad(
+        "[cell]\nbase = 1\nsteps = [{ adds = \"b\", when = 3 }]\n",
+        "unknown field",
+    );
+}
+
 struct Classes;
 
 impl RowKinds for Classes {
