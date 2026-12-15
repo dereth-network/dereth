@@ -77,7 +77,9 @@ runs:
           echo "$tauri_sha  $work/$tauri" | check
           mkdir "$work/tauri"
           case "$tauri" in
-            *.zip) (cd "$work/tauri" && unzip -q "../$tauri") ;;
+            # The Windows runner has no unzip; 7-Zip is there.
+            *.zip) if [ "$exe" = .exe ]; then (cd "$work/tauri" && 7z x -y "../$tauri" > /dev/null)
+                   else (cd "$work/tauri" && unzip -q "../$tauri"); fi ;;
             *) (cd "$work/tauri" && tar -xzf "../$tauri") ;;
           esac
           cp "$work/tauri/cargo-tauri$exe" "$bin/"
