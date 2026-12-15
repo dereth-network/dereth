@@ -958,7 +958,7 @@ dependencies = [
 
 [[package]]
 name = "dereth-launcher"
-version = "0.5.18"
+version = "0.5.19"
 dependencies = [
  "auberean-friends",
  "ctrlc",

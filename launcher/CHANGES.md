@@ -9,6 +9,8 @@ not how it was done. `cargo xtask release launcher <version>` turns Unreleased i
 section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
+
+## 0.5.19 (2026-12-15)
 - Plugins are no longer experimental.
 - Plugins that run as programs can be installed from a source.
 - Plugins can offer to import your files from other programs, such as profiles.
