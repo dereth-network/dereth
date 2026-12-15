@@ -87,6 +87,7 @@ use empyrean_common::calendar::WorldCalendar;
 use empyrean_common::era::{EraExt as _, EraId};
 use empyrean_common::world_keys::WorldKeys;
 use empyrean_content::pack::Pack;
+use empyrean_content::world_migrations::LayerMigrations;
 use empyrean_content::world_tables::TableRows;
 use empyrean_content::WorldContent;
 use empyrean_world_db::closure::Dats;
@@ -131,15 +132,17 @@ pub fn open(world: &Path, dumps: Option<&Path>, dats: &[PathBuf]) -> Result<Fold
     Ok(f.with_dats(Dats::scan(dats)?))
 }
 
-/// The world's pack with no keys, no calendar and no table rows.
+/// The world's pack with no keys, no calendar, no table rows and no migrations.
 #[cfg(test)]
 pub fn pack_of(c: &WorldContent) -> Result<Vec<u8>, String> {
-    pack_keyed(c, None, None, &[])
+    pack_keyed(c, None, None, &[], &[])
 }
 
 /// The world's pack, its dataset id from its rows, carrying `keys`, the keys its newest checkpoint
 /// gives its dump's placements (none when it re-keys none), `calendar`, when its calendar starts
-/// ([`calendar_of`]), and `table_rows`, its own table rows ([`table_rows_of`]).
+/// ([`calendar_of`]), `table_rows`, its own table rows ([`table_rows_of`]), and `migrations`, what
+/// becomes of characters' things its layers remove or rename
+/// ([`empyrean_world_db::world::migrations_at`]).
 ///
 /// # Errors
 /// Content the pack refuses.
@@ -148,9 +151,10 @@ pub fn pack_keyed(
     keys: Option<&WorldKeys>,
     calendar: Option<&WorldCalendar>,
     table_rows: &[TableRows],
+    migrations: &[LayerMigrations],
 ) -> Result<Vec<u8>, String> {
     let files = empyrean_world_db::write(c, default_stamp())?;
-    c.to_pack_keyed(dataset_of(&files), keys, calendar, table_rows)
+    c.to_pack_keyed(dataset_of(&files), keys, calendar, table_rows, migrations)
         .map(|(bytes, _)| bytes)
         .map_err(|e| e.to_string())
 }
@@ -249,17 +253,24 @@ pub fn table_rows_of(world: &Path, layer: Option<&str>) -> Result<Vec<TableRows>
 /// world without them.
 #[must_use]
 pub fn table_rows_digest(rows: &[TableRows]) -> Option<String> {
+    (!rows.is_empty()).then(|| sha256_hex(&serde_json::to_vec(rows).expect("table rows serialize")))
+}
+
+/// The SHA-256 of what becomes of a world's characters' things, which names it in its release's
+/// manifest; `None` for a world whose layers say nothing of it.
+#[must_use]
+pub fn migrations_digest(migrations: &[LayerMigrations]) -> Option<String> {
+    (!migrations.is_empty())
+        .then(|| sha256_hex(&serde_json::to_vec(migrations).expect("migrations serialize")))
+}
+
+/// The SHA-256 of `bytes`, as lowercase hex.
+fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest as _, Sha256};
-    if rows.is_empty() {
-        return None;
-    }
-    let json = serde_json::to_vec(rows).expect("table rows serialize");
-    Some(
-        Sha256::digest(&json)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect(),
-    )
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// When the world `world` (its `world.toml`) starts its calendar, for a layer played in `era`:
@@ -791,7 +802,14 @@ fn run_build(args: &[String]) -> Result<bool, String> {
     let keys = cutover::keys_at(&world, &at)?.and_then(|(_, k)| k);
     let calendar = calendar_of(&world, c.era)?;
     let table_rows = table_rows_of(&world, Some(&at))?;
-    let bytes = pack_keyed(&c, keys.as_ref(), calendar.as_ref(), &table_rows)?;
+    let migrations = empyrean_world_db::world::migrations_at(&world, &at)?;
+    let bytes = pack_keyed(
+        &c,
+        keys.as_ref(),
+        calendar.as_ref(),
+        &table_rows,
+        &migrations,
+    )?;
     std::fs::write(&out, &bytes).map_err(|e| format!("{}: {e}", out.display()))?;
     let p = Pack::from_bytes(bytes).map_err(|e| e.to_string())?;
     let hash: String = p

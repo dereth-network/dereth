@@ -314,6 +314,7 @@ fn read_layers(
                 .unwrap_or_default(),
             written: p.patch.as_ref().is_some_and(|x| x.written),
             features: p.features.clone(),
+            migrations: p.migrations.clone(),
         });
     }
     layers.keying = keying;
@@ -432,6 +433,62 @@ pub fn checkpoint_keys_at(world_toml: &Path, layer: &str) -> R<Option<(String, O
         None => Ok(None),
         Some(l) => Ok(Some((l.id.clone(), keys_in(&l.dir)?))),
     }
+}
+
+/// What becomes of characters' things, as a pack built at layer `layer` carries it: each layer's
+/// `migrations.toml` up to it that says any, in lineage order. No dump is read, and nothing is
+/// checked against the world ([`crate::layers::Folding::check`] does that).
+///
+/// # Errors
+/// A world file that doesn't read, a layer it doesn't have, and an entry for anything but a weenie
+/// or a spell, or with a refund in anything but pyreals.
+pub fn migrations_at(
+    world_toml: &Path,
+    layer: &str,
+) -> R<Vec<empyrean_content::world_migrations::LayerMigrations>> {
+    use dereth_pack::lineage::MigrateTo;
+    use empyrean_content::world_migrations::{Held, LayerMigrations, Migration};
+    let lineage =
+        Lineage::read_world_file::<Ac1World>(&DiskStore, world_toml).map_err(|e| e.to_string())?;
+    let n = lineage
+        .layers
+        .iter()
+        .position(|l| l.id == layer)
+        .ok_or_else(|| format!("{}: no layer {layer}", world_toml.display()))?;
+    let mut out = Vec::new();
+    for l in &lineage.layers[..=n] {
+        if l.migrations.is_empty() {
+            continue;
+        }
+        let mut migrations = Vec::with_capacity(l.migrations.len());
+        for m in &l.migrations {
+            let at = || format!("{}: migrations.toml line {}: {}", l.id, m.at.line, m.item);
+            let held = |text: &str| {
+                Held::parse(text)
+                    .ok_or_else(|| format!("{}: only a weenie or a spell is migrated", at()))
+            };
+            let (to, refund_pyreals) = match &m.to {
+                MigrateTo::Item(to) => (Some(held(to)?), 0),
+                MigrateTo::Removed { refund } => {
+                    if let Some(other) = refund.keys().find(|k| *k != "pyreals") {
+                        return Err(format!("{}: a refund is in pyreals, not {other}", at()));
+                    }
+                    (None, refund.get("pyreals").copied().unwrap_or(0))
+                }
+            };
+            migrations.push(Migration {
+                item: held(&m.item)?,
+                to,
+                refund_pyreals,
+                reason: m.reason.clone(),
+            });
+        }
+        out.push(LayerMigrations {
+            layer: l.id.clone(),
+            migrations,
+        });
+    }
+    Ok(out)
 }
 
 /// The layers `world.toml` names, read and merged, to fold at any of them; a checkpoint's dump

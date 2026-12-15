@@ -121,4 +121,8 @@ tables! {
     /// records file that writes any, keyed from 1 in the order its layers and their packs write
     /// them; declared only by a world that has them.
     TABLE_ROWS = 30, "table_rows";
+    /// What becomes of characters' things a world's layers remove or rename
+    /// ([`crate::world_migrations::LayerMigrations`]), one record for each layer that says, keyed
+    /// from 1 in lineage order; declared only by a world that has them.
+    MIGRATIONS = 31, "migrations";
 }

@@ -11,7 +11,7 @@ use dereth_pack::fold::{
     fold, merge_layer, resolve, Finding, Folded, Input, Merge, Origin, Removal, Row, Severity,
     Snapshot,
 };
-use dereth_pack::lineage::{Ack, Lineage, Take};
+use dereth_pack::lineage::{Ack, Lineage, MigrateTo, Take};
 use dereth_pack::pack::PackHeader;
 use dereth_pack::provenance::{Provenance, Source};
 use dereth_pack::records::{read_pack_file, read_pack_file_from, snapshot_row, tables, RowKinds};
@@ -924,6 +924,95 @@ features_off = [\"trade\"]
 ",
         "unknown field",
     );
+}
+
+#[test]
+fn a_patch_says_what_becomes_of_the_things_it_removes_or_renames() {
+    let s = store();
+    s.write(
+        &w("patches/2005-02-later/migrations.toml"),
+        b"[[migrate]]
+item = \"class 7\"
+to = \"class 70\"
+reason = \"Later: the old key opens the new door\"
+
+[[migrate]]
+item = \"spell 3\"
+remove = true
+refund = { pyreals = 250 }
+reason = \"Later: the spell is gone\"
+
+[[migrate]]
+item = \"class  8\"
+remove = true
+reason = \"Later: taken away, nothing given\"
+",
+    )
+    .unwrap();
+    let l = read(&s).unwrap();
+    // The base, and a patch with no migrations.toml, migrate nothing.
+    assert!(l.layers[0].migrations.is_empty());
+    assert!(l.layers[1].migrations.is_empty());
+    let m = &l.layers[2].migrations;
+    assert_eq!(
+        m.iter()
+            .map(|m| (m.item.as_str(), m.to.clone(), m.reason.as_str(), m.at.line))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "class 7",
+                MigrateTo::Item("class 70".into()),
+                "Later: the old key opens the new door",
+                1
+            ),
+            (
+                "spell 3",
+                MigrateTo::Removed {
+                    refund: BTreeMap::from([("pyreals".to_owned(), 250)])
+                },
+                "Later: the spell is gone",
+                6
+            ),
+            (
+                "class 8",
+                MigrateTo::Removed {
+                    refund: BTreeMap::new()
+                },
+                "Later: taken away, nothing given",
+                12
+            ),
+        ]
+    );
+
+    let bad = |text: &str, why: &str| {
+        let s = store();
+        s.write(&w("patches/2005-02-later/migrations.toml"), text.as_bytes())
+            .unwrap();
+        let e = read(&s).unwrap_err().to_string();
+        assert!(e.contains(why), "{text}: {e}");
+    };
+    let one = |rest: &str| format!("[[migrate]]\nitem = \"class 7\"\nreason = \"r\"\n{rest}");
+    bad(
+        &one("to = \"class 70\"\nremove = true\n"),
+        "`to` or `remove`, not both",
+    );
+    bad(&one(""), "say what it becomes");
+    bad(
+        &one("to = \"class 70\"\nrefund = { pyreals = 1 }\n"),
+        "a refund goes with `remove`",
+    );
+    bad(&one("to = \"class 7\"\n"), "becomes itself");
+    bad(&one("to = \"spell 7\"\n"), "another kind of item");
+    bad(&one("to = \"cupboard 7\"\n"), "\"cupboard 7\" is no item");
+    bad(
+        "[[migrate]]\nitem = \"class 7\"\nremove = true\nreason = \" \"\n",
+        "says why",
+    );
+    bad(
+        &format!("{}{}", one("remove = true\n"), one("remove = true\n")),
+        "class 7 is migrated twice",
+    );
+    bad(&one("remove = true\nwhen = 3\n"), "unknown field");
 }
 
 struct Classes;

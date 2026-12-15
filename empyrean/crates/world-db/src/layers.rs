@@ -33,7 +33,7 @@ use std::path::Path;
 use dereth_pack::conflict::{Item, Override};
 use dereth_pack::fold::{fold, fold_each, resolve, Folded, Input, Merge, Resolved, Snapshot};
 pub use dereth_pack::fold::{Finding, Severity};
-use dereth_pack::lineage::{Ack, Features, BASE};
+use dereth_pack::lineage::{Ack, Features, Migrate, MigrateTo, BASE};
 use dereth_pack::pack::PackHeader;
 use dereth_pack::provenance::{Provenance, Source};
 use dereth_pack::records::{self, Kinds, RowKinds};
@@ -559,6 +559,8 @@ pub struct PatchLayer {
     pub written: bool,
     /// The era systems it turns on or off (its `features.toml`), and the era it starts.
     pub features: Option<Features>,
+    /// What becomes of characters' things it removes or renames (its `migrations.toml`).
+    pub migrations: Vec<Migrate>,
 }
 
 /// A checkpoint's world as rows, and its acknowledged drift.
@@ -698,6 +700,8 @@ pub struct Folding {
     iterations: Vec<BTreeMap<String, u32>>,
     /// Whether each layer's rows are written: the base's and a checkpoint's are.
     written: Vec<bool>,
+    /// What each layer says becomes of characters' things it removes or renames.
+    migrations: Vec<Vec<Migrate>>,
     /// The data files a check looks a layer's records up in; none, and closure isn't checked.
     dats: Option<crate::closure::Dats>,
 }
@@ -712,7 +716,8 @@ pub struct LayerCheck {
     /// What the layer breaks: a reference the world below it didn't have and it has to nothing
     /// ([`crate::refs`]), a weenie outside the world's own classes, a row that doesn't read as its
     /// kind, its loot ([`crate::loot`]), a record it names that its data files lack
-    /// ([`crate::closure`]).
+    /// ([`crate::closure`]), a thing characters may hold that it removes with no word in its
+    /// `migrations.toml` of what it becomes, and an entry there for what the world doesn't have.
     pub problems: Vec<String>,
     /// The references to nothing a snapshot brings (the base's, a checkpoint's), its loot's
     /// half-made swap and the records its data files lack: its source's own, said once, where it
@@ -721,7 +726,8 @@ pub struct LayerCheck {
     /// What the layer finds but is no fault of its rows: the records it names that the layer's
     /// data files lack, named below where no data files were checked for them, or named only by
     /// the destinations of portals nothing places; such a destination outside its room now; and,
-    /// while the layer isn't written, what its data files find that would be its errors.
+    /// while the layer isn't written, what its data files find and what it removes unmigrated,
+    /// that would be its errors.
     pub warnings: Vec<String>,
     /// What is worth saying but no fault: the swap to ACE's loot, the data files it couldn't
     /// look its records up in, and the rooms the world names that changed under it.
@@ -751,6 +757,107 @@ struct Own {
     reports: Vec<String>,
 }
 
+/// What characters may hold of a world: every weenie class and spell it has, and of them the ones
+/// a character may carry or know, each with its name.
+#[derive(Debug, Default, Clone)]
+struct Holdings {
+    items: BTreeSet<String>,
+    held: BTreeMap<String, String>,
+}
+
+impl Holdings {
+    fn of(c: &WorldContent) -> Self {
+        use empyrean_entity::enums::{ItemType, PropertyBool, PropertyInt, PropertyString};
+        let mut h = Self::default();
+        for w in &c.weenies {
+            let item = format!("weenie {}", w.class_id);
+            let stuck = w
+                .weenie_properties_bool
+                .iter()
+                .any(|b| b.r#type == PropertyBool::Stuck.0 && b.value);
+            let kind = w
+                .weenie_properties_int
+                .iter()
+                .find(|i| i.r#type == PropertyInt::ItemType.0)
+                .map_or(0, |i| i.value.cast_unsigned());
+            // An item, not stuck where it stands, and neither a creature nor a portal.
+            let not_items = ItemType::Creature.0 | ItemType::Portal.0;
+            if !stuck && kind != 0 && kind & not_items == 0 {
+                let name = w
+                    .weenie_properties_string
+                    .iter()
+                    .find(|s| s.r#type == PropertyString::Name.0)
+                    .map_or_else(|| w.class_name.clone(), |s| s.value.clone());
+                h.held.insert(item.clone(), name);
+            }
+            h.items.insert(item);
+        }
+        // Any spell may be in a spellbook.
+        for s in &c.spells {
+            let item = format!("spell {}", s.id);
+            h.held.insert(item.clone(), s.name.clone());
+            h.items.insert(item);
+        }
+        h
+    }
+}
+
+/// What characters may hold of the world below a layer that the world at it has no more, and its
+/// `migrations.toml` says nothing of: what would be left in their packs as nothing.
+fn removed_unmigrated(below: &Holdings, at: &Holdings, migrations: &[Migrate]) -> Vec<String> {
+    below
+        .held
+        .iter()
+        .filter(|(item, _)| !at.items.contains(*item))
+        .filter(|(item, _)| !migrations.iter().any(|m| &m.item == *item))
+        .map(|(item, name)| {
+            format!(
+                "{item} ({name}): the layer removes what characters may hold, and its \
+                 migrations.toml says nothing of it"
+            )
+        })
+        .collect()
+}
+
+/// What's wrong with a layer's `migrations.toml`: an entry for anything but a weenie or a spell,
+/// for one the world below doesn't have, or to one the world at the layer doesn't have.
+fn check_migrations(below: &Holdings, at: &Holdings, migrations: &[Migrate]) -> Vec<String> {
+    let mut out = Vec::new();
+    for m in migrations {
+        let line = m.at.line;
+        if !(m.item.starts_with("weenie ") || m.item.starts_with("spell ")) {
+            out.push(format!(
+                "migrations.toml line {line}: {}: only a weenie or a spell is migrated",
+                m.item
+            ));
+            continue;
+        }
+        if let MigrateTo::Removed { refund } = &m.to {
+            if let Some(other) = refund.keys().find(|k| *k != "pyreals") {
+                out.push(format!(
+                    "migrations.toml line {line}: {}: a refund is in pyreals, not {other}",
+                    m.item
+                ));
+            }
+        }
+        if !below.items.contains(&m.item) {
+            out.push(format!(
+                "migrations.toml line {line}: {}: the world below the layer doesn't have it",
+                m.item
+            ));
+        }
+        if let MigrateTo::Item(to) = &m.to {
+            if !at.items.contains(to) {
+                out.push(format!(
+                    "migrations.toml line {line}: {} becomes {to}, which the layer's world doesn't have",
+                    m.item
+                ));
+            }
+        }
+    }
+    out
+}
+
 impl Folding {
     /// `layers`, read and merged.
     ///
@@ -775,6 +882,7 @@ impl Folding {
             keying: layers.keying,
             iterations: vec![layers.base_iterations],
             written: vec![true],
+            migrations: vec![Vec::new()],
             dats: None,
         };
         let mut switches = Vec::with_capacity(layers.patches.len());
@@ -788,6 +896,7 @@ impl Folding {
                 (None, None) => None,
             };
             switches.push((p.id.clone(), p.features));
+            let migrations = p.migrations;
             let written = p.written || p.checkpoint.is_some() || p.pending.is_some();
             let (merge, k) =
                 delta_of(&p.packs, &p.overrides).map_err(|e| format!("{}: {e}", p.id))?;
@@ -801,6 +910,7 @@ impl Folding {
                 *f.pending.last_mut().expect("a layer was pushed") = Some(todo);
                 *f.iterations.last_mut().expect("a layer was pushed") = iterations;
                 *f.written.last_mut().expect("a layer was pushed") = written;
+                *f.migrations.last_mut().expect("a layer was pushed") = migrations;
                 if let Some(e) = era {
                     *f.eras.last_mut().expect("a layer was pushed") = e;
                 }
@@ -822,6 +932,7 @@ impl Folding {
             }
             *f.iterations.last_mut().expect("a layer was pushed") = iterations;
             *f.written.last_mut().expect("a layer was pushed") = written;
+            *f.migrations.last_mut().expect("a layer was pushed") = migrations;
             if let Some(e) = era {
                 *f.eras.last_mut().expect("a layer was pushed") = e;
             }
@@ -863,6 +974,7 @@ impl Folding {
         self.pending.push(None);
         self.iterations.push(BTreeMap::new());
         self.written.push(true);
+        self.migrations.push(Vec::new());
         // A layer keeps the era of the one below it until told otherwise, and its systems.
         let below = self.eras.last().copied().unwrap_or_default();
         self.eras.push(below);
@@ -1003,7 +1115,8 @@ impl Folding {
     /// a checkpoint, is its source's ([`LayerCheck::inherited`]); a layer that changes nothing has
     /// the world below it, and is looked up in its own data files when it names them. What a
     /// layer's data files find is its error only once its rows are written; until then, a
-    /// warning.
+    /// warning. So is a weenie a character may carry or a spell, there below and gone at a
+    /// layer, that its `migrations.toml` says nothing of.
     #[must_use]
     pub fn check(self) -> Vec<LayerCheck> {
         let last = self.len().saturating_sub(1);
@@ -1079,15 +1192,20 @@ impl Folding {
         let dats = self.dats.take();
         let iterations = std::mem::take(&mut self.iterations);
         let written = std::mem::take(&mut self.written);
+        let migrations = std::mem::take(&mut self.migrations);
         let has_dats = dats.is_some();
-        // A layer is looked at when it changes the world, or names data files of its own to look
-        // the world below it up in.
-        let looked_at =
-            |n: usize| changes[n] || (has_dats && iterations.get(n).is_some_and(|i| !i.is_empty()));
+        // A layer names data files of its own to look the world below it up in.
+        let own_files = |n: usize| has_dats && iterations.get(n).is_some_and(|i| !i.is_empty());
+        let migrates = |n: usize| migrations.get(n).is_some_and(|m| !m.is_empty());
+        // A layer is looked at when it changes the world, names data files of its own, or says
+        // what becomes of characters' things.
+        let looked_at = |n: usize| changes[n] || own_files(n) || migrates(n);
         // The world at each layer looked at: what it breaks, what a snapshot brings, and reports.
         let mut own: Vec<Own> = vec![Own::default(); inputs.len()];
         let mut below: BTreeSet<String> = BTreeSet::new();
         let mut loot_below: Option<crate::loot::Loot> = None;
+        // What characters may hold of the world below, while it read.
+        let mut held_below: Option<Holdings> = None;
         // The records the world names, for its data files; and what the files below said.
         let mut named: Option<crate::closure::Named> = None;
         let mut files = dats.map(crate::closure::Checker::new);
@@ -1099,6 +1217,13 @@ impl Folding {
                     return;
                 }
                 let mut o = Own::default();
+                let layer_written = written.get(n).copied().unwrap_or(true);
+                let its_migrations = migrations.get(n).map_or(&[][..], Vec::as_slice);
+                if !changes[n] {
+                    if let Some(h) = &held_below {
+                        o.problems.extend(check_migrations(h, h, its_migrations));
+                    }
+                }
                 if changes[n] {
                     let (content, problems) = self.content_of_layer(&read, n, world);
                     o.problems = problems;
@@ -1123,6 +1248,20 @@ impl Folding {
                             o.inherited.extend(l.inherited);
                             o.reports.extend(l.reports);
                             loot_below = Some(loot);
+                            let held = Holdings::of(&c);
+                            if let Some(h) = &held_below {
+                                let unsaid = removed_unmigrated(h, &held, its_migrations);
+                                if layer_written {
+                                    o.problems.extend(unsaid);
+                                } else {
+                                    o.warnings.extend(unsaid.into_iter().map(|e| {
+                                        format!("{e}; not an error until the layer is written")
+                                    }));
+                                }
+                                o.problems
+                                    .extend(check_migrations(h, &held, its_migrations));
+                            }
+                            held_below = Some(held);
                             if has_dats {
                                 named = Some(crate::closure::Named::of(&c));
                             }
@@ -1132,15 +1271,22 @@ impl Folding {
                                 None => {}
                             }
                         }
-                        Err(e) => o.problems.push(e),
+                        Err(e) => {
+                            o.problems.push(e);
+                            held_below = None;
+                        }
                     }
+                }
+                if !(changes[n] || own_files(n)) {
+                    own[n] = o;
+                    return;
                 }
                 if let (Some(files), Some(names)) = (&mut files, &named) {
                     let empty = BTreeMap::new();
                     let its = iterations.get(n).unwrap_or(&empty);
                     match files.layer(names, its, snapshots[n]) {
                         Ok(said) => {
-                            if written.get(n).copied().unwrap_or(true) {
+                            if layer_written {
                                 o.problems.extend(said.errors);
                             } else {
                                 o.warnings.extend(said.errors.into_iter().map(|e| {

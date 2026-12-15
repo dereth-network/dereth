@@ -89,7 +89,7 @@ impl Dialect for Toy {
     const PRODUCT: &'static str = "Toybox";
     const BUILD_COMMAND: &'static str = "toybox build";
     const ITEM_FORMS: &'static str =
-        "record <id>, class <n>, landblock <XXYY>, or a new record's kind and symbol";
+        "record <id>, class <n>, spell <n>, landblock <XXYY>, or a new record's kind and symbol";
     const NAMES_BASE: bool = true;
     const NAMES_LINEAGE: bool = true;
     type Kind = ToyKind;
@@ -106,6 +106,7 @@ impl Dialect for Toy {
     fn item(_text: &str, words: &[&str]) -> Option<String> {
         match words {
             ["class", n] => n.parse::<u32>().ok().map(|n| format!("class {n}")),
+            ["spell", n] => n.parse::<u32>().ok().map(|n| format!("spell {n}")),
             _ => None,
         }
     }

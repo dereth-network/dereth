@@ -5404,6 +5404,20 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::physics::hub_doors::real_content::a_facility_hub_door_opened_and_closed_again_stops_a_body_alike_from_both_faces`",
     },
     Divergence {
+        id: "V-layer-migrations",
+        kind: "dereth",
+        headline: "A world of layers says what becomes of a thing characters hold that a layer \
+                   removes or renames, and its pack carries it; a character entering the world \
+                   has each layer's applied once, the thing made anew as another or taken away \
+                   for pyreals and a spell changed in its spellbook, and is told why. The shard \
+                   records the last layer each character has had.",
+        tests: "`empyrean-world::all::inventory::world_migrations::*`, \
+                `empyrean-testkit::all::login::enter_world::a_character_enters_with_what_its_worlds_layers_made_of_its_things_and_the_shard_keeps_it`, \
+                `empyrean-store::all::persistence::shard_migrations::a_character_from_before_version_3_has_no_migrated_layer_and_one_recorded_is_kept`, \
+                `empyrean-import::bin::world::tests::a_layer_that_only_migrates_characters_things_has_a_pack_of_its_own`, \
+                `empyrean-content::all::content::world_migrations::a_worlds_migrations_ride_in_its_pack_in_lineage_order`",
+    },
+    Divergence {
         id: "V-only-changed-settings-are-stored",
         kind: "fix",
         headline: "A shard stores only the server properties an operator changed, so the rest \

@@ -5,3 +5,4 @@ mod recipe_vitals;
 mod source_loot;
 pub(crate) mod weenie_to_entity;
 pub(crate) mod world_database;
+mod world_migrations;

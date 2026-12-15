@@ -97,6 +97,7 @@ pub mod player_location;
 pub mod player_luminance;
 pub mod player_magic;
 pub mod player_melee;
+pub mod player_migrations;
 pub mod player_missile;
 pub mod player_monster;
 pub mod player_move;

@@ -1478,3 +1478,225 @@ fn a_worlds_own_mutation_script_is_a_file_by_its_name() {
     let back = crate::files::read(&files).expect("reads");
     assert_eq!(back.loot_mutations, c.loot_mutations);
 }
+
+/// A layer that removes a weenie a character may carry, or a spell, says in its `migrations.toml`
+/// what it becomes: unsaid, it is the layer's error once its rows are written, and a warning until
+/// then. A weenie stuck where it stands or a creature needs no word. An entry for anything else,
+/// for what the world below lacks, or to what the layer's world lacks, is an error.
+#[test]
+fn a_layer_that_removes_what_characters_may_hold_says_what_it_becomes() {
+    use crate::layers::{Folding, Layers, PatchLayer};
+    use dereth_pack::lineage::{Migrate, MigrateTo};
+    use empyrean_content::models::world::{Spell, WeeniePropertiesBool};
+    let thing = |class: u32, item_type: i32, name: &str, stuck: bool| Weenie {
+        class_id: class,
+        class_name: name.to_lowercase().replace(' ', ""),
+        r#type: 1,
+        last_modified: default_stamp(),
+        weenie_properties_int: vec![WeeniePropertiesInt {
+            r#type: 1,
+            value: item_type,
+            ..Default::default()
+        }],
+        weenie_properties_bool: if stuck {
+            vec![WeeniePropertiesBool {
+                r#type: 1,
+                value: true,
+                ..Default::default()
+            }]
+        } else {
+            Vec::new()
+        },
+        weenie_properties_string: vec![WeeniePropertiesString {
+            r#type: 1,
+            value: name.into(),
+            ..Default::default()
+        }],
+        ..Weenie::default()
+    };
+    let c = WorldContent {
+        weenies: vec![
+            thing(4001, 0x1, "Old Sword", false),
+            thing(4002, 0x80, "Town Sign", true),
+            thing(4003, 0x10, "Drudge", false),
+            thing(4004, 0x4000, "Old Key", false),
+            thing(4005, 0x1, "New Sword", false),
+        ],
+        spells: [(1, "Old Spell"), (2, "New Spell")]
+            .into_iter()
+            .map(|(id, name)| Spell {
+                id,
+                name: name.into(),
+                ..Spell::default()
+            })
+            .collect(),
+        ..WorldContent::default()
+    };
+    let mut base = write(&c, default_stamp()).expect("written");
+    base.remove(crate::files::META);
+    let migrate = |line: usize, item: &str, to: MigrateTo| Migrate {
+        item: item.into(),
+        to,
+        reason: "a reason".into(),
+        at: dereth_pack::Loc::new(std::path::Path::new("migrations.toml"), line),
+    };
+    let removes = |id: &str, items: &str, written: bool, migrations: Vec<Migrate>| PatchLayer {
+        id: id.into(),
+        packs: vec![(
+            "fixes".into(),
+            BTreeMap::from([(
+                "fixes.toml".into(),
+                format!("[[remove]]\nitems = [{items}]\n"),
+            )]),
+        )],
+        written,
+        migrations,
+        ..Default::default()
+    };
+    let layers = Layers {
+        base,
+        patches: vec![
+            removes(
+                "2000-01-written",
+                r#""weenie 4001", "weenie 4002", "weenie 4003", "spell 1""#,
+                true,
+                vec![migrate(
+                    1,
+                    "weenie 4001",
+                    MigrateTo::Item("weenie 4005".into()),
+                )],
+            ),
+            removes("2000-02-unwritten", r#""weenie 4004""#, false, Vec::new()),
+            PatchLayer {
+                id: "2000-03-migrations-only".into(),
+                written: true,
+                migrations: vec![
+                    migrate(
+                        1,
+                        "weenie 4001",
+                        MigrateTo::Removed {
+                            refund: BTreeMap::new(),
+                        },
+                    ),
+                    migrate(
+                        5,
+                        "spawn 0x7A9B4001",
+                        MigrateTo::Removed {
+                            refund: BTreeMap::new(),
+                        },
+                    ),
+                    migrate(9, "weenie 4005", MigrateTo::Item("weenie 4242".into())),
+                    migrate(
+                        13,
+                        "spell 2",
+                        MigrateTo::Removed {
+                            refund: BTreeMap::from([("gems".to_owned(), 1)]),
+                        },
+                    ),
+                ],
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let checks = Folding::new(layers, c.era, default_stamp())
+        .expect("read")
+        .check();
+    assert_eq!(checks.len(), 4, "{checks:?}");
+    assert_eq!(
+        checks[1].problems,
+        ["spell 1 (Old Spell): the layer removes what characters may hold, and its migrations.toml says nothing of it"]
+    );
+    assert!(checks[1].warnings.is_empty(), "{:?}", checks[1].warnings);
+    assert!(checks[2].problems.is_empty(), "{:?}", checks[2].problems);
+    assert_eq!(
+        checks[2].warnings,
+        ["weenie 4004 (Old Key): the layer removes what characters may hold, and its migrations.toml says nothing of it; not an error until the layer is written"]
+    );
+    assert_eq!(
+        checks[3].problems,
+        [
+            "migrations.toml line 1: weenie 4001: the world below the layer doesn't have it",
+            "migrations.toml line 5: spawn 0x7A9B4001: only a weenie or a spell is migrated",
+            "migrations.toml line 9: weenie 4005 becomes weenie 4242, which the layer's world doesn't have",
+            "migrations.toml line 13: spell 2: a refund is in pyreals, not gems",
+        ]
+    );
+}
+
+/// A pack built at a layer carries each layer's migrations up to it that says any, in lineage
+/// order, read from the world's files; a refund in anything but pyreals is refused.
+#[test]
+fn a_pack_at_a_layer_carries_the_migrations_up_to_it() {
+    use empyrean_content::world_migrations::{Held, LayerMigrations, Migration};
+    let dir = std::env::temp_dir().join(format!("world-db-migrations-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut base = write(&sample(), default_stamp()).expect("written");
+    base.insert(
+        "pack.toml".into(),
+        "name = \"base\"\nversion = \"0.1.0\"\n".into(),
+    );
+    crate::write_dir(&dir.join("base"), &base).expect("base written");
+    let ids = ["1999-12-first", "2000-01-second", "2000-02-third"];
+    for (n, id) in ids.iter().enumerate() {
+        let patch = dir.join("patches").join(id);
+        std::fs::create_dir_all(&patch).expect("patch folder");
+        let after = if n == 0 { "" } else { ids[n - 1] };
+        std::fs::write(
+            patch.join("patch.toml"),
+            format!("id = \"{id}\"\ntitle = \"{id}\"\ndate = \"{}-01\"\nafter = \"{after}\"\npacks = []\n", &id[..7]),
+        )
+        .expect("patch.toml");
+    }
+    let migrations = |id: &str, text: &str| {
+        std::fs::write(dir.join("patches").join(id).join("migrations.toml"), text)
+            .expect("migrations.toml");
+    };
+    migrations(
+        ids[1],
+        "[[migrate]]\nitem = \"weenie 509\"\nremove = true\nrefund = { pyreals = 250 }\nreason = \"gone\"\n\n[[migrate]]\nitem = \"spell 3\"\nto = \"spell 4\"\nreason = \"renamed\"\n",
+    );
+    let world_toml = dir.join("world.toml");
+    std::fs::write(
+        &world_toml,
+        format!(
+            "format_version = 1\ngame = \"ac1\"\npacks = [\"base\"]\nlineage = [{}]\n[ids]\nclasses = [1000000, 1999999]\n",
+            ids.map(|id| format!("\"{id}\"")).join(", ")
+        ),
+    )
+    .expect("world.toml");
+    let at = |layer: &str| crate::world::migrations_at(&world_toml, layer);
+    let first = at(ids[0]);
+    let third = at(ids[2]);
+    migrations(
+        ids[2],
+        "[[migrate]]\nitem = \"weenie 509\"\nremove = true\nrefund = { gems = 1 }\nreason = \"gone\"\n",
+    );
+    let bad = at(ids[2]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(first.expect("read"), []);
+    assert_eq!(
+        third.expect("read"),
+        [LayerMigrations {
+            layer: ids[1].into(),
+            migrations: vec![
+                Migration {
+                    item: Held::Weenie(509),
+                    to: None,
+                    refund_pyreals: 250,
+                    reason: "gone".into(),
+                },
+                Migration {
+                    item: Held::Spell(3),
+                    to: Some(Held::Spell(4)),
+                    refund_pyreals: 0,
+                    reason: "renamed".into(),
+                },
+            ],
+        }]
+    );
+    assert_eq!(
+        bad.expect_err("refused"),
+        "2000-02-third: migrations.toml line 1: weenie 509: a refund is in pyreals, not gems"
+    );
+}

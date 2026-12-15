@@ -13,6 +13,7 @@
 //! patches/<yyyy-mm>-<name>/checkpoint.toml  for a checkpoint: the snapshot it pins
 //! patches/<yyyy-mm>-<name>/drift.toml       for a checkpoint: every disagreement, kept or given to the snapshot
 //! patches/<yyyy-mm>-<name>/features.toml    the game's systems it turns on or off, and the era it starts
+//! patches/<yyyy-mm>-<name>/migrations.toml  what becomes of characters' things it removes or renames
 //! ```
 //!
 //! ```toml
@@ -80,6 +81,25 @@
 //! features_off = ["swear_xp_cost"]
 //! era = "eor"                    # optional: the era from this patch on
 //! ```
+//!
+//! A patch that removes or renames something a character may hold says what becomes of it
+//! ([`Migrate`]): another item of the same kind, keeping what the game keeps of it, or taken away,
+//! with what is given for it. A game applies a layer's migrations to a character once, when the
+//! character first enters the world at that layer or a later one:
+//!
+//! ```toml
+//! # patches/1999-12-dark-thaw/migrations.toml
+//! [[migrate]]
+//! item = "weenie 4403"           # what characters may hold, as the game writes an item
+//! to = "weenie 1000042"          # what it becomes: an item of the same kind
+//! reason = "Dark Thaw: the tutorial portals go; their keys become the new ones"
+//!
+//! [[migrate]]
+//! item = "weenie 2367"
+//! remove = true                  # taken away ...
+//! refund = { pyreals = 250 }     # ... with what is given for it, by the game's names
+//! reason = "Dark Thaw: the old robe is no more"
+//! ```
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -129,6 +149,9 @@ pub struct LayerDef {
     /// The systems a patch turns on or off, and the era it starts; `None` for the base and a patch
     /// with no `features.toml`.
     pub features: Option<Features>,
+    /// What becomes of characters' things the patch removes or renames (its `migrations.toml`),
+    /// in the order it lists them; empty for the base and a patch with none.
+    pub migrations: Vec<Migrate>,
 }
 
 impl LayerDef {
@@ -204,6 +227,49 @@ impl Features {
             Err(same.join(", "))
         }
     }
+}
+
+/// One `[[migrate]]` of a patch's `migrations.toml`: what becomes of an item characters may hold
+/// that the patch removes or renames.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Migrate {
+    /// The item, in the one form the game's builder names it ([`Dialect::item`]).
+    pub item: String,
+    /// What it becomes.
+    pub to: MigrateTo,
+    /// Why, as a player would be told.
+    pub reason: String,
+    /// Where the entry is.
+    pub at: Loc,
+}
+
+/// What a migrated item becomes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MigrateTo {
+    /// Another item of the same kind, in the game's form.
+    Item(String),
+    /// Taken away, with what is given for it: an amount of each thing the game names (`pyreals`).
+    Removed { refund: BTreeMap<String, u64> },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MigrationsFile {
+    #[serde(default, rename = "format_version")]
+    _format_version: u32,
+    #[serde(default)]
+    migrate: Vec<Spanned<MigrateRow>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MigrateRow {
+    item: String,
+    to: Option<String>,
+    #[serde(default)]
+    remove: bool,
+    refund: Option<BTreeMap<String, u64>>,
+    reason: String,
 }
 
 #[derive(Deserialize)]
@@ -435,6 +501,7 @@ impl Lineage {
             checkpoint: None,
             drift: Vec::new(),
             features: None,
+            migrations: Vec::new(),
         }];
         let world = Loc::new(&dir.join("world.toml"), 0);
         let mut last_date: Option<String> = None;
@@ -578,6 +645,7 @@ impl Lineage {
                 Vec::new()
             };
             let features = read_features::<D>(store, &pdir.join("features.toml"))?;
+            let migrations = read_migrations::<D>(store, &pdir.join("migrations.toml"))?;
             layers.push(LayerDef {
                 id: id.clone(),
                 dir: pdir,
@@ -594,6 +662,7 @@ impl Lineage {
                 checkpoint,
                 drift,
                 features,
+                migrations,
             });
         }
         Ok(Self { layers })
@@ -652,6 +721,105 @@ fn read_features<D: Dialect>(
         off: file.features_off,
         era: file.era,
     }))
+}
+
+/// The patch's migrations at `path` (its `migrations.toml`), in its order; none without the file.
+///
+/// # Errors
+/// A file that does not read; an item or a `to` that is none of the game's items; a `to` of
+/// another kind than its item's, or the item itself; both `to` and `remove`, or neither; a
+/// `refund` without `remove`; an empty reason; an item migrated twice.
+fn read_migrations<D: Dialect>(
+    store: &dyn SourceStore,
+    path: &Path,
+) -> Result<Vec<Migrate>, Error> {
+    if !store.is_file(path) {
+        return Ok(Vec::new());
+    }
+    let text = store.read_to_string(path).map_err(|e| Error::io(path, e))?;
+    crate::format::check::<D>(path, &text)?;
+    let file: MigrationsFile = toml::from_str(&text).map_err(|e| Error::toml(path, &text, &e))?;
+    let item_of = |text: &str, at: &Loc| {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        D::item(text, &words).ok_or_else(|| {
+            Error::source(at, format!("{text:?} is no item: one of {}", D::ITEM_FORMS))
+        })
+    };
+    let kind_of = |item: &str| {
+        item.split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let mut out: Vec<Migrate> = Vec::new();
+    for row in file.migrate {
+        let at = Loc::new(path, line_of(&text, row.span().start));
+        let row = row.into_inner();
+        let item = item_of(&row.item, &at)?;
+        if out.iter().any(|m| m.item == item) {
+            return Err(Error::source(
+                &at,
+                format!("{item} is migrated twice: a patch says once what becomes of it"),
+            ));
+        }
+        if row.reason.trim().is_empty() {
+            return Err(Error::source(
+                &at,
+                format!("{item}: a migration says why, in `reason`"),
+            ));
+        }
+        let to = match (row.to, row.remove) {
+            (Some(_), true) => {
+                return Err(Error::source(
+                    &at,
+                    format!("{item}: `to` or `remove`, not both"),
+                ));
+            }
+            (None, false) => {
+                return Err(Error::source(
+                    &at,
+                    format!("{item}: say what it becomes, `to = \"...\"` or `remove = true`"),
+                ));
+            }
+            (Some(to), false) => {
+                if row.refund.is_some() {
+                    return Err(Error::source(
+                        &at,
+                        format!("{item}: a refund goes with `remove`, not with `to`"),
+                    ));
+                }
+                let to = item_of(&to, &at)?;
+                if to == item {
+                    return Err(Error::source(
+                        &at,
+                        format!("{item} becomes itself: a rename that keeps the item needs no migration"),
+                    ));
+                }
+                if kind_of(&to) != kind_of(&item) {
+                    return Err(Error::source(
+                        &at,
+                        format!("{item} becomes {to}, another kind of item"),
+                    ));
+                }
+                MigrateTo::Item(to)
+            }
+            (None, true) => MigrateTo::Removed {
+                refund: row.refund.unwrap_or_default(),
+            },
+        };
+        out.push(Migrate {
+            item,
+            to,
+            reason: row.reason,
+            at,
+        });
+    }
+    Ok(out)
+}
+
+/// The 1-based line of byte `offset` in `text`.
+fn line_of(text: &str, offset: usize) -> usize {
+    text[..offset.min(text.len())].matches('\n').count() + 1
 }
 
 /// The pin at `path`, when there is one.

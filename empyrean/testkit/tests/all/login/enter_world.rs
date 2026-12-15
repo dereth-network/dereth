@@ -1,8 +1,9 @@
 //! ACE: Source/ACE.Server/Managers/WorldManager.cs::DoPlayerEnterWorld
 //! Enter world sends ACE's messages in order; possessions in inventory order; blocked saved
 //! position -> lifestone; no-log landblock and no-location fallbacks; age every 4-6 s; first-
-//! login gift once.
-//! Divergence: V530
+//! login gift once; what the world's layers migrated of what the character holds is changed as it
+//! enters, told and saved.
+//! Divergence: V530, V-layer-migrations
 //! Fixture: a virtual-time TestServer, isolated stores and synthetic dats.
 
 use empyrean_common::era::EraExt as _;
@@ -400,6 +401,9 @@ fn seeded_server_in(
         biota.set_property(PropertyString::Name, "Aldric".to_owned());
         biota.set_property(PropertyDataId::Setup, PLAYER_SETUP);
         biota.set_property(PropertyInt::HeritageGroup, 1);
+        // A character's pack, as character creation makes it.
+        biota.set_property(PropertyInt::ItemsCapacity, 102);
+        biota.set_property(PropertyInt::ContainersCapacity, 7);
         if let Some(l) = location {
             biota.set_property_position(empyrean_entity::enums::PositionType::Location, l);
         }
@@ -987,4 +991,58 @@ fn a_session_that_hangs_up_while_its_character_loads_enters_no_player() {
     assert_eq!(ts.world.sessions.inbound.handler_exceptions, handler_panics);
     assert_eq!(ts.world.world_manager.action_queue.act_exceptions(), 0);
     assert_eq!(ts.world.world_manager.stage_exceptions, 0);
+}
+
+/// A character whose world's pack migrates a thing it holds enters with the new thing in its
+/// place and is told why; the shard holds the new thing, not the old, and the layer it has had.
+#[test]
+fn a_character_enters_with_what_its_worlds_layers_made_of_its_things_and_the_shard_keeps_it() {
+    use empyrean_content::world_migrations::{Held, LayerMigrations, Migration};
+    const A: u32 = 0x8000_0010;
+    let gift = Weenie::new(52, "gift", WeenieType::Generic)
+        .with_string(PropertyString::Name, "Gift")
+        .with_did(PropertyDataId::Setup, land::TEST_SETUP)
+        .with_int(PropertyInt::ItemType, 0x80);
+    let (mut ts, id, _) = seeded_server_in(
+        Some(pos(0xA9B4_0019, 84.0, 7.1, 94.005)),
+        None,
+        None,
+        vec![item(A, WeenieType::Generic, Some(PLAYER), None)],
+        0,
+        |w| {
+            w.content = Arc::new(content().weenie(gift).migrations(LayerMigrations {
+                layer: "2000-01-first".into(),
+                migrations: vec![Migration {
+                    item: Held::Weenie(50),
+                    to: Some(Held::Weenie(52)),
+                    refund_pyreals: 0,
+                    reason: "the signs are gifts now".into(),
+                }],
+            }));
+        },
+    );
+    let from = enter_seeded(&mut ts, id);
+    assert!(
+        chat_lines(&ts, id, from)
+            .contains(&"Your Item 80000010 is now Gift: the signs are gifts now".to_owned()),
+        "{:?}",
+        chat_lines(&ts, id, from)
+    );
+    assert!(ts.world.objects.get(ObjectGuid::new(A)).is_none());
+    ts.advance(1.0);
+    let mut shard = ts.shard();
+    assert_eq!(
+        shard
+            .get_character(PLAYER)
+            .and_then(|c| c.world_migrated)
+            .as_deref(),
+        Some("2000-01-first")
+    );
+    let held: Vec<u32> = shard
+        .get_possessed_biotas_in_parallel(PLAYER)
+        .inventory
+        .iter()
+        .map(|b| b.weenie_class_id)
+        .collect();
+    assert_eq!(held, [52]);
 }

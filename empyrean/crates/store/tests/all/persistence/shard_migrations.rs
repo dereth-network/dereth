@@ -3,7 +3,8 @@
 //! default for `player_own_position_heartbeat` (off), and opening it turns the stored value on
 //! (with the old default's description replaced). A stored true, an operator's own description, a
 //! shard that never stored the key and the other options are left as they were; a new shard has
-//! nothing to migrate.
+//! nothing to migrate. A character from before version 3 has no layer of its world's migrations
+//! recorded, and one recorded is kept.
 //! Fixture: temporary SQLite shard files brought to schema 1 with the store's first migration.
 
 use std::path::{Path, PathBuf};
@@ -62,7 +63,7 @@ fn a_shard_that_stored_the_old_default_opens_with_the_own_position_heartbeat_on(
     let mut shard = SqliteShard::open(&file).unwrap();
     assert_eq!(
         upgrade::version(shard.connection(), &SHARD_SCHEMA).unwrap(),
-        2
+        SHARD_SCHEMA.current()
     );
     let (value, description) = stored(&mut shard, HEARTBEAT).expect("the row is kept");
     assert!(value, "the stored old default is turned on");
@@ -80,7 +81,10 @@ fn a_shard_that_stored_the_old_default_opens_with_the_own_position_heartbeat_on(
         .file_name()
         .unwrap()
         .to_string_lossy()
-        .starts_with("shard.db.backup-shard-v1-v2-"));
+        .starts_with(&format!(
+            "shard.db.backup-shard-v1-v{}-",
+            SHARD_SCHEMA.current()
+        )));
     let old = rusqlite::Connection::open(&backup).unwrap();
     empyrean_store::collation::register(&old).unwrap();
     let kept: bool = old
@@ -120,7 +124,7 @@ fn a_stored_true_an_absent_key_and_the_other_options_are_left_as_they_were() {
     let mut shard = SqliteShard::open(&absent).unwrap();
     assert_eq!(
         upgrade::version(shard.connection(), &SHARD_SCHEMA).unwrap(),
-        2
+        SHARD_SCHEMA.current()
     );
     assert_eq!(stored(&mut shard, HEARTBEAT), None);
     assert_eq!(
@@ -147,5 +151,48 @@ fn a_new_shard_has_nothing_to_migrate_and_stores_no_option() {
     assert!(shard.get_all_bools().is_empty());
     drop(shard);
     assert!(backups::list(&file, None).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The shard schema as Empyrean 0.5 knew it: its first two migrations.
+const SHARD_V2: Schema = Schema {
+    migrations: SHARD_MIGRATIONS.split_at(2).0,
+    ..SHARD_SCHEMA
+};
+
+#[test]
+fn a_character_from_before_version_3_has_no_migrated_layer_and_one_recorded_is_kept() {
+    use empyrean_store::ShardDatabase as _;
+    let dir = scratch("migrated-layer");
+    let file = dir.join("shard.db");
+    let (conn, up) = upgrade::open(&file, &SHARD_V2, &UpgradePolicy::default()).unwrap();
+    assert_eq!((up.from, up.to), (0, 2));
+    conn.execute(
+        "INSERT INTO \"character\" (id, account_Id, name, is_Plussed, is_Deleted) VALUES (0x50000001, 1, 'Old', 0, 0)",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    let mut shard = SqliteShard::open(&file).unwrap();
+    assert_eq!(
+        upgrade::version(shard.connection(), &SHARD_SCHEMA).unwrap(),
+        3
+    );
+    let mut old = shard.get_character(0x5000_0001).expect("kept");
+    assert_eq!(old.world_migrated, None);
+    old.world_migrated = Some("2000-01-dark-thaw".to_owned());
+    assert!(shard.save_character(&old));
+    drop(shard);
+
+    let mut shard = SqliteShard::open(&file).unwrap();
+    assert_eq!(
+        shard
+            .get_character(0x5000_0001)
+            .expect("kept")
+            .world_migrated
+            .as_deref(),
+        Some("2000-01-dark-thaw")
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

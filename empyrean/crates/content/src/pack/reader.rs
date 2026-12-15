@@ -268,6 +268,19 @@ impl Pack {
                 )));
             }
         }
+        // Not ACE: a world's migrations each read, keyed from 1 in order.
+        for (n, (key, _)) in result
+            .all::<crate::world_migrations::LayerMigrations>(TableId::MIGRATIONS)?
+            .into_iter()
+            .enumerate()
+        {
+            if key != n as u64 + 1 {
+                return Err(PackError::InvalidMigrations(format!(
+                    "migrations under key {key}, not {}",
+                    n + 1
+                )));
+            }
+        }
         // Not ACE: a world's own loot pools and mixes each read, under their own keys.
         for (key, pool) in result.all::<crate::loot_pools::LootPool>(TableId::LOOT_POOL)? {
             if key != pool.key() {

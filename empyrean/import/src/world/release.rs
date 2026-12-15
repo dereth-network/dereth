@@ -84,7 +84,7 @@ use super::digest::{Inputs, Land};
 
 /// The manifest's format: 2 gives each layer its era. The fields added since (`version`,
 /// `previous`, `format_version`, `builder`, `land`, a layer's `digest` and `version`, and a pack's
-/// `min_empyrean`, `table_rows` and `world_sql`) are left out of older manifests, and a reader that doesn't know
+/// `min_empyrean`, `table_rows`, `migrations` and `world_sql`) are left out of older manifests, and a reader that doesn't know
 /// them passes them over.
 pub const FORMAT: u64 = 2;
 
@@ -104,6 +104,10 @@ pub struct PackRef {
     /// ([`super::table_rows_digest`]); `None` when it carries none, as no pack did before packs
     /// carried them.
     pub table_rows: Option<String>,
+    /// The SHA-256 of what becomes of characters' things the pack carries
+    /// ([`super::migrations_digest`]); `None` when it carries none, as no pack did before packs
+    /// carried them.
+    pub migrations: Option<String>,
     /// Its world SQL zipped; `None` in a manifest made before releases zipped it.
     pub world_sql: Option<WorldSqlRef>,
 }
@@ -195,6 +199,9 @@ impl Manifest {
                         if let Some(v) = &p.table_rows {
                             o["table_rows"] = v.clone().into();
                         }
+                        if let Some(v) = &p.migrations {
+                            o["migrations"] = v.clone().into();
+                        }
                         if let Some(z) = &p.world_sql {
                             o["world_sql"] = json!({
                                 "release": z.release,
@@ -272,6 +279,7 @@ impl Manifest {
                         .unwrap_or_default(),
                     min_empyrean: opt(p, "min_empyrean"),
                     table_rows: opt(p, "table_rows"),
+                    migrations: opt(p, "migrations"),
                     world_sql: match &p["world_sql"] {
                         Value::Object(_) => {
                             let z = &p["world_sql"];
@@ -635,7 +643,8 @@ pub struct ReleaseOf<'a> {
 /// A world's release: every layer folded and checked once, the packs of the written layers whose
 /// worlds aren't packed already written into `out`, and the manifest. `open` reads the world's
 /// layers afresh (once for the fold, then once for each pack); `table_rows_at` is the world's own
-/// table rows up to a layer ([`super::table_rows_of`]); `calendar_at` is when the world's
+/// table rows up to a layer ([`super::table_rows_of`]); `migrations_at` is what becomes of
+/// characters' things up to a layer ([`empyrean_world_db::world::migrations_at`]); `calendar_at` is when the world's
 /// calendar starts, for a layer played in an era ([`super::calendar_of`]); `of` says which world and
 /// release it is, and what came before.
 ///
@@ -650,6 +659,12 @@ pub fn release(
         empyrean_common::era::EraId,
     ) -> Result<Option<empyrean_common::calendar::WorldCalendar>, String>,
     table_rows_at: &dyn Fn(&str) -> Result<Vec<empyrean_content::world_tables::TableRows>, String>,
+    migrations_at: &dyn Fn(
+        &str,
+    ) -> Result<
+        Vec<empyrean_content::world_migrations::LayerMigrations>,
+        String,
+    >,
     of: &ReleaseOf<'_>,
     out: &Path,
 ) -> Result<Manifest, String> {
@@ -707,7 +722,11 @@ pub fn release(
         for l in &p.layers {
             if let Some(pack) = &l.pack {
                 packed
-                    .entry(pack_key(&l.dataset_id, pack.table_rows.as_deref()))
+                    .entry(pack_key(
+                        &l.dataset_id,
+                        pack.table_rows.as_deref(),
+                        pack.migrations.as_deref(),
+                    ))
                     .or_insert_with(|| pack.clone());
             }
         }
@@ -758,7 +777,17 @@ pub fn release(
         .iter()
         .map(|id| table_rows_at(id))
         .collect::<Result<_, _>>()?;
-    let key_of = |n: usize| pack_key(&worlds[n].0, super::table_rows_digest(&rows[n]).as_deref());
+    let migrations: Vec<Vec<empyrean_content::world_migrations::LayerMigrations>> = ids
+        .iter()
+        .map(|id| migrations_at(id))
+        .collect::<Result<_, _>>()?;
+    let key_of = |n: usize| {
+        pack_key(
+            &worlds[n].0,
+            super::table_rows_digest(&rows[n]).as_deref(),
+            super::migrations_digest(&migrations[n]).as_deref(),
+        )
+    };
     // The written layers whose worlds need a pack.
     let mut to_pack: BTreeMap<String, usize> = BTreeMap::new();
     for n in 0..ids.len() {
@@ -785,6 +814,7 @@ pub fn release(
             keys[n].as_ref(),
             calendar.as_ref(),
             &rows[n],
+            &migrations[n],
             &ids[n],
             release,
             out,
@@ -920,13 +950,18 @@ fn dataset_of_world(
     Ok((dataset_of(&files), c))
 }
 
-/// What a pack is known by among a release's: the dataset id of its world, and the digest of the
-/// world's own table rows it carries, when it carries any.
-fn pack_key(dataset: &str, table_rows: Option<&str>) -> String {
-    match table_rows {
-        None => dataset.to_owned(),
-        Some(c) => format!("{dataset} table rows {c}"),
+/// What a pack is known by among a release's: the dataset id of its world, and the digests of the
+/// world's own table rows and of what becomes of characters' things it carries, when it carries
+/// any. A layer that only migrates characters' things has a pack of its own.
+fn pack_key(dataset: &str, table_rows: Option<&str>, migrations: Option<&str>) -> String {
+    let mut key = dataset.to_owned();
+    if let Some(c) = table_rows {
+        key.push_str(&format!(" table rows {c}"));
     }
+    if let Some(m) = migrations {
+        key.push_str(&format!(" migrations {m}"));
+    }
+    key
 }
 
 /// Layer `layer`'s pack and its world SQL written into `out`, for release `release`.
@@ -937,12 +972,13 @@ fn pack_layer(
     keys: Option<&empyrean_common::world_keys::WorldKeys>,
     calendar: Option<&empyrean_common::calendar::WorldCalendar>,
     table_rows: &[empyrean_content::world_tables::TableRows],
+    migrations: &[empyrean_content::world_migrations::LayerMigrations],
     layer: &str,
     release: &str,
     out: &Path,
 ) -> Result<PackRef, String> {
     let (bytes, _) = c
-        .to_pack_keyed(dataset, keys, calendar, table_rows)
+        .to_pack_keyed(dataset, keys, calendar, table_rows, migrations)
         .map_err(|e| format!("{layer}: {e}"))?;
     let asset = format!("{layer}.pack");
     write(out, &asset, &bytes)?;
@@ -965,6 +1001,7 @@ fn pack_layer(
         sql,
         min_empyrean: Some(EMPYREAN.to_owned()),
         table_rows: super::table_rows_digest(table_rows),
+        migrations: super::migrations_digest(migrations),
         world_sql: Some(world_sql),
     })
 }
@@ -1167,12 +1204,14 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
     let keys_at = |layer: &str| Ok(super::cutover::keys_at(&world, layer)?.and_then(|(_, k)| k));
     let calendar_at = |era| super::calendar_of(&world, era);
     let table_rows_at = |layer: &str| super::table_rows_of(&world, Some(layer));
+    let migrations_at = |layer: &str| empyrean_world_db::world::migrations_at(&world, layer);
     let tag = format!("v{version}");
     let m = release(
         &open,
         &keys_at,
         &calendar_at,
         &table_rows_at,
+        &migrations_at,
         &ReleaseOf {
             key: &key,
             release: &tag,

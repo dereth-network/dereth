@@ -22,6 +22,9 @@ pub enum PackError {
     /// Not ACE: a world's own table rows don't read.
     #[error("invalid world table rows: {0}")]
     InvalidTableRows(String),
+    /// Not ACE: a world's migrations of characters' things don't read.
+    #[error("invalid world migrations: {0}")]
+    InvalidMigrations(String),
     /// Not ACE: a world's own loot pool or kind mix doesn't read.
     #[error("invalid loot pools: {0}")]
     InvalidLootPools(String),

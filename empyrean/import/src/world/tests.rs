@@ -2198,6 +2198,7 @@ fn released(
         &keys_at,
         &|_| Ok(None),
         &|l: &str| super::table_rows_of(path, Some(l)),
+        &|l: &str| empyrean_world_db::world::migrations_at(path, l),
         &release_of(&inputs, release, previous),
         out,
     )
@@ -3012,6 +3013,7 @@ fn each_layer_builds_in_the_era_its_last_checkpoint_names() {
         &|_| Ok(None),
         &|_| Ok(None),
         &|_| Ok(Vec::new()),
+        &|_| Ok(Vec::new()),
         &release_of(&inputs, "v0.1.0", None),
         &dir.0,
     )
@@ -3157,6 +3159,13 @@ fn keyed_world(dir: &Path) -> PathBuf {
         "format = 1\nmatched = { same = 0, near = 1, new_kept = 0, new_renumbered = 0 }\nkeys = [\n  [0x70009001, 0x70009005],\n]\n",
     )
     .expect("written");
+    // The empty dump has none of what characters may hold of the base, so the checkpoint says what
+    // becomes of it.
+    let gone: String = ["spell 1", "weenie 10", "weenie 11", "weenie 12"]
+        .iter()
+        .map(|item| format!("[[migrate]]\nitem = \"{item}\"\nremove = true\nreason = \"gone\"\n\n"))
+        .collect();
+    std::fs::write(layer.join("migrations.toml"), gone).expect("written");
     path
 }
 
@@ -3245,6 +3254,7 @@ fn a_release_refuses_one_pack_for_layers_of_one_world_whose_keys_differ() {
         &only_darkness,
         &|_| Ok(None),
         &|_| Ok(Vec::new()),
+        &|_| Ok(Vec::new()),
         &release_of(&inputs, "v0.1.0", None),
         &out,
     )
@@ -3261,6 +3271,7 @@ fn a_release_refuses_one_pack_for_layers_of_one_world_whose_keys_differ() {
         &open,
         &from_shadows,
         &|_| Ok(None),
+        &|_| Ok(Vec::new()),
         &|_| Ok(Vec::new()),
         &release_of(&inputs, "v0.1.0", None),
         &out,
@@ -4341,6 +4352,7 @@ fn a_format_2_worlds_release_carries_the_lands_recipe() {
             &keys_at,
             &|_| Ok(None),
             &|_| Ok(Vec::new()),
+            &|_| Ok(Vec::new()),
             &super::release::ReleaseOf {
                 recipe: Some(recipe),
                 ..release_of(&inputs, "v0.1.0", None)
@@ -4548,7 +4560,7 @@ fn a_worlds_table_rows_ride_in_its_pack_in_layer_order() {
     );
 
     let c = content(&path, None, None, &[]).expect("the world");
-    let bytes = super::pack_keyed(&c, None, None, &all).expect("the pack");
+    let bytes = super::pack_keyed(&c, None, None, &all, &[]).expect("the pack");
     let p = Pack::from_bytes(bytes).expect("it reads");
     let carried: Vec<TableRows> = p
         .all::<TableRows>(TableId::TABLE_ROWS)
@@ -4557,7 +4569,7 @@ fn a_worlds_table_rows_ride_in_its_pack_in_layer_order() {
         .map(|(_, r)| r)
         .collect();
     assert_eq!(carried, all);
-    let plain = Pack::from_bytes(super::pack_keyed(&c, None, None, &[]).expect("the pack"))
+    let plain = Pack::from_bytes(super::pack_keyed(&c, None, None, &[], &[]).expect("the pack"))
         .expect("it reads");
     assert_eq!(plain.count(TableId::TABLE_ROWS), 0, "none without rows");
 
@@ -4605,6 +4617,7 @@ fn a_pack_that_comes_to_carry_its_table_rows_is_released_again() {
         &open,
         &|_| Ok(None),
         &|_| Ok(None),
+        &|_| Ok(Vec::new()),
         &|_| Ok(Vec::new()),
         &release_of(&inputs, "v0.1.0", None),
         &dir.0.join("v0.1.0"),
@@ -4831,5 +4844,79 @@ fn a_worlds_creation_rows_ride_in_its_pack() {
     assert!(
         e.contains("set heritage-skill aluvian axe trained_cost otherwise"),
         "{e}"
+    );
+}
+
+/// A release's pack carries what becomes of characters' things up to its layer, so a layer that
+/// only migrates them has a pack of its own while its world is the one below; that pack is the one
+/// `world build` makes at the layer, and a pack below it carries none.
+#[test]
+fn a_layer_that_only_migrates_characters_things_has_a_pack_of_its_own() {
+    use empyrean_content::pack::TableId;
+    use empyrean_content::world_migrations::{Held, LayerMigrations, Migration};
+    let dir = Scratch::new("migrations-release");
+    let path = world(
+        &dir.0,
+        &sample(),
+        &[("1999-12-sudden-season", None), ("2000-01-dark-thaw", None)],
+    );
+    let patches = dir.0.join("patches");
+    for id in ["1999-12-sudden-season", "2000-01-dark-thaw"] {
+        append(
+            &patches.join(id).join("patch.toml"),
+            "status = \"written\"\n",
+        );
+    }
+    std::fs::write(
+        patches.join("2000-01-dark-thaw").join("migrations.toml"),
+        "[[migrate]]\nitem = \"weenie 11\"\nto = \"weenie 12\"\nreason = \"Apples are pies now\"\n",
+    )
+    .expect("migrations.toml");
+    let out = dir.0.join("v0.1.0");
+    let m = released(&path, "v0.1.0", None, &out).expect("released");
+    let pack = |n: usize| m.layers[n].pack.clone().expect("a pack");
+    assert_eq!(m.layers[1].dataset_id, m.layers[2].dataset_id);
+    assert_eq!(pack(1), pack(0));
+    assert_ne!(pack(2).asset, pack(0).asset);
+    assert_eq!(pack(0).migrations, None);
+    assert!(pack(2).migrations.is_some());
+    let carried = |asset: &str| {
+        Pack::open(&out.join(asset))
+            .expect("reads")
+            .all::<LayerMigrations>(TableId::MIGRATIONS)
+            .expect("reads")
+            .into_iter()
+            .map(|(_, m)| m)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(carried(&pack(0).asset), []);
+    assert_eq!(
+        carried(&pack(2).asset),
+        [LayerMigrations {
+            layer: "2000-01-dark-thaw".into(),
+            migrations: vec![Migration {
+                item: Held::Weenie(11),
+                to: Some(Held::Weenie(12)),
+                refund_pyreals: 0,
+                reason: "Apples are pies now".into(),
+            }],
+        }]
+    );
+    let built = dir.0.join("built.pack");
+    let args: Vec<String> = [
+        "--world",
+        path.to_str().expect("utf-8"),
+        "--layer",
+        "2000-01-dark-thaw",
+        "--out",
+        built.to_str().expect("utf-8"),
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    assert!(super::run_build(&args).expect("builds"));
+    assert_eq!(
+        std::fs::read(&built).expect("built"),
+        std::fs::read(out.join(&pack(2).asset)).expect("released")
     );
 }

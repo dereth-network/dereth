@@ -543,6 +543,11 @@ impl WorldDatabaseBase {
     pub fn get_world_table_rows(&self) -> Vec<crate::world_tables::TableRows> {
         self.all(TableId::TABLE_ROWS)
     }
+    /// Not ACE: what becomes of characters' things the world's layers remove or rename, each
+    /// layer's that says any, in lineage order; none for a world without them.
+    pub fn get_world_migrations(&self) -> Vec<crate::world_migrations::LayerMigrations> {
+        self.all(TableId::MIGRATIONS)
+    }
     /// Not ACE: the world's own loot pools, by kind and tier; none for a world without them.
     pub fn get_loot_pools(&self) -> Vec<crate::loot_pools::LootPool> {
         self.all(TableId::LOOT_POOL)

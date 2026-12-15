@@ -168,6 +168,10 @@ pub fn player_enter_world(w: &mut World, this: ObjectGuid) {
         handle_pre_order_items(w, this);
     }
 
+    // DIVERGE: V-layer-migrations, what the world's layers removed or renamed of what the character
+    // holds becomes what they say, before it is sent itself.
+    crate::world_objects::player_migrations::migrate_on_login(w, this);
+
     // SendSelf will trigger the entrance into portal space
     send_self(w, this);
 

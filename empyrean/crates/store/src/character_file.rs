@@ -193,7 +193,8 @@ pub type Renumbered = BTreeMap<u32, u32>;
 /// out: such a reference (an allegiance, a house, a patron, another character's spell on it, a
 /// shortcut to something it no longer holds) and the record's friends and squelches, whose ids
 /// are another world's characters. The record's quests, titles, spell bars, contracts and options
-/// are kept, and it is counted as logged in once, as a copied character is.
+/// are kept, and it is counted as logged in once, as a copied character is, with no layer of
+/// its new world's migrations recorded (the next login applies them).
 pub fn renumber(
     player: &mut Biota,
     items: &mut [Biota],
@@ -265,6 +266,8 @@ pub fn renumber(
     record.is_deleted = false;
     record.delete_time = 0;
     record.total_logins = 1;
+    // The layers it was migrated through are another world's.
+    record.world_migrated = None;
     record.character_properties_friend_list.clear();
     record.character_properties_squelch.clear();
     record

@@ -45,6 +45,9 @@ pub struct Character {
     pub hair_texture: u32,
     // ACE: Character.DefaultHairTexture
     pub default_hair_texture: u32,
+    /// Not ACE: the last layer of its world whose migrations of characters' things it has had
+    /// (`empyrean_content::world_migrations`); `None` when none is recorded.
+    pub world_migrated: Option<String>,
     // ACE: Character.CharacterPropertiesContractRegistry
     pub character_properties_contract_registry: Vec<CharacterPropertiesContractRegistry>,
     // ACE: Character.CharacterPropertiesFillCompBook
@@ -89,6 +92,7 @@ impl Default for Character {
             spellbook_filters: SPELLBOOK_FILTERS_DEFAULT,
             hair_texture: 0,
             default_hair_texture: 0,
+            world_migrated: None,
             character_properties_contract_registry: Vec::new(),
             character_properties_fill_comp_book: Vec::new(),
             character_properties_friend_list: Vec::new(),

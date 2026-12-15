@@ -104,19 +104,22 @@ fn grouped<T: Clone>(rows: &[T], key: impl Fn(&T) -> u64) -> BTreeMap<u64, Vec<T
 impl WorldContent {
     /// Lay the content out as a pack in memory. The table layout is [`TableId`]'s documentation.
     pub fn to_pack(&self, dataset_id: [u8; 16]) -> Result<(Vec<u8>, BuildStats), ImportError> {
-        self.to_pack_keyed(dataset_id, None, None, &[])
+        self.to_pack_keyed(dataset_id, None, None, &[], &[])
     }
 
     /// [`Self::to_pack`], carrying the keys the world's newest checkpoint gives its dump's
     /// placements, `keys`, when it re-keys any, when its calendar starts, `calendar`, when it
-    /// says, and its own table rows, `table_rows`, in the order its layers write them. They
-    /// aren't rows of the world's database, so they change neither its dataset id nor its SQL.
+    /// says, its own table rows, `table_rows`, in the order its layers write them, and what
+    /// becomes of characters' things its layers remove or rename, `migrations`, in lineage order.
+    /// They aren't rows of the world's database, so they change neither its dataset id nor its
+    /// SQL.
     pub fn to_pack_keyed(
         &self,
         dataset_id: [u8; 16],
         keys: Option<&empyrean_common::world_keys::WorldKeys>,
         calendar: Option<&empyrean_common::calendar::WorldCalendar>,
         table_rows: &[crate::world_tables::TableRows],
+        migrations: &[crate::world_migrations::LayerMigrations],
     ) -> Result<(Vec<u8>, BuildStats), ImportError> {
         if self.loot_policies.len() > 1
             || (!self.grouped_treasure.is_empty() && self.loot_policies.len() != 1)
@@ -193,6 +196,9 @@ impl WorldContent {
                 continue;
             }
             if t == TableId::TABLE_ROWS && table_rows.is_empty() {
+                continue;
+            }
+            if t == TableId::MIGRATIONS && migrations.is_empty() {
                 continue;
             }
             if (t == TableId::LOOT_POOL && self.loot_pools.is_empty())
@@ -296,6 +302,17 @@ impl WorldContent {
         for (n, r) in table_rows.iter().enumerate() {
             r.check().map_err(|e| ImportError::Refused(vec![e]))?;
             w.add(TableId::TABLE_ROWS, n as u64 + 1, r)?;
+        }
+        let mut layers = std::collections::BTreeSet::new();
+        for (n, m) in migrations.iter().enumerate() {
+            m.check().map_err(|e| ImportError::Refused(vec![e]))?;
+            if !layers.insert(m.layer.as_str()) {
+                return Err(ImportError::Refused(vec![format!(
+                    "{}: migrations twice",
+                    m.layer
+                )]));
+            }
+            w.add(TableId::MIGRATIONS, n as u64 + 1, m)?;
         }
         w.finish()
     }

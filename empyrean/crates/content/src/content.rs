@@ -322,6 +322,9 @@ world_database_api! {
     /// Not ACE (V596): the world's own table rows, in the order its layers write them
     /// ([`crate::world_tables`]).
     fn get_world_table_rows(&self) -> Vec<crate::world_tables::TableRows>;
+    /// Not ACE: what becomes of characters' things the world's layers remove or rename, in
+    /// lineage order ([`crate::world_migrations`]).
+    fn get_world_migrations(&self) -> Vec<crate::world_migrations::LayerMigrations>;
     /// Not ACE: the world's own loot pools, by kind and tier ([`crate::loot_pools`]).
     fn get_loot_pools(&self) -> Vec<crate::loot_pools::LootPool>;
     /// Not ACE: the world's own kind mixes, by group and number ([`crate::loot_pools`]).
@@ -364,6 +367,9 @@ pub struct MemContent {
     /// Not ACE (V596): the world's own table rows, carried beside its rows as a world of
     /// layers carries them.
     table_rows: Vec<crate::world_tables::TableRows>,
+    /// Not ACE: what becomes of characters' things, carried beside its rows as a world of layers
+    /// carries it.
+    migrations: Vec<crate::world_migrations::LayerMigrations>,
     db: OnceLock<WorldDatabaseWithEntityCache>,
 }
 
@@ -439,6 +445,7 @@ impl MemContent {
         Self {
             content,
             table_rows: Vec::new(),
+            migrations: Vec::new(),
             db: OnceLock::new(),
         }
     }
@@ -448,6 +455,14 @@ impl MemContent {
     #[must_use]
     pub fn table_rows(mut self, rows: crate::world_tables::TableRows) -> Self {
         self.table_rows.push(rows);
+        self.db = OnceLock::new();
+        self
+    }
+
+    /// Not ACE: one layer's migrations of characters' things, after those added before.
+    #[must_use]
+    pub fn migrations(mut self, layer: crate::world_migrations::LayerMigrations) -> Self {
+        self.migrations.push(layer);
         self.db = OnceLock::new();
         self
     }
@@ -465,7 +480,7 @@ impl MemContent {
         self.db.get_or_init(|| {
             let (bytes, _) = self
                 .content
-                .to_pack_keyed([0; 16], None, None, &self.table_rows)
+                .to_pack_keyed([0; 16], None, None, &self.table_rows, &self.migrations)
                 .unwrap_or_else(|e| panic!("MemContent: {e}"));
             WorldDatabaseWithEntityCache::new(
                 Pack::from_bytes(bytes).expect("a pack the writer just laid out"),

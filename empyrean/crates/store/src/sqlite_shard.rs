@@ -24,10 +24,12 @@ use crate::upgrade::{self, Schema, UpgradePolicy, Versioning};
 
 /// Schema migrations, applied in order; `PRAGMA user_version` records how many have run (see
 /// [`crate::upgrade`]). Version 1 is the schema Empyrean 0.1.0 shipped; version 2 turns on
-/// `player_own_position_heartbeat` where a shard stored its old default (off).
+/// `player_own_position_heartbeat` where a shard stored its old default (off); version 3 records
+/// the last layer of its world whose migrations each character has had.
 pub const SHARD_MIGRATIONS: &[&str] = &[
     include_str!("schema/shard_v001.sql"),
     include_str!("schema/shard_v002.sql"),
+    include_str!("schema/shard_v003.sql"),
 ];
 
 /// The shard schema: [`SHARD_MIGRATIONS`], versioned in `PRAGMA user_version`.
@@ -601,7 +603,7 @@ impl ShardDatabase for SqliteShard {
         &mut self,
         query: CharacterQuery<'_>,
     ) -> Result<Vec<Character>, StoreError> {
-        const COLS: &str = "SELECT id, account_Id, name, is_Plussed, is_Deleted, delete_Time, last_Login_Timestamp, total_Logins, character_Options_1, character_Options_2, gameplay_Options, spellbook_Filters, hair_Texture, default_Hair_Texture FROM \"character\"";
+        const COLS: &str = "SELECT id, account_Id, name, is_Plussed, is_Deleted, delete_Time, last_Login_Timestamp, total_Logins, character_Options_1, character_Options_2, gameplay_Options, spellbook_Filters, hair_Texture, default_Hair_Texture, world_Migrated FROM \"character\"";
         let map = |r: &Row<'_>| -> rusqlite::Result<Character> {
             Ok(Character {
                 id: r.get(0)?,
@@ -618,6 +620,7 @@ impl ShardDatabase for SqliteShard {
                 spellbook_filters: r.get(11)?,
                 hair_texture: r.get(12)?,
                 default_hair_texture: r.get(13)?,
+                world_migrated: r.get(14)?,
                 ..Default::default()
             })
         };
@@ -990,14 +993,14 @@ fn write_character_rows(c: &Connection, ch: &Character) -> Result<(), StoreError
     // An INSERT of spellbook_Filters' CLR default (0) takes the column default 16383, as
     // Entity Framework leaves such a column out of its INSERT; an update writes the value as is.
     c.prepare_cached(
-        "INSERT INTO \"character\" (id, account_Id, name, is_Plussed, is_Deleted, delete_Time, last_Login_Timestamp, total_Logins, character_Options_1, character_Options_2, gameplay_Options, spellbook_Filters, hair_Texture, default_Hair_Texture) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, CASE WHEN ?12 = 0 THEN 16383 ELSE ?12 END, ?13, ?14) \
-         ON CONFLICT(id) DO UPDATE SET account_Id = excluded.account_Id, name = excluded.name, is_Plussed = excluded.is_Plussed, is_Deleted = excluded.is_Deleted, delete_Time = excluded.delete_Time, last_Login_Timestamp = excluded.last_Login_Timestamp, total_Logins = excluded.total_Logins, character_Options_1 = excluded.character_Options_1, character_Options_2 = excluded.character_Options_2, gameplay_Options = excluded.gameplay_Options, spellbook_Filters = ?12, hair_Texture = excluded.hair_Texture, default_Hair_Texture = excluded.default_Hair_Texture",
+        "INSERT INTO \"character\" (id, account_Id, name, is_Plussed, is_Deleted, delete_Time, last_Login_Timestamp, total_Logins, character_Options_1, character_Options_2, gameplay_Options, spellbook_Filters, hair_Texture, default_Hair_Texture, world_Migrated) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, CASE WHEN ?12 = 0 THEN 16383 ELSE ?12 END, ?13, ?14, ?15) \
+         ON CONFLICT(id) DO UPDATE SET account_Id = excluded.account_Id, name = excluded.name, is_Plussed = excluded.is_Plussed, is_Deleted = excluded.is_Deleted, delete_Time = excluded.delete_Time, last_Login_Timestamp = excluded.last_Login_Timestamp, total_Logins = excluded.total_Logins, character_Options_1 = excluded.character_Options_1, character_Options_2 = excluded.character_Options_2, gameplay_Options = excluded.gameplay_Options, spellbook_Filters = ?12, hair_Texture = excluded.hair_Texture, default_Hair_Texture = excluded.default_Hair_Texture, world_Migrated = excluded.world_Migrated",
     )?
     .execute(params![
         id, ch.account_id, ch.name, ch.is_plussed, ch.is_deleted, delete_time, ch.last_login_timestamp, ch.total_logins,
         ch.character_options_1, ch.character_options_2, ch.gameplay_options, ch.spellbook_filters, ch.hair_texture,
-        ch.default_hair_texture
+        ch.default_hair_texture, ch.world_migrated
     ])?;
 
     for table in [
