@@ -181,6 +181,7 @@ impl Source {
 /// The host of an `https://` address, or the address itself.
 fn host_of(url: &str) -> &str {
     url.strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
         .and_then(|r| r.split(['/', '?', '#']).next())
         .unwrap_or(url)
 }
@@ -215,6 +216,9 @@ pub struct Release {
     /// The zip's size in bytes.
     #[serde(default)]
     pub size: Option<u64>,
+    /// Whether it runs as a program of its own (`[process]`): kept unpacked, its folder offered.
+    #[serde(default)]
+    pub program: bool,
 }
 
 /// One installed plugin. It updates on its own only as the setting says ([`AutoUpdate`]); an
@@ -242,13 +246,21 @@ pub struct Done {
     pub version: String,
     /// Whether it replaced an installed release.
     pub updated: bool,
+    /// A program whose new files wait for the one running to end: they are put in place when
+    /// the client is next started, or the launcher next opens.
+    pub waits_for_the_client: bool,
 }
 
 impl Done {
     /// What it came to, in words for the page.
     #[must_use]
     pub fn said(&self) -> String {
-        if self.updated {
+        if self.waits_for_the_client {
+            format!(
+                "Updated {} to {}: it takes effect once Dereth is closed.",
+                self.name, self.version
+            )
+        } else if self.updated {
             format!("Updated {} to {}.", self.name, self.version)
         } else {
             format!("Installed {} {}.", self.name, self.version)
@@ -300,6 +312,11 @@ pub enum PluginError {
     },
     /// An id under `network.dereth.` from another source than Dereth's.
     FirstPartyOnly(String),
+    /// A program for other systems than this one.
+    OtherPlatform {
+        name: String,
+        platforms: Vec<String>,
+    },
     /// Installed from another source.
     FromAnotherSource {
         id: String,
@@ -318,6 +335,8 @@ pub enum PluginError {
         why: Mismatch,
     },
     NotInstalled(String),
+    /// A program's package could not be unpacked into its folder.
+    Unpack(String),
     /// A folder on this computer that is neither a plugin's folder nor a plugin repository: it has
     /// no `plugin.toml`, and no folder directly in it has one.
     NoPluginIn(String),
@@ -332,13 +351,19 @@ pub enum PluginError {
 impl std::fmt::Display for PluginError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NotHttps(u) => write!(f, "{u} is not an https:// address"),
+            Self::NotHttps(u) => write!(
+                f,
+                "{u} is not an https:// address (or http:// to this computer)"
+            ),
             Self::AlreadyAdded(u) => write!(f, "{u} is already a source"),
             Self::FirstPartyStays => f.write_str("Dereth's own source cannot be removed"),
             Self::NoSource(u) => write!(f, "{u} is not one of your sources"),
             Self::NotListed { source, id } => write!(f, "{source} does not list {id}"),
             Self::NeedsNewerDereth { name, api } => {
                 write!(f, "{name} needs a newer Dereth (plugin API {api})")
+            }
+            Self::OtherPlatform { name, platforms } => {
+                write!(f, "{name} runs on {} only", platform_names(platforms))
             }
             Self::FirstPartyOnly(id) => {
                 write!(
@@ -357,6 +382,7 @@ impl std::fmt::Display for PluginError {
             ),
             Self::Mismatch { name, why } => write!(f, "{name} was not installed: {why}"),
             Self::NotInstalled(id) => write!(f, "no plugin {id} is installed"),
+            Self::Unpack(why) => write!(f, "the program could not be unpacked: {why}"),
             Self::NoPluginIn(d) => write!(
                 f,
                 "{d} has no plugin.toml, and neither do the folders in it"
@@ -411,6 +437,55 @@ pub trait Keep {
     /// # Errors
     /// It could not be deleted.
     fn remove_zip(&mut self, id: &str) -> Result<(), PluginError>;
+
+    /// Unpack plugin `id`'s package `zip`, a program, into the folder it runs from, in place of
+    /// the one before: answers `false` when the new files wait for the running program to end
+    /// ([`Keep::finish_unpacking`]).
+    ///
+    /// # Errors
+    /// It could not be unpacked.
+    fn unpack(&mut self, id: &str, zip: &[u8]) -> Result<bool, PluginError> {
+        let _ = (id, zip);
+        Ok(true)
+    }
+
+    /// Put in place plugin `id`'s unpacked files that waited; answers whether none wait now.
+    fn finish_unpacking(&mut self, id: &str) -> bool {
+        let _ = id;
+        true
+    }
+
+    /// The folder plugin `id`'s program runs from, when it is unpacked there.
+    fn program_dir(&self, id: &str) -> Option<PathBuf> {
+        let _ = id;
+        None
+    }
+
+    /// Whether plugin `id`'s new files wait for its running program to end.
+    fn waits_for_the_client(&self, id: &str) -> bool {
+        let _ = id;
+        false
+    }
+}
+
+/// The folder a program's files are unpacked into, in its plugin's folder; and where the next
+/// release's wait, and the release before goes while they are swapped.
+const PROGRAM_DIR: &str = "package";
+const PROGRAM_NEXT: &str = "package.next";
+const PROGRAM_OLD: &str = "package.old";
+
+/// A list of systems in words: `windows` is Windows.
+fn platform_names(platforms: &[String]) -> String {
+    platforms
+        .iter()
+        .map(|p| match p.as_str() {
+            "windows" => "Windows",
+            "macos" => "macOS",
+            "linux" => "Linux",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The launcher's plugins folder: the records as files in it, and a folder per plugin holding its
@@ -456,6 +531,59 @@ impl Keep for Folder {
             std::fs::remove_dir_all(&dir).map_err(|e| io("removing", &dir, &e))?;
         }
         Ok(())
+    }
+
+    fn unpack(&mut self, id: &str, zip: &[u8]) -> Result<bool, PluginError> {
+        let package = dereth_plugin_package::Package::from_zip(id, zip)
+            .map_err(|e| PluginError::Unpack(e.to_string()))?;
+        let next = self.plugin_dir(id).join(PROGRAM_NEXT);
+        if next.exists() {
+            std::fs::remove_dir_all(&next).map_err(|e| io("removing", &next, &e))?;
+        }
+        for (path, bytes) in &package.files {
+            if !dereth_plugin_api::manifest::is_package_path(path) {
+                return Err(PluginError::Unpack(format!(
+                    "{path:?} is not a path in a package"
+                )));
+            }
+            let to = next.join(path);
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| io("making", parent, &e))?;
+            }
+            std::fs::write(&to, bytes).map_err(|e| io("writing", &to, &e))?;
+        }
+        Ok(self.finish_unpacking(id))
+    }
+
+    fn finish_unpacking(&mut self, id: &str) -> bool {
+        let dir = self.plugin_dir(id);
+        let (now, next, old) = (
+            dir.join(PROGRAM_DIR),
+            dir.join(PROGRAM_NEXT),
+            dir.join(PROGRAM_OLD),
+        );
+        if !next.is_dir() {
+            return true;
+        }
+        let _ = std::fs::remove_dir_all(&old);
+        // The program running keeps its files: its folder does not move while it runs.
+        if now.exists() && std::fs::rename(&now, &old).is_err() {
+            return false;
+        }
+        if std::fs::rename(&next, &now).is_err() {
+            let _ = std::fs::rename(&old, &now);
+            return false;
+        }
+        let _ = std::fs::remove_dir_all(&old);
+        true
+    }
+
+    fn program_dir(&self, id: &str) -> Option<PathBuf> {
+        Some(self.plugin_dir(id).join(PROGRAM_DIR)).filter(|d| d.is_dir())
+    }
+
+    fn waits_for_the_client(&self, id: &str) -> bool {
+        self.plugin_dir(id).join(PROGRAM_NEXT).is_dir()
     }
 }
 
@@ -522,8 +650,9 @@ impl Shelf {
     /// An earlier launcher's list is dropped.
     #[must_use]
     pub fn open(dir: impl Into<PathBuf>) -> Self {
-        let shelf = Self::read(dir);
+        let mut shelf = Self::read(dir);
         shelf.drop_old_list();
+        shelf.finish_waiting();
         shelf
     }
 
@@ -579,10 +708,29 @@ impl Shelf {
                         .iter()
                         .any(|l| l.loaded && l.id() == Some(p.id.as_str()))
                 })
-                .map(|p| self.plugin_dir(&p.id).join(CURRENT_ZIP))
-                .filter(|f| f.is_file()),
+                .filter_map(|p| {
+                    // A program is offered as its unpacked folder, which it is started from.
+                    if p.release.program {
+                        return self.keep.program_dir(&p.id);
+                    }
+                    Some(self.plugin_dir(&p.id).join(CURRENT_ZIP)).filter(|f| f.is_file())
+                }),
         );
         out
+    }
+
+    /// Put in place each installed program's new files that waited for its program to end: at
+    /// the launcher's start, and before it starts the client.
+    pub fn finish_waiting(&mut self) {
+        let programs: Vec<String> = self
+            .plugins
+            .iter()
+            .filter(|p| p.release.program)
+            .map(|p| p.id.clone())
+            .collect();
+        for id in programs {
+            self.keep.finish_unpacking(&id);
+        }
     }
 }
 
@@ -788,14 +936,17 @@ impl<K: Keep> Shelf<K> {
     /// Not an `https://` address, already a source, or the folder could not be written.
     pub fn add_source(&mut self, url: &str) -> Result<String, PluginError> {
         let url = url.trim();
-        let ok = url.len() > 8
-            && url[..8].eq_ignore_ascii_case("https://")
+        let ok = catalog::is_source_address(url)
             && !host_of(url).is_empty()
             && !url.chars().any(char::is_whitespace);
         if !ok {
             return Err(PluginError::NotHttps(url.to_owned()));
         }
-        let url = format!("https://{}", &url[8..]);
+        // The scheme as written lower-case: `https://`, or `http://` to this machine.
+        let url = match url.split_once("://") {
+            Some((scheme, rest)) => format!("{}://{rest}", scheme.to_ascii_lowercase()),
+            None => url.to_owned(),
+        };
         if self.source(&url).is_some() {
             return Err(PluginError::AlreadyAdded(url));
         }
@@ -1051,11 +1202,18 @@ impl<K: Keep> Shelf<K> {
         let source_url = s.url.clone();
         let release = checked_release(entry, zip)?;
         self.keep.put_zip(id, zip)?;
+        // A program runs from its files unpacked; while the one before runs, the new ones wait.
+        let in_place = if release.program {
+            self.keep.unpack(id, zip)?
+        } else {
+            true
+        };
         let done = Done {
             id: id.to_owned(),
             name: release.name.clone(),
             version: release.version.clone(),
             updated: self.get(id).is_some(),
+            waits_for_the_client: !in_place,
         };
         match self.plugins.iter_mut().find(|p| p.id == id) {
             Some(p) => p.release = release,
@@ -1209,6 +1367,7 @@ impl<K: Keep> Shelf<K> {
             .iter()
             .map(|p| InstalledView {
                 local_in_its_place: in_place(&p.id),
+                waits_for_the_client: p.release.program && self.keep.waits_for_the_client(&p.id),
                 ..InstalledView::of(p, self.source(&p.source), &pending)
             })
             .collect();
@@ -1248,6 +1407,12 @@ fn entry_installable(
     if first_party_only(entry.id.as_str()) && !first_party {
         return Err(PluginError::FirstPartyOnly(entry.id.to_string()));
     }
+    if !entry.runs_on_platform(dereth_plugin_api::manifest::THIS_PLATFORM) {
+        return Err(PluginError::OtherPlatform {
+            name: entry.name.clone(),
+            platforms: entry.platforms.clone(),
+        });
+    }
     if !entry.runs_on(host) {
         return Err(PluginError::NeedsNewerDereth {
             name: entry.name.clone(),
@@ -1284,6 +1449,7 @@ fn checked_release(entry: &Entry, zip: &[u8]) -> Result<Release, PluginError> {
         released: entry.released.clone(),
         notes: entry.notes.clone(),
         size: u64::try_from(zip.len()).ok(),
+        program: m.process.is_some(),
     })
 }
 
@@ -1292,6 +1458,7 @@ fn checked_release(entry: &Entry, zip: &[u8]) -> Result<Release, PluginError> {
 fn availability(entry: &Entry, first_party: bool, host: ApiVersion) -> Availability {
     match entry_installable(entry, first_party, host) {
         Err(PluginError::FirstPartyOnly(_)) => Availability::FirstPartyOnly,
+        Err(PluginError::OtherPlatform { .. }) => Availability::OtherPlatform,
         Err(_) => Availability::NeedsNewerDereth,
         Ok(()) => Availability::Install,
     }
@@ -1435,6 +1602,8 @@ pub enum Availability {
     NeedsNewerDereth,
     /// Dereth's own id, listed by another source.
     FirstPartyOnly,
+    /// A program for other systems than this one.
+    OtherPlatform,
 }
 
 /// One source, as the page shows it.
@@ -1467,6 +1636,10 @@ pub struct AvailableView {
     pub released: String,
     pub size: Option<u64>,
     pub state: Availability,
+    /// It runs as a program of its own.
+    pub program: bool,
+    /// The systems its program runs on, in words; empty for every one.
+    pub platforms: String,
 }
 
 impl AvailableView {
@@ -1488,6 +1661,8 @@ impl AvailableView {
             released: e.released.clone(),
             size: e.size,
             state,
+            program: e.program,
+            platforms: platform_names(&e.platforms),
         }
     }
 }
@@ -1516,6 +1691,10 @@ pub struct InstalledView {
     pub update: Option<Pending>,
     /// A plugin of its id in a folder on this computer is loaded in its place. It still updates.
     pub local_in_its_place: bool,
+    /// It runs as a program of its own.
+    pub program: bool,
+    /// Its new files wait for its program, running in the client, to end.
+    pub waits_for_the_client: bool,
 }
 
 impl InstalledView {
@@ -1544,6 +1723,8 @@ impl InstalledView {
             source_removed: source.is_none(),
             update: pending.iter().find(|u| u.id == p.id).cloned(),
             local_in_its_place: false,
+            program: r.program,
+            waits_for_the_client: false,
         }
     }
 }
@@ -1577,6 +1758,8 @@ pub struct LocalView {
     /// On the first row of a folder the launcher keeps the author's tool in: the copy there could
     /// not be brought up to date, in words for the page.
     pub tool_problem: Option<String>,
+    /// It runs as a program of its own.
+    pub program: bool,
 }
 
 impl LocalView {
@@ -1614,6 +1797,7 @@ impl LocalView {
             in_place_of_installed: false,
             id_taken: false,
             tool_problem: None,
+            program: false,
         }
     }
 
@@ -1635,6 +1819,7 @@ impl LocalView {
                 v.needs_newer_dereth = !host.runs(m.api);
                 v.in_place_of_installed = l.loaded && installed;
                 v.id_taken = !l.loaded;
+                v.program = m.process.is_some();
             }
             Err(e) => v.problem = Some(format!("Its plugin.toml does not read: {e}")),
         }

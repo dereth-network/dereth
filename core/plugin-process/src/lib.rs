@@ -213,6 +213,12 @@ impl Launcher for ProcessLauncher {
             .process
             .as_ref()
             .ok_or("its manifest says no command to start")?;
+        if !p.runs_on(dereth_plugin_api::manifest::THIS_PLATFORM) {
+            return Err(format!(
+                "its program runs on {} only",
+                p.platforms.join(", ")
+            ));
+        }
         let dir = std::path::Path::new(origin);
         if !dir.is_dir() {
             return Err("only a package in a folder is started as a program".into());

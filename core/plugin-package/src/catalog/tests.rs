@@ -272,6 +272,46 @@ fn a_zip_is_found_against_the_lists_own_address() {
     assert_eq!(resolve("http://example.org/list.json", "x.zip"), None);
 }
 
+/// Behaviour: plugins.packages.a-package-that-runs-as-a-program-is-listed-and-installed-as-one
+#[test]
+fn a_source_on_this_computer_may_be_plain_http_and_no_other_may() {
+    use super::is_loopback_http;
+    for here in [
+        "http://127.0.0.1:8099/plugins.json",
+        "http://localhost/plugins.json",
+        "HTTP://LOCALHOST:1/x",
+        "http://[::1]:8099/plugins.json",
+    ] {
+        assert!(is_loopback_http(here), "{here}");
+    }
+    for elsewhere in [
+        "http://example.org/plugins.json",
+        "http://127.0.0.2/plugins.json",
+        "http://localhost.example.org/x",
+        "http://user@127.0.0.1/x",
+        "http://[::2]/x",
+        "https://127.0.0.1/x",
+    ] {
+        assert!(!is_loopback_http(elsewhere), "{elsewhere}");
+    }
+    // A list on this computer: its zips resolve on it, and never on to another machine.
+    let base = "http://127.0.0.1:8099/src/plugins.json";
+    assert_eq!(
+        resolve(base, "rynth.stopgap.zip").as_deref(),
+        Some("http://127.0.0.1:8099/src/rynth.stopgap.zip")
+    );
+    assert_eq!(
+        resolve(base, "//localhost:8099/x.zip").as_deref(),
+        Some("http://localhost:8099/x.zip")
+    );
+    assert_eq!(resolve(base, "//example.org/x.zip"), None);
+    assert_eq!(resolve(base, "http://example.org/x.zip"), None);
+    assert_eq!(
+        resolve("https://example.org/plugins.json", "http://127.0.0.1/x.zip").as_deref(),
+        Some("http://127.0.0.1/x.zip")
+    );
+}
+
 #[test]
 fn a_script_with_no_manifest_cannot_be_listed() {
     let p = Package {
@@ -320,17 +360,59 @@ fn an_entry_names_its_game_and_runs_only_in_that_games_hosts() {
     );
 }
 
+/// Behaviour: plugins.packages.a-package-that-runs-as-a-program-is-listed-and-installed-as-one
 #[test]
-fn a_package_that_starts_a_program_is_never_listed_in_a_source() {
+fn a_package_that_runs_as_a_program_is_listed_as_one_with_its_platforms() {
     let runs = package(
         "org.example.runs",
         "1.0.0",
         "0.8",
-        "[process]\ncommand = [\"python3\", \"main.py\"]\n",
+        "[process]\ncommand = [\"Sidecar.exe\"]\nplatforms = [\"windows\"]\n",
     )
     .to_zip();
+    let e = Entry::for_zip(&runs, "runs.zip", "", "").expect("listed");
+    assert!(e.program);
+    assert_eq!(e.platforms, ["windows"]);
+    assert!(e.runs_on_platform("windows") && !e.runs_on_platform("linux"));
+    // Written into a list and read back, it says the same.
+    let list = Catalog {
+        name: String::new(),
+        plugins: vec![e.clone()],
+    };
+    let read = Catalog::parse(list.to_json().as_bytes()).expect("a list");
+    assert_eq!(read.catalog.plugins, std::slice::from_ref(&e));
+    // Its download is checked against both.
+    assert!(e.check(&runs).is_ok());
+    let not_a_program = Entry {
+        program: false,
+        platforms: Vec::new(),
+        ..e.clone()
+    };
     assert!(matches!(
-        Entry::for_zip(&runs, "runs.zip", "", ""),
-        Err(crate::PackageError::RunsAProgram)
+        not_a_program.check(&runs),
+        Err(Mismatch::Says {
+            field: "running as a program",
+            ..
+        })
     ));
+    let elsewhere = Entry {
+        platforms: vec!["linux".into()],
+        ..e
+    };
+    assert!(matches!(
+        elsewhere.check(&runs),
+        Err(Mismatch::Says {
+            field: "platforms",
+            ..
+        })
+    ));
+    // A package that is no program runs everywhere.
+    let lua = Entry::for_zip(
+        &package("org.example.lua", "1.0.0", "0.8", "").to_zip(),
+        "lua.zip",
+        "",
+        "",
+    )
+    .expect("listed");
+    assert!(!lua.program && lua.runs_on_platform("macos"));
 }

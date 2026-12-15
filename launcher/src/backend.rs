@@ -216,14 +216,15 @@ fn plain_http_to_loopback(url: &str) -> bool {
 pub type Fetch<'a> = dyn Fn(&str, usize) -> Result<Vec<u8>, String> + Sync + 'a;
 
 /// One HTTPS GET for the plugins: a source's list or a plugin's zip, at most `limit` bytes. Plain
-/// HTTP is refused.
+/// HTTP is refused, except to this machine itself: a source served on this computer.
 pub fn fetch_plugin_file(url: &str, limit: usize) -> Result<Vec<u8>, String> {
     use std::io::Read as _;
-    if !url.to_ascii_lowercase().starts_with("https://") {
+    let loopback = plain_http_to_loopback(url);
+    if !url.to_ascii_lowercase().starts_with("https://") && !loopback {
         return Err(format!("{url} is not an https:// address"));
     }
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .https_only(true)
+        .https_only(!loopback)
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_global(Some(Duration::from_secs(300)))
         .build()
@@ -3920,8 +3921,10 @@ impl Backend {
     }
 
     /// What the Dereth client is offered when the launcher starts it: the plugins in the folders
-    /// on this computer and the installed plugins.
-    fn offered_plugins(&self) -> Vec<PathBuf> {
+    /// on this computer and the installed plugins, a program's new files put in place first where
+    /// they waited for it to end.
+    fn offered_plugins(&mut self) -> Vec<PathBuf> {
+        self.plugins.finish_waiting();
         self.plugins.offered_packages()
     }
 

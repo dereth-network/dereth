@@ -77,9 +77,6 @@ pub enum PackageError {
     TooLarge,
     /// The entry file named by the manifest is not in the package.
     NoEntry(String),
-    /// The package starts a program of its own (`[process]`): it is installed only from a folder
-    /// the player names, never from a plugin source.
-    RunsAProgram,
 }
 
 impl std::fmt::Display for PackageError {
@@ -94,10 +91,6 @@ impl std::fmt::Display for PackageError {
                 "the package holds more than {MAX_FILES} files or {MAX_BYTES} bytes"
             ),
             Self::NoEntry(e) => write!(f, "the entry file {e:?} is not in the package"),
-            Self::RunsAProgram => f.write_str(
-                "the package starts a program of its own, so it is installed only from a folder \
-                 you name, never from a plugin source",
-            ),
         }
     }
 }

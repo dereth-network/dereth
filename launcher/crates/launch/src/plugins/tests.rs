@@ -60,6 +60,7 @@ fn another_source_is_added_by_its_https_address() {
     let mut shelf = Shelf::open(&dir.0);
     for bad in [
         "http://example.org/plugins.json",
+        "http://127.0.0.2/plugins.json",
         "example.org/plugins.json",
         "https://",
         "https://a b/c",
@@ -94,6 +95,10 @@ fn another_source_is_added_by_its_https_address() {
     let urls: Vec<&str> = again.sources.iter().map(|s| s.url.as_str()).collect();
     assert_eq!(urls, [FIRST_PARTY, OTHER]);
     assert!(dir.0.join(SOURCES_FILE).is_file());
+    // A source on this computer may be plain http, and only one there.
+    let here = "http://127.0.0.1:8099/plugins.json";
+    assert_eq!(shelf.add_source(here).as_deref(), Ok(here));
+    assert!(shelf.source(here).is_some());
 }
 
 #[test]
@@ -1278,4 +1283,137 @@ fn a_folder_whose_copy_could_not_be_written_says_so_on_its_first_row() {
             None
         ]
     );
+}
+
+const PROGRAM: &str = "[process]\ncommand = [\"Sidecar.exe\"]\n";
+
+/// The version in the unpacked program's own manifest.
+fn unpacked_version(shelf: &Shelf, id: &str) -> Option<String> {
+    let text =
+        std::fs::read_to_string(shelf.plugin_dir(id).join("package").join("plugin.toml")).ok()?;
+    text.lines()
+        .find_map(|l| l.strip_prefix("version = "))
+        .map(|v| v.trim_matches('"').to_owned())
+}
+
+/// Behaviour: plugins.packages.a-package-that-runs-as-a-program-is-listed-and-installed-as-one
+#[test]
+fn a_program_from_a_source_is_kept_unpacked_its_folder_offered_and_it_is_labelled() {
+    let dir = Scratch::new("program");
+    let mut shelf = with_other_source(&dir);
+    let v1 = zip("org.example.sidecar", "1.0.0", "0.8", PROGRAM);
+    shelf
+        .record_read(OTHER, Ok(list(&[&v1])), 1)
+        .expect("recorded");
+    let listed = shelf.view();
+    let a = listed
+        .available
+        .iter()
+        .find(|a| a.id == "org.example.sidecar")
+        .expect("listed");
+    assert!(a.program && a.state == Availability::Install, "{a:?}");
+    let done = shelf
+        .install(OTHER, "org.example.sidecar", &v1)
+        .expect("installed");
+    assert!(!done.waits_for_the_client);
+    // Kept unpacked, and that folder is what the client is offered: a program starts from one.
+    let folder = shelf.plugin_dir("org.example.sidecar").join("package");
+    assert!(folder.join("plugin.toml").is_file() && folder.join("main.lua").is_file());
+    assert_eq!(shelf.offered_packages(), std::slice::from_ref(&folder));
+    let installed = shelf.view();
+    assert!(installed.installed[0].program && !installed.installed[0].waits_for_the_client);
+    // An update replaces the folder's files.
+    let v2 = zip("org.example.sidecar", "1.1.0", "0.8", PROGRAM);
+    shelf
+        .record_read(OTHER, Ok(list(&[&v2])), 2)
+        .expect("recorded");
+    shelf.update("org.example.sidecar", &v2).expect("updated");
+    assert_eq!(
+        unpacked_version(&shelf, "org.example.sidecar").as_deref(),
+        Some("1.1.0")
+    );
+    assert!(!shelf
+        .plugin_dir("org.example.sidecar")
+        .join("package.next")
+        .exists());
+    // Opened again, it is still a program, offered as its folder; removed, its folder goes.
+    let again = Shelf::open(&dir.0);
+    assert_eq!(again.offered_packages(), std::slice::from_ref(&folder));
+    shelf.remove("org.example.sidecar").expect("removed");
+    assert!(!folder.exists());
+}
+
+/// Behaviour: plugins.packages.a-package-that-runs-as-a-program-is-listed-and-installed-as-one
+#[cfg(unix)]
+#[test]
+fn a_programs_new_files_wait_while_its_folder_cannot_move_and_go_in_when_it_can() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = Scratch::new("program-waits");
+    let mut shelf = with_other_source(&dir);
+    let v1 = zip("org.example.sidecar", "1.0.0", "0.8", PROGRAM);
+    shelf
+        .record_read(OTHER, Ok(list(&[&v1])), 1)
+        .expect("recorded");
+    shelf
+        .install(OTHER, "org.example.sidecar", &v1)
+        .expect("installed");
+    // The folder cannot move, as a running program's cannot on Windows: here, the place it would
+    // move to holds a file nothing can remove.
+    let old = shelf.plugin_dir("org.example.sidecar").join("package.old");
+    std::fs::create_dir_all(&old).expect("a folder");
+    std::fs::write(old.join("held"), b"").expect("a file");
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o555)).expect("held");
+    let v2 = zip("org.example.sidecar", "1.1.0", "0.8", PROGRAM);
+    shelf
+        .record_read(OTHER, Ok(list(&[&v2])), 2)
+        .expect("recorded");
+    let done = shelf.update("org.example.sidecar", &v2).expect("updated");
+    assert!(done.waits_for_the_client, "{}", done.said());
+    assert!(
+        done.said().contains("once Dereth is closed"),
+        "{}",
+        done.said()
+    );
+    assert_eq!(
+        unpacked_version(&shelf, "org.example.sidecar").as_deref(),
+        Some("1.0.0")
+    );
+    assert!(shelf.view().installed[0].waits_for_the_client);
+    // Once it can move, the client's next start puts the new files in place.
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).expect("let go");
+    shelf.finish_waiting();
+    assert_eq!(
+        unpacked_version(&shelf, "org.example.sidecar").as_deref(),
+        Some("1.1.0")
+    );
+    assert!(!shelf.view().installed[0].waits_for_the_client);
+}
+
+/// Behaviour: plugins.packages.a-package-that-runs-as-a-program-is-listed-and-installed-as-one
+#[test]
+fn a_program_for_another_system_is_listed_but_not_installed() {
+    let dir = Scratch::new("program-elsewhere");
+    let mut shelf = with_other_source(&dir);
+    let elsewhere = dereth_plugin_api::manifest::PLATFORMS
+        .iter()
+        .find(|p| **p != dereth_plugin_api::manifest::THIS_PLATFORM)
+        .expect("another system");
+    let extra = format!("{PROGRAM}platforms = [\"{elsewhere}\"]\n");
+    let other = zip("org.example.elsewhere", "1.0.0", "0.8", &extra);
+    shelf
+        .record_read(OTHER, Ok(list(&[&other])), 1)
+        .expect("recorded");
+    let v = shelf.view();
+    let a = v
+        .available
+        .iter()
+        .find(|a| a.id == "org.example.elsewhere")
+        .expect("listed");
+    assert_eq!(a.state, Availability::OtherPlatform);
+    assert!(!a.platforms.is_empty(), "{a:?}");
+    assert!(matches!(
+        shelf.install(OTHER, "org.example.elsewhere", &other),
+        Err(PluginError::OtherPlatform { .. })
+    ));
+    assert!(shelf.plugins.is_empty());
 }

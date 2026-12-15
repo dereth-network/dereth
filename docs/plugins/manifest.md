@@ -31,6 +31,7 @@ ubscript = true                   # optional: a script written for UtilityBelt's
 [process]                         # optional (API 0.8): the plugin runs as a program of its own
 command = ["python3", "-B", "main.py"]   # the program and its arguments, run in the package's folder
 windows = ["py", "-3", "-B", "main.py"]  # optional: the same on Windows, where it differs
+platforms = ["windows"]                   # optional: the systems it runs on; every one when absent
 
 [hosts]                           # optional
 exclude = ["dereth-headless"]     # hosts (by host.name) it does not run in
@@ -94,9 +95,11 @@ domains = ["example.org"]         # the hosts its HTTPS requests may reach, and 
 - `process`: how to start the plugin as a program of its own, which reaches its host over a local
   socket ([remote.md](remote.md)). `command` is a non-empty list: the program and its arguments,
   run in the package's folder; a program named by a path is the file in that folder
-  ([remote.md](remote.md#starting-a-plugin-from-its-package)). `windows` is the same on Windows, where it differs. A host starts
-  one as it is enabled, and only from a folder the player names; a host that starts no programs
-  refuses the package.
+  ([remote.md](remote.md#starting-a-plugin-from-its-package)). `windows` is the same on Windows, where it differs. `platforms`
+  names the systems it runs on (`windows`, `macos`, `linux`), every one when absent; a host on
+  another refuses it. A host starts one as it is enabled, and only from a folder: one the player
+  names, or the folder the launcher unpacks a package it installed into. A host that starts no
+  programs refuses the package.
 
 **A script's folder.** A folder holding `index.lua` and no `plugin.toml` is a script written for
 UtilityBelt's scripting, and a package: its manifest is the host's, the id `ubscript.<the

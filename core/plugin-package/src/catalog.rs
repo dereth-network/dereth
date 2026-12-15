@@ -71,6 +71,10 @@ pub struct Entry {
     pub notes: String,
     /// The day it was released, `YYYY-MM-DD`; empty when the list does not say.
     pub released: String,
+    /// Whether it runs as a program of its own (its manifest's `[process]`).
+    pub program: bool,
+    /// The systems its program runs on (`[process] platforms`); empty for every one.
+    pub platforms: Vec<String>,
 }
 
 /// A list as read: the entries that read, and why each of the others did not.
@@ -198,9 +202,6 @@ impl Entry {
     ) -> Result<Self, crate::PackageError> {
         let package = Package::from_zip(zip, bytes)?;
         let m = package.manifest()?;
-        if m.process.is_some() {
-            return Err(crate::PackageError::RunsAProgram);
-        }
         if m.ubscript && !package.files.contains_key(crate::MANIFEST_FILE) {
             // A script with no manifest has no version to update by.
             return Err(crate::PackageError::NoManifest);
@@ -221,7 +222,20 @@ impl Entry {
             size: Some(bytes.len() as u64),
             notes: notes.trim().to_owned(),
             released: released.to_owned(),
+            program: m.process.is_some(),
+            platforms: m
+                .process
+                .as_ref()
+                .map(|p| p.platforms.clone())
+                .unwrap_or_default(),
         })
+    }
+
+    /// Whether its program, if it is one, runs on `platform` (a name of
+    /// [`dereth_plugin_api::manifest::PLATFORMS`]): every package that is no program does.
+    #[must_use]
+    pub fn runs_on_platform(&self, platform: &str) -> bool {
+        !self.program || self.platforms.is_empty() || self.platforms.iter().any(|p| p == platform)
     }
 
     /// Check a downloaded zip against the entry: its size (when listed) and SHA-256, that it is a
@@ -247,11 +261,6 @@ impl Entry {
         let m = package
             .manifest()
             .map_err(|e| Mismatch::NotAPackage(e.to_string()))?;
-        if m.process.is_some() {
-            return Err(Mismatch::NotAPackage(
-                crate::PackageError::RunsAProgram.to_string(),
-            ));
-        }
         let says = |field, listed: String, package: String| {
             if listed == package {
                 Ok(())
@@ -276,6 +285,22 @@ impl Entry {
             "web domains",
             names(&self.domains),
             names(&domain_names(&m)),
+        )?;
+        let program = |p: bool| if p { "a program" } else { "no program" }.to_owned();
+        says(
+            "running as a program",
+            program(self.program),
+            program(m.process.is_some()),
+        )?;
+        says(
+            "platforms",
+            names(&self.platforms),
+            names(
+                &m.process
+                    .as_ref()
+                    .map(|p| p.platforms.clone())
+                    .unwrap_or_default(),
+            ),
         )?;
         Ok((package, m))
     }
@@ -324,6 +349,12 @@ impl Entry {
         }
         if !self.released.is_empty() {
             fields.push(("released", json_str(&self.released)));
+        }
+        if self.program {
+            fields.push(("program", "true".to_owned()));
+            if !self.platforms.is_empty() {
+                fields.push(("platforms", json_list(&self.platforms)));
+            }
         }
         out.push_str("    {\n");
         for (i, (k, v)) in fields.iter().enumerate() {
@@ -416,6 +447,18 @@ fn entry(e: &Value) -> Result<Entry, String> {
     }
     domains.sort();
     domains.dedup();
+    let program = match e.get("program") {
+        Value::Nil => false,
+        Value::Bool(b) => *b,
+        _ => return Err("program is not true or false".into()),
+    };
+    let platforms = text_list(e, "platforms")?;
+    if let Some(bad) = platforms
+        .iter()
+        .find(|p| !dereth_plugin_api::manifest::PLATFORMS.contains(&p.as_str()))
+    {
+        return Err(format!("{bad:?} is not a platform"));
+    }
     Ok(Entry {
         name: text(e, "name")?.unwrap_or_else(|| id.to_string()),
         id,
@@ -432,6 +475,8 @@ fn entry(e: &Value) -> Result<Entry, String> {
         size,
         notes: text(e, "notes")?.unwrap_or_default(),
         released: text(e, "released")?.unwrap_or_default(),
+        program,
+        platforms,
     })
 }
 
@@ -542,15 +587,48 @@ impl Catalog {
     }
 }
 
+/// Whether `url` is plain `http://` to this machine: `127.0.0.1`, `[::1]` or `localhost`, at any
+/// port. Besides `https://`, the one kind of address a plugin source, and a zip it lists, may
+/// have: a source served on this computer, a player's own or a test's.
+#[must_use]
+pub fn is_loopback_http(url: &str) -> bool {
+    let Some(rest) = url
+        .get(..7)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("http://"))
+        .map(|_| &url[7..])
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return false;
+    }
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => match v6.split_once(']') {
+            Some((host, tail)) if tail.is_empty() || tail.starts_with(':') => host,
+            _ => return false,
+        },
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    host == "127.0.0.1" || host == "::1" || host.eq_ignore_ascii_case("localhost")
+}
+
+/// Whether `url` is an address a plugin source, or a zip it lists, may have: `https://`, or plain
+/// `http://` to this machine ([`is_loopback_http`]).
+#[must_use]
+pub fn is_source_address(url: &str) -> bool {
+    (url.len() > 8 && url[..8].eq_ignore_ascii_case("https://")) || is_loopback_http(url)
+}
+
 /// Where an entry's zip is: `reference` as written in the list, read against `base`, the list's
-/// own `https://` address. An `https://` URL is itself; a path is the list's folder's (or, with a
-/// leading `/`, its site's); `//host/...` is `https://host/...`. `None` for any other scheme
-/// (`http:` included) and for a base that is not `https://`.
+/// own address ([`is_source_address`]). An address a source may have is itself; a path is the
+/// list's folder's (or, with a leading `/`, its site's); `//host/...` is that host on the base's
+/// scheme. `None` for any other scheme or host (`http:` to another machine included) and for a
+/// base a source may not have.
 #[must_use]
 pub fn resolve(base: &str, reference: &str) -> Option<String> {
     let reference = reference.trim();
-    let is_https = |s: &str| s.len() > 8 && s[..8].eq_ignore_ascii_case("https://");
-    if is_https(reference) {
+    if is_source_address(reference) {
         return Some(reference.to_owned());
     }
     if reference.is_empty()
@@ -561,14 +639,19 @@ pub fn resolve(base: &str, reference: &str) -> Option<String> {
     {
         return None;
     }
-    if !is_https(base) {
+    if !is_source_address(base) {
         return None;
     }
+    let scheme = if is_loopback_http(base) {
+        "http://"
+    } else {
+        "https://"
+    };
     if let Some(rest) = reference.strip_prefix("//") {
-        return Some(format!("https://{rest}"));
+        return Some(format!("{scheme}{rest}")).filter(|u| is_source_address(u));
     }
     let base = base.split(['?', '#']).next().unwrap_or(base);
-    let after = &base[8..];
+    let after = &base[scheme.len()..];
     let (host, path) = after.find('/').map_or((after, "/"), |i| after.split_at(i));
     let joined = if reference.starts_with('/') {
         reference.to_owned()
@@ -599,7 +682,7 @@ pub fn resolve(base: &str, reference: &str) -> Option<String> {
             s => out.push(s),
         }
     }
-    Some(format!("https://{host}/{}{tail}", out.join("/")))
+    Some(format!("{scheme}{host}/{}{tail}", out.join("/")))
 }
 
 #[cfg(test)]

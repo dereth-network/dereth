@@ -455,11 +455,15 @@ entry = "main.py"
 [process]
 command = ["python3", "-B", "main.py"]   # the program and its arguments, run in the package's folder
 windows = ["py", "-3", "-B", "main.py"]  # optional: the same on Windows, where it differs
+platforms = ["windows"]                   # optional: the systems it runs on; every one when absent
 ```
 
 - Such a package may hold any kind of file, since it runs a program anyway. Every other package
   holds only the kinds [packages.md](packages.md) lists.
-- It is installed only from a folder the player names, never from a plugin source.
+- It is installed from a folder the player names, or from a plugin source as any package is: the
+  launcher labels it "Runs as a program" before it is installed and after, lists one for another
+  system without installing it, and keeps it unpacked in a folder, which the client is offered. An
+  update while the client runs its program is put in place once the client is closed.
 - It is started as it is enabled, as any plugin loads.
 - **The program** the command names first is found this way:
   - a path (`bin/sidecar`, `./Sidecar.exe`) is the file in the package's own folder, and is refused where it lands

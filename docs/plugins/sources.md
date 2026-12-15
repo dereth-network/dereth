@@ -5,6 +5,8 @@
 A **plugin source** is one file, `plugins.json`, at a stable `https://` address, listing many
 plugins, each at its latest release, with where its zip is and the zip's SHA-256. Anyone can run
 one: an author for their own plugins, a group for theirs, a guide site for the ones it recommends.
+A source served on the player's own computer may be plain `http://` to it (`127.0.0.1`,
+`localhost`, `[::1]`); no other may.
 A player adds a source by pasting its address. How Dereth's launcher and browser client do this,
 and Dereth's author's tool, which writes and updates the file, are in [packages.md](packages.md).
 
@@ -71,11 +73,13 @@ SHA-256 for every zip and a check of each zip against its entry.
 | `homepage` | optional | an address for people |
 | `permissions` | optional | the permissions its manifest names, a list; none when absent |
 | `domains` | optional | the web domains its manifest names (`[net] domains`), a list; none when absent |
-| `zip` | required | where the package's zip is: an `https://` address, or a path relative to the list's own address (`//host/...` and `/path` read as on the web). No other scheme, `http:` included. |
+| `zip` | required | where the package's zip is: an `https://` address, or a path relative to the list's own address (`//host/...` and `/path` read as on the web). No other scheme, and `http:` only to this computer (`127.0.0.1`, `localhost`, `[::1]`). |
 | `sha256` | required | the zip's SHA-256, 64 hexadecimal digits |
 | `size` | optional | the zip's size in bytes. A host downloads no more than this, and refuses a zip of another size. |
 | `notes` | optional | what changed in this release, for the player (Markdown) |
 | `released` | optional | the day it was released, `YYYY-MM-DD` |
+| `program` | optional | `true` for a package that runs as a program of its own (its manifest's `[process]`): the launcher shows it as running as a program before it is installed |
+| `platforms` | optional | for a program, the systems it runs on (`windows`, `macos`, `linux`), as its manifest's `[process] platforms`; on another system it is listed but not installed |
 
 **One release per plugin.** A source lists each plugin at its latest release only, and a new
 release replaces its entry. There is no list of older releases and no testing channel: a fix is

@@ -2831,7 +2831,7 @@ function pluginSection(key, label, count, body) {
 function pluginRow(key, p, buttons, extra, detail) {
   const open = ui.plugin.open === key;
   const row = `<div class="row plugin-row" data-plugin-row="${esc(key)}"><div class="grow">
-      <div class="name">${esc(p.name)} ${esc(p.version)} <span class="muted small">${esc(p.source_name)}</span></div>
+      <div class="name">${esc(p.name)} ${esc(p.version)} <span class="muted small">${esc(p.source_name)}</span>${p.program ? ` <span class="tag">Runs as a program</span>` : ""}</div>
       ${p.description && !open ? `<div class="sub">${esc(p.description.split("\n")[0])}</div>` : ""}${extra}</div>
       ${buttons ? `<div class="btns">${buttons}</div>` : ""}</div>`;
   return open ? `<div class="plugin open">${row}<div class="plugin-detail" data-stop>${detail}</div></div>` : row;
@@ -2859,7 +2859,8 @@ function updateLine(u) {
 
 function installedRow(x, busy) {
   const u = x.update;
-  const local = x.local_in_its_place ? `<div class="sub">The local one is loaded in its place.</div>` : "";
+  const local = (x.local_in_its_place ? `<div class="sub">The local one is loaded in its place.</div>` : "")
+    + (x.waits_for_the_client ? `<div class="sub">The new version takes effect once Dereth is closed.</div>` : "");
   // A plugin only the desktop launcher can fetch says so in place of its button.
   const buttons = `${u && !u.needs_newer_dereth ? (x.desktop_only && host.desktopOnly) || `<button class="btn" data-plugin-update="${esc(x.id)}" ${busy ? "disabled" : ""}>Update</button>` : ""}
     <button class="btn" data-plugin-remove="${esc(x.id)}">Remove</button>`;
@@ -2897,6 +2898,7 @@ function localPluginRow(x) {
 function availableRow(a, busy) {
   const button = a.state === "install" ? (a.desktop_only && host.desktopOnly) || `<button class="btn" data-plugin-install="${esc(a.source)}" data-plugin-id="${esc(a.id)}" ${busy ? "disabled" : ""}>Install</button>`
     : a.state === "needs_newer_dereth" ? `<span class="muted small">Needs a newer Dereth</span>`
+    : a.state === "other_platform" ? `<span class="muted small">${esc(a.platforms)} only</span>`
     : `<span class="muted small">Only from Dereth</span>`;
   return pluginRow(`a:${a.source} ${a.id}`, a, button, "", pluginDetail(a));
 }

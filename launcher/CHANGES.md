@@ -10,6 +10,7 @@ section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
 - Plugins are no longer experimental.
+- Plugins that run as programs can be installed from a source.
 - The launcher can download the retail client.
 - Retail starts with Dereth's plugins and fixes; choose which fixes on the Retail page.
 

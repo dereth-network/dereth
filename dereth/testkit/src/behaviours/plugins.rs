@@ -3615,6 +3615,20 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.packages.a-package-that-runs-as-a-program-is-listed-and-installed-as-one",
+        says: "A package that runs as a program of its own is listed by a plugin source as one, \
+               with the systems it runs on, and its download is checked against both. The \
+               launcher labels it as running as a program, lists one for another system without \
+               installing it, keeps one it installs unpacked in a folder and offers the client \
+               that folder; an update the running program keeps from going in waits until the \
+               client is closed.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1848-PROGRAM-PACKAGES"),
+        station: "dereth-launch::lib::plugins::tests::a_program_from_a_source_is_kept_unpacked_its_folder_offered_and_it_is_labelled",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.peers.a-plugin-hears-its-copies-in-the-other-clients",
         says: "A message a plugin sends reaches the same plugin in every other client on the machine, with \
                the sending character, and not the sender; a world may cap how many clients it hears.",

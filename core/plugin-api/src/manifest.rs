@@ -267,9 +267,29 @@ pub struct Process {
     pub command: Vec<String>,
     /// The same on Windows, where it differs (`windows`); empty when it does not.
     pub windows: Vec<String>,
+    /// The systems it runs on (`platforms`: `windows`, `macos`, `linux`); empty for every one.
+    pub platforms: Vec<String>,
 }
 
+/// The systems a package's program can be for ([`Process::platforms`]).
+pub const PLATFORMS: &[&str] = &["windows", "macos", "linux"];
+
+/// The system this is built for, by its name in [`PLATFORMS`].
+pub const THIS_PLATFORM: &str = if cfg!(windows) {
+    "windows"
+} else if cfg!(target_os = "macos") {
+    "macos"
+} else {
+    "linux"
+};
+
 impl Process {
+    /// Whether it runs on `platform` (a name of [`PLATFORMS`]): on every one where it names none.
+    #[must_use]
+    pub fn runs_on(&self, platform: &str) -> bool {
+        self.platforms.is_empty() || self.platforms.iter().any(|p| p == platform)
+    }
+
     /// The command for this system: `windows` on Windows where it is given, else `command`.
     #[must_use]
     pub fn command(&self, on_windows: bool) -> &[String] {
@@ -316,6 +336,8 @@ pub enum ManifestError {
     UnknownCapability(String),
     /// A `game` that is not `dereth` or `auberean`.
     UnknownGame(String),
+    /// A `[process]` platform that is not `windows`, `macos` or `linux`.
+    UnknownPlatform(String),
     /// A context that is not `world`, `pregame` or `chargen`, or an empty list of them.
     BadContext(String),
     /// The entry file is not a relative path inside the package.
@@ -349,6 +371,15 @@ impl fmt::Display for ManifestError {
                 f,
                 "unknown game {s:?} (one of {})",
                 Game::ALL.map(|g| format!("{:?}", g.name())).join(", ")
+            ),
+            Self::UnknownPlatform(s) => write!(
+                f,
+                "unknown platform {s:?} (one of {})",
+                PLATFORMS
+                    .iter()
+                    .map(|p| format!("{p:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
             Self::BadContext(s) => write!(
                 f,
@@ -602,16 +633,24 @@ impl Manifest {
             }
         }
         let process = doc.get("process");
-        only_keys(process, "process", &["command", "windows"])?;
+        only_keys(process, "process", &["command", "windows", "platforms"])?;
         let process = match process {
             Value::Nil => None,
             p => {
                 let command = strings(p.get("command"), "process.command")?;
                 let windows = strings(p.get("windows"), "process.windows")?;
+                let platforms = strings(p.get("platforms"), "process.platforms")?;
                 if command.is_empty() {
                     return Err(ManifestError::Missing("process.command"));
                 }
-                Some(Process { command, windows })
+                if let Some(odd) = platforms.iter().find(|p| !PLATFORMS.contains(&p.as_str())) {
+                    return Err(ManifestError::UnknownPlatform(odd.clone()));
+                }
+                Some(Process {
+                    command,
+                    windows,
+                    platforms,
+                })
             }
         };
         Ok(Self {
@@ -1101,6 +1140,28 @@ mod tests {
         let p = m.process.expect("a process");
         assert_eq!(p.command(false), ["python3", "main.py"]);
         assert_eq!(p.command(true), ["py", "main.py"]);
+        assert!(p.runs_on("windows") && p.runs_on("linux"), "every system");
+        let only = minimal().with(
+            "process",
+            Value::map()
+                .with("command", Value::List(vec!["Sidecar.exe".into()]))
+                .with("platforms", Value::List(vec!["windows".into()])),
+        );
+        let p = Manifest::from_value(&only)
+            .expect("valid")
+            .process
+            .expect("a process");
+        assert!(p.runs_on("windows") && !p.runs_on("linux") && !p.runs_on("macos"));
+        let elsewhere = minimal().with(
+            "process",
+            Value::map()
+                .with("command", Value::List(vec!["x".into()]))
+                .with("platforms", Value::List(vec!["amiga".into()])),
+        );
+        assert_eq!(
+            Manifest::from_value(&elsewhere),
+            Err(ManifestError::UnknownPlatform("amiga".into()))
+        );
         let empty = minimal().with("process", Value::map().with("command", Value::List(vec![])));
         assert_eq!(
             Manifest::from_value(&empty),
