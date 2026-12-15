@@ -16,7 +16,7 @@ never edited by hand.
 | [../events.md](../events.md) | every event and the fields of its table, in delivery order | its tables generated from the API's schema by the test `the_specs_event_tables_are_what_the_schema_generates`; the text around them written by hand |
 | [../actions.md](../actions.md) | every action: what it sends, what ends it, its timeout and its domain | written by hand |
 | [../api.md](../api.md) | the Lua API: `on`, promises, handles, the libraries | written by hand |
-| [../wit/dereth-plugin.wit](../wit/dereth-plugin.wit), [../dereth.d.luau](../dereth.d.luau) | the compiled-plugin interface and the Luau type definitions | generated from the API's schema by the test `the_wit_interface_and_the_luau_definitions_are_what_the_schema_generates` |
+| [../wit/dereth-plugin.wit](../wit/dereth-plugin.wit), [../dereth.d.luau](../dereth.d.luau) | the compiled-plugin interface and the Luau type definitions | generated from the API's schema by the test `the_wit_interface_the_luau_definitions_and_the_frames_schema_are_what_the_schema_generates` |
 
 The [specification](../README.md) states the rules these pages list; the [guide](../guide/README.md)
 explains them with worked plugins.
