@@ -1109,6 +1109,31 @@ steps = [
     );
 }
 
+#[test]
+fn the_base_says_how_its_months_data_files_are_built_beside_the_world_file() {
+    use dereth_pack::lineage::RestoreStep;
+    let s = store();
+    s.write(
+        &w("restore.toml"),
+        b"[cell]\nbase = 1593\nsteps = [{ whole = \"cell-1999-10-09\", removes = true }]\n",
+    )
+    .unwrap();
+    let l = read(&s).unwrap();
+    let r = l.layers[0].restore.as_ref().expect("the base's restore");
+    assert_eq!(r.files["cell"].base, 1593);
+    assert_eq!(
+        r.files["cell"].steps,
+        [RestoreStep::Whole {
+            capture: "cell-1999-10-09".into(),
+            removes: true
+        }]
+    );
+    assert!(
+        l.layers[1].restore.is_none(),
+        "a patch has its own, or none"
+    );
+}
+
 struct Classes;
 
 impl RowKinds for Classes {

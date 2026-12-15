@@ -24,10 +24,10 @@
 //! A path is the file's, from the world file's folder, with `/` between its parts. A TOML file
 //! (`world.lock`, and every `*.toml`) is hashed as its parsed values written as canonical JSON, so
 //! its comments, its layout and the order of its keys change nothing; any other file is hashed as
-//! its bytes, each `\r\n` read as `\n`. The base's files are `world.lock` and `FEATURES.toml` when
-//! the world has them, then each of the base's packs in `world.toml`'s order; a patch's are its
-//! own folder's `*.toml` files (`patch.toml`, `checkpoint.toml`, `drift.toml`, `keys.toml`,
-//! `features.toml`, ...) by name, then each of its packs in `patch.toml`'s order. A pack's files
+//! its bytes, each `\r\n` read as `\n`. The base's files are `world.lock`, `FEATURES.toml` and
+//! `restore.toml` when the world has them, then each of the base's packs in `world.toml`'s order;
+//! a patch's are its own folder's `*.toml` files (`patch.toml`, `checkpoint.toml`, `drift.toml`,
+//! `keys.toml`, `features.toml`, ...) by name, then each of its packs in `patch.toml`'s order. A pack's files
 //! are every `.toml` file under its folder, its world builder's `records/` and `edits/` among them,
 //! and every file under its `art/`, by path. So a layer's digest moves when a value it serves does,
 //! its own or any layer's below, and only then: never with a comment, a note outside `art/`, the
@@ -69,7 +69,7 @@ pub const LAYER: &str = "dereth-world-layer 1";
 pub const LAND: &str = "dereth-world-land 1";
 
 /// The files at a world's root that its base reads besides `world.toml`, when they are there.
-const BASE_FILES: [&str; 2] = ["world.lock", "FEATURES.toml"];
+const BASE_FILES: [&str; 3] = ["world.lock", "FEATURES.toml", "restore.toml"];
 
 /// A pack's world builder folder of pictures and models: every file in it counts, not only its
 /// `.toml` files.

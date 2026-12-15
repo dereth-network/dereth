@@ -90,8 +90,8 @@ A path is from the world file's folder, with `/` between its parts. A TOML file 
 and every `*.toml`) is hashed as its parsed values: the SHA-256 of the whole file as canonical
 JSON, so its comments, blank lines, spacing, the order of its keys and the way a value is written
 (`0x1` or `1`, `'a'` or `"a"`) change nothing. Any other file is hashed as its bytes, each carriage
-return and line feed pair read as a line feed. The base's files are `world.lock` and
-`FEATURES.toml` when the world has them, then each base pack (`world.toml`'s `packs`) in order. A
+return and line feed pair read as a line feed. The base's files are `world.lock`,
+`FEATURES.toml` and `restore.toml` when the world has them, then each base pack (`world.toml`'s `packs`) in order. A
 patch's files are its own folder's `*.toml` files by name (`patch.toml`, `checkpoint.toml`,
 `drift.toml`, `keys.toml`, `features.toml`, `migrations.toml`, `restore.toml`, ...), then each of its packs (`patch.toml`'s `packs`)
 in order. A pack's files are every `.toml` file under its folder, its `records/` and `edits/`

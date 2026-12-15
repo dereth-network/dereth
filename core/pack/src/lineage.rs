@@ -15,6 +15,7 @@
 //! patches/<yyyy-mm>-<name>/features.toml    the game's systems it turns on or off, and the era it starts
 //! patches/<yyyy-mm>-<name>/migrations.toml  what becomes of characters' things it removes or renames
 //! patches/<yyyy-mm>-<name>/restore.toml     how its month's data files are built from a base pair and captures
+//! restore.toml                            the same, for the base's month
 //! ```
 //!
 //! ```toml
@@ -102,8 +103,9 @@
 //! reason = "Dark Thaw: the old robe is no more"
 //! ```
 //!
-//! A patch's **restore** says how its month's data files are made when the game's files of that
-//! month aren't the base's: from the base pair's file of an iteration, with records of captures of
+//! A layer's **restore** (a patch's `restore.toml` in its folder, the base's beside the world file)
+//! says how its month's data files are made when the game's files of that month aren't a base
+//! pair's: from the base pair's file of an iteration, with records of captures of
 //! that month and those around it laid over it, step by step, as a host builds it. Each data file
 //! it restores is a table; a file it names none of is the one `patch.toml` names, as without a
 //! restore. Captures are named by their ids in the archive's list of captures.
@@ -175,8 +177,8 @@ pub struct LayerDef {
     /// What becomes of characters' things the patch removes or renames (its `migrations.toml`),
     /// in the order it lists them; empty for the base and a patch with none.
     pub migrations: Vec<Migrate>,
-    /// How the patch's month's data files are built (its `restore.toml`); `None` for the base and
-    /// a patch with none.
+    /// How the layer's month's data files are built (its `restore.toml`: a patch's in its folder,
+    /// the base's beside the world file); `None` for a layer with none.
     pub restore: Option<Restore>,
 }
 
@@ -598,7 +600,7 @@ impl Lineage {
             drift: Vec::new(),
             features: None,
             migrations: Vec::new(),
-            restore: None,
+            restore: read_restore::<D>(store, &dir.join("restore.toml"))?,
         }];
         let world = Loc::new(&dir.join("world.toml"), 0);
         let mut last_date: Option<String> = None;

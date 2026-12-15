@@ -5072,3 +5072,59 @@ fn a_release_carries_a_layers_restore_recipe_and_its_digest() {
         "the layer's digest moves with its restore"
     );
 }
+
+/// A world whose base's month is restored (its `restore.toml` beside the world file): the base is
+/// checked on its month's files, carries its recipe in a release, and its digest moves with it.
+#[test]
+fn a_restored_base_is_checked_on_its_month_and_named_in_its_digest() {
+    use dereth_dat::container::PORTAL_DATFILE;
+    let dir = Scratch::new("restored-base");
+    let path = world(&dir.0, &drawn(), &[]);
+    append(&path, "\n[land]\nportal_iteration = 102\n");
+    let before = super::digest::inputs_of(&path).expect("inputs").layers[0]
+        .digest
+        .clone();
+    std::fs::write(
+        dir.0.join("restore.toml"),
+        "[portal]\nbase = 5\nsteps = [{ whole = \"portal-1999-10-09\", removes = true }]\n",
+    )
+    .expect("restore.toml");
+    let inputs = super::digest::inputs_of(&path).expect("inputs");
+    assert_ne!(
+        inputs.layers[0].digest, before,
+        "the base's digest names its restore"
+    );
+    assert_eq!(
+        inputs.layers[0]
+            .restore
+            .as_ref()
+            .map(|r| r.recipe["portal"]["base"].clone()),
+        Some(serde_json::json!(5))
+    );
+    // The February pair's portal lacks the chest's icon; the month's capture has it.
+    let dats = dir.0.join("dats");
+    dat(
+        &dats.join("base"),
+        "portal.dat",
+        PORTAL_DATFILE,
+        5,
+        &[0x0200_0001],
+    );
+    let captures = dir.0.join("captures");
+    dat(
+        &captures.join("portal-1999-10-09"),
+        "portal.dat",
+        PORTAL_DATFILE,
+        102,
+        &[0x0200_0001, 0x0600_0001],
+    );
+    let checks = super::open_with(&path, None, std::slice::from_ref(&dats), Some(&captures))
+        .expect("opened")
+        .check();
+    assert!(checks[0].errors().is_empty(), "{:?}", checks[0].errors());
+    assert!(
+        !checks[0].reports.iter().any(|r| r.contains("restore")),
+        "{:?}",
+        checks[0].reports
+    );
+}

@@ -534,8 +534,11 @@ pub struct Layers {
     pub authored_classes: Option<(u32, u32)>,
     /// What keying the next checkpoint read reads: the placements and keys so far.
     pub keying: crate::world::Keying,
-    /// The iterations of the data files the base serves, by file (`portal`, `cell`, ...).
+    /// The iterations of the data files the base serves, by file (`portal`, `cell`, ...): a file
+    /// its restore builds is the base pair's of the restore's iteration.
     pub base_iterations: BTreeMap<String, u32>,
+    /// How the base's month's data files are built (its `restore.toml`).
+    pub base_restore: Option<Restore>,
 }
 
 /// One patch: its id, its packs (each its name and its files) in load order, and which wins; and
@@ -903,7 +906,7 @@ impl Folding {
             iterations: vec![layers.base_iterations],
             written: vec![true],
             migrations: vec![Vec::new()],
-            restores: vec![None],
+            restores: vec![layers.base_restore],
             restored: BTreeMap::new(),
             kept: Vec::new(),
             dats: None,

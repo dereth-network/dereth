@@ -218,10 +218,14 @@ fn read_layers(
             Some(span)
         }
     };
-    let base_iterations = iterations_of(file.get("land"))?;
+    let mut base_iterations = iterations_of(file.get("land"))?;
     let [base, patches @ ..] = lineage.layers.as_slice() else {
         return Err("world.toml: no base layer".into());
     };
+    // A file the base's month restores is the base pair's of the restore's iteration.
+    for (name, f) in base.restore.iter().flat_map(|r| &r.files) {
+        base_iterations.insert(name.clone(), f.base);
+    }
     let first = base
         .packs
         .first()
@@ -244,6 +248,7 @@ fn read_layers(
         authored_classes,
         keying: Keying::default(),
         base_iterations,
+        base_restore: base.restore.clone(),
     };
     let mut read = Vec::new();
     let mut spawns: Vec<u32> = Vec::new();
