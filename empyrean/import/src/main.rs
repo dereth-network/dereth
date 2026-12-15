@@ -2,7 +2,8 @@
 //! and reports what the server's corrections do to one.
 //!
 //! **Depends on** `empyrean-common` and the content crate (`empyrean-content`), whose importer it
-//! runs, for `dat-overlay` on the data-file container (`dereth-dat`, `dereth-primitives`), the
+//! runs, for `dat-overlay` on the data-file container (`dereth-dat`, `dereth-primitives`), for
+//! `restore` on a month's restore writer (`dereth-restore`), the
 //! spell table's records (`dereth-assets`) and the Launch spell fixes (`empyrean-dat`), for
 //! `spawns` on the entity enums (`empyrean-entity`), for `schema` on the treasure enums a
 //! world's own loot pools name (`empyrean-tables`), for `world` on a world's rows
@@ -89,6 +90,8 @@
 //!
 //! `dat-overlay` writes a world's data overlay: see [`dat_overlay`].
 //!
+//! `restore` writes an AC1 month's restore over a base file: see [`restore`].
+//!
 //! `spawns` writes the table of what the world's spawned objects are drawn with, how many there
 //! are and where, which the art survey reads: see [`spawns`].
 //!
@@ -112,6 +115,7 @@ mod dat_overlay;
 mod fetch;
 mod fetch_repo;
 mod gdle;
+mod restore;
 mod schema;
 mod spawns;
 mod world;
@@ -237,6 +241,9 @@ fn main() -> ExitCode {
     }
     if argv.first().is_some_and(|a| a == "dat-overlay") {
         return dat_overlay::run(&argv[1..]);
+    }
+    if argv.first().is_some_and(|a| a == "restore") {
+        return restore::run(&argv[1..]);
     }
     if argv.first().is_some_and(|a| a == "spawns") {
         return run_spawns(&argv[1..]);

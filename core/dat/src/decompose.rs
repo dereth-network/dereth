@@ -22,10 +22,50 @@ use std::path::Path;
 
 use dereth_primitives::DataId;
 
+use crate::btree::BtEntry;
 use crate::container::DatFile;
 use crate::divine::ITERATION_LIST;
 use crate::error::DatError;
 use crate::overlay::{self, OverlayError, OverlayWriter};
+
+/// A world's records as the tool reads them: a data file of its own ([`DatFile`], read without any
+/// overlay over it), or a world put together from the records of several.
+pub trait WorldRecords {
+    /// Every record's entry, ascending by id.
+    fn entries(&self) -> Vec<(DataId, BtEntry)>;
+    /// The entry of the record `id`, when the world has it.
+    fn entry(&self, id: DataId) -> Option<BtEntry>;
+    /// The record `id`'s bytes.
+    ///
+    /// # Errors
+    /// The record is not there, or will not read.
+    fn read(&self, id: DataId) -> Result<Vec<u8>, DatError>;
+    /// The world's iteration list.
+    fn iterations(&self) -> Vec<u32>;
+    /// Whether the record `id` is known to be the base's own, so its bytes need no comparing.
+    fn is_base(&self, id: DataId) -> bool {
+        let _ = id;
+        false
+    }
+}
+
+impl WorldRecords for DatFile {
+    fn entries(&self) -> Vec<(DataId, BtEntry)> {
+        self.base_entries().map(|(id, e)| (id, *e)).collect()
+    }
+
+    fn entry(&self, id: DataId) -> Option<BtEntry> {
+        self.base_entry(id).copied()
+    }
+
+    fn read(&self, id: DataId) -> Result<Vec<u8>, DatError> {
+        DatFile::read(self, id)
+    }
+
+    fn iterations(&self) -> Vec<u32> {
+        overlay::base_iterations(self)
+    }
+}
 
 /// Which iterations the overlay carries.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -73,10 +113,17 @@ fn compared(id: DataId) -> bool {
 /// # Errors
 /// A record of either file that will not read.
 pub fn diff(base: &DatFile, world: &DatFile) -> Result<Diff, DatError> {
+    diff_of(base, &world.base())
+}
+
+/// [`diff`] of any world's records over `base`.
+///
+/// # Errors
+/// A record of either that will not read.
+pub fn diff_of(base: &DatFile, world: &dyn WorldRecords) -> Result<Diff, DatError> {
     let base = base.base();
-    let world = world.base();
     let mut d = Diff::default();
-    for (id, w) in world.base_entries() {
+    for (id, w) in world.entries() {
         if !compared(id) {
             continue;
         }
@@ -85,6 +132,7 @@ pub fn diff(base: &DatFile, world: &DatFile) -> Result<Diff, DatError> {
                 d.added.push(id.raw());
                 d.bytes += u64::from(w.size);
             }
+            Some(_) if world.is_base(id) => {}
             Some(b) => {
                 let differ = b.size != w.size || base.read(id)? != world.read(id)?;
                 if differ {
@@ -101,7 +149,7 @@ pub fn diff(base: &DatFile, world: &DatFile) -> Result<Diff, DatError> {
     }
     d.removed = base
         .base_entries()
-        .filter(|(id, _)| compared(*id) && world.base_entry(*id).is_none())
+        .filter(|(id, _)| compared(*id) && world.entry(*id).is_none())
         .map(|(id, _)| id.raw())
         .collect();
     Ok(d)
@@ -177,12 +225,38 @@ pub fn write(
     cell: bool,
     iterations: Iterations,
 ) -> Result<u32, OverlayError> {
+    write_of(
+        base,
+        &world.base(),
+        diff,
+        path,
+        base_name,
+        world_key,
+        cell,
+        iterations,
+    )
+}
+
+/// [`write()`] of any world's records over `base`.
+///
+/// # Errors
+/// As [`write()`].
+#[allow(clippy::too_many_arguments)]
+pub fn write_of(
+    base: &DatFile,
+    world: &dyn WorldRecords,
+    diff: &Diff,
+    path: &Path,
+    base_name: &str,
+    world_key: &str,
+    cell: bool,
+    iterations: Iterations,
+) -> Result<u32, OverlayError> {
     let base = base.base();
-    let world = world.base();
     if path.is_file() {
         std::fs::remove_file(path).map_err(DatError::from)?;
     }
-    let world_list = overlay::base_iterations(&world);
+    let world_list = world.iterations();
     let revision = match iterations {
         Iterations::Revision => revision_over(&base),
         Iterations::World => world_list.iter().copied().max().unwrap_or(0),
@@ -195,7 +269,7 @@ pub fn write(
     }
     for id in diff.added.iter().chain(&diff.changed) {
         let id = DataId(*id);
-        let e = *world.base_entry(id).ok_or(DatError::NotFound(id))?;
+        let e = world.entry(id).ok_or(DatError::NotFound(id))?;
         let bytes = world.read(id)?;
         // A file from before Throne of Destiny records no version; the writer needs one.
         let version = u16::try_from(e.bits >> 16).unwrap_or(1).max(1);

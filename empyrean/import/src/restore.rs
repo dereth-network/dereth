@@ -1,0 +1,323 @@
+//! `empyrean-import restore`: an AC1 month's restore, its data file put together over a base file
+//! from the captures that witness the month, written as the overlay a host lays over the base.
+//!
+//! ```text
+//! empyrean-import restore --base <file> --out <dir> --world-key <name> STEP... [--held <file>...]
+//!     [--verify <file>]
+//!     STEP: --whole <file> | --whole-removing <file> | --partial <file> | --adds <file>
+//!         | --up-to <iteration>
+//! ```
+//!
+//! `--base` is one file of the base pair (the portal or the cell file, either layout); its name
+//! says which overlay container is written in `--out`. The steps run in the order given
+//! ([`dereth_restore`]):
+//! - `--whole`: a capture of the whole file, whose records are the month's; a record it lacks keeps
+//!   the version it had. `--whole-removing`: the same, and a record it lacks is gone that month.
+//! - `--partial`: a capture holding only what one player was sent; a stale copy of a version the
+//!   month already moved past is skipped.
+//! - `--adds`: a later capture's added records, but no landblock info carrying statics or
+//!   buildings; a block gaining an info has its land's flag for one set.
+//! - `--up-to`: every record at its newest version among the base's and those of the files given
+//!   with `--held`, no later than the iteration, for files from Throne of Destiny on.
+//!
+//! Each step prints what it did, and the overlay what it holds. `--world-key` is the world the
+//! overlay names. `--verify` then lays the overlay over the base and compares what reads through it
+//! with the file given (a capture of the whole file for the month): every record of either, but
+//! the files' own iteration lists, read the same, or the first differences are listed. Exit status
+//! 0 when the overlay is written (and verified), 1 when it doesn't read as the file to verify
+//! against, 2 for a usage or input error.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use dereth_dat::overlay::OverlayDir;
+use dereth_dat::{ClassicDat, DatFile, ModernDat};
+use dereth_restore::Composer;
+
+fn usage() -> ExitCode {
+    eprintln!(
+        "usage: empyrean-import restore --base <file> --out <dir> --world-key <name> \
+         (--whole <file> | --whole-removing <file> | --partial <file> | --adds <file> | \
+         --up-to <iteration>)... [--held <file>...] [--verify <file>]"
+    );
+    ExitCode::from(2)
+}
+
+/// One step, as the command line gives it.
+enum Arg {
+    Whole(PathBuf, bool),
+    Partial(PathBuf),
+    Adds(PathBuf),
+    UpTo(u32),
+}
+
+/// The overlay target the base file `name` lies under.
+fn target(name: &str) -> Option<ModernDat> {
+    ModernDat::ALL
+        .iter()
+        .copied()
+        .find(|t| name.eq_ignore_ascii_case(t.file_name()))
+        .or_else(|| {
+            [
+                (ClassicDat::Portal, ModernDat::Portal),
+                (ClassicDat::Cell, ModernDat::Cell),
+            ]
+            .into_iter()
+            .find(|(c, _)| name.eq_ignore_ascii_case(c.file_name()))
+            .map(|(_, t)| t)
+        })
+}
+
+fn fail(what: impl std::fmt::Display) -> ExitCode {
+    eprintln!("empyrean-import restore: {what}");
+    ExitCode::from(2)
+}
+
+/// Run the subcommand over its arguments.
+pub fn run(args: &[String]) -> ExitCode {
+    let (mut base, mut out, mut key, mut verify) = (None, None, None, None);
+    let mut steps = Vec::new();
+    let mut held = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let Some(v) = it.next().cloned() else {
+            return usage();
+        };
+        match a.as_str() {
+            "--base" => base = Some(PathBuf::from(v)),
+            "--out" => out = Some(PathBuf::from(v)),
+            "--world-key" => key = Some(v),
+            "--whole" => steps.push(Arg::Whole(v.into(), false)),
+            "--whole-removing" => steps.push(Arg::Whole(v.into(), true)),
+            "--partial" => steps.push(Arg::Partial(v.into())),
+            "--adds" => steps.push(Arg::Adds(v.into())),
+            "--held" => held.push(PathBuf::from(v)),
+            "--verify" => verify = Some(PathBuf::from(v)),
+            "--up-to" => match v.parse() {
+                Ok(i) => steps.push(Arg::UpTo(i)),
+                Err(_) => return usage(),
+            },
+            _ => return usage(),
+        }
+    }
+    let (Some(base), Some(out), Some(key)) = (base, out, key) else {
+        return usage();
+    };
+    if steps.is_empty() {
+        return usage();
+    }
+    let name = base
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let Some(target) = target(&name) else {
+        return fail(format!("{name} is not a portal or cell file"));
+    };
+    let dir = match OverlayDir::new(&out) {
+        Ok(d) => d,
+        Err(e) => return fail(e),
+    };
+    // Every file is opened before the first step, so a missing one stops the run before any work.
+    let open = |p: &PathBuf| DatFile::open(p).map_err(|e| format!("{}: {e}", p.display()));
+    let base_file = match open(&base) {
+        Ok(f) => f,
+        Err(e) => return fail(e),
+    };
+    let mut files = Vec::new();
+    for s in &steps {
+        if let Arg::Whole(p, _) | Arg::Partial(p) | Arg::Adds(p) = s {
+            match open(p) {
+                Ok(f) => files.push(f),
+                Err(e) => return fail(e),
+            }
+        }
+    }
+    let mut held_files = Vec::new();
+    for p in &held {
+        match open(p) {
+            Ok(f) => held_files.push(f),
+            Err(e) => return fail(e),
+        }
+    }
+    let cell = target == ModernDat::Cell;
+    let mut month = Composer::new(&base_file, cell);
+    let mut next = files.iter();
+    for s in &steps {
+        let (what, done) = match s {
+            Arg::Whole(p, removes) => (
+                format!(
+                    "{} {}",
+                    if *removes { "whole, removing" } else { "whole" },
+                    p.display()
+                ),
+                month
+                    .whole(next.next().expect("opened"), *removes)
+                    .map_err(|e| e.to_string()),
+            ),
+            Arg::Partial(p) => (
+                format!("partial {}", p.display()),
+                month
+                    .partial(next.next().expect("opened"))
+                    .map_err(|e| e.to_string()),
+            ),
+            Arg::Adds(p) => (
+                format!("adds {}", p.display()),
+                month
+                    .adds(next.next().expect("opened"))
+                    .map_err(|e| e.to_string()),
+            ),
+            Arg::UpTo(i) => (
+                format!("up to iteration {i} over {} file(s)", held_files.len()),
+                month
+                    .up_to(&held_files.iter().collect::<Vec<_>>(), *i)
+                    .map_err(|e| e.to_string()),
+            ),
+        };
+        match done {
+            Ok(step) => println!(
+                "{what}: {} taken, {} removed, {} stale skipped, {} infos withheld, {} land flags set",
+                step.taken, step.removed, step.stale, step.withheld, step.flagged
+            ),
+            Err(e) => return fail(format!("{what}: {e}")),
+        }
+    }
+    let path = dir.container(target);
+    match month.write(&path, &name, &key) {
+        Ok(d) => {
+            println!(
+                "{} -> {}: {} added, {} changed, {} removed; {} bytes",
+                name,
+                path.display(),
+                d.added.len(),
+                d.changed.len(),
+                d.removed.len(),
+                d.bytes
+            );
+        }
+        Err(e) => return fail(format!("{name}: {e}")),
+    }
+    let Some(against) = verify else {
+        return ExitCode::SUCCESS;
+    };
+    match differences(&base_file, &path, &key, &against) {
+        Ok((same, differ)) if differ.is_empty() => {
+            println!("verified: {same} record(s) read as {}'s", against.display());
+            ExitCode::SUCCESS
+        }
+        Ok((same, differ)) => {
+            println!(
+                "NOT as {}: {same} record(s) read the same, {} do not; the first:",
+                against.display(),
+                differ.len()
+            );
+            for d in differ.iter().take(20) {
+                println!("  {d}");
+            }
+            ExitCode::from(1)
+        }
+        Err(e) => fail(format!("verify: {e}")),
+    }
+}
+
+/// Lay the overlay at `path` over `base` and compare every record with the file `against`: how
+/// many read the same, and each that doesn't, said in words. The files' iteration lists and an
+/// overlay's own records are not compared.
+fn differences(
+    base: &DatFile,
+    path: &Path,
+    key: &str,
+    against: &Path,
+) -> Result<(usize, Vec<String>), String> {
+    let layer = dereth_dat::overlay::Layer::over(
+        base,
+        DatFile::open(path).map_err(|e| e.to_string())?,
+        Some(key),
+    )
+    .map_err(|e| e.to_string())?;
+    let laid = base.layered(std::sync::Arc::new(layer));
+    let want = DatFile::open(against).map_err(|e| format!("{}: {e}", against.display()))?;
+    let own = |id: dereth_primitives::DataId| {
+        id == dereth_dat::ITERATION_LIST || dereth_dat::overlay::is_reserved(id)
+    };
+    let ids: std::collections::BTreeSet<u32> = laid
+        .iter_ids()
+        .chain(want.iter_ids())
+        .filter(|id| !own(*id))
+        .map(|id| id.raw())
+        .collect();
+    let (mut same, mut differ) = (0, Vec::new());
+    for id in ids {
+        let id = dereth_primitives::DataId(id);
+        match (laid.read(id).ok(), want.read(id).ok()) {
+            (Some(a), Some(b)) if a == b => same += 1,
+            (Some(_), Some(_)) => differ.push(format!("{:08X}: another version", id.raw())),
+            (Some(_), None) => differ.push(format!(
+                "{:08X}: the restore has it, the file not",
+                id.raw()
+            )),
+            (None, Some(_)) => differ.push(format!(
+                "{:08X}: the file has it, the restore not",
+                id.raw()
+            )),
+            (None, None) => {}
+        }
+    }
+    Ok((same, differ))
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (checks formats, geometry, numeric contracts or repository tools)
+
+    use std::process::ExitCode;
+
+    use dereth_dat::testing::{classic_container, ScratchDir};
+
+    fn cell(dir: &std::path::Path, folder: &str, records: &[(u32, &[u8])]) -> String {
+        let records: Vec<(u32, Vec<u8>)> =
+            records.iter().map(|(id, b)| (*id, b.to_vec())).collect();
+        std::fs::create_dir_all(dir.join(folder)).expect("a folder");
+        let path = dir.join(folder).join("cell.dat");
+        std::fs::write(&path, classic_container(0x100, 1, &records)).expect("written");
+        path.display().to_string()
+    }
+
+    #[test]
+    fn a_month_from_its_whole_capture_reads_as_the_capture_and_not_as_another_file() {
+        let scratch = ScratchDir::new("restore-command").expect("scratch");
+        let d = scratch.path();
+        let base = cell(d, "base", &[(1, b"a-base"), (2, b"b-base"), (3, b"c-base")]);
+        let month = cell(
+            d,
+            "month",
+            &[(1, b"a-month"), (2, b"b-base"), (4, b"d-month")],
+        );
+        let out = d.join("restore").display().to_string();
+        let run = |verify: &str| {
+            let args: Vec<String> = [
+                "--base",
+                &base,
+                "--out",
+                &out,
+                "--world-key",
+                "a month",
+                "--whole-removing",
+                &month,
+                "--verify",
+                verify,
+            ]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+            super::run(&args)
+        };
+        assert_eq!(run(&month), ExitCode::SUCCESS);
+        assert_eq!(run(&base), ExitCode::from(1));
+        assert!(d.join("restore").join("overlay_cell.dat").is_file());
+        assert_eq!(
+            super::run(&["--base".to_owned(), base.clone()]),
+            ExitCode::from(2),
+            "no step, no output"
+        );
+    }
+}

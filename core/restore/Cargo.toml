@@ -1,0 +1,22 @@
+[package]
+name = "dereth-restore"
+description = "An AC1 month's restore: the records the month's data files held that a base pair doesn't, put together from the captures that witness the month, written as an overlay over the base."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+# Every test is a `#[cfg(test)]` module beside the code it tests, over files the tests write.
+autotests = false
+
+[dependencies]
+dereth-assets.workspace = true
+dereth-dat.workspace = true
+dereth-primitives.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+dereth-dat = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

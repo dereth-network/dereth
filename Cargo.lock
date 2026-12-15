@@ -2530,6 +2530,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dereth-restore"
+version = "0.0.0"
+dependencies = [
+ "dereth-assets",
+ "dereth-dat",
+ "dereth-primitives",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "dereth-retail-start"
 version = "0.1.0"
 dependencies = [
@@ -3145,6 +3155,7 @@ dependencies = [
  "dereth-pack",
  "dereth-physics",
  "dereth-primitives",
+ "dereth-restore",
  "dereth-world-release",
  "empyrean-common",
  "empyrean-content",

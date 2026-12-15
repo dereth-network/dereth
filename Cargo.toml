@@ -39,6 +39,9 @@ members = [
     "core/audio",
     "core/client-sdk",
     "core/navigation",
+    # An AC1 month's restore: its records over a base pair, put together from the captures that
+    # witness the month and written as an overlay.
+    "core/restore",
     # A world's places read from its world database: the documents a server publishes and a
     # launcher builds from the public database of a world's era.
     "core/world-places",
@@ -357,6 +360,7 @@ dereth-web = { path = "dereth/web" }
 dereth-web-store = { path = "dereth/web/store" }
 dereth-web-dev = { path = "tools/web-dev" }
 dereth-web-relay = { path = "tools/web-relay" }
+dereth-restore = { path = "core/restore" }
 dereth-world-places = { path = "core/world-places" }
 dereth-world-release = { path = "core/world-release" }
 dereth-places = { path = "tools/places", default-features = false }

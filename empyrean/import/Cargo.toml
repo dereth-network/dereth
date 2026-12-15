@@ -24,6 +24,7 @@ dereth-primitives.workspace = true
 dereth-assets.workspace = true
 empyrean-dat.workspace = true
 dereth-pack.workspace = true
+dereth-restore.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 # `fetch`: downloading ACE-World's release over HTTPS (rustls with its ring provider and the
