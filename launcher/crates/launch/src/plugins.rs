@@ -219,6 +219,9 @@ pub struct Release {
     /// Whether it runs as a program of its own (`[process]`): kept unpacked, its folder offered.
     #[serde(default)]
     pub program: bool,
+    /// The player's files it offers to import into its data folder (`[[import]]`).
+    #[serde(default)]
+    pub imports: Vec<import::ImportRecord>,
 }
 
 /// One installed plugin. It updates on its own only as the setting says ([`AutoUpdate`]); an
@@ -1092,6 +1095,36 @@ impl<K: Keep> Shelf<K> {
         self.save_sources()
     }
 
+    /// Plugin `id`'s import `index`: the local plugin's in `folder` when one is named, else the
+    /// installed one's. [`import::run`] carries it out.
+    ///
+    /// # Errors
+    /// No such plugin or import, in words for the page.
+    pub fn import_of(
+        &self,
+        id: &str,
+        folder: Option<&Path>,
+        index: usize,
+    ) -> Result<import::ImportRecord, String> {
+        let records: Vec<import::ImportRecord> = match folder {
+            Some(folder) => self
+                .local_plugins()
+                .into_iter()
+                .find(|l| l.folder == folder && l.id() == Some(id))
+                .and_then(|l| l.manifest.ok())
+                .map(|m| m.imports.iter().map(import::ImportRecord::of).collect())
+                .ok_or_else(|| format!("{id} is not in {}", folder.display()))?,
+            None => self
+                .get(id)
+                .map(|p| p.release.imports.clone())
+                .ok_or_else(|| format!("{id} is not installed"))?,
+        };
+        records
+            .into_iter()
+            .nth(index)
+            .ok_or_else(|| format!("{id} offers no such import"))
+    }
+
     /// The plugins in the folders on this computer, read from disk now, folder by folder in the
     /// list's order. Of two with one id, the first is loaded; a plugin found under two folders on
     /// the list is listed once.
@@ -1450,6 +1483,7 @@ fn checked_release(entry: &Entry, zip: &[u8]) -> Result<Release, PluginError> {
         notes: entry.notes.clone(),
         size: u64::try_from(zip.len()).ok(),
         program: m.process.is_some(),
+        imports: m.imports.iter().map(import::ImportRecord::of).collect(),
     })
 }
 
@@ -1695,6 +1729,8 @@ pub struct InstalledView {
     pub program: bool,
     /// Its new files wait for its program, running in the client, to end.
     pub waits_for_the_client: bool,
+    /// The imports it offers whose folder is on this computer.
+    pub imports: Vec<import::ImportView>,
 }
 
 impl InstalledView {
@@ -1725,6 +1761,7 @@ impl InstalledView {
             local_in_its_place: false,
             program: r.program,
             waits_for_the_client: false,
+            imports: import::offered(&r.imports, &|n| std::env::var_os(n)),
         }
     }
 }
@@ -1760,6 +1797,8 @@ pub struct LocalView {
     pub tool_problem: Option<String>,
     /// It runs as a program of its own.
     pub program: bool,
+    /// The imports it offers whose folder is on this computer.
+    pub imports: Vec<import::ImportView>,
 }
 
 impl LocalView {
@@ -1798,6 +1837,7 @@ impl LocalView {
             id_taken: false,
             tool_problem: None,
             program: false,
+            imports: Vec::new(),
         }
     }
 
@@ -1820,6 +1860,8 @@ impl LocalView {
                 v.in_place_of_installed = l.loaded && installed;
                 v.id_taken = !l.loaded;
                 v.program = m.process.is_some();
+                let records: Vec<_> = m.imports.iter().map(import::ImportRecord::of).collect();
+                v.imports = import::offered(&records, &|n| std::env::var_os(n));
             }
             Err(e) => v.problem = Some(format!("Its plugin.toml does not read: {e}")),
         }
@@ -1847,6 +1889,8 @@ pub struct PluginsView {
     pub auto_update: AutoUpdate,
     pub first_party: &'static str,
 }
+
+pub mod import;
 
 #[cfg(test)]
 mod tests;

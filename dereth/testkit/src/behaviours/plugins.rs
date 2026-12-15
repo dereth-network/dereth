@@ -3629,6 +3629,20 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.packages.a-plugin-imports-the-players-files-it-declares-at-their-word",
+        says: "A plugin's manifest may declare sets of the player's own files it can use \
+               (`[[import]]`): a name, the folders they may be in, the folder in its data folder \
+               they go into, and the kinds of file. The launcher offers each whose folder is on \
+               the computer, and copies only when the player asks: the folder's files of those \
+               kinds, keeping their places, never moving, linking or deleting one, following no \
+               link, and replacing a file already there only with a newer one.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1858-IMPORT"),
+        station: "dereth-launch::lib::plugins::tests::an_installed_plugin_offers_its_imports_whose_folders_are_here_and_imports_them_on_asking",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.peers.a-plugin-hears-its-copies-in-the-other-clients",
         says: "A message a plugin sends reaches the same plugin in every other client on the machine, with \
                the sending character, and not the sender; a world may cap how many clients it hears.",

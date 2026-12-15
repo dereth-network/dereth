@@ -257,6 +257,9 @@ pub struct Manifest {
     /// How to start the plugin as a program of its own (`[process]`), when it runs in its own
     /// process rather than in one of the host's engines.
     pub process: Option<Process>,
+    /// The player's files it offers to import into its data folder (`[[import]]`), each at the
+    /// player's word.
+    pub imports: Vec<Import>,
 }
 
 /// How a plugin that runs in its own process is started (`[process]`): the program and its
@@ -269,6 +272,112 @@ pub struct Process {
     pub windows: Vec<String>,
     /// The systems it runs on (`platforms`: `windows`, `macos`, `linux`); empty for every one.
     pub platforms: Vec<String>,
+}
+
+/// A set of the player's files a plugin offers to import into its data folder (`[[import]]`): the
+/// launcher copies them there when the player asks, and never moves, links or deletes any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Import {
+    /// What the files are, as the player is shown it (`name`).
+    pub name: String,
+    /// The folders they may be in, as written (`from`): an absolute path, or one starting with
+    /// `%APPDATA%`, `%LOCALAPPDATA%` or `~` (the player's home). The first that exists is used.
+    pub from: Vec<String>,
+    /// The folder in the plugin's data folder they are copied into (`into`), a relative path.
+    pub into: String,
+    /// The kinds of file copied, by extension, lower-case and without the dot (`kinds`); every
+    /// kind when empty.
+    pub kinds: Vec<String>,
+}
+
+/// The most `[[import]]` tables a manifest may hold.
+pub const MAX_IMPORTS: usize = 16;
+
+/// The places an import's `from` folder may start, besides an absolute path.
+pub const IMPORT_ROOTS: &[&str] = &["%APPDATA%", "%LOCALAPPDATA%", "~"];
+
+/// Whether `from` is a folder an import may name: absolute, or under one of [`IMPORT_ROOTS`], and
+/// with no `..` in it.
+#[must_use]
+pub fn is_import_folder(from: &str) -> bool {
+    let rooted = IMPORT_ROOTS.iter().any(|r| {
+        from.strip_prefix(r)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '\\']))
+    });
+    let b = from.as_bytes();
+    let absolute = from.starts_with('/')
+        || (b.len() >= 3
+            && b[0].is_ascii_alphabetic()
+            && b[1] == b':'
+            && matches!(b[2], b'/' | b'\\'));
+    (rooted || absolute) && !from.split(['/', '\\']).any(|c| c == "..")
+}
+
+/// The import tables of a manifest's `import` key.
+fn imports(v: &Value) -> Result<Vec<Import>, ManifestError> {
+    let tables = match v {
+        Value::Nil => return Ok(Vec::new()),
+        Value::List(l) => l,
+        _ => {
+            return Err(ManifestError::WrongType {
+                key: "import".into(),
+                expected: "a list of tables ([[import]])",
+            })
+        }
+    };
+    if tables.len() > MAX_IMPORTS {
+        return Err(ManifestError::BadImport(format!(
+            "more than {MAX_IMPORTS} [[import]] tables"
+        )));
+    }
+    let mut out = Vec::new();
+    for (i, t) in tables.iter().enumerate() {
+        let n = i + 1;
+        if t.as_map().is_none() {
+            return Err(ManifestError::BadImport(format!(
+                "import {n} is not a table"
+            )));
+        }
+        only_keys(t, "import", &["name", "from", "into", "kinds"])?;
+        let name = t.get("name").as_str().unwrap_or_default().trim().to_owned();
+        if name.is_empty() {
+            return Err(ManifestError::BadImport(format!("import {n} has no name")));
+        }
+        let from = strings(t.get("from"), "import.from")?;
+        if from.is_empty() {
+            return Err(ManifestError::BadImport(format!(
+                "{name:?} names no folder to import from"
+            )));
+        }
+        if let Some(odd) = from.iter().find(|f| !is_import_folder(f)) {
+            return Err(ManifestError::BadImport(format!(
+                "{name:?}: {odd:?} is not an absolute folder, nor one under %APPDATA%, %LOCALAPPDATA% or ~"
+            )));
+        }
+        let into = t.get("into").as_str().unwrap_or_default().to_owned();
+        if !is_package_path(&into) {
+            return Err(ManifestError::BadImport(format!(
+                "{name:?}: into {into:?} is not a folder inside the plugin's data folder"
+            )));
+        }
+        let mut kinds = Vec::new();
+        for k in strings(t.get("kinds"), "import.kinds")? {
+            let k = k.strip_prefix('.').unwrap_or(&k).to_ascii_lowercase();
+            if k.is_empty() || k.len() > 16 || !k.chars().all(|c| c.is_ascii_alphanumeric()) {
+                return Err(ManifestError::BadImport(format!(
+                    "{name:?}: {k:?} is not a file extension"
+                )));
+            }
+            kinds.push(k);
+        }
+        out.push(Import {
+            name,
+            from,
+            into,
+            kinds,
+        });
+    }
+    Ok(out)
 }
 
 /// The systems a package's program can be for ([`Process::platforms`]).
@@ -342,6 +451,8 @@ pub enum ManifestError {
     BadContext(String),
     /// The entry file is not a relative path inside the package.
     BadEntry(String),
+    /// An `[[import]]` table breaks a rule; the text says which.
+    BadImport(String),
 }
 
 impl fmt::Display for ManifestError {
@@ -386,6 +497,7 @@ impl fmt::Display for ManifestError {
                 "contexts: {s} (each one of \"world\", \"pregame\", \"chargen\"; at least one)"
             ),
             Self::BadEntry(s) => write!(f, "entry {s:?} is not a relative path inside the package"),
+            Self::BadImport(s) => f.write_str(s),
         }
     }
 }
@@ -411,6 +523,7 @@ const TOP_KEYS: &[&str] = &[
     "replaces",
     "ubscript",
     "process",
+    "import",
 ];
 
 fn string(doc: &Value, key: &'static str, required: bool) -> Result<Option<String>, ManifestError> {
@@ -663,6 +776,7 @@ impl Manifest {
             contexts,
             replaces,
             process,
+            imports: imports(doc.get("import"))?,
             description: string(doc, "description", false)?.unwrap_or_default(),
             authors: strings(doc.get("authors"), "authors")?,
             license: string(doc, "license", false)?.unwrap_or_default(),
@@ -730,6 +844,7 @@ impl Manifest {
             replaces: Vec::new(),
             ubscript: true,
             process: None,
+            imports: Vec::new(),
         }
     }
 
@@ -1123,6 +1238,79 @@ mod tests {
             "unknown game \"ac2\" (one of \"dereth\", \"auberean\")"
         );
         assert!(Manifest::from_value(&minimal().with("game", true)).is_err());
+    }
+
+    /// Behaviour: plugins.packages.a-plugin-imports-the-players-files-it-declares-at-their-word
+    #[test]
+    fn an_import_table_names_its_files_their_folders_and_where_they_go() {
+        let table = |from: &[&str], into: &str| {
+            Value::map()
+                .with("name", "Profiles")
+                .with(
+                    "from",
+                    Value::List(from.iter().map(|f| (*f).into()).collect()),
+                )
+                .with("into", into)
+                .with("kinds", Value::List(vec![".JSON".into(), "txt".into()]))
+        };
+        let doc = minimal().with(
+            "import",
+            Value::List(vec![table(
+                &["%APPDATA%\\Tool\\profiles", "~/.tool/profiles", "C:\\Tool"],
+                "profiles/old",
+            )]),
+        );
+        let m = Manifest::from_value(&doc).expect("valid");
+        assert_eq!(
+            m.imports,
+            [super::Import {
+                name: "Profiles".into(),
+                from: vec![
+                    "%APPDATA%\\Tool\\profiles".into(),
+                    "~/.tool/profiles".into(),
+                    "C:\\Tool".into()
+                ],
+                into: "profiles/old".into(),
+                kinds: vec!["json".into(), "txt".into()],
+            }]
+        );
+        assert!(Manifest::from_value(&minimal())
+            .expect("valid")
+            .imports
+            .is_empty());
+        // A relative folder, one that climbs out, or an `into` outside the data folder is refused.
+        for (from, into) in [
+            ("tool/profiles", "p"),
+            ("%APPDATA%/../secrets", "p"),
+            ("%APPDATAX%/x", "p"),
+            ("~/x", "../p"),
+            ("~/x", "/p"),
+            ("~/x", ""),
+        ] {
+            let doc = minimal().with("import", Value::List(vec![table(&[from], into)]));
+            assert!(
+                matches!(Manifest::from_value(&doc), Err(ManifestError::BadImport(_))),
+                "{from} {into}"
+            );
+        }
+        let nameless = minimal().with(
+            "import",
+            Value::List(vec![Value::map()
+                .with("from", Value::List(vec!["~".into()]))
+                .with("into", "p")]),
+        );
+        assert!(matches!(
+            Manifest::from_value(&nameless),
+            Err(ManifestError::BadImport(_))
+        ));
+        let odd = minimal().with(
+            "import",
+            Value::List(vec![table(&["~"], "p").with("move", true)]),
+        );
+        assert!(matches!(
+            Manifest::from_value(&odd),
+            Err(ManifestError::UnknownKey(_))
+        ));
     }
 
     #[test]

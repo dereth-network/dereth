@@ -38,6 +38,12 @@ exclude = ["dereth-headless"]     # hosts (by host.name) it does not run in
 
 [net]                             # optional, with the net.http permission
 domains = ["example.org"]         # the hosts its HTTPS requests may reach, and their subdomains
+
+[[import]]                        # optional, any number up to 16: the player's files it offers to import
+name = "Profiles"                 # what they are, as the player is shown it
+from = ["%APPDATA%/OldTool/profiles", "~/OldTool/profiles"]  # where they may be; the first found
+into = "profiles"                 # the folder in its data folder they are copied into
+kinds = ["json"]                  # optional: the file extensions copied; every kind when absent
 ```
 
 ## Rules
@@ -100,6 +106,16 @@ domains = ["example.org"]         # the hosts its HTTPS requests may reach, and 
   another refuses it. A host starts one as it is enabled, and only from a folder: one the player
   names, or the folder the launcher unpacks a package it installed into. A host that starts no
   programs refuses the package.
+
+- `import`: sets of the player's own files the plugin can use, such as another program's
+  profiles, which Dereth's launcher offers to copy into the plugin's data folder. Each has a
+  `name`, the folders they may be in (`from`: an absolute path, or one starting with
+  `%APPDATA%`, `%LOCALAPPDATA%` or `~`, the player's home; no `..`), the folder in the data
+  folder they go into (`into`) and, optionally, the extensions copied (`kinds`). The launcher
+  shows an Import button for each whose folder is on the computer, with that folder, and copies
+  only when the player presses it. It copies the folder's files and the folders in it, never
+  moves, links or deletes one, and replaces a file already there only with a newer one. It
+  follows no link and skips names that start with a dot.
 
 **A script's folder.** A folder holding `index.lua` and no `plugin.toml` is a script written for
 UtilityBelt's scripting, and a package: its manifest is the host's, the id `ubscript.<the

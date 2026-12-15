@@ -254,7 +254,8 @@
     auto_update: "first_party",
     installed: [
       kept(FIRST_PARTY, "network.dereth.xpmeter", "0.1.0"),
-      kept(OTHER_SOURCE, "io.github.someone.hunter", "2.0.0", { permissions: ["act.interactive", "auto.combat", "auto.nav"], released: "2026-10-02", notes: "Buffs before each fight.", size: 39950 }),
+      kept(OTHER_SOURCE, "io.github.someone.hunter", "2.0.0", { permissions: ["act.interactive", "auto.combat", "auto.nav"], released: "2026-10-02", notes: "Buffs before each fight.", size: 39950,
+        imports: [{ index: 0, name: "Hunting profiles", from: "C:\\Users\\you\\AppData\\Roaming\\OldHunter\\profiles" }] }),
       kept(OTHER_SOURCE, "io.github.someone.prices", "1.0.3", { released: "2026-10-11", notes: "", size: 11980 }),
     ],
   };
@@ -845,6 +846,7 @@
     },
     install_plugin: ({ source, id }) => { const e = installFrom(source, id); return `Installed ${e.name} ${e.version}.`; },
     update_plugin: ({ id }) => { const p = pluginsState.installed.find((x) => x.id === id); const e = installFrom(p.source, id); return `Updated ${e.name} to ${e.version}.`; },
+    import_plugin_files: () => "Hunting profiles: copied 12 files; 3 files already up to date.",
     remove_plugin: ({ id }) => { pluginsState.installed = pluginsState.installed.filter((p) => p.id !== id); },
     set_plugin_updates: ({ setting }) => { pluginsState.auto_update = setting; },
     // The system's folder picker, standing in: each time the next of the folders it offers.

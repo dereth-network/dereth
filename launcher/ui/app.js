@@ -2857,6 +2857,13 @@ function updateLine(u) {
   return `<div class="sub">Update ${esc(u.to)} is ready.${asks.length ? ` <span class="warn">It also asks for ${esc(asks.join(", "))}.</span>` : ""}</div>`;
 }
 
+// The player's files a plugin offers to import into its data folder, each with the folder they
+// would come from and its Import button; `folder` names a local plugin's own folder.
+function importLines(x, busy, folder) {
+  return (x.imports || []).map((i) => `<div class="plugin-location"><b>IMPORT</b><span class="path">${esc(i.name)}: ${esc(i.from)}</span>
+      <span class="btns"><button class="btn" data-plugin-import="${esc(x.id)}" data-plugin-import-index="${i.index}" data-plugin-import-folder="${esc(folder || "")}" ${busy ? "disabled" : ""}>Import</button></span></div>`).join("");
+}
+
 function installedRow(x, busy) {
   const u = x.update;
   const local = (x.local_in_its_place ? `<div class="sub">The local one is loaded in its place.</div>` : "")
@@ -2864,7 +2871,7 @@ function installedRow(x, busy) {
   // A plugin only the desktop launcher can fetch says so in place of its button.
   const buttons = `${u && !u.needs_newer_dereth ? (x.desktop_only && host.desktopOnly) || `<button class="btn" data-plugin-update="${esc(x.id)}" ${busy ? "disabled" : ""}>Update</button>` : ""}
     <button class="btn" data-plugin-remove="${esc(x.id)}">Remove</button>`;
-  let detail = pluginDetail(x);
+  let detail = pluginDetail(x) + importLines(x, busy);
   if (x.source_removed) detail += `<p class="small warn">You removed its source, so it gets no updates.</p>`;
   if (u) {
     const facts = [["UPDATE", u.to], ["RELEASED", u.released ? longDate(u.released) : ""], ["SIZE", u.size != null ? kb(u.size) : ""]].filter(([, v]) => v);
@@ -2891,7 +2898,7 @@ function localPluginRow(x) {
   const tool = x.tool_problem ? `<div class="sub warn">${esc(x.tool_problem)}</div>` : "";
   const location = `<div class="plugin-location"><b>LOCATION</b><span class="path">${esc(x.folder)}</span>
       <span class="btns"><button class="btn" data-plugin-open="${esc(x.folder)}">Open</button><button class="btn" data-plugin-folder-remove="${esc(x.listed)}">Remove</button></span></div>`;
-  const detail = (x.problem ? "" : pluginDetail(p)) + location;
+  const detail = (x.problem ? "" : pluginDetail(p) + importLines(x, ui.plugin.busy, x.folder)) + location;
   return pluginRow(`l:${x.folder}`, p, "", line + tool, detail);
 }
 
@@ -3164,7 +3171,7 @@ async function saveInterface() {
 // ----- events -------------------------------------------------------------------------------------
 
 document.addEventListener("click", async (ev) => {
-  const t = ev.target.closest("[data-ath-open],[data-ath-export],[data-ath-publish],[data-ath-row],[data-ath-confirm-delete],[data-ath-delete],[data-srv-start],[data-srv-stop],[data-srv-prepare],[data-srv-prepare-ace],[data-world-take],[data-world-cancel],[data-world-undo],[data-world-move],[data-srv-play],[data-srv-open],[data-srv-publish],[data-srv-republish],[data-srv-unpublish],[data-srv-service],[data-srv-config],[data-srv-folder],[data-srv-delete],[data-confirm-delete],[data-srv-export],[data-local-open],[data-local-start],[data-local-stop],[data-local-play],[data-local-forget],[data-reveal-local],[data-reveal-host],[data-copy],[data-copy-link],[data-check-outside],[data-allow-service],[data-send],[data-shutdown-cancel],[data-ly-row],[data-ly-export],[data-ly-publish],[data-ly-confirm-delete],[data-ly-delete],[data-srv-check],[data-srv-approve],[data-srv-cancel-update],[data-srv-rollback],[data-lyceum-world],[data-lyceum-upgrade],[data-ly-fetch],[data-ly-update],[data-get],[data-remove],[data-dismiss-update],[data-go],[data-act],[data-url],[data-home],[data-world],[data-filter],[data-unfav],[data-fav],[data-client],[data-default-set],[data-reset-set],[data-delete-set],[data-get-ask],[data-get-never],[data-get-start],[data-get-cancel],[data-get-clear],[data-remember],[data-forget-account],[data-show-password],[data-section],[data-open-world],[data-trash],[data-iface],[data-stop],[data-lib-fold],[data-art-row],[data-art-move],[data-art-update],[data-art-remove],[data-art-install],[data-art-source-remove],[data-plugin-install],[data-plugin-update],[data-plugin-remove],[data-plugin-source-remove],[data-plugin-open],[data-plugin-folder-remove],[data-plugin-row],[data-plugin-fold],[data-realm-pick],[data-world-fav]");
+  const t = ev.target.closest("[data-ath-open],[data-ath-export],[data-ath-publish],[data-ath-row],[data-ath-confirm-delete],[data-ath-delete],[data-srv-start],[data-srv-stop],[data-srv-prepare],[data-srv-prepare-ace],[data-world-take],[data-world-cancel],[data-world-undo],[data-world-move],[data-srv-play],[data-srv-open],[data-srv-publish],[data-srv-republish],[data-srv-unpublish],[data-srv-service],[data-srv-config],[data-srv-folder],[data-srv-delete],[data-confirm-delete],[data-srv-export],[data-local-open],[data-local-start],[data-local-stop],[data-local-play],[data-local-forget],[data-reveal-local],[data-reveal-host],[data-copy],[data-copy-link],[data-check-outside],[data-allow-service],[data-send],[data-shutdown-cancel],[data-ly-row],[data-ly-export],[data-ly-publish],[data-ly-confirm-delete],[data-ly-delete],[data-srv-check],[data-srv-approve],[data-srv-cancel-update],[data-srv-rollback],[data-lyceum-world],[data-lyceum-upgrade],[data-ly-fetch],[data-ly-update],[data-get],[data-remove],[data-dismiss-update],[data-go],[data-act],[data-url],[data-home],[data-world],[data-filter],[data-unfav],[data-fav],[data-client],[data-default-set],[data-reset-set],[data-delete-set],[data-get-ask],[data-get-never],[data-get-start],[data-get-cancel],[data-get-clear],[data-remember],[data-forget-account],[data-show-password],[data-section],[data-open-world],[data-trash],[data-iface],[data-stop],[data-lib-fold],[data-art-row],[data-art-move],[data-art-update],[data-art-remove],[data-art-install],[data-art-source-remove],[data-plugin-install],[data-plugin-import],[data-plugin-update],[data-plugin-remove],[data-plugin-source-remove],[data-plugin-open],[data-plugin-folder-remove],[data-plugin-row],[data-plugin-fold],[data-realm-pick],[data-world-fav]");
   if (!t) return;
   if (t.dataset.stop !== undefined && !ev.target.closest("[data-act]")) return;
   // A form's own submit button submits it (below).
@@ -3330,6 +3337,7 @@ document.addEventListener("click", async (ev) => {
   if (d.getCancel !== undefined) { await act("cancel_get_dats"); return; }
   if (d.getClear !== undefined) { await act("clear_get_dats"); return; }
   if (d.pluginInstall) { await pluginFetch("install_plugin", { source: d.pluginInstall, id: d.pluginId }); return; }
+  if (d.pluginImport) { await pluginFetch("import_plugin_files", { id: d.pluginImport, index: Number(d.pluginImportIndex), folder: d.pluginImportFolder || null }); return; }
   if (d.pluginUpdate) { await pluginFetch("update_plugin", { id: d.pluginUpdate }); return; }
   if (d.pluginRemove) { await act("remove_plugin", { id: d.pluginRemove }); return; }
   if (d.pluginSourceRemove) { await act("remove_plugin_source", { url: d.pluginSourceRemove }); return; }

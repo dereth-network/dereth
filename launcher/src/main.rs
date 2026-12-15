@@ -223,6 +223,22 @@ async fn update_plugin(b: State<'_, Shared>, id: String) -> Cmd<String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Import the player's files a plugin declares into its data folder.
+#[tauri::command]
+async fn import_plugin_files(
+    b: State<'_, Shared>,
+    id: String,
+    folder: Option<String>,
+    index: usize,
+) -> Cmd<String> {
+    let shared = b.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        Backend::import_plugin_files(&shared, &id, folder.as_deref(), index)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn remove_plugin(b: State<'_, Shared>, id: String) -> Cmd<()> {
     lock(&b).remove_plugin(&id)
@@ -1447,6 +1463,7 @@ fn main() {
             add_plugin_source,
             remove_plugin_source,
             install_plugin,
+            import_plugin_files,
             update_plugin,
             remove_plugin,
             set_plugin_updates,

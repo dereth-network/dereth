@@ -1417,3 +1417,52 @@ fn a_program_for_another_system_is_listed_but_not_installed() {
     ));
     assert!(shelf.plugins.is_empty());
 }
+
+/// Behaviour: plugins.packages.a-plugin-imports-the-players-files-it-declares-at-their-word
+#[test]
+fn an_installed_plugin_offers_its_imports_whose_folders_are_here_and_imports_them_on_asking() {
+    let dir = Scratch::new("imports");
+    let profiles = dir.0.join("old-tool").join("profiles");
+    std::fs::create_dir_all(&profiles).expect("a folder");
+    std::fs::write(profiles.join("main.json"), b"{}").expect("a profile");
+    let declares = format!(
+        "[[import]]\nname = \"Profiles\"\nfrom = [{:?}]\ninto = \"profiles\"\nkinds = [\"json\"]\n\
+         [[import]]\nname = \"Elsewhere\"\nfrom = [{:?}]\ninto = \"other\"\n",
+        profiles.display().to_string(),
+        dir.0.join("nowhere").display().to_string(),
+    );
+    let mut shelf = with_other_source(&dir);
+    let v1 = zip("org.example.importer", "1.0.0", "0.8", &declares);
+    shelf
+        .record_read(OTHER, Ok(list(&[&v1])), 1)
+        .expect("recorded");
+    shelf
+        .install(OTHER, "org.example.importer", &v1)
+        .expect("installed");
+    let view = shelf.view();
+    let offers = &view.installed[0].imports;
+    assert_eq!(
+        offers.len(),
+        1,
+        "only the one whose folder is here: {offers:?}"
+    );
+    assert_eq!((offers[0].index, offers[0].name.as_str()), (0, "Profiles"));
+    // Kept with the release: opened again, it is still offered.
+    assert_eq!(Shelf::open(&dir.0).view().installed[0].imports, *offers);
+    let record = shelf
+        .import_of("org.example.importer", None, 0)
+        .expect("its import");
+    let settings = dir.0.join("settings");
+    let said = super::import::run(&record, "org.example.importer", &settings, &|_| None)
+        .expect("imported");
+    assert_eq!(said, "Profiles: copied 1 file.");
+    assert!(settings
+        .join("plugin-data/org.example.importer/profiles/main.json")
+        .is_file());
+    assert!(
+        profiles.join("main.json").is_file(),
+        "the player's own stays"
+    );
+    assert!(shelf.import_of("org.example.importer", None, 5).is_err());
+    assert!(shelf.import_of("org.example.other", None, 0).is_err());
+}

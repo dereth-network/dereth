@@ -2948,6 +2948,30 @@ impl Backend {
         })
     }
 
+    /// Import the player's files of plugin `id`'s import `index` (the local plugin's in `folder`
+    /// when one is named) into its data folder in the client's settings folder (a thread's work:
+    /// it copies files, with the backend let go meanwhile).
+    ///
+    /// # Errors
+    /// No such import, no settings folder, none of its folders here, or the copy failed.
+    pub fn import_plugin_files(
+        shared: &Shared,
+        id: &str,
+        folder: Option<&str>,
+        index: usize,
+    ) -> Result<String, String> {
+        let (record, settings) = {
+            let b = lock(shared);
+            let record = b.plugins.import_of(id, folder.map(Path::new), index)?;
+            let settings = b
+                .client_settings
+                .clone()
+                .ok_or("Dereth's settings folder is not known here.")?;
+            (record, settings)
+        };
+        dereth_launch::plugins::import::run(&record, id, &settings, &|n| std::env::var_os(n))
+    }
+
     /// Remove the source at `url`; what was installed from it stays, with no updates.
     ///
     /// # Errors
