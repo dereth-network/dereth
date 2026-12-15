@@ -1256,8 +1256,10 @@ mod tests {
             dir.join("i3.sqlite"),
         );
         run(&opts(&[&a, &b], i1.clone(), 1)).expect("ingests a, b");
-        run(&opts(&[&b, &a], i2.clone(), 4)).expect("ingests b, a");
-        run(&opts(&[&b], i3.clone(), 2)).expect("ingests b alone");
+        // One worker, b first: its sessions are numbered first, so the row ids always move.
+        run(&opts(&[&b, &a], i2.clone(), 1)).expect("ingests b, a");
+        // Four workers: the keys must not depend on how the work was shared.
+        run(&opts(&[&b], i3.clone(), 4)).expect("ingests b alone");
         let (k1, k2, k3) = (session_keys(&i1), session_keys(&i2), session_keys(&i3));
         assert_eq!(k1.len(), 8);
         // The row ids moved; the keys did not.
