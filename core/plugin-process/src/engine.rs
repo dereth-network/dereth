@@ -61,6 +61,11 @@ pub trait Started: fmt::Debug {
     fn ended(&mut self) -> Option<String>;
     /// Stop it, if it is still running, and let it go.
     fn stop(&mut self);
+    /// The lines its program wrote, on its standard output or error, since the last call: they
+    /// go to the plugin's console.
+    fn output(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// How an instance starts its plugin so that it connects to `endpoint` proving `token`.
@@ -333,6 +338,16 @@ impl RemoteInstance {
         }
         if self.ended.is_none() {
             self.ended = Some(why.to_owned());
+        }
+    }
+
+    /// What its program wrote since the last look, each line to the plugin's console.
+    fn tell_output(&mut self, host: &mut dyn HostCalls) {
+        let Some(started) = self.started.as_mut() else {
+            return;
+        };
+        for line in started.output() {
+            host.console(&line);
         }
     }
 
@@ -877,6 +892,7 @@ impl ScriptInstance for RemoteInstance {
     }
 
     fn deliver(&mut self, host: &mut dyn HostCalls, event: &Event) -> Result<Value, ScriptError> {
+        self.tell_output(host);
         if let Some(why) = &self.ended {
             return Err(ScriptError::new(ScriptErrorKind::Ended, why.clone()));
         }
@@ -902,6 +918,7 @@ impl ScriptInstance for RemoteInstance {
     }
 
     fn service(&mut self, host: &mut dyn HostCalls) -> Result<(), ScriptError> {
+        self.tell_output(host);
         if !self.queues_events() {
             return Ok(());
         }

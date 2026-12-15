@@ -4000,6 +4000,19 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.remote.a-packages-program-is-found-in-its-folder-and-never-outside-it",
+        says: "A package's program named by a path is the file in the package's own folder, and is \
+               refused where that path lands outside the folder or names no file in it; a bare \
+               name is the folder's file of that name where there is one (its .exe on Windows), \
+               else the system's program. The program opens no console window of its own, and \
+               what it writes reaches the plugin's console line by line.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1857-PROGRAM"),
+        station: "dereth-plugin-process::lib::tests::a_packages_program_named_relatively_is_found_in_its_folder_and_never_outside_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.remote.a-plugin-in-its-own-process-logs-the-character-out",
         says: "A plugin in a process of its own logs the character out with session.logout, asked \
                for through act.request as any action is: the call answers the action's id and the \

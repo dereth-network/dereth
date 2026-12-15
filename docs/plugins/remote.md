@@ -461,6 +461,14 @@ windows = ["py", "-3", "-B", "main.py"]  # optional: the same on Windows, where 
   holds only the kinds [packages.md](packages.md) lists.
 - It is installed only from a folder the player names, never from a plugin source.
 - It is started as it is enabled, as any plugin loads.
+- **The program** the command names first is found this way:
+  - a path (`bin/sidecar`, `./Sidecar.exe`) is the file in the package's own folder, and is refused where it lands
+    outside the folder or names no file in it;
+  - a bare name is the folder's file of that name where there is one (on Windows, its `.exe` where the name has no
+    extension), else the system's program of that name (`python3`, `py`);
+  - an absolute path is itself.
+- It opens no console window of its own, and what it writes on its standard output and error goes to the
+  plugin's console, line by line.
 
 ## Dereth's hosts
 

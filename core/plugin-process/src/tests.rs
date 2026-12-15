@@ -362,3 +362,83 @@ fn an_operation_takes_its_named_arguments_in_the_schemas_order() {
     let wrong = Value::map().with("range", 3);
     assert!(crate::engine::answer(&mut host, "status.read", &wrong, left).is_err());
 }
+
+/// A fresh folder of this test's own.
+fn folder(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("dereth-process-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("bin")).expect("a folder");
+    dir
+}
+
+/// Behaviour: plugins.remote.a-packages-program-is-found-in-its-folder-and-never-outside-it
+#[test]
+fn a_packages_program_named_relatively_is_found_in_its_folder_and_never_outside_it() {
+    let dir = folder("program");
+    let package = dir.join("package");
+    std::fs::create_dir_all(package.join("bin")).expect("the package's folder");
+    for f in ["sidecar", "bin/helper", "sidecar.exe"] {
+        std::fs::write(package.join(f), b"").expect("a file");
+    }
+    std::fs::write(dir.join("outside"), b"").expect("a file outside");
+    let inside = |p: &str| {
+        crate::program_in(&package, p, false).map(|found| {
+            std::path::Path::new(&found).starts_with(package.canonicalize().expect("it is"))
+        })
+    };
+    // A bare name or a path in the folder: the file there.
+    assert_eq!(inside("sidecar"), Ok(true));
+    assert_eq!(inside("./sidecar"), Ok(true));
+    assert_eq!(inside("bin/helper"), Ok(true));
+    // On Windows a name with no extension finds its .exe.
+    let exe = crate::program_in(&package, "bin/../sidecar", true).expect("found");
+    assert!(exe.ends_with("sidecar"), "{exe}");
+    assert!(crate::program_in(&dir.join("bin"), "../package/sidecar", true).is_err());
+    let windows = std::fs::create_dir_all(package.join("win"))
+        .and_then(|()| std::fs::write(package.join("win/tool.exe"), b""));
+    windows.expect("a Windows program");
+    assert!(crate::program_in(&package, "win/tool", true)
+        .expect("found with .exe")
+        .ends_with("tool.exe"));
+    // A path that lands outside the folder is refused, there or not.
+    let out = crate::program_in(&package, "../outside", false).expect_err("outside");
+    assert!(out.contains("outside the package's folder"), "{out}");
+    assert!(crate::program_in(&package, "../nowhere", false).is_err());
+    // A path to no file in the folder is refused; a bare name with none is the system's.
+    assert!(crate::program_in(&package, "bin/missing", false).is_err());
+    assert_eq!(
+        crate::program_in(&package, "python3", false).as_deref(),
+        Ok("python3")
+    );
+    // An absolute path is itself.
+    let absolute = dir.join("outside").to_string_lossy().into_owned();
+    assert_eq!(
+        crate::program_in(&package, &absolute, false).as_deref(),
+        Ok(absolute.as_str())
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Behaviour: plugins.remote.a-packages-program-is-found-in-its-folder-and-never-outside-it
+#[test]
+fn what_a_started_program_writes_is_read_line_by_line_for_the_plugins_console() {
+    let argv: Vec<String> = if cfg!(windows) {
+        ["cmd", "/C", "echo one&& echo two 1>&2"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect()
+    } else {
+        ["sh", "-c", "echo one; echo two 1>&2"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect()
+    };
+    let mut child = crate::spawn(&argv, None, "tcp:127.0.0.1:1", "token").expect("started");
+    // Each line as it comes; the minute only guards against a hang.
+    let guard = std::time::Duration::from_secs(60);
+    let lines: Vec<String> = (0..2).filter_map(|_| child.next_line(guard)).collect();
+    let mut got: Vec<String> = lines.iter().map(|l| l.trim().to_owned()).collect();
+    got.sort();
+    assert_eq!(got, ["one", "two"]);
+    child.stop();
+}

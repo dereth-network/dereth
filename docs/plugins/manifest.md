@@ -93,7 +93,8 @@ domains = ["example.org"]         # the hosts its HTTPS requests may reach, and 
 
 - `process`: how to start the plugin as a program of its own, which reaches its host over a local
   socket ([remote.md](remote.md)). `command` is a non-empty list: the program and its arguments,
-  run in the package's folder. `windows` is the same on Windows, where it differs. A host starts
+  run in the package's folder; a program named by a path is the file in that folder
+  ([remote.md](remote.md#starting-a-plugin-from-its-package)). `windows` is the same on Windows, where it differs. A host starts
   one as it is enabled, and only from a folder the player names; a host that starts no programs
   refuses the package.
 
