@@ -513,8 +513,9 @@ pub struct Plays {
     pub pack: String,
     /// The data overlay folder it plays, when it plays one.
     pub dat_overlay: Option<String>,
-    /// That folder is the New Dereth data set the launcher built, which a New Dereth world plays
-    /// without being held to its era or game data.
+    /// That folder is one the launcher built, which the world plays without being held to its era
+    /// or game data: the New Dereth data set, or a month built from the world's release's restore
+    /// ([`crate::release_restore`]).
     pub data_set: bool,
     /// The content overlay, where changes to content made in the world are kept, when it has one.
     pub content_overlay: Option<String>,
@@ -593,9 +594,10 @@ pub fn plays(text: &str, dir: &Path) -> Plays {
             .filter_map(|(e, pack)| recorded_base(&pack).filter(|b| b.era == e))
             .collect(),
         pack,
-        data_set: dat_overlay
-            .as_deref()
-            .is_some_and(|o| dereth_launch::newdereth::is_data_set(&resolve(o))),
+        data_set: dat_overlay.as_deref().is_some_and(|o| {
+            dereth_launch::newdereth::is_data_set(&resolve(o))
+                || crate::release_restore::read_built(&resolve(o)).is_some()
+        }),
         dat_overlay,
         content_overlay: string(server, "world_overlay_path"),
         published,

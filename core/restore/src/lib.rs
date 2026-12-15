@@ -3,8 +3,10 @@
 //!
 //! **Depends on** `dereth-dat`, whose files it reads and whose overlay writer
 //! ([`dereth_dat::decompose`]) it writes with, `dereth-assets` for the landblock infos it looks
-//! into, and `dereth-primitives`. **Used by** `empyrean-import restore`, which runs its steps from
-//! a command line.
+//! into, `dereth-primitives`, and `serde_json` for a recipe as a release carries it
+//! ([`recipe`]). **Used by** `empyrean-import`, whose `restore` runs the steps from a command line
+//! and whose world check builds each layer's recipe, and the launcher, which builds the recipe of
+//! a world it hosts.
 //!
 //! **Must never** fetch or name a capture itself: the files arrive opened, and which ones make a
 //! month is the caller's recipe. It reads files and writes the overlay; it touches no network and
@@ -445,6 +447,8 @@ impl WorldRecords for Composer<'_> {
         !self.held.contains_key(&id.raw())
     }
 }
+
+pub mod recipe;
 
 #[cfg(test)]
 mod tests;

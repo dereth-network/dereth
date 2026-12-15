@@ -1145,6 +1145,7 @@ fn a_pack_is_fetched_into_an_empty_folder_of_its_own() {
         pack_sha256: Some("4750".into()),
         land: None,
         version: None,
+        restore: None,
     };
     let args = pack_arguments(line, &to, &out, &folder);
     let at = args.iter().position(|a| a == "--dir").expect("--dir");
@@ -1164,4 +1165,109 @@ fn a_folder_of_releases_followed_in_place_of_githubs_is_said() {
         )
     );
     assert_eq!(releases_from(None), None);
+}
+
+/// The stand-in's fetch, with a world's month built as `built` says (marked as the launcher marks
+/// one), counting the builds.
+struct Restoring<'a> {
+    fetch: Fetch<'a>,
+    built: crate::release_restore::Built,
+    builds: RefCell<usize>,
+}
+
+impl Fetcher for Restoring<'_> {
+    fn pack(&self, line: &Line, to: &Served, out: &Path) -> Result<(), String> {
+        self.fetch.pack(line, to, out)
+    }
+
+    fn build(&self, line: &Line, to: &Served, out: &Path) -> Result<(), String> {
+        self.fetch.build(line, to, out)
+    }
+
+    fn restore(&self, restore: &release::Restore) -> Result<crate::release_restore::Built, String> {
+        assert_eq!(restore.digest, self.built.digest);
+        *self.builds.borrow_mut() += 1;
+        std::fs::create_dir_all(&self.built.folder).unwrap();
+        std::fs::write(
+            self.built.folder.join(crate::release_restore::MARKER),
+            serde_json::to_string(&self.built).unwrap(),
+        )
+        .unwrap();
+        Ok(self.built.clone())
+    }
+}
+
+/// `manifest`'s text with its written layer's month restored by the recipe named `digest`.
+fn with_restore_of(text: &str, digest: &str) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(text).unwrap();
+    v["layers"][1]["restore"] = serde_json::json!({
+        "digest": digest,
+        "recipe": { "cell": { "base": 1593, "steps": [{ "adds": "cell-2000-02-29" }] } },
+    });
+    v.to_string()
+}
+
+/// A release whose layer comes to be restored, its world the same: its month is built as the
+/// update downloads, and as it goes in the world plays it, over the base pair's folder, and is not
+/// held for playing an overlay. A later release with no restore takes the overlay away.
+#[test]
+fn a_release_that_restores_the_month_builds_it_and_the_world_plays_it() {
+    let stand = Stand::default();
+    let temp = world(&stand, "");
+    let dir = temp.path();
+    let month = dir.join("library").join("restores").join("r1");
+    let base_pair = dir.join("library").join("infiltration");
+    let fetch = Restoring {
+        fetch: Fetch {
+            stand: &stand,
+            fail: false,
+            land: false,
+        },
+        built: crate::release_restore::Built {
+            digest: "r1".into(),
+            folder: month.clone(),
+            dats: base_pair.clone(),
+        },
+        builds: RefCell::new(0),
+    };
+    stand.publish(
+        "v0.2.0",
+        "- The month is restored.",
+        &with_restore_of(&manifest("v0.2.0", "d2", ("v0.1.0", OLD), None), "r1"),
+        &[],
+    );
+    check(dir, &stand, &fetch, true, None, 1_800_000_000).unwrap();
+    let pending = record(dir).pending.expect("an update");
+    assert!(pending.restore_changed && pending.land_only, "{pending:?}");
+    assert_eq!(pending.restore.as_ref().map(|b| &b.folder), Some(&month));
+    assert_eq!(*fetch.builds.borrow(), 1);
+    assert!(stand.downloads().is_empty(), "the world is the one served");
+    apply_pending_with(dir, None).unwrap();
+    let text = std::fs::read_to_string(dir.join("empyrean.toml")).unwrap();
+    let plays = host_config::plays(&text, dir);
+    assert_eq!(
+        plays.dat_overlay.as_deref(),
+        Some(month.to_string_lossy().as_ref())
+    );
+    assert!(plays.data_set, "a month the launcher built");
+    assert_eq!(hold_of(&text, dir), None);
+    assert!(text.contains(&*base_pair.to_string_lossy()), "{text}");
+    assert_eq!(
+        record(dir).served.and_then(|s| s.restore).as_deref(),
+        Some("r1")
+    );
+    assert_eq!(pack(dir), OLD);
+    // A release with no restore: the world plays the base pair alone again.
+    stand.publish(
+        "v0.3.0",
+        "- No longer restored.",
+        &manifest("v0.3.0", "d3", ("v0.1.0", OLD), None),
+        &[],
+    );
+    check(dir, &stand, &fetch, true, None, 1_800_000_100).unwrap();
+    apply_pending_with(dir, None).unwrap();
+    let text = std::fs::read_to_string(dir.join("empyrean.toml")).unwrap();
+    assert_eq!(host_config::plays(&text, dir).dat_overlay, None);
+    assert_eq!(record(dir).served.and_then(|s| s.restore), None);
+    assert_eq!(*fetch.builds.borrow(), 1, "no month to build");
 }

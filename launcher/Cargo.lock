@@ -970,6 +970,7 @@ dependencies = [
  "dereth-plugin-package",
  "dereth-plugin-template",
  "dereth-primitives",
+ "dereth-restore",
  "dereth-retail-start",
  "dereth-world-release",
  "flate2",
@@ -1060,6 +1061,17 @@ version = "0.0.0"
 dependencies = [
  "dereth-primitives",
  "glam",
+]
+
+[[package]]
+name = "dereth-restore"
+version = "0.0.0"
+dependencies = [
+ "dereth-assets",
+ "dereth-dat",
+ "dereth-primitives",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

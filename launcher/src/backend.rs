@@ -1085,6 +1085,16 @@ impl Backend {
         self.library_dir()
     }
 
+    /// The folders of the Library's Asheron's Call data sets, Classic and Modern.
+    #[must_use]
+    pub fn dereth_set_folders(&self) -> Vec<PathBuf> {
+        self.state
+            .sets(Game::Dereth)
+            .iter()
+            .map(|s| s.path.clone())
+            .collect()
+    }
+
     /// Forget Play Again's entries for worlds the list read last no longer names. Only after a list
     /// was read whole: a failed fetch, or one that came back empty, forgets nothing.
     fn forget_unlisted(&mut self) {
@@ -5668,6 +5678,8 @@ mod tests {
                     build: false,
                     land_only: true,
                     land: Some(digest(&second)),
+                    restore_changed: false,
+                    restore: None,
                     notes: String::new(),
                 }),
                 ..Default::default()

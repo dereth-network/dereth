@@ -495,3 +495,54 @@ fn a_server_is_named_by_its_game_and_says_what_it_is_too_old_for() {
     assert_eq!(Server::Yalain("0.10.0").too_old_for(pack), Ok(None));
     assert_eq!(Server::Empyrean("0.1.0").too_old_for(pack), Ok(None));
 }
+
+/// `m` with its written layer's month restored by the recipe named `digest`.
+fn restored(mut m: Manifest, digest: &str) -> Manifest {
+    m.layers[1].restore = Some(Restore {
+        digest: digest.into(),
+        recipe: serde_json::json!({ "cell": { "base": 1593, "steps": [{ "adds": "cell-2000-02-29" }] } }),
+    });
+    m
+}
+
+/// A layer's restore is read from its manifest, and a restore added, changed or taken away is a
+/// swap that says so and carries the new recipe; the same restore is no change.
+#[test]
+fn a_restore_that_changes_is_a_swap_and_the_same_one_is_none() {
+    let text = serde_json::json!({
+        "format": 2, "world": "test-world", "release": "v0.1.0", "version": "0.1.0",
+        "layers": [{ "id": "base", "dataset_id": "00", "era": "launch", "written": true,
+            "digest": "d0", "pack": null,
+            "restore": { "digest": "ABC", "recipe": { "portal": { "base": 2112, "steps": [{ "whole": "portal-1999-10-09", "removes": false }] } } } }],
+    })
+    .to_string();
+    let m = Manifest::parse(&text).expect("reads");
+    let r = m.layers[0].restore.as_ref().expect("its restore");
+    assert_eq!(r.digest, "abc");
+    assert_eq!(r.recipe["portal"]["base"], 2112);
+    assert_eq!(Served::of(&m, &m.layers[0]).restore.as_deref(), Some("abc"));
+
+    let plain = manifest("v0.2.0", "layer", "d1", Some("aa"), None, None);
+    let served = Served::of(&restored(plain.clone(), "r1"), &plain.layers[1]);
+    let served = Served {
+        restore: Some("r1".into()),
+        ..served
+    };
+    // The same restore: nothing to swap.
+    let same = restored(plain.clone(), "r1");
+    assert!(matches!(
+        step(&same, &host(&served, "9.9.9", None)).expect("a step"),
+        Step::Current | Step::Record(_)
+    ));
+    // Another restore, or none: a swap of the month's files, the world the one served.
+    for (newest, recipe) in [
+        (restored(plain.clone(), "r2"), true),
+        (plain.clone(), false),
+    ] {
+        let Step::Swap(s) = step(&newest, &host(&served, "9.9.9", None)).expect("a step") else {
+            panic!("a swap");
+        };
+        assert!(s.restore && s.fetch.is_none() && !s.land, "{s:?}");
+        assert_eq!(s.recipe.is_some(), recipe);
+    }
+}

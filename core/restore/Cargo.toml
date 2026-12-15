@@ -13,6 +13,7 @@ autotests = false
 dereth-assets.workspace = true
 dereth-dat.workspace = true
 dereth-primitives.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

@@ -1171,6 +1171,8 @@ mod tests {
                     build: false,
                     land_only: false,
                     land: None,
+                    restore_changed: false,
+                    restore: None,
                     notes: String::new(),
                 }),
                 ..Default::default()
@@ -1230,6 +1232,8 @@ profile = \"newdereth\"
                         build: false,
                         land_only: false,
                         land: None,
+                        restore_changed: false,
+                        restore: None,
                         notes: String::new(),
                     }),
                     ..Default::default()

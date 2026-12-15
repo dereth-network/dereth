@@ -314,6 +314,8 @@ fn check_held(
         build: false,
         land_only: false,
         land: None,
+        restore_changed: false,
+        restore: None,
         to: swap.to,
     };
     let taken = take == Some(tag.as_str());

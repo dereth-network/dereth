@@ -234,3 +234,49 @@ fn the_same_base_and_steps_write_the_same_bytes() {
     let second = write(d.join("two.dat"));
     assert_eq!(first, second);
 }
+
+#[test]
+fn a_recipe_read_from_its_json_builds_the_month_from_the_files_it_names() {
+    use super::recipe::{build, BuildError, Recipe, Step};
+    let scratch = ScratchDir::new("restore-recipe").expect("scratch");
+    let d = scratch.path();
+    let base = classic(d, "base", &[(1, b"a-base"), (2, b"b-base")]);
+    let _month = classic(d, "month", &[(1, b"a-one")]);
+    let json = serde_json::json!({
+        "cell": { "base": 1593, "steps": [{ "whole": "cell-1999-10-09", "removes": true }] }
+    });
+    let recipe = Recipe::from_json(&json).expect("a recipe");
+    assert_eq!(
+        recipe.files["cell"].steps,
+        [Step::Whole {
+            capture: "cell-1999-10-09".into(),
+            removes: true
+        }]
+    );
+    assert_eq!(
+        recipe.captures().into_iter().collect::<Vec<_>>(),
+        ["cell-1999-10-09"]
+    );
+    let base_of = |name: &str, it: u32| (name == "cell" && it == 1593).then(|| d.join("base"));
+    let capture = |id: &str| (id == "cell-1999-10-09").then(|| d.join("month"));
+    let out = d.join("restore");
+    build(&recipe, &base_of, &capture, &out, "a month").expect("built");
+    let layer = Layer::over(
+        &base,
+        DatFile::open(&out.join("overlay_cell.dat")).expect("it opens"),
+        Some("a month"),
+    )
+    .expect("over its base");
+    let files = base.layered(Arc::new(layer));
+    assert_eq!(read(&files, 1).as_deref(), Some(&b"a-one"[..]));
+    assert_eq!(read(&files, 2), None);
+    // A capture not to hand is said as missing; a recipe of another shape is refused.
+    let nothing = |_: &str| None;
+    assert!(matches!(
+        build(&recipe, &base_of, &nothing, &d.join("other"), "a month"),
+        Err(BuildError::Missing(_))
+    ));
+    assert!(
+        Recipe::from_json(&serde_json::json!({ "highres": { "base": 1, "steps": [] } })).is_err()
+    );
+}

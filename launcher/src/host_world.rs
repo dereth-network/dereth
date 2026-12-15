@@ -24,6 +24,12 @@
 //!   ([`set_land_builder`]); a land it can't build so that it serves the release (its files are
 //!   missing, or its converter makes another land format) holds the update, saying why
 //!   ([`land_is_built`]).
+//! - a layer whose month's data files are restored (its release names a restore) has its month
+//!   built as the update downloads, over the Library's base pair with the captures its recipe names
+//!   got first ([`crate::release_restore`], by what registered it: [`set_restore_builder`]); the
+//!   world then plays that month as its data overlay, over the base pair's folder, and a release
+//!   that stops restoring the layer takes the overlay away. A month that can't be built holds the
+//!   update, saying why.
 //!
 //! A Launch, Infiltration or end-of-retail world that plays another world database (ACE's, or
 //! the Launch world published before `empyrean-world`) is never moved by itself: it is offered a
@@ -178,6 +184,12 @@ pub struct Offer {
     /// names (its digest).
     #[serde(default)]
     pub land: Option<String>,
+    /// The layer's restore changed: the world goes in playing `restore` (its month built over the
+    /// Library's base pair), or the base pair's files alone where it is `None`.
+    #[serde(default)]
+    pub restore_changed: bool,
+    #[serde(default)]
+    pub restore: Option<crate::release_restore::Built>,
     #[serde(default)]
     pub notes: String,
 }
@@ -523,6 +535,14 @@ pub trait Fetcher {
     fn builds_land(&self) -> bool {
         false
     }
+    /// Build the month the layer's `restore` names, its captures got first.
+    ///
+    /// # Errors
+    /// Why it couldn't be, in words for the host.
+    fn restore(&self, restore: &release::Restore) -> Result<crate::release_restore::Built, String> {
+        let _ = restore;
+        Err("This launcher can't build a world's month here.".into())
+    }
 }
 
 /// The world's own `empyrean-import`, beside its server: it downloads a layer's pack as Get world
@@ -716,6 +736,13 @@ impl Fetcher for WithLand {
     fn builds_land(&self) -> bool {
         LAND_BUILDER.get().is_some()
     }
+
+    fn restore(&self, restore: &release::Restore) -> Result<crate::release_restore::Built, String> {
+        let build = RESTORE_BUILDER
+            .get()
+            .ok_or("This launcher can't build a world's month here.")?;
+        build(restore)
+    }
 }
 
 /// The variable naming a folder of a world repository's releases to follow in place of GitHub's:
@@ -847,6 +874,13 @@ impl Fetcher for Folder {
 
     fn builds_land(&self) -> bool {
         LAND_BUILDER.get().is_some()
+    }
+
+    fn restore(&self, restore: &release::Restore) -> Result<crate::release_restore::Built, String> {
+        let build = RESTORE_BUILDER
+            .get()
+            .ok_or("This launcher can't build a world's month here.")?;
+        build(restore)
     }
 }
 
@@ -987,6 +1021,19 @@ pub fn set_land_builder(build: Box<LandBuilder>) {
     let _ = LAND_BUILDER.set(build);
 }
 
+/// What builds a hosted world's month from its release's restore, in the Library: whatever
+/// registered it ([`set_restore_builder`]).
+pub type RestoreBuilder =
+    dyn Fn(&release::Restore) -> Result<crate::release_restore::Built, String> + Send + Sync;
+
+static RESTORE_BUILDER: std::sync::OnceLock<Box<RestoreBuilder>> = std::sync::OnceLock::new();
+
+/// Register what builds a hosted world's month: the launcher's, over its Library. The first
+/// registration stands.
+pub fn set_restore_builder(build: Box<RestoreBuilder>) {
+    let _ = RESTORE_BUILDER.set(build);
+}
+
 /// Check the world in `dir`'s world repository for a newer release, at `now` (seconds since
 /// 1970), reading through `net` and downloading or building through `fetch`. A newer world
 /// downloads at once when the world updates by itself (`automatic`), or when `take` names its
@@ -1093,6 +1140,8 @@ fn check_held(
                 build: matches!(swap.fetch, Some(Fetch::Build)),
                 land_only: false,
                 land: None,
+                restore_changed: false,
+                restore: None,
                 to: swap.to,
             });
             return Ok(());
@@ -1139,11 +1188,14 @@ fn check_held(
             }
         }
     }
-    let offer = Offer {
+    let recipe = swap.recipe.clone();
+    let mut offer = Offer {
         notes: notes_for(&changed_in(&swap.to)),
         build: matches!(swap.fetch, Some(Fetch::Build)),
         land_only: swap.fetch.is_none(),
         land: rebuild,
+        restore_changed: swap.restore,
+        restore: None,
         to: swap.to,
     };
     let taken = take == Some(tag.as_str());
@@ -1153,6 +1205,21 @@ fn check_held(
         return Ok(());
     }
     r.offer = None;
+    // The month first: its captures got and built over the Library's base pair, or nothing goes in.
+    if offer.restore_changed {
+        if let Some(recipe) = &recipe {
+            match fetch.restore(recipe) {
+                Ok(built) => offer.restore = Some(built),
+                Err(error) => {
+                    r.offer = Some(offer);
+                    return Err(format!(
+                        "Could not build {} {tag}'s month: {error} The world plays {} as before.",
+                        line.name, served.release
+                    ));
+                }
+            }
+        }
+    }
     let candidate = dir.join(CANDIDATE);
     let _ = std::fs::remove_file(&candidate);
     if !offer.land_only {
@@ -1335,6 +1402,12 @@ pub fn apply_pending_with(dir: &Path, land: Option<&LandBuilder>) -> Result<(), 
             // The world database is no ACE release's now.
             let _ = std::fs::remove_file(host_config::base_record(&pack));
         }
+        // The month: the world plays its restore over the base pair, or the base pair alone.
+        if offer.restore_changed {
+            let config = dir.join("empyrean.toml");
+            let next = with_restore(&text, offer.restore.as_ref())?;
+            std::fs::write(&config, next).map_err(|e| format!("{}: {e}", config.display()))?;
+        }
         Ok(())
     })();
     match result {
@@ -1365,6 +1438,36 @@ pub fn apply_pending_with(dir: &Path, land: Option<&LandBuilder>) -> Result<(), 
             Err(message)
         }
     }
+}
+
+/// The world configuration `text` playing the month `built` (its restore over the Library's base
+/// pair, which it reads its data files from), or playing no restore where it is `None`.
+///
+/// # Errors
+/// A configuration that doesn't read.
+pub fn with_restore(
+    text: &str,
+    built: Option<&crate::release_restore::Built>,
+) -> Result<String, String> {
+    let mut doc = text
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| e.to_string())?;
+    match built {
+        Some(b) => {
+            doc["dat_overlay"]["path"] = toml_edit::value(b.folder.to_string_lossy().as_ref());
+            doc["server"]["dat_files_directory"] =
+                toml_edit::value(b.dats.to_string_lossy().as_ref());
+        }
+        None => {
+            if let Some(t) = doc
+                .get_mut("dat_overlay")
+                .and_then(toml_edit::Item::as_table_like_mut)
+            {
+                t.remove("path");
+            }
+        }
+    }
+    Ok(doc.to_string())
 }
 
 /// Undo the stopped world in `dir`'s last world update: the world database it played before

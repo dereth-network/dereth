@@ -89,6 +89,17 @@ pub struct Layer {
     pub version: Option<String>,
     /// Where its world is packed; `None` when no release packs it.
     pub pack: Option<Pack>,
+    /// How its month's data files are built, when the layer says ([`Restore`]).
+    pub restore: Option<Restore>,
+}
+
+/// A layer's restore: its month's data files are the base pair's with records of the captures
+/// its recipe names laid over them, which a host builds from the release alone. `recipe` is the
+/// JSON `docs/formats/51-world-release.md` describes; `digest` names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Restore {
+    pub digest: String,
+    pub recipe: Value,
 }
 
 /// The land of a world whose land is built by a converter: its recipe's digest, and what the
@@ -173,6 +184,13 @@ impl Manifest {
                 digest: opt(l, "digest"),
                 version: opt(l, "version"),
                 pack,
+                restore: match &l["restore"] {
+                    Value::Object(_) => Some(Restore {
+                        digest: s(&l["restore"], "digest")?.to_ascii_lowercase(),
+                        recipe: l["restore"]["recipe"].clone(),
+                    }),
+                    _ => None,
+                },
             });
         }
         let land = match &v["land"] {
@@ -333,6 +351,9 @@ pub struct Served {
     /// The version of the release the layer last changed in.
     #[serde(default)]
     pub version: Option<String>,
+    /// The digest of the restore its month's data files are built by, for a layer that has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore: Option<String>,
 }
 
 impl Served {
@@ -353,6 +374,7 @@ impl Served {
                     .trim_start_matches('v')
                     .to_owned(),
             ),
+            restore: layer.restore.as_ref().map(|r| r.digest.clone()),
         }
     }
 }
@@ -467,11 +489,16 @@ pub enum Fetch {
 pub struct Swap {
     /// What the host serves once it is in.
     pub to: Served,
-    /// How the new world is got; `None` when the world is the one served and only the land
-    /// changed.
+    /// How the new world is got; `None` when the world is the one served and only the land or its
+    /// restore changed.
     pub fetch: Option<Fetch>,
     /// The land's recipe changed: the host builds its land again.
     pub land: bool,
+    /// The layer's restore changed (one added, changed or taken away): the host builds its
+    /// month's files again, from the new restore, or plays the base pair's alone where it has none.
+    pub restore: bool,
+    /// The new layer's restore, when it has one.
+    pub recipe: Option<Restore>,
 }
 
 /// What the newest release asks of a host.
@@ -522,7 +549,9 @@ pub fn step(newest: &Manifest, host: &Host<'_>) -> Result<Step, String> {
         (Some(l), Some(was)) => l.digest != *was,
         _ => false,
     };
-    if !world && !land {
+    // The month's files: the restore the layer names, against the one served.
+    let restore = to.restore != served.restore;
+    if !world && !land && !restore {
         return Ok(if to == *served {
             Step::Current
         } else {
@@ -543,6 +572,8 @@ pub fn step(newest: &Manifest, host: &Host<'_>) -> Result<Step, String> {
         fetch: world.then(|| layer.pack.clone().map_or(Fetch::Build, Fetch::Pack)),
         to,
         land,
+        restore,
+        recipe: layer.restore.clone(),
     }))
 }
 

@@ -13,11 +13,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use dereth_dat::overlay::OverlayDir;
-use dereth_dat::{DatFile, ModernDat};
 use dereth_datfetch::Catalogue;
 use dereth_pack::lineage::{Restore, RestoreStep};
-use dereth_restore::Composer;
+use dereth_restore::recipe::{self, BuildError, Recipe};
 use empyrean_world_db::closure::Dats;
 use empyrean_world_db::layers::Restored;
 
@@ -129,94 +127,17 @@ pub fn build(
 
 /// Build layer `layer`'s `restore` into the overlay folder `dir`.
 fn build_one(layer: &str, restore: &Restore, dats: &Dats, captures: &Path, dir: &Path) -> Restored {
-    let not = |why: String| {
-        Restored::NotChecked(format!(
+    let recipe = match Recipe::from_json(&super::digest::restore_of(restore).recipe) {
+        Ok(r) => r,
+        Err(e) => return Restored::Wrong(format!("restore.toml: {e}")),
+    };
+    let base = |name: &str, iteration: u32| dats.path(name, iteration).map(Path::to_path_buf);
+    let capture = |id: &str| capture_file(&captures.join(id));
+    match recipe::build(&recipe, &base, &capture, dir, &format!("restore {layer}")) {
+        Ok(()) => Restored::Built(dir.to_path_buf()),
+        Err(BuildError::Missing(why)) => Restored::NotChecked(format!(
             "closure not checked: its restore can't be built: {why}"
-        ))
-    };
-    let overlay = match OverlayDir::new(dir) {
-        Ok(o) => o,
-        Err(e) => return not(format!("{}: {e}", dir.display())),
-    };
-    for (table, f) in &restore.files {
-        let Some(base_path) = dats.path(table, f.base) else {
-            return not(format!(
-                "no {table} file of iteration {} among the data files given",
-                f.base
-            ));
-        };
-        let base = match DatFile::open(base_path) {
-            Ok(b) => b,
-            Err(e) => return Restored::Wrong(format!("{}: {e}", base_path.display())),
-        };
-        let mut opened: BTreeMap<String, DatFile> = BTreeMap::new();
-        let mut named: Vec<&String> = Vec::new();
-        for step in &f.steps {
-            match step {
-                RestoreStep::Whole { capture, .. }
-                | RestoreStep::Partial(capture)
-                | RestoreStep::Adds(capture) => named.push(capture),
-                RestoreStep::UpTo { held, .. } => named.extend(held),
-            }
-        }
-        for id in named {
-            if opened.contains_key(id) {
-                continue;
-            }
-            let Some(path) = capture_file(&captures.join(id)) else {
-                return not(format!("capture {id} isn't in {}", captures.display()));
-            };
-            match DatFile::open(&path) {
-                Ok(d) => {
-                    opened.insert(id.clone(), d);
-                }
-                Err(e) => return Restored::Wrong(format!("{}: {e}", path.display())),
-            }
-        }
-        let cell = table == "cell";
-        let mut month = Composer::new(&base, cell);
-        for step in &f.steps {
-            let done = match step {
-                RestoreStep::Whole { capture, removes } => month
-                    .whole(&opened[capture], *removes)
-                    .map(drop)
-                    .map_err(|e| e.to_string()),
-                RestoreStep::Partial(capture) => month
-                    .partial(&opened[capture])
-                    .map(drop)
-                    .map_err(|e| e.to_string()),
-                RestoreStep::Adds(capture) => month
-                    .adds(&opened[capture])
-                    .map(drop)
-                    .map_err(|e| e.to_string()),
-                RestoreStep::UpTo { iteration, held } => {
-                    let files: Vec<&DatFile> = held.iter().map(|id| &opened[id]).collect();
-                    month
-                        .up_to(&files, *iteration)
-                        .map(drop)
-                        .map_err(|e| e.to_string())
-                }
-            };
-            if let Err(e) = done {
-                return Restored::Wrong(format!("restore.toml: [{table}]: {e}"));
-            }
-        }
-        let target = if cell {
-            ModernDat::Cell
-        } else {
-            ModernDat::Portal
-        };
-        let name = base_path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if let Err(e) = month.write(
-            &overlay.container(target),
-            &name,
-            &format!("restore {layer}"),
-        ) {
-            return Restored::Wrong(format!("restore.toml: [{table}]: {e}"));
-        }
+        )),
+        Err(BuildError::Failed(why)) => Restored::Wrong(format!("restore.toml: {why}")),
     }
-    Restored::Built(dir.to_path_buf())
 }

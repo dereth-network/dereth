@@ -2536,6 +2536,7 @@ dependencies = [
  "dereth-assets",
  "dereth-dat",
  "dereth-primitives",
+ "serde_json",
  "thiserror 2.0.20",
 ]
 

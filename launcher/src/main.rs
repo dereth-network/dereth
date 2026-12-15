@@ -42,6 +42,7 @@ mod places;
 mod registration;
 mod relayed;
 mod release_land;
+mod release_restore;
 mod retail_host;
 mod services;
 mod share;
@@ -1246,6 +1247,20 @@ fn main() {
                     &components::remember_repository_land,
                 )
                 .map(|_| ())
+            }));
+            // A hosted world whose release restores its month builds it over the Library's base
+            // pair, the captures its recipe names got first.
+            let restoring = shared.clone();
+            host_world::set_restore_builder(Box::new(move |restore| {
+                let (library, sets) = {
+                    let b = backend::lock(&restoring);
+                    (b.library_folder(), b.dereth_set_folders())
+                };
+                let catalogue = dereth_datfetch::Catalogue::built_in();
+                let net = downloads::Https::new();
+                release_restore::build(&library, &sets, restore, &|id| {
+                    downloads::get_capture(&library, &catalogue, id, &net)
+                })
             }));
             // New Dereth's newest release's land recipe, read at start, so the Library says when
             // the data set is to be built again.
