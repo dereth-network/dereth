@@ -2754,7 +2754,7 @@ mod tests {
             r#"source_name: "Local""#,
             r#"<b>LOCATION</b><span class="path">${esc(x.folder)}</span>"#,
             r#"<span class="btns"><button class="btn" data-plugin-open="${esc(x.folder)}">Open</button><button class="btn" data-plugin-folder-remove="${esc(x.listed)}">Remove</button></span></div>"#,
-            r#"const detail = (x.problem ? "" : pluginDetail(p)) + location;"#,
+            r#"const detail = (x.problem ? "" : pluginDetail(p) + importLines(x, ui.plugin.busy, x.folder)) + location;"#,
             r#"return pluginRow(`l:${x.folder}`, p, "", line + tool, detail);"#,
             r#"const tool = x.tool_problem ? `<div class="sub warn">${esc(x.tool_problem)}</div>` : "";"#,
             "x.in_place_of_installed ? `<div class=\"sub\">Loaded in place of the installed one.</div>`",
