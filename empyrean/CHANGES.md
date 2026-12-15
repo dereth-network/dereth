@@ -13,6 +13,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+
+## 0.6.0 (2026-12-15)
 - Items a world update removes are now replaced or refunded, with a note saying why.
 - Launch worlds: a new character's first login opens the Welcome Letter.
 - Server properties are stored only when you change them; `resetproperty` puts one back.
