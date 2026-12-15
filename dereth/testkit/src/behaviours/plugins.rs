@@ -4257,7 +4257,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1796-RETAIL-COMMAND-KEYS"),
-        station: "dereth-plugin-host-retail::cpu::windows::keys::the_contracts_command_keys_case_runs_as_its_expectations_say_and_the_game_never_hears_the_key",
+        station: "dereth-plugin-host-retail::cpu::keys::the_contracts_command_keys_case_runs_as_its_expectations_say_and_the_game_never_hears_the_key",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4298,7 +4298,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1796-RETAIL-BINDINGS"),
-        station: "dereth-plugin-host-retail::cpu::windows::keys::the_contracts_key_bindings_case_runs_as_its_expectations_say_on_the_clients_own_key_map",
+        station: "dereth-plugin-host-retail::cpu::keys::the_contracts_key_bindings_case_runs_as_its_expectations_say_on_the_clients_own_key_map",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4335,7 +4335,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1791-RETAIL-CHAT"),
-        station: "dereth-plugin-host-retail::cpu::actions::a_plugins_chat_lines_are_said_within_its_allowance_and_never_taken_for_a_command",
+        station: "dereth-plugin-host-retail::cpu::chat::a_plugins_chat_lines_are_said_within_its_allowance_and_never_taken_for_a_command",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4351,7 +4351,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1771-RETAIL-HOST-OPTIONS"),
-        station: "dereth-plugin-host-retail::cpu::actions::a_plugins_option_goes_through_the_clients_own_setter_and_is_read_back",
+        station: "dereth-plugin-host-retail::cpu::options::a_plugins_option_goes_through_the_clients_own_setter_and_is_read_back",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4389,7 +4389,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1798-RETAIL-SOUNDS"),
-        station: "dereth-plugin-host-retail::cpu::hello::sound::the_contracts_sounds_case_plays_a_game_sound_and_a_file_on_the_clients_own_voices",
+        station: "dereth-plugin-host-retail::cpu::sound::the_contracts_sounds_case_plays_a_game_sound_and_a_file_on_the_clients_own_voices",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4418,7 +4418,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1771-RETAIL-HOST-QUESTIONS"),
-        station: "dereth-plugin-host-retail::cpu::actions::a_question_after_a_plugins_own_use_opens_no_dialog_and_its_answer_goes_out",
+        station: "dereth-plugin-host-retail::cpu::questions::a_question_after_a_plugins_own_use_opens_no_dialog_and_its_answer_goes_out",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4435,7 +4435,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1774-RETAIL-QUESTIONS-ANSWERED"),
-        station: "dereth-plugin-host-retail::cpu::actions::a_plugins_answer_to_a_question_put_to_the_character_goes_once_and_the_games_box_closes",
+        station: "dereth-plugin-host-retail::cpu::questions::a_plugins_answer_to_a_question_put_to_the_character_goes_once_and_the_games_box_closes",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4551,7 +4551,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1771-RETAIL-FULL-SCREEN-FALLBACK"),
-        station: "dereth-plugin-host-retail::cpu::windows::the_full_screen_fallback_asks_again_windowed_where_exclusive_full_screen_is_refused",
+        station: "dereth-plugin-host-retail::cpu::view::the_full_screen_fallback_asks_again_windowed_where_exclusive_full_screen_is_refused",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4575,7 +4575,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1792-RETAIL-SELECTION-SOURCE"),
-        station: "dereth-plugin-host-retail::cpu::actions::the_host_tells_whether_the_player_a_plugin_or_the_client_changed_the_selection",
+        station: "dereth-plugin-host-retail::cpu::selection::the_host_tells_whether_the_player_a_plugin_or_the_client_changed_the_selection",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4591,7 +4591,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1796-RETAIL-KEY-PROMPT"),
-        station: "dereth-plugin-host-retail::cpu::windows::keys::the_prompt_takes_the_next_key_pressed_not_the_release_of_one_held_from_before",
+        station: "dereth-plugin-host-retail::cpu::keys::the_prompt_takes_the_next_key_pressed_not_the_release_of_one_held_from_before",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4617,7 +4617,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1787-RETAIL-OVERLAYS"),
-        station: "dereth-plugin-host-retail::cpu::windows::a_plugins_arrow_is_drawn_under_the_clients_interface_and_leaves_its_state_as_it_was",
+        station: "dereth-plugin-host-retail::cpu::overlays::a_plugins_arrow_is_drawn_under_the_clients_interface_and_leaves_its_state_as_it_was",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4633,7 +4633,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1787-RETAIL-RADAR"),
-        station: "dereth-plugin-host-retail::cpu::windows::a_plugins_blips_go_on_the_clients_radar_as_its_own_do",
+        station: "dereth-plugin-host-retail::cpu::overlays::a_plugins_blips_go_on_the_clients_radar_as_its_own_do",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4676,7 +4676,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1787-RETAIL-MAP"),
-        station: "dereth-plugin-host-retail::cpu::windows::a_plugins_points_and_line_go_on_the_clients_map_as_its_own_markers_do",
+        station: "dereth-plugin-host-retail::cpu::overlays::a_plugins_points_and_line_go_on_the_clients_map_as_its_own_markers_do",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4691,7 +4691,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1787-RETAIL-WORLD-MARKS"),
-        station: "dereth-plugin-host-retail::cpu::windows::a_far_mark_shows_over_the_sky_and_a_near_mark_behind_a_wall_is_hidden",
+        station: "dereth-plugin-host-retail::cpu::overlays::a_far_mark_shows_over_the_sky_and_a_near_mark_behind_a_wall_is_hidden",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4724,7 +4724,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1787-RETAIL-PATHS"),
-        station: "dereth-plugin-host-retail::cpu::windows::a_plugins_path_and_batch_are_drawn_through_the_world_and_hidden_behind_it",
+        station: "dereth-plugin-host-retail::cpu::overlays::a_plugins_path_and_batch_are_drawn_through_the_world_and_hidden_behind_it",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4739,7 +4739,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1791-RETAIL-QUESTS"),
-        station: "dereth-plugin-host-retail::cpu::actions::the_characters_contracts_reach_the_plugins_as_the_server_sends_them",
+        station: "dereth-plugin-host-retail::cpu::quests::the_characters_contracts_reach_the_plugins_as_the_server_sends_them",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4784,7 +4784,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1789-RETAIL-PEERS"),
-        station: "dereth-plugin-host-retail::cpu::actions::the_players_retail_clients_on_one_bus_hear_each_others_plugins_and_no_one_else_does",
+        station: "dereth-plugin-host-retail::cpu::peers::the_players_retail_clients_on_one_bus_hear_each_others_plugins_and_no_one_else_does",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4796,7 +4796,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1771-RETAIL-HOST-AUDIT"),
-        station: "dereth-plugin-host-retail::cpu::actions::the_servers_audit_is_answered_with_dereths_own_answer_never_the_clients",
+        station: "dereth-plugin-host-retail::cpu::questions::the_servers_audit_is_answered_with_dereths_own_answer_never_the_clients",
         tier: Tier::Cpu,
     },
     behaviour! {
@@ -4816,7 +4816,7 @@ pub static ROWS: &[Behaviour] = &[
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-1771-RETAIL-VIEW-FIT"),
-        station: "dereth-plugin-host-retail::cpu::windows::switched_on_the_host_puts_the_3d_view_back_after_a_display_shrink_and_at_the_next_login",
+        station: "dereth-plugin-host-retail::cpu::view::switched_on_the_host_puts_the_3d_view_back_after_a_display_shrink_and_at_the_next_login",
         tier: Tier::Cpu,
     },
     behaviour! {

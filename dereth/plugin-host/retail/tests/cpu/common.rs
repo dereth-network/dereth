@@ -1,15 +1,20 @@
 //! A made-up client image that holds everything the hook table names, built from the table
-//! itself; and a fake client the hooks reach as they reach the real one.
+//! itself; a fake client the hooks reach as they reach the real one, and a fake graphics device
+//! behind the client's screen; and the recorded sessions replayed into the hooks.
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use dereth_client_sdk::net::client_session::testing::{CorpusBlob, Direction};
+use dereth_client_sdk::net::client_session::testing::{Corpus, CorpusBlob, Direction};
 use dereth_client_sdk::plugins::Package;
 use dereth_client_sdk::primitives::{CellId, Frame, Position, Quat, Vec3};
+use dereth_plugin_host_retail::draw::{d3d, Device, Saved, Texture, TextureDesc, Vertex};
 use dereth_plugin_host_retail::hooks::{
-    on_frame, on_line_typed, on_player_moved, on_sent, Client, Hooks,
+    on_frame, on_line_typed, on_message, on_player_moved, on_sent, Client, Hooks,
 };
 use dereth_plugin_host_retail::table::{Kind, Table};
+use dereth_plugin_host_retail::ui::{on_event, Event, Routed};
+use serde_json::Value;
 
 /// Where the headers' resource directory goes, inside the headers' page.
 const RESOURCES: usize = 0x400;
@@ -1494,4 +1499,638 @@ pub fn enter_world(
     client.time = t;
     on_frame(hooks, client, t);
     (t, stamp)
+}
+
+/// Everything a device holds that the drawing touches.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct State {
+    pub render: BTreeMap<u32, u32>,
+    pub stage: BTreeMap<(u32, u32), u32>,
+    pub sampler: BTreeMap<(u32, u32), u32>,
+    pub format: u32,
+    /// The client's own programs are set.
+    pub shaders: bool,
+    pub viewport: (u32, u32),
+    pub textures: BTreeMap<u32, Option<usize>>,
+}
+
+/// A graphics device that keeps its state as Direct3D 9 does, and notes what was done to it.
+#[derive(Debug, Default)]
+pub struct FakeDevice {
+    pub identity: usize,
+    pub lost: bool,
+    pub size: (u32, u32),
+    pub state: State,
+    /// The saved copies, by handle.
+    saved: BTreeMap<usize, State>,
+    next: usize,
+    pub in_scene: bool,
+    pub scenes: usize,
+    /// Triangles drawn, and how many of them were drawn outside a scene or with nothing saved.
+    pub triangles: usize,
+    pub stray: usize,
+    /// The textures made and not let go of, every texture made, and every texture let go of
+    /// (a texture is let go of by itself, whichever device made it).
+    pub live: BTreeMap<usize, TextureDesc>,
+    pub made: Vec<TextureDesc>,
+    pub released: Vec<usize>,
+    /// Calls that changed the device's state.
+    pub changes: usize,
+    /// Triangles drawn this frame, and how many had been when the frame was last read back (and
+    /// whether the host's scene was closed and the state put back by then).
+    pub frame_triangles: usize,
+    pub read_after: Option<(usize, bool)>,
+    /// The depth buffer the device draws with, as it answers: width, height and format.
+    pub depth: Option<(u32, u32, u32)>,
+    /// Triangles drawn tested against the depth (its test on, passing at equal or nearer), and
+    /// the last vertices drawn.
+    pub depth_tested: usize,
+    pub last: Vec<Vertex>,
+    /// A frame and a depth buffer the device draws into, where a test gives one: each triangle
+    /// filled where its pixels' middles fall, tested against the depth as the state says.
+    pub raster: Option<Raster>,
+    /// The world-to-view and view-to-clip transforms the client left, where a test gives them.
+    pub view: Option<[f32; 16]>,
+    /// The scissor rectangle (left, top, right, bottom), as last set.
+    pub scissor: Option<(i32, i32, i32, i32)>,
+    pub projection: Option<[f32; 16]>,
+}
+
+/// A frame of pixels (`0xAARRGGBB`) and its depth, row by row.
+#[derive(Debug, Clone, Default)]
+pub struct Raster {
+    pub width: u32,
+    pub height: u32,
+    pub color: Vec<u32>,
+    pub depth: Vec<f32>,
+}
+
+impl Raster {
+    /// A frame of `color` everywhere, its depth `depth(x, y)`.
+    pub fn new(width: u32, height: u32, color: u32, depth: impl Fn(u32, u32) -> f32) -> Self {
+        let mut d = Vec::with_capacity((width * height) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                d.push(depth(x, y));
+            }
+        }
+        Self {
+            width,
+            height,
+            color: vec![color; (width * height) as usize],
+            depth: d,
+        }
+    }
+
+    /// Triangle `t` filled where its pixels' middles fall, each pixel's depth tested when `test`.
+    /// Cut to `clip` (left, top, right, bottom) where one is given.
+    fn fill_in(&mut self, t: &[Vertex], test: bool, clip: Option<(i32, i32, i32, i32)>) {
+        let side = |a: &Vertex, b: &Vertex, x: f32, y: f32| {
+            (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)
+        };
+        let (lo_x, hi_x) = (
+            t.iter().map(|v| v.x).fold(f32::MAX, f32::min),
+            t.iter().map(|v| v.x).fold(f32::MIN, f32::max),
+        );
+        let (lo_y, hi_y) = (
+            t.iter().map(|v| v.y).fold(f32::MAX, f32::min),
+            t.iter().map(|v| v.y).fold(f32::MIN, f32::max),
+        );
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let (x0, x1, y0, y1) = (
+            lo_x.max(0.0) as u32,
+            (hi_x.max(0.0).ceil() as u32 + 1).min(self.width),
+            lo_y.max(0.0) as u32,
+            (hi_y.max(0.0).ceil() as u32 + 1).min(self.height),
+        );
+        for y in y0..y1 {
+            for x in x0..x1 {
+                #[allow(clippy::cast_precision_loss)]
+                let (px, py) = (x as f32, y as f32);
+                let (a, b, c) = (
+                    side(&t[0], &t[1], px, py),
+                    side(&t[1], &t[2], px, py),
+                    side(&t[2], &t[0], px, py),
+                );
+                let inside =
+                    (a >= 0.0 && b >= 0.0 && c >= 0.0) || (a <= 0.0 && b <= 0.0 && c <= 0.0);
+                let i = (y * self.width + x) as usize;
+                #[allow(clippy::cast_possible_wrap)] // a frame's pixels
+                let cut = clip.is_some_and(|(l, tp, r, b)| {
+                    let (x, y) = (x as i32, y as i32);
+                    x < l || x >= r || y < tp || y >= b
+                });
+                if inside && !cut && (!test || t[0].z <= self.depth[i]) {
+                    self.color[i] = t[0].color;
+                }
+            }
+        }
+    }
+}
+
+impl FakeDevice {
+    pub fn new(identity: usize) -> Self {
+        // Each device's handles are its own.
+        Self {
+            identity,
+            size: (800, 600),
+            next: identity * 1_000_000 + 1,
+            ..Self::default()
+        }
+    }
+
+    /// The client's own drawing: states of its own, its picture bound, its programs set.
+    pub fn client_draws(&mut self) {
+        self.frame_triangles = 0;
+        let s = &mut self.state;
+        s.render.insert(d3d::rs::ZENABLE, 1);
+        s.render.insert(d3d::rs::ZWRITEENABLE, 1);
+        s.render.insert(d3d::rs::CULLMODE, 3);
+        s.render.insert(d3d::rs::ALPHABLENDENABLE, 0);
+        s.render.insert(d3d::rs::SRCBLEND, 2);
+        s.render.insert(d3d::rs::LIGHTING, 1);
+        s.render.insert(d3d::rs::FOGENABLE, 1);
+        s.stage.insert((0, d3d::tss::COLOROP), 7);
+        s.sampler.insert((0, d3d::samp::MAGFILTER), 3);
+        s.format = 0x152;
+        s.shaders = true;
+        s.viewport = (640, 480);
+        s.textures.insert(0, Some(9_999));
+    }
+
+    fn saving(&self) -> bool {
+        !self.saved.is_empty()
+    }
+
+    fn change(&mut self) {
+        self.changes += 1;
+    }
+}
+
+/// The fake device as the drawing reaches it.
+#[derive(Debug)]
+pub struct Dev<'a>(pub &'a mut FakeDevice);
+
+impl Device for Dev<'_> {
+    fn identity(&self) -> usize {
+        self.0.identity
+    }
+    fn ready(&mut self) -> bool {
+        !self.0.lost
+    }
+    fn target_size(&mut self) -> Option<(u32, u32)> {
+        Some(self.0.size)
+    }
+    fn save(&mut self) -> Option<Saved> {
+        let d = &mut *self.0;
+        let h = d.next;
+        d.next += 1;
+        d.saved.insert(h, d.state.clone());
+        Some(Saved(h))
+    }
+    fn restore(&mut self, saved: Saved) {
+        if let Some(s) = self.0.saved.remove(&saved.0) {
+            self.0.state = s;
+        }
+    }
+    fn begin_scene(&mut self) -> bool {
+        if self.0.in_scene {
+            return false;
+        }
+        self.0.in_scene = true;
+        self.0.scenes += 1;
+        true
+    }
+    fn end_scene(&mut self) {
+        self.0.in_scene = false;
+    }
+    fn render_state(&mut self, state: u32, value: u32) {
+        self.0.change();
+        self.0.state.render.insert(state, value);
+    }
+    fn stage_state(&mut self, stage: u32, state: u32, value: u32) {
+        self.0.change();
+        self.0.state.stage.insert((stage, state), value);
+    }
+    fn sampler_state(&mut self, sampler: u32, state: u32, value: u32) {
+        self.0.change();
+        self.0.state.sampler.insert((sampler, state), value);
+    }
+    fn vertex_format(&mut self, format: u32) {
+        self.0.change();
+        self.0.state.format = format;
+    }
+    fn no_shaders(&mut self) {
+        self.0.change();
+        self.0.state.shaders = false;
+    }
+    fn viewport(&mut self, width: u32, height: u32) {
+        self.0.change();
+        self.0.state.viewport = (width, height);
+    }
+    fn texture(&mut self, stage: u32, texture: Option<Texture>) {
+        self.0.change();
+        self.0.state.textures.insert(stage, texture.map(|t| t.0));
+    }
+    fn triangles(&mut self, vertices: &[Vertex]) {
+        let n = vertices.len() / 3;
+        let r = &self.0.state.render;
+        if r.get(&d3d::rs::ZENABLE) == Some(&1)
+            && r.get(&d3d::rs::ZFUNC) == Some(&d3d::CMP_LESSEQUAL)
+        {
+            self.0.depth_tested += n;
+        }
+        self.0.last = vertices.to_vec();
+        let test = self.0.state.render.get(&d3d::rs::ZENABLE) == Some(&1);
+        let clip = (self.0.state.render.get(&d3d::rs::SCISSORTESTENABLE) == Some(&1))
+            .then_some(self.0.scissor)
+            .flatten();
+        if let Some(r) = self.0.raster.as_mut() {
+            for t in vertices.chunks(3) {
+                r.fill_in(t, test, clip);
+            }
+        }
+        self.0.triangles += n;
+        self.0.frame_triangles += n;
+        if !self.0.in_scene || !self.0.saving() {
+            self.0.stray += n;
+        }
+    }
+    fn create_texture(&mut self, desc: TextureDesc, bgra: &[u8]) -> Option<Texture> {
+        assert!(bgra.len() >= desc.width as usize * desc.height as usize * 4);
+        let d = &mut *self.0;
+        let h = d.next;
+        d.next += 1;
+        d.live.insert(h, desc);
+        d.made.push(desc);
+        Some(Texture(h))
+    }
+    fn release_texture(&mut self, texture: Texture) {
+        assert!(
+            !self.0.released.contains(&texture.0),
+            "a texture let go of twice"
+        );
+        self.0.live.remove(&texture.0);
+        self.0.released.push(texture.0);
+    }
+    fn depth_buffer(&mut self) -> Option<(u32, u32, u32)> {
+        self.0.depth
+    }
+    fn scissor(&mut self, rect: (i32, i32, i32, i32)) {
+        self.0.scissor = Some(rect);
+    }
+    fn scissor_now(&mut self) -> Option<(i32, i32, i32, i32)> {
+        self.0.scissor
+    }
+    fn transform(&mut self, kind: u32) -> Option<[f32; 16]> {
+        match kind {
+            d3d::TS_VIEW => self.0.view,
+            d3d::TS_PROJECTION => self.0.projection,
+            _ => None,
+        }
+    }
+    fn render_state_now(&mut self, state: u32) -> Option<u32> {
+        Some(self.0.state.render.get(&state).copied().unwrap_or(0))
+    }
+    fn stage_state_now(&mut self, stage: u32, state: u32) -> Option<u32> {
+        Some(
+            self.0
+                .state
+                .stage
+                .get(&(stage, state))
+                .copied()
+                .unwrap_or(0),
+        )
+    }
+    fn read_target(&mut self) -> Result<(u32, u32, Vec<u8>), String> {
+        if let Some(r) = &self.0.raster {
+            let bytes = r.color.iter().flat_map(|c| c.to_le_bytes()).collect();
+            return Ok((r.width, r.height, bytes));
+        }
+        let d = &mut *self.0;
+        d.read_after = Some((d.frame_triangles, !d.in_scene && !d.saving()));
+        let (w, h) = d.size;
+        Ok((w, h, frame_picture(w, h)))
+    }
+}
+
+/// What the fake device's frame holds: a colour of its own at each pixel, blue first.
+pub fn frame_picture(w: u32, h: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(w as usize * h as usize * 4);
+    for y in 0..h {
+        for x in 0..w {
+            #[allow(clippy::cast_possible_truncation)]
+            out.extend_from_slice(&[(x % 251) as u8, (y % 241) as u8, ((x + y) % 239) as u8, 255]);
+        }
+    }
+    out
+}
+
+/// A client with the game on screen, its chat, and its graphics device.
+#[derive(Debug)]
+pub struct Screen<'a> {
+    pub hooks: &'a Mutex<Option<Hooks>>,
+    pub screen: Option<u32>,
+    pub chat: Vec<String>,
+    pub device: FakeDevice,
+    /// The client has no device (yet).
+    pub no_device: bool,
+    /// Where the client has the player's body.
+    pub body: Option<dereth_client_sdk::primitives::Position>,
+    /// The world's part of the screen, where a test gives it.
+    pub viewport: Option<(f32, f32, f32, f32)>,
+    /// The client's radar, where a test gives it.
+    pub radar: Option<dereth_plugin_host_retail::radar_marks::RadarPanel>,
+    /// The client's map, where a test gives it.
+    pub map: Option<dereth_plugin_host_retail::map_marks::MapPanel>,
+}
+
+impl Client for Screen<'_> {
+    fn screen(&self) -> Option<u32> {
+        self.screen
+    }
+    fn print(&mut self, text: &str, _chat_type: i32) -> bool {
+        self.chat.push(text.to_owned());
+        true
+    }
+    fn say(&mut self, text: &str) {
+        on_line_typed(self.hooks, text);
+    }
+    fn enter(&mut self, _character: u32) {}
+    fn leave(&mut self, _now: bool) {}
+    fn end_client(&mut self) {}
+    fn selected(&self) -> Option<u32> {
+        None
+    }
+    fn select(&mut self, _id: u32) {}
+    fn use_object(&mut self, _id: u32) {}
+    fn examine(&mut self, _id: u32) {}
+    fn split_slider(&self) -> Option<(u32, u32)> {
+        None
+    }
+    fn put_in(&mut self, _item: u32, _container: u32, _slot: u32) {}
+    fn drop_item(&mut self, _item: u32) {}
+    fn merge(&mut self, _from: u32, _to: u32) {}
+    fn close_vendor(&mut self) {}
+    fn set_combat_mode(&mut self, _mode: u32) {}
+    fn attack(&mut self, _height: u32, _power: f32) {}
+    fn stop_attack(&mut self) {}
+    fn cast(&mut self, _spell: u32) {}
+    fn stance(&self) -> Option<u32> {
+        None
+    }
+    fn body(&self) -> (Option<dereth_client_sdk::primitives::Position>, bool) {
+        (self.body, false)
+    }
+    fn radar(&mut self) -> Option<dereth_plugin_host_retail::radar_marks::RadarPanel> {
+        self.radar
+    }
+    fn map(&mut self) -> Option<dereth_plugin_host_retail::map_marks::MapPanel> {
+        self.map
+    }
+    fn game_viewport(&mut self) -> Option<(f32, f32, f32, f32)> {
+        self.viewport
+    }
+    fn turn_to(&mut self, _degrees: f32) {}
+    fn set_heading(&mut self, _degrees: f32) {}
+    fn set_autorun(&mut self, _on: bool) {}
+    fn hold_motion(&mut self, _motion: u32, _on: bool) {}
+    fn hold_walk(&mut self, _on: bool) {}
+    fn camera_control(&mut self, _control: u32, _on: bool) {}
+    fn charge_jump(&mut self) {}
+    fn jump(&mut self) {}
+    fn put_down_jump(&mut self) {}
+    fn player_options(&self) -> Option<(u32, u32)> {
+        None
+    }
+    fn set_option(&mut self, _option: u32, _on: bool) {}
+    fn open_vendor(&self) -> Option<u32> {
+        None
+    }
+    fn show_panel(&mut self, _panel: u32, _shown: bool) {}
+    fn next_action_number(&mut self) -> u32 {
+        0
+    }
+    fn send_action(&mut self, _bytes: &[u8]) -> bool {
+        false
+    }
+    fn return_action_number(&mut self) {}
+    fn device(&mut self) -> Option<Box<dyn Device + '_>> {
+        if self.no_device {
+            return None;
+        }
+        Some(Box::new(Dev(&mut self.device)))
+    }
+}
+
+/// The window's plugin and its window.
+pub const PLUGIN: &str = "network.dereth.window";
+
+/// A place or size in a snapshot, in pixels.
+#[allow(clippy::cast_possible_truncation)]
+pub fn px(v: &Value, key: &str) -> Option<f32> {
+    v[key].as_f64().map(|v| v as f32)
+}
+
+/// A run of frames, a twentieth of a second apart.
+pub struct Run<'a> {
+    pub hooks: &'a Mutex<Option<Hooks>>,
+    pub client: Screen<'a>,
+    pub time: f64,
+}
+
+impl<'a> Run<'a> {
+    pub fn new(hooks: &'a Mutex<Option<Hooks>>, table: &Table) -> Self {
+        let mut device = FakeDevice::new(1);
+        device.client_draws();
+        Self {
+            hooks,
+            client: Screen {
+                hooks,
+                screen: Some(in_world(table)),
+                chat: Vec::new(),
+                device,
+                no_device: false,
+                body: None,
+                viewport: None,
+                radar: None,
+                map: None,
+            },
+            time: 0.0,
+        }
+    }
+
+    /// One frame, the client having drawn its own first.
+    pub fn frame(&mut self) {
+        self.time += 0.05;
+        self.client.device.client_draws();
+        on_frame(self.hooks, &mut self.client, self.time);
+    }
+
+    pub fn frames(&mut self, n: usize) {
+        for _ in 0..n {
+            self.frame();
+        }
+    }
+
+    /// What the windows showed at the last frame.
+    pub fn snapshot(&self) -> Value {
+        let mut held = self.hooks.lock().expect("the hooks");
+        held.as_mut().expect("hooks").windows().0.snapshot()
+    }
+
+    /// The window's place, `(x, y, w, h)`, as last drawn.
+    pub fn window(&self) -> Option<(f32, f32, f32, f32)> {
+        let snap = self.snapshot();
+        let w = snap["windows"]
+            .as_array()?
+            .iter()
+            .find(|w| w["plugin"] == PLUGIN)?
+            .clone();
+        let n = |k: &str| px(&w, k);
+        Some((n("x")?, n("y")?, n("w")?, n("h")?))
+    }
+
+    /// The widest place a press acts on inside the window: its button (the close box is
+    /// narrower).
+    pub fn button(&self) -> (f32, f32) {
+        let (x, y, w, h) = self.window().expect("the window is drawn");
+        let snap = self.snapshot();
+        let inside = |c: &Value| {
+            let n = |k: &str| px(c, k).unwrap_or(-1.0);
+            c["kind"] == "press"
+                && n("x") >= x
+                && n("y") >= y
+                && n("x") + n("w") <= x + w
+                && n("y") + n("h") <= y + h
+        };
+        let c = snap["controls"]
+            .as_array()
+            .expect("controls")
+            .iter()
+            .filter(|c| inside(c))
+            .max_by(|a, b| a["w"].as_f64().partial_cmp(&b["w"].as_f64()).unwrap())
+            .expect("a button in the window")
+            .clone();
+        let n = |k: &str| px(&c, k).expect("a place");
+        (n("x") + n("w") / 2.0, n("y") + n("h") / 2.0)
+    }
+
+    pub fn event(&self, e: Event) -> Routed {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let ms = (self.time * 1000.0) as u32;
+        on_event(self.hooks, e, ms)
+    }
+
+    /// The window opened by its command, as the player would type it, and drawn.
+    pub fn open_window(&mut self) {
+        self.frames(2);
+        self.client.say("/dereth");
+        self.frames(3);
+        assert!(self.window().is_some(), "{:#}", self.snapshot());
+    }
+}
+
+/// A place in Holtburg, facing north.
+pub fn in_holtburg() -> dereth_client_sdk::primitives::Position {
+    use dereth_client_sdk::primitives::{CellId, Frame, Position, Quat, Vec3};
+    Position::new(
+        CellId(0xA9B4_0019),
+        Frame::new(Vec3::new(70.0, 30.0, 94.0), Quat::from_heading(0.0)),
+    )
+}
+
+/// Replay the recording `name`'s server messages until the player is in the world.
+pub fn into_world(hooks: &Mutex<Option<Hooks>>, client: &mut Fake<'_>, name: &str) -> f64 {
+    for b in &Corpus::shared(name).blobs {
+        let t = seconds(b);
+        if b.dir == Direction::ServerToClient {
+            on_message(hooks, &b.payload);
+        } else {
+            on_sent(hooks, &b.payload, t);
+        }
+        on_frame(hooks, client, t);
+        let held = hooks.lock().expect("the hooks");
+        if held
+            .as_ref()
+            .is_some_and(|h| h.game().world().player.is_some())
+        {
+            return t;
+        }
+    }
+    panic!("{name} never put the player in the world");
+}
+
+/// The game actions of a use, a use on a target and a question's answer.
+pub const USE: u32 = 0x0036;
+pub const USE_ON: u32 = 0x0035;
+pub const ANSWER: u32 = 0x0275;
+/// A game event's envelope.
+pub const GAME_EVENT: u32 = 0xF7B0;
+
+/// A recorded session replayed into the hooks, up to the first action of a kind the player sent.
+pub struct Replay {
+    /// The player, and the last game event's number: a question made up after it comes next.
+    pub player: u32,
+    pub stamp: u32,
+    /// The action the player sent there, whole, and when.
+    pub action: Vec<u8>,
+    pub time: f64,
+}
+
+/// Replay recording `name`'s messages both ways into `hooks` up to the first game action of kind
+/// `kind` the player sent, which is not handed over.
+pub fn replay_to(
+    hooks: &Mutex<Option<Hooks>>,
+    client: &mut Fake<'_>,
+    name: &str,
+    kind: u32,
+) -> Replay {
+    let mut stamp = 0;
+    for b in &Corpus::shared(name).blobs {
+        let t = seconds(b);
+        client.time = t;
+        if b.dir == Direction::ServerToClient {
+            if b.payload.len() >= 12 && word(&b.payload, 0) == GAME_EVENT {
+                stamp = stamp.max(word(&b.payload, 8));
+            }
+            on_message(hooks, &b.payload);
+        } else if action_of(b) == Some(kind) {
+            let player = hooks
+                .lock()
+                .expect("the hooks")
+                .as_ref()
+                .and_then(|h| h.game().world().player)
+                .expect("the player is in the world");
+            return Replay {
+                player: player.0,
+                stamp,
+                action: b.payload.clone(),
+                time: t,
+            };
+        } else {
+            on_sent(hooks, &b.payload, t);
+        }
+        on_frame(hooks, client, t);
+    }
+    panic!("{name} has no action {kind:04X}");
+}
+
+/// The hooks running the test's plugin, in the world of a fake client, unhurried: a plugin's call
+/// is never cut short by its time budget on a loaded machine.
+pub fn hooks_with(table: &Table, packages: Vec<Package>) -> Mutex<Option<Hooks>> {
+    let mut hooks = Hooks::with_packages(table, None, packages).expect("hooks");
+    hooks.unhurried();
+    Mutex::new(Some(hooks))
+}
+
+/// Run frames a second apart from `from` for `seconds` seconds; answers the time of the last.
+pub fn frames(hooks: &Mutex<Option<Hooks>>, client: &mut Fake<'_>, from: f64, seconds: u32) -> f64 {
+    let mut now = from;
+    for k in 1..=seconds {
+        now = from + f64::from(k);
+        client.time = now;
+        on_frame(hooks, client, now);
+    }
+    now
 }
