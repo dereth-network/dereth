@@ -625,7 +625,8 @@ pub static LAUNCH: EraRules = EraRules {
     string_property_defaults: &[("popup_welcome", "")],
     formulas: EraFormulas::LAUNCH,
     starter_gear: StarterGearSet::Launch,
-    welcome_letter: None,
+    // The Welcome Letter, in the pack from release.
+    welcome_letter: Some(1077),
     loot_rules: LootRules::Ac1999,
     calendar: Calendar::SinceRetailClosed,
 };

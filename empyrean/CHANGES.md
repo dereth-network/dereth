@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 - Items a world update removes are now replaced or refunded, with a note saying why.
+- Launch worlds: a new character's first login opens the Welcome Letter.
 - Server properties are stored only when you change them; `resetproperty` puts one back.
 - Players using OpenAC can now log in.
 - Fixed the ping clients measure to the server.

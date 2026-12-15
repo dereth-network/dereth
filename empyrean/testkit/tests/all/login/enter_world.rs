@@ -894,6 +894,7 @@ fn a_first_login_in_an_era_with_the_welcome_letter_opens_it() {
     for (era, opened) in [
         (empyrean_common::era::EraId::Eor, false),
         (empyrean_common::era::EraId::Infiltration, true),
+        (empyrean_common::era::EraId::Launch, true),
     ] {
         let mut letter = item(LETTER, WeenieType::Book, Some(PLAYER), None);
         letter.weenie_class_id = 1077;

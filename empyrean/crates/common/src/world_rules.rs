@@ -167,6 +167,9 @@ pub const FORMULAS: &[&str] = &[
     "long_range_missile_penalty",
     "thrown_reach_by_strength",
     "missile_flight_by_distance",
+    "missile_stamina_by_weapon",
+    "missile_scatter",
+    "early_2000_spell_fixes",
 ];
 
 fn leak<T>(v: Vec<T>) -> &'static [T] {
@@ -215,6 +218,9 @@ pub fn formula(f: &EraFormulas, name: &str) -> Option<Setting> {
         "long_range_missile_penalty" => Setting::Switch(f.long_range_missile_penalty),
         "thrown_reach_by_strength" => Setting::Switch(f.thrown_reach_by_strength),
         "missile_flight_by_distance" => Setting::Switch(f.missile_flight_by_distance),
+        "missile_stamina_by_weapon" => Setting::Switch(f.missile_stamina_by_weapon),
+        "missile_scatter" => Setting::Switch(f.missile_scatter),
+        "early_2000_spell_fixes" => Setting::Switch(f.early_2000_spell_fixes),
         _ => return None,
     })
 }
@@ -285,6 +291,9 @@ fn set_formula(f: &mut EraFormulas, name: &str, v: &Setting) -> Result<(), Strin
         "long_range_missile_penalty" => f.long_range_missile_penalty = switch(v)?,
         "thrown_reach_by_strength" => f.thrown_reach_by_strength = switch(v)?,
         "missile_flight_by_distance" => f.missile_flight_by_distance = switch(v)?,
+        "missile_stamina_by_weapon" => f.missile_stamina_by_weapon = switch(v)?,
+        "missile_scatter" => f.missile_scatter = switch(v)?,
+        "early_2000_spell_fixes" => f.early_2000_spell_fixes = switch(v)?,
         _ => {
             return Err(format!(
                 "{name:?} is not a formula setting; they are {FORMULAS:?}"
@@ -605,7 +614,8 @@ mod tests {
     /// An era's rules written as a world's say every field the era has, each as it has it, so laid
     /// over any other era they make that era again, but for what a world's rules can't say: no
     /// level cap, a start of towns and no welcome letter (each keeps the era's below), and an era's
-    /// property default taken away (the era's others stay). Every formula setting reads back as one the server takes.
+    /// property default taken away (the era's others stay). Every formula setting reads back as one
+    /// the server takes, and every one of the era's formulas is said.
     #[test]
     fn an_eras_rules_written_as_a_worlds_make_the_era_again() {
         for era in EraId::ALL {
@@ -615,7 +625,13 @@ mod tests {
             assert_eq!(written.formulas.len(), FORMULAS.len());
             assert_eq!(written.features.len(), EraFeatures::COUNT);
             for over in EraId::ALL {
-                let mut made = WorldRules::of_era(written.apply(over.rules()).unwrap());
+                let laid = written.apply(over.rules()).unwrap();
+                // Every formula, not only those the written rules name, is the era's again.
+                assert_eq!(
+                    laid.formulas, rules.formulas,
+                    "{era:?}'s formulas over {over:?}"
+                );
+                let mut made = WorldRules::of_era(laid);
                 if written.max_level.is_none() {
                     made.max_level = None;
                 }

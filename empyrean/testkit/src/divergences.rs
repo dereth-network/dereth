@@ -3396,8 +3396,8 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V410",
         kind: "era",
-        headline: "On an Infiltration world, a first login opens the Welcome Letter instead of \
-                   the training halls' popup.",
+        headline: "On a Launch or Infiltration world, a first login opens the Welcome Letter \
+                   instead of the training halls' popup.",
         tests: "empyrean-testkit \
                 `empyrean-testkit::all::login::enter_world::a_first_login_in_an_era_with_the_welcome_letter_opens_it`",
     },
@@ -4381,7 +4381,8 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V499",
         kind: "era",
-        headline: "In Launch, nothing greets a character at first login.",
+        headline: "In Launch, the first login's welcome popup is empty: the Welcome Letter \
+                   greets a new character instead.",
         tests: "`empyrean-world::all::world::server_properties::a_launch_world_has_no_first_login_welcome_unless_the_operator_writes_one`",
     },
     Divergence {
