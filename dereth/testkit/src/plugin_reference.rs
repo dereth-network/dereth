@@ -1,6 +1,6 @@
 //! The plugin interface's reference pages, generated from the code that defines the interface:
-//! the host operations (the API's schema), the permissions, the host capabilities, the UI node
-//! kinds and the host's limits. The pages live in the spec (`docs/plugins/reference/`) and a test
+//! the host operations and the actions (the API's schema), the permissions, the host
+//! capabilities, the UI node kinds and the host's limits. The pages live in the spec (`docs/plugins/reference/`) and a test
 //! holds them to what this module generates, so the reference cannot drift from the code.
 
 use std::fmt::Write as _;
@@ -18,6 +18,7 @@ pub const REFERENCE_DIR: &str = "docs/plugins/reference";
 pub fn pages() -> Vec<(&'static str, String)> {
     vec![
         ("operations.md", operations()),
+        ("actions.md", actions()),
         ("permissions.md", permissions()),
         ("capabilities.md", capabilities()),
         ("ui-nodes.md", ui_nodes()),
@@ -268,6 +269,25 @@ fn permissions() -> String {
 // Capabilities
 // -------------------------------------------------------------------------------------------------
 
+fn actions() -> String {
+    let mut s = header(
+        "Actions",
+        "Every action a plugin asks for by name (`act.request`, which the Lua functions of the \
+         same names call), with the API version that added it: a plugin that declares an older \
+         version is told there is no such action, as an older host would tell it. A name not \
+         here is no action. What each sends, what settles it and its domain are in \
+         [actions.md](../actions.md); the movements (`nav.*`) in [nav.md](../nav.md); the \
+         pre-game ones (`session.*`) in [pregame.md](../pregame.md); `net.fetch` in \
+         [peers.md](../peers.md); `services.call` in [services.md](../services.md); `files.import` \
+         in [api.md](../api.md).",
+    );
+    s.push_str("\n| action | added in |\n|---|---|\n");
+    for (name, since) in schema::ACTIONS {
+        let _ = writeln!(s, "| `{name}` | {} |", added_in(*since));
+    }
+    s
+}
+
 fn capabilities() -> String {
     let mut s = header(
         "Host capabilities",
@@ -303,14 +323,9 @@ fn capabilities() -> String {
     s
 }
 
-/// The API version that added an item, as the reference says it: one the first released
-/// host had may be older.
+/// The API version that added an item, as the reference says it ([`ApiVersion::added_in`]).
 fn added_in(v: ApiVersion) -> String {
-    if v == ApiVersion::FIRST_RELEASED {
-        format!("API {v} or earlier")
-    } else {
-        format!("API {v}")
-    }
+    v.added_in()
 }
 
 // -------------------------------------------------------------------------------------------------

@@ -9,6 +9,7 @@ never edited by hand.
 | page | what it lists | source |
 |---|---|---|
 | [operations.md](operations.md) | every host operation: its WIT signature, its Lua function where one is the operation one to one, and what it does | generated from the API's schema |
+| [actions.md](actions.md) | every action a plugin asks for by name, and the API version that added it | generated from the API's schema |
 | [permissions.md](permissions.md) | every permission, what it covers and how it is granted; each automation domain's rule in a world with no policy and in a published one | generated from the permissions and the world policy |
 | [capabilities.md](capabilities.md) | every host capability | generated from the capabilities |
 | [ui-nodes.md](ui-nodes.md) | every UI node kind, its properties and the type each takes | generated from the UI tree's checks |

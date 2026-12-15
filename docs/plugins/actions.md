@@ -111,11 +111,11 @@ Movements, pre-game operations and HTTPS requests are settled by their own signa
 | `vendor.fill_components([max_price])` | nothing (the buy list is filled) | at once | 2 s | `vendor` |
 | `trade.open(player)` | a use of the player, which opens a trade | the trade is open | 20 s | `trade` |
 | `trade.add(id)` | an add to the trade | the item is on the player's side | 10 s | `trade` |
-| `trade.accept()`, `decline()`, `reset()`, `close()` | the matching trade message | the trade shows it | 10 s | `trade` |
-| `social.fellowship_create(name [, share_xp])` and the other fellowship actions | the matching fellowship message | the fellowship shows it | 10 s | `social` |
-| `social.friend_add(name)`, `friend_remove(id)` | the matching friends message | the friends list shows it | 10 s | `social` |
+| `trade.accept()`, `trade.decline()`, `trade.reset()`, `trade.close()` | the matching trade message | the trade shows it | 10 s | `trade` |
+| `social.fellowship_create(name [, share_xp])`, `social.fellowship_quit([disband])`, `social.fellowship_recruit(id)`, `social.fellowship_dismiss(id)`, `social.fellowship_leader(id)`, `social.fellowship_openness()` | the matching fellowship message | the fellowship shows it | 10 s | `social` |
+| `social.friend_add(name)`, `social.friend_remove(id)` | the matching friends message | the friends list shows it | 10 s | `social` |
 | `social.answer(question, yes)` | the answer to a question put to the character (`social.question`: a fellowship invitation, an allegiance sworn to it, a Yes/No after the player's own give or use), as the player's click on the game's box sends it; the box closes. A question already answered, by the player or another plugin, or taken back fails as `no_such_question` | the question is answered | 2 s | `social` |
-| `character.raise_skill(id)`, `raise_attribute(id)`, `raise_vital(id)` | a raise by one, at its experience cost | the level has risen | 10 s | only with a gesture |
+| `character.raise_skill(id)`, `character.raise_attribute(id)`, `character.raise_vital(id)` | a raise by one, at its experience cost | the level has risen | 10 s | only with a gesture |
 | `character.set_shortcut(slot, id)` | the object put in shortcut slot `slot` (1 to 18) as the player dropping it there would, or with no `id` the slot's shortcut removed; an empty slot to empty fails at the call | the slot holds it, or nothing | 10 s | only with a gesture |
 | `character.use_shortcut(slot)` | a use of what shortcut slot `slot` (1 to 18) holds, as `act.use` sends it; an empty slot fails at the call | as `act.use` | 10 s | as `act.use` |
 | `bindings.capture()` | nothing: the host's prompt for a key | the player presses one (`{ key, token }`) or cancels (nil) | none | only with a gesture |

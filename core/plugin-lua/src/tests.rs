@@ -1420,3 +1420,35 @@ fn a_routes_stretch_of_places_of_two_forms_reaches_the_host_as_a_list() {
         ])
     );
 }
+
+/// Behaviour: none (tooling: the schema's list of actions against the Lua layer that asks for them)
+/// The Lua layer asks for every action the schema lists, and for nothing else by an action's name:
+/// a name the list lacks is no action to the host, so an action added without its listing fails
+/// here and in every test that uses it.
+#[test]
+fn the_lua_layer_asks_for_every_listed_action_and_only_those() {
+    let mut asked = std::collections::BTreeSet::new();
+    for text in [super::BASE, include_str!("dereth.lua")] {
+        for prefix in ["request(\"", "hostcall(\"act.request\", \""] {
+            for part in text.split(prefix).skip(1) {
+                if let Some(name) = part.split('"').next() {
+                    asked.insert(name.to_owned());
+                }
+            }
+        }
+    }
+    let listed: std::collections::BTreeSet<String> = dereth_plugin_api::schema::ACTIONS
+        .iter()
+        .map(|(a, _)| (*a).to_owned())
+        .collect();
+    assert_eq!(
+        asked.difference(&listed).collect::<Vec<_>>(),
+        Vec::<&String>::new(),
+        "asked for, and listed as no action"
+    );
+    assert_eq!(
+        listed.difference(&asked).collect::<Vec<_>>(),
+        Vec::<&String>::new(),
+        "listed, and asked for by no Lua function"
+    );
+}

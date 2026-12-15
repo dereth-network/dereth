@@ -2377,7 +2377,10 @@ impl HostCalls for Call<'_, '_> {
             )),
             "act.request" => {
                 let name = arg_str(args, 0, "the action")?.to_owned();
-                let since = dereth_plugin_api::schema::action_since(&name);
+                // A name the schema lists no action under is none.
+                let Some(since) = dereth_plugin_api::schema::action_since(&name) else {
+                    return Err(CallError::Unknown(name));
+                };
                 if !self.config.admits(&self.slot.manifest, &name, since) {
                     return Err(CallError::Unknown(name));
                 }

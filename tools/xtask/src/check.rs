@@ -119,7 +119,10 @@ enum Target {
 /// messages through it, so a change to a protocol message runs them. The server's divergence
 /// register renders `empyrean/DIVERGENCES.md`, and its tests check the file is what it renders and
 /// that every divergence id the server's crates cite is one of its rows, so a change to any of
-/// those crates or to the file runs them.
+/// those crates or to the file runs them. The plugin spec's generated pages (its reference, its
+/// event tables, the WIT interface, the Luau definitions and the frames schema) are written from
+/// the plugin API's code, and tests hold each page to it, so a change to the API or to a page
+/// runs them.
 const WATCHERS: &[Watcher] = &[
     Watcher {
         package: "athenaeum-foundry",
@@ -165,6 +168,37 @@ const WATCHERS: &[Watcher] = &[
         crates: &["dereth-protocol"],
         files: &[],
         game_of: "dereth-protocol",
+    },
+    Watcher {
+        package: "dereth-testkit",
+        test: Target::Tests("cpu"),
+        module: "plugins",
+        crates: &[
+            "dereth-plugin-api",
+            "dereth-plugin-host",
+            "dereth-plugin-remote",
+        ],
+        files: &[
+            "docs/plugins/events.md",
+            "docs/plugins/dereth.d.luau",
+            "docs/plugins/wit/dereth-plugin.wit",
+            "docs/plugins/remote/frames.schema.json",
+            "docs/plugins/reference/operations.md",
+            "docs/plugins/reference/actions.md",
+            "docs/plugins/reference/permissions.md",
+            "docs/plugins/reference/capabilities.md",
+            "docs/plugins/reference/ui-nodes.md",
+            "docs/plugins/reference/limits.md",
+        ],
+        game_of: "dereth-testkit",
+    },
+    Watcher {
+        package: "auberean-plugin-host",
+        test: Target::Tests("cpu"),
+        module: "api",
+        crates: &["dereth-plugin-api"],
+        files: &["docs/plugins/auberean.md"],
+        game_of: "auberean-plugin-host",
     },
     Watcher {
         package: "empyrean-testkit",

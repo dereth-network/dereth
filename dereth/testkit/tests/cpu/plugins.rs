@@ -3997,7 +3997,7 @@ pub(crate) fn dated_items() -> Vec<(String, &'static str, dereth_plugin_api::Api
     for c in HostCapability::ALL {
         dated.push((c.name().to_owned(), "capability", c.since()));
     }
-    for (a, v) in schema::ACTIONS_ADDED {
+    for (a, v) in schema::ACTIONS {
         dated.push(((*a).to_owned(), "action", *v));
     }
     for (function, calls) in lua_layer_calls() {

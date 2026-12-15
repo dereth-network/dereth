@@ -7706,6 +7706,7 @@ dependencies = [
  "dereth-assets",
  "dereth-dat",
  "dereth-launch",
+ "dereth-plugin-api",
  "dereth-plugin-package",
  "dereth-retail-start",
  "dereth-world-places",

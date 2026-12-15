@@ -34,6 +34,17 @@ impl ApiVersion {
         Self { major, minor }
     }
 
+    /// An item added in this version, as the spec says it: `API 0.9`, and for
+    /// [`Self::FIRST_RELEASED`] `API 0.7 or earlier`, the minor that added it not being recorded.
+    #[must_use]
+    pub fn added_in(self) -> String {
+        if self == Self::FIRST_RELEASED {
+            format!("API {self} or earlier")
+        } else {
+            format!("API {self}")
+        }
+    }
+
     /// Parse `"MAJOR.MINOR"`. Anything else, a patch number included, is refused.
     #[must_use]
     pub fn parse(s: &str) -> Option<Self> {

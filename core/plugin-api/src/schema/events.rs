@@ -1134,6 +1134,20 @@ fn row(e: &EventDef) -> (String, String) {
     (format!("`{}`", e.name), data_cell(e))
 }
 
+/// A table of events, each with the API version that added it.
+fn event_table<'a>(out: &mut String, head: &str, events: impl Iterator<Item = &'a EventDef>) {
+    out.push_str(head);
+    out.push_str("|---|---|---|\n");
+    for e in events {
+        let (name, data) = row(e);
+        out.push_str(&format!(
+            "| {name} | {} | {} |\n",
+            data.replace('|', "\\|"),
+            e.since.added_in()
+        ));
+    }
+}
+
 /// The spec's event tables for `game`, generated from the schema: Dereth's
 /// (`docs/plugins/events.md`) are the events a plugin subscribes to, the shapes they share, the
 /// events of the Lua API's own dispatch and the message stream's; Auberean's
@@ -1149,10 +1163,10 @@ pub fn spec_tables(game: Game) -> String {
 
 fn dereth_tables() -> String {
     let mut s = String::new();
-    table(
+    event_table(
         &mut s,
-        "| event | the table's fields |\n",
-        EVENTS.iter().map(row),
+        "| event | the table's fields | added in |\n",
+        EVENTS.iter(),
     );
     s.push_str(
         "\nThe shapes several events share. Every table may carry fields a later API version \
@@ -1164,25 +1178,25 @@ fn dereth_tables() -> String {
          them through the Lua interface (its timers, its commands, its reload), a compiled or \
          socket plugin as events ([wasm.md](wasm.md), [remote.md](remote.md)).\n\n",
     );
-    table(&mut s, "| event | its data |\n", INTERNAL.iter().map(row));
+    event_table(&mut s, "| event | its data | added in |\n", INTERNAL.iter());
     s.push_str("\nThe message stream's events ([the message stream](messages.md)):\n\n");
-    table(&mut s, "| event | its data |\n", STREAM.iter().map(row));
+    event_table(&mut s, "| event | its data | added in |\n", STREAM.iter());
     s.push_str("\nAn Auberean host's events are in [auberean.md](auberean.md).\n");
     s
 }
 
 fn auberean_tables() -> String {
     let mut s = String::from("The events every game shares that an Auberean host delivers:\n\n");
-    table(
+    event_table(
         &mut s,
-        "| event | the table's fields |\n",
-        auberean::SHARED.iter().map(row),
+        "| event | the table's fields | added in |\n",
+        auberean::SHARED.iter(),
     );
     s.push_str("\nAuberean's own:\n\n");
-    table(
+    event_table(
         &mut s,
-        "| event | the table's fields |\n",
-        auberean::OWN.iter().map(row),
+        "| event | the table's fields | added in |\n",
+        auberean::OWN.iter(),
     );
     s.push_str(
         "\n### What the panels hear\n\nWhat the player's scripts tell the game's panels reaches a \
@@ -1190,10 +1204,10 @@ fn auberean_tables() -> String {
          order told. Each event's table has `about` and `what`, a word saying what it says, and \
          that word's fields. A notice the client does not read is not told.\n\n",
     );
-    table(
+    event_table(
         &mut s,
-        "| event | the table's fields |\n",
-        auberean::NOTICES.iter().map(row),
+        "| event | the table's fields | added in |\n",
+        auberean::NOTICES.iter(),
     );
     s.push_str(
         "\nThe shapes several events share. Every table may carry fields a later API version \

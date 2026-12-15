@@ -41,6 +41,8 @@ minisign-verify = "0.2"
 base64.workspace = true
 # `package plugins`: Dereth's plugin source, its plugins packed and listed as the author's tool
 # packs and lists them.
+# The plugin API's schema, which `plugin-docs` holds the plugin spec to.
+dereth-plugin-api.workspace = true
 dereth-plugin-package.workspace = true
 # Dereth's art pack source: each packed pack's manifest, and the list it is published in.
 dereth-assets.workspace = true

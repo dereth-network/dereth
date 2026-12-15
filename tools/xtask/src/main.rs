@@ -1,10 +1,11 @@
 //! The workspace task runner: the gate tiers, the clippy policy, the seams and the checks clippy
 //! cannot express.
 //!
-//! **Depends on** six of the workspace's crates: `dereth-dat`, for the tests' lookup of the retail
-//! dats (`dereth_dat::testing`); `dereth-world-places`, for where each era's world database is
-//! kept, which the era acceptance reads; `dereth-plugin-package`, to pack and list Dereth's own
-//! plugin source (`package plugins`); `dereth-assets` and `dereth-art-catalog`, to read packed
+//! **Depends on** seven of the workspace's crates: `dereth-dat`, for the tests' lookup of the
+//! retail dats (`dereth_dat::testing`); `dereth-world-places`, for where each era's world database
+//! is kept, which the era acceptance reads; `dereth-plugin-api`, whose schema `plugin-docs` holds
+//! the plugin spec to; `dereth-plugin-package`, to pack and list Dereth's own plugin source
+//! (`package plugins`); `dereth-assets` and `dereth-art-catalog`, to read packed
 //! art packs and list Dereth's own art pack source (`package art`); and `dereth-retail-start`, to
 //! check the retail host library's `start` (`package retail-host-dll`). Otherwise it runs `cargo`
 //! and reads the workspace's files.
@@ -48,6 +49,7 @@ mod lint;
 mod no_data;
 mod output_hygiene;
 mod package;
+mod plugin_docs;
 mod preflight;
 mod publish;
 mod release;
@@ -119,6 +121,8 @@ Rules (each a row of `check` or `ci tier0`):
   test-lint [--list [p]]    tests named for what they prove and anchored to the claim they prove
   tier-targets              every dat, corpus, gpu or live test target declares required features
   server-hygiene            the server's source rules (no todo!/unimplemented!, the port header)
+  plugin-docs               the plugin spec documents every call, event, capability and action
+                            the API defines, with the version that added it, and nothing else
   doc                       a check, not a docs build: rustdoc links and doc comments stay correct
                             (every rustdoc warning an error except links to private items). It writes
                             no pages; plain `cargo doc` does
@@ -401,6 +405,7 @@ fn main() {
         Some("crate-docs") => crate_docs::crate_docs(),
         Some("comment-lint") => comment_lint::comment_lint(),
         Some("server-hygiene") => server::server_hygiene(),
+        Some("plugin-docs") => plugin_docs::plugin_docs(),
         Some("test-inventory") => testsrc::test_inventory(&args[1..]),
         Some("test-lint") => test_lint::test_lint(&args[1..]),
         Some("tier-targets") => tier_targets::tier_targets(),
@@ -502,6 +507,7 @@ fn cheap_lints() -> Vec<Report> {
         step("xtask comment-lint", comment_lint::comment_lint() == 0),
         step("xtask test-lint", test_lint::test_lint(&[]) == 0),
         step("xtask tier-targets", tier_targets::tier_targets() == 0),
+        step("xtask plugin-docs", plugin_docs::plugin_docs() == 0),
         step("xtask shaders --check", shaders::check_all(&ws) == 0),
         Report::new(
             "xtask server-hygiene",

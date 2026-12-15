@@ -360,23 +360,82 @@ impl Op {
     }
 }
 
-/// The actions a plugin asks for by name (`act.request`) that the first released host did not
-/// have, each with the API version that added it. Every other action is [`ApiVersion::FIRST_RELEASED`]'s.
-pub const ACTIONS_ADDED: &[(&str, ApiVersion)] = &[
+/// Every action a plugin asks for by name (`act.request`), by name, each with the API version that
+/// added it ([`ApiVersion::FIRST_RELEASED`] for one the first released host had). A name not here
+/// is no action: the host answers it as no operation.
+pub const ACTIONS: &[(&str, ApiVersion)] = &[
+    ("act.appraise", FIRST),
     ("act.clear_selection", V0_9),
     ("act.close_container", V0_9),
-    ("nav.release", V0_9),
+    ("act.confirm", FIRST),
+    ("act.select", FIRST),
+    ("act.use", FIRST),
+    ("act.use_on", FIRST),
+    ("bindings.bind", V0_10),
+    ("bindings.capture", V0_10),
+    ("bindings.unbind", V0_10),
+    ("character.raise_attribute", FIRST),
+    ("character.raise_skill", FIRST),
+    ("character.raise_vital", FIRST),
+    ("character.set_option", FIRST),
     ("character.set_shortcut", V0_10),
     ("character.train_skill", V0_10),
     ("character.use_shortcut", V0_10),
-    ("bindings.capture", V0_10),
-    ("bindings.bind", V0_10),
-    ("bindings.unbind", V0_10),
+    ("combat.attack", FIRST),
+    ("combat.set_mode", FIRST),
+    ("combat.stop", FIRST),
+    ("craft.recipes", FIRST),
+    ("files.import", FIRST),
+    ("items.drop", FIRST),
+    ("items.give", FIRST),
+    ("items.inscribe", FIRST),
+    ("items.merge", FIRST),
+    ("items.move", FIRST),
+    ("items.salvage", FIRST),
+    ("items.split", FIRST),
+    ("items.unwield", FIRST),
+    ("items.wield", FIRST),
+    ("magic.cast", FIRST),
+    ("nav.autorun", FIRST),
+    ("nav.face", FIRST),
+    ("nav.follow", FIRST),
+    ("nav.jump", FIRST),
+    ("nav.motion", FIRST),
+    ("nav.move_along", FIRST),
+    ("nav.move_to", FIRST),
+    ("nav.path", FIRST),
+    ("nav.path_to", FIRST),
+    ("nav.plan", FIRST),
+    ("nav.release", V0_9),
+    ("nav.rooms", V0_14),
+    ("nav.stop", FIRST),
+    ("nav.where", V0_13),
+    ("net.fetch", FIRST),
     ("quests.abandon", V0_10),
     ("quests.refresh_flags", V0_10),
-    ("nav.where", V0_13),
-    ("nav.rooms", V0_14),
+    ("services.call", FIRST),
+    ("session.logout", FIRST),
+    ("session.quit", FIRST),
+    ("session.select_character", FIRST),
     ("social.answer", V0_16),
+    ("social.fellowship_create", FIRST),
+    ("social.fellowship_dismiss", FIRST),
+    ("social.fellowship_leader", FIRST),
+    ("social.fellowship_openness", FIRST),
+    ("social.fellowship_quit", FIRST),
+    ("social.fellowship_recruit", FIRST),
+    ("social.friend_add", FIRST),
+    ("social.friend_remove", FIRST),
+    ("trade.accept", FIRST),
+    ("trade.add", FIRST),
+    ("trade.close", FIRST),
+    ("trade.decline", FIRST),
+    ("trade.open", FIRST),
+    ("trade.reset", FIRST),
+    ("vendor.buy", FIRST),
+    ("vendor.close", FIRST),
+    ("vendor.fill_components", FIRST),
+    ("vendor.sell", FIRST),
 ];
 
 /// The contract version that added operation `name`; `None` when there is no such operation.
@@ -385,13 +444,11 @@ pub fn op_since(name: &str) -> Option<ApiVersion> {
     OPS.iter().find(|o| o.name == name).map(|o| o.since)
 }
 
-/// The contract version that added action `name` ([`ACTIONS_ADDED`]).
+/// The contract version that added action `name` ([`ACTIONS`]); `None` when there is no such
+/// action.
 #[must_use]
-pub fn action_since(name: &str) -> ApiVersion {
-    ACTIONS_ADDED
-        .iter()
-        .find(|(a, _)| *a == name)
-        .map_or(FIRST, |(_, v)| *v)
+pub fn action_since(name: &str) -> Option<ApiVersion> {
+    ACTIONS.iter().find(|(a, _)| *a == name).map(|(_, v)| *v)
 }
 
 /// The operation a WIT function name stands for.
@@ -1077,7 +1134,7 @@ fn luau_events(game: Game) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{action_since, by_wit_name, luau_definitions, op_since, wit, ACTIONS_ADDED, OPS};
+    use super::{action_since, by_wit_name, luau_definitions, op_since, wit, ACTIONS, OPS};
     use crate::game::Game;
 
     #[test]
@@ -1121,22 +1178,23 @@ mod tests {
         for c in crate::HostCapability::ALL {
             dated(c.name(), c.since());
         }
-        for (i, (a, v)) in ACTIONS_ADDED.iter().enumerate() {
+        for (i, (a, v)) in ACTIONS.iter().enumerate() {
             dated(a, *v);
+            // By name, so each is listed once.
             assert!(
-                *v > ApiVersion::FIRST_RELEASED,
-                "{a} is the first release's"
+                ACTIONS[..i].iter().all(|(b, _)| b < a),
+                "{a} out of order or twice"
             );
-            assert!(!ACTIONS_ADDED[..i].iter().any(|(b, _)| b == a), "{a} twice");
         }
         assert_eq!(op_since("ui.camera"), Some(ApiVersion::new(0, 10)));
         assert_eq!(op_since("chat.print"), Some(ApiVersion::FIRST_RELEASED));
         assert_eq!(op_since("no.such"), None);
         assert_eq!(
             action_since("character.train_skill"),
-            ApiVersion::new(0, 10)
+            Some(ApiVersion::new(0, 10))
         );
-        assert_eq!(action_since("act.use"), ApiVersion::FIRST_RELEASED);
+        assert_eq!(action_since("act.use"), Some(ApiVersion::FIRST_RELEASED));
+        assert_eq!(action_since("act.teleport"), None);
     }
 
     #[test]
