@@ -13,6 +13,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`launcher/RELEASING.md`](launcher/RELEASING.md)).
 
 ## Unreleased
+
+## 0.5.8 (2026-12-16)
 - Fixed the camera sometimes flying far away when zooming in.
 - Headless: no longer stays in portal space after logging in.
 - Fixed furniture sometimes missing from dungeon and building rooms.
