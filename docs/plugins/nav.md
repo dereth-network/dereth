@@ -558,13 +558,13 @@ may say:
   nearest place a body can stand there.
 - `near`: meters, more than 0 and at most 50. Where no walk reaches the target, the route ends at
   the nearest place a walk does reach within that distance of it (an object's target is always
-  reached within at least 3 meters).
+  reached within at least its use range: its use radius, or 3 meters where that is not known).
 
 The answer:
 
 | key | value |
 |---|---|
-| `points` | the corners, places as `game.player.position` gives them: the first where the character stands, the last the place to stand nearest the target (for an object no walk reaches, the nearest place a walk does reach, within 3 meters of it) |
+| `points` | the corners, places as `game.player.position` gives them: the first where the character stands, the last the place to stand nearest the target (for an object no walk reaches, the nearest place a walk does reach within its use range, or within `near` when that is further) |
 | `doors` | the closed doors on the way, each `{ object, at }`: the door's id, and the corner (counting from 1) it is opened from before the leg after it walks through |
 | `length` | meters along the corners |
 | `complete` | `false` when the target lies on ground the host has not loaded, or beyond what one plan covers (a long way outdoors): the route is provisional, ending at the best place on the ground it holds on the way there, and is asked for again from its end |

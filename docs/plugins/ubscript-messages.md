@@ -23,8 +23,8 @@ A message is named as the protocol's table names it, with its type; each field i
 | `Magic_CastTargetedSpell` | `0x004A` | sent | `spell_id` (a whole number), `target` (a whole number: the target's object id) | `OnCastSpellAttempt`, a targeted cast |
 | `Magic_CastUntargetedSpell` | `0x0048` | sent | `spell_id` (a whole number) | `OnCastSpellAttempt`, an untargeted cast |
 
-**Chat and its speaker.** A speech or emote message comes before the chat line it makes (messages
-are a frame's first events, [events.md](events.md#order)). The library keeps each one's words,
+**Chat and its speaker.** A speech or emote message comes before the chat line it makes (a frame's
+messages come before its chat lines, [events.md](events.md#order)). The library keeps each one's words,
 speaker and id, and a chat line takes the earliest kept one whose words its text holds; what no
 line has taken is dropped once a second. A chat event's kind (a tell, speech, an emote) is the
 line's. On a host without `messages`, a chat event's speaker is read from the line's text (`Bob

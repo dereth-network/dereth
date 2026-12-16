@@ -131,7 +131,8 @@ folder's name>` (lowercase, each run of other characters a `-`), the name the fo
   `.utl`, `.nav`, `.met`, a compiled plugin's `.wasm` ([wasm.md](wasm.md)), and `.sig` (a file some
   older packages carry: kept as any other file, and read as no signature). No native code
   and no executables. A package with a `[process]` table may hold any file: it runs a program of
-  its own anyway, and is never installed from a plugin source.
+  its own anyway. It installs from a plugin source as any package does
+  ([sources.md](sources.md)).
 - At most 2,000 files and 64 MiB.
 - `require("lib.util")` loads `lib/util.lua` (or `lib/util.luau`) from the package, once.
 
@@ -207,17 +208,4 @@ use an addition to a capability with no name of its own, it raises its `api`.
 
 ### What each version added
 
-In brief; [changes.md](changes.md) has each version's additions and changes in full.
-
-| version | what it added |
-|---|---|
-| 0.7 | the first released API |
-| 0.8 | windows of the plugin's own drawing (`ui.immediate`, `ui.immediate.textinput`) and the frame facts (`frame.facts`) |
-| 0.9 | `commerce.vendor_changed`, and the actions `act.clear_selection`, `act.close_container` and `nav.release` |
-| 0.10 | the character's contracts (`quests`, `quests.flags`), the shortcut bar (`toolbar`), the player's keys (`bindings`), picks in the world (`world.picks`), the camera (`ui.camera`), the world's light (`world.light`), drags (`ui.drag`), the game's pages (`retail_ui.open`, `retail_ui.close`), marks in batches, and training a skill |
-| 0.11 | sounds (`audio.play`) |
-| 0.12 | many lines of sight at once (`nav.sights`), and routes from elsewhere or to near a place |
-| 0.13 | rays, straight walks, places to stand and what ground a place is on (`nav.ray`, `nav.walkable`, `nav.stand`, `nav.where`) |
-| 0.14 | missile arcs and the rooms around a place (`nav.shot`, `nav.rooms`) |
-| 0.15 | a forward or backward control held with a strafe, and the fellowship page |
-| 0.16 | the questions put to the character (`social.question`, `social.answer`), the status board between plugins (`status`), and who changed the selection (`world.selection_changed`'s `source` and `plugin`) |
+[changes.md](changes.md) lists what each version added and changed, newest first.

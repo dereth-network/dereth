@@ -200,5 +200,5 @@ input by the same rules, drawing nothing. A plugin can't tell the two apart, but
 
 Stacked among the interface's own windows, the plugins' windows stand over every window of the
 interface's and every declared plugin window, and under a question the client or the interface
-asks. A host does not yet change the pointer's shape for `cursor` or place an input method's box
+asks. Dereth does not yet change the pointer's shape for `cursor` or place an input method's box
 at `text_rect`. Which of Dereth's hosts draw and which keep is in [ui.md](ui.md#immediate-windows).

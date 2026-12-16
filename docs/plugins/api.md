@@ -565,7 +565,7 @@ local rich = game.world:find{ container = game.player.id, sort = "distance",
 | `game.player.game_time` | the game's calendar: `{ ticks, year, month, month_name, day, hour, hour_name, day_fraction, is_day, minutes_until_day, minutes_until_night }` (a day is 2 h 7 min; daytime runs from Dawnsong to the end of Warmtide-and-Half) |
 | `policy.info()` | the world's policy in force: `{ published, rules, peers_local, notes }` (see [policy.md](policy.md)) |
 | `session.info()` | the session: `{ phase, characters, world, account, portal_space, context }` (see [pregame.md](pregame.md)) |
-| `host.name` | `dereth-desktop`, `dereth-web`, `dereth-headless` or `dereth-retail` ([Dereth's hosts](README.md#dereths-hosts)) |
+| `host.name` | the host's name: Dereth's are `dereth-desktop`, `dereth-web`, `dereth-headless` and `dereth-retail` ([Dereth's hosts](README.md#dereths-hosts)), and any other host names itself |
 | `host.version` | the host's own version, for reports, never for feature tests |
 | `host.has(capability)` | whether the host offers it |
 | `host.capabilities` | each capability the host offers, by name, with how far it backs it: `"full"`; `"kept"` (it keeps what the plugin sets, answers reads of it and lets a test drive it, but draws nothing); or `{ kept = { parts } }`, full but for the node kinds or kinds of mark named, which it keeps and does not draw ([how far a host backs a capability](README.md#how-far-a-host-backs-a-capability)) |

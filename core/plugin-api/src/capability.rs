@@ -272,7 +272,10 @@ impl HostCapability {
                  portals and the character's recalls."
             }
             Self::NavPath => {
-                "The client's walking route to a place or an object, round walls and through                  doors, and whether a straight line between two places is clear: answered                  without moving."
+                "The client's walking route to a place or an object, round walls and through doors, \
+                 from elsewhere or to near it; and its questions of the world: lines of sight, \
+                 rays, straight walks, places to stand, what ground a place is on, missile arcs \
+                 and rooms: answered without moving."
             }
             Self::SessionPregame => "The character list, and logging in and out.",
             Self::PeersLocal => "The bus between the clients on one machine.",

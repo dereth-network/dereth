@@ -10,9 +10,9 @@ the player's click would; a plugin has no other way to send anything. The functi
 
 ## The queue
 
-Every action answers a promise at once and waits its turn. The host holds one queue for every
-plugin, in the order the actions were asked for, and sends each as the game allows. Actions are of
-two kinds:
+Every action answers a promise at once, and those in the table below wait their turn. The host
+holds one queue for every plugin, in the order the actions were asked for, and sends each as the
+game allows. Actions are of two kinds:
 
 - **Immediate** actions are ones the server answers without holding the character busy, and which
   the game's own interface sends whatever else is awaiting an answer (an appraisal or a health
@@ -40,18 +40,23 @@ two kinds:
 | `act.select`, `act.clear_selection` | immediate | a selection is the client's own, and a health query that follows it is answered at once, busy or not |
 | `act.appraise` | immediate | the server answers an appraisal at once, busy or not; one plugin's go at most five a second |
 | `craft.recipes` | immediate | a query that changes nothing; one plugin's go at most one a second |
-| `act.confirm` | immediate | the answer to a question the server is waiting on, often while the act that raised it is still out |
+| `act.confirm`, `social.answer` | immediate | the answer to a question the server is waiting on, often while the act that raised it is still out |
 | `items.inscribe` | immediate | an inscription changes no item's place and keeps the character free |
 | `character.set_option` | immediate | an option the server records, busy or not |
 | `quests.abandon` | immediate | the server takes the contract away at once, busy or not |
-| `act.use`, `act.use_on`, `act.close_container` | busy-gated | the server walks to the object and plays the use, busy until it is done, and refuses another use meanwhile |
+| `act.use`, `act.use_on`, `character.use_shortcut`, `act.close_container` | busy-gated | the server walks to the object and plays the use, busy until it is done, and refuses another use meanwhile |
 | `magic.cast` | busy-gated | the server is busy from the cast to its acknowledgement, and refuses a cast while it casts or picks something up |
 | `items.move`, `items.split`, `items.merge`, `items.unwield` | busy-gated | one item request at a time; taking an item from a corpse, a chest or the ground keeps the server busy through the pickup |
 | `items.drop`, `items.give`, `items.wield` | busy-gated | one item request at a time; the server refuses a drop or a give while busy, and a wield from the ground is a pickup |
 | `items.salvage` | busy-gated | its answer (the items gone, or an acknowledgement) is told from another action's only by being the one out |
 | `vendor.*`, `trade.*` | busy-gated | the server refuses a buy or a sale while busy; a trade's steps each depend on the last |
 | `combat.set_mode`, `combat.attack` | busy-gated | a stance change plays before what follows it (a cast needs the magic stance); the server refuses an attack while busy |
-| `social.*`, `character.raise_*` | busy-gated | each depends on the last (a fellowship made before it recruits; a raise's cost is the level's before it) |
+| `social.fellowship_*`, `social.friend_*`, `character.raise_*`, `character.train_skill`, `character.set_shortcut` | busy-gated | each depends on the last (a fellowship made before it recruits; a raise's cost is the level's before it) |
+
+The other actions are not in this queue: the movements (`nav.*`, [nav.md](nav.md)), `combat.stop`,
+the pre-game actions (`session.*`), `net.fetch`, `services.call`, `files.import`, the player's keys
+(`bindings.*`) and `quests.refresh_flags`, whose two lines go out at once (or which joins the
+request already out).
 
 An action that waits more than 30 seconds for its turn fails as `busy`. A plugin may have at most
 256 actions queued. Unloading a plugin drops its queued actions.

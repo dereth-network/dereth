@@ -296,7 +296,7 @@ fn capabilities() -> String {
          they are there in `capabilities.optional`, checking them at run time with \
          `host.has(name)` (an optional one the host does not know is left out, and `host.has` \
          answers false for it). \
-         Which host offers which is in the [README](../README.md#host-capabilities). A host that \
+         Which host offers which is in the [README](../README.md#dereths-hosts). A host that \
          draws nothing (a headless or a terminal client) offers none of those that need the game \
          drawn, and every other one may be offered without drawing. `core` needs nothing drawn: a \
          host that draws nothing may still offer the declared windows (`ui.window`, `ui.hud`) as \
