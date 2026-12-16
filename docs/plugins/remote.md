@@ -518,7 +518,10 @@ player's own session never offers it.
   - Started with `--conformance <file>`, it is a host started for conformance: it writes the endpoint
     file there, serves [the conformance runner](#the-conformance-runner) that connects, and plays each
     case the runner asks on a client of its own ([conformance.md](conformance.md#dereths-hosts)).
-- The browser client and the retail client run no plugins in their own process.
+- The browser client and the retail client run no plugins in their own process. The retail host
+  started for conformance (`dereth-retail-start --test --conformance <file>`) serves [the
+  conformance runner](#the-conformance-runner) over this connection all the same: it writes the
+  endpoint file there, and plays each case the runner asks in the client.
 
 ## The reference plugin
 

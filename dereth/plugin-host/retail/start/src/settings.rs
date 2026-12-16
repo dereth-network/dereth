@@ -1,7 +1,7 @@
 //! The starter's command line, and the settings the host is handed when the client starts with it.
 //!
 //! ```text
-//! dereth-retail-start [--host <dll>] [--test] [--endpoint <file>] [--plugin <folder>]... [--log <file>] [--nav-hints <dir>] [--world-status <url>] [--peers <dir>] [--settings-folder <dir>] [--offer-plugins <dir>]... <client.exe> [client arguments...]
+//! dereth-retail-start [--host <dll>] [--test] [--endpoint <file>] [--conformance <file>] [--plugin <folder>]... [--log <file>] [--nav-hints <dir>] [--world-status <url>] [--peers <dir>] [--settings-folder <dir>] [--offer-plugins <dir>]... <client.exe> [client arguments...]
 //! ```
 //!
 //! The launcher starts the client with the same settings, made rather than read
@@ -61,7 +61,7 @@ pub struct StartPlan {
 }
 
 /// The starter's usage line.
-pub const USAGE: &str = "usage: dereth-retail-start [--host <dll>] [--test] [--endpoint <file>] [--plugin <folder>]... [--log <file>] [--nav-hints <dir>] [--world-status <url>] [--peers <dir>] [--settings-folder <dir>] [--offer-plugins <dir>]... <client.exe> [client arguments...]";
+pub const USAGE: &str = "usage: dereth-retail-start [--host <dll>] [--test] [--endpoint <file>] [--conformance <file>] [--plugin <folder>]... [--log <file>] [--nav-hints <dir>] [--world-status <url>] [--peers <dir>] [--settings-folder <dir>] [--offer-plugins <dir>]... <client.exe> [client arguments...]";
 
 impl StartPlan {
     /// The plan from the starter's arguments (without the program's own name).
@@ -85,6 +85,7 @@ impl StartPlan {
                 "--host" => host = Some(value("--host")?),
                 "--test" => settings.test = true,
                 "--endpoint" => settings.endpoint = Some(value("--endpoint")?),
+                "--conformance" => settings.conformance = Some(value("--conformance")?),
                 "--plugin" => settings.plugins.push(value("--plugin")?),
                 "--log" => settings.log = Some(value("--log")?),
                 // A client fix on or off for this start, over the player's own file.
@@ -133,6 +134,9 @@ impl StartPlan {
         if settings.endpoint.is_some() && !settings.test {
             return Err(format!("--endpoint is only for --test\n{USAGE}"));
         }
+        if settings.conformance.is_some() && !settings.test {
+            return Err(format!("--conformance is only for --test\n{USAGE}"));
+        }
         if !settings.plugins.is_empty() && !settings.test {
             return Err(format!("--plugin is only for --test\n{USAGE}"));
         }
@@ -172,6 +176,9 @@ pub struct HostSettings {
     pub test: bool,
     /// Where the test socket's address and token are written; the host's folder when not given.
     pub endpoint: Option<PathBuf>,
+    /// A test's client started for the plugin API's conformance runner: the endpoint file the
+    /// runner reaches the host's fixture through is written here.
+    pub conformance: Option<PathBuf>,
     /// Where the host's log goes; the host's folder when not given.
     pub log: Option<PathBuf>,
     /// A test's own plugins, each a folder, run beside the host's own.
@@ -224,6 +231,9 @@ impl HostSettings {
         }
         if let Some(p) = &self.endpoint {
             lines.push(format!("endpoint={}", p.display()));
+        }
+        if let Some(p) = &self.conformance {
+            lines.push(format!("conformance={}", p.display()));
         }
         if let Some(p) = &self.log {
             lines.push(format!("log={}", p.display()));
@@ -291,6 +301,7 @@ impl HostSettings {
                 None if line == "depth-probe" => s.depth_probe = true,
                 None if line == "log-messages" => s.log_messages = true,
                 Some(("endpoint", p)) => s.endpoint = Some(PathBuf::from(p)),
+                Some(("conformance", p)) => s.conformance = Some(PathBuf::from(p)),
                 Some(("log", p)) => s.log = Some(PathBuf::from(p)),
                 Some(("plugin", p)) => s.plugins.push(PathBuf::from(p)),
                 Some(("nav-hints", p)) => s.nav_hints = Some(PathBuf::from(p)),

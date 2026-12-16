@@ -35,6 +35,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use dereth_client_sdk::model::selection::SelectionSource;
@@ -42,6 +43,9 @@ use dereth_client_sdk::primitives::{ObjectId, Position};
 use dereth_client_sdk::runtime::frame_hook::{ScreenFacts, SessionRequest};
 
 use crate::actions::{self, Asked, Audit, Out, Paths, Sent};
+use crate::conformance::{
+    Answer, CaseConfig, FixtureError, Kept, Live, LiveRead, LiveStep, Moves, Op, Request,
+};
 use crate::detour::{self, Patch};
 use crate::game::Game;
 use crate::host::{Claims, Host, Line, Seen};
@@ -169,6 +173,9 @@ pub trait Client {
     fn jump(&mut self);
     /// Put a charging jump down without a leap (`put-down-jump`).
     fn put_down_jump(&mut self);
+    /// Give the client's handler of the movement keys one of their actions, pressed or let go, as
+    /// the player's key does (`press-movement-key`), which reaches [`on_player_moved`] first.
+    fn press_movement_key(&mut self, action: u32, pressed: bool);
     /// The character's options as the client keeps them (`set-option`'s two words of bits); none
     /// when they can't be read.
     fn player_options(&self) -> Option<(u32, u32)>;
@@ -469,6 +476,73 @@ pub struct Hooks {
     showed_disconnected: bool,
     /// The player's keys as the plugins reach them.
     keys: crate::keys::Keys,
+    /// A conformance run's requests and its case, for a host started for one.
+    conformance: Option<Conformance>,
+}
+
+/// A conformance run, at the frame: the runner's requests, the case begun, an advance waiting
+/// for its time, and a live world being made ready; what the host keeps across its cases in the
+/// live world, and what the making-ready asks of the client at this frame.
+#[derive(Debug)]
+struct Conformance {
+    from_runner: Receiver<Request>,
+    case: Option<Case>,
+    waiting: Option<(f64, Sender<Answer>)>,
+    live: Option<(Live, Sender<Answer>)>,
+    kept: Kept,
+    outs: Vec<Out>,
+    say: Vec<String>,
+    /// The movement keys the case's player presses at this frame (each action, and whether it is
+    /// pressed), through the client's own handler of them.
+    keys: Vec<(u32, bool)>,
+}
+
+/// A case begun: its configuration, the packages loaded before its host is made, when its host
+/// was made (its zero on the frame clock), the frames its host has run since, and what the host
+/// carried out of its plugins' movements.
+#[derive(Debug)]
+struct Case {
+    config: CaseConfig,
+    packages: Vec<Package>,
+    started: Option<f64>,
+    frames: u32,
+    /// The frames, as the case's game data counts them.
+    clock: std::rc::Rc<std::cell::Cell<u32>>,
+    moves: Moves,
+}
+
+/// The case's host, made: the host's own configuration as the case configures it, its packages
+/// loaded at its first frame, the game's data read through `data` ([`CaseConfig::game_data`]).
+fn case_host(
+    case: &mut Case,
+    base: dereth_client_sdk::plugins::HostConfig,
+    data: Option<Box<dyn PluginGameData>>,
+) -> Result<Host, String> {
+    let mut config = base;
+    case.config.configure(&mut config)?;
+    let data = case
+        .config
+        .game_data(data, std::rc::Rc::clone(&case.clock))?;
+    let mut shaped = Err(String::new());
+    let host = Host::with_config(std::mem::take(&mut case.packages), config, |p| {
+        match case.config.shape(p) {
+            Ok(p) => {
+                shaped = Ok(());
+                p.with_game_data(Box::new(data))
+            }
+            Err(e) => {
+                shaped = Err(e);
+                // Never run: the case fails before its host does anything.
+                dereth_client_sdk::plugins::PluginHost::new(
+                    Host::config(),
+                    Box::new(dereth_client_sdk::plugin_lua::LuauEngine::dereth()),
+                    Box::new(dereth_client_sdk::plugins::StaticSource::default()),
+                    Box::new(dereth_client_sdk::plugins::MemoryStorage::default()),
+                )
+            }
+        }
+    });
+    shaped.map(|()| host)
 }
 
 /// A test's host that runs its plugins unhurried ([`Hooks::unhurried`]) gives each entry this many
@@ -577,6 +651,9 @@ struct Work {
     session: Vec<SessionRequest>,
     /// What the client is to do for the plugins' actions, in order.
     actions: Vec<Out>,
+    /// The movement keys a conformance case's player presses, after the host's own calls: each
+    /// action, and whether it is pressed.
+    keys: Vec<(u32, bool)>,
     /// The questions put to the character a plugin answered, each its kind and number: the game's
     /// box for each, to close the client's own way.
     answered: Vec<(i32, u32)>,
@@ -679,7 +756,41 @@ impl Hooks {
             disconnect_closes: 0,
             showed_disconnected: false,
             keys: crate::keys::Keys::default(),
+            conformance: None,
         })
+    }
+
+    /// The hooks of a host started for the plugin API's conformance runner: no plugins of its
+    /// own, each case's made at the runner's request, from `from_runner`.
+    ///
+    /// # Errors
+    /// As [`Hooks::with_packages`].
+    pub fn for_conformance(
+        table: &Table,
+        endpoint: Option<&Path>,
+        from_runner: Receiver<Request>,
+    ) -> Result<Self, String> {
+        let mut hooks = Self::with_packages(table, endpoint, Vec::new())?;
+        hooks.conformance = Some(Conformance {
+            from_runner,
+            case: None,
+            waiting: None,
+            live: None,
+            kept: Kept::default(),
+            outs: Vec::new(),
+            say: Vec::new(),
+            keys: Vec::new(),
+        });
+        Ok(hooks)
+    }
+
+    /// Whether a conformance run waits for the frame clock: to reach its case's time, or for the
+    /// live world to be ready.
+    #[must_use]
+    pub fn advancing(&self) -> bool {
+        self.conformance
+            .as_ref()
+            .is_some_and(|c| c.waiting.is_some() || c.live.is_some())
     }
 
     /// The client's handler of the server's questions wasn't found, for `why`: the client shows
@@ -1137,6 +1248,28 @@ impl Hooks {
             self.log.extend(told);
         }
         self.log_session(now);
+        // A conformance run's requests: its cases' hosts, their steps and what came out.
+        let live = LiveRead {
+            in_world: screen == Some(self.in_world) && self.game.world().player.is_some(),
+            portal_space: self.game.facts().portal_space,
+            body: body.0,
+            autorun: body.1,
+            stance,
+            selected,
+            open_vendor,
+            options,
+            attacking: self.game.attack_underway(),
+            trade_open: {
+                let t = &self.game.world().trade;
+                t.open || t.partner.0 != 0
+            },
+            trade_panel: self
+                .trade_panel
+                .filter(|_| !self.paths_missing.contains(&"show-panel")),
+            fellowship: self.game.world().fellowship.is_some(),
+            can_close_vendor: !self.paths_missing.contains(&"close-vendor"),
+        };
+        self.serve_conformance(now, &live);
         // The game's action map, for the player's keys, once the data files are read.
         match self.game.take_action_map() {
             Some(Ok(map)) => self
@@ -1155,7 +1288,11 @@ impl Hooks {
             || screen == Some(self.character_list)
             || screen == Some(self.in_world)
             || self.first_frame.is_some_and(|f| now - f >= SOUND_WAIT);
-        if self.host.is_none() && !self.game.tables_pending() && sound_settled {
+        if self.host.is_none()
+            && self.conformance.is_none()
+            && !self.game.tables_pending()
+            && sound_settled
+        {
             let mut config = Host::config_with(
                 !self.paths_missing.contains(&"camera-control"),
                 !self.paths_missing.contains(&"scene-drawn"),
@@ -1288,12 +1425,30 @@ impl Hooks {
             ));
         }
         // Before the host is made the frames run on alone, but for the test socket's requests.
+        // Between a conformance run's cases there is no plugin host: the frames run on alone, but
+        // for the test socket's requests and what making the live world ready asks of the client.
         let Some(host) = self.host.as_mut() else {
+            let (outs, said, keys) = self
+                .conformance
+                .as_mut()
+                .map(|c| {
+                    (
+                        std::mem::take(&mut c.outs),
+                        std::mem::take(&mut c.say),
+                        std::mem::take(&mut c.keys),
+                    )
+                })
+                .unwrap_or_default();
+            let mut say = say;
+            say.extend(said);
+            let mut actions = panels;
+            actions.extend(outs);
             self.session_asked(&session);
             return Work {
                 say,
                 session,
-                actions: panels,
+                actions,
+                keys,
                 touch: self.touch.take(),
                 ..Work::default()
             };
@@ -1328,8 +1483,14 @@ impl Hooks {
             height: w.height,
             ..ScreenFacts::default()
         });
-        // The area the plugins' windows of their own drawing are drawn in: the client's frame.
-        if let Some((w, h)) = self.windows.screen_size() {
+        // The area the plugins' windows of their own drawing are drawn in: the client's frame, or
+        // under a conformance run the runner's own screen, as its cases expect.
+        let area = if self.conformance.is_some() {
+            Some(crate::immediate::CONFORMANCE_SCREEN)
+        } else {
+            self.windows.screen_size()
+        };
+        if let Some((w, h)) = area {
             host.plugins_mut()
                 .set_immediate_screen(f64::from(w), f64::from(h), 1.0);
         }
@@ -1379,9 +1540,12 @@ impl Hooks {
                 }
             }
         }
-        // What the plugins' own windows copied goes on the clipboard, the last of it.
-        if let Some(text) = host.plugins_mut().take_immediate_copies().pop() {
-            crate::immediate::copy(&text);
+        // What the plugins' own windows copied goes on the clipboard, the last of it; under a
+        // conformance run it waits for the case's outcome.
+        if self.conformance.is_none() {
+            if let Some(text) = host.plugins_mut().take_immediate_copies().pop() {
+                crate::immediate::copy(&text);
+            }
         }
         if let Some(v) = frame.verbs {
             self.claims.set_verbs(v);
@@ -1604,6 +1768,20 @@ impl Hooks {
         }
         let mut say = say;
         say.append(&mut travel_said);
+        // A conformance case's record of what the host carried out of its plugins' movements, and
+        // what the host keeps across the live world's cases.
+        let mut keys = Vec::new();
+        if let Some(c) = self.conformance.as_mut() {
+            for out in &actions {
+                c.kept.carried_out(out);
+                if let Some(case) = c.case.as_mut() {
+                    case.moves.carried_out(out, now);
+                }
+            }
+            actions.append(&mut c.outs);
+            say.append(&mut c.say);
+            keys.append(&mut c.keys);
+        }
         if !actions.is_empty() {
             self.log_outcomes_until = now + LOG_OUTCOMES_FOR;
         }
@@ -1614,6 +1792,7 @@ impl Hooks {
             print,
             session,
             actions,
+            keys,
             answered: self.boxes_to_close(now),
             touch: self.touch.take(),
             sounds: std::mem::take(&mut frame.sounds),
@@ -1720,6 +1899,185 @@ impl Hooks {
         if names != self.logged_characters {
             self.log.push(format!("characters: {}", names.join(", ")));
             self.logged_characters = names;
+        }
+    }
+
+    /// A conformance run's requests at this frame: an advance answered once its time has come
+    /// (and the case's host has run a frame since it was made), then the next request taken, if
+    /// any. The runner waits for each answer; the frame never waits for the runner. `live` is what
+    /// the frame read of the client for a live world.
+    fn serve_conformance(&mut self, now: f64, live: &LiveRead) {
+        let Some(c) = self.conformance.as_mut() else {
+            return;
+        };
+        if self.host.is_some() {
+            if let Some(case) = c.case.as_mut() {
+                case.frames = case.frames.saturating_add(1);
+                case.clock.set(case.frames);
+            }
+        }
+        // The live world made ready, a step a frame; nothing else is taken meanwhile.
+        if let Some((mut ready, reply)) = c.live.take() {
+            match ready.step(now, live, &mut c.kept, &mut c.outs, &mut c.say) {
+                LiveStep::Working => c.live = Some((ready, reply)),
+                LiveStep::Ready => {
+                    self.log
+                        .push(format!("conformance: ready at {}", ready.spot.name));
+                    let _ = reply.send(Answer::Done);
+                }
+                LiveStep::Failed(why) => {
+                    self.log.push(format!("conformance: no live world: {why}"));
+                    let _ = reply.send(Answer::Failed(FixtureError::Failed(why)));
+                }
+            }
+            return;
+        }
+        if let Some((to, _)) = &c.waiting {
+            let ready = c
+                .case
+                .as_ref()
+                .is_some_and(|k| k.frames >= 1 && k.started.is_some_and(|s| now - s >= *to));
+            if !ready {
+                return;
+            }
+            if let Some((_, reply)) = c.waiting.take() {
+                let _ = reply.send(Answer::Done);
+            }
+        }
+        let Ok((op, reply)) = c.from_runner.try_recv() else {
+            return;
+        };
+        // The case's host, made at the first request that needs it. It offers the game's data:
+        // the client's own where its data files were read, else none, and a case's record still
+        // being read where it says.
+        let mut base = Host::config_with(
+            !self.paths_missing.contains(&"camera-control"),
+            !self.paths_missing.contains(&"scene-drawn"),
+            !self.paths_missing.contains(&"game-viewport"),
+            !self.paths_missing.contains(&"radar-panel"),
+            !self.paths_missing.contains(&"map-panel"),
+        );
+        base.capabilities.push(HostCapability::GameData);
+        let live = self.game.game_data().and_then(Result::ok).cloned();
+        let host = &mut self.host;
+        let mut made = |case: &mut Case| -> Result<(), String> {
+            if host.is_none() {
+                let data = live.clone().map(|d| Box::new(d) as Box<dyn PluginGameData>);
+                *host = Some(case_host(case, base.clone(), data)?);
+                case.started = Some(now);
+                case.frames = 0;
+                case.clock.set(0);
+            }
+            Ok(())
+        };
+        let failed = |why: String| Answer::Failed(FixtureError::Failed(why));
+        let answer = match op {
+            Op::Describe => Some(Answer::Described(Box::new(crate::conformance::describe(
+                &base,
+                !self.paths_missing.contains(&"player-moved"),
+            )))),
+            Op::Begin(config) => {
+                *host = None;
+                c.case = Some(Case {
+                    config,
+                    packages: Vec::new(),
+                    started: None,
+                    frames: 0,
+                    clock: std::rc::Rc::default(),
+                    moves: Moves::default(),
+                });
+                self.windows = crate::ui::Windows::default();
+                self.claims = Claims::default();
+                self.actions_told = false;
+                Some(Answer::Done)
+            }
+            Op::Load(package) => match c.case.as_mut() {
+                None => Some(failed("a plugin loaded before a case began".to_owned())),
+                Some(case) => {
+                    let id = package
+                        .manifest()
+                        .map(|m| m.id.to_string())
+                        .unwrap_or_default();
+                    match host.as_mut() {
+                        Some(h) => h.plugins_mut().request_load(package),
+                        None => case.packages.push(package),
+                    }
+                    Some(Answer::Loaded(id))
+                }
+            },
+            Op::Live(ground) => match (c.case.as_ref(), Live::for_ground(ground)) {
+                (None, _) => Some(failed("a live world before a case began".to_owned())),
+                (Some(_), None) => Some(failed(format!(
+                    "no clear spot of this host's has {ground} metres of ground"
+                ))),
+                (Some(_), Some(ready)) => {
+                    // A turn the last case left, the run lock it held back and a leap's held
+                    // controls end with it (the making-ready lets go of every control).
+                    self.turning = None;
+                    self.run_lock_held = None;
+                    self.leaping = None;
+                    self.held_through_leap.clear();
+                    c.live = Some((ready, reply.clone()));
+                    None
+                }
+            },
+            Op::Advance(to) => match c.case.as_mut().map(&mut made) {
+                None => Some(failed("an advance before a case began".to_owned())),
+                Some(Err(e)) => Some(failed(e)),
+                Some(Ok(())) => {
+                    c.waiting = Some((to, reply.clone()));
+                    None
+                }
+            },
+            Op::Input(input) => match c.case.as_mut().map(&mut made) {
+                None => Some(failed("a step before a case began".to_owned())),
+                Some(Err(e)) => Some(failed(e)),
+                Some(Ok(())) => match input {
+                    crate::conformance::Input::Say(line) => {
+                        // As a line entered in the chat bar: a plugin's command when one claims it.
+                        let _ = self.claims.claim(&line);
+                        Some(Answer::Done)
+                    }
+                    // The player's own movement: their key, through the client's own handler of
+                    // the movement keys at this frame, which the next frame's plugins hear of.
+                    crate::conformance::Input::PlayerMoves => {
+                        c.keys.push((crate::conformance::PLAYER_MOVES_KEY, true));
+                        Some(Answer::Done)
+                    }
+                    other => match host.as_mut() {
+                        Some(h) => match other.take(h.plugins_mut()) {
+                            Ok(()) => Some(Answer::Done),
+                            Err(e) => Some(failed(e)),
+                        },
+                        None => Some(failed("no host for the case".to_owned())),
+                    },
+                },
+            },
+            Op::Collect(plugin) => match (host.as_mut(), c.case.as_ref()) {
+                (Some(h), Some(case)) => {
+                    let notes = h.plugins_mut().take_notes();
+                    let copied = h.plugins_mut().take_immediate_copies();
+                    let mut out =
+                        crate::conformance::collect(h.plugins(), &plugin, &notes, &case.moves);
+                    out.copied = copied;
+                    Some(Answer::Collected(Box::new(out)))
+                }
+                _ => Some(failed(
+                    "nothing to collect: the case's host was never made".to_owned(),
+                )),
+            },
+            Op::End => {
+                *host = None;
+                c.case = None;
+                c.waiting = None;
+                self.windows = crate::ui::Windows::default();
+                self.claims = Claims::default();
+                self.actions_told = false;
+                Some(Answer::Done)
+            }
+        };
+        if let Some(a) = answer {
+            let _ = reply.send(a);
         }
     }
 
@@ -2088,6 +2446,16 @@ pub fn on_frame(hooks: &Mutex<Option<Hooks>>, client: &mut dyn Client, now: f64)
         })
         .collect();
     drop(own);
+    // A conformance case's player, by the client's own handler of the movement keys: the player's,
+    // as their own key's would be.
+    let mut sent = sent;
+    for &(action, pressed) in &work.keys {
+        client.press_movement_key(action, pressed);
+        sent.push(format!(
+            "the player's movement key {action:#04x} {}{at}",
+            if pressed { "pressed" } else { "let go" }
+        ));
+    }
     let mut not_shown = Vec::new();
     let mut shown = Vec::new();
     for line in work.print {
@@ -2276,7 +2644,7 @@ impl Drop for OwnCalls<'_> {
 /// given while the host itself is busy on this thread. The host's own movements never go through
 /// this handler (they call the movement beneath it), so that holds even were one of them to reach
 /// it. An emote's action is no movement.
-pub fn on_player_moved(hooks: &Mutex<Option<Hooks>>, action: u32, _pressed: bool) {
+pub fn on_player_moved(hooks: &Mutex<Option<Hooks>>, action: u32, pressed: bool) {
     use dereth_client_sdk::contract::actions::movement::{MOVE_FORWARD, TOGGLE_RUN_WALK};
     let mut held = match hooks.try_lock() {
         Ok(g) => g,
@@ -2290,6 +2658,12 @@ pub fn on_player_moved(hooks: &Mutex<Option<Hooks>>, action: u32, _pressed: bool
         return;
     }
     h.player_moved = true;
+    if h.conformance.is_some() {
+        h.log.push(format!(
+            "the player moved: movement key {action:#04x} {}",
+            if pressed { "pressed" } else { "let go" }
+        ));
+    }
 }
 
 /// The client selected object `id` (zero: nothing) while it handled a press of the player's: the

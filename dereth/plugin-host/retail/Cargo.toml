@@ -22,8 +22,9 @@ retail-dats = []
 # The settings the host is handed when the client starts, and the client fixes' table.
 dereth-retail-start.workspace = true
 # The plugin host, its Luau engine and the interpreter compiled plugins run in, as the headless
-# client takes them.
-dereth-client-sdk = { workspace = true, features = ["lua", "wasm-interpreter"] }
+# client takes them; and the plugin connection, which the conformance runner reaches a host
+# started for it through.
+dereth-client-sdk = { workspace = true, features = ["lua", "wasm-interpreter", "process-plugins"] }
 # The plugin host's own lines, collected for the host's log.
 tracing.workspace = true
 # The hook table's format.

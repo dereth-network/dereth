@@ -724,6 +724,16 @@ fields = { pressed = 0x20 }
 values = { first_key = 0x29, last_key = 0x32 }
 what = "Takes an action of the player's movement keys (forward, backward, stop, the side steps, the turns, the run lock, the jump and the walk key, first_key to last_key) or an emote's, pressed or let go, as the keys give it, before the client moves the character: the action's number first in the event, whether it is pressed at pressed; non-zero when it was taken."
 
+[[entry]]
+name = "press-movement-key"
+kind = "call"
+group = "movement"
+address = 0x0058C1A0
+signature = "56 8B F1 8B 06 FF 90 90 00 00 00 85 C0 75 06 B0"
+convention = "thiscall"
+arguments = 1
+what = "Gives the client's handler of the movement keys one of their actions, as the player's key does, on the movement controls: it reaches player-moved first."
+
 # The client's own camera, as its camera keys work it.
 
 [[entry]]

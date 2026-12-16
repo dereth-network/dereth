@@ -36,6 +36,8 @@
 //! | [`actions`] | the plugins' actions, sent through the client's own sender |
 //! | [`host`] | the plugin host, a frame at a time, and the commands it claims |
 //! | [`test_socket`] | the loopback socket a test drives the client through |
+//! | [`conformance`] | the plugin API's conformance fixture, for a host started for it |
+//! | [`fixture`] | the fixture's connection: the conformance runner reaches it as a plugin connects |
 //! | [`world_view`] | the client's camera: where a place in the world falls on the screen, and how deep |
 //! | [`world_marks`] | the plugins' marks and shapes in the world, as triangles and labels on the screen |
 //! | [`immediate`] | the plugins' windows of their own drawing, lowered and drawn with the client's device |
@@ -84,10 +86,12 @@
 
 pub mod actions;
 pub mod capture;
+pub mod conformance;
 pub mod crashdump;
 pub mod detour;
 pub mod draw;
 pub mod fixes;
+pub mod fixture;
 pub mod fullscreen;
 pub mod game;
 pub mod game_data;

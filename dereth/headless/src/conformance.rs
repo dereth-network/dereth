@@ -58,6 +58,8 @@ pub const RUNNER_WAIT: Duration = Duration::from_secs(3600);
 pub fn serve(endpoint_file: &Path, opts: &Options) -> Result<(), String> {
     let point = AttachPoint::open_for_conformance("dereth-headless", endpoint_file)?;
     let mut link = point.accept_fixture(RUNNER_WAIT)?;
+    // Welcomed: the endpoint file goes and the listener closes, so no other runner attaches.
+    drop(point);
     let mut host = HeadlessFixture::new(opts.clone());
     let served = fixture::serve(&mut link, |ask| host.answer(&ask));
     host.end();

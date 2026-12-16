@@ -28,6 +28,8 @@ fn the_options_come_before_the_client_and_the_rest_is_the_clients() {
     assert_eq!(p.host, Some(PathBuf::from("host.dll")));
     assert!(p.settings.test);
     assert_eq!(p.settings.endpoint, Some(PathBuf::from("C:\\t\\ep.json")));
+    let p = plan(&["--test", "--conformance", "C:\\t\\c.json", "a.exe"]).expect("it reads");
+    assert_eq!(p.settings.conformance, Some(PathBuf::from("C:\\t\\c.json")));
     // `--` ends the options even before a client whose name starts like one.
     let p = plan(&["--", "--odd.exe", "x"]).expect("it reads");
     assert_eq!(p.client, PathBuf::from("--odd.exe"));
@@ -42,6 +44,10 @@ fn a_missing_client_an_unknown_option_or_an_endpoint_without_a_test_is_refused()
         (&["--host"][..], "--host needs a value"),
         (&["--fast", "a.exe"][..], "unknown option --fast"),
         (&["--endpoint", "e.json", "a.exe"][..], "only for --test"),
+        (
+            &["--conformance", "c.json", "a.exe"][..],
+            "--conformance is only for --test",
+        ),
         (
             &["--plugin", "p", "a.exe"][..],
             "--plugin is only for --test",
@@ -58,6 +64,7 @@ fn the_hosts_settings_cross_as_text_and_read_back_the_same() {
     let s = HostSettings {
         test: true,
         endpoint: Some(PathBuf::from("C:\\t\\ep.json")),
+        conformance: Some(PathBuf::from("C:\\t\\conformance.json")),
         log: Some(PathBuf::from("C:\\t\\host.log")),
         plugins: vec![PathBuf::from("C:\\t\\one"), PathBuf::from("C:\\t\\two")],
         crash_dump: true,

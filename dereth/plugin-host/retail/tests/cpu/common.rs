@@ -1162,6 +1162,11 @@ impl Client for Fake<'_> {
         self.standing_leap = false;
     }
 
+    /// Its handler of the movement keys, as the client's own: the player's key.
+    fn press_movement_key(&mut self, action: u32, pressed: bool) {
+        Fake::press_movement_key(self, action, pressed);
+    }
+
     fn player_options(&self) -> Option<(u32, u32)> {
         self.options
     }
@@ -1900,6 +1905,7 @@ impl Client for Screen<'_> {
     fn charge_jump(&mut self) {}
     fn jump(&mut self) {}
     fn put_down_jump(&mut self) {}
+    fn press_movement_key(&mut self, _action: u32, _pressed: bool) {}
     fn player_options(&self) -> Option<(u32, u32)> {
         None
     }

@@ -1,0 +1,39 @@
+# What the retail host, started for conformance (`dereth-retail-start --test --conformance`),
+# claims of the plugin API's conformance cases, as its live runs inside acclient 00.00.11.6096 on
+# a local server pass them: the profiles, what its fixture lacks (their cases left out for it), and
+# the cases skipped for capabilities it does not offer. The runner's `--claims` reads this file.
+host = "dereth-retail"
+api = "0.16"
+profiles = ["core", "ui", "nav", "automation", "overlay"]
+lacks = [
+    "host.bindings",
+    "host.data_pending",
+    "host.retail_ui",
+    "input.answer_question",
+    "input.canvas",
+    "input.map_click",
+    "input.select",
+    "server.answer_recipes",
+    "server.ask",
+    "server.die",
+    "server.enter_world",
+    "server.server_takes_control",
+    "world.replay",
+    "world.scripted",
+]
+
+[[skip]]
+case = "overlay/light"
+reason = "not offered: world.light"
+
+[[skip]]
+case = "overlay/light-last-caller"
+reason = "not offered: world.light"
+
+[[skip]]
+case = "overlay/light-reset"
+reason = "not offered: world.light"
+
+[[skip]]
+case = "overlay/world-pick"
+reason = "not offered: world.picks"

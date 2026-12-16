@@ -4,6 +4,8 @@
 //! - [`actions`]: the plugins' actions, sent through the client's own sender of game actions;
 //! - [`chat`]: a plugin's chat lines within its allowance, and the main chat's kept lines;
 //! - [`combat`]: stances, attacks and spells, by the client's own paths;
+//! - [`conformance`]: the fixture a host started for the conformance runner serves, over the
+//!   plugin connection;
 //! - [`hello`]: start hooks the client, a plugin says hello and answers its command, what the host
 //!   offers on the client's paths it found, and the host's own lines for its log;
 //! - [`intake`]: recorded sessions' messages, as the client hands them over, reach the host's session;
@@ -32,6 +34,7 @@ mod actions;
 mod chat;
 mod combat;
 mod common;
+mod conformance;
 mod hello;
 mod intake;
 mod items;

@@ -422,6 +422,12 @@ pub const USED: &[Use] = &[
         Some(1),
     ),
     uses(
+        "press-movement-key",
+        Kind::Call,
+        Some(Convention::Thiscall),
+        Some(1),
+    ),
+    uses(
         "set-option",
         Kind::Call,
         Some(Convention::Thiscall),

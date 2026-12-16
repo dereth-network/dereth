@@ -22,6 +22,9 @@ use dereth_ui_overlay::{OverlayItem, OverlaySpace, OverlayTexture};
 
 use crate::draw::{Device, Painter};
 
+/// The screen a conformance run's cases draw in, as its runner gives every host.
+pub const CONFORMANCE_SCREEN: (u32, u32) = (800, 600);
+
 /// The keys the plugins' textures are put on the device under, apart from every other picture's.
 const KEY_BASE: u64 = 0x494D_4D00_0000_0000;
 

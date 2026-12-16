@@ -189,6 +189,67 @@ fn a_test_enters_a_named_character_and_logs_it_off_with_no_input() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A host started for the conformance runner makes no plugins of its own, and before the runner's
+/// first case it runs none at all; a test still enters the character through the client's Enter
+/// World, the session's model with it, shows a panel through the client's own toggle, and logs the
+/// character off through the client's own log-off, each as without the runner.
+/// Behaviour: plugins.retail.a-test-enters-a-named-character-and-logs-it-off-with-no-input
+#[test]
+fn with_the_conformance_runner_served_and_no_case_a_test_still_enters_and_logs_off() {
+    let table = Table::built_in().expect("the table");
+    let dir = std::env::temp_dir().join(format!(
+        "dereth-retail-host-enter-conformance-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let endpoint = dir.join("test-endpoint.json");
+    // The runner's side, held but asking nothing: no case is begun.
+    let (to_frame, from_runner) =
+        std::sync::mpsc::channel::<dereth_plugin_host_retail::conformance::Request>();
+    let hooks = Mutex::new(Some(
+        Hooks::for_conformance(&table, Some(&endpoint), from_runner).expect("hooks"),
+    ));
+    let mut client = Fake::new(&hooks);
+    let mut time = 0.0;
+    let ep: Value = serde_json::from_slice(&std::fs::read(&endpoint).unwrap()).unwrap();
+    let token = ep["token"].as_str().unwrap().to_owned();
+    let mut stream =
+        BufReader::new(TcpStream::connect(ep["address"].as_str().unwrap()).expect("it listens"));
+    let mut ask = |request: Value, client: &mut Fake<'_>| {
+        ask(&mut stream, &request, &hooks, client, &mut time)
+    };
+    on_message(&hooks, &character_set(&[(KESTREL, "+Kestrel")]));
+    client.screen = Some(screen(&table, "character_list"));
+    let a = ask(
+        json!({ "token": token, "op": "enter", "character": "Kestrel" }),
+        &mut client,
+    );
+    assert_eq!(a, json!({ "ok": true, "id": KESTREL }));
+    // Carried out at the next frame.
+    let a = ask(json!({ "token": token, "op": "model" }), &mut client);
+    assert_eq!(client.entered, [KESTREL], "{a}");
+    let phase = hooks
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|h| h.game().facts().phase);
+    assert_eq!(phase, Some(SessionPhase::Entering));
+    client.screen = Some(screen(&table, "in_world"));
+    let a = ask(
+        json!({ "token": token, "op": "panel", "panel": 7, "shown": true }),
+        &mut client,
+    );
+    assert_eq!(a, json!({ "ok": true }));
+    let a = ask(json!({ "token": token, "op": "logout" }), &mut client);
+    assert_eq!(a, json!({ "ok": true }));
+    let _ = ask(json!({ "token": token, "op": "model" }), &mut client);
+    assert_eq!(client.panels, [(7, true)]);
+    assert_eq!(client.left, [false]);
+    drop(to_frame);
+    drop(hooks);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A plugin the player puts in the host's plugins folder is found and listed off, and does not
 /// run, until the player enables it (the plugin panel's Enable, `/plugin enable`); then it runs,
 /// and what it saves goes to its data folder in the host's settings folder. Through all of it the

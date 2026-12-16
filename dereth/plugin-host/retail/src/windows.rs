@@ -180,6 +180,8 @@ struct Addresses {
     charge_jump: Option<usize>,
     jump: Option<usize>,
     put_down_jump: Option<usize>,
+    /// The client's handler of the movement keys, through its hook (`press-movement-key`).
+    press_movement_key: Option<usize>,
     /// Where in an action of the movement keys its press is; the trampoline of the client's
     /// handler of them (`player-moved`).
     pressed_at: Option<usize>,
@@ -1485,6 +1487,29 @@ impl Client for Retail {
         }
     }
 
+    fn press_movement_key(&mut self, action: u32, pressed: bool) {
+        let (Some(at), Some(pressed_at), Some(interp)) =
+            (self.0.press_movement_key, self.0.pressed_at, self.interp())
+        else {
+            return;
+        };
+        // The action as the movement keys give it: its number first, whether it is pressed at the
+        // table's place; the handler reads nothing else of it for the movement keys.
+        let mut event = [0u8; 0x48];
+        event[..4].copy_from_slice(&action.to_le_bytes());
+        let Some(b) = event.get_mut(pressed_at) else {
+            return;
+        };
+        *b = u8::from(pressed);
+        // SAFETY: the table's `press-movement-key`, the client's handler of the movement keys
+        // through its hook, called on the command interpreter (the part of it the keys call),
+        // with an action of the layout the keys give it, alive for the call.
+        unsafe {
+            let key: MovementKey = std::mem::transmute(at);
+            key(interp, event.as_mut_ptr());
+        }
+    }
+
     fn stance(&self) -> Option<u32> {
         let combat = Self::getter(self.0.combat_system?);
         if combat.is_null() {
@@ -2582,17 +2607,47 @@ fn begin(settings: &HostSettings) -> Result<usize, String> {
         })
         .flatten();
     let packages = crate::host::named(settings)?;
-    let mut state = Hooks::with_packages(&table, endpoint.as_deref(), packages)?;
+    let mut state = match &settings.conformance {
+        // Started for the conformance runner: no plugins of the host's own, each case's made at
+        // the runner's request, which a thread of its own takes over the plugin connection.
+        Some(file) => {
+            let (to_frame, from_runner) = std::sync::mpsc::channel();
+            let state = Hooks::for_conformance(&table, endpoint.as_deref(), from_runner)?;
+            let file = file.clone();
+            std::thread::Builder::new()
+                .name("dereth-retail-conformance".to_owned())
+                .spawn(move || {
+                    let served = crate::fixture::serve(&file, crate::host::HOST_NAME, &to_frame);
+                    if let Some(path) = LOG.get() {
+                        log(
+                            path,
+                            &match served {
+                                Ok(()) => "conformance: the runner is done".to_owned(),
+                                Err(e) => {
+                                    format!("conformance: the runner's connection failed: {e}")
+                                }
+                            },
+                        );
+                    }
+                })
+                .map_err(|e| format!("no thread for the conformance runner: {e}"))?;
+            state
+        }
+        None => Hooks::with_packages(&table, endpoint.as_deref(), packages)?,
+    };
     // The bus between the player's clients: the folder asked for, else the settings folder's own.
-    if let Some(dir) = settings
-        .peers
-        .clone()
-        .or_else(|| folder().map(|f| f.join(crate::peers::PEERS_DIR_NAME)))
-    {
-        state.peers_in(dir);
-    }
-    if let Some(f) = folder() {
-        state.keep_in(f);
+    // A conformance run's cases keep nothing of the player's, and reach no other client.
+    if settings.conformance.is_none() {
+        if let Some(dir) = settings
+            .peers
+            .clone()
+            .or_else(|| folder().map(|f| f.join(crate::peers::PEERS_DIR_NAME)))
+        {
+            state.peers_in(dir);
+        }
+        if let Some(f) = folder() {
+            state.keep_in(f);
+        }
     }
     state.offer_from(settings.offered.clone());
     state.log_messages(settings.log_messages);
@@ -2883,6 +2938,7 @@ fn begin(settings: &HostSettings) -> Result<usize, String> {
         charge_jump: at("charge-jump"),
         jump: at("jump"),
         put_down_jump: at("put-down-jump"),
+        press_movement_key: at("press-movement-key"),
         pressed_at,
         player_moved: tramp("player-moved").ok(),
         set_option: at("set-option"),
