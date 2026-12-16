@@ -216,6 +216,10 @@ pub struct CustomDats {
 pub struct WorldDats {
     /// What the world's own dats report. `None` means the world has not said.
     pub expected: Option<Iterations>,
+    /// The iterations of the files the world's server opened, as its status document says them
+    /// (the live word, over [`Self::expected`]). `None` until it answers, or when it says none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub served: Option<Iterations>,
     pub patches_over_wire: Option<bool>,
     /// Whether the world serves the admin script library, which an Asheron's Call 2 retail client
     /// stores in its own data files (the list row's optional `dats.admin_library`). `None` means

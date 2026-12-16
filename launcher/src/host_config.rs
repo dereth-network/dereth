@@ -8,9 +8,9 @@
 //! fetched by Get world database for its era. A world whose configuration names a world database of its own keeps it.
 //!
 //! The era also chooses the game data the world is drawn from, by the client's own rule
-//! ([`dereth_launch::eras::required_set`]): an era before Throne of Destiny the Classic pair whose
-//! iterations are the era's (Launch the 1999 pair, Infiltration one from after September 2004),
-//! any other the Modern files. So the world, its server and the players' clients never disagree.
+//! ([`dereth_launch::eras::required_set`]): an era before Throne of Destiny the February 2005
+//! pair (Launch's with its month laid over it, or the 1999 pair for a release that restores no
+//! month), any other the Modern files. So the world, its server and the players' clients never disagree.
 
 use dereth_launch::datset::{self, DatRole, SetKind};
 use serde::{Deserialize, Serialize};
@@ -458,9 +458,10 @@ impl Federation {
 }
 
 /// Whether the folder `dats` holds the data files a world of `era` is drawn from, by the client's
-/// rule: for an era before Throne of Destiny the Classic pair (`portal.dat` and `cell.dat`) whose
-/// iterations the era's server takes ([`datset::pair_era`]), the Modern
-/// files for any other.
+/// rule: for an era before Throne of Destiny the February 2005 pair (`portal.dat` and `cell.dat`,
+/// [`datset::pair_of`]), and for Launch the 1999 pair too: a world whose release restores Launch's
+/// month plays it over the Library's February 2005 pair, whatever folder it was made with, and one
+/// whose release restores none plays the 1999 files as they are. The Modern files for any other.
 ///
 /// # Errors
 /// What to choose instead, in words for a person.
@@ -468,21 +469,19 @@ pub fn check_game_data(era: &str, dats: &Path) -> Result<(), String> {
     match dereth_launch::eras::required_set(Some(era)) {
         SetKind::Classic => {
             let files = datset::scan_classic_dir(dats);
-            let want = era.trim().to_ascii_lowercase();
-            if datset::is_classic_pair(&files)
-                && datset::pair_era(&files).is_some_and(|e| e.name() == want)
-            {
-                Ok(())
-            } else if want == "launch" {
-                Err(format!(
-                    "{} is drawn from the 1999 data files: choose a folder whose portal.dat and cell.dat are from 1999.",
+            let launch = era.trim().eq_ignore_ascii_case("launch");
+            let pair = datset::pair_of(&files).filter(|_| datset::is_classic_pair(&files));
+            match pair {
+                Some(datset::ClassicPair::February2005) => Ok(()),
+                Some(datset::ClassicPair::Of1999) if launch => Ok(()),
+                _ if launch => Err(format!(
+                    "{} is drawn from the Infiltration data files (February 2005) or the AC1999 ones: choose a folder holding either, which the Library offers.",
                     dereth_launch::eras::label(Some(era))
-                ))
-            } else {
-                Err(format!(
-                    "{} is drawn on the land from before Throne of Destiny: choose Classic data files (portal.dat and cell.dat) for it.",
+                )),
+                _ => Err(format!(
+                    "{} is drawn from the Infiltration data files (February 2005): choose a folder whose portal.dat and cell.dat are those, which the Library offers.",
                     dereth_launch::eras::label(Some(era))
-                ))
+                )),
             }
         }
         SetKind::Modern | SetKind::Auberean => {
@@ -1569,9 +1568,9 @@ mod tests {
     }
 
     /// A world plays the data files its era is drawn from, by the client's rule: Infiltration the
-    /// Classic pair, the end of retail the Modern files.
+    /// February 2005 pair, Launch that or the 1999 pair, the end of retail the Modern files.
     #[test]
-    fn an_era_before_throne_of_destiny_plays_classic_data_files() {
+    fn an_era_before_throne_of_destiny_plays_its_pair() {
         let temp = tempfile::tempdir().unwrap();
         let modern = temp.path().join("modern");
         let classic = temp.path().join("classic");
@@ -1580,19 +1579,23 @@ mod tests {
         check_game_data("eor", &modern).unwrap();
         check_game_data("infiltration", &classic).unwrap();
         let wrong = check_game_data("infiltration", &modern).unwrap_err();
-        assert!(wrong.contains("Classic data files"), "{wrong}");
+        assert!(wrong.contains("Infiltration data files"), "{wrong}");
         assert!(check_game_data("eor", &classic).is_err());
-        // Launch plays the 1999 pair, and the February 2005 pair is not one.
+        // Launch takes the February 2005 pair, which a release restoring its month plays over, or
+        // the 1999 pair, which one restoring none plays as it is; Infiltration not the 1999 pair.
+        check_game_data("launch", &classic).unwrap();
         let original = temp.path().join("original");
         dereth_launch::testing::write_classic_set(&original, 105, 67);
         check_game_data("launch", &original).unwrap();
-        let later = check_game_data("launch", &classic).unwrap_err();
-        assert!(later.contains("1999 data files"), "{later}");
         let older = check_game_data("infiltration", &original).unwrap_err();
         assert!(
-            older.contains("Classic data files"),
+            older.contains("Infiltration data files") && older.contains("Library"),
             "the server takes no 1999 pair for Infiltration: {older}"
         );
+        let later = temp.path().join("aug2000");
+        dereth_launch::testing::write_classic_set(&later, 124, 108);
+        let other = check_game_data("launch", &later).unwrap_err();
+        assert!(other.contains("AC1999"), "{other}");
     }
 
     /// A world that plays a Lyceum world keeps the era and game data it was published for; any

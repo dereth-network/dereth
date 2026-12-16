@@ -488,7 +488,7 @@ The files are never uploaded, and a deployment never hosts them. The dev runner'
 
 A player without the files can have the Library download a set, as the desktop launcher's does:
 End of Retail (`client_portal.dat`, `client_cell_1.dat` and `client_local_English.dat`), and
-Infiltration's and Launch's pairs (`portal.dat` and `cell.dat`), or Asheron's Call 2's End of
+Infiltration's pair and AC1999's (`portal.dat` and `cell.dat`), or Asheron's Call 2's End of
 Retail in Auberean's realm. The front page's worker downloads them from the community's archive,
 the files [ACCPP](https://www.accpp.net/manual-installation) keeps on the file host MEGA, straight
 from the player's browser: nothing passes through the deployment.

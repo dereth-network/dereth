@@ -66,24 +66,13 @@ impl EraId {
     }
 
     /// The data files the era's world is drawn from, as the files' own iterations tell them
-    /// apart from other years' files.
+    /// apart from other years' files. Launch's world is drawn from the February 2005 pair, as
+    /// Infiltration's is, with its own month's records laid over them; a Launch world that lays
+    /// none over them plays the 1999 pair ([`ExpectedDats::PAIR_1999`]) as it is.
     #[must_use]
     pub const fn expected_dats(self) -> ExpectedDats {
         match self {
-            // The 1999 files: the retail CD's (portal 102, cell 67), the October 31 portal (105),
-            // and any other before the next files held, August 2000's (portal 124, cell 108).
-            Self::Launch => ExpectedDats {
-                container: crate::ContainerEra::Classic,
-                portal: Some((102, 123)),
-                cell: Some((67, 107)),
-            },
-            // Files later than the last ones held before February 2005, September 2004's
-            // (portal 2020, cell 1536); February 2005's are portal 2112 and cell 1593.
-            Self::Infiltration => ExpectedDats {
-                container: crate::ContainerEra::Classic,
-                portal: Some((2021, u32::MAX)),
-                cell: Some((1537, u32::MAX)),
-            },
+            Self::Launch | Self::Infiltration => ExpectedDats::FEBRUARY_2005,
             Self::Eor | Self::NewDereth => ExpectedDats {
                 container: crate::ContainerEra::Modern,
                 portal: None,
@@ -112,6 +101,24 @@ pub struct ExpectedDats {
 }
 
 impl ExpectedDats {
+    /// The February 2005 pair: files later than the last ones held before February 2005,
+    /// September 2004's (portal 2020, cell 1536); February 2005's are portal 2112 and cell 1593.
+    pub const FEBRUARY_2005: Self = Self {
+        container: crate::ContainerEra::Classic,
+        portal: Some((2021, u32::MAX)),
+        cell: Some((1537, u32::MAX)),
+    };
+
+    /// The 1999 pair: the retail CD's (portal 102, cell 67), the October 31 portal (105), and any
+    /// other before the next files held, August 2000's (portal 124, cell 108). The world the 1999
+    /// launch's own server keeps (ac1999's, reached through a relay) plays it, and so does a
+    /// Launch world that restores no month over the February 2005 pair.
+    pub const PAIR_1999: Self = Self {
+        container: crate::ContainerEra::Classic,
+        portal: Some((102, 123)),
+        cell: Some((67, 107)),
+    };
+
     /// Whether files of `container` whose portal and cell files carry these iterations are the
     /// era's. An iteration the files do not tell (`None`) fails a range.
     #[must_use]
@@ -923,9 +930,16 @@ mod tests {
     }
 
     #[test]
-    fn launch_takes_only_the_1999_files_and_infiltration_only_files_after_september_2004() {
+    fn launch_and_infiltration_take_files_after_september_2004_and_the_1999_pair_is_its_own() {
         use crate::ContainerEra::{Classic, Modern};
-        let launch = EraId::Launch.expected_dats();
+        assert_eq!(EraId::Launch.expected_dats(), ExpectedDats::FEBRUARY_2005);
+        assert!(
+            !EraId::Launch
+                .expected_dats()
+                .admits(Classic, Some(105), Some(67)),
+            "a Launch world is not drawn from the 1999 pair"
+        );
+        let launch = ExpectedDats::PAIR_1999;
         assert!(
             launch.admits(Classic, Some(105), Some(67)),
             "the launch pair"

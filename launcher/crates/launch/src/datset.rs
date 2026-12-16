@@ -3,9 +3,10 @@
 //!
 //! A Modern set is the four later files, identified by what a world compares. A Classic set is the
 //! pair from before Throne of Destiny, `portal.dat` and `cell.dat`, known by being the pair; which
-//! year's pair it is, and so which era's world it can draw ([`pair_era`]), is told by the
-//! iterations its files carry: the 1999 pair is Launch's, a pair from after September 2004
-//! Infiltration's. One folder may hold a Modern set beside a Classic one: the names never collide,
+//! year's pair it is ([`pair_of`]) is told by the iterations its files carry: a pair from after
+//! September 2004 is the one every era before Throne of Destiny is drawn from, Launch's and
+//! Infiltration's, and the 1999 pair is the one a world reached through ac1999's own server plays,
+//! and a Launch world that restores no month over the February 2005 pair. One folder may hold a Modern set beside a Classic one: the names never collide,
 //! and the launcher lists them as two sets. An Asheron's Call 2 set is that game's four files, read as
 //! [`crate::auberean::scan_dir`] reads them, in the same roles.
 //!
@@ -19,7 +20,7 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
-use dereth_primitives::EraId;
+use dereth_primitives::ExpectedDats;
 
 use crate::dat::{read_dat, read_dat_from, ContainerEra, DatError, DatInfo, DatKind};
 
@@ -216,7 +217,7 @@ pub enum SetKind {
     Modern,
     /// The files from before Throne of Destiny, `portal.dat` and `cell.dat`, which always come as
     /// a pair: the world of an era before it, and the classic interface and looks for any other.
-    /// Any year's pair, the 1999 one included: [`pair_era`] tells them apart. A set saved when the
+    /// Any year's pair, the 1999 one included: [`pair_of`] tells them apart. A set saved when the
     /// 1999 pair was a kind of its own (`original`) is one of these.
     #[serde(alias = "original")]
     Classic,
@@ -234,24 +235,49 @@ impl SetKind {
     }
 }
 
-/// The era whose world a pair reporting `files` is the files of, by their iterations
-/// ([`EraId::expected_dats`]): Launch for the 1999 pair, Infiltration for one from after
-/// September 2004. `None` for another year's pair, or a pair whose files tell nothing.
+/// Which year's pair a Classic set is, as its files' iterations tell it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ClassicPair {
+    /// The pair from after September 2004 ([`ExpectedDats::FEBRUARY_2005`]): what every era
+    /// before Throne of Destiny is drawn from, Launch's with its month laid over it.
+    February2005,
+    /// The 1999 pair ([`ExpectedDats::PAIR_1999`]): a world reached through ac1999's own server
+    /// plays it, and a Launch world that restores no month over the February 2005 pair.
+    Of1999,
+}
+
+impl ClassicPair {
+    /// The iterations the pair's files carry.
+    #[must_use]
+    pub fn expected(self) -> ExpectedDats {
+        match self {
+            Self::February2005 => ExpectedDats::FEBRUARY_2005,
+            Self::Of1999 => ExpectedDats::PAIR_1999,
+        }
+    }
+
+    /// The pair whose portal and cell files carry these iterations; `None` for another year's,
+    /// or iterations that tell nothing.
+    #[must_use]
+    pub fn of(portal: Option<u32>, cell: Option<u32>) -> Option<Self> {
+        [Self::February2005, Self::Of1999]
+            .into_iter()
+            .find(|p| p.expected().admits(ContainerEra::Classic, portal, cell))
+    }
+}
+
+/// Which year's pair one reporting `files` is, by their iterations. `None` for another year's
+/// pair, or a pair whose files tell nothing.
 #[must_use]
-pub fn pair_era(files: &[DatFileState]) -> Option<EraId> {
+pub fn pair_of(files: &[DatFileState]) -> Option<ClassicPair> {
     let it = |role: DatRole| {
         files
             .iter()
             .find(|f| f.role == role)
             .and_then(|f| f.iterations)
     };
-    [EraId::Launch, EraId::Infiltration].into_iter().find(|e| {
-        e.expected_dats().admits(
-            ContainerEra::Classic,
-            it(DatRole::Portal),
-            it(DatRole::Cell),
-        )
-    })
+    ClassicPair::of(it(DatRole::Portal), it(DatRole::Cell))
 }
 
 /// The two files of a Classic set, by the role each plays: the portal file and the cell file.
@@ -298,11 +324,11 @@ impl DatSet {
         self.files.iter().map(|f| f.size).sum()
     }
 
-    /// For a Classic set, the era whose world its pair is ([`pair_era`]).
+    /// For a Classic set, which year's pair it is ([`pair_of`]).
     #[must_use]
-    pub fn pair_era(&self) -> Option<EraId> {
+    pub fn pair(&self) -> Option<ClassicPair> {
         if self.kind.is_pair() {
-            pair_era(&self.files)
+            pair_of(&self.files)
         } else {
             None
         }
@@ -549,9 +575,9 @@ pub(crate) mod tests {
     use crate::dat::testdat::eor;
 
     /// A set saved when the 1999 pair was a kind of its own reads back as a Classic set, and its
-    /// pair still reads as Launch's by its iterations.
+    /// pair still reads as the 1999 one by its iterations.
     #[test]
-    fn a_set_saved_as_the_1999_kind_reads_as_a_classic_set_of_launchs_pair() {
+    fn a_set_saved_as_the_1999_kind_reads_as_a_classic_set_of_the_1999_pair() {
         let d = tmp("datset-original");
         crate::testing::write_classic_set(&d, 105, 67);
         let saved = serde_json::json!({
@@ -563,12 +589,15 @@ pub(crate) mod tests {
         });
         let set: DatSet = serde_json::from_value(saved).unwrap();
         assert_eq!(set.kind, SetKind::Classic);
-        assert_eq!(set.pair_era(), Some(EraId::Launch));
+        assert_eq!(set.pair(), Some(ClassicPair::Of1999));
         assert_eq!(serde_json::to_value(set.kind).unwrap(), "classic");
         crate::testing::write_classic_set(&d, 2112, 1593);
-        assert_eq!(pair_era(&scan_classic_dir(&d)), Some(EraId::Infiltration));
+        assert_eq!(
+            pair_of(&scan_classic_dir(&d)),
+            Some(ClassicPair::February2005)
+        );
         crate::testing::write_classic_set(&d, 124, 108);
-        assert_eq!(pair_era(&scan_classic_dir(&d)), None, "August 2000");
+        assert_eq!(pair_of(&scan_classic_dir(&d)), None, "August 2000");
         let _ = std::fs::remove_dir_all(&d);
     }
 

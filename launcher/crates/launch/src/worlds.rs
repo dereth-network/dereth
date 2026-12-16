@@ -130,6 +130,9 @@ pub fn shown(
         if l.patching.is_some() {
             w.dats.patches_over_wire = l.patching;
         }
+        if l.dats.is_some() {
+            w.dats.served = l.dats;
+        }
         // An era it names is its own, with the systems it names over that era's table, or that
         // era's whole table: never systems said for another era.
         if l.era.is_some() {
@@ -206,9 +209,15 @@ mod tests {
             era: Some("eor".into()),
             era_features: Some("trade=false".into()),
             world_name: Some("Eulmore".into()),
+            dats: Some(crate::Iterations::END_OF_RETAIL),
             ..LiveStatus::default()
         };
         let w = shown(worlds[1].clone(), None, Some(&live), None, &state);
+        assert_eq!(
+            w.dats.served,
+            Some(crate::Iterations::END_OF_RETAIL),
+            "the files its server opened"
+        );
         assert_eq!(
             w.name, "Eulmore",
             "an unnamed server is called what it calls itself"

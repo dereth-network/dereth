@@ -113,3 +113,18 @@ fn an_infiltration_world_refuses_the_1999_pair() {
         Verdict::Refused(_)
     ));
 }
+
+/// A Launch world's era is drawn from the February 2005 pair, with its month restored over it as
+/// the world's data overlay, which the start check stands aside for; a Launch world on its files as
+/// they are plays the 1999 pair.
+#[test]
+fn a_launch_world_with_no_overlay_plays_the_1999_pair_and_its_era_the_february_2005_one() {
+    use dereth_primitives::ExpectedDats;
+    use empyrean_server::dat_identity::plain_files;
+    assert_eq!(EraId::Launch.expected_dats(), ExpectedDats::FEBRUARY_2005);
+    assert_eq!(plain_files(EraId::Launch), ExpectedDats::PAIR_1999);
+    assert_eq!(
+        plain_files(EraId::Infiltration),
+        ExpectedDats::FEBRUARY_2005
+    );
+}

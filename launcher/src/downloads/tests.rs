@@ -129,7 +129,7 @@ fn a_set_is_downloaded_unpacked_checked_and_its_folder_left_whole() {
     assert_eq!(end, End::Done(None));
     assert!(!place.set.join(INCOMPLETE).exists(), "the folder is whole");
     let files = read_set(SetKind::Classic, &place.set);
-    assert_eq!(datset::pair_era(&files).map(|e| e.name()), Some("launch"));
+    assert_eq!(datset::pair_of(&files), Some(datset::ClassicPair::Of1999));
     assert!(
         std::fs::read_dir(&place.archives).unwrap().next().is_none(),
         "the archive goes once it is unpacked"
@@ -225,7 +225,7 @@ fn a_downloaded_set_joins_the_library_as_one_the_launcher_made() {
         .find(|s| s.kind == SetKind::Classic)
         .expect("the set is in the Library");
     assert!(set.created_by_launcher);
-    assert_eq!(set.pair_era().map(|e| e.name()), Some("launch"));
+    assert_eq!(set.pair(), Some(datset::ClassicPair::Of1999));
 }
 
 use crate::backend::{Backend, Shared};

@@ -34,9 +34,13 @@
   const eras = [
     { name: "eor", label: "End of Retail", needs: "modern", offered: true, features: table((n) => n !== "spell_research" && n !== "swear_xp_cost" && n !== "creation_skill_bonus_as_experience") },
     { name: "infiltration", label: "Infiltration (February 2005)", needs: "classic", offered: true, features: table((n) => (SECOND.includes(n) && n !== "creation_skill_bonus_as_experience") || SEVENTH.includes(n) || ["trade", "housing", "apartments", "tinkering", "cantrips", "chess", "swear_xp_cost"].includes(n)) },
-    { name: "launch", label: "Launch (1999)", needs: "classic", offered: true, pair: { portal: [102, 123], cell: [67, 107] }, features: table((n) => n === "spell_research" || n === "swear_xp_cost" || n === "creation_skill_bonus_as_experience") },
+    { name: "launch", label: "Launch (1999)", needs: "classic", offered: true, pair: { portal: [2021, 4294967295], cell: [1537, 4294967295] }, features: table((n) => n === "spell_research" || n === "swear_xp_cost" || n === "creation_skill_bonus_as_experience") },
   ];
   eras[1].pair = { portal: [2021, 4294967295], cell: [1537, 4294967295] };
+  const classic_pairs = [
+    { name: "february-2005", label: "Infiltration", iterations: { portal: [2021, 4294967295], cell: [1537, 4294967295] } },
+    { name: "1999", label: "AC1999", iterations: { portal: [102, 123], cell: [67, 107] } },
+  ];
   const features = NAMES.map((name) => {
     const special = { pre_order_items_and_rares: "Pre-order items and rares", swear_xp_cost: "Swearing costs experience", assessed_armor_and_ratings: "Assessing shows armor and ratings", creation_credit_carry_over: "Unspent skill credits kept", pk_lite: "PK Lite", lifestone_recall: "Lifestone recall and @die", pk_arena_recalls: "PK arena recalls", player_corpse_hour_minimum: "Player corpses last an hour", component_burn_skill_discount: "Skill lowers component burn", war_and_life_projectile_criticals: "War and Life Magic criticals", war_magic_skill_damage_bonus: "War Magic skill damage bonus", transfer_overflow_reduces_source: "Transfers cost less on overflow", item_enchantment_redirection: "Item spells on worn items", corpse_permissions: "Corpse permits", corpse_location_notices: "Corpse location on death", chat_log: "@log", corpse_command: "@corpse", allegiance_messages: "Allegiance MOTD and broadcasts", allegiance_oath_confirmation: "Oaths need the patron's yes", appraisal_without_skills: "Appraising needs no skill", allegiance_officers_and_bans: "Allegiance officers and bans", multi_strike_attacks: "Multi-strike attacks" }[name];
     const words = name.replace(/_/g, " ");
@@ -152,7 +156,7 @@
   const OFFERS = [
     { id: "end-of-retail", label: "End of Retail", game: "dereth", kind: "modern", download: 507898112, size: 1276116992, peak: 1784015104 },
     { id: "infiltration", label: "Infiltration", game: "dereth", kind: "classic", download: 141726734, size: 492830720, peak: 600990759 },
-    { id: "launch", label: "Launch", game: "dereth", kind: "classic", download: 45109438, size: 144703488, peak: 152399320 },
+    { id: "launch", label: "AC1999", game: "dereth", kind: "classic", download: 45109438, size: 144703488, peak: 152399320 },
     { id: "auberean-end-of-retail", label: "End of Retail", game: "auberean", kind: "auberean", download: 2304333839, size: 3524263936, peak: 5828597775 },
   ];
   // The retail client's install, which the Library's Retail row downloads (`?fresh` shows it).
@@ -600,7 +604,7 @@
       const needs = eras.find((e) => e.name === settings.era)?.needs ?? "modern";
       if (h.plays.dat_overlay && (settings.era !== h.settings.era || settings.dats !== h.settings.dats)) { h.message = "The Lyceum world this world plays was built for its era and game data, so those stay as they are."; return; }
       if (settings.federation?.enabled && !h.plays.network_key) { h.message = "Save the world's key before linking it to the Dereth Network."; return; }
-      if (!state.dat_sets.some((s) => s.path === settings.dats && s.kind === needs)) { h.message = settings.era === "launch" ? "Launch (1999) is drawn from the 1999 data files: choose a folder whose portal.dat and cell.dat are from 1999." : needs === "classic" ? "Infiltration (February 2005) is drawn on the land from before Throne of Destiny: choose Classic data files (portal.dat and cell.dat) for it." : "End of Retail plays the Modern data files (client_portal.dat and the rest): choose those for it."; return; }
+      if (!state.dat_sets.some((s) => s.path === settings.dats && s.kind === needs)) { h.message = settings.era === "launch" ? "Launch (1999) is drawn from the Infiltration data files (February 2005) or the AC1999 ones: choose a folder holding either, which the Library offers." : needs === "classic" ? `${eras.find((e) => e.name === settings.era)?.label} is drawn from the Infiltration data files (February 2005): choose a folder whose portal.dat and cell.dat are those, which the Library offers.` : "End of Retail plays the Modern data files (client_portal.dat and the rest): choose those for it."; return; }
       if (settings.era !== h.settings.era && h.plays.database === "era") {
         h.plays.pack = { infiltration: "world.pack.infiltration", launch: "world.pack.launch" }[settings.era] ?? "world.pack";
         h.plays.base = h.plays.era_bases.find((b) => b.era === settings.era) ?? null;
@@ -789,7 +793,7 @@
     // and an install lands at the top of the stack.
     ...artDemo(),
     snapshot: () => ({
-      hosts, components, local: looked ? local : [], sharing, join_waiting: !!join, worlds: allWorlds(), list_state: "loaded", list_error: null, list_fetched_at: Math.floor(Date.now() / 1000) - 3600, eras, features,
+      hosts, components, local: looked ? local : [], sharing, join_waiting: !!join, worlds: allWorlds(), list_state: "loaded", list_error: null, list_fetched_at: Math.floor(Date.now() / 1000) - 3600, eras, classic_pairs, features,
       state: structuredClone(state), dereth, auberean, running: [], job, message,
       vault_name: "Windows Credential Manager", platform, library_dir: "C:\\Users\\you\\AppData\\Local\\Dereth\\launcher\\library",
       update: { kind: "none" }, version: "0.1.0", shortcut: platform !== "macos", development,

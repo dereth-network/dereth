@@ -36,6 +36,8 @@
 //!             --allow-incomplete --out <new-directory>
 //! empyrean-import ac1999 package --bundle <bundle> --out <new-directory>
 //! empyrean-import ac1999 dat-overlay --revision <sha> --base <dir> --out <dir> --world-key <name> [--source <repository>] [--with-events --reference <file>...]
+//! empyrean-import restore-check --restore <restore.toml> --dats <folder>... --captures <folder>
+//!             --against <folder> [--world <world.toml> [--layer <id>]] [--out <differences.tsv>]
 //! empyrean-import world check --world <world.toml> [--dumps <folder>]
 //! empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>]
 //! empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>]
@@ -94,6 +96,9 @@
 //!
 //! `restore` writes an AC1 month's restore over a base file: see [`restore`].
 //!
+//! `restore-check` compares a month restored over a base pair with the pair that witnesses it,
+//! for the records a world of the month reads: see [`restore_check`].
+//!
 //! `spawns` writes the table of what the world's spawned objects are drawn with, how many there
 //! are and where, which the art survey reads: see [`spawns`].
 //!
@@ -118,6 +123,7 @@ mod fetch;
 mod fetch_repo;
 mod gdle;
 mod restore;
+mod restore_check;
 mod schema;
 mod spawns;
 mod world;
@@ -246,6 +252,9 @@ fn main() -> ExitCode {
     }
     if argv.first().is_some_and(|a| a == "restore") {
         return restore::run(&argv[1..]);
+    }
+    if argv.first().is_some_and(|a| a == "restore-check") {
+        return restore_check::run(&argv[1..]);
     }
     if argv.first().is_some_and(|a| a == "spawns") {
         return run_spawns(&argv[1..]);

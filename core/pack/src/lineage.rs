@@ -220,6 +220,15 @@ impl Restore {
     /// The data files it restores, by name.
     pub const FILES: &'static [&'static str] = &["portal", "cell"];
 
+    /// The `restore.toml` at `path`, read and checked as a layer's is; `None` when there is no
+    /// such file.
+    ///
+    /// # Errors
+    /// One that can't be read, or isn't a restore.
+    pub fn read<D: Dialect>(store: &dyn SourceStore, path: &Path) -> Result<Option<Self>, Error> {
+        read_restore::<D>(store, path)
+    }
+
     /// Every capture it names, once each, in order of their ids.
     #[must_use]
     pub fn captures(&self) -> std::collections::BTreeSet<&str> {

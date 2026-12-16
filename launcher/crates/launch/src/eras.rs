@@ -39,6 +39,39 @@ pub struct PairIterations {
     pub cell: (u32, u32),
 }
 
+/// One year's Classic pair, as the Library names it ([`crate::datset::ClassicPair`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PairInfo {
+    pub name: &'static str,
+    pub label: &'static str,
+    /// The iterations its files carry.
+    pub iterations: PairIterations,
+}
+
+/// The Classic pairs the Library names: February 2005's, which every era before Throne of Destiny
+/// is drawn from, and 1999's, which ac1999's world plays, and a Launch world restoring no month.
+#[must_use]
+pub fn classic_pairs() -> Vec<PairInfo> {
+    use crate::datset::ClassicPair;
+    [
+        (ClassicPair::February2005, "february-2005", "Infiltration"),
+        (ClassicPair::Of1999, "1999", "AC1999"),
+    ]
+    .into_iter()
+    .map(|(pair, name, label)| {
+        let d = pair.expected();
+        PairInfo {
+            name,
+            label,
+            iterations: PairIterations {
+                portal: d.portal.unwrap_or((0, u32::MAX)),
+                cell: d.cell.unwrap_or((0, u32::MAX)),
+            },
+        }
+    })
+    .collect()
+}
+
 /// One system, as the launcher names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FeatureInfo {
@@ -212,7 +245,7 @@ fn pair_iterations(era: EraId) -> Option<PairIterations> {
 }
 
 /// The data set a world's world is drawn from: the Classic set for an era before Throne of Destiny
-/// (Launch's the 1999 pair, [`crate::datset::pair_era`]), the Modern set for any other, and for no
+/// (the February 2005 pair, [`crate::datset::pair_of`]), the Modern set for any other, and for no
 /// era (or one this build does not know), which the client plays as the end of retail.
 pub fn required_set(era: Option<&str>) -> SetKind {
     era.and_then(EraId::parse).map_or(SetKind::Modern, needs)
@@ -262,7 +295,10 @@ mod tests {
         assert_eq!(e[1].needs, SetKind::Classic);
         assert_eq!(e[2].needs, SetKind::Classic);
         assert_eq!(e[0].pair, None);
-        assert_eq!(e[2].pair.map(|p| p.portal), Some((102, 123)));
+        assert_eq!(
+            e[2].pair, e[1].pair,
+            "Launch is drawn from the February 2005 pair"
+        );
         assert_eq!(e[1].pair.map(|p| p.cell), Some((1537, u32::MAX)));
         assert!(!e[2].features["trade"]);
         assert!(e[2].features["spell_research"]);

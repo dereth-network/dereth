@@ -429,13 +429,13 @@ pub fn expected_iterations(source: &dyn DatSource) -> (i32, i32) {
 }
 
 /// The iterations a pair from before Throne of Destiny is compared with, cell then portal: its own
-/// when it is the 1999 pair, which is the Launch era's and no mismatch, else the February 2005
-/// ones. Which era a world may play over which files is the server's to refuse, not this log line's.
+/// when it is the 1999 pair, which a Launch world restoring no month over the February 2005 pair
+/// plays as it is, and no mismatch; else the February 2005 ones. Which era a world may play over which files is the server's to refuse, not this log line's.
 #[must_use]
 pub fn pre_tod_iterations(portal: Option<u32>, cell: Option<u32>) -> (i32, i32) {
     match (portal, cell) {
         (Some(p), Some(c))
-            if dereth_primitives::EraId::Launch.expected_dats().admits(
+            if dereth_primitives::ExpectedDats::PAIR_1999.admits(
                 ContainerEra::Classic,
                 Some(p),
                 Some(c),

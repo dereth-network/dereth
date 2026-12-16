@@ -2143,7 +2143,7 @@ mod tests {
             [
                 (Modern, "End of Retail"),
                 (Classic, "Infiltration"),
-                (Classic, "Launch"),
+                (Classic, "AC1999"),
                 (Auberean, "End of Retail")
             ]
         );

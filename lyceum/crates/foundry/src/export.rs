@@ -206,9 +206,10 @@ impl Era {
     /// The data files the era's world is drawn from, as a README names them.
     const fn data_files(self) -> &'static str {
         match self {
-            Self::Launch => "the Launch data files, portal.dat and cell.dat",
+            Self::Launch | Self::Infiltration => {
+                "the Infiltration data files, portal.dat and cell.dat"
+            }
             Self::Eor => "the end-of-retail data files",
-            Self::Infiltration => "the Infiltration data files, portal.dat and cell.dat",
         }
     }
 }

@@ -138,20 +138,31 @@ function installName(i) {
 }
 // Whether `n` lies in the range `[lo, hi]`, both ends included.
 const inRange = (r, n) => n != null && n >= r[0] && n <= r[1];
-// The era whose world a Classic pair is, by its files' iterations (the backend's table of eras):
-// Launch for the 1999 pair, Infiltration for one from after September 2004; `null` for another
-// year's.
-function pairEra(s) {
+// Whether a Classic set's files carry iterations within `pair` (`{ portal, cell }`, each a range).
+function pairHolds(pair, s) {
   const it = setIterations(s);
-  return (ui.snap?.eras ?? []).find((e) => e.pair && inRange(e.pair.portal, it.portal) && inRange(e.pair.cell, it.cell)) ?? null;
+  return inRange(pair.portal, it.portal) && inRange(pair.cell, it.cell);
 }
-// A Classic pair's name: the era it is the files of, else Classic.
-const pairWord = (s) => pairEra(s)?.label.replace(/ \(.*\)$/, "") ?? "Classic";
-// Whether a world is drawn from Launch's pair, the 1999 files, as the backend's rule says: its era
-// is Launch, or it names that pair as its base.
-const playsLaunchPair = (world) => world.world_base === "original" || (world.world_base !== "modern" && world.era === "launch");
-// Whether the Classic set `s` is a pair a world of era `era` is drawn from.
-const pairSuits = (era, s) => !era?.pair || pairEra(s)?.name === era.name;
+// Which year's pair a Classic set is, by its files' iterations (the backend's table of pairs):
+// February 2005's, which every era before Throne of Destiny is drawn from, or 1999's, which
+// ac1999's world plays, and a Launch world restoring no month; `null` for another year's.
+const pairOf = (s) => (ui.snap?.classic_pairs ?? []).find((p) => pairHolds(p.iterations, s)) ?? null;
+// A Classic pair's name: the pair's, else Classic.
+const pairWord = (s) => pairOf(s)?.label ?? "Classic";
+// Which year's pair carries the portal and cell iterations of `it` (`{ portal, cell }`), or null.
+const pairNamed = (it) => (ui.snap?.classic_pairs ?? []).find((p) => inRange(p.iterations.portal, it?.portal) && inRange(p.iterations.cell, it?.cell)) ?? null;
+// Whether a world is drawn from the 1999 pair, as the backend's rule says: ac1999's world, reached
+// through a relay, one that names that pair as its base, or one whose server says it opened it.
+// Every other world before Throne of Destiny is drawn from the February 2005 pair.
+function playsLaunchPair(world) {
+  if (world.world_base === "original") return true;
+  if (world.world_base === "modern") return false;
+  if (world.relayed === true && world.era === "launch") return true;
+  return pairNamed(world.dats?.served ?? world.dats?.expected)?.name === "1999";
+}
+// Whether the Classic set `s` is a pair a world of era `era` is hosted on: the era's, and for
+// Launch the 1999 pair too, which a release that restores no month plays as it is.
+const pairSuits = (era, s) => !era?.pair || pairHolds(era.pair, s) || (era.name === "launch" && pairOf(s)?.name === "1999");
 function setName(s) {
   if (!s) return "No data files";
   if (s.kind === "classic") {
@@ -928,7 +939,7 @@ function newServerDraft() {
 
 // The game data a world plays: one of the Library's sets of the kind its era is drawn from, as
 // the client's rule says (`needs`): for an era before Throne of Destiny the Classic pair whose
-// iterations are the era's (Launch the 1999 pair), else Modern. A Yalain world (`game` auberean)
+// iterations are the era's (the February 2005 pair), else Modern. A Yalain world (`game` auberean)
 // plays one of Auberean's realm's sets.
 function datsField(id, s, locked, game = "dereth") {
   const era = eraOf(s.era);
@@ -936,8 +947,7 @@ function datsField(id, s, locked, game = "dereth") {
   const sets = librarySets(kind).filter((set) => kind !== "classic" || pairSuits(era, set));
   // Only when there is nothing to choose does the screen say anything: which files to add.
   const missing = kind === "auberean" ? "You have no Asheron's Call 2 game files yet. Add them in the Library."
-    : kind === "classic" && era?.name === "launch" ? `${esc(era.label.replace(/ \(.*\)$/, ""))} needs the 1999 game files. Add them in the Library.`
-    : kind === "classic" ? `${esc((era?.label ?? "This era").replace(/ \(.*\)$/, ""))} needs the 2005 game files. Add them in the Library.`
+    : kind === "classic" ? `${esc((era?.label ?? "This era").replace(/ \(.*\)$/, ""))} needs the Infiltration game files (February 2005). Add them in the Library.`
     : "You have no end-of-retail game files yet. Add them in the Library.";
   if (!sets.length && !locked) return `<div class="pair"><span class="warn small">${missing}</span><button class="btn" data-go="library">Library</button></div>`;
   const known = sets.some((set) => set.path === s.dats);
@@ -2181,9 +2191,9 @@ function worldPage() {
     : world.world_base === "modern" && world.dats.custom
     ? `${world.name} plays ${eraName} with custom Modern data files. Classic data files enable the classic user interface.`
     : needs === "classic" && playsLaunchPair(world)
-    ? `${eraName} needs Classic data files; iterations 102/67. Modern data files are used for the end of retail interface.`
+    ? `${eraName} needs the AC1999 data files (iterations 102/67), which the Library offers. Modern data files are used for the end of retail interface.`
     : needs === "classic"
-    ? `${eraName} needs Classic data files; iterations 2112/1593. Modern data files are used for the end of retail interface.`
+    ? `${eraName} needs the Infiltration data files (iterations 2112/1593), which the Library offers. Modern data files are used for the end of retail interface.`
     : world.era === "newdereth"
     ? `${eraName} plays the end-of-retail Modern data files, and the world sends its land when you join. Classic data files enable the classic interface.`
     : `${eraName} needs Modern data files. Classic data files enable the classic interface.`;
@@ -2236,7 +2246,7 @@ function worldPage() {
                 placeholder="${f.remembered && !f.password ? "saved" : ""}" value="${esc(f.password)}">
               <label class="check"><input type="checkbox" id="remember" ${f.remember ? "checked" : ""}>${esc(remembers)}</label></div>`}
             <p class="note warn" id="world-note" ${note ? "" : "hidden"}>${esc(note)}</p>
-            ${isAc2 ? ac2Client : `${offered("client_choice") ? `<label class="lab">CLIENT</label>${clientRow ?? `<div class="pair">${clientBtn("dereth")}${playsLaunchPair(world) ? "" : clientBtn("retail")}${clientNote}</div>`}` : ""}
+            ${isAc2 ? ac2Client : `${offered("client_choice") ? `<label class="lab">CLIENT</label>${clientRow ?? `<div class="pair">${clientBtn("dereth")}${playsLaunchPair(world) || world.era === "launch" ? "" : clientBtn("retail")}${clientNote}</div>`}` : ""}
             ${dataRow}`}
             ${custom && !isAc2 ? `<label class="lab" for="world-era">ERA</label>${eraSetting(world)}` : ""}
             ${host.worldRows?.(w.view) ?? ""}

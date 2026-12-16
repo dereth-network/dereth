@@ -322,7 +322,7 @@ mod tests {
     }
 
     #[test]
-    fn a_1999_pair_and_a_2005_pair_are_both_classic_sets_each_offered_to_its_own_era() {
+    fn a_1999_pair_and_a_2005_pair_are_both_classic_sets_each_offered_to_its_own_worlds() {
         use crate::dat::testdat::pre_tod;
         let (old, feb) = (tmp("lib-original"), tmp("lib-feb2005"));
         for (d, portal, cell) in [(&old, 105, 67), (&feb, 2112, 1593)] {
@@ -334,12 +334,12 @@ mod tests {
         let find = read_folder(&old, &s);
         let c = find.classic.as_ref().unwrap();
         assert_eq!(c.kind, SetKind::Classic);
-        assert_eq!(c.pair_era(), Some(dereth_primitives::EraId::Launch));
+        assert_eq!(c.pair(), Some(crate::datset::ClassicPair::Of1999));
         add_find(&mut s, find);
         let find = read_folder(&feb, &s);
         let c = find.classic.as_ref().unwrap();
         assert_eq!(c.kind, SetKind::Classic);
-        assert_eq!(c.pair_era(), Some(dereth_primitives::EraId::Infiltration));
+        assert_eq!(c.pair(), Some(crate::datset::ClassicPair::February2005));
         add_find(&mut s, find);
         assert_eq!(s.default_set(SetKind::Classic).unwrap().path, old);
         let mut w = crate::world::World::new("w", "W");
@@ -350,9 +350,12 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         w.era = Some("launch".into());
-        assert_eq!(offered(&w), std::slice::from_ref(&old));
+        assert_eq!(offered(&w), std::slice::from_ref(&feb));
         w.era = Some("infiltration".into());
         assert_eq!(offered(&w), std::slice::from_ref(&feb));
+        w.era = Some("launch".into());
+        w.relayed = true;
+        assert_eq!(offered(&w), std::slice::from_ref(&old));
         let _ = std::fs::remove_dir_all(&old);
         let _ = std::fs::remove_dir_all(&feb);
     }

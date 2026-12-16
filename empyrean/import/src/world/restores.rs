@@ -60,7 +60,7 @@ pub fn wrong(restore: &Restore, catalogue: &Catalogue) -> Vec<String> {
 }
 
 /// The data file in a capture's folder `dir`: its one `*.dat`.
-fn capture_file(dir: &Path) -> Option<PathBuf> {
+pub(crate) fn capture_file(dir: &Path) -> Option<PathBuf> {
     let mut dats: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
         .flatten()

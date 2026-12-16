@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use dereth_primitives::EraId;
 
-use crate::datset::{DatOrigin, DatRole, DatSet, SetKind};
+use crate::datset::{ClassicPair, DatOrigin, DatRole, DatSet, SetKind};
 use crate::install::{ClientKind, Installation};
 use crate::state::LauncherState;
 use crate::world::World;
@@ -22,11 +22,14 @@ pub struct ClientOption {
     pub accepted: bool,
 }
 
-/// Whether the retail client can play `world`: not one drawn from the 1999 files, whose wire and
-/// data it has never spoken, nor a New Dereth world, whose land only the Dereth client takes in.
+/// Whether the retail client can play `world`: not one on the 1999 files, whose wire and data it
+/// has never spoken, nor a Launch world, whose month only the Dereth client lays over its files,
+/// nor a New Dereth world, whose land only the Dereth client takes in.
 #[must_use]
 pub fn retail_can_play(world: &World) -> bool {
-    !plays_launch_pair(world) && !plays_new_dereth(world)
+    !plays_1999_pair(world)
+        && world.era.as_deref().and_then(EraId::parse) != Some(EraId::Launch)
+        && !plays_new_dereth(world)
 }
 
 /// Whether `world` plays New Dereth: the end of retail's data files with the world's own land,
@@ -41,22 +44,38 @@ fn named_base(world: &World) -> Option<String> {
     world.world_base.as_deref().map(str::to_ascii_lowercase)
 }
 
-/// Whether `world` is drawn from Launch's pair, the 1999 files: its era is Launch, or it names that
-/// pair as its base (`original`, as a world written when the pair was a kind of its own says).
+/// Whether `world` is drawn from the 1999 pair: one reached through ac1999's own server
+/// ([`crate::relayed`]), or one that names that pair as its base (`original`, as a world written
+/// when the pair was a kind of its own says), or one whose server says it opened it (its status
+/// document's iterations, else its row's). Any other world of an era before Throne of Destiny is
+/// drawn from the February 2005 pair, its era's ([`dereth_primitives::EraId::expected_dats`]): a
+/// Launch world with its month restored over it.
 #[must_use]
-pub fn plays_launch_pair(world: &World) -> bool {
+pub fn plays_1999_pair(world: &World) -> bool {
     match named_base(world).as_deref() {
         Some("original") => true,
         Some("modern") => false,
-        _ => world.era.as_deref().and_then(EraId::parse) == Some(EraId::Launch),
+        _ if world.relayed
+            && world.era.as_deref().and_then(EraId::parse) == Some(EraId::Launch) =>
+        {
+            true
+        }
+        _ => {
+            world
+                .dats
+                .served
+                .or(world.dats.expected)
+                .and_then(|it| ClassicPair::of(it.portal, it.cell))
+                == Some(ClassicPair::Of1999)
+        }
     }
 }
 
-/// Whether the Classic set `set` is a pair `world` may be given: Launch's pair on a world drawn
+/// Whether the Classic set `set` is a pair `world` may be given: the 1999 pair on a world drawn
 /// from it, any other year's pair on any other world.
 #[must_use]
 pub fn pair_suits(world: &World, set: &DatSet) -> bool {
-    set.kind.is_pair() && (set.pair_era() == Some(EraId::Launch)) == plays_launch_pair(world)
+    set.kind.is_pair() && (set.pair() == Some(ClassicPair::Of1999)) == plays_1999_pair(world)
 }
 
 /// The clients there are, Dereth first, each with whether this world accepts it. `dereth` is the
@@ -208,8 +227,11 @@ pub fn dat_dirs_for(
     classic: Option<&Path>,
 ) -> Result<DatDirs, MissingSet> {
     match required_set_for(world) {
-        SetKind::Classic if plays_launch_pair(world) => {
-            dat_dirs(Some(EraId::Launch.name()), modern, classic)
+        SetKind::Classic if plays_1999_pair(world) => {
+            dat_dirs(Some(EraId::Launch.name()), modern, classic).map_err(|e| match e {
+                MissingSet::Classic => MissingSet::Pair1999,
+                e => e,
+            })
         }
         SetKind::Classic => dat_dirs(Some(EraId::Infiltration.name()), modern, classic),
         SetKind::Modern | SetKind::Auberean => dat_dirs(None, modern, classic),
@@ -246,8 +268,8 @@ pub enum MissingSet {
     Modern,
     /// The era is before Throne of Destiny, and no Classic set was chosen.
     Classic,
-    /// The era is Launch, and no Classic set of Launch's (the 1999 files) was chosen.
-    Launch,
+    /// The world is drawn from the 1999 pair ([`plays_1999_pair`]), and none was chosen.
+    Pair1999,
 }
 
 impl core::fmt::Display for MissingSet {
@@ -255,10 +277,10 @@ impl core::fmt::Display for MissingSet {
         f.write_str(match self {
             MissingSet::Modern => "Choose the Modern data files for the Dereth client.",
             MissingSet::Classic => {
-                "This world's era is before Throne of Destiny: choose Classic data files (portal.dat and cell.dat) as well as the Modern ones."
+                "This world plays before Throne of Destiny: it needs the Infiltration data files (February 2005), which the Library offers, as well as the Modern ones."
             }
-            MissingSet::Launch => {
-                "This world plays the 1999 launch: choose the Launch data files (the 1999 portal.dat and cell.dat) as well as the Modern ones."
+            MissingSet::Pair1999 => {
+                "This world plays on the 1999 data files: it needs the 1999 set, which the Library offers, as well as the Modern ones."
             }
         })
     }
@@ -280,12 +302,7 @@ pub fn dat_dirs(
 ) -> Result<DatDirs, MissingSet> {
     match crate::eras::required_set(era) {
         SetKind::Classic => {
-            let missing = if era.and_then(EraId::parse) == Some(EraId::Launch) {
-                MissingSet::Launch
-            } else {
-                MissingSet::Classic
-            };
-            let classic = classic.ok_or(missing)?;
+            let classic = classic.ok_or(MissingSet::Classic)?;
             let dat_dir = modern.ok_or(MissingSet::Modern)?.to_path_buf();
             Ok(DatDirs {
                 classic_dat_dir: (dat_dir != classic).then(|| classic.to_path_buf()),
@@ -416,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn classic_sets_are_offered_by_their_iterations_the_1999_pair_to_launch_and_others_elsewhere() {
+    fn classic_sets_are_offered_by_their_iterations_the_1999_pair_to_ac1999_and_others_elsewhere() {
         let pair = |id: &str, portal: u32, cell: u32, origin| {
             let d = crate::datset::tests::tmp(&format!("choices-pair-{id}"));
             crate::testing::write_classic_set(&d, portal, cell);
@@ -459,9 +476,33 @@ mod tests {
         );
         w.era = Some("infiltration".into());
         assert_eq!(ids(classic_sets_for(&s, &w)), ["feb", "aug"]);
+        // A Launch world is drawn from the pair its server says it opened: the 1999 pair, as a
+        // world restoring no month plays it, or the February 2005 pair with its month restored
+        // over it, which its era names when it says nothing. One reached through ac1999's own
+        // server is drawn from the 1999 pair.
         w.era = Some("launch".into());
         assert_eq!(ids(dat_sets_for(&s, &w)), ["m"]);
+        assert_eq!(ids(classic_sets_for(&s, &w)), ["feb", "aug"]);
+        let told = |portal, cell| Iterations {
+            portal: Some(portal),
+            cell: Some(cell),
+            ..Iterations::default()
+        };
+        w.dats.served = Some(told(105, 67));
         assert_eq!(ids(classic_sets_for(&s, &w)), ["nov", "cd"]);
+        w.dats.served = Some(told(2113, 1594));
+        assert_eq!(ids(classic_sets_for(&s, &w)), ["feb", "aug"]);
+        w.dats.served = None;
+        w.dats.expected = Some(told(105, 67));
+        assert_eq!(
+            ids(classic_sets_for(&s, &w)),
+            ["nov", "cd"],
+            "the row's word"
+        );
+        w.dats.expected = None;
+        w.relayed = true;
+        assert_eq!(ids(classic_sets_for(&s, &w)), ["nov", "cd"]);
+        w.relayed = false;
         // A world written when the 1999 pair was a kind of its own names it as its base.
         w.era = None;
         w.world_base = Some("original".into());
@@ -473,14 +514,18 @@ mod tests {
     }
 
     #[test]
-    fn a_launch_world_needs_the_launch_pair_beside_the_modern_one() {
+    fn a_launch_world_needs_the_pair_its_server_opened_beside_the_modern_one() {
         let (m, o) = (Path::new("/m"), Path::new("/o"));
         let mut w = World::new("x", "X");
         w.era = Some("launch".into());
         assert_eq!(required_set_for(&w), SetKind::Classic);
-        assert!(plays_launch_pair(&w));
-        assert_eq!(dat_dirs_for(&w, Some(m), None), Err(MissingSet::Launch));
-        assert!(MissingSet::Launch.to_string().contains("Launch data files"));
+        assert!(!plays_1999_pair(&w));
+        assert_eq!(dat_dirs_for(&w, Some(m), None), Err(MissingSet::Classic));
+        let said = MissingSet::Classic.to_string();
+        assert!(
+            said.contains("Infiltration data files") && said.contains("Library"),
+            "{said}"
+        );
         assert_eq!(
             dat_dirs_for(&w, Some(m), Some(o)),
             Ok(DatDirs {
@@ -489,6 +534,18 @@ mod tests {
             })
         );
         assert_eq!(dat_dirs_for(&w, None, Some(o)), Err(MissingSet::Modern));
+        w.dats.served = Some(Iterations {
+            portal: Some(105),
+            cell: Some(67),
+            ..Iterations::default()
+        });
+        assert!(plays_1999_pair(&w));
+        assert_eq!(dat_dirs_for(&w, Some(m), None), Err(MissingSet::Pair1999));
+        let said = MissingSet::Pair1999.to_string();
+        assert!(
+            said.contains("1999 set") && said.contains("Library"),
+            "{said}"
+        );
     }
 
     /// A set whose files report `it`, with the given origin.

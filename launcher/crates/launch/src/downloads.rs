@@ -22,7 +22,7 @@ pub const INCOMPLETE: &str = ".incomplete";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Offer {
     pub id: String,
-    /// What the player is shown: "End of Retail", "Infiltration", "Launch".
+    /// What the player is shown: "End of Retail", "Infiltration", "AC1999".
     pub label: String,
     pub game: Game,
     /// The kind of set it ends as.
@@ -157,7 +157,7 @@ mod tests {
         );
         assert_eq!(by("infiltration").kind, SetKind::Classic);
         assert_eq!(by("launch").kind, SetKind::Classic);
-        assert_eq!(by("launch").label, "Launch");
+        assert_eq!(by("launch").label, "AC1999");
         let ac2 = by("auberean-end-of-retail");
         assert_eq!((ac2.game, ac2.kind), (Game::Auberean, SetKind::Auberean));
         assert_eq!(ac2.label, "End of Retail");

@@ -9,7 +9,7 @@
 //! records in which the two files differ. The earlier file holds no record the later one lacks,
 //! so every one of them is the later file's to send, and nothing is deleted.
 
-use dereth_primitives::{ContainerEra, EraId};
+use dereth_primitives::{ContainerEra, ExpectedDats};
 use dereth_protocol::admin as proto;
 use empyrean_dat::{DatDatabase, DatDatabaseType, DatManager};
 
@@ -159,10 +159,7 @@ pub fn world_files(dats: &DatManager) -> Option<String> {
         return None;
     }
     let (p, c) = (own_iterations(portal), own_iterations(cell));
-    if !EraId::Launch
-        .expected_dats()
-        .admits(ContainerEra::Classic, Some(p), Some(c))
-    {
+    if !ExpectedDats::PAIR_1999.admits(ContainerEra::Classic, Some(p), Some(c)) {
         return None;
     }
     let portal_file = portal.base_fingerprint().and_then(|f| {

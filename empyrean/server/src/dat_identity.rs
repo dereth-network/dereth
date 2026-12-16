@@ -6,8 +6,10 @@
 //! file. The small files of 1999 are also hashed, so the log can name the capture they are; a
 //! later set is too large to hash at every start and is named by its iterations alone.
 //!
-//! An era names the files it expects ([`EraId::expected_dats`]): Launch the 1999 pair, February
-//! 2005 the classic pair from after September 2004, the end of retail the later set. A world on
+//! A world on its files as they are (no data overlay) expects its era's ([`plain_files`]): a Launch
+//! world the 1999 pair, since one restoring its month over the February 2005 pair does so with an
+//! overlay; February 2005 the classic pair from after September 2004; the end of retail the later
+//! set. A world on
 //! other files does not start unless its operator says so (`[era] any_dat_files`); the server
 //! logs what it found either way. A world with a data overlay is checked against the base its
 //! overlay was made on, not against its era.
@@ -16,6 +18,7 @@ use std::io::Read;
 use std::path::Path;
 
 use dereth_dat::{ClassicDat, ContainerEra, DatFile, ModernDat};
+use dereth_primitives::ExpectedDats;
 use empyrean_common::era::EraId;
 use sha2::{Digest, Sha256};
 
@@ -99,8 +102,20 @@ impl DatFingerprint {
     /// Whether these are the files `era` expects.
     #[must_use]
     pub fn suits(&self, era: EraId) -> bool {
+        plain_files(era).admits(self.container, self.portal.iteration, self.cell.iteration)
+    }
+}
+
+/// The files a world of `era` plays as they are, with no data overlay: the era's own
+/// ([`EraId::expected_dats`]), but a Launch world's, which is the 1999 pair
+/// ([`ExpectedDats::PAIR_1999`]): a Launch world on the February 2005 pair restores its month over
+/// them as its data overlay, and is checked against that overlay's base instead.
+#[must_use]
+pub fn plain_files(era: EraId) -> ExpectedDats {
+    if era == EraId::Launch {
+        ExpectedDats::PAIR_1999
+    } else {
         era.expected_dats()
-            .admits(self.container, self.portal.iteration, self.cell.iteration)
     }
 }
 
@@ -187,7 +202,7 @@ pub fn verdict(era: EraId, files: &DatFingerprint, any_dat_files: bool) -> Verdi
 
 /// The files an era expects, in words.
 fn expectation(era: EraId) -> String {
-    let expected = era.expected_dats();
+    let expected = plain_files(era);
     let range = |file: &str, r: Option<(u32, u32)>| match r {
         None => None,
         Some((lo, u32::MAX)) => Some(format!("{file} at iteration {lo} or later")),

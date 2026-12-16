@@ -102,7 +102,7 @@
     },
     {
       "id": "launch",
-      "label": "Launch",
+      "label": "AC1999",
       "kind": "classic",
       "page": "https://www.accpp.net/archive",
       "iterations": { "portal": 102, "cell": 67 },

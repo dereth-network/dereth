@@ -341,6 +341,8 @@ pub struct Snapshot {
     pub list_fetched_at: Option<u64>,
     /// The eras a world can play, for the era drop-downs.
     pub eras: Vec<EraInfo>,
+    /// The Classic pairs, by which the Library names a pair.
+    pub classic_pairs: Vec<eras::PairInfo>,
     /// Every system an era has or lacks, for the check boxes.
     pub features: Vec<FeatureInfo>,
     pub state: LauncherState,
@@ -548,12 +550,12 @@ pub struct WorldView {
     /// The Modern sets the Dereth client may be given here.
     pub dat_sets: Vec<DatSet>,
     /// The pairs the Dereth client may be given here: the Classic sets whose iterations suit the
-    /// world, Launch's 1999 pair on a world drawn from it and any other year's elsewhere.
+    /// world, the 1999 pair on a world drawn from it and any other year's elsewhere.
     pub classic_sets: Vec<DatSet>,
     /// Which kind of set the world is drawn from. A Modern set is always needed besides; a
     /// Classic one is optional when this is Modern.
     pub requires: SetKind,
-    /// The world is drawn from Launch's Classic pair, the 1999 files.
+    /// The world is drawn from the 1999 pair ([`choices::plays_1999_pair`]).
     pub launch_pair: bool,
     /// An Asheron's Call world's page offers a set of the world's own; an Asheron's Call 2
     /// world's says playing it with the retail client first makes it a copy of the install.
@@ -1187,6 +1189,7 @@ impl Backend {
             list_error: self.list_error.clone(),
             list_fetched_at: self.list.copy().map(|c| c.fetched_at),
             eras: eras::eras(self.new_dereth),
+            classic_pairs: eras::classic_pairs(),
             features: eras::features(),
             state: self.state.clone(),
             dereth: self.dereth.clone(),
@@ -1777,7 +1780,7 @@ impl Backend {
             dat_sets: choices::dat_sets_for(&self.state, &world),
             classic_sets: choices::classic_sets_for(&self.state, &world),
             requires: choices::required_set_for(&world),
-            launch_pair: choices::plays_launch_pair(&world),
+            launch_pair: choices::plays_1999_pair(&world),
             offers_private_copy: choices::offers_private_copy(&self.state, &world),
             accounts: self.state.accounts_for(slug).cloned().collect(),
             prefs,
@@ -6906,7 +6909,7 @@ mod tests {
         b.list.worlds_mut()[0].era = Some("infiltration".into());
         let out = b.launch(choice(Some("pw")));
         assert!(
-            matches!(&out, LaunchOutcome::Error { message } if message.contains("Classic")),
+            matches!(&out, LaunchOutcome::Error { message } if message.contains("Infiltration data files")),
             "{out:?}"
         );
         // A Classic set's id is not taken as the Modern one.
@@ -7018,13 +7021,15 @@ mod tests {
         );
     }
 
+    /// A Launch world is drawn from the February 2005 pair, its month laid over it: the 1999 pair
+    /// is not offered for it, and the launcher asks for the Library's Infiltration set.
     #[test]
-    fn a_launch_world_is_not_started_on_the_february_2005_pair() {
-        let (mut b, dir) = backend("original-needed");
+    fn a_launch_world_takes_the_pair_its_server_opened_the_february_2005_one_when_it_says_none() {
+        let (mut b, dir) = backend("launch-pair");
         b.list.worlds_mut()[0].era = Some("launch".into());
-        let feb = dir.join("feb2005");
-        dereth_launch::testing::write_classic_set(&feb, 2112, 1593);
-        let find = b.read_folder(&feb, Game::Dereth);
+        let original = dir.join("nov1999");
+        dereth_launch::testing::write_classic_set(&original, 105, 67);
+        let find = b.read_folder(&original, Game::Dereth);
         let id = find.classic.as_ref().unwrap().id.clone();
         b.add_folder(find);
         assert!(b.world_view("eulmore").unwrap().classic_sets.is_empty());
@@ -7033,15 +7038,26 @@ mod tests {
             ..choice(Some("pw"))
         });
         assert!(
-            matches!(&out, LaunchOutcome::Error { message } if message.contains("Launch data files")),
+            matches!(&out, LaunchOutcome::Error { message } if message.contains("Infiltration data files")),
             "{out:?}"
         );
-        let original = dir.join("nov1999");
-        dereth_launch::testing::write_classic_set(&original, 105, 67);
-        let find = b.read_folder(&original, Game::Dereth);
+        let feb = dir.join("feb2005");
+        dereth_launch::testing::write_classic_set(&feb, 2112, 1593);
+        let find = b.read_folder(&feb, Game::Dereth);
         b.add_folder(find);
         let view = b.world_view("eulmore").unwrap();
         assert_eq!(view.requires, SetKind::Classic);
+        assert!(!view.launch_pair);
+        assert_eq!(view.classic_sets.len(), 1);
+        assert_eq!(view.classic_sets[0].path, feb);
+        // A Launch world whose server says it opened the 1999 files (one restoring no month) is
+        // offered those instead.
+        b.list.worlds_mut()[0].dats.served = Some(dereth_launch::Iterations {
+            portal: Some(105),
+            cell: Some(67),
+            ..dereth_launch::Iterations::default()
+        });
+        let view = b.world_view("eulmore").unwrap();
         assert!(view.launch_pair);
         assert_eq!(view.classic_sets.len(), 1);
         assert_eq!(view.classic_sets[0].path, original);
