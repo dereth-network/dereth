@@ -7,6 +7,9 @@ not how it was done.
 
 ## Unreleased
 
+## 0.1.24 (2026-12-16)
+- No changes of its own; built with the latest shared code.
+
 ## 0.1.23 (2026-12-15)
 - Plugin events now have typed data in the Luau definitions.
 - Fixed plugins seeing a line break at the end of chat lines.
