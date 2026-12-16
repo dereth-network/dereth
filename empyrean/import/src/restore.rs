@@ -6,7 +6,14 @@
 //!     [--verify <file>]
 //!     STEP: --whole <file> | --whole-removing <file> | --partial <file> | --adds <file>
 //!         | --up-to <iteration>
+//! empyrean-import restore --recipe <restore.toml> --dats <folder>... --captures <folder>
+//!     --out <dir> --world-key <name>
 //! ```
+//!
+//! With `--recipe`, the month is a world's `restore.toml`: both its files built over the base pair
+//! it names, found among the data files in the `--dats` folders, with the captures it names, each
+//! in a folder of its id under `--captures` (`<captures>/<id>/<file>.dat`), into `--out`, as a host
+//! builds a release's restore.
 //!
 //! `--base` is one file of the base pair (the portal or the cell file, either layout); its name
 //! says which overlay container is written in `--out`. The steps run in the order given
@@ -38,7 +45,9 @@ fn usage() -> ExitCode {
     eprintln!(
         "usage: empyrean-import restore --base <file> --out <dir> --world-key <name> \
          (--whole <file> | --whole-removing <file> | --partial <file> | --adds <file> | \
-         --up-to <iteration>)... [--held <file>...] [--verify <file>]"
+         --up-to <iteration>)... [--held <file>...] [--verify <file>]\n       \
+         empyrean-import restore --recipe <restore.toml> --dats <folder>... --captures <folder> \
+         --out <dir> --world-key <name>"
     );
     ExitCode::from(2)
 }
@@ -73,8 +82,54 @@ fn fail(what: impl std::fmt::Display) -> ExitCode {
     ExitCode::from(2)
 }
 
+/// `--recipe`: build a world's `restore.toml` into an overlay folder.
+fn run_recipe(args: &[String]) -> ExitCode {
+    let (mut recipe, mut captures, mut out, mut key) = (None, None, None, None);
+    let mut dats = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let Some(v) = it.next().cloned() else {
+            return usage();
+        };
+        match a.as_str() {
+            "--recipe" => recipe = Some(PathBuf::from(v)),
+            "--dats" => dats.push(PathBuf::from(v)),
+            "--captures" => captures = Some(PathBuf::from(v)),
+            "--out" => out = Some(PathBuf::from(v)),
+            "--world-key" => key = Some(v),
+            _ => return usage(),
+        }
+    }
+    let (Some(recipe), Some(captures), Some(out), Some(key)) = (recipe, captures, out, key) else {
+        return usage();
+    };
+    if dats.is_empty() {
+        return usage();
+    }
+    let parsed = match crate::restore_check::recipe_of(&recipe) {
+        Ok(r) => r,
+        Err(e) => return fail(e),
+    };
+    let dats = match empyrean_world_db::closure::Dats::scan(&dats) {
+        Ok(d) => d,
+        Err(e) => return fail(e),
+    };
+    let base = |name: &str, iteration: u32| dats.path(name, iteration).map(Path::to_path_buf);
+    let capture = |id: &str| crate::world::restores::capture_file(&captures.join(id));
+    match dereth_restore::recipe::build(&parsed, &base, &capture, &out, &key) {
+        Ok(()) => {
+            println!("{}'s month written in {}", recipe.display(), out.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(e),
+    }
+}
+
 /// Run the subcommand over its arguments.
 pub fn run(args: &[String]) -> ExitCode {
+    if args.iter().any(|a| a == "--recipe") {
+        return run_recipe(args);
+    }
     let (mut base, mut out, mut key, mut verify) = (None, None, None, None);
     let mut steps = Vec::new();
     let mut held = Vec::new();
@@ -318,6 +373,85 @@ mod tests {
             super::run(&["--base".to_owned(), base.clone()]),
             ExitCode::from(2),
             "no step, no output"
+        );
+    }
+
+    /// A world's `restore.toml` builds both its files into one folder, which laid over the base
+    /// pair reads as the month: the witness's records, and none of the base's own that it lacks.
+    #[test]
+    fn a_recipe_builds_both_files_of_its_month_into_one_folder() {
+        use dereth_dat::{DatFile, ModernDat};
+        let scratch = ScratchDir::new("restore-recipe").expect("scratch");
+        let root = scratch.path();
+        let put = |rel: &str, bytes: Vec<u8>| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("folder");
+            std::fs::write(&path, bytes).expect("written");
+        };
+        let rec = |id: u32, b: &[u8]| (id, b.to_vec());
+        put(
+            "dats/portal.dat",
+            classic_container(
+                0x400,
+                2112,
+                &[rec(0x0100_0001, b"later"), rec(0x0100_0002, b"only later")],
+            ),
+        );
+        put(
+            "dats/cell.dat",
+            classic_container(0x100, 1593, &[rec(0x0101_FFFF, b"land, later")]),
+        );
+        put(
+            "captures/portal-1999-10-09/portal.dat",
+            classic_container(0x400, 102, &[rec(0x0100_0001, b"1999")]),
+        );
+        put(
+            "captures/cell-1999-10-09/cell.dat",
+            classic_container(0x100, 67, &[rec(0x0101_FFFF, b"land, 1999")]),
+        );
+        std::fs::write(
+            root.join("restore.toml"),
+            "[portal]\nbase = 2112\nsteps = [{ whole = \"portal-1999-10-09\", removes = true }]\n\n\
+             [cell]\nbase = 1593\nsteps = [{ whole = \"cell-1999-10-09\", removes = true }]\n",
+        )
+        .expect("written");
+        let arg = |p: &str| root.join(p).to_string_lossy().into_owned();
+        let args: Vec<String> = [
+            "--recipe".to_owned(),
+            arg("restore.toml"),
+            "--dats".to_owned(),
+            arg("dats"),
+            "--captures".to_owned(),
+            arg("captures"),
+            "--out".to_owned(),
+            arg("month"),
+            "--world-key".to_owned(),
+            "launch".to_owned(),
+        ]
+        .to_vec();
+        assert_eq!(super::run(&args), ExitCode::SUCCESS);
+        let month = dereth_dat::overlay::OverlayDir::new(&root.join("month")).expect("the folder");
+        let laid = |base: &str, target: ModernDat| {
+            let base = DatFile::open(&root.join("dats").join(base)).expect("the base");
+            let layer = dereth_dat::overlay::Layer::over(
+                &base,
+                DatFile::open(&month.container(target)).expect("its overlay"),
+                Some("launch"),
+            )
+            .expect("laid over its base");
+            base.layered(std::sync::Arc::new(layer))
+        };
+        let portal = laid("portal.dat", ModernDat::Portal);
+        let id = dereth_primitives::DataId;
+        assert_eq!(
+            portal.read(id(0x0100_0001)).ok().as_deref(),
+            Some(&b"1999"[..])
+        );
+        assert!(portal.read(id(0x0100_0002)).is_err(), "removed");
+        let cell = laid("cell.dat", ModernDat::Cell);
+        assert_eq!(
+            cell.read(id(0x0101_FFFF)).ok().as_deref(),
+            Some(&b"land, 1999"[..])
         );
     }
 }

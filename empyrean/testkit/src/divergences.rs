@@ -4612,14 +4612,10 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V520",
         kind: "dereth",
-        headline: "A world on the October 31, 1999 data files patches a Dereth player on the \
-                   retail CD's files up to them.",
-        tests: "`empyrean-world::all::net::dat_overlay::a_launch_world_patches_a_client_on_either_1999_portal_file_to_the_same_data`, \
-                `empyrean-world::all::net::dat_overlay::a_launch_world_without_an_overlay_patches_a_client_on_the_retail_cds_portal_file_up_to_it`, \
-                `empyrean-world::all::net::dat_overlay::a_launch_world_without_an_overlay_builds_its_patch_only_for_the_first_client_on_the_retail_cds_file`, \
-                `empyrean-world::all::net::dat_overlay::a_client_on_other_files_than_a_launch_worlds_is_told_the_worlds_own`, \
-                `empyrean-world::lib::managers::launch_base::tests::the_step_names_each_record_once_and_its_revisions_lie_between_the_files`, \
-                `empyrean-world::lib::managers::launch_base::tests::a_list_names_its_runs_and_its_single_iterations`",
+        headline: "Retired: a world on the October 31, 1999 data files patched a Dereth player on \
+                   the retail CD's files up to them; Launch's month is now built from the February \
+                   2005 files, so every player gets the same records.",
+        tests: "",
     },
     Divergence {
         id: "V522",

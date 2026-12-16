@@ -13,6 +13,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+- Launch worlds now run on the Infiltration (February 2005) data files.
 
 ## 0.6.1 (2026-12-16)
 

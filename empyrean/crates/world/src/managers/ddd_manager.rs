@@ -170,7 +170,7 @@ fn init_iterations(
     );
 }
 
-/// Not ACE (V520): [`init_iterations`] for the files `wanted` takes alone, given each file's id
+/// Not ACE: [`init_iterations`] for the files `wanted` takes alone, given each file's id
 /// and the iteration that brought it: every iteration of the file is listed, and only those files
 /// under theirs, sized and compressed. Answers how many it took.
 pub fn init_iterations_of(

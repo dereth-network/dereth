@@ -165,6 +165,20 @@ fn line(d: &Difference) -> String {
     format!("{}\t{:08X}\t{}\t{read}", d.file.name(), d.id, d.how.words())
 }
 
+/// The recipe of the `restore.toml` at `path`, read and checked as a world's layer reads it.
+///
+/// # Errors
+/// A file that isn't there, won't read, or isn't a restore.
+pub(crate) fn recipe_of(path: &Path) -> Result<Recipe, String> {
+    let read = match Restore::read::<Ac1World>(&DiskStore, path) {
+        Ok(Some(r)) => r,
+        Ok(None) => return Err(format!("{}: no such file", path.display())),
+        Err(e) => return Err(e.to_string()),
+    };
+    Recipe::from_json(&crate::world::digest::restore_of(&read).recipe)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// The file of the pair in `dir` that `name` (`portal` or `cell`) is, in either layout.
 fn pair_file(dir: &Path, name: &str) -> Option<PathBuf> {
     let names: &[&str] = match name {
@@ -202,14 +216,9 @@ pub fn run(args: &[String]) -> ExitCode {
     if dats.is_empty() || (layer.is_some() && world.is_none()) {
         return usage();
     }
-    let read = match Restore::read::<Ac1World>(&DiskStore, &restore) {
-        Ok(Some(r)) => r,
-        Ok(None) => return fail(format!("{}: no such file", restore.display())),
-        Err(e) => return fail(e),
-    };
-    let recipe = match Recipe::from_json(&crate::world::digest::restore_of(&read).recipe) {
+    let recipe = match recipe_of(&restore) {
         Ok(r) => r,
-        Err(e) => return fail(format!("{}: {e}", restore.display())),
+        Err(e) => return fail(e),
     };
     let dats = match Dats::scan(&dats) {
         Ok(d) => d,
