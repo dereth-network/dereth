@@ -1,0 +1,35 @@
+# What the desktop client, started for conformance (`--conformance`) connected to a server as a
+# character an administrator plays, claims of the plugin API's conformance cases. It plays a case
+# on its own frames, or in the live world for a case in any world, so its profiles are left
+# incomplete for what its fixture lacks, listed here; every case it plays passes. The runner's
+# `--claims` reads this file (`cargo xtask plugin-conformance --host desktop --live` passes it).
+host = "dereth-desktop"
+api = "0.16"
+profiles = ["core", "ui", "immediate", "nav", "automation", "overlay"]
+lacks = [
+    "host.api",
+    "host.bindings",
+    "host.data_pending",
+    "host.later",
+    "host.net",
+    "host.policy",
+    "host.policy_document",
+    "host.retail_ui",
+    "host.store_quota",
+    "input.cancel_drag",
+    "input.canvas",
+    "input.map_click",
+    "input.player_moves",
+    "input.select",
+    "outcome.overlays",
+    "server.die",
+    "server.enter_world",
+    "server.server_takes_control",
+    "world.replay",
+    "world.scripted",
+]
+
+# It offers the game's own panels, so the case about a plugin refused for lacking them pins nothing.
+[[skip]]
+case = "core/refused"
+reason = "offered: retail_ui, whose lack the case is about"

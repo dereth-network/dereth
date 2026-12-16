@@ -125,8 +125,10 @@ Rules (each a row of `check` or `ci tier0`):
   plugin-docs               the plugin spec documents every call, event, capability and action
                             the API defines, with the version that added it, and nothing else;
                             the change log names each under its version
-  plugin-conformance [ARGS] the plugin conformance runner against the headless client over the
-                            plugin connection (ARGS go to the runner: --profile, --case, --out)
+  plugin-conformance [ARGS] the plugin conformance runner against a client over the plugin
+                            connection: the headless client, or --host desktop (--live: against
+                            an Empyrean of its own on the loopback; --window: in a window). Other
+                            ARGS go to the runner: --profile, --case, --out
   doc                       a check, not a docs build: rustdoc links and doc comments stay correct
                             (every rustdoc warning an error except links to private items). It writes
                             no pages; plain `cargo doc` does

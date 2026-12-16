@@ -46,6 +46,7 @@ fn the_runner_plays_the_desktop_clients_cases_over_the_plugin_connection() {
         from_runner,
         &dereth_client::plugins::DesktopPlugins::default(),
         false,
+        false,
     );
     let claimed = claims();
     let runner = {

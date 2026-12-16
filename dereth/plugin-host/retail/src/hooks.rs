@@ -1250,23 +1250,25 @@ impl Hooks {
         self.log_session(now);
         // A conformance run's requests: its cases' hosts, their steps and what came out.
         let live = LiveRead {
-            in_world: screen == Some(self.in_world) && self.game.world().player.is_some(),
-            portal_space: self.game.facts().portal_space,
-            body: body.0,
-            autorun: body.1,
-            stance,
-            selected,
-            open_vendor,
-            options,
-            attacking: self.game.attack_underway(),
-            trade_open: {
-                let t = &self.game.world().trade;
-                t.open || t.partner.0 != 0
+            read: dereth_client_sdk::plugins::live_world::Read {
+                in_world: screen == Some(self.in_world) && self.game.world().player.is_some(),
+                portal_space: self.game.facts().portal_space,
+                body: body.0,
+                autorun: body.1,
+                stance,
+                selected,
+                open_vendor,
+                options,
+                attacking: self.game.attack_underway(),
+                trade_open: {
+                    let t = &self.game.world().trade;
+                    t.open || t.partner.0 != 0
+                },
+                fellowship: self.game.world().fellowship.is_some(),
             },
             trade_panel: self
                 .trade_panel
                 .filter(|_| !self.paths_missing.contains(&"show-panel")),
-            fellowship: self.game.world().fellowship.is_some(),
             can_close_vendor: !self.paths_missing.contains(&"close-vendor"),
         };
         self.serve_conformance(now, &live);

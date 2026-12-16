@@ -25,7 +25,6 @@ use std::sync::mpsc::Sender;
 use dereth_client_sdk::plugin_api::{ApiVersion, AutoDomain, DomainRule, HostCapability, Value};
 use dereth_client_sdk::plugins::gamedata::{NoGameData, PluginGameData, Read};
 use dereth_client_sdk::plugins::{HostConfig, Package, PluginHost, UiInput};
-use dereth_client_sdk::primitives::Position;
 use dereth_client_sdk::runtime::frame_hook::{CameraKey, NavKey};
 use serde_json::{json, Map, Value as Json};
 
@@ -722,79 +721,14 @@ impl Moves {
     }
 }
 
-/// A clear spot of the live world: a place in the open, level and free of buildings, objects and
-/// scenery for `clear` metres about, that the character is put at before a case in any world.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Spot {
-    /// What it is, for the host's log.
-    pub name: &'static str,
-    /// Its outdoor cell, and the place in its landblock, in metres.
-    pub cell: u32,
-    pub x: f32,
-    pub y: f32,
-    pub z: f32,
-    /// The metres of clear, level, open ground about it.
-    pub clear: f64,
-}
-
-/// The live world's clear spots, the narrowest first: a case takes the first with the ground it
-/// asks for. The shore northwest of Holtburg has thirty metres; a high plain far to the west, a
-/// hundred.
-pub const SPOTS: &[Spot] = &[
-    Spot {
-        name: "the shore northwest of Holtburg",
-        cell: 0xA8B5_0023,
-        x: 108.0,
-        y: 60.0,
-        z: 28.0,
-        clear: 30.0,
-    },
-    Spot {
-        name: "the high plain of landblock 0x67AA",
-        cell: 0x67AA_0014,
-        x: 58.0,
-        y: 86.0,
-        z: 240.0,
-        clear: 100.0,
-    },
-];
-
-impl Spot {
-    /// The first spot with `ground` metres of clear ground; none where no spot has so much.
-    #[must_use]
-    pub fn for_ground(ground: f64) -> Option<Self> {
-        SPOTS.iter().copied().find(|s| s.clear >= ground)
-    }
-
-    /// The administrator's command that puts the character there, facing north (the rotation
-    /// `1 0 0 0`, w first).
-    #[must_use]
-    pub fn command(&self) -> String {
-        format!(
-            "@teleloc {:08X} {} {} {} 1 0 0 0",
-            self.cell, self.x, self.y, self.z
-        )
-    }
-
-    /// How far `p` is from it across the ground, in metres.
-    #[must_use]
-    pub fn distance(&self, p: &Position) -> f32 {
-        let (x, y) = world_xy(p.cell.0, p.frame.origin.x, p.frame.origin.y);
-        let (sx, sy) = world_xy(self.cell, self.x, self.y);
-        dereth_client_sdk::num::math::hypotf(x - sx, y - sy)
-    }
-}
-
-/// A place in a landblock as metres across the whole world.
-#[allow(clippy::cast_precision_loss)] // a landblock's column and row
-fn world_xy(cell: u32, x: f32, y: f32) -> (f32, f32) {
-    let (bx, by) = (cell >> 24, (cell >> 16) & 0xFF);
-    (bx as f32 * 192.0 + x, by as f32 * 192.0 + y)
-}
+use dereth_client_sdk::plugins::live_world::{self, Do, Found, PEACE};
+pub use dereth_client_sdk::plugins::live_world::{
+    LiveStep, Spot, AT_SPOT, FACED_WITHIN, REACH_WITHIN, SPOTS, STILL_FOR, TURN_WITHIN,
+};
 
 /// What the host keeps across a live world's cases: the movement controls it holds down, a jump
-/// it charges and the panels it showed, from what it carried out; and the character's options
-/// as the first case found them.
+/// it charges and the panels it showed, from what it carried out; and what the making-ready
+/// found (the character's options as the first case found them).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Kept {
     held: BTreeSet<u32>,
@@ -802,7 +736,7 @@ pub struct Kept {
     camera: Vec<CameraKey>,
     charging: bool,
     panels: BTreeSet<u32>,
-    options: Option<(u32, u32)>,
+    found: Found,
 }
 
 impl Kept {
@@ -836,82 +770,25 @@ impl Kept {
     }
 }
 
-/// What a frame reads of the client and the session for a live world.
+/// What a frame reads of the client and the session for a live world: what every host reads, and
+/// whether the client's paths to close a vendor and to hide the trade window were found.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LiveRead {
-    /// The game is on screen, with the player in it.
-    pub in_world: bool,
-    /// The client is in portal space: the server has sent the character elsewhere, and the
-    /// client has not yet said it is there.
-    pub portal_space: bool,
-    /// The player's place as the client has it, and its run lock.
-    pub body: Option<Position>,
-    pub autorun: bool,
-    pub stance: Option<u32>,
-    pub selected: Option<u32>,
-    pub open_vendor: Option<u32>,
-    pub options: Option<(u32, u32)>,
-    /// An attack of the host's is underway.
-    pub attacking: bool,
-    /// A trade is open, and the trade window's panel number when the client's path to hide it
-    /// was found.
-    pub trade_open: bool,
+    pub read: live_world::Read,
+    /// The trade window's panel number, when the client's path to hide it was found.
     pub trade_panel: Option<u32>,
-    /// The character is in a fellowship.
-    pub fellowship: bool,
     /// The client's path to close a vendor was found.
     pub can_close_vendor: bool,
 }
 
-/// How far from its spot, in metres, the character counts as there.
-pub const AT_SPOT: f32 = 1.0;
-/// How long, in seconds, the character stands still at its spot before a case begins.
-pub const STILL_FOR: f64 = 1.0;
-/// The longest, in seconds, the character takes to reach its spot.
-pub const REACH_WITHIN: f64 = 60.0;
-/// How near north, in degrees, the character counts as facing it, and the longest it takes to
-/// turn there, in seconds.
-pub const FACED_WITHIN: f32 = 3.0;
-pub const TURN_WITHIN: f64 = 10.0;
-/// The peace stance.
-const PEACE: u32 = 1;
-
-/// Where a live world's making-ready is.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Stage {
-    /// Undo what the last case left.
-    Undo,
-    /// Send the character to its spot.
-    Send,
-    /// Wait for it there, through portal space and out, standing still.
-    Arrive {
-        since: f64,
-        sent: bool,
-        still: Option<(Position, f64)>,
-    },
-    /// Wait for it to face north.
-    Turn { since: f64 },
-}
-
-/// What a frame's step of a live world's making-ready came to.
-#[derive(Debug, Clone, PartialEq)]
-pub enum LiveStep {
-    Working,
-    Ready,
-    Failed(String),
-}
-
-/// A live world made ready for a case in any world, over frames: what the last case left undone
-/// (the controls it held, the walk key, the camera's controls, its run lock, a jump it left
-/// charging, put down without a leap, an attack, the stance, the selection, a vendor, a trade, a
-/// fellowship, the panels it showed, the options it changed), then the character sent
-/// to a clear spot by the server's administrator command, typed as the player would, facing
-/// north, waited for through portal space until it stands still there, and turned north should
-/// the client face otherwise: a case in any world starts facing north.
+/// A live world made ready for a case in any world ([`live_world::Live`]), what it asks done
+/// through the client's own paths: the controls the last case held let go, the walk key, the
+/// camera's controls, a jump left charging put down without a leap, the panels it showed hidden,
+/// and the rest as the client's actions.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Live {
     pub spot: Spot,
-    stage: Stage,
+    ready: live_world::Live,
 }
 
 impl Live {
@@ -919,9 +796,10 @@ impl Live {
     /// has so much.
     #[must_use]
     pub fn for_ground(ground: f64) -> Option<Self> {
+        let ready = live_world::Live::for_ground(ground)?;
         Some(Self {
-            spot: Spot::for_ground(ground)?,
-            stage: Stage::Undo,
+            spot: ready.spot,
+            ready,
         })
     }
 
@@ -934,166 +812,67 @@ impl Live {
         outs: &mut Vec<Out>,
         say: &mut Vec<String>,
     ) -> LiveStep {
-        if !read.in_world {
-            return LiveStep::Failed("the character is not in the world".to_owned());
+        let mut asked = Vec::new();
+        let step = self
+            .ready
+            .step(now, &read.read, &mut kept.found, &mut asked);
+        for d in asked {
+            carry_out(d, read, kept, outs, say);
         }
-        match self.stage {
-            Stage::Undo => {
-                undo(read, kept, outs);
-                self.stage = Stage::Send;
-                LiveStep::Working
-            }
-            Stage::Send => {
-                say.push(self.spot.command());
-                self.stage = Stage::Arrive {
-                    since: now,
-                    sent: false,
-                    still: None,
-                };
-                LiveStep::Working
-            }
-            Stage::Arrive { since, sent, still } => {
-                if now - since > REACH_WITHIN {
-                    return LiveStep::Failed(if sent {
-                        format!(
-                            "the character did not stand still at {} within {REACH_WITHIN} seconds",
-                            self.spot.name
-                        )
-                    } else {
-                        format!(
-                            "the server did not send the character to {}",
-                            self.spot.name
-                        )
-                    });
-                }
-                // Sent once the client has gone into portal space; there once it is out of it.
-                if read.portal_space {
-                    self.stage = Stage::Arrive {
-                        since,
-                        sent: true,
-                        still: None,
-                    };
-                    return LiveStep::Working;
-                }
-                let there = read
-                    .body
-                    .filter(|b| sent && !read.autorun && self.spot.distance(b) <= AT_SPOT);
-                let still = match (there, still) {
-                    (Some(b), Some((p, t))) if p.cell == b.cell && moved(&p, &b) < 0.05 => {
-                        if now - t >= STILL_FOR {
-                            if facing(&b) <= FACED_WITHIN {
-                                return LiveStep::Ready;
-                            }
-                            outs.push(Out::Face(0.0));
-                            self.stage = Stage::Turn { since: now };
-                            return LiveStep::Working;
-                        }
-                        Some((p, t))
-                    }
-                    (Some(b), _) => Some((b, now)),
-                    (None, _) => None,
-                };
-                self.stage = Stage::Arrive { since, sent, still };
-                LiveStep::Working
-            }
-            Stage::Turn { since } => match read.body {
-                Some(b) if facing(&b) <= FACED_WITHIN => LiveStep::Ready,
-                _ if now - since > TURN_WITHIN => LiveStep::Failed(format!(
-                    "the character did not face north within {TURN_WITHIN} seconds"
-                )),
-                _ => LiveStep::Working,
-            },
-        }
+        step
     }
 }
 
-/// How far from north the body faces, in degrees.
-fn facing(b: &Position) -> f32 {
-    let h = crate::game::heading_of(b.frame.rotation).rem_euclid(360.0);
-    h.min(360.0 - h)
-}
-
-/// How far the body went from `a` to `b` in one cell, in metres.
-fn moved(a: &Position, b: &Position) -> f32 {
-    let (a, b) = (a.frame.origin, b.frame.origin);
-    dereth_client_sdk::primitives::Vec3::new(a.x - b.x, a.y - b.y, a.z - b.z).magnitude()
-}
-
-/// What the last case left, undone through the client's own paths.
-fn undo(read: &LiveRead, kept: &mut Kept, outs: &mut Vec<Out>) {
-    for motion in std::mem::take(&mut kept.held) {
-        outs.push(Out::Motion { motion, on: false });
-    }
-    if std::mem::take(&mut kept.walking) {
-        outs.push(Out::Walk(false));
-    }
-    for key in std::mem::take(&mut kept.camera) {
-        outs.push(Out::Camera { key, on: false });
-    }
-    if std::mem::take(&mut kept.charging) {
-        outs.push(Out::PutDownJump);
-    }
-    if read.autorun {
-        outs.push(Out::Autorun(false));
-    }
-    if read.attacking {
-        outs.push(Out::StopAttack);
-    }
-    if read.stance.is_some_and(|s| s != PEACE) {
-        outs.push(Out::CombatMode(PEACE));
-    }
-    if read.selected.is_some_and(|s| s != 0) {
-        outs.push(Out::Select(0));
-    }
-    if read.open_vendor.is_some_and(|v| v != 0) && read.can_close_vendor {
-        outs.push(Out::CloseVendor);
-    }
-    if read.trade_open {
-        if let Some(panel) = read.trade_panel {
-            outs.push(Out::Panel {
-                panel,
-                shown: false,
-            });
+/// One thing the making-ready asks, through the client's own paths.
+fn carry_out(d: Do, read: &LiveRead, kept: &mut Kept, outs: &mut Vec<Out>, say: &mut Vec<String>) {
+    match d {
+        Do::LetGo => {
+            for motion in std::mem::take(&mut kept.held) {
+                outs.push(Out::Motion { motion, on: false });
+            }
+            if std::mem::take(&mut kept.walking) {
+                outs.push(Out::Walk(false));
+            }
+            for key in std::mem::take(&mut kept.camera) {
+                outs.push(Out::Camera { key, on: false });
+            }
+            if std::mem::take(&mut kept.charging) {
+                outs.push(Out::PutDownJump);
+            }
         }
-    }
-    if read.fellowship {
-        outs.push(Out::Send(Box::new(
+        Do::RunLockOff => outs.push(Out::Autorun(false)),
+        Do::StopAttack => outs.push(Out::StopAttack),
+        Do::Peace => outs.push(Out::CombatMode(PEACE)),
+        Do::Deselect => outs.push(Out::Select(0)),
+        Do::CloseVendor => {
+            if read.can_close_vendor {
+                outs.push(Out::CloseVendor);
+            }
+        }
+        Do::CloseTrade => {
+            if let Some(panel) = read.trade_panel {
+                outs.push(Out::Panel {
+                    panel,
+                    shown: false,
+                });
+            }
+        }
+        Do::LeaveFellowship => outs.push(Out::Send(Box::new(
             dereth_client_sdk::model::Request::FellowshipQuit(
                 dereth_client_sdk::protocol::social::FellowshipQuitRequest { disband: 0 },
             ),
-        )));
-    }
-    for panel in std::mem::take(&mut kept.panels) {
-        outs.push(Out::Panel {
-            panel,
-            shown: false,
-        });
-    }
-    // The options as the first case found them.
-    match (kept.options, read.options) {
-        (None, now) => kept.options = now,
-        (Some(found), Some(now)) if found != now => {
-            use dereth_client_sdk::model::player::options::{Options, PLAYER_OPTIONS};
-            let (was, is) = (
-                Options {
-                    options: found.0,
-                    options2: found.1,
-                },
-                Options {
-                    options: now.0,
-                    options2: now.1,
-                },
-            );
-            for option in 0..PLAYER_OPTIONS.len() {
-                if was.get(option) != is.get(option) {
-                    outs.push(Out::SetOption {
-                        option: u32::try_from(option).unwrap_or(u32::MAX),
-                        on: was.get(option),
-                    });
-                }
+        ))),
+        Do::HidePanels => {
+            for panel in std::mem::take(&mut kept.panels) {
+                outs.push(Out::Panel {
+                    panel,
+                    shown: false,
+                });
             }
         }
-        _ => {}
+        Do::SetOption { option, on } => outs.push(Out::SetOption { option, on }),
+        Do::Say(line) => say.push(line),
+        Do::FaceNorth => outs.push(Out::Face(0.0)),
     }
 }
 

@@ -197,6 +197,7 @@ fn run_with(
             from_runner,
             &plugins.clone().unwrap_or_default(),
             sound,
+            cfg_connect,
         ));
     } else if let Some(plugins) = &plugins {
         plugins.install(&mut app);

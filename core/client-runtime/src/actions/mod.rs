@@ -51,7 +51,26 @@ pub struct ActionQueue {
     steered: Vec<Steer>,
     /// The movement controls the client's own steering holds down now, in the order pressed.
     steered_held: Vec<ActionId>,
+    /// The client's own steering of the character, in order, kept while asked
+    /// ([`Self::keep_journal`]).
+    journal: Option<Vec<Steering>>,
     stats: ActionStats,
+}
+
+/// One piece of the client's own steering of the character, as a record of its movement keeps it
+/// ([`ActionQueue::keep_journal`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Steering {
+    /// An action offered as the game's own movement: a control pressed or let go.
+    Action(Action),
+    /// The run lock wanted on or off.
+    RunLock(bool),
+    /// A turn in place to a heading, in degrees clockwise from north.
+    Face(f32),
+    /// A jump being charged, put down without a leap.
+    PutDownJump,
+    /// One of the camera's controls, by its action, pressed or let go.
+    Camera(ActionId, bool),
 }
 
 /// One piece of the client's own steering of the character, as the movement stage takes it.
@@ -133,6 +152,7 @@ impl ActionQueue {
     /// It is kept apart from the player's: [`Self::player_movement`] never sees it.
     pub fn steer(&mut self, action: Action) {
         self.stats.submitted += 1;
+        self.note_steering(Steering::Action(action));
         if held_control(action.id) {
             self.steered_held.retain(|id| *id != action.id);
             if action.phase == ActionPhase::Begin {
@@ -147,8 +167,38 @@ impl ActionQueue {
     /// steering stands, in its place among the other steering.
     pub fn steer_run_lock(&mut self, on: bool) {
         self.stats.submitted += 1;
+        self.note_steering(Steering::RunLock(on));
         self.steered.retain(|s| !matches!(s, Steer::RunLock(_)));
         self.steered.push(Steer::RunLock(on));
+    }
+
+    /// Keep a record of the client's own steering of the character from now on (`true`), or no
+    /// longer (`false`).
+    pub fn keep_journal(&mut self, on: bool) {
+        self.journal = on.then(Vec::new);
+    }
+
+    /// The client's own steering since the record was last taken, in order; none while no record
+    /// is kept.
+    pub fn take_journal(&mut self) -> Vec<Steering> {
+        self.journal
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    /// A piece of the client's own steering that does not pass through the queue (a turn in
+    /// place, a jump put down, the camera's controls), into the record.
+    pub fn note_steering(&mut self, steering: Steering) {
+        if let Some(j) = self.journal.as_mut() {
+            j.push(steering);
+        }
+    }
+
+    /// The movement controls the client's own steering holds down now, in the order pressed.
+    #[must_use]
+    pub fn steered_held(&self) -> &[ActionId] {
+        &self.steered_held
     }
 
     /// Press again each movement control the client's own steering holds: the window's focus

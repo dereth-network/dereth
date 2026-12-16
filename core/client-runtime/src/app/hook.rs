@@ -228,6 +228,8 @@ impl<S: Shell> App<S> {
         // A plugin's camera controls, offered next frame as the keys' own presses.
         for &(key, down) in &output.camera {
             let id = key.action();
+            self.actions
+                .note_steering(crate::actions::Steering::Camera(id, down));
             self.actions.inject(if down {
                 crate::actions::Action::begin(id)
             } else {
@@ -344,6 +346,12 @@ impl<S: Shell> App<S> {
         }
     }
 
+    /// Movements a host asks of the player's character outside its frame hook, applied as the
+    /// hook's are ([`Self::apply_hook_nav`]).
+    pub fn steer(&mut self, requests: &[crate::frame_hook::NavRequest]) {
+        self.apply_hook_nav(requests);
+    }
+
     /// The frame hook's movements, applied to the player's character as a player's turning and
     /// run lock are: a turn goes through the turn-to-heading movement, and a heading set at once
     /// is set on the body, each reported to the server by the position report alone, as neither
@@ -354,6 +362,8 @@ impl<S: Shell> App<S> {
         for r in requests {
             match *r {
                 NavRequest::Face(heading) => {
+                    self.actions
+                        .note_steering(crate::actions::Steering::Face(heading));
                     // The turn-to-heading turns the body without changing what it holds, so it
                     // tells the server nothing of its own: the heading reaches it with the next
                     // position report.
@@ -387,6 +397,8 @@ impl<S: Shell> App<S> {
                     if self.objects.world.combat.jump_power_level(now) > 0.0
                         || self.objects.world.combat.jump_pending
                     {
+                        self.actions
+                            .note_steering(crate::actions::Steering::PutDownJump);
                         crate::jump::finish(
                             &mut self.objects.world.combat,
                             self.world.as_ref().and_then(|w| w.character.as_ref()),

@@ -91,6 +91,7 @@ pub mod clock;
 pub mod fixture;
 pub mod gamedata;
 pub mod import;
+pub mod live_world;
 pub mod loot;
 pub mod messages;
 pub mod metfile;

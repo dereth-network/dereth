@@ -244,3 +244,147 @@ pub fn outcome(host: &mut PluginHost, plugin: &str, notes: &[Note]) -> Value {
         .with("layout", host.layout_text().as_str())
         .with("immediate", host.immediate_dump().as_str())
 }
+
+/// What the client's own steering of the character did in a case, as its `moves` writes it, one
+/// line each, in order: `face <heading>`, `autorun on|off`, `hold <control>` and `let go <control>`
+/// (the walk key's `walk` among them; a control let go that was not held is no line), `press
+/// camera <control>` and `let go camera <control>`, and a jump's `hold jump`, `let go jump` and the
+/// leap it made, `leap <seconds charged> s <the ways held, or up>`, or `put down jump` for one put
+/// down without a leap. A heading set at once is no line.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Moves {
+    pub lines: Vec<String>,
+    held: std::collections::BTreeSet<&'static str>,
+    charging: Option<f64>,
+}
+
+impl Moves {
+    /// The client steered the character so at `now`, on the frame clock.
+    pub fn steered(&mut self, s: &dereth_client_runtime::actions::Steering, now: f64) {
+        use dereth_client_runtime::actions::{ActionPhase, Steering};
+        use dereth_client_runtime::frame_hook::CameraKey;
+        match *s {
+            Steering::Face(h) => self.lines.push(format!("face {h:.0}")),
+            Steering::RunLock(on) => self
+                .lines
+                .push(format!("autorun {}", if on { "on" } else { "off" })),
+            Steering::PutDownJump => {
+                self.lines.push("put down jump".to_owned());
+                self.charging = None;
+            }
+            Steering::Camera(id, on) => {
+                if let Some(key) = CameraKey::ALL.into_iter().find(|k| k.action() == id) {
+                    let verb = if on { "press" } else { "let go" };
+                    self.lines.push(format!("{verb} camera {}", key.name()));
+                }
+            }
+            Steering::Action(a) => {
+                let Some(name) = control_name(a.id) else {
+                    return;
+                };
+                let on = match a.phase {
+                    ActionPhase::Begin => true,
+                    ActionPhase::End => false,
+                    ActionPhase::Repeat => return,
+                };
+                if name == "jump" {
+                    if on {
+                        self.lines.push("hold jump".to_owned());
+                        self.charging.get_or_insert(now);
+                    } else {
+                        self.lines.push("let go jump".to_owned());
+                        if let Some(since) = self.charging.take() {
+                            self.leap((now - since).clamp(0.0, 1.0));
+                        }
+                    }
+                } else if on {
+                    self.lines.push(format!("hold {name}"));
+                    self.held.insert(name);
+                } else if self.held.remove(name) {
+                    self.lines.push(format!("let go {name}"));
+                }
+            }
+        }
+    }
+
+    /// The leap a jump charged `charge` seconds made, the ways held.
+    fn leap(&mut self, charge: f64) {
+        let ways: Vec<&str> = ["forward", "backward", "strafe_left", "strafe_right"]
+            .into_iter()
+            .filter(|w| self.held.contains(w))
+            .collect();
+        let way = if ways.is_empty() {
+            "up".to_owned()
+        } else {
+            ways.join(" ")
+        };
+        self.lines.push(format!("leap {charge:.1} s {way}"));
+    }
+}
+
+/// A movement control's name, as a case's `moves` names it, by its action.
+fn control_name(id: dereth_client_runtime::actions::ActionId) -> Option<&'static str> {
+    use dereth_client_runtime::frame_hook::NavKey;
+    [
+        (NavKey::Forward, "forward"),
+        (NavKey::Backward, "backward"),
+        (NavKey::StrafeLeft, "strafe_left"),
+        (NavKey::StrafeRight, "strafe_right"),
+        (NavKey::TurnLeft, "turn_left"),
+        (NavKey::TurnRight, "turn_right"),
+        (NavKey::Walk, "walk"),
+        (NavKey::Jump, "jump"),
+    ]
+    .into_iter()
+    .find(|&(k, _)| k.action() == id)
+    .map(|(_, name)| name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Moves;
+    use dereth_client_runtime::actions::{Action, Steering};
+    use dereth_client_runtime::frame_hook::{CameraKey, NavKey};
+
+    /// Behaviour: plugins.conformance.the-moves-record-writes-the-clients-own-steering-as-a-cases-moves
+    #[test]
+    fn the_clients_own_steering_is_written_as_a_cases_moves() {
+        let mut m = Moves::default();
+        let press = |k: NavKey| Steering::Action(Action::begin(k.action()));
+        let let_go = |k: NavKey| Steering::Action(Action::end(k.action()));
+        for (s, t) in [
+            (Steering::RunLock(true), 0.0),
+            (press(NavKey::Forward), 0.0),
+            // Letting go of a control not held is no line.
+            (let_go(NavKey::TurnLeft), 0.1),
+            (let_go(NavKey::Forward), 0.2),
+            (Steering::Face(90.0), 0.3),
+            (Steering::Camera(CameraKey::ALL[1].action(), true), 0.4),
+            (press(NavKey::StrafeLeft), 0.5),
+            (press(NavKey::Jump), 1.0),
+            (let_go(NavKey::Jump), 1.5),
+            (press(NavKey::Jump), 2.0),
+            (Steering::PutDownJump, 2.2),
+            (Steering::RunLock(false), 3.0),
+        ] {
+            m.steered(&s, t);
+        }
+        assert_eq!(
+            m.lines,
+            [
+                "autorun on".to_owned(),
+                "hold forward".to_owned(),
+                "let go forward".to_owned(),
+                "face 90".to_owned(),
+                format!("press camera {}", CameraKey::ALL[1].name()),
+                "hold strafe_left".to_owned(),
+                "hold jump".to_owned(),
+                "let go jump".to_owned(),
+                "leap 0.5 s strafe_left".to_owned(),
+                "hold jump".to_owned(),
+                "put down jump".to_owned(),
+                "autorun off".to_owned(),
+            ]
+        );
+    }
+}

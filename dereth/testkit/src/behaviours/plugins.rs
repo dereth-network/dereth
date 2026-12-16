@@ -1727,6 +1727,26 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.conformance.a-live-world-is-made-ready-through-portal-space-standing-still-facing-north",
+        says: "A live world's making-ready undoes what the last case left, sends the character to the \
+               first clear spot with the ground the case asks for by the administrator's command, and \
+               calls it ready only once the client has been through portal space and the character \
+               has stood still at the spot for a second, facing north.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC-EVID-1882-LIVE-READY"),
+        station: "dereth-plugin-host::lib::live_world::tests::a_live_world_is_made_ready_through_portal_space_standing_still_facing_north",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.conformance.a-live-world-puts-back-the-options-the-first-case-found",
+        says: "Before each case in a live world the character's options a case changed are put back as \
+               the first case found them, one option at a time.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC-EVID-1882-LIVE-OPTIONS"),
+        station: "dereth-plugin-host::lib::live_world::tests::the_options_a_case_changed_are_put_back_as_the_first_case_found_them",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.conformance.the-desktop-client-serves-the-runner-over-the-plugin-connection",
         says: "The conformance runner, connected to the desktop client started for conformance, \
                plays every case the client can on its own frames over the plugin connection and \
@@ -1746,6 +1766,17 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-1853-HEADLESS-SOCKET"),
         station: "dereth-plugin-conformance::dat::headless::the_runner_plays_the_headless_clients_cases_over_the_plugin_connection",
         tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.conformance.the-moves-record-writes-the-clients-own-steering-as-a-cases-moves",
+        says: "A fixture's record of the client's own steering writes it as a case's moves: the run lock, \
+               each control held and let go (a control let go that was not held is no line), a turn \
+               in place, the camera's controls, and a jump's charge and the leap it made with the \
+               ways held, or its putting down.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC-EVID-1882-MOVES"),
+        station: "dereth-plugin-host::lib::fixture::tests::the_clients_own_steering_is_written_as_a_cases_moves",
+        tier: Tier::Cpu,
     },
     behaviour! {
         id: "plugins.conformance.this-clients-driver-passes-every-profile-it-claims-through-the-runner",

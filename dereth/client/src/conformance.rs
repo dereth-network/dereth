@@ -10,22 +10,28 @@
 //!   and what came out.
 //!
 //! It plays a case on the client's frames alone, with the player's chat lines, their input on the
-//! plugins' windows and the plugin bar, and on the plugins' windows of their own drawing. A world
-//! (scripted, recorded, or a live one), a character list, a scripted server's steps, and a case's
-//! own HTTPS answers or keys are not this fixture's: it says so, and the runner leaves the case out
-//! for what it lacks. Its clock is the client's own, real one: an advance waits for the time to
-//! pass.
+//! plugins' windows and the plugin bar, and on the plugins' windows of their own drawing. Started
+//! connected to a server, as a character an administrator plays, it plays a case in any world in
+//! the live one: the character made ready before the case ([`live_world`]). A scripted or recorded
+//! world, a character list, a scripted server's steps, and a case's own HTTPS answers or keys are
+//! not this fixture's: it says so, and the runner leaves the case out for what it lacks. Its clock
+//! is the client's own, real one: an advance waits for the time to pass.
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Duration;
 
 use dereth_plugin_api::Value;
 use dereth_plugin_host::fixture::{self, StepError, Taken};
+use dereth_plugin_host::live_world::{self, Do, Found, Live, LiveStep};
 use dereth_plugin_host::{Note, Package, PluginHost};
 use dereth_plugin_process::fixture::{Answer, Ask};
 
 /// The profiles this host claims: those whose cases it can play, in part.
 pub const PROFILES: &[&str] = &["core", "ui", "immediate"];
+
+/// The profiles it claims too when the client was started connected to a server: their cases in
+/// any world it plays in the live one.
+pub const LIVE_PROFILES: &[&str] = &["nav", "automation", "overlay"];
 
 /// What its fixture can do, as a case's header names its needs.
 pub const NEEDS: &[&str] = &[
@@ -49,6 +55,15 @@ pub const NEEDS: &[&str] = &[
 /// How long one entry of a plugin may run in a case, in milliseconds, unless the case is about the
 /// budget itself: far past what any test plugin's entry takes on a machine however loaded.
 pub const UNHURRIED_BUDGET_MS: f64 = 10_000.0;
+
+/// What its fixture can do too when the client was started connected to a server: play a case in
+/// the live world, and keep the character's movement for the outcome.
+pub const LIVE_NEEDS: &[&str] = &["world.live", "outcome.moves"];
+
+/// How long a live world waits for the character to come into the world before its first case: a
+/// guard against a login that never ends, not a limit a login meets. It is timed apart from the
+/// client's clock, which the server sets as the client connects.
+pub const ENTRY_WAIT: Duration = Duration::from_secs(300);
 
 /// How long the runner is waited for once the client listens: a guard against a client left
 /// running with no runner, not a limit a run meets.
@@ -92,6 +107,16 @@ pub trait Client {
     fn uninstall(&mut self);
     /// A line typed in the chat bar, taken at the next frame as the player's.
     fn say(&mut self, line: &str);
+    /// What a live world's making-ready reads of the client this frame.
+    fn live_read(&self) -> live_world::Read;
+    /// One thing a live world's making-ready asks, done through the client's own paths.
+    fn carry_out(&mut self, what: Do);
+    /// Keep a record of the client's own steering of the character from now on, afresh.
+    fn keep_steering(&mut self);
+    /// The client's own steering since the record was last taken, in order.
+    fn take_steering(&mut self) -> Vec<dereth_client_runtime::actions::Steering>;
+    /// Let go of one of the camera's controls, by its action, that a case's plugin pressed.
+    fn let_go_camera(&mut self, action: dereth_client_runtime::actions::ActionId);
 }
 
 /// What an answer waits for.
@@ -127,6 +152,18 @@ pub struct Conformance {
     notes: Vec<Note>,
     /// The case's own plugin: the first loaded since it began.
     plugin: Option<String>,
+    /// Whether the client was started connected to a server, to play cases in the live world.
+    live_world: bool,
+    /// The live world being made ready for a case, from when it was asked, and where the answer
+    /// goes.
+    live: Option<(Live, std::time::Instant, Sender<Answer>)>,
+    /// What the making-ready keeps across the live world's cases.
+    found: Found,
+    /// What the client's own steering did in the case, since its host was made.
+    moves: fixture::Moves,
+    /// The camera's controls the cases' plugins hold pressed, by action, to let go of before the
+    /// next case.
+    camera_held: std::collections::BTreeSet<dereth_client_runtime::actions::ActionId>,
 }
 
 fn failed(why: impl Into<String>) -> Answer {
@@ -135,12 +172,14 @@ fn failed(why: impl Into<String>) -> Answer {
 
 impl Conformance {
     /// The fixture, taking the runner's requests from `from_runner`; each case's host made as
-    /// `plugins` makes the client's, keeping nothing on disk, with sound where `sound`.
+    /// `plugins` makes the client's, keeping nothing on disk, with sound where `sound`; playing
+    /// cases in the live world where the client was started connected to a server (`live_world`).
     #[must_use]
     pub fn new(
         from_runner: Receiver<Request>,
         plugins: &crate::plugins::DesktopPlugins,
         sound: bool,
+        live_world: bool,
     ) -> Self {
         Self {
             from_runner,
@@ -157,6 +196,11 @@ impl Conformance {
             waiting: None,
             notes: Vec::new(),
             plugin: None,
+            live_world,
+            live: None,
+            found: Found::default(),
+            moves: fixture::Moves::default(),
+            camera_held: std::collections::BTreeSet::new(),
         }
     }
 
@@ -164,7 +208,7 @@ impl Conformance {
     /// be taken.
     #[must_use]
     pub fn advancing(&self) -> bool {
-        self.waiting.is_some()
+        self.waiting.is_some() || self.live.is_some()
     }
 
     /// The runner's requests at this frame: an answer that waits answered once its frames have
@@ -174,6 +218,56 @@ impl Conformance {
         let now = client.time();
         if let Some((_, frames)) = self.case.as_mut().and_then(|c| c.started.as_mut()) {
             *frames = frames.saturating_add(1);
+        }
+        // The case's movement, from its host's making on: none of the making-ready's.
+        let steering = client.take_steering();
+        if self.case.as_ref().is_some_and(|c| c.started.is_some()) {
+            for s in &steering {
+                self.moves.steered(s, now);
+                if let dereth_client_runtime::actions::Steering::Camera(id, on) = *s {
+                    if on {
+                        self.camera_held.insert(id);
+                    } else {
+                        self.camera_held.remove(&id);
+                    }
+                }
+            }
+        }
+        if let Some((mut ready, asked, reply)) = self.live.take() {
+            let read = client.live_read();
+            // The character comes into the world first: the client logs in as it starts.
+            if !read.in_world && asked.elapsed() <= ENTRY_WAIT {
+                self.live = Some((ready, asked, reply));
+                return;
+            }
+            let mut todo = Vec::new();
+            // Timed apart from the client's clock, which the server sets as it pleases.
+            let step = ready.step(
+                asked.elapsed().as_secs_f64(),
+                &read,
+                &mut self.found,
+                &mut todo,
+            );
+            for what in todo {
+                // Of the camera, only what the cases pressed is let go of.
+                if what == Do::LetGo {
+                    for id in std::mem::take(&mut self.camera_held) {
+                        client.let_go_camera(id);
+                    }
+                }
+                client.carry_out(what);
+            }
+            match step {
+                LiveStep::Working => self.live = Some((ready, asked, reply)),
+                LiveStep::Ready => {
+                    tracing::info!("conformance: ready at {}", ready.spot.name);
+                    let _ = reply.send(Answer::done());
+                }
+                LiveStep::Failed(why) => {
+                    let _ = reply.send(failed(why));
+                }
+            }
+            return;
         }
         if let Some((wait, reply)) = self.waiting.take() {
             let started = self.case.as_ref().and_then(|c| c.started);
@@ -194,6 +288,15 @@ impl Conformance {
         let Ok((ask, reply)) = self.from_runner.try_recv() else {
             return;
         };
+        if ask.op == "world.live" {
+            match self.live_for(&ask.fields) {
+                Ok(ready) => self.live = Some((ready, std::time::Instant::now(), reply)),
+                Err(answer) => {
+                    let _ = reply.send(answer);
+                }
+            }
+            return;
+        }
         match self.answer(&ask, client) {
             Ok(Some(answer)) => {
                 let _ = reply.send(answer);
@@ -217,6 +320,7 @@ impl Conformance {
                 host.request_load(p);
             }
             client.install(host);
+            client.keep_steering();
             case.started = Some((client.time(), 0));
         }
         Ok(())
@@ -320,9 +424,17 @@ impl Conformance {
                     return Ok(Some(failed("the case's host is gone")));
                 };
                 self.notes.append(&mut host.take_notes());
-                Answer::Ok(
-                    Value::map().with("outcome", fixture::outcome(host, plugin, &self.notes)),
-                )
+                let moves = Value::List(
+                    self.moves
+                        .lines
+                        .iter()
+                        .map(|l| Value::from(l.as_str()))
+                        .collect(),
+                );
+                Answer::Ok(Value::map().with(
+                    "outcome",
+                    fixture::outcome(host, plugin, &self.notes).with("moves", moves),
+                ))
             }
             "case.end" => {
                 self.end(client);
@@ -332,6 +444,20 @@ impl Conformance {
         }))
     }
 
+    /// The making-ready of the live world for the case begun, with the clear ground it asks for;
+    /// or the answer that it is not to be.
+    fn live_for(&self, f: &Value) -> Result<Live, Answer> {
+        if !self.live_world {
+            return Err(Answer::Unsupported("world.live".to_owned()));
+        }
+        if self.case.as_ref().is_none_or(|c| c.started.is_some()) {
+            return Err(failed("a live world asked for outside a case's start"));
+        }
+        let ground = f.get("ground").as_f64().unwrap_or(30.0);
+        Live::for_ground(ground)
+            .ok_or_else(|| Answer::Unsupported(format!("world.live with {ground} metres clear")))
+    }
+
     /// The case ended: its host taken out, its plugins with it.
     fn end(&mut self, client: &mut dyn Client) {
         if self.case.take().is_some_and(|c| c.started.is_some()) {
@@ -339,6 +465,7 @@ impl Conformance {
         }
         self.notes.clear();
         self.plugin = None;
+        self.moves = fixture::Moves::default();
     }
 
     /// What this host is and what its fixture can do.
@@ -353,7 +480,14 @@ impl Conformance {
                 format!("{}.{}", config.api.major, config.api.minor).as_str(),
             )
             .with("game", "dereth")
-            .with("profiles", names(PROFILES))
+            .with(
+                "profiles",
+                names(&if self.live_world {
+                    [PROFILES, LIVE_PROFILES].concat()
+                } else {
+                    PROFILES.to_vec()
+                }),
+            )
             .with(
                 "capabilities",
                 Value::List(
@@ -365,13 +499,21 @@ impl Conformance {
                 ),
             )
             .with("extensions", Value::map())
-            .with("needs", names(NEEDS))
+            .with(
+                "needs",
+                names(&if self.live_world {
+                    [NEEDS, LIVE_NEEDS].concat()
+                } else {
+                    NEEDS.to_vec()
+                }),
+            )
             .with("clock", "real")
     }
 }
 
-/// The desktop application as the fixture reaches it: its frame clock, its frame hook, and its chat
-/// bar.
+/// The desktop application as the fixture reaches it: its frame clock, its frame hook, its chat
+/// bar, and for a live world, the character in the world and its own paths to undo what a case
+/// left.
 impl Client for crate::app::App {
     fn time(&self) -> f64 {
         self.clock().cur_time
@@ -400,5 +542,97 @@ impl Client for crate::app::App {
             text: line.to_owned(),
             window: 0,
         }]);
+    }
+
+    fn live_read(&self) -> live_world::Read {
+        let world = &self.objects.world;
+        let body = self
+            .world
+            .as_ref()
+            .and_then(|w| w.character.as_ref())
+            .map(dereth_client_runtime::character::Character::position);
+        let options = &world.player_system.options;
+        live_world::Read {
+            in_world: body.is_some() && self.objects.player().is_some(),
+            // In portal space until the world has faded back in: the tunnel holds the body still
+            // until then, though the cells round it are in.
+            portal_space: self.teleport.teleport_in_progress()
+                || self.teleport.anim.teleport_in_progress,
+            body,
+            autorun: self.char_input.auto_run,
+            stance: Some(world.combat.combat_mode.raw()),
+            selected: world.selected.map(|s| s.0),
+            open_vendor: world.shop.vendor_id.map(|v| v.0),
+            options: Some((options.options, options.options2)),
+            attacking: world.attack_in_progress,
+            trade_open: world.trade.open || world.trade.partner.0 != 0,
+            fellowship: world.fellowship.is_some(),
+        }
+    }
+
+    fn carry_out(&mut self, what: Do) {
+        use dereth_client_contract::UiRequest;
+        use dereth_client_runtime::frame_hook::{NavKey, NavRequest};
+        match what {
+            Do::LetGo => {
+                // A jump left charging is put down first, so letting go of it does not leap.
+                let held = self.actions.steered_held().to_vec();
+                let mut steer = vec![NavRequest::CancelJump];
+                for key in [
+                    NavKey::Forward,
+                    NavKey::Backward,
+                    NavKey::StrafeLeft,
+                    NavKey::StrafeRight,
+                    NavKey::TurnLeft,
+                    NavKey::TurnRight,
+                    NavKey::Walk,
+                    NavKey::Jump,
+                ] {
+                    if held.contains(&key.action()) {
+                        steer.push(NavRequest::Hold(key, false));
+                    }
+                }
+                self.steer(&steer);
+            }
+            Do::RunLockOff => self.steer(&[NavRequest::Autorun(false)]),
+            Do::StopAttack => self.submit_requests(vec![UiRequest::CombatAbortAttack]),
+            Do::Peace => self.submit_requests(vec![UiRequest::SetCombatMode(live_world::PEACE)]),
+            Do::Deselect => {
+                self.submit_requests(vec![UiRequest::Select(dereth_primitives::ObjectId(0))])
+            }
+            Do::CloseVendor => self.submit_requests(vec![UiRequest::VendorClose]),
+            Do::CloseTrade => self.submit_requests(vec![UiRequest::TradeClose]),
+            Do::LeaveFellowship => {
+                self.submit_requests(vec![UiRequest::FellowshipQuit { disband: false }]);
+            }
+            // The pages a case's plugins showed go with its host.
+            Do::HidePanels => {}
+            Do::SetOption { option, on } => {
+                let Ok(ordinal) = usize::try_from(option) else {
+                    return;
+                };
+                if let Some(o) = dereth_client_contract::PlayerOption::ALL
+                    .into_iter()
+                    .find(|o| dereth_client_runtime::hud::option_ordinal(*o) == ordinal)
+                {
+                    self.submit_requests(vec![UiRequest::SetPlayerOption(o, on)]);
+                }
+            }
+            Do::Say(line) => self.say(&line),
+            Do::FaceNorth => self.steer(&[NavRequest::Face(0.0)]),
+        }
+    }
+
+    fn keep_steering(&mut self) {
+        self.actions.keep_journal(true);
+    }
+
+    fn take_steering(&mut self) -> Vec<dereth_client_runtime::actions::Steering> {
+        self.actions.take_journal()
+    }
+
+    fn let_go_camera(&mut self, action: dereth_client_runtime::actions::ActionId) {
+        self.actions
+            .inject(dereth_client_runtime::actions::Action::end(action));
     }
 }
