@@ -7,6 +7,9 @@ what they see, not how it was done.
 
 ## Unreleased
 
+## 0.10.6 (2026-12-16)
+- No changes of its own; built with the latest shared code.
+
 ## 0.10.5 (2026-12-15)
 - No changes of its own; built with the latest shared code.
 
