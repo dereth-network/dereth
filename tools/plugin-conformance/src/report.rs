@@ -23,7 +23,8 @@ pub struct Options {
 /// host's is skipped, and one whose behavior a version the host implements has retired; one
 /// for another game; one whose plugin requires a capability the host does not offer, unless what
 /// it expects is that refusal (`status = "absent"`) or it sets up what the host offers itself
-/// (`api`, `extensions`, `later`, `audio` or `retail_ui` in its `[host]`); one
+/// (`api`, `extensions`, `later`, `audio` or `retail_ui` in its `[host]`); one expecting that
+/// refusal on a host that offers everything its plugin requires; one
 /// needing what the host's fixture lacks ([`Verdict::Lacks`]). Every other case runs.
 #[must_use]
 pub fn select(case: &Case, host: &Description) -> Option<Verdict> {
@@ -44,10 +45,19 @@ pub fn select(case: &Case, host: &Description) -> Option<Verdict> {
     }
     let refusal = case.expect.get("status").and_then(Value::as_str) == Some("absent");
     let offers_own = OFFERING_KEYS.iter().any(|k| case.host.contains_key(*k));
+    let required = required(case);
     if !refusal && !offers_own {
-        if let Some(c) = required(case).into_iter().find(|c| !host.offers(c)) {
+        if let Some(c) = required.iter().find(|c| !host.offers(c)) {
             return Some(Verdict::Skip(format!("not offered: {c}")));
         }
+    }
+    // A case whose expectation is the refusal of a plugin requiring what the host lacks pins
+    // nothing on a host that offers all of it.
+    if refusal && !offers_own && !required.is_empty() && required.iter().all(|c| host.offers(c)) {
+        return Some(Verdict::Skip(format!(
+            "offered: {}, whose lack the case is about",
+            required.join(", ")
+        )));
     }
     if let Some(need) = h.needs.iter().find(|n| !host.supports(n)) {
         return Some(Verdict::Lacks(need.clone()));

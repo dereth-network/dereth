@@ -1727,6 +1727,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.conformance.the-desktop-client-serves-the-runner-over-the-plugin-connection",
+        says: "The conformance runner, connected to the desktop client started for conformance, \
+               plays every case the client can on its own frames over the plugin connection and \
+               each passes; the rest are left out for what its fixture lacks, as its claims say.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC-EVID-1853-DESKTOP-SOCKET"),
+        station: "dereth-client::dat::conformance::runner::the_runner_plays_the_desktop_clients_cases_over_the_plugin_connection",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "plugins.conformance.the-headless-client-serves-the-runner-over-the-plugin-connection",
         says: "The conformance runner's program, connected to the headless client started for \
                conformance, plays every case the client can over the plugin connection and each \

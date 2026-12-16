@@ -88,6 +88,7 @@ pub use dereth_plugin_immediate as immediate;
 pub mod character;
 pub mod chase;
 pub mod clock;
+pub mod fixture;
 pub mod gamedata;
 pub mod import;
 pub mod loot;

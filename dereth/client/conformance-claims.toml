@@ -1,0 +1,27 @@
+# What the desktop client, started for conformance (`--conformance`), claims of the plugin API's
+# conformance cases. It plays a case on its own frames alone, so its profiles are left incomplete
+# for what its fixture lacks, listed here; every case it plays passes. The runner's `--claims`
+# reads this file.
+host = "dereth-desktop"
+api = "0.16"
+profiles = ["core", "ui", "immediate"]
+lacks = [
+    "host.api",
+    "host.bindings",
+    "host.data_pending",
+    "host.later",
+    "host.net",
+    "host.policy_document",
+    "host.retail_ui",
+    "host.store_quota",
+    "input.cancel_drag",
+    "input.canvas",
+    "server.enter_world",
+    "world.replay",
+    "world.scripted",
+]
+
+# It offers the game's own panels, so the case about a plugin refused for lacking them pins nothing.
+[[skip]]
+case = "core/refused"
+reason = "offered: retail_ui, whose lack the case is about"

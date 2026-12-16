@@ -1783,6 +1783,10 @@ impl HostCalls for Call<'_, '_> {
                     )));
                 }
                 self.shared.copied.push(text.to_owned());
+                self.shared.note(crate::Note::Copied {
+                    plugin: self.slot.manifest.id.to_string(),
+                    text: text.to_owned(),
+                });
                 Ok(Value::Nil)
             }
             "ui.immediate.release" => {

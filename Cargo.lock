@@ -1737,6 +1737,7 @@ dependencies = [
  "dereth-launch",
  "dereth-physics",
  "dereth-plugin-api",
+ "dereth-plugin-conformance",
  "dereth-plugin-disk",
  "dereth-plugin-host",
  "dereth-plugin-immediate",

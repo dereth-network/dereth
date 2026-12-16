@@ -136,6 +136,7 @@ fn run_with(
         call_budget_ms: None,
     });
 
+    let conformance = cfg.conformance.clone();
     let nav_published = cfg.nav_published.clone();
     let world_status = cfg.world_status.clone();
     // initialize the client application and its presentation.
@@ -176,7 +177,28 @@ fn run_with(
     // say, because the pump has somewhere to send a `MSG` and the device is the thing being
     // proved; the screens come up with `--ui`.
     app.start_shell().map_err(fatal)?;
-    if let Some(plugins) = &plugins {
+    // Started for the plugin conformance runner: no plugins of the client's own, each case's made
+    // at the runner's request, which a thread of its own takes over the plugin connection.
+    let mut fixture = None;
+    if let Some(file) = &conformance {
+        let (to_frame, from_runner) = std::sync::mpsc::channel();
+        let file = file.clone();
+        std::thread::Builder::new()
+            .name("dereth-conformance".to_owned())
+            .spawn(
+                move || match dereth_client::conformance::serve(&file, &to_frame) {
+                    Ok(()) => tracing::info!("conformance: the runner is done"),
+                    Err(e) => tracing::warn!("conformance: the runner's connection failed: {e}"),
+                },
+            )
+            .map_err(|e| format!("no thread for the conformance runner: {e}"))?;
+        let sound = app.audio.as_ref().is_some_and(|a| a.has_device());
+        fixture = Some(dereth_client::conformance::Conformance::new(
+            from_runner,
+            &plugins.clone().unwrap_or_default(),
+            sound,
+        ));
+    } else if let Some(plugins) = &plugins {
         plugins.install(&mut app);
     }
 
@@ -223,7 +245,18 @@ fn run_with(
     // run the client frame loop. With `--linger`, a capture is of the world, a moment before the
     // run logs off.
     let mut captured = false;
-    let frames = if let Some(mut replay) = replay {
+    let frames = if let Some(mut fixture) = fixture {
+        // The runner's cases, each request carried out at a frame, until the client is closed.
+        app.state = dereth_client_runtime::app::AppState::Running;
+        loop {
+            fixture.frame(&mut app);
+            if !app.frame() {
+                break;
+            }
+        }
+        app.state = dereth_client_runtime::app::AppState::ShuttingDown;
+        app.frames_drawn()
+    } else if let Some(mut replay) = replay {
         app.state = dereth_client_runtime::app::AppState::Running;
         let mut frame = 1;
         loop {

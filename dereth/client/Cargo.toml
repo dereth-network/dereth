@@ -89,6 +89,9 @@ dereth-dat.workspace = true
 # URL (`src/plugins.rs`, off the frame's thread). The same client and TLS the server's importer
 # already uses.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+# The chat bar's line, as a conformance case's player types it; and the contract's views, chat
+# lines and options, which the tests read.
+dereth-client-contract.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 
@@ -97,8 +100,9 @@ tracing.workspace = true
 dereth-launch.workspace = true
 
 [dev-dependencies]
-# The contract's views, chat lines and options, which the tests read.
-dereth-client-contract.workspace = true
+# The plugin conformance runner, against this client's fixture over the plugin connection (the
+# `dat` tier's `conformance` area).
+dereth-plugin-conformance.workspace = true
 # A plugin's frame of its own drawing, lowered to the overlay the device tests draw.
 dereth-plugin-immediate.workspace = true
 dereth-terrain.workspace = true

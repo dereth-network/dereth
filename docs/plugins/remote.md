@@ -503,6 +503,10 @@ player's own session never offers it.
     token is let in.
   - Its mirror plugins are told the frame facts `time`, `selection`, `player_place`,
     `player_input`, `pick`, `window`, `input` and `camera`.
+  - Started with `--conformance <file>`, it is a host started for conformance: it makes no plugins
+    of its own, writes the endpoint file there, serves [the conformance runner](#the-conformance-runner)
+    that connects, and plays each case the runner asks on a plugin host made for the case
+    ([conformance.md](conformance.md#dereths-hosts)).
 - **The headless client** offers in-frame mode over loopback TCP to the packages it starts, and
   in-frame or mirror, as its hello asks, to the plugins that connect of their own accord. Its
   welcome's capabilities are those of [its row](README.md#dereths-hosts), with `ui.window` and

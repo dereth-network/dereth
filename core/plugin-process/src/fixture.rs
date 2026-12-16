@@ -7,7 +7,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use dereth_plugin_api::Value;
-use dereth_plugin_remote::fixture::{self, Answer, Ask};
+use dereth_plugin_remote::fixture;
+/// The runner's request and a host's answer, as the fixture's frames carry them.
+pub use dereth_plugin_remote::fixture::{Answer, Ask};
 use dereth_plugin_remote::{Frame, Hello, Mode, Pace, PROTOCOL};
 
 use super::transport::{Connection, RecvError};

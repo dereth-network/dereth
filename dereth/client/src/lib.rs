@@ -28,6 +28,8 @@
 //! ```
 
 pub mod app;
+/// The client as a host started for the plugin conformance runner (`--conformance`).
+pub mod conformance;
 
 // The HUD, with the desktop's platform answers.
 pub mod hud;

@@ -468,6 +468,15 @@ impl DesktopPlugins {
     }
 }
 
+/// The game's data, as the application's data files hold it, for a plugin host made apart from
+/// [`DesktopPlugins::install`] (a conformance case's).
+#[must_use]
+pub fn game_data(
+    app: &crate::app::CoreApp,
+) -> Box<dyn dereth_plugin_host::gamedata::PluginGameData> {
+    Box::new(StoreData(app.store.clone()))
+}
+
 /// The retail data files, as the plugin host reads the game's data for plugins.
 #[derive(Debug, Clone)]
 struct StoreData(std::sync::Arc<dereth_dat::RetailDatStore>);

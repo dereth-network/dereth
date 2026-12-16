@@ -570,6 +570,10 @@ pub struct Config {
     /// entry publishes it (the launcher passes it); absent, the policy of a world that publishes
     /// none.
     pub plugin_policy: Option<String>,
+    /// `--conformance <file>`: the client is a host started for the plugin conformance runner,
+    /// writing the endpoint file the runner reaches it through there; it makes no plugins of its
+    /// own, only each case's.
+    pub conformance: Option<PathBuf>,
 
     // ---- the shell ----
     /// Bring up the UI element tree and flow controller, run the mode machine, and draw the current screen
@@ -687,6 +691,7 @@ impl Default for Config {
             offered_plugin_dirs: Vec::new(),
             plugin_dev: false,
             plugin_policy: None,
+            conformance: None,
             ui: true,
             sound: true,
             bulk_patch: true,
@@ -1190,6 +1195,11 @@ const REBUILD_SWITCHES: &[Switch] = &[
     },
     Switch {
         long: "plugin-policy",
+        short: None,
+        arity: Arity::Required,
+    },
+    Switch {
+        long: "conformance",
         short: None,
         arity: Arity::Required,
     },
@@ -2139,6 +2149,7 @@ impl Config {
                 }
             }
             "plugin-policy" => self.plugin_policy = Some(v.to_owned()),
+            "conformance" => self.conformance = Some(PathBuf::from(v)),
             "real-time" => self.real_time = true,
             "simulated-time" => self.simulated_time = true,
             "linger" => {

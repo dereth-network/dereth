@@ -4409,6 +4409,7 @@ fn input_on_a_plugins_own_window_reaches_it_only_as_its_captures_say() {
         Shared::default(),
         &[HostCapability::UiImmediate, HostCapability::UiImmediateText],
     );
+    h.host.keep_notes();
     h.frame();
     h.host.set_immediate_screen(800.0, 600.0, 2.0);
     h.frame();
@@ -4439,6 +4440,15 @@ fn input_on_a_plugins_own_window_reaches_it_only_as_its_captures_say() {
         ]
     );
     assert_eq!(h.host.take_immediate_copies(), ["copied a"]);
+    // The host's own record keeps the copy too, whoever took it for the clipboard.
+    let copied: Vec<String> = h
+        .host
+        .take_notes()
+        .iter()
+        .filter_map(Note::copied)
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(copied, ["copied a"]);
     // A press off the window is the game's, and takes the focus away: keys go to the game.
     assert!(!h.host.immediate_pointer_moved(600.0, 500.0));
     assert!(!h.host.immediate_button(Button::Left, true));

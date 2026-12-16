@@ -17,9 +17,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use dereth_client_sdk::plugin_api::{ApiVersion, Value};
-use dereth_client_sdk::plugin_process::{fixture, AttachPoint};
+use dereth_client_sdk::plugin_process::AttachPoint;
 use dereth_client_sdk::plugin_remote::fixture::{Answer, Ask};
-use dereth_client_sdk::plugins::{Note, Package, UiInput};
+use dereth_client_sdk::plugins::fixture::{self, StepError, Taken};
+use dereth_client_sdk::plugins::{Note, Package};
 
 use crate::run::{Options, Run, RunError, HALF_STEP};
 
@@ -38,6 +39,11 @@ pub const NEEDS: &[&str] = &[
     "input.hotkey",
     "input.bar",
     "input.unload",
+    "input.pointer",
+    "input.press",
+    "input.key",
+    "input.type",
+    "input.paste",
     "host.also",
 ];
 
@@ -61,7 +67,8 @@ pub fn serve(endpoint_file: &Path, opts: &Options) -> Result<(), String> {
     // Welcomed: the endpoint file goes and the listener closes, so no other runner attaches.
     drop(point);
     let mut host = HeadlessFixture::new(opts.clone());
-    let served = fixture::serve(&mut link, |ask| host.answer(&ask));
+    let served =
+        dereth_client_sdk::plugin_process::fixture::serve(&mut link, |ask| host.answer(&ask));
     host.end();
     served
 }
@@ -167,20 +174,9 @@ impl HeadlessFixture {
     }
 
     fn load(&mut self, f: &Value) -> Answer {
-        let name = f.get("name").as_str().unwrap_or("package");
-        let files = f
-            .get("files")
-            .as_map()
-            .into_iter()
-            .flatten()
-            .filter_map(|(path, bytes)| match bytes {
-                Value::Bytes(b) => Some((path.clone(), b.clone())),
-                _ => None,
-            })
-            .collect();
-        let package = Package {
-            origin: format!("conformance/{name}"),
-            files,
+        let package = match fixture::package_of(f) {
+            Ok(p) => p,
+            Err(e) => return failed(e),
         };
         let id = package
             .manifest()
@@ -240,93 +236,19 @@ impl HeadlessFixture {
 
     fn input(&mut self, step: &Value) -> Answer {
         let kind = step.get("kind").as_str().unwrap_or_default().to_owned();
-        let args = step.get("args").clone();
         let own = self.plugin.clone().unwrap_or_default();
-        // `plugin/window.node` names another owner's window (the host's own, `dereth.plugins`).
-        let node_of = |v: &Value| -> Option<(String, String, String)> {
-            let path = v.as_str()?;
-            let (plugin, rest) = path.split_once('/').unwrap_or((own.as_str(), path));
-            let (window, node) = rest.split_once('.')?;
-            Some((plugin.to_owned(), window.to_owned(), node.to_owned()))
-        };
         let run = match self.run() {
             Ok(r) => r,
             Err(e) => return failed(e),
         };
-        let r: Result<(), String> = match kind.as_str() {
-            // The chat bar's line is taken in its frame, and a command it claims reaches its plugin
-            // in the frame after, as a player's does.
-            "say" => run
-                .say(args.get("say").as_str().unwrap_or_default())
-                .and_then(|()| run.frame())
-                .map_err(|e| e.to_string()),
-            "click" | "set" | "choose" => {
-                let Some((p, w, node)) = node_of(args.get(kind.as_str())) else {
-                    return failed(format!("a {kind} names window.node"));
-                };
-                let input = match kind.as_str() {
-                    "click" => UiInput::Click { node },
-                    "set" => UiInput::Change {
-                        node,
-                        value: args.get("value").clone(),
-                    },
-                    _ => UiInput::Select {
-                        node,
-                        rows: args
-                            .get("rows")
-                            .as_list()
-                            .unwrap_or_default()
-                            .iter()
-                            .filter_map(Value::as_i64)
-                            .collect(),
-                        column: None,
-                    },
-                };
-                run.plugin_host()
-                    .ui_input(&p, &w, input)
-                    .and_then(|()| run.frame().map_err(|e| e.to_string()))
-            }
-            "resize" => {
-                let window = args.get("resize").as_str().unwrap_or_default().to_owned();
-                let n = |k: &str| args.get(k).as_i64().unwrap_or_default();
-                let input = UiInput::Resize {
-                    width: n("width"),
-                    height: n("height"),
-                };
-                run.plugin_host()
-                    .ui_input(&own, &window, input)
-                    .and_then(|()| run.frame().map_err(|e| e.to_string()))
-            }
-            "minimize" => {
-                let window = args.get("minimize").as_str().unwrap_or_default().to_owned();
-                let host = run.plugin_host();
-                let rolled_up = host.window(&own, &window).is_some_and(|w| w.minimized);
-                let input = if rolled_up {
-                    UiInput::Restore
-                } else {
-                    UiInput::Minimize
-                };
-                host.ui_input(&own, &window, input)
-                    .and_then(|()| run.frame().map_err(|e| e.to_string()))
-            }
-            "hotkey" => {
-                let node = args.get("hotkey").as_str().unwrap_or_default().to_owned();
-                run.plugin_host()
-                    .press_hotkey(&own, &node)
-                    .and_then(|()| run.frame().map_err(|e| e.to_string()))
-            }
-            "bar" => {
-                let plugin = args.get("bar").as_str().unwrap_or_default().to_owned();
-                run.plugin_host()
-                    .toggle_window(&plugin)
-                    .and_then(|()| run.frame().map_err(|e| e.to_string()))
-            }
-            "unload" => {
-                let plugin = args.get("unload").as_str().unwrap_or_default().to_owned();
-                run.plugin_host().request_unload(&plugin);
-                run.frame().map_err(|e| e.to_string())
-            }
-            other => return Answer::Unsupported(format!("input.{other}")),
+        let taken = fixture::take(run.plugin_host(), &own, &kind, step.get("args"));
+        let r = match taken {
+            // The chat bar's line is taken in its frame, and a command it claims reaches its
+            // plugin in the frame after, as a player's does.
+            Ok(Taken::Say(line)) => run.say(&line).and_then(|()| run.frame()),
+            Ok(Taken::Done) => run.frame(),
+            Err(StepError::Unsupported(what)) => return Answer::Unsupported(what),
+            Err(StepError::Failed(why)) => return failed(why),
         };
         r.map_or_else(failed, |()| Answer::done())
     }
@@ -339,43 +261,7 @@ impl HeadlessFixture {
         let (run, notes) = (self.run.as_mut().expect("built above"), &mut self.notes);
         let host = run.plugin_host();
         notes.append(&mut host.take_notes());
-        let status = host
-            .plugins()
-            .into_iter()
-            .find(|p| p.id == plugin)
-            .map_or_else(|| "absent".to_owned(), |p| p.status);
-        let lines = |l: Vec<String>| Value::List(l.into_iter().map(Value::Str).collect());
-        let printed = notes
-            .iter()
-            .filter_map(Note::printed)
-            .map(|(by, text)| {
-                Value::map()
-                    .with("by", by.unwrap_or("host"))
-                    .with("text", text)
-            })
-            .collect();
-        let events = notes
-            .iter()
-            .filter_map(Note::event)
-            .map(|(kind, plugin, detail)| {
-                let e = Value::map().with("kind", kind).with("plugin", plugin);
-                match detail {
-                    Some(d) => e.with("detail", d.as_str()),
-                    None => e,
-                }
-            })
-            .collect();
-        Ok(Value::map()
-            .with("status", status.as_str())
-            .with("console", lines(host.console(plugin).unwrap_or_default()))
-            .with("printed", Value::List(printed))
-            .with("events", Value::List(events))
-            .with("bar", lines(host.bar_lines()))
-            .with("copied", lines(host.take_immediate_copies()))
-            .with("overlays", host.overlays_text().as_str())
-            .with("ui", host.windows_text().as_str())
-            .with("layout", host.layout_text().as_str())
-            .with("immediate", host.immediate_dump().as_str()))
+        Ok(fixture::outcome(host, plugin, notes))
     }
 
     /// End the case: its client shut down, its plugins with it.

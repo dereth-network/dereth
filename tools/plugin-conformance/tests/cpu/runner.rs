@@ -1118,3 +1118,27 @@ fn claims_naming_what_the_fixture_lacks_back_a_profile_left_incomplete_for_it_al
         more.problems(&report)
     );
 }
+
+#[test]
+fn a_case_about_a_capabilitys_refusal_is_skipped_on_a_host_that_offers_it() {
+    let refused = SCRIPTED.replace("status = \"running\"", "status = \"absent\"");
+    let dir = case_dir(&refused);
+    std::fs::write(
+        dir.join("plugin.toml"),
+        "id = \"test.probe\"\nname = \"Probe\"\nversion = \"0.1.0\"\napi = \"0.4\"\n\
+         [capabilities]\nrequired = [\"retail_ui\"]\n",
+    )
+    .expect("plugin.toml");
+    let case = read_case(&dir).expect("a sound case");
+    // A host without it plays the case: its refusal is what the case checks.
+    let lacking = select(&case, &host("0.13", &["core"], &["*"]));
+    let offering = select(&case, &host("0.13", &["core", "retail_ui"], &["*"]));
+    remove(&dir);
+    assert_eq!(lacking, None);
+    assert_eq!(
+        offering,
+        Some(Verdict::Skip(
+            "offered: retail_ui, whose lack the case is about".to_owned()
+        ))
+    );
+}
