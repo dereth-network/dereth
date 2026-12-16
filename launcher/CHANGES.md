@@ -10,6 +10,8 @@ section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
 
+## 0.5.21 (2026-12-16)
+
 ## 0.5.20 (2026-12-15)
 - Plugins are no longer experimental.
 - Plugins that run as programs can be installed from a source.
