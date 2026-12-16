@@ -1,4 +1,4 @@
-says = "A plugin hears every chat line in the order it arrived, with its kind, its type's number and its place in the frame, the welcome among those the world brings, and its own local line is printed without being sent."
+says = "A plugin hears every chat line in the order it arrived, with its kind, its type's number and its place in the frame, and its own local line is printed without being sent."
 [case]
 profile = "core"
 since = "0.9"
@@ -10,7 +10,7 @@ character = "+Aldric"
 seconds = 60
 [expect]
 status = "running"
-console = ["welcome\tdefault\t0", "0\terror\t26\tIn Portal Space - Please Wait...", "0\terror\t26\tIn Portal Space - Please Wait...", "0\terror\t26\tIn Portal Space - Please Wait...", "0\terror\t26\tIn Portal Space - Please Wait...", "0\terror\t26\tIn Portal Space - Please Wait...", "0\terror\t26\tIn Portal Space - Please Wait...", "0\tdefault\t0\tYou give Society Greeter Calling Stone.", "0\tdefault\t0\tJonathan gives you Academy Exit Token."]
+console = ["0\tdefault\t0\tYou have entered the General channel.", "1\tdefault\t0\tYou have entered the Trade channel.", "2\tdefault\t0\tYou have entered the LFG channel.", "3\tdefault\t0\tWelcome to Asheron's Call\n  powered by ACEmulator\n\nFor more information on commands supported by this server, type @acehelp", "0\terror\t26\tIn Portal Space - Please Wait...", "0\terror\t26\tIn Portal Space - Please Wait...", "0\terror\t26\tIn Portal Space - Please Wait...", "0\terror\t26\tIn Portal Space - Please Wait...", "0\terror\t26\tIn Portal Space - Please Wait...", "0\terror\t26\tIn Portal Space - Please Wait...", "0\tdefault\t0\tYou give Society Greeter Calling Stone.", "0\tdefault\t0\tJonathan gives you Academy Exit Token."]
 printed = [
     "chat-lines loaded",
 ]

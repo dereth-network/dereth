@@ -44,18 +44,12 @@ if case == "conformance.commands":
         host.print("claim t", ok)
 
 elif case == "conformance.chatlines":
-    seen = {"frames": 0, "n": 0}
+    seen = {"n": 0}
 
     @plugin.on("chat.line")
     def line(host, e):
-        if e["line"] == 0:
-            seen["frames"] += 1
-        if seen["frames"] == 1:
-            if "Welcome to Asheron's Call" in e["text"]:
-                host.print("welcome", e["kind"], e["type"])
-            return
         seen["n"] += 1
-        if seen["n"] <= 8:
+        if seen["n"] <= 12:
             host.print(e["line"], e["kind"], e["type"], e["text"])
 
     @plugin.init

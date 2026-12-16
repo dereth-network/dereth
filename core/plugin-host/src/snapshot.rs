@@ -315,7 +315,7 @@ pub fn split(blob: &[u8]) -> Option<(u32, u32, &[u8])> {
 type Place = (&'static str, u32, u64);
 
 /// The log (see the module documentation).
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Snapshot {
     kept: BTreeMap<Place, (u64, Vec<u8>)>,
     /// The messages taken, counted: each kept one's place in the order they came.

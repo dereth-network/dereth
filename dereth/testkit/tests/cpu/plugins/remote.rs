@@ -1014,7 +1014,7 @@ fn a_mirror_plugin_joining_late_reads_the_snapshot_before_the_stream() {
     let package = point
         .accept(std::time::Duration::from_secs(10))
         .expect("it connects");
-    let so_far = run.host().snapshot().messages();
+    let so_far = run.joining_snapshot().messages();
     run.load(package);
     run.advance(2.0);
     drop(run);

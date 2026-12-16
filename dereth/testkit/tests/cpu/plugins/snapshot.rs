@@ -51,8 +51,9 @@ impl Received {
 /// Left out, as no message received carries them: a vendor's stock (made from the vendor's list,
 /// which answers the player's use of the vendor, and described as the vendor's); a trade the player
 /// has asked for and the server has not yet opened; the account's name, which the client sets as it
-/// enters the world; the client's own selection, and its wait for an object's description it asked
-/// for again; and counters of the client's own: its
+/// enters the world; the client's own selection, its wait for an object's description it asked
+/// for again, and its shortcut bar, which it changes itself after the description (it tells the
+/// server of a change, and is never told one); and counters of the client's own: its
 /// component updates, the spells it has been told were learned or researched (carried across
 /// entering the world again), and the stale property updates it turned away.
 fn held(run: &mut PluginRun, r: &Received, stock: &BTreeSet<u32>) -> BTreeMap<String, String> {
@@ -89,6 +90,10 @@ fn held(run: &mut PluginRun, r: &Received, stock: &BTreeSet<u32>) -> BTreeMap<St
     m.insert("player".into(), format!("{:?}", w.player));
     let mut character = w.player_system.clone();
     character.account = String::new();
+    character.shortcuts = Default::default();
+    if let Some(module) = character.module.as_mut() {
+        module.shortcuts = None;
+    }
     m.insert("character".into(), format!("{character:?}"));
     let mut magic = w.magic.clone();
     magic.component_serial = 0;
@@ -163,7 +168,7 @@ fn joins(session: &str, points: &[f64]) -> (Vec<Join>, BTreeMap<u32, u64>) {
             .filter(|(_, x)| x.pwd.container_id.is_some_and(|c| r.vendors.contains(&c.0)))
             .map(|(id, _)| id.0)
             .collect();
-        let snapshot = run.host().snapshot();
+        let snapshot = run.joining_snapshot();
         let (messages, bytes, kinds) = (snapshot.messages(), snapshot.bytes(), snapshot.kinds());
         let played = held(&mut run, &r, &stock);
         let mut fed = PluginRun::new();
