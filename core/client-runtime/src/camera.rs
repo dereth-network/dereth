@@ -764,18 +764,15 @@ impl CameraTick {
     /// **One guard the client does not have.** Frame rate is 0 until the first
     /// frame ends, and `now - 1/0` is `-inf`, which makes the first step `inf` and the
     /// viewer offset `NaN`. The client cannot reach that — its input is pumped from *inside* the
-    /// frame loop, so a frame has always ended before an action arrives — and this rebuild can,
-    /// because the window's message pump can deliver an event before the first `App::frame`. A
-    /// zero frame rate therefore seeds the limiter to `now`, which is a zero-length step and makes
-    /// the call return at its own rate gate. It costs one dropped input event on a state the
-    /// original never enters.
+    /// frame loop, so a frame has always ended before an action arrives — and this rebuild can:
+    /// the window's message pump can deliver an event before the first `App::frame`, and the
+    /// frame-rate window sums to nothing for twenty frames after the server sets the clock back.
+    /// A zero frame rate therefore gives no seed, and the call is dropped with its limiter left
+    /// unset, so the next call is timed from one frame before it, not from the drop. It costs one
+    /// dropped input event on a state the original never enters.
     #[must_use]
-    pub fn seed(&self) -> f64 {
-        if self.fps > 0.0 {
-            self.now - 1.0 / f64::from(self.fps)
-        } else {
-            self.now
-        }
+    pub fn seed(&self) -> Option<f64> {
+        (self.fps > 0.0).then(|| self.now - 1.0 / f64::from(self.fps))
     }
 }
 
@@ -1074,7 +1071,10 @@ impl CameraState {
             return;
         }
         if self.last_zoom == 0.0 {
-            self.last_zoom = t.seed();
+            let Some(seed) = t.seed() else {
+                return;
+            };
+            self.last_zoom = seed;
         }
         let elapsed = t.now - self.last_zoom;
         if elapsed < ZOOM_MIN_INTERVAL {
@@ -1128,7 +1128,10 @@ impl CameraState {
             self.look_down(cm, false);
         }
         if self.last_zoom == 0.0 {
-            self.last_zoom = t.seed();
+            let Some(seed) = t.seed() else {
+                return;
+            };
+            self.last_zoom = seed;
         }
         if now - self.last_zoom < ZOOM_MIN_INTERVAL {
             return;
@@ -1182,7 +1185,10 @@ impl CameraState {
         self.raise = hold;
         self.lower = false;
         if self.last_raise_or_lower == 0.0 {
-            self.last_raise_or_lower = t.seed();
+            let Some(seed) = t.seed() else {
+                return;
+            };
+            self.last_raise_or_lower = seed;
         }
         if t.now - self.last_raise_or_lower < ZOOM_MIN_INTERVAL {
             return;
@@ -1237,7 +1243,10 @@ impl CameraState {
         self.lower = hold;
         self.raise = false;
         if self.last_raise_or_lower == 0.0 {
-            self.last_raise_or_lower = t.seed();
+            let Some(seed) = t.seed() else {
+                return;
+            };
+            self.last_raise_or_lower = seed;
         }
         if t.now - self.last_raise_or_lower < ZOOM_MIN_INTERVAL {
             return;
@@ -1327,7 +1336,10 @@ impl CameraState {
         t: CameraTick,
     ) {
         if self.last_rotate == 0.0 {
-            self.last_rotate = t.seed();
+            let Some(seed) = t.seed() else {
+                return;
+            };
+            self.last_rotate = seed;
         }
         if t.now - self.last_rotate < ZOOM_MIN_INTERVAL {
             return;
@@ -2941,6 +2953,45 @@ mod tests {
         cs.set_in_head(&mut cm);
         cs.closer(&mut cm, false, 0.5, tick(5.0));
         assert_eq!(cm.viewer_offset, IN_HEAD_OFFSET);
+    }
+
+    // Oracle: this rebuild's guard for a frame rate not yet known, which the client never meets:
+    // the call is dropped and the step clocks are left as they were, so the next zoom, turn or
+    // swing, however much later, steps by one frame's time, never by the time since the drop.
+    #[test]
+    fn a_camera_key_dropped_for_an_unknown_frame_rate_does_not_time_the_next_step() {
+        let (mut cm, mut cs) = set_up();
+        let before = cm.viewer_offset;
+        let unknown = CameraTick {
+            fps: 0.0,
+            ..tick(100.0)
+        };
+        cs.closer(&mut cm, false, 1.0, unknown);
+        cs.farther(&mut cm, false, 1.0, PLAYER, unknown);
+        cs.raise(&mut cm, false, 1.0, unknown);
+        cs.rotate(&mut cm, true, false, 1.0, true, unknown);
+        assert_eq!(cm.viewer_offset, before, "each call is dropped");
+        // A minute later at thirty frames a second: one frame's step, in and round.
+        cs.closer(&mut cm, true, 1.0, tick(160.0));
+        let k = cm.viewer_offset.mag2().sqrt() / before.mag2().sqrt();
+        let one_frame = 1.0 - (cm.camera_adjustment_speed / 30.0) * 0.2;
+        assert!(
+            (k - one_frame).abs() < 1e-4,
+            "zoomed in by {k}, not one frame's {one_frame}: {:?}",
+            cm.viewer_offset
+        );
+        let zoomed = cm.viewer_offset;
+        cs.rotate(&mut cm, true, true, 1.0, true, tick(160.1));
+        let turned = zoomed
+            .x
+            .mul_add(cm.viewer_offset.x, zoomed.y * cm.viewer_offset.y)
+            / (dereth_primitives::num::math::hypotf(zoomed.x, zoomed.y)
+                * dereth_primitives::num::math::hypotf(cm.viewer_offset.x, cm.viewer_offset.y));
+        assert!(
+            turned > 0.95,
+            "turned by acos {turned}: {:?}",
+            cm.viewer_offset
+        );
     }
 
     // Oracle: `Closer` / `Farther` — the stiffness is re-picked on every
