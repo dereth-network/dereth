@@ -44,12 +44,18 @@ if case == "conformance.commands":
         host.print("claim t", ok)
 
 elif case == "conformance.chatlines":
-    seen = {"n": 0}
+    seen = {"frames": 0, "n": 0}
 
     @plugin.on("chat.line")
     def line(host, e):
+        if e["line"] == 0:
+            seen["frames"] += 1
+        if seen["frames"] == 1:
+            if "Welcome to Asheron's Call" in e["text"]:
+                host.print("welcome", e["kind"], e["type"])
+            return
         seen["n"] += 1
-        if seen["n"] <= 6:
+        if seen["n"] <= 8:
             host.print(e["line"], e["kind"], e["type"], e["text"])
 
     @plugin.init
@@ -71,7 +77,8 @@ elif case == "conformance.events":
 
     @plugin.on("character.vital")
     def vital(host, e):
-        host.print("vital", e["vital"], e["current"], e["max"])
+        if e["vital"] == "health" or e["current"] == e["max"]:
+            host.print("vital", e["vital"], e["current"], e["max"])
 
     @plugin.on("world.selection_changed")
     def selection(host, e):

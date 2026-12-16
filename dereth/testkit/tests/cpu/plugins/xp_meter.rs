@@ -66,7 +66,7 @@ fn the_xp_meter_learns_what_each_monster_does_from_the_servers_combat_notices() 
             // Two fell to spells with nothing before them, so one fight is timed.
             "Thieving Thrungus: 3 kills, 0 XP a kill, evades you 40%, you evade it 13%, resists you -, 11.9 s a kill.",
             // Four of seven Force Bolts resisted.
-            "Young Olthoi: 3 kills, 0 XP a kill, evades you -, you evade it 75%, resists you 57%, 7.2 s a kill.",
+            "Young Olthoi: 3 kills, 0 XP a kill, evades you -, you evade it 75%, resists you 57%, 7.1 s a kill.",
             // The second gave 28 experience: 14 a kill. 5 of 23 swings evaded, 15 of 26 of its.
             "Sparring Golem: 2 kills, 14 XP a kill, evades you 22%, you evade it 58%, resists you 0%, 52.0 s a kill.",
             "Adolescent Olthoi: 1 kills, 0 XP a kill, evades you -, you evade it -, resists you 0%, 1.9 s a kill.",

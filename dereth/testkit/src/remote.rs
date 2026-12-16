@@ -123,6 +123,7 @@ impl Launcher for RustStandIn {
             client::serve(&endpoint, &token, |w| {
                 Box::new(StandIn {
                     case: w.plugin.clone(),
+                    frames: 0,
                     lines: 0,
                 })
             })
@@ -158,6 +159,8 @@ fn call(host: &mut Host<'_>, op: &str, args: Value) -> Result<Value, String> {
 #[derive(Debug)]
 pub struct StandIn {
     case: String,
+    /// The frames whose chat lines it has heard.
+    frames: usize,
     lines: usize,
 }
 
@@ -213,8 +216,25 @@ impl Handler for StandIn {
                 )?;
             }
             ("conformance.chatlines", Some(("chat.line", e))) => {
+                if e.get("line").as_i64() == Some(0) {
+                    self.frames += 1;
+                }
+                if self.frames == 1 {
+                    let text = e.get("text").as_str().unwrap_or_default();
+                    if text.contains("Welcome to Asheron's Call") {
+                        print(
+                            host,
+                            &[
+                                "welcome".into(),
+                                e.get("kind").clone(),
+                                e.get("type").clone(),
+                            ],
+                        );
+                    }
+                    return Ok(Value::Nil);
+                }
                 self.lines += 1;
-                if self.lines <= 6 {
+                if self.lines <= 8 {
                     let parts = ["line", "kind", "type", "text"].map(|k| e.get(k).clone());
                     print(host, &parts);
                 }
@@ -237,12 +257,17 @@ impl Handler for StandIn {
                     "character.xp" => {
                         vec!["xp".into(), e.get("total").clone(), e.get("gained").clone()]
                     }
-                    "character.vital" => vec![
-                        "vital".into(),
-                        e.get("vital").clone(),
-                        e.get("current").clone(),
-                        e.get("max").clone(),
-                    ],
+                    "character.vital"
+                        if e.get("vital").as_str() == Some("health")
+                            || e.get("current") == e.get("max") =>
+                    {
+                        vec![
+                            "vital".into(),
+                            e.get("vital").clone(),
+                            e.get("current").clone(),
+                            e.get("max").clone(),
+                        ]
+                    }
                     "world.selection_changed" => {
                         vec!["selection".into(), (!e.get("id").is_nil()).into()]
                     }

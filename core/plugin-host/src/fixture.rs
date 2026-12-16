@@ -187,7 +187,8 @@ pub fn take(
 
 /// What a case whose own plugin is `plugin` produced, as the runner reads it: its status (`absent`
 /// where it is not loaded) and console; each line printed to the chat with who printed it, and
-/// what the host did with the plugins, from `notes` (the host's own record since the case began);
+/// what the host did with the plugins and the chat lines it hid, from `notes` (the host's own record
+/// since the case began);
 /// the windows, their layout and the plugin bar; the plugins' marks and drawing, and their windows
 /// of their own drawing with what they copied (from `notes` too). What this record does not hold (the messages sent,
 /// the sounds, the keys, the movements, where the character ended) is left empty.
@@ -225,6 +226,11 @@ pub fn outcome(host: &mut PluginHost, plugin: &str, notes: &[Note]) -> Value {
         .filter_map(Note::copied)
         .map(str::to_owned)
         .collect();
+    let hidden = notes
+        .iter()
+        .filter_map(Note::hidden)
+        .map(str::to_owned)
+        .collect();
     Value::map()
         .with("status", status.as_str())
         .with("console", lines(host.console(plugin).unwrap_or_default()))
@@ -232,6 +238,7 @@ pub fn outcome(host: &mut PluginHost, plugin: &str, notes: &[Note]) -> Value {
         .with("events", Value::List(events))
         .with("bar", lines(host.bar_lines()))
         .with("copied", lines(copied))
+        .with("hidden", lines(hidden))
         .with("overlays", host.overlays_text().as_str())
         .with("ui", host.windows_text().as_str())
         .with("layout", host.layout_text().as_str())

@@ -5,10 +5,11 @@
 //! Each case runs on a headless client of its own ([`Run`]), built once the case's plugins are
 //! known and dropped when it ends, so nothing one case leaves reaches the next. It plays a case on
 //! the host's frames alone, with the player's chat lines and their input on the plugins' windows
-//! and the plugin bar. A world (scripted, recorded, or a live one), a character list, a scripted
-//! server's steps, and a case's own HTTPS answers or keys, are not this fixture's: it says so, and
-//! the runner leaves the case out for what it lacks. Its clock is its own: frames step a fixed time
-//! each, as fast as they run.
+//! and the plugin bar, or in a recorded session it replays, entered as the case's character. A
+//! scripted or a live world, a character list, a scripted server's steps, and a case's own HTTPS
+//! answers or keys, are not this fixture's: it says so, and the runner leaves the case out for what
+//! it lacks. Its clock is its own: frames step a fixed time each, as fast as they run, and a
+//! recording's datagrams arrive at their recorded times on it.
 //!
 //! What it collects of a case comes from its plugin host's own record (its notes, its windows, its
 //! bar), written as the plugin host writes it for every host's fixture.
@@ -30,6 +31,7 @@ pub const PROFILES: &[&str] = &["core", "ui"];
 
 /// What its fixture can do, as a case's header names its needs.
 pub const NEEDS: &[&str] = &[
+    "world.replay",
     "input.say",
     "input.click",
     "input.set",
@@ -89,6 +91,9 @@ pub struct HeadlessFixture {
     /// The client's frame clock when the case's plugins began to load: a case's steps' times count
     /// from it.
     entry: f64,
+    /// In a recorded session, the recorded time the character entered the world at: the case's
+    /// steps' times count from it instead.
+    entered: Option<f64>,
     /// What the plugin host did with the case's plugins, in order.
     notes: Vec<Note>,
     /// The case's own plugin: the first loaded since it began.
@@ -116,6 +121,7 @@ impl HeadlessFixture {
             begun: None,
             run: None,
             entry: 0.0,
+            entered: None,
             notes: Vec::new(),
             plugin: None,
         }
@@ -129,7 +135,15 @@ impl HeadlessFixture {
             "describe" => Answer::Ok(describe()),
             "case.begin" => self.begin(f),
             "plugin.load" => self.load(f),
-            "world.scripted" | "world.pregame" | "world.replay" | "world.live" => {
+            "world.replay" => match (f.get("session").as_str(), f.get("character").as_str()) {
+                (Some(session), Some(character)) => done(self.replay(session, character)),
+                // It enters the world only as a character it is told.
+                (Some(_), None) => {
+                    Answer::Unsupported("world.replay as its first character".to_owned())
+                }
+                (None, _) => failed("a malformed world.replay"),
+            },
+            "world.scripted" | "world.pregame" | "world.live" => {
                 Answer::Unsupported(ask.op.clone())
             }
             "advance" => match f.get("to").as_f64() {
@@ -223,9 +237,23 @@ impl HeadlessFixture {
         Ok(self.run.as_mut().expect("built above"))
     }
 
-    /// Run the client's frames until `to` seconds after its plugins began to load.
+    /// Log in to the recorded session `session` and enter the world as `character`, with the
+    /// case's plugins loaded.
+    fn replay(&mut self, session: &str, character: &str) -> Result<(), RunError> {
+        let run = self.run()?;
+        run.login(session, Some(character))?;
+        self.entered = run.recorded_time();
+        Ok(())
+    }
+
+    /// Run the client's frames until `to` seconds after its plugins began to load, or in a
+    /// recorded session after its character entered the world, the recording playing meanwhile.
     fn advance(&mut self, to: f64) -> Result<(), RunError> {
-        self.run()?;
+        let entered = self.entered;
+        let run = self.run()?;
+        if let Some(entered) = entered {
+            return run.replay_to(Some(entered + to)).map(drop);
+        }
         let (run, entry) = (self.run.as_mut().expect("built above"), self.entry);
         // Half a frame's slack: a frame's time is a float, summed.
         while run.frame_time() - entry + HALF_STEP < to {
@@ -270,6 +298,7 @@ impl HeadlessFixture {
             run.finish();
         }
         self.begun = None;
+        self.entered = None;
         self.notes.clear();
         self.plugin = None;
     }

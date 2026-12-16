@@ -51,9 +51,10 @@ impl Received {
 /// Left out, as no message received carries them: a vendor's stock (made from the vendor's list,
 /// which answers the player's use of the vendor, and described as the vendor's); a trade the player
 /// has asked for and the server has not yet opened; the account's name, which the client sets as it
-/// enters the world; and counters of the client's own: its component updates, the spells it has
-/// been told were learned or researched (carried across entering the world again), and the stale
-/// property updates it turned away.
+/// enters the world; the client's own selection, and its wait for an object's description it asked
+/// for again; and counters of the client's own: its
+/// component updates, the spells it has been told were learned or researched (carried across
+/// entering the world again), and the stale property updates it turned away.
 fn held(run: &mut PluginRun, r: &Received, stock: &BTreeSet<u32>) -> BTreeMap<String, String> {
     let w = run.world_mut();
     let mut m = BTreeMap::new();
@@ -73,6 +74,9 @@ fn held(run: &mut PluginRun, r: &Received, stock: &BTreeSet<u32>) -> BTreeMap<St
     };
     for (id, x) in w.tables.weenies.iter() {
         if (r.created.contains(&id.0) && !stock.contains(&id.0)) || Some(id) == w.player {
+            let mut x = x.clone();
+            x.selected = false;
+            x.awaiting_authentication = false;
             m.insert(format!("object 0x{:08X}", id.0), counters(format!("{x:?}")));
         }
     }

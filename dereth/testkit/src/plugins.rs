@@ -64,6 +64,7 @@ use dereth_client_runtime::hud::Hud;
 use dereth_client_runtime::interaction::Interaction;
 use dereth_client_runtime::net::ClientNetwork;
 use dereth_client_runtime::objects::ObjectStream;
+use dereth_client_runtime::teleport::Teleport;
 use dereth_plugin_api::{HostCapability, Value};
 use dereth_plugin_host::{
     HostConfig, MemoryStorage, Package, PluginHost, StaticSource, UiInput, VmClock,
@@ -75,6 +76,27 @@ use crate::replay::{recorded_endpoint, records};
 
 /// Host frames per second.
 pub const FRAME_RATE: f64 = 30.0;
+
+/// The vital formulas the game ships: maximum health is endurance over two, maximum stamina
+/// endurance, maximum mana self.
+fn shipped_vital_formulas() -> dereth_assets::tables::Attribute2ndTable {
+    use dereth_assets::tables::SkillFormula;
+    use dereth_rules::attributes::attribute;
+    let over = |z, attr1| SkillFormula {
+        w: 0,
+        x: 1,
+        y: 0,
+        z,
+        attr1,
+        attr2: 0,
+    };
+    dereth_assets::tables::Attribute2ndTable {
+        id: dereth_primitives::DataId(0x0E00_0003),
+        health: over(2, attribute::ENDURANCE),
+        stamina: over(1, attribute::ENDURANCE),
+        mana: over(1, attribute::SELF),
+    }
+}
 
 /// How long one entry into a plugin's VM may run in a run before the VM stops it, in milliseconds:
 /// far past what any entry of a test plugin's or a sample's takes on a machine however loaded. A
@@ -1765,9 +1787,16 @@ pub struct PluginRun {
     objects: ObjectStream,
     hud: Hud,
     interaction: Interaction,
+    /// The login and portal tunnel of a recorded session, as the client plays it.
+    teleport: Teleport,
     net: Option<ClientNetwork>,
+    /// The character a login enters the world as once the character list is up (the first
+    /// listed with none), until it has.
+    enter_as: Option<Option<String>>,
     rest: VecDeque<Datagram>,
-    /// The run's clock: seconds since the recording's first datagram, or since the start.
+    /// The run's clock: seconds since the recording's first datagram, or since the start. In a
+    /// recording, frames come a fixed step apart from its start, each showing what every datagram
+    /// that arrived since the last did, as the client's frames do.
     now: f64,
     /// When the player entered the world, on the run's clock.
     entered_at: f64,
@@ -2229,7 +2258,9 @@ impl PluginRun {
             objects: ObjectStream::new(),
             hud: Hud::new(),
             interaction: Interaction::default(),
+            teleport: Teleport::new(),
             net: None,
+            enter_as: None,
             rest: VecDeque::new(),
             now: 0.0,
             entered_at: 0.0,
@@ -3461,39 +3492,32 @@ impl PluginRun {
     /// Panics when the recording never reaches the world.
     pub fn login(&mut self, session: &str, character: Option<&str>) {
         let recs = records(session);
-        let mut net = recorded_endpoint(&recs);
-        let mut rest: VecDeque<Datagram> = recs.into_iter().filter(|r| !r.c2s).collect();
-        let mut entered = false;
-        while let Some(r) = rest.pop_front() {
-            self.frames_until(r.t);
-            let events = self.feed(&mut net, &r);
-            for e in &events {
-                if let SessionEvent::CharacterSet(set) = e {
-                    if !entered {
-                        let c = character
-                            .and_then(|want| set.characters.iter().find(|c| c.name == want))
-                            .or_else(|| set.characters.first())
-                            .unwrap_or_else(|| panic!("{session}: the character set is empty"));
-                        net.enter_world(c.gid, &set.account);
-                        entered = true;
-                    }
-                }
-            }
-            if net.session_state() == SessionState::Playable {
-                break;
-            }
+        self.net = Some(recorded_endpoint(&recs));
+        self.rest = recs.into_iter().filter(|r| !r.c2s).collect();
+        self.enter_as = Some(character.map(str::to_owned));
+        // The vitals bar reads the vital formulas from the game's data; a run without it reads
+        // the ones the game ships.
+        if self.hud.vitals_table.is_none() {
+            self.hud.vitals_table = Some(shipped_vital_formulas());
         }
-        assert_eq!(
-            net.session_state(),
-            SessionState::Playable,
-            "{session} never reached the world"
-        );
+        // The login ends at the first frame that finds the session in the world.
+        let dt = 1.0 / self.frame_rate;
+        while !self.in_world() && !self.rest.is_empty() {
+            self.next_frame(dt);
+        }
+        if !self.in_world() {
+            // The recording ended first: the next frame takes its last datagrams.
+            self.next_frame(dt);
+        }
+        assert!(self.in_world(), "{session} never reached the world");
         self.entered_at = self.now;
-        self.net = Some(net);
-        self.rest = rest;
-        // In the world, as the client says once the session is playable.
-        self.session.phase = SessionPhase::InWorld;
-        self.frame();
+    }
+
+    /// Whether the recorded session is in the world.
+    fn in_world(&self) -> bool {
+        self.net
+            .as_ref()
+            .is_some_and(|n| n.session_state() == SessionState::Playable)
     }
 
     /// Enter a scripted world: a character named `character` holding a main pack, and `objects`
@@ -3704,16 +3728,45 @@ impl PluginRun {
     /// Carry on for `secs` seconds, frames at [`FRAME_RATE`] between recorded datagrams and the
     /// scripted server's answers.
     pub fn advance(&mut self, secs: f64) {
-        let until = self.now + secs;
-        if let Some(mut net) = self.net.take() {
-            while self.rest.front().is_some_and(|r| r.t <= until) {
-                let r = self.rest.pop_front().expect("front exists");
-                self.frames_until(r.t);
-                self.feed(&mut net, &r);
-            }
-            self.net = Some(net);
+        self.run_until(self.now + secs);
+    }
+
+    /// Carry on until `secs` seconds after the player entered the world.
+    pub fn advance_to(&mut self, secs: f64) {
+        self.run_until(self.entered_at + secs);
+    }
+
+    /// Frames a fixed step apart until run time `until`, the recording's datagrams arriving at
+    /// their recorded times meanwhile: what those after the last frame did, the next shows.
+    fn run_until(&mut self, until: f64) {
+        let dt = 1.0 / self.frame_rate;
+        while self.now + dt <= until {
+            self.next_frame(dt);
         }
-        self.frames_until(until);
+        self.take_arrived(|t| t <= until);
+    }
+
+    /// The next frame, a step on, after every recorded datagram that arrived before it, as the
+    /// client's frame shows every one that arrived since the frame before.
+    fn next_frame(&mut self, dt: f64) {
+        let at = self.now + dt;
+        self.take_arrived(|t| t < at);
+        self.now = at;
+        self.places.walk(dt);
+        self.frame();
+    }
+
+    /// The recorded datagrams that have arrived by `arrived`, each through the session as it
+    /// arrives ([`Self::receive_datagram`]); the next frame shows what they did.
+    fn take_arrived(&mut self, arrived: impl Fn(f64) -> bool) {
+        let Some(mut net) = self.net.take() else {
+            return;
+        };
+        while self.rest.front().is_some_and(|r| arrived(r.t)) {
+            let r = self.rest.pop_front().expect("front exists");
+            self.receive_datagram(&mut net, &r);
+        }
+        self.net = Some(net);
     }
 
     /// Seconds of run time since the player entered the world.
@@ -3722,45 +3775,69 @@ impl PluginRun {
         self.now - self.entered_at
     }
 
-    /// Server events through the HUD and interaction, as a frame applies them.
+    /// Server events through the HUD and interaction, as a frame applies them: one at a time, as
+    /// the client delivers them, so what one leaves for the chat is shown before the next's.
     fn apply(&mut self, events: &[SessionEvent]) {
-        self.keep_hud_clock();
-        let chat = self.hud.apply_events_with_combat_mode_handler(
-            events,
-            &mut self.objects.world,
-            &mut dereth_client_runtime::hud::NoPanels,
-            None,
-            &mut |_, _| {},
-        );
-        dereth_client_runtime::interaction::apply_events(
-            &mut self.interaction,
-            events,
-            &mut self.objects.world,
-        );
-        self.chat.extend(chat);
+        for event in events {
+            let one = std::slice::from_ref(event);
+            self.keep_hud_clock();
+            // The server's word on the combat mode is taken as the client takes it, targeting
+            // automatically as the mode changes, with no body to measure from.
+            let phys = dereth_client_runtime::selection_geometry::SceneSelectionPhysics::new(
+                None,
+                &self.objects,
+            );
+            let radius = dereth_client_contract::radar::radar_range(false);
+            let (interaction, now) = (&mut self.interaction, LocalTime(self.now));
+            let chat = self.hud.apply_events_with_combat_mode_handler(
+                one,
+                &mut self.objects.world,
+                &mut dereth_client_runtime::hud::NoPanels,
+                None,
+                &mut |world, mode| {
+                    interaction.on_combat_mode_quality_changed(world, mode, &phys, radius, now);
+                },
+            );
+            dereth_client_runtime::interaction::apply_events(
+                &mut self.interaction,
+                one,
+                &mut self.objects.world,
+            );
+            // A strike's attacker is targeted as its notice is applied.
+            self.interaction
+                .dispatch_ui_selection_notices(None, &mut self.objects, now);
+            self.chat.extend(chat);
+        }
         self.outcomes.extend(outcomes_of(events));
         self.messages.extend(WireMessage::all_received(events));
     }
 
-    /// One recorded datagram through the session, the object stream, the HUD and interaction;
-    /// answers the session's events.
-    fn feed(&mut self, net: &mut ClientNetwork, r: &Datagram) -> Vec<SessionEvent> {
+    /// One recorded datagram through the session, the object stream, the HUD, the interaction
+    /// and the tunnel, at the time it arrived; and once the character list is up, the character a
+    /// login asked for entered.
+    fn receive_datagram(&mut self, net: &mut ClientNetwork, r: &Datagram) {
         let now = LocalTime(r.t);
-        self.now = self.now.max(r.t);
         net.feed(&r.raw, peer(r.pair), now);
         net.tick(now);
         let _ = net.take_outgoing();
         let events = self.objects.pump(net, now);
+        // In the world, as the client says, from the frame the session is playable in.
+        if net.session_state() == SessionState::Playable {
+            self.session.phase = SessionPhase::InWorld;
+        }
         self.apply(&events);
-        events
-    }
-
-    fn frames_until(&mut self, t: f64) {
-        let dt = 1.0 / self.frame_rate;
-        while self.now + dt <= t {
-            self.now += dt;
-            self.places.walk(dt);
-            self.frame();
+        self.teleport.apply_events(&events);
+        for e in &events {
+            if let SessionEvent::CharacterSet(set) = e {
+                if let Some(want) = self.enter_as.take() {
+                    let c = want
+                        .as_deref()
+                        .and_then(|want| set.characters.iter().find(|c| c.name == want))
+                        .or_else(|| set.characters.first())
+                        .expect("the recording's character set is empty");
+                    net.enter_world(c.gid, &set.account);
+                }
+            }
         }
     }
 
@@ -4053,6 +4130,19 @@ impl PluginRun {
         // A line the client took for an extension's command reaches the plugins at the next frame.
         self.typed
             .extend(self.interaction.take_extension_commands());
+        if self.scripted.is_none() {
+            // The rest of the client's frame after its plugins: the tunnel's step, whose lines
+            // reach the chat at the next frame.
+            let view =
+                dereth_client_contract::teleport::TeleportInputs::default().game_view_distance;
+            self.teleport.use_time(self.now, false, view);
+            for (channel, text) in self.teleport.take_notices() {
+                self.objects
+                    .world
+                    .scroll
+                    .on_display_string_info(channel, &text);
+            }
+        }
         if self.scripted.is_some() {
             // The frame's combat step: the power bar that turns a click into a swing, and a combat
             // toggle asked for (with no scene there is nothing to target automatically). The

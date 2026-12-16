@@ -2454,6 +2454,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "world.teleport.a-client-that-draws-no-world-leaves-the-login-tunnel",
+        says: "The login tunnel ends once no cells are being waited for, so a client that draws no \
+               world, which waits for none, plays it and leaves it as one whose cells were \
+               already in does.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1880-TUNNEL-NO-WORLD"),
+        station: "dereth-client-runtime::lib::app::tests::login_tunnel::a_client_that_draws_no_world_leaves_the_login_tunnel",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "world.teleport.a-players-effects-wait-while-he-is-out-of-the-world",
         says: "An effect playing on the player takes no step while he stands in no cell or the \
                client waits for the cells round him after a portal trip, and none of its steps \

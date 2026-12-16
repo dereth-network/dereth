@@ -3233,6 +3233,9 @@ impl PluginHost {
         }
 
         for i in std::mem::take(&mut self.shared.hidden) {
+            if let Some(line) = frame.chat.get(i) {
+                self.shared.note(Note::Hidden(line.body.clone()));
+            }
             frame.hide_chat(i);
         }
         for line in std::mem::take(&mut self.shared.printed) {

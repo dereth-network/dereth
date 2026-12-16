@@ -2145,7 +2145,8 @@ fn a_rust_plugin_in_its_own_process_passes_the_core_cases_over_the_socket() {
 }
 
 /// The headless client starts a package that runs as a program as it loads: its own command, in
-/// its folder, and it answers, having heard the four chat lines of the login.
+/// its folder, and it answers, having heard the five chat lines of the login: the welcome, the
+/// three channels' and the tunnel's first.
 fn a_package_that_runs_as_a_program_starts_it_as_it_loads() {
     let example = read_package(&workspace_root().join(EXAMPLE));
     let config = dereth_testkit::plugins::conformance_config();
@@ -2157,7 +2158,7 @@ fn a_package_that_runs_as_a_program_starts_it_as_it_loads() {
     assert!(
         run.printed()
             .iter()
-            .any(|l| l == "Hello from Python: 4 lines heard."),
+            .any(|l| l == "Hello from Python: 5 lines heard."),
         "{:?} {:?}",
         run.printed(),
         run.console("example.remote-hello")

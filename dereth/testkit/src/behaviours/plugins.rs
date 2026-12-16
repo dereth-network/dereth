@@ -1739,8 +1739,9 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "plugins.conformance.the-headless-client-serves-the-runner-over-the-plugin-connection",
         says: "The conformance runner's program, connected to the headless client started for \
-               conformance, plays every case the client can over the plugin connection and each \
-               passes; the cases in a world are left out for what its fixture lacks, never failed.",
+               conformance, plays every case the client can over the plugin connection, a recorded \
+               session's among them, and each passes; the cases in a scripted world are left out \
+               for what its fixture lacks, never failed.",
         since: TOOLING,
         evidence: Evidence::Private("AC-EVID-1853-HEADLESS-SOCKET"),
         station: "dereth-plugin-conformance::dat::headless::the_runner_plays_the_headless_clients_cases_over_the_plugin_connection",

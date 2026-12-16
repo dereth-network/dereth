@@ -43,6 +43,9 @@ pub enum Note {
         /// The text, as copied.
         text: String,
     },
+    /// A line of the frame's chat was hidden at a plugin's word (`chat.hide`, or a filter's), as
+    /// the line read.
+    Hidden(String),
     /// A hotkey, or a key the player gave a command, ran a command its plugin has not claimed.
     Unclaimed {
         /// The plugin's id.
@@ -91,6 +94,15 @@ impl Note {
         }
     }
 
+    /// A line hidden from the chat, as the conformance suite records it. `None` for any other note.
+    #[must_use]
+    pub fn hidden(&self) -> Option<&str> {
+        match self {
+            Self::Hidden(text) => Some(text.as_str()),
+            _ => None,
+        }
+    }
+
     /// A line printed to the chat, as the conformance suite records it: who printed it (a
     /// plugin's id, or `None` for the host in its own words) and the line. `None` for a note of
     /// what the host did.
@@ -109,7 +121,9 @@ impl Note {
     #[must_use]
     pub fn event(&self) -> Option<(&'static str, &str, Option<String>)> {
         Some(match self {
-            Self::Printed { .. } | Self::Told(_) | Self::Copied { .. } => return None,
+            Self::Printed { .. } | Self::Told(_) | Self::Copied { .. } | Self::Hidden(_) => {
+                return None
+            }
             Self::Loaded(p) => ("loaded", p.as_str(), None),
             Self::Unloaded(p) => ("unloaded", p.as_str(), None),
             Self::Reloaded(p) => ("reloaded", p.as_str(), None),

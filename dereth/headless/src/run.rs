@@ -373,9 +373,9 @@ pub(crate) struct Run<'a> {
     characters: Vec<String>,
     /// How many of the chat windows' queued lines `chat` has printed.
     chat_seen: usize,
-    /// The inbound datagrams `login` left unfed, with the recorded time and the client time the
-    /// last one was fed at, for `replay`.
+    /// The inbound datagrams `login` left unfed, for `replay`.
     rest: std::collections::VecDeque<Datagram>,
+    /// In a recorded session, the recorded time of its last frame and the client's time then.
     paced_from: Option<(f64, f64)>,
     /// The frames now are at the wall clock's pace.
     paced: bool,
@@ -744,7 +744,7 @@ impl<'a> Run<'a> {
     // login
     // -------------------------------------------------------------------------------------
 
-    fn login(&mut self, session: &str, character: Option<&str>) -> Result<(), RunError> {
+    pub(crate) fn login(&mut self, session: &str, character: Option<&str>) -> Result<(), RunError> {
         // `login <name>` takes a recording's slug, which is its file name. A name
         // the corpus does not carry is "no such capture" with the name the caller typed in it.
         if self.opts.world && character.is_some() {
@@ -784,32 +784,34 @@ impl<'a> Run<'a> {
             SessionState::Playable
         };
         let inbound: Vec<&Datagram> = records.iter().filter(|r| !r.c2s).collect();
-        let mut next = inbound.len();
-        for (k, r) in inbound.iter().enumerate() {
-            next = k + 1;
+        // The client's frames come a fixed step apart from the recording's start, each taking
+        // every datagram that arrived since the frame before, as its network step does; the
+        // login stops at the first frame that finds the session at its goal.
+        let mut at = 0.0_f64;
+        let mut next = 0;
+        let mut reached = false;
+        'datagrams: for (k, r) in inbound.iter().enumerate() {
+            while at + HEADLESS_STEP <= r.t {
+                self.frame()?;
+                at += HEADLESS_STEP;
+                if self.login_frame(session, character, &mut selected)? == goal
+                    || self.frames - started >= self.opts.max_login_frames
+                {
+                    reached = true;
+                    break 'datagrams;
+                }
+            }
             self.feed(r)?;
-            self.paced_from = Some((r.t, self.app.clock().local_time));
             fed += 1;
-            self.frame()?;
-            let state = self.session_state()?;
-            self.state = Some(state);
-            if state == SessionState::CharacterSelect && !selected {
-                self.characters = self.character_names();
-                let name = character.unwrap_or_default();
-                self.enter_world(session, name)?;
-                selected = true;
-            }
-            // Without a character the goal is the character-select screen; with one it is being in
-            // the world, which is `0x0013 Login_PlayerDescription` and therefore `Playable`.
-            // Either way the replay stops at its goal rather than running the recording's log-off,
-            // which would put the session back where it started.
-            if state == goal {
-                break;
-            }
-            if self.frames - started >= self.opts.max_login_frames {
-                break;
-            }
+            next = k + 1;
         }
+        if !reached {
+            // The recording ended first: the next frame takes its last datagrams.
+            self.frame()?;
+            at += HEADLESS_STEP;
+            self.login_frame(session, character, &mut selected)?;
+        }
+        self.paced_from = Some((at, self.app.clock().local_time));
         self.rest = inbound[next..].iter().map(|d| (*d).clone()).collect();
         // A login that stopped before the character set arrived never gave the script anything to
         // select, and a run that carried on would be asserting against an empty client.
@@ -869,6 +871,28 @@ impl<'a> Run<'a> {
                 .map(|c| c.name.clone())
                 .collect()
         })
+    }
+
+    /// What a login's frame found: the session's state, the character entered as once the
+    /// character list is up. Without a character the goal is the character-select screen; with
+    /// one it is being in the world, which is `0x0013 Login_PlayerDescription` and therefore
+    /// `Playable`. Either way the login stops at its goal rather than running the recording's
+    /// log-off, which would put the session back where it started.
+    fn login_frame(
+        &mut self,
+        session: &str,
+        character: Option<&str>,
+        selected: &mut bool,
+    ) -> Result<SessionState, RunError> {
+        let state = self.session_state()?;
+        self.state = Some(state);
+        if state == SessionState::CharacterSelect && !*selected {
+            self.characters = self.character_names();
+            let name = character.unwrap_or_default();
+            self.enter_world(session, name)?;
+            *selected = true;
+        }
+        Ok(state)
     }
 
     fn enter_world(&mut self, session: &str, name: &str) -> Result<(), RunError> {
@@ -1835,30 +1859,19 @@ impl Run<'_> {
         self.line(format!("ui {plugin} {window} ok"))
     }
 
-    /// Carry on with the recording at its recorded pace: before each datagram, as many frames run
-    /// as fit in the recording's own gap since the last one fed (one per [`HEADLESS_STEP`]).
+    /// Carry on with the recording at its recorded pace for `secs` of recorded time, or to its end
+    /// ([`Self::replay_to`]), and a frame more for the datagrams that came after the last.
     fn replay(&mut self, secs: Option<f64>) -> Result<(), RunError> {
         let Some((t0, _)) = self.paced_from else {
             return Err(RunError::NoSession("replay"));
         };
-        let until = secs.map(|s| t0 + s);
         let started = self.frames;
-        let mut fed = 0_u64;
-        while let Some(r) = self.rest.front() {
-            if until.is_some_and(|u| r.t > u) {
-                break;
-            }
-            let r = self.rest.pop_front().expect("front exists");
-            let (last_t, _) = self.paced_from.expect("set by login");
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let gap = ((r.t - last_t) / HEADLESS_STEP).floor().max(0.0) as u64;
-            for _ in 1..gap {
-                self.frame()?;
-            }
-            self.feed(&r)?;
+        let (fed, waiting) = self.replay_to(secs.map(|s| t0 + s))?;
+        // The datagrams that came after the last frame are taken by the next, here, so the
+        // replay's report is of all it fed.
+        if let (true, Some((at, _))) = (waiting, self.paced_from) {
             self.frame()?;
-            self.paced_from = Some((r.t, 0.0));
-            fed += 1;
+            self.paced_from = Some((at + HEADLESS_STEP, 0.0));
         }
         let state = self.session_state()?;
         self.state = Some(state);
@@ -1867,6 +1880,50 @@ impl Run<'_> {
             "replay fed={fed} frames={frames} left={} state={state:?}",
             self.rest.len()
         ))
+    }
+
+    /// Play the recording past the login to recorded time `until` (to its end with none), as the
+    /// client plays its session: frames a fixed step apart from the login's last, each taking
+    /// every datagram that arrived since the frame before, as the client's network step does.
+    /// Answers how many datagrams it fed and whether any came after the last frame, to be taken
+    /// by the next.
+    ///
+    /// # Errors
+    /// No `login` came first, or the client failed.
+    pub(crate) fn replay_to(&mut self, until: Option<f64>) -> Result<(u64, bool), RunError> {
+        let Some((mut at, _)) = self.paced_from else {
+            return Err(RunError::NoSession("replay"));
+        };
+        let mut fed = 0_u64;
+        let mut waiting = false;
+        while let Some(r) = self.rest.front() {
+            if until.is_some_and(|u| r.t > u) {
+                break;
+            }
+            let r = self.rest.pop_front().expect("front exists");
+            while at + HEADLESS_STEP <= r.t {
+                self.frame()?;
+                at += HEADLESS_STEP;
+            }
+            self.feed(&r)?;
+            fed += 1;
+            waiting = true;
+        }
+        if let Some(u) = until {
+            while at + HEADLESS_STEP <= u {
+                self.frame()?;
+                at += HEADLESS_STEP;
+                waiting = false;
+            }
+        }
+        self.paced_from = Some((at, 0.0));
+        Ok((fed, waiting))
+    }
+
+    /// The recorded time of the replay's last frame: the world's entry once `login` has entered
+    /// it.
+    pub(crate) fn recorded_time(&self) -> Option<f64> {
+        self.paced_from.map(|(t, _)| t)
     }
 
     /// The run's own clock: the frames run, each a fixed step ([`HEADLESS_STEP`]), in seconds. A

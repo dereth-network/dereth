@@ -257,13 +257,11 @@ impl<S: Shell> App<S> {
         // **after** the UI animation ran inside step 7; see
         // `crate::teleport::Teleport::step_world_view` for why that order is load-bearing. It
         // is after `load_pending_scene` because "the cell manager is no longer blocking" is what
-        // this build reads as "the body is standing in a loaded scene".
+        // this build reads as "the body is standing in a loaded scene". A client that draws no
+        // world has no cells to wait for, so its login tunnel ends as one whose cells were
+        // already in.
         let blocking = self.pending_scene.is_some()
-            || self
-                .world
-                .as_ref()
-                .and_then(|w| w.character.as_ref())
-                .is_none()
+            || self.world.as_ref().is_some_and(|w| w.character.is_none())
             || self
                 .present
                 .scene(self.world.as_ref())

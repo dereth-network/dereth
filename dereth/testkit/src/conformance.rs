@@ -1703,9 +1703,8 @@ fn enter_scripted_world(run: &mut PluginRun, w: &Value, path: &Path) {
 /// Run the host's frames until `to` seconds after entering the world (after loading, with no
 /// world); nothing where it is there already.
 fn advance_to(run: &mut PluginRun, to: f64) {
-    let wait = to - run.since_entry();
-    if wait > 0.0 {
-        run.advance(wait);
+    if to > run.since_entry() {
+        run.advance_to(to);
     }
 }
 

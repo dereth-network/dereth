@@ -1,6 +1,7 @@
 //! The runner's own program against the headless client started for conformance, its fixture
-//! served on a thread of the test's: every case the client plays passes, the cases in a world are
-//! left out for what its fixture lacks, never failed, and the run backs the client's claims.
+//! served on a thread of the test's: every case the client plays passes, the recorded sessions'
+//! among them; the cases in a scripted world are left out for what its fixture lacks, never failed;
+//! and the run backs the client's claims.
 
 use std::path::Path;
 
@@ -77,7 +78,7 @@ fn the_runner_plays_the_headless_clients_cases_over_the_plugin_connection() {
             "{summary}"
         );
         assert!(p["passed"].as_u64() > Some(10), "{summary}");
-        // The cases in a world (scripted, recorded) are what the headless fixture lacks.
+        // The cases in a scripted world are what the headless fixture lacks.
         assert_eq!(p["verdict"], "incomplete", "{summary}");
     }
     let lacks = |c: &&serde_json::Value| {
@@ -86,6 +87,15 @@ fn the_runner_plays_the_headless_clients_cases_over_the_plugin_connection() {
             .is_some_and(|r| r.starts_with("the fixture lacks"))
     };
     let cases = report["cases"].as_array().expect("cases");
+    // A recorded session's cases are played: the order of the session's events, its chat lines
+    // and a filter's hidden lines among them.
+    for case in ["core/events-order", "core/chat-lines", "core/chat-filter"] {
+        let result = cases
+            .iter()
+            .find(|c| c["case"] == case)
+            .map(|c| c["result"].clone());
+        assert_eq!(result, Some("pass".into()), "{case}\n{summary}");
+    }
     assert!(
         cases
             .iter()
