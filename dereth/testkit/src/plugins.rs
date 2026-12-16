@@ -118,27 +118,6 @@ fn entries(records: &[Datagram]) -> Vec<Entry> {
     out
 }
 
-/// The vital formulas the game ships: maximum health is endurance over two, maximum stamina
-/// endurance, maximum mana self.
-fn shipped_vital_formulas() -> dereth_assets::tables::Attribute2ndTable {
-    use dereth_assets::tables::SkillFormula;
-    use dereth_rules::attributes::attribute;
-    let over = |z, attr1| SkillFormula {
-        w: 0,
-        x: 1,
-        y: 0,
-        z,
-        attr1,
-        attr2: 0,
-    };
-    dereth_assets::tables::Attribute2ndTable {
-        id: dereth_primitives::DataId(0x0E00_0003),
-        health: over(2, attribute::ENDURANCE),
-        stamina: over(1, attribute::ENDURANCE),
-        mana: over(1, attribute::SELF),
-    }
-}
-
 /// How long one entry into a plugin's VM may run in a run before the VM stops it, in milliseconds:
 /// far past what any entry of a test plugin's or a sample's takes on a machine however loaded. A
 /// run is given it unless its configuration says otherwise, as the cases about the budget itself
@@ -3557,7 +3536,7 @@ impl PluginRun {
         // The vitals bar reads the vital formulas from the game's data; a run without it reads
         // the ones the game ships.
         if self.hud.vitals_table.is_none() {
-            self.hud.vitals_table = Some(shipped_vital_formulas());
+            self.hud.vitals_table = Some(dereth_client_runtime::hud::shipped_vital_formulas());
         }
         // The login ends at the first frame that finds the session in the world.
         let dt = 1.0 / self.frame_rate;

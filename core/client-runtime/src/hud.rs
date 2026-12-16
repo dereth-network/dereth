@@ -19,6 +19,7 @@ mod view;
 use chat::{failure_line, fellowship_ui_line, speech, utc_offset_secs, wall_clock_unix};
 pub use chat::{pk_death_filter, PkDeathLine, PK_DEATH_TAG};
 pub use placement::{decode_chat_filters, decode_chat_opacity, decode_placements};
+pub use tables::shipped_vital_formulas;
 use tables::{component_categories, contract_location, contract_of, level_xp};
 
 use dereth_assets::tables::{Attribute2ndTable, SkillTable, SpellTable};

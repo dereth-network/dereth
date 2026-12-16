@@ -5,12 +5,11 @@
 //! their own pace, with frames at the rate Dereth's conformance driver runs them ([`Replay`]).
 #![allow(unsafe_code)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use dereth_client_sdk::net::client_session::testing::{Corpus, CorpusBlob, Direction};
 use dereth_client_sdk::plugin_api::Value;
-use dereth_client_sdk::primitives::{LocalTime, Transport as _};
 use dereth_decal_host::ffi;
 
 /// Frames a second, as Dereth's conformance driver runs them.
@@ -26,7 +25,8 @@ pub fn plugin_dir(name: &str) -> PathBuf {
 
 /// Settings for a run: the plugin folders given, every entry unhurried and no time counted against
 /// a plugin's share of a frame (so nothing turns on how fast the machine is), frames only when the
-/// run asks, and the host named as Dereth's conformance driver names its own.
+/// run asks, the host named as Dereth's conformance driver names its own, and selecting as
+/// Dereth's client does, with no game here to say what it selected.
 #[must_use]
 pub fn settings(plugins: &[PathBuf]) -> Value {
     Value::map()
@@ -41,6 +41,7 @@ pub fn settings(plugins: &[PathBuf]) -> Value {
         .with("entry_budget_ms", 10_000.0)
         .with("frames_when_asked", true)
         .with("name", "dereth-conformance")
+        .with("selects_itself", true)
 }
 
 /// A host behind the C interface.
@@ -84,11 +85,6 @@ impl Dll {
     pub fn frame(&mut self, now: f64) {
         // SAFETY: a live host.
         unsafe { ffi::dereth_host_frame(self.h, now) }
-    }
-
-    pub fn flush(&mut self) {
-        // SAFETY: a live host.
-        unsafe { ffi::dereth_host_flush(self.h) }
     }
 
     pub fn place(&mut self, landcell: u32, x: f64, y: f64, z: f64, heading: f64) {
@@ -235,63 +231,31 @@ impl Surface {
     }
 }
 
-/// A recorded session handed to a host through the C interface, both ways, at its own pace.
+/// A recorded session handed to a host through the C interface, both ways, at its own pace: frames
+/// a fixed step apart from the recording's start, as the client's frames come and Dereth's
+/// conformance driver runs them, each after every message that arrived before it.
 #[derive(Debug)]
 pub struct Replay {
     pub dll: Dll,
     pub surface: Surface,
     blobs: &'static [CorpusBlob],
-    /// The messages, by index, that end a datagram: where the host applies what it was handed.
-    ends: BTreeSet<usize>,
-    /// When each received datagram that completed no message came: Dereth's driver sets its clock
-    /// by every datagram, so the frames here fall where its do.
-    bare: Vec<f64>,
     next: usize,
-    next_bare: usize,
+    /// The frame before which the server's word that the world is ready was handed over, until
+    /// the recorded client enters on it.
+    ready_at: Option<f64>,
+    /// Until when the server's messages after the recorded client entered the world wait: they
+    /// answer an entry the host makes only once its frames have taken in that word, a frame to
+    /// receive it and the next to deliver it, as Dereth's driver holds them until it has entered.
+    held_until: Option<f64>,
+    /// The time of the last frame.
     pub now: f64,
     pub entered_at: f64,
 }
 
-/// Which of the recording's messages end a received datagram, and when each received datagram that
-/// completed none came. The corpus marks no datagram, so the recording's raw datagrams are handed
-/// to the client's own transport one at a time, and each message it completes is matched, in
-/// order, to the corpus's.
-fn datagrams(session: &str, blobs: &[CorpusBlob]) -> (BTreeSet<usize>, Vec<f64>) {
-    let records = dereth_testkit::replay::records(session);
-    let mut net = dereth_testkit::replay::recorded_endpoint(&records);
-    let received: Vec<(usize, &CorpusBlob)> = blobs
-        .iter()
-        .enumerate()
-        .filter(|(_, b)| b.dir == Direction::ServerToClient)
-        .collect();
-    let mut cursor = 0;
-    let mut ends = BTreeSet::new();
-    let mut bare = Vec::new();
-    for r in records.iter().filter(|r| !r.c2s) {
-        let now = LocalTime(r.t);
-        net.feed(&r.raw, r.peer(), now);
-        let mut last = None;
-        while let Some(m) = net.session.transport.poll() {
-            let mut payload = m.opcode.to_le_bytes().to_vec();
-            payload.extend_from_slice(&m.body);
-            while let Some((i, b)) = received.get(cursor) {
-                cursor += 1;
-                if b.payload == payload {
-                    last = Some(*i);
-                    break;
-                }
-            }
-        }
-        match last {
-            Some(i) => {
-                ends.insert(i);
-            }
-            None => bare.push(r.t),
-        }
-        net.tick(now);
-    }
-    (ends, bare)
-}
+/// `0xF7DF Login_EnterGame_ServerReady`, the server's word that the world is ready for the
+/// character, and `0xF657 Login_SendEnterWorld`, the client's entry on it.
+const ENTER_WORLD_READY: u32 = 0xF7DF;
+const ENTER_WORLD: u32 = 0xF657;
 
 fn at(b: &CorpusBlob) -> f64 {
     #[allow(clippy::cast_precision_loss)] // microseconds in an hour's recording
@@ -303,15 +267,13 @@ impl Replay {
     /// `session`'s messages for a host made from `settings`; nothing is fed yet.
     #[must_use]
     pub fn new(settings: &Value, session: &str) -> Self {
-        let (ends, bare) = datagrams(session, &Corpus::shared(session).blobs);
         Self {
             dll: Dll::new(settings),
             surface: Surface::default(),
             blobs: &Corpus::shared(session).blobs,
-            ends,
-            bare,
             next: 0,
-            next_bare: 0,
+            ready_at: None,
+            held_until: None,
             now: 0.0,
             entered_at: 0.0,
         }
@@ -324,10 +286,9 @@ impl Replay {
             dll: Dll::new(settings),
             surface: Surface::default(),
             blobs: &[],
-            ends: BTreeSet::new(),
-            bare: Vec::new(),
             next: 0,
-            next_bare: 0,
+            ready_at: None,
+            held_until: None,
             now: 0.0,
             entered_at: 0.0,
         }
@@ -344,80 +305,80 @@ impl Replay {
         self.take_ops();
     }
 
+    /// The next frame, a step on.
+    fn next_frame(&mut self) {
+        self.now += 1.0 / FRAME_RATE;
+        self.frame();
+    }
+
     fn frames_until(&mut self, t: f64) {
         while self.now + 1.0 / FRAME_RATE <= t {
-            self.now += 1.0 / FRAME_RATE;
-            self.frame();
+            self.next_frame();
         }
     }
 
-    /// The frames up to `t`, the clock set by each datagram that came before it with no message.
-    fn bare_until(&mut self, t: f64) {
-        while let Some(&at) = self.bare.get(self.next_bare).filter(|at| **at <= t) {
-            self.next_bare += 1;
-            self.frames_until(at);
-            self.now = self.now.max(at);
+    /// One recorded message handed over, after the frames before it; the host's frames take it
+    /// in, as the client's take what arrived since the last.
+    fn feed(&mut self, b: &CorpusBlob) {
+        if b.dir == Direction::ServerToClient {
+            if let Some(until) = self.held_until.take() {
+                while self.now + 1e-9 < until {
+                    self.next_frame();
+                }
+            }
         }
-    }
-
-    /// One recorded message handed over; the batch applied when it ends a datagram, as the
-    /// client applies a datagram's messages together.
-    ///
-    /// The frames run on the received datagrams' clock, as Dereth's conformance driver runs them
-    /// (it is handed no client message): a client message is handed over after the frames before
-    /// it, but sets no clock of its own, so the frames after it fall where the driver's do.
-    fn feed(&mut self, i: usize, b: &CorpusBlob) {
-        self.bare_until(at(b));
+        self.frames_until(at(b));
         match b.dir {
             Direction::ServerToClient => {
-                self.frames_until(at(b));
-                self.now = self.now.max(at(b));
+                if b.opcode == ENTER_WORLD_READY {
+                    self.ready_at = Some(self.now);
+                }
                 self.dll.server(&b.payload, self.now);
             }
             Direction::ClientToServer => {
-                self.frames_until(at(b));
+                if b.opcode == ENTER_WORLD {
+                    self.held_until = self.ready_at.take().map(|t| t + 2.0 / FRAME_RATE);
+                }
                 self.dll.client(&b.payload, self.now);
             }
-        }
-        if self.ends.contains(&i) {
-            self.dll.flush();
         }
         self.take_ops();
     }
 
-    /// The recording up to the character's entry into the world, then a frame.
+    fn in_world(&mut self) -> bool {
+        self.dll.report().get("phase").as_str() == Some("in_world")
+    }
+
+    /// The recording up to the first frame that finds the character in the world.
     ///
     /// # Panics
     /// When the recording never reaches the world.
     pub fn login(&mut self) {
-        while let Some(b) = self.blobs.get(self.next) {
-            let i = self.next;
-            self.next += 1;
-            self.feed(i, b);
-            if b.dir == Direction::ServerToClient
-                && self.dll.report().get("phase").as_str() == Some("in_world")
-            {
-                break;
+        while !self.in_world() {
+            match self.blobs.get(self.next) {
+                Some(b) if at(b) < self.now + 1.0 / FRAME_RATE => {
+                    self.next += 1;
+                    self.feed(b);
+                }
+                Some(_) => self.next_frame(),
+                None => {
+                    // The recording ended first: the next frame takes its last messages.
+                    self.next_frame();
+                    break;
+                }
             }
         }
-        assert_eq!(
-            self.dll.report().get("phase").as_str(),
-            Some("in_world"),
-            "the recording reaches the world"
-        );
+        assert!(self.in_world(), "the recording reaches the world");
         self.entered_at = self.now;
-        self.frame();
     }
 
     /// `secs` more of the recording, frames between its messages.
     pub fn advance(&mut self, secs: f64) {
         let until = self.now + secs;
         while let Some(b) = self.blobs.get(self.next).filter(|b| at(b) <= until) {
-            let i = self.next;
             self.next += 1;
-            self.feed(i, b);
+            self.feed(b);
         }
-        self.bare_until(until);
         self.frames_until(until);
     }
 

@@ -690,3 +690,25 @@ pub(crate) fn own_places(
     crate::map_places::own_places_of(store)
         .map(|places| dereth_client_contract::panels::map::WorldPlaces(places.into()))
 }
+
+/// The vital formulas the game ships, for a model with no game data to read them from: maximum
+/// health is endurance over two, maximum stamina endurance, maximum mana self.
+#[must_use]
+pub fn shipped_vital_formulas() -> Attribute2ndTable {
+    use dereth_assets::tables::SkillFormula;
+    use dereth_rules::attributes::attribute;
+    let over = |z, attr1| SkillFormula {
+        w: 0,
+        x: 1,
+        y: 0,
+        z,
+        attr1,
+        attr2: 0,
+    };
+    Attribute2ndTable {
+        id: ATTRIBUTE_2ND_TABLE,
+        health: over(2, attribute::ENDURANCE),
+        stamina: over(1, attribute::ENDURANCE),
+        mana: over(1, attribute::SELF),
+    }
+}

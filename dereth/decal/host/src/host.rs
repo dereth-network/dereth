@@ -48,6 +48,7 @@ use dereth_client_sdk::runtime::frame_hook::{
 use dereth_client_sdk::runtime::hud::{Hud, NoPanels};
 use dereth_client_sdk::runtime::interaction::{apply_events_at_boundary, Interaction};
 use dereth_client_sdk::runtime::objects::ObjectStream;
+use dereth_client_sdk::runtime::teleport::Teleport;
 
 use crate::keys::{GameKey, Keymap};
 use crate::marks::Marks;
@@ -98,9 +99,10 @@ pub struct Settings {
     /// Count no time against a plugin's share of a frame: for a run whose outcome must not turn on
     /// how fast the machine is.
     pub untimed: bool,
-    /// Apply the messages handed over only when asked ([`RetailHost::flush`], or a frame), and run
-    /// frames only when asked ([`RetailHost::frame`]), never on a message that shows chat lines:
-    /// for a run that batches and frames the way another host does, to compare the two.
+    /// Apply the messages handed over only when asked ([`RetailHost::flush`]) or over the frames,
+    /// each queue's in its phase of the frame as the client's frames take them, and run frames
+    /// only when asked ([`RetailHost::frame`]), never on a message that shows chat lines: for a run
+    /// that frames the way another host does, to compare the two.
     pub frames_when_asked: bool,
     /// The host's name as plugins read it ([`HOST_NAME`] when none): a run that compares this
     /// host with another names it after the other.
@@ -111,12 +113,16 @@ pub struct Settings {
     /// Let plugins press the game's keys (the player's `keys = on`): their attacks, jumps and held
     /// movement ([`crate::keys`]). Off, those fail at once as `unavailable`.
     pub keys: bool,
+    /// Select as the Dereth client does by itself (a target as the combat mode changes, and a
+    /// strike's attacker), where the game would say what it selected: for a run with no game, to
+    /// compare this host with Dereth's.
+    pub selects_itself: bool,
 }
 
 impl Settings {
     /// Settings from their JSON: `{ plugins, found, bundled, data, dats, peers, launcher,
     /// launcher_data, policy, entry_budget_ms, untimed, frames_when_asked, name, no_portal_space,
-    /// keys }`, every key optional.
+    /// keys, selects_itself }`, every key optional.
     ///
     /// # Errors
     /// The text is not a JSON object.
@@ -155,6 +161,7 @@ impl Settings {
             name: v.get("name").as_str().map(str::to_owned),
             no_portal_space: v.get("no_portal_space").as_bool().unwrap_or(false),
             keys: v.get("keys").as_bool().unwrap_or(false),
+            selects_itself: v.get("selects_itself").as_bool().unwrap_or(false),
         })
     }
 }
@@ -321,6 +328,9 @@ pub struct RetailHost {
     notes: Vec<String>,
     frames_when_asked: bool,
     no_portal_space: bool,
+    selects_itself: bool,
+    /// The login and portal tunnel, as the client plays it: for the lines it shows.
+    teleport: Teleport,
 }
 
 impl RetailHost {
@@ -433,6 +443,10 @@ impl RetailHost {
             let objects = ObjectStream::new();
             hud.load_tables(s, &objects.world);
         }
+        // The vitals read the formulas the game ships when its data gave none.
+        if hud.vitals_table.is_none() {
+            hud.vitals_table = Some(dereth_client_sdk::runtime::hud::shipped_vital_formulas());
+        }
         Self {
             host,
             session: Session::new(Inbox::default()),
@@ -460,6 +474,8 @@ impl RetailHost {
             notes,
             frames_when_asked: settings.frames_when_asked,
             no_portal_space: settings.no_portal_space,
+            selects_itself: settings.selects_itself,
+            teleport: Teleport::new(),
         }
     }
 
@@ -507,17 +523,110 @@ impl RetailHost {
         }
     }
 
-    /// The messages handed over so far, decoded and applied as one batch (as the client applies a
-    /// datagram's); the number of chat lines they gave. A host that frames when asked applies them
-    /// here, or at the next frame; any other applies each as it is handed over.
+    /// The messages handed over so far, received and delivered at once, each queue's in the
+    /// client's order; the number of chat lines they gave. A host that frames when asked applies
+    /// them here, or over its frames as the client's frames do ([`Self::frame`]); any other applies
+    /// each as it is handed over, so that a plugin hears a line before the game's chat window shows
+    /// it.
     pub fn flush(&mut self) -> usize {
         if self.session.transport.waiting.is_empty() {
             return 0;
         }
-        let at = LocalTime(self.now);
-        self.session.tick(at);
-        let events = self.objects.pump_session(&mut self.session, at);
-        self.apply(&events)
+        let now = LocalTime(self.now);
+        self.session.receive(now);
+        self.session.network_use_time(now);
+        let mut lines = self.deliver();
+        while self.session.process_next_logon() {
+            lines += self.deliver();
+        }
+        while self.session.process_next_cache() {
+            lines += self.deliver();
+        }
+        while self.session.process_next_ui(now) {
+            lines += self.deliver();
+        }
+        lines + self.world_objects_step()
+    }
+
+    /// The start of a frame's work on the messages, in the client's order: the interface queue's,
+    /// which earlier frames received; then those handed over since the last frame, with the login
+    /// and data queues' among them. The number of chat lines they gave.
+    fn network_step(&mut self) -> usize {
+        let now = LocalTime(self.now);
+        let mut lines = self.deliver();
+        while self.session.process_next_ui(now) {
+            lines += self.deliver();
+        }
+        self.session.receive(now);
+        self.session.network_use_time(now);
+        lines += self.deliver();
+        while self.session.process_next_logon() {
+            lines += self.deliver();
+        }
+        while self.session.process_next_cache() {
+            lines += self.deliver();
+        }
+        lines
+    }
+
+    /// The end of a frame's work on the messages: the objects they create or change, admitted
+    /// after the frame's plugins have run, as the client admits them. The number of chat lines
+    /// they gave.
+    fn world_objects_step(&mut self) -> usize {
+        let now = LocalTime(self.now);
+        let mut lines = 0;
+        while self.session.process_next_world_object(now) {
+            lines += self.deliver();
+        }
+        lines
+    }
+
+    /// Each event the session has raised, as the client delivers it: through the object stream,
+    /// then the HUD, the interaction and the tunnel; a created object's waiting messages after
+    /// it. The number of chat lines they gave.
+    fn deliver(&mut self) -> usize {
+        let now = LocalTime(self.now);
+        let events: Vec<SessionEvent> = self.session.drain_events().collect();
+        let mut lines = 0;
+        for event in events {
+            let phys = dereth_client_sdk::runtime::selection_geometry::SceneSelectionPhysics::new(
+                None,
+                &self.objects,
+            );
+            let radius = dereth_client_sdk::contract::radar::radar_range(false);
+            let (interaction, selects) = (&mut self.interaction, self.selects_itself);
+            let arrived =
+                self.objects
+                    .apply_event_with_dispatch(&event, now, &mut |world, notice| {
+                        if selects {
+                            interaction.dispatch_object_notice(world, notice, &phys, radius, now);
+                        }
+                    });
+            self.objects.drain_pending_requests(Some(&mut self.session));
+            self.objects
+                .retire_session_instances(Some(&mut self.session));
+            lines += self.apply(std::slice::from_ref(&event));
+            for state in self.objects.take_player_states() {
+                self.teleport.player_state_set(state);
+            }
+            for (id, instance) in arrived {
+                if self.objects.world.weenie(id).is_some() {
+                    self.session.begin_weenie_arrival(id);
+                }
+                if self.objects.world.physics(id).is_none() {
+                    continue;
+                }
+                self.session.begin_object_arrival(id, instance);
+                while self.session.process_next_object_ui(id, now) {
+                    lines += self.deliver();
+                }
+                for blob in self.session.take_object_message(id) {
+                    self.session.process_object_message(&blob, now);
+                    lines += self.deliver();
+                }
+            }
+        }
+        lines
     }
 
     /// A message the client sent, as Decal hands it over.
@@ -525,8 +634,11 @@ impl RetailHost {
         let Some(head) = blob.get(..4) else {
             return;
         };
-        // What the client received before it sent this is applied first.
-        self.flush();
+        // What the client received before it sent this is applied first; a host that frames when
+        // asked applies it over its frames.
+        if !self.frames_when_asked {
+            self.flush();
+        }
         self.now = self.now.max(now);
         let opcode = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
         match Opcode(opcode) {
@@ -852,24 +964,50 @@ impl RetailHost {
         std::mem::take(&mut self.ops)
     }
 
-    /// The server events through the HUD and the interaction, as a frame applies them; the number
-    /// of chat lines they gave.
+    /// The server events through the HUD and the interaction, as a frame applies them: one at a
+    /// time, as the client delivers them, so what one leaves for the chat is shown before the
+    /// next's (with none, the lines left from before). The number of chat lines they gave.
     fn apply(&mut self, events: &[SessionEvent]) -> usize {
         self.hud.now = LocalTime(self.now);
-        let chat = self.hud.apply_events_with_combat_mode_handler(
-            events,
-            &mut self.objects.world,
-            &mut NoPanels,
-            None,
-            &mut |_, _| {},
-        );
-        apply_events_at_boundary(
-            &mut self.interaction,
-            events,
-            &mut self.objects.world,
-            None,
-            &mut |_, _, _| {},
-        );
+        let now = LocalTime(self.now);
+        let mut chat = Vec::new();
+        let each: Vec<&[SessionEvent]> = if events.is_empty() {
+            vec![&[]]
+        } else {
+            events.iter().map(std::slice::from_ref).collect()
+        };
+        for one in each {
+            let phys = dereth_client_sdk::runtime::selection_geometry::SceneSelectionPhysics::new(
+                None,
+                &self.objects,
+            );
+            let radius = dereth_client_sdk::contract::radar::radar_range(false);
+            let (interaction, selects) = (&mut self.interaction, self.selects_itself);
+            chat.extend(self.hud.apply_events_with_combat_mode_handler(
+                one,
+                &mut self.objects.world,
+                &mut NoPanels,
+                None,
+                &mut |world, mode| {
+                    if selects {
+                        interaction.on_combat_mode_quality_changed(world, mode, &phys, radius, now);
+                    }
+                },
+            ));
+            apply_events_at_boundary(
+                &mut self.interaction,
+                one,
+                &mut self.objects.world,
+                None,
+                &mut |_, _, _| {},
+            );
+            if self.selects_itself {
+                // A strike's attacker is targeted as its notice is applied.
+                self.interaction
+                    .dispatch_ui_selection_notices(None, &mut self.objects, now);
+            }
+        }
+        self.teleport.apply_events(events);
         let player = self.objects.world.player;
         for e in events {
             match e {
@@ -911,13 +1049,13 @@ impl RetailHost {
     /// One frame at `now` (seconds on the caller's clock): the plugins stepped, what they asked
     /// for turned into ops.
     pub fn frame(&mut self, now: f64) {
-        // A batch a frame, as the client applies one: what was handed over since the last frame,
-        // or nothing; then, as the client's frame does after its batch, the lines the batch left
-        // for later (a refusal the interaction printed) come out in this one.
-        self.flush();
-        self.apply(&[]);
+        // The frame's work on the messages, as the client's frame does it: what was handed over
+        // since the last frame, or nothing; then, as the client's frame does after it, the lines
+        // left for later (a refusal the interaction printed) come out in this one.
         self.now = self.now.max(now);
         let now = self.now;
+        self.network_step();
+        self.apply(&[]);
         for n in std::mem::take(&mut self.notes) {
             self.ops.push(Op::Print {
                 text: format!("[Plugins] {n}"),
@@ -1068,6 +1206,18 @@ impl RetailHost {
         self.interact(requests, now);
         self.views.sync(&self.host, &mut self.ops);
         self.marks.sync(self.host.overlays(), &mut self.ops);
+        // The rest of the client's frame after its plugins: the tunnel's step, which lasts while
+        // the game is in portal space, and whose lines reach the chat at the next frame.
+        let view =
+            dereth_client_sdk::contract::teleport::TeleportInputs::default().game_view_distance;
+        self.teleport.use_time(now, self.facts.portal_space, view);
+        for (channel, text) in self.teleport.take_notices() {
+            self.objects
+                .world
+                .scroll
+                .on_display_string_info(channel, &text);
+        }
+        self.world_objects_step();
     }
 
     /// The interaction step for what the plugins asked: the requests it builds, as ops.

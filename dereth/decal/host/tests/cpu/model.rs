@@ -4,21 +4,19 @@
 //! interface as Decal hands them over, as in Dereth's own conformance driver, fed the same
 //! session's datagrams: the probe plugin (`tests/plugins/probe`) reports each kind of event it heard
 //! with its count and an order-sensitive digest, and the character and its pack as they last read
-//! in the world; the two reports are equal for every recording that reaches the world once. The
-//! driver follows only a recording's first choice of character, so one that logs in again is the
-//! same up to its first logout, and this host follows the player in each time after. This host
-//! also tells of the character list and of portal space, which it reads off the messages and the
-//! conformance driver does not model: the comparison leaves the list out and runs without portal
-//! space, and a test of its own checks both.
+//! in the world; the two reports are equal for every recording, one that logs out and in again
+//! included. This host also tells of the character list and of portal space, which it reads off the
+//! messages and the conformance driver does not model: the comparison leaves the list out and runs
+//! without portal space, and a test of its own checks both.
 
 use dereth_client_sdk::net::client_session::testing::{Corpus, Direction};
 use dereth_testkit::plugins::{read_package, PluginRun};
 
 use crate::abi::{plugin_dir, settings, Replay};
 
-/// The recordings that reach the world once. (Dereth's conformance driver follows a recording's
-/// first character choice only; one that logs in again is checked on its own.)
+/// The recordings compared.
 const SESSIONS: &[&str] = &[
+    RELOGS,
     "long-solo-play",
     "early-inventory-and-casting",
     "fellowship-one-vassal",
@@ -30,9 +28,8 @@ const SESSIONS: &[&str] = &[
 /// A recording whose player logs out and in again, five times.
 const RELOGS: &str = "requested-death-vitae-salvage";
 
-/// `0xF7C8 Login_SendEnterWorldRequest` and `0xF653 Login_ExecuteLogOff`, as the client sends them.
+/// `0xF7C8 Login_SendEnterWorldRequest`, as the client sends it.
 const ENTER_WORLD: u32 = 0xF7C8;
-const LOG_OFF: u32 = 0xF653;
 
 const PROBE: &str = "test.probe";
 
@@ -61,14 +58,6 @@ fn through_the_interface(session: &str, portal_space: bool) -> (Replay, f64) {
     let rest = (end - r.now).max(0.0) + 1.0;
     r.advance(rest);
     (r, rest)
-}
-
-/// The probe's report less what only this host tells of.
-fn shared(console: &[String]) -> Vec<String> {
-    report(console)
-        .into_iter()
-        .filter(|l| !is_host_fact(l))
-        .collect()
 }
 
 /// The recording through Dereth's own driver, over `rest` seconds after the entry.
@@ -188,42 +177,12 @@ fn this_host_tells_of_the_character_list_before_the_login_and_of_each_portal_spa
 
 #[test]
 fn this_host_follows_the_player_into_the_world_each_time_they_choose_a_character() {
-    let blobs = &Corpus::shared(RELOGS).blobs;
-    let sent = |opcode: u32| {
-        blobs
-            .iter()
-            .filter(|b| b.dir == Direction::ClientToServer && b.opcode == opcode)
-            .map(|b| {
-                #[allow(clippy::cast_precision_loss)] // microseconds in an hour's recording
-                let t = b.t_rel_micros as f64;
-                t / 1e6
-            })
-            .collect::<Vec<_>>()
-    };
-    let entries = sent(ENTER_WORLD);
-    let first_logout = sent(LOG_OFF)[0];
-    // Up to the first logout, the same as in Dereth's driver.
-    let s = settings(&[plugin_dir("probe")]).with("no_portal_space", true);
-    let mut here = Replay::new(&s, RELOGS);
-    here.frame();
-    here.login();
-    let rest = first_logout - here.now - 0.5;
-    here.advance(rest);
-    let mut there = through_dereths_driver(RELOGS, rest);
-    here.type_line("/probe");
-    there.type_line("/probe");
-    assert_eq!(
-        shared(&here.console(PROBE)),
-        report(&there.console(PROBE)),
-        "until the first logout"
-    );
-    // Then in again after each: the character read in the world after the last.
-    let end = blobs.last().map_or(0.0, |b| {
-        #[allow(clippy::cast_precision_loss)] // microseconds in an hour's recording
-        let t = b.t_rel_micros as f64;
-        t / 1e6
-    });
-    here.advance(end - here.now + 1.0);
+    let entries = Corpus::shared(RELOGS)
+        .blobs
+        .iter()
+        .filter(|b| b.dir == Direction::ClientToServer && b.opcode == ENTER_WORLD)
+        .count();
+    let (mut here, _) = through_the_interface(RELOGS, false);
     here.type_line("/probe");
     let report = report(&here.console(PROBE));
     let count = |kind: &str| -> Option<usize> {
@@ -232,12 +191,8 @@ fn this_host_follows_the_player_into_the_world_each_time_they_choose_a_character
             .find(|l| l.starts_with(&format!("{kind}\t")))
             .and_then(|l| l.split('\t').nth(1)?.parse().ok())
     };
-    assert!(entries.len() > 1, "the recording logs in again");
-    assert_eq!(
-        count("session.enter_world"),
-        Some(entries.len()),
-        "{report:?}"
-    );
+    assert!(entries > 1, "the recording logs in again");
+    assert_eq!(count("session.enter_world"), Some(entries), "{report:?}");
     let player: Vec<&str> = report[0].split('\t').collect();
     assert!(
         player
