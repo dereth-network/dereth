@@ -224,7 +224,9 @@ a gesture, or on its own where the world's policy allows `social`. A question is
 by the first answer the client sends: the player's, or one plugin's. A plugin's answer closes the
 player's box, and the host tells the player which plugin answered and how. When the question
 ends, answered or taken back by the server, every plugin hears `social.question_ended` with who
-ended it, and an answer after that fails as `no_such_question`. A question about a plugin's own
+ended it, and an answer after that fails as `no_such_question`. A fellowship invitation the server
+takes back closes the player's box, and nothing is sent for it (in the retail client, with the
+client fix `fellowship-withdrawal`, on unless the player turns it off). A question about a plugin's own
 give, use or combine is never a `social.question`: it is that plugin's alone, as above.
 
 Combat (`combat.set_mode`, `combat.attack`, `combat.stop`), metas, VTank meta files, expressions,

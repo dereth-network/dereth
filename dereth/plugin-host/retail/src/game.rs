@@ -592,6 +592,16 @@ impl Game {
         self.interaction.take_question_dismissals()
     }
 
+    /// The questions put to the character that the server took back since the last call, each its
+    /// kind and number. The questions it asked since are let go with them: the client shows its
+    /// own boxes, so nothing else takes them, and they would only pile up.
+    pub fn take_confirmation_aborts(&mut self) -> Vec<(i32, u32)> {
+        let _ = self.interaction.take_server_confirmations();
+        let _ = self.interaction.take_fellowship_requests();
+        let _ = self.interaction.take_swear_requests();
+        self.interaction.take_confirmation_aborts()
+    }
+
     /// Whether the server's question `context` of kind `kind` is a plugin's to answer, with every
     /// message handed over applied first at `now`: Dereth's own rule, a craft question about the
     /// plugin's own combine, or a Yes/No question right after its own give or use, which the

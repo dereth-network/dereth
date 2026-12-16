@@ -13,6 +13,7 @@
 //! | `close-on-disconnect` | off | the screen the client shows when its server is gone waits for a press forever: with the fix, the host ends the client, as its own close does, five seconds into that screen (once more at twenty-five, then it gives up and says so) |
 //! | `full-screen-fallback` | on | where the system refuses the client the screen to itself (exclusive full screen), the client gave up with a graphics error and quit: with the fix, the graphics device is made or reset the same size in a window instead, which the client places over the whole screen |
 //! | `view-fit` | on | after the display shrank (another client taking the screen smaller, or a smaller mode), the 3D view shrank with it and stayed small, saved with the character: with the fix, the host keeps the view as it was before a shrink it saw, for the character, and puts it back when the display is that size again; a view the player sized is left alone |
+//! | `fellowship-withdrawal` | on | the client left a fellowship invitation's box up after the server took the invitation back, so a later click answered nothing and later invitations got no box: with the fix, the host closes that invitation's box when the server takes it back, and nothing is sent |
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -60,6 +61,12 @@ pub const FIXES: &[Fix] = &[
         name: "view-fit",
         on: true,
         label: "Keep the 3D view's size",
+    },
+    // Not a change to the client's code: the host's own frames.
+    Fix {
+        name: "fellowship-withdrawal",
+        on: true,
+        label: "Close expired fellowship invitations",
     },
 ];
 

@@ -175,20 +175,16 @@ impl CharacterQuestions {
         Some(q)
     }
 
-    /// The server took back question `context` of `confirmation_type`. A fellowship invitation
-    /// is taken back by its kind alone, whatever its context, as the client's box is.
+    /// The server took back question `context` of `confirmation_type`: that question alone ends,
+    /// matched on its kind and number. A server also tells an inviter that their own fellowship
+    /// invitation ended, under the invitee's number, which ends no question of the inviter's.
     pub fn withdrawn(&mut self, confirmation_type: i32, context: u32) {
-        let gone: Vec<u32> = self
+        let gone = self
             .open
             .iter()
-            .filter(|q| {
-                q.confirmation_type == confirmation_type
-                    && (confirmation_type == 4 || q.context == context)
-            })
-            .map(|q| q.context)
-            .collect();
-        for c in gone {
-            self.end(c, Ender::Server, None);
+            .any(|q| q.confirmation_type == confirmation_type && q.context == context);
+        if gone {
+            self.end(context, Ender::Server, None);
         }
     }
 
@@ -247,14 +243,26 @@ mod tests {
     }
 
     #[test]
-    fn a_fellowship_invitation_is_taken_back_by_its_kind_alone() {
+    fn a_fellowship_invitation_is_taken_back_by_its_own_number_alone() {
         let mut k = CharacterQuestions::default();
         k.ask(4, 0x95, "Join?");
         k.ask(7, 0x97, "Accept?");
         k.withdrawn(4, 0x1234);
         assert_eq!(
             k.open.iter().map(|q| q.context).collect::<Vec<_>>(),
+            vec![0x95, 0x97],
+            "another invitation's"
+        );
+        k.withdrawn(7, 0x95);
+        assert!(k.get(0x95).is_some(), "another kind's");
+        k.withdrawn(4, 0x95);
+        assert_eq!(
+            k.open.iter().map(|q| q.context).collect::<Vec<_>>(),
             vec![0x97]
+        );
+        assert_eq!(
+            k.ended.back().map(|e| (e.context, e.by, e.yes)),
+            Some((0x95, Ender::Server, None))
         );
     }
 

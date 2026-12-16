@@ -16,6 +16,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed the camera sometimes flying far away when zooming in.
 - Headless: no longer stays in portal space after logging in.
 - Fixed furniture sometimes missing from dungeon and building rooms.
+- Fixed a lapsed fellowship invitation sending a No for you.
 
 ## 0.5.7 (2026-12-15)
 - New Dereth's towns and portals now appear on the map and in the Navigator.

@@ -2795,6 +2795,20 @@ fn begin(settings: &HostSettings) -> Result<usize, String> {
             state.box_made_told(i32::try_from(FELLOWSHIP_KIND).unwrap_or(4));
         }
     }
+    // The client fix `fellowship-withdrawal`: the invitation's box closed the client's own way,
+    // which needs the panel's places (told as the box is made) and the client's close of a dialog.
+    if switches.is_on("fellowship-withdrawal") {
+        let places = FELLOWSHIP_FIELDS.get().is_some() && at("dialog-closed").is_some();
+        state.fellowship_withdrawal(places);
+        if !places {
+            if let Some(path) = LOG.get() {
+                log(
+                    path,
+                    "client fix fellowship-withdrawal: its places were not all found in the client, so it is off",
+                );
+            }
+        }
+    }
     if at("selected-object").is_none() {
         state.missing(
             &["act.select"],

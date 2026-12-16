@@ -1317,3 +1317,99 @@ fn a_drops_account_reads_the_element_number_and_pointer_where_the_client_keeps_t
     let tail = &code[found[0] + stored.len()..found[0] + stored.len() + 4];
     assert_eq!(tail, [0x5F, 0x89, 0x56, py], "the down stored at its place");
 }
+
+/// The fault the client fix `fellowship-withdrawal` mends is in the installed client: its handling
+/// of the server's withdrawal of a question calls the function that tells the boxes by the notice
+/// the table names, each subscribed panel in turn; two other places in the client subscribe to
+/// that notice, each as `push notice; mov ecx, list; call [subscribe]`; and the fellowship panel's
+/// set-up subscribes its part for notices (the table's `notices`) to nine notices in that same
+/// way, one after another from the first the table names, and the withdrawal's is not among them.
+/// So its invitation's box never hears that the question was taken back. A client whose panel
+/// subscribed to it would close the box itself, and the fix would have nothing to do.
+/// Behaviour: plugins.retail.the-fellowship-withdrawal-fix-closes-a-taken-back-invitations-box-and-sends-nothing
+#[test]
+fn the_installed_clients_fellowship_panel_never_hears_a_question_taken_back() {
+    use dereth_plugin_host_retail::image::values_not_found;
+    let path = dereth_dat::testing::dat_dir().join("acclient.exe");
+    let file = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let table = Table::built_in().expect("the table");
+    let image = mapped(&file);
+    let base = table.client.image_base;
+    let img = Image {
+        base,
+        bytes: &image,
+    };
+    let at = |va: u32| (va - base) as usize;
+    let word = |o: usize| u32::from_le_bytes([image[o], image[o + 1], image[o + 2], image[o + 3]]);
+    let taken_back = table
+        .entry("question-taken-back")
+        .expect("question-taken-back");
+    let made = table
+        .entry("fellowship-box-made")
+        .expect("fellowship-box-made");
+    assert!(values_not_found(&img, taken_back).is_empty());
+    assert!(values_not_found(&img, made).is_empty());
+    let withdrawal = taken_back.value("withdrawal_notice").expect("its notice");
+
+    // The take-back calls the teller (its only call, after its two words are pushed), whose
+    // `push notice` follows its fetch of the notice's list: a call and `mov edx, [eax]`.
+    let t = at(taken_back.address);
+    assert_eq!(image[t + 10], 0xE8, "the take-back's call");
+    let rel = i32::from_le_bytes([image[t + 11], image[t + 12], image[t + 13], image[t + 14]]);
+    let teller = (t + 15).wrapping_add_signed(rel as isize);
+    let push = at(taken_back.value_anchors["withdrawal_notice"].address);
+    assert_eq!(push, teller + 7, "the teller pushes the notice");
+    assert_eq!(image[teller], 0xE8);
+    assert_eq!(image[teller + 5..teller + 7], [0x8B, 0x10]);
+
+    // Every other `push notice` in the client subscribes a panel to it.
+    let mut pushed = vec![0x68];
+    pushed.extend(withdrawal.to_le_bytes());
+    let subscribed: Vec<usize> = image
+        .windows(10)
+        .enumerate()
+        .filter(|(o, w)| *o != push && w[..5] == pushed[..])
+        .inspect(|(o, w)| {
+            assert!(
+                w[5] == 0x8B && w[7] == 0xFF && w[9] == 0x04,
+                "a subscription at {o:x}: {w:02X?}"
+            );
+        })
+        .map(|(o, _)| o)
+        .collect();
+    assert_eq!(subscribed.len(), 2, "{subscribed:x?}");
+
+    // The fellowship panel's subscriptions: `lea ebx, [esi + notices]; push ebx`, then for each,
+    // `push notice; mov ecx, edi; call [eax + 4]` (or `[edx + 4]`), the next after
+    // `mov eax, [edi]` (or `mov edx, [edi]`) and `push ebx`.
+    let first = at(made.value_anchors["first_notice"].address);
+    let notices = made.field("notices").expect("notices").to_le_bytes();
+    assert_eq!(
+        image[first - 7..first],
+        [0x8D, 0x9E, notices[0], notices[1], notices[2], notices[3], 0x53]
+    );
+    let mut heard = Vec::new();
+    let mut p = first;
+    loop {
+        assert_eq!(image[p], 0x68, "a notice pushed at {p:x}");
+        heard.push(word(p + 1));
+        assert!(
+            image[p + 5..p + 8] == [0x8B, 0xCF, 0xFF]
+                && matches!(image[p + 8], 0x50 | 0x52)
+                && image[p + 9] == 0x04,
+            "subscribed at {p:x}"
+        );
+        p += 10;
+        if image[p] == 0x8B && matches!(image[p + 1], 0x07 | 0x17) && image[p + 2] == 0x53 {
+            p += 3;
+        } else {
+            break;
+        }
+    }
+    assert_eq!(heard.len(), 9, "{heard:x?}");
+    assert_eq!(Some(heard[0]), made.value("first_notice"));
+    assert!(
+        !heard.contains(&withdrawal),
+        "the fellowship panel hears the withdrawal: {heard:x?}"
+    );
+}

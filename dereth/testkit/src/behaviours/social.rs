@@ -321,8 +321,8 @@ pub static ROWS: &[Behaviour] = &[
         says: "The server's question is asked and answered the same way whatever shows it: a plain \
                Yes/No question reads as the server wrote it and the others end in \" Continue?\", \
                a second question while one is up takes over the open box rather than opening \
-               another, the answer goes back whether it is yes or no, and a question the server \
-               withdraws is answered no on the way out.",
+               another, the answer goes back whether it is yes or no, and a question of the \
+               server's own that it withdraws is answered no on the way out.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-SEAM-DIALOGS"),
         station: "dereth-testkit::cpu::social::scenario_any_front_end_answers_the_servers_question_the_same_way",
@@ -399,6 +399,18 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-G16-CREATE"),
         station: "dereth-testkit::dat::social::scenario_the_name_box_gates_create_and_the_tick_box_is_the_source",
         tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "fellowship.invitation.a-withdrawn-invitation-closes-and-sends-nothing",
+        says: "A fellowship invitation the server withdraws closes its box, matched on the \
+               invitation's own number, and nothing is sent for it: no No goes out, and the next \
+               invitation opens a box of its own. A withdrawal naming another invitation leaves \
+               the box and its question open.",
+        since: THIS_CLIENT,
+        divergence: "CD-fellowship-invitation-closes-when-withdrawn",
+        evidence: Evidence::Private("AC-EVID-1881-FELLOWSHIP-WITHDRAWN"),
+        station: "dereth-testkit::cpu::social::scenario_a_withdrawn_fellowship_invitation_closes_and_sends_nothing",
+        tier: Tier::Cpu,
     },
     behaviour! {
         id: "fellowship.invitation.reaches-the-tab-that-asks-the-player",

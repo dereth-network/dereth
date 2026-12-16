@@ -176,6 +176,10 @@ pub struct Fake<'a> {
     /// order; its way to was not found while `no_take_back` is set.
     pub taken_back: Vec<(u32, u32)>,
     pub no_take_back: bool,
+    /// The question the fellowship panel keeps its invitation's box for, where a test says: a
+    /// take-back of a fellowship invitation closes the box only while it is that question's, as
+    /// the client's does; with none, every take-back is taken.
+    pub fellowship_box_for: Option<u32>,
     /// The time its frames are at, on the frame clock.
     pub time: f64,
     /// The object it has selected; zero for none.
@@ -316,6 +320,7 @@ impl<'a> Fake<'a> {
             refuse: false,
             taken_back: Vec::new(),
             no_take_back: false,
+            fellowship_box_for: None,
             time: 0.0,
             selection: 0,
             selects: Vec::new(),
@@ -1010,6 +1015,14 @@ impl Client for Fake<'_> {
     fn take_back_question(&mut self, kind: u32, context: u32) -> bool {
         if self.no_take_back {
             return false;
+        }
+        if kind == 4 {
+            if let Some(kept) = self.fellowship_box_for {
+                if kept != context {
+                    return false;
+                }
+                self.fellowship_box_for = None;
+            }
         }
         self.taken_back.push((kind, context));
         true

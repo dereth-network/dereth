@@ -277,6 +277,7 @@ fn a_patch_takes_fixed_sites_as_they_are_and_leaves_unknown_ones_alone() {
             "client fix close-on-disconnect: off",
             "client fix full-screen-fallback: off",
             "client fix view-fit: off",
+            "client fix fellowship-withdrawal: off",
         ]
     );
     // And a fix there isn't can't be switched.

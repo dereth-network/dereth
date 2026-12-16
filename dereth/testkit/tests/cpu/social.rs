@@ -325,6 +325,7 @@ dereth_testkit::scenarios! {
     scenario_the_old_friends_form_goes_out_on_the_other_queue => the_old_friends_form_goes_out_on_the_other_queue ["friends.commands.the-old-form-goes-out-on-the-other-queue"],
     scenario_allegiance_login_becomes_a_chat_line => allegiance_login_becomes_a_chat_line ["allegiance.member-login.becomes-a-chat-line"],
     scenario_any_front_end_answers_the_servers_question_the_same_way => any_front_end_answers_the_servers_question_the_same_way ["confirmation.any-front-end-answers-the-servers-question-the-same-way"],
+    scenario_a_withdrawn_fellowship_invitation_closes_and_sends_nothing => a_withdrawn_fellowship_invitation_closes_and_sends_nothing ["fellowship.invitation.a-withdrawn-invitation-closes-and-sends-nothing"],
 }
 
 // =============================================================================================
@@ -1422,7 +1423,7 @@ fn question(c: &mut HeadlessClient, confirmation_type: i32, context_id: u32, tex
 /// The server's question is asked and answered by the runtime's rules, so a front end with boxes
 /// of its own gets the client's behaviour: a Yes/No request reads as the server wrote it, a
 /// second question while one is up takes over the open box, the answer goes back either way, and
-/// a question the server withdraws is answered No on the way out.
+/// a question of the server's own that it withdraws is answered No on the way out.
 pub fn any_front_end_answers_the_servers_question_the_same_way() {
     use dereth_client_runtime::dialogs::Prompt;
 
@@ -1469,6 +1470,70 @@ pub fn any_front_end_answers_the_servers_question_the_same_way() {
                 && worded
                 && withdrawn == vec![(2, 11, 0)]
                 && boxes.shown.is_empty()
+        },
+    );
+}
+
+fn withdraw(c: &mut HeadlessClient, confirmation_type: i32, context_id: u32) {
+    c.when(Inbound::message(
+        &dereth_protocol::comms::CharacterConfirmationDone {
+            confirmation_type,
+            context_id,
+        },
+    ));
+}
+
+/// A fellowship invitation the server withdraws closes its box with nothing sent, matched on its
+/// own number: a withdrawal naming another invitation (the server's word to an inviter that
+/// theirs ended) leaves it open and unanswered, and the next invitation opens a box of its own.
+pub fn a_withdrawn_fellowship_invitation_closes_and_sends_nothing() {
+    use dereth_client_runtime::dialogs::Prompt;
+
+    let mut c = HeadlessClient::model();
+    c.given(dereth_testkit::Given::APlayer(PLAYER));
+    let mut dialogs = dereth_client_runtime::dialogs::DialogService::default();
+    let mut boxes = Boxes::default();
+    let invited_by = |boxes: &Boxes, name: &str| {
+        boxes.shown.len() == 1
+            && boxes.shown[0].prompt
+                == Prompt::FellowshipRequest {
+                    name: name.to_owned(),
+                }
+    };
+
+    question(&mut c, 4, 20, "Bob");
+    let sent_on_asking = ask(&mut c, &mut dialogs, &mut boxes);
+    let asked = invited_by(&boxes, "Bob");
+
+    // Another invitation's end: this box stays, and nothing is answered.
+    withdraw(&mut c, 4, 21);
+    let sent_for_another = ask(&mut c, &mut dialogs, &mut boxes);
+    let kept = invited_by(&boxes, "Bob");
+
+    // Its own: the box closes, and no No goes out.
+    withdraw(&mut c, 4, 20);
+    let sent_on_withdrawal = ask(&mut c, &mut dialogs, &mut boxes);
+    let closed = boxes.shown.is_empty();
+
+    // The next invitation opens its own box, and its answer goes out.
+    question(&mut c, 4, 22, "Carol");
+    ask(&mut c, &mut dialogs, &mut boxes);
+    let next = invited_by(&boxes, "Carol");
+    let id = boxes.shown[0].id;
+    boxes.answers.insert(id, Some(true));
+    let answered = ask(&mut c, &mut dialogs, &mut boxes);
+
+    c.assert_behaviour(
+        "fellowship.invitation.a-withdrawn-invitation-closes-and-sends-nothing",
+        move |_| {
+            sent_on_asking.is_empty()
+                && asked
+                && sent_for_another.is_empty()
+                && kept
+                && sent_on_withdrawal.is_empty()
+                && closed
+                && next
+                && answered == vec![(4, 22, 1)]
         },
     );
 }

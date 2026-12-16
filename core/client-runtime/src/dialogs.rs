@@ -5,7 +5,8 @@
 //! a swear, a house payment, `@die`, the vendor's unfinished basket, a pop-up message, a web link
 //! clicked in chat, a journey that would leave the Training Academy -- arrive as queues on [`crate::interaction::Interaction`]. [`DialogService::service`](crate::dialogs::DialogService::service) turns them into
 //! [`Question`](crate::dialogs::Question)s, runs each answer's rule when the player answers, and answers **No** on the way
-//! out when the server withdraws a question it asked. What a question looks like, and how a UI
+//! out when the server withdraws one of its own questions or a swear; a fellowship invitation it
+//! withdraws closes with nothing sent. What a question looks like, and how a UI
 //! queues several of them, is the front end's: it implements [`DialogPresenter`](crate::dialogs::DialogPresenter).
 //!
 //! The order of [`DialogService::service`](crate::dialogs::DialogService::service) is the client's own, step for step, and it is one
@@ -121,7 +122,8 @@ enum Rule {
     },
     /// A patron asked to accept a swear: answered either way.
     AcceptSwear { context_id: u32 },
-    /// A fellowship invitation: answered either way.
+    /// A fellowship invitation: answered either way, and closed unanswered when the server
+    /// withdraws it.
     FellowshipRequest { context_id: u32 },
     /// `@die`: a yes dies.
     Die,
@@ -291,12 +293,18 @@ impl DialogService {
             ui.close(id);
             self.open.retain(|(q, _)| *q != id);
         }
-        // **The server's withdrawal.** It closes the question while the slot is still set, so
-        // the close answers **No** on the way out: a server that withdraws one of its questions
-        // hears a refusal. A fellowship withdrawal matches on the type alone, any context.
+        // **The server's withdrawal**, matched on the question's type and number. One of the
+        // server's own questions, or a swear, closes while its slot is still set, so the close
+        // answers **No** on the way out: a server that withdraws one hears a refusal. A
+        // fellowship invitation closes with nothing sent: the server has dropped it, and a No
+        // after that only earns a line saying the offer expired. The final client left that
+        // box up instead, answering a question already gone at the next click and showing no
+        // later invitation meanwhile (`CD-fellowship-invitation-closes-when-withdrawn`).
         for (confirmation_type, context_id) in aborts {
             let found = self.open.iter().position(|(_, r)| match *r {
-                Rule::FellowshipRequest { .. } => confirmation_type == 4,
+                Rule::FellowshipRequest { context_id: c } => {
+                    confirmation_type == 4 && c == context_id
+                }
                 Rule::ServerConfirmation {
                     confirmation_type: t,
                     context_id: c,
@@ -309,12 +317,9 @@ impl DialogService {
                 continue;
             };
             let (id, rule) = self.open[at].clone();
-            // The context answered with is the slot's, not the withdrawal's.
-            let answered_context = match rule {
-                Rule::FellowshipRequest { context_id } => context_id,
-                _ => context_id,
-            };
-            interaction.confirm_server_confirmation(confirmation_type, answered_context, false);
+            if !matches!(rule, Rule::FellowshipRequest { .. }) {
+                interaction.confirm_server_confirmation(confirmation_type, context_id, false);
+            }
             interaction.stats.confirmations_aborted += 1;
             ui.close(id);
             self.open.retain(|(q, _)| *q != id);
@@ -775,6 +780,108 @@ mod tests {
             (e.by, e.yes),
             (dereth_client_model::questions::Ender::Player, Some(false))
         );
+    }
+
+    /// `m` arriving from the server, handled as the client handles each message.
+    fn arrives<M: dereth_protocol::Message>(
+        inter: &mut Interaction,
+        world: &mut dereth_client_model::World,
+        m: &M,
+    ) {
+        let mut blob = M::OPCODE.0.to_le_bytes().to_vec();
+        blob.extend(dereth_protocol::write_body(m).expect("it encodes"));
+        let e = dereth_client_net::client_session::SessionEvent::UiEvent {
+            opcode: M::OPCODE,
+            blob,
+        };
+        crate::interaction::apply_events_at_boundary(inter, &[e], world, None, &mut |_, _, _| {});
+    }
+
+    /// The server withdraws fellowship invitation `context`.
+    fn withdrawn(context: u32) -> dereth_protocol::comms::CharacterConfirmationDone {
+        dereth_protocol::comms::CharacterConfirmationDone {
+            confirmation_type: 4,
+            context_id: context,
+        }
+    }
+
+    /// The answers to the server's questions sent since the last call: type, number, answer.
+    fn sent(inter: &mut Interaction) -> Vec<(i32, u32, i32)> {
+        inter
+            .take_pending_requests()
+            .into_iter()
+            .filter_map(|r| match r {
+                dereth_client_model::Request::ConfirmationResponse(m) => {
+                    Some((m.confirmation_type, m.context_id, m.accepted))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Behaviour: fellowship.invitation.a-withdrawn-invitation-closes-and-sends-nothing
+    #[test]
+    fn a_fellowship_invitation_the_server_withdraws_closes_its_box_and_sends_nothing() {
+        let (mut inter, mut world, mut service, mut boxes) = invited(false);
+        assert_eq!(boxes.shown.len(), 1);
+        arrives(&mut inter, &mut world, &withdrawn(0x95));
+        service.service(Some(&mut boxes), &mut inter, &mut world, LocalTime(2.0));
+        assert!(boxes.shown.is_empty(), "the box closed");
+        assert!(sent(&mut inter).is_empty(), "no No sent");
+        assert_eq!(inter.stats.confirmations_answered, 0);
+        assert_eq!(inter.stats.confirmations_aborted, 1);
+        let e = world.character_questions.ended.back().expect("ended");
+        assert_eq!(
+            (e.context, e.by, e.yes),
+            (0x95, dereth_client_model::questions::Ender::Server, None)
+        );
+    }
+
+    /// Behaviour: fellowship.invitation.a-withdrawn-invitation-closes-and-sends-nothing
+    #[test]
+    fn a_withdrawal_naming_another_invitation_leaves_the_box_and_its_question_open() {
+        let mut game = invited(false);
+        {
+            let (inter, world, service, boxes) = &mut game;
+            arrives(inter, world, &withdrawn(0x77));
+            service.service(Some(boxes), inter, world, LocalTime(2.0));
+            assert_eq!(boxes.shown.len(), 1, "the box stays");
+            assert!(sent(inter).is_empty(), "nothing sent");
+            assert!(world.character_questions.get(0x95).is_some());
+            assert_eq!(inter.stats.confirmations_aborts_unmatched, 1);
+        }
+        answer(&mut game, Some(true));
+        assert_eq!(sent(&mut game.0), [(4, 0x95, 1)], "still answered");
+    }
+
+    /// Behaviour: fellowship.invitation.a-withdrawn-invitation-closes-and-sends-nothing
+    #[test]
+    fn a_new_invitation_after_a_withdrawal_opens_its_own_box() {
+        let mut game = invited(false);
+        {
+            let (inter, world, service, boxes) = &mut game;
+            arrives(inter, world, &withdrawn(0x95));
+            service.service(Some(boxes), inter, world, LocalTime(2.0));
+            arrives(
+                inter,
+                world,
+                &dereth_protocol::comms::CharacterConfirmationRequest {
+                    confirmation_type: 4,
+                    context_id: 0x96,
+                    text: "Carol".to_owned(),
+                },
+            );
+            service.service(Some(boxes), inter, world, LocalTime(3.0));
+            assert_eq!(boxes.shown.len(), 1);
+            assert_eq!(
+                boxes.shown[0].prompt,
+                Prompt::FellowshipRequest {
+                    name: "Carol".to_owned()
+                }
+            );
+        }
+        answer(&mut game, Some(true));
+        assert_eq!(sent(&mut game.0), [(4, 0x96, 1)]);
     }
 
     /// A game where the player has clicked each of `urls` in chat, its dialog service, and the

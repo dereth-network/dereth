@@ -683,6 +683,73 @@ fn a_question_the_server_takes_back_is_not_answered_or_taken_back_again() {
     );
 }
 
+/// The server takes back a fellowship invitation the game shows in its own box, which the client
+/// leaves up: with the client fix `fellowship-withdrawal` on, the host closes that box the client's
+/// own way, once, and nothing is sent; off, the box is left as the client leaves it. A take-back
+/// naming another invitation (the server's word to an inviter that theirs ended) closes nothing,
+/// and doesn't end this one for the plugins.
+/// Behaviour: plugins.retail.the-fellowship-withdrawal-fix-closes-a-taken-back-invitations-box-and-sends-nothing
+#[test]
+fn switched_on_a_fellowship_invitation_the_server_takes_back_has_its_box_closed_and_nothing_sent() {
+    for on in [true, false] {
+        let table = Table::built_in().expect("the table");
+        let hooks = with_answerer(&table);
+        hooks
+            .lock()
+            .expect("the hooks")
+            .as_mut()
+            .expect("hooks")
+            .fellowship_withdrawal(on);
+        let mut client = Fake::new(&hooks);
+        client.screen = Some(screen(&table, "in_world"));
+        on_frame(&hooks, &mut client, 0.0);
+        let mut r = replay_to(&hooks, &mut client, "early-inventory-and-casting", USE);
+        ask(
+            &hooks,
+            &mut r,
+            4,
+            0x95,
+            "Bob invites you to join his fellowship.",
+        );
+        assert!(!on_question(&hooks, 4, 0x95, r.time + 0.1));
+        client.fellowship_box_for = Some(0x95);
+        let mut now = frames(&hooks, &mut client, r.time, 1);
+        take_log(&hooks);
+
+        // Another invitation's end: no box closes, and this one is still open.
+        take_back(&hooks, &mut r, 4, 0x77);
+        now = frames(&hooks, &mut client, now, 1);
+        assert!(client.taken_back.is_empty(), "on {on}");
+        assert_eq!(client.fellowship_box_for, Some(0x95), "on {on}");
+        assert!(
+            !client.chat.iter().any(|l| l == "ended 149 server"),
+            "on {on}: {:?}",
+            client.chat
+        );
+
+        // This one's: its box closes with the fix on, and nothing is sent either way.
+        take_back(&hooks, &mut r, 4, 0x95);
+        frames(&hooks, &mut client, now, 2);
+        assert!(answers(&client).is_empty(), "on {on}");
+        assert!(
+            client.chat.iter().any(|l| l == "ended 149 server"),
+            "on {on}: {:?}",
+            client.chat
+        );
+        let log = take_log(&hooks).join("\n");
+        let closed = "question 149 (kind 4): taken back by the server, the game's box closed";
+        if on {
+            assert_eq!(client.taken_back, [(4, 0x95)]);
+            assert_eq!(client.fellowship_box_for, None);
+            assert!(log.contains(closed), "{log}");
+        } else {
+            assert!(client.taken_back.is_empty());
+            assert_eq!(client.fellowship_box_for, Some(0x95));
+            assert!(!log.contains(closed), "{log}");
+        }
+    }
+}
+
 /// A question of a kind no plugin may answer (a craft question the player's own combine caused)
 /// isn't kept: the plugins don't hear it, an answer to it is refused, and nothing is sent or
 /// taken back.

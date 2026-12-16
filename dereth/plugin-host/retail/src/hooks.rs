@@ -102,7 +102,9 @@ pub trait Client {
     fn end_client(&mut self);
     /// Take back the question of kind `kind` and number `context` put to the character, as the
     /// client does when the server withdraws it (`question-taken-back`): the client's own boxes
-    /// for it close, and nothing is sent. Whether the client's way to was found.
+    /// for it close, and nothing is sent. Whether the client's way to was found; for a fellowship
+    /// invitation, whose box the client closes its own way only while it is that question's,
+    /// whether it was closed.
     fn take_back_question(&mut self, kind: u32, context: u32) -> bool {
         let _ = (kind, context);
         false
@@ -460,6 +462,8 @@ pub struct Hooks {
     /// The client fix `close-on-disconnect`: whether it is on, since when the client has shown
     /// that screen, how often the host has ended the client on it, and whether it gave up.
     close_on_disconnect: bool,
+    /// The client fix `fellowship-withdrawal`: whether it is on.
+    fellowship_withdrawal: bool,
     /// The client fix `view-fit`: whether it is on, the character its view fit is for and its
     /// state, and when it looks next.
     view_fit_on: bool,
@@ -657,6 +661,9 @@ struct Work {
     /// The questions put to the character a plugin answered, each its kind and number: the game's
     /// box for each, to close the client's own way.
     answered: Vec<(i32, u32)>,
+    /// The fellowship invitations the server took back, by number: the game's box for each, to
+    /// close the client's own way (the client fix `fellowship-withdrawal`).
+    withdrawn: Vec<u32>,
     /// A test's client entering the world: its last input set to the game's clock now.
     touch: Option<f64>,
     /// The plugins' sounds, decoded, to play.
@@ -747,6 +754,7 @@ impl Hooks {
             quitting: false,
             disconnected,
             close_on_disconnect: false,
+            fellowship_withdrawal: false,
             view_fit_on: false,
             view_fit: None,
             view_fit_next: 0.0,
@@ -937,6 +945,14 @@ impl Hooks {
     /// sixty the host says it gave up.
     pub fn close_on_disconnect(&mut self, on: bool) {
         self.close_on_disconnect = on;
+    }
+
+    /// Close the fellowship invitation's box when the server takes its question back (the client
+    /// fix `fellowship-withdrawal`): the client leaves it up, so a later click answers a question
+    /// that is gone, and the panel makes no box for a later invitation while it is up. The box of
+    /// that question alone is closed, and nothing is sent.
+    pub fn fellowship_withdrawal(&mut self, on: bool) {
+        self.fellowship_withdrawal = on;
     }
 
     /// Put the 3D view back after a display shrink the host saw (the client fix `view-fit`,
@@ -1195,6 +1211,7 @@ impl Hooks {
         // The session first: the frame's messages; then the client's selection, which the player
         // may have changed.
         self.game.apply(now);
+        let withdrawn = self.withdrawn_invitations();
         self.window_placed(window);
         if self.questions_shown {
             self.game.forget_plugins_questions();
@@ -1451,6 +1468,7 @@ impl Hooks {
                 session,
                 actions,
                 keys,
+                withdrawn,
                 touch: self.touch.take(),
                 ..Work::default()
             };
@@ -1796,9 +1814,26 @@ impl Hooks {
             actions,
             keys,
             answered: self.boxes_to_close(now),
+            withdrawn,
             touch: self.touch.take(),
             sounds: std::mem::take(&mut frame.sounds),
         }
+    }
+
+    /// The fellowship invitations the server took back since the last frame, by number, whose game
+    /// box is to close now (the client fix `fellowship-withdrawal`; none while it is off). The
+    /// client closes its other boxes itself. Each is matched by its number alone, so the server's
+    /// word to an inviter that their own invitation ended touches no box of theirs.
+    fn withdrawn_invitations(&mut self) -> Vec<u32> {
+        let taken_back = self.game.take_confirmation_aborts();
+        if !self.fellowship_withdrawal {
+            return Vec::new();
+        }
+        taken_back
+            .into_iter()
+            .filter(|&(kind, _)| kind == FELLOWSHIP)
+            .map(|(_, context)| context)
+            .collect()
     }
 
     /// The questions a plugin answered whose game box is to close now: each once the client's own
@@ -2257,6 +2292,18 @@ pub fn on_frame(hooks: &Mutex<Option<Hooks>>, client: &mut dyn Client, now: f64)
         };
         if let Some(h) = lock(hooks).as_mut() {
             h.log.push(line);
+        }
+    }
+    // The client fix `fellowship-withdrawal`: the server took a fellowship invitation back, and
+    // the game's box for it, which the client leaves up, closes the client's own way with nothing
+    // sent. The client closes it only while its box is that invitation's.
+    for &context in &work.withdrawn {
+        if client.take_back_question(FELLOWSHIP.unsigned_abs(), context) {
+            if let Some(h) = lock(hooks).as_mut() {
+                h.log.push(format!(
+                    "question {context} (kind {FELLOWSHIP}): taken back by the server, the game's box closed"
+                ));
+            }
         }
     }
     // A test's client entering the world: its last input set to the game's clock, as a player's
@@ -2905,6 +2952,9 @@ const LOG_OFF: u32 = 0xF653;
 /// How long the host waits for the client's own box of a question a plugin answered before it
 /// came, to close it, in seconds.
 const BOX_WAIT: f64 = 10.0;
+
+/// A fellowship invitation's kind of question.
+const FELLOWSHIP: i32 = 4;
 
 /// How long the client lets a character in the world go without a key, button or mouse move
 /// before it logs it off by itself: twenty minutes, in seconds.

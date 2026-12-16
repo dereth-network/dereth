@@ -169,6 +169,7 @@
     { name: "close-on-disconnect", label: "Close when the server is gone", on: false },
     { name: "full-screen-fallback", label: "Use a window when full screen fails", on: true },
     { name: "view-fit", label: "Keep the 3D view's size", on: true },
+    { name: "fellowship-withdrawal", label: "Close expired fellowship invitations", on: true },
   ];
   const retailFixes = {};
   let download = null;

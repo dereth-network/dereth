@@ -11,7 +11,8 @@
 //!   own bytes, left as it is when it holds the fix already (ours, or another patcher's), and left
 //!   alone, with a line in the host's log, when it holds anything else ([`plan`]). A fix switched
 //!   off changes nothing. `full-screen-fallback` is [`crate::fullscreen`]'s, `view-fit`
-//!   [`crate::viewfit`]'s, and `close-on-disconnect` the host's own frames'.
+//!   [`crate::viewfit`]'s, and `close-on-disconnect` and `fellowship-withdrawal` the host's own
+//!   frames'.
 //!
 //! The palette fix follows the leak eriknihlen found and published (see `THIRD-PARTY.md`).
 

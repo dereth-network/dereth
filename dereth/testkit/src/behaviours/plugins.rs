@@ -4648,6 +4648,20 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.retail.the-fellowship-withdrawal-fix-closes-a-taken-back-invitations-box-and-sends-nothing",
+        says: "When the server takes back a fellowship invitation, the retail client leaves its \
+               box up: a later click answers a question that is gone, and while it is up a new \
+               invitation gets no box. With the client fix fellowship-withdrawal, on unless the \
+               player turns it off, the host closes that invitation's box the client's own way \
+               when the server takes it back, and nothing is sent. A take-back naming another \
+               invitation closes nothing.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1881-RETAIL-FELLOWSHIP-WITHDRAWAL"),
+        station: "dereth-plugin-host-retail::cpu::questions::switched_on_a_fellowship_invitation_the_server_takes_back_has_its_box_closed_and_nothing_sent",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.retail.the-full-screen-fallback-goes-windowed-where-exclusive-full-screen-is-refused",
         says: "Where the system refuses the retail client exclusive full screen, the client gives \
                up with a graphics error and quits. With the client fix full-screen-fallback, on \

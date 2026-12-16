@@ -645,6 +645,16 @@ pub static DIVERGENCES: &[Divergence] = &[
         why: "A client visiting Launch worlds should not advertise stamina, regeneration or resistance benefits absent from those worlds.",
     },
     Divergence {
+        id: "CD-fellowship-invitation-closes-when-withdrawn",
+        title: "A fellowship invitation that runs out closes",
+        change: "When the server withdraws a fellowship invitation, as it does when the player \
+                 lets it run out, its box closes and nothing is sent; the next invitation shows a \
+                 box of its own. The final client left the box up: a later click answered an \
+                 invitation already gone, and while it was up later invitations showed no box.",
+        why: "An invitation the player let run out no longer hides the next one, and no \
+              answer goes out for it after the server has dropped it.",
+    },
+    Divergence {
         id: "CD-horizon-status-bars",
         title: "Horizon's status bars in its own colors or the original game's",
         change: "Under the Horizon interface, the health, stamina and mana bars of its parameter \
