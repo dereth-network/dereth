@@ -2370,9 +2370,17 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
             .or_else(|| refused(frame, &[t]).map(Err))
             .or_else(|| {
                 // The client invites only a player it knows, into a fellowship the character is
-                // in; any other recruit it sends nothing for.
-                let sendable = w.fellowship.is_some() && weenie(t).is_some_and(|x| x.is_player());
-                (s.frames == 1 && !sendable).then(|| Err(CLIENT_REFUSED.to_owned()))
+                // in; any other recruit it sends nothing for, and the failure names the check
+                // that stopped it.
+                let why = w
+                    .fellowship
+                    .is_none()
+                    .then_some("not in a fellowship")
+                    .or((!weenie(t).is_some_and(|x| x.is_player())).then_some("not a player"));
+                match why {
+                    Some(why) if s.frames == 1 => Some(Err(format!("{CLIENT_REFUSED} ({why})"))),
+                    _ => None,
+                }
             }),
         Kind::FellowshipDismiss(t) => (!view
             .fellowship()
@@ -2384,13 +2392,22 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
             .then_some(Ok(Value::Nil))
             .or_else(|| {
                 // The client hands the leadership only to another member of the character's
-                // fellowship; for anyone else it sends nothing.
-                let sendable = w
+                // fellowship; for anyone else it sends nothing, and the failure names the check
+                // that stopped it.
+                let why = w
                     .fellowship
-                    .as_ref()
-                    .is_some_and(|f| f.members.contains_key(&t))
-                    && player != Some(t);
-                (s.frames == 1 && !sendable).then(|| Err(CLIENT_REFUSED.to_owned()))
+                    .is_none()
+                    .then_some("not in a fellowship")
+                    .or((player == Some(t)).then_some("the character itself"))
+                    .or((!w
+                        .fellowship
+                        .as_ref()
+                        .is_some_and(|f| f.members.contains_key(&t)))
+                    .then_some("not a member"));
+                match why {
+                    Some(why) if s.frames == 1 => Some(Err(format!("{CLIENT_REFUSED} ({why})"))),
+                    _ => None,
+                }
             }),
         Kind::FellowshipOpenness => {
             let now = view.fellowship().map(|f| f.open_fellow);

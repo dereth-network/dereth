@@ -61,6 +61,32 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.actions.a-fellowship-leadership-the-client-would-not-send-fails-naming-the-check-that-stopped-it",
+        says: "A plugin's fellowship leadership the client's own checks would not send fails at \
+               once as \"refused by the client\" with nothing sent, naming the check that stopped \
+               it: with the character in no fellowship, \"(not in a fellowship)\"; of the \
+               character itself, \"(the character itself)\"; of one not in the character's \
+               fellowship, \"(not a member)\".",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-FELLOWSHIP-LEADERSHIP"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_fellowship_leadership_the_client_would_not_send_fails_naming_the_check_that_stopped_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.actions.a-fellowship-recruit-the-client-would-not-send-fails-naming-the-check-that-stopped-it",
+        says: "A plugin's fellowship recruit the client's own checks would not send fails at once \
+               as \"refused by the client\" with nothing sent, naming the check that stopped it: \
+               with the character in no fellowship, \"(not in a fellowship)\"; of a target the \
+               client does not know as a player, whether out of sight or one the world holds that \
+               is not a player, \"(not a player)\".",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-FELLOWSHIP-RECRUIT"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_fellowship_recruit_the_client_would_not_send_fails_naming_the_check_that_stopped_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.actions.a-friend-add-of-a-name-no-character-has-fails-with-the-servers-words",
         says: "A plugin's friend add of a name no character has fails with the server's own \
                words, \"refused (That character does not exist.)\", whether the server says them \

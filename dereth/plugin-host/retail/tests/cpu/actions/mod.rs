@@ -105,10 +105,10 @@ fn the_fellowships_actions_go_out_as_the_retail_clients_own_bytes() {
 }
 
 /// A fellowship action the client's own checks would not send fails at once as `refused by the
-/// client`, with nothing sent, never waiting out its time: a recruit while the character is in no
-/// fellowship, a recruit of a player the client doesn't know (someone out of sight), and the
-/// leadership handed to someone not in the fellowship. A recruit of a player it knows, in a
-/// fellowship, goes.
+/// client` with the check that stopped it in brackets, with nothing sent, never waiting out its
+/// time: a recruit while the character is in no fellowship, a recruit of a player the client
+/// doesn't know (someone out of sight), and the leadership handed to someone not in the
+/// fellowship. A recruit of a player it knows, in a fellowship, goes.
 /// Behaviour: plugins.retail.a-plugins-action-goes-out-through-the-clients-own-sender
 #[test]
 fn a_fellowship_action_the_client_would_not_send_fails_at_once_as_refused_by_the_client() {
@@ -148,13 +148,11 @@ fn a_fellowship_action_the_client_would_not_send_fails_at_once_as_refused_by_the
         match (b.dir, action_of(b)) {
             (Direction::ServerToClient, _) => on_message(&hooks, &b.payload),
             (_, Some(CREATE)) => {
-                // In no fellowship yet: a recruit is refused by the client.
+                // In no fellowship yet: a recruit fails saying the character is in none.
                 let chat = refused(&hooks, &mut client, &format!("/frecruit {target}"), t);
-                assert!(
-                    chat.iter()
-                        .any(|l| l == "failed social.fellowship_recruit refused by the client"),
-                    "{chat:?}"
-                );
+                let failed =
+                    "failed social.fellowship_recruit refused by the client (not in a fellowship)";
+                assert!(chat.iter().any(|l| l == failed), "{chat:?}");
                 let mut body = unpack_action(&b.payload).expect("an action").body;
                 let name = FellowshipCreate::read(&mut body).expect("a create").name;
                 late = act(&hooks, &mut client, &format!("/fcreate {name}"), t + 0.5, 1);
@@ -168,17 +166,22 @@ fn a_fellowship_action_the_client_would_not_send_fails_at_once_as_refused_by_the
     }
     let t = seconds(&blobs[first_recruit]).max(late);
     // In a fellowship: a player the client doesn't know, and the leadership to a non-member.
-    for (line, action) in [
-        (format!("/frecruit {unknown}"), "social.fellowship_recruit"),
-        (format!("/fleader {unknown}"), "social.fellowship_leader"),
-        (format!("/fleader {target}"), "social.fellowship_leader"),
+    for (line, failed) in [
+        (
+            format!("/frecruit {unknown}"),
+            "failed social.fellowship_recruit refused by the client (not a player)",
+        ),
+        (
+            format!("/fleader {unknown}"),
+            "failed social.fellowship_leader refused by the client (not a member)",
+        ),
+        (
+            format!("/fleader {target}"),
+            "failed social.fellowship_leader refused by the client (not a member)",
+        ),
     ] {
         let chat = refused(&hooks, &mut client, &line, t);
-        assert!(
-            chat.iter()
-                .any(|l| *l == format!("failed {action} refused by the client")),
-            "{line}: {chat:?}"
-        );
+        assert!(chat.iter().any(|l| *l == failed), "{line}: {chat:?}");
     }
     // A player it knows: the recruit goes.
     let before = client.actions.len();
