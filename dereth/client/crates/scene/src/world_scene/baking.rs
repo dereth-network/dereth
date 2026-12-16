@@ -1534,7 +1534,7 @@ impl SceneDraw {
             return;
         };
         let RoomsOut {
-            draws,
+            mut draws,
             lights,
             statics,
             emitters,
@@ -1549,6 +1549,14 @@ impl SceneDraw {
             }
             e.body = None;
             b.emitters.push(e);
+        }
+        // Their statics' drawn buffers put together at the levels their placements stand at.
+        // The block's levels chosen next put together only the rooms whose levels change, so a
+        // room made since, whose statics all stand at the level they were made at, would
+        // otherwise draw none of the statics that degrade.
+        for d in &mut draws {
+            assemble_batches(&mut d.statics, &d.degrade);
+            assemble_batches(&mut d.statics_blended, &d.degrade);
         }
         b.env_cells.extend(draws);
         b.cell_lights.extend(lights);

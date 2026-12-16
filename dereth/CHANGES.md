@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 - Headless: no longer stays in portal space after logging in.
+- Fixed furniture sometimes missing from dungeon and building rooms.
 
 ## 0.5.7 (2026-12-15)
 - New Dereth's towns and portals now appear on the map and in the Navigator.

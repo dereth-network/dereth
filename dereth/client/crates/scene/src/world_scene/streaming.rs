@@ -2391,6 +2391,37 @@ impl SceneDraw {
             .map_or(0, |c| c.statics.len() + c.statics_blended.len())
     }
 
+    /// Each draw batch of one interior cell's baked objects, for the tests: the bytes of vertices
+    /// it draws, the bytes of its geometry at the levels its placements stand at, and the
+    /// picture it draws with.
+    #[must_use]
+    pub fn cell_static_draws(&self, cell: CellId) -> Vec<(usize, usize, Option<TextureSlot>)> {
+        self.blocks
+            .values()
+            .flat_map(|b| &b.env_cells)
+            .filter(|c| c.id == cell)
+            .flat_map(|c| {
+                c.statics.iter().chain(&c.statics_blended).map(|b| {
+                    let at_levels = if b.chunks.is_empty() {
+                        b.vertices.len()
+                    } else {
+                        b.chunks
+                            .iter()
+                            .filter(|k| {
+                                k.placement == NO_PLACEMENT
+                                    || c.degrade
+                                        .get(k.placement as usize)
+                                        .is_some_and(|p| p.level == k.level)
+                            })
+                            .map(|k| (k.end - k.start) as usize)
+                            .sum()
+                    };
+                    (drawn_vertices(b).len(), at_levels, b.texture)
+                })
+            })
+            .collect()
+    }
+
     /// Project a target's selection sphere for `VividTargetIndicator`.
     /// This uses the setup selection sphere, not a part's drawing sphere or the
     /// selected-part visibility latch. The default-view setup deliberately ignores portals.

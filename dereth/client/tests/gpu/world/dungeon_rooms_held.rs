@@ -1,8 +1,11 @@
 //! A dungeon's rooms drawn as they are held, room to room: a walk through Drudge Hideout's
 //! portals to its far end and back. The rooms the player may step into next made ahead change no room held or
 //! drawn and no pixel, and spare the step's frame the making; and a room taken in on a step brings
-//! its furniture's bodies, which go with it when it is let go.
-//! Fixture: the retail dats' Drudge Hideout (landblock 0x019E) and a hardware device.
+//! its furniture's bodies, which go with it when it is let go. A long walk through Holtburg's
+//! dungeon and back draws the furniture of every room it takes in, those made again on the way
+//! back included.
+//! Fixture: the retail dats' Drudge Hideout (landblock 0x019E) and Holtburg's dungeon (0x01F6), and
+//! a hardware device.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -68,7 +71,16 @@ fn frame(
 
 /// A walk from 0x0114 through the hideout's portals to the room the most portals away and back.
 fn path(store: &RetailDatStore) -> (Vec<CellId>, Vec<dereth_world_data::env_cells::DecodedCell>) {
-    let decoded = dereth_world_data::env_cells::EnvCellLoader::new().load_block(store, DRUDGE);
+    path_in(store, DRUDGE, START)
+}
+
+/// A walk from `start` through block `block`'s portals to the room the most portals away and back.
+fn path_in(
+    store: &RetailDatStore,
+    block: u16,
+    start: CellId,
+) -> (Vec<CellId>, Vec<dereth_world_data::env_cells::DecodedCell>) {
+    let decoded = dereth_world_data::env_cells::EnvCellLoader::new().load_block(store, block);
     let neighbours = |c: CellId| -> Vec<CellId> {
         decoded
             .iter()
@@ -85,9 +97,9 @@ fn path(store: &RetailDatStore) -> (Vec<CellId>, Vec<dereth_world_data::env_cell
     };
     // Breadth first from the start: each room's way back.
     let mut from: std::collections::BTreeMap<CellId, CellId> = std::collections::BTreeMap::new();
-    let mut todo = std::collections::VecDeque::from([START]);
-    let mut last = START;
-    from.insert(START, START);
+    let mut todo = std::collections::VecDeque::from([start]);
+    let mut last = start;
+    from.insert(start, start);
     while let Some(c) = todo.pop_front() {
         last = c;
         for n in neighbours(c) {
@@ -109,7 +121,7 @@ fn path(store: &RetailDatStore) -> (Vec<CellId>, Vec<dereth_world_data::env_cell
     there.reverse();
     let mut out = there.clone();
     out.extend(there.iter().rev().skip(1).copied());
-    out.push(START);
+    out.push(start);
     (out, decoded)
 }
 
@@ -320,4 +332,106 @@ fn a_room_taken_in_has_its_furniture_solid_and_one_let_go_takes_it_away() {
         before = after;
     }
     assert!(taken > 0 && let_go > 0, "taken in {taken}, let go {let_go}");
+}
+
+/// Holtburg's dungeon, and the room its portal in Holtburg leads to.
+const HOLTBURG_DUNGEON: u16 = 0x01F6;
+const HOLTBURG_DUNGEON_IN: CellId = CellId(0x01F6_0289);
+/// Seconds a step of the long walk takes: over the walk, far longer than a room let go is kept.
+const SECONDS_A_STEP: f64 = 5.0;
+/// Frames run after each step of the long walk.
+const FRAMES_A_LONG_STEP: usize = 4;
+
+/// Behaviour: world.landblock-detail.a-room-taken-in-brings-its-furniture-and-lets-it-go-with-the-room
+///
+/// **A room taken in draws its furniture, and so does one taken in again after a long trip.** A
+/// walk from Holtburg's dungeon's way in to its far end and back, a few seconds a room, so that the
+/// rooms let go near the way in are freed before the walk comes back to them and are made again:
+/// after every step, each batch of furniture in every room held draws its geometry at the levels
+/// its pieces stand at, with a picture the device holds. Walked with the next rooms made ahead and
+/// with each made on the step's frame.
+#[test]
+fn rooms_taken_in_draw_their_furniture_after_a_long_trip_and_back() {
+    let _gpu = crate::common::gpu_lock();
+    let store = store();
+    let (steps, decoded) = path_in(&store, HOLTBURG_DUNGEON, HOLTBURG_DUNGEON_IN);
+    let way_in = Position::new(
+        HOLTBURG_DUNGEON_IN,
+        Frame::new(middle(&decoded, HOLTBURG_DUNGEON_IN), Quat::IDENTITY),
+    );
+    for ahead in [true, false] {
+        let mut gpu = crate::common::test_gpu(320, 240);
+        let cfg = SceneConfig {
+            landblock: HOLTBURG_DUNGEON,
+            start_cell: Some(HOLTBURG_DUNGEON_IN),
+            particles: false,
+            rooms_made_ahead: ahead,
+            ..SceneConfig::default()
+        };
+        let mut scene = WorldScene::load(&store, &mut gpu, cfg).expect("the scene loads");
+        let region = dereth_world_data::landblock::load_region(&store).expect("the region");
+        scene
+            .attach_character(&store, &region, &mut gpu)
+            .expect("the body is created");
+        let mut stream = ObjectStream::new();
+        let mut t = 1000.0;
+        let mut not_drawn = Vec::new();
+        let mut furnished_on_return = 0;
+        let walk = std::iter::once(way_in).chain(
+            steps
+                .iter()
+                .map(|&c| Position::new(c, Frame::new(middle(&decoded, c), Quat::IDENTITY))),
+        );
+        for (i, at) in walk.enumerate() {
+            t += SECONDS_A_STEP;
+            scene
+                .character
+                .as_mut()
+                .expect("a body")
+                .set_position_simple(at);
+            for _ in 0..FRAMES_A_LONG_STEP {
+                frame(&store, &mut gpu, &mut scene, &mut stream, &mut t);
+            }
+            let land = scene.character.as_ref().expect("a body").land();
+            for room in land.held_rooms() {
+                let draws = scene.draw.cell_static_draws(room);
+                if i == steps.len() {
+                    furnished_on_return += draws.iter().filter(|d| d.1 > 0).count();
+                }
+                for (drawn, at_levels, texture) in draws {
+                    let live = texture.is_none_or(|s| gpu.texture_mip_levels(s).is_some());
+                    if drawn != at_levels || !live {
+                        not_drawn.push((i, room, drawn, at_levels, live));
+                    }
+                }
+            }
+        }
+        let s = &scene.draw.stats;
+        eprintln!(
+            "made ahead {ahead}: {} steps; rooms put in made ahead {}, made on the frame {}, kept \
+             {}; {} links given back; {furnished_on_return} batches of furniture held on return; \
+             {} batches not drawn as they stand, {} of them on return",
+            steps.len(),
+            s.rooms_drawn_made_ahead,
+            s.rooms_held_for_the_player,
+            s.rooms_drawn_back,
+            s.block_texture_releases,
+            not_drawn.len(),
+            not_drawn.iter().filter(|n| n.0 == steps.len()).count()
+        );
+        assert!(
+            s.block_texture_releases > 0,
+            "the premise: rooms let go were freed on the walk"
+        );
+        assert!(
+            furnished_on_return > 0,
+            "the premise: the rooms held back at the way in are furnished"
+        );
+        assert!(
+            not_drawn.is_empty(),
+            "made ahead {ahead}: furniture not drawn as it stands, (step, room, bytes drawn, bytes \
+             at its levels, picture held): {:x?}",
+            &not_drawn[..not_drawn.len().min(12)]
+        );
+    }
 }

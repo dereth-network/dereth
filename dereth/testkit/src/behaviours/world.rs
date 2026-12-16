@@ -1960,7 +1960,7 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "world.landblock-detail.a-room-taken-in-brings-its-furniture-and-lets-it-go-with-the-room",
-        says: "A room taken in as the player moves has its furniture solid and its scripts \
+        says: "A room taken in as the player moves has its furniture drawn and solid and its scripts \
                playing, and a room let go takes its furniture's bodies with it.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-1661-ROOM-FURNITURE"),
