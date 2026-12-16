@@ -36,6 +36,7 @@ operation, permission, capability, UI node and limit, generated from the code.
 | document | what it covers |
 |---|---|
 | [manifest.md](manifest.md) | `plugin.toml`: a package's identity, entry file, permissions and capabilities, and API versions |
+| [changes.md](changes.md) | what each API version added and changed |
 | [packages.md](packages.md) | folders and zips, a release's hash, installing from a source in the launcher and the browser client, the `dereth-plugin` tool |
 | [sources.md](sources.md) | plugin sources: `plugins.json`, a list of plugins at their latest release, and how a release is checked |
 | [permissions.md](permissions.md) | what a plugin may do, a file the player picks, gestures and automation |

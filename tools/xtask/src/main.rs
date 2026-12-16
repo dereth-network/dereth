@@ -122,7 +122,8 @@ Rules (each a row of `check` or `ci tier0`):
   tier-targets              every dat, corpus, gpu or live test target declares required features
   server-hygiene            the server's source rules (no todo!/unimplemented!, the port header)
   plugin-docs               the plugin spec documents every call, event, capability and action
-                            the API defines, with the version that added it, and nothing else
+                            the API defines, with the version that added it, and nothing else;
+                            the change log names each under its version
   doc                       a check, not a docs build: rustdoc links and doc comments stay correct
                             (every rustdoc warning an error except links to private items). It writes
                             no pages; plain `cargo doc` does

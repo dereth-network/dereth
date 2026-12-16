@@ -1,5 +1,6 @@
 //! `cargo xtask plugin-docs`: the plugin spec documents every call, event, capability and action
-//! the plugin API defines, each with the API version that added it, and nothing the API lacks.
+//! the plugin API defines, each with the API version that added it, and nothing the API lacks; and
+//! its change log names each item under the version that added it.
 //!
 //! What it reads, against the API's schema (`dereth-plugin-api`):
 //!
@@ -10,7 +11,11 @@
 //! * the event tables of `docs/plugins/events.md` (Dereth's) and `docs/plugins/auberean.md`
 //!   (Auberean's): each event's row, its last cell the version;
 //! * the spec's own pages (`docs/plugins/*.md`): each action named there in full, where its
-//!   behavior is described.
+//!   behavior is described;
+//! * the change log, `docs/plugins/changes.md`: a section (`## API 0.N`) for every version from the
+//!   first released to the current, newest first, and in each section's `### Added` every item
+//!   that version added, named in backticks. The first released version's items are left out: it
+//!   is where the log starts, and its section points to the reference.
 //!
 //! An item the schema has and a page lacks, one a page has and the schema lacks, and a version
 //! that differs are each a finding. The pages are generated, so a finding means a page wasn't
@@ -18,7 +23,7 @@
 //! an action. It takes well under a second, so `check` and `ci tier0` run it with the other
 //! whole-repository rules.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use dereth_plugin_api::schema::{self, events};
@@ -106,6 +111,73 @@ fn unnamed_actions(pages: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
+/// The change log's sections, in the page's order: each version (`## API 0.N`) and the names its
+/// `### Added` holds in backticks.
+fn changes_said(text: &str) -> Vec<(ApiVersion, BTreeSet<String>)> {
+    let mut out: Vec<(ApiVersion, BTreeSet<String>)> = Vec::new();
+    let mut in_version = false;
+    let mut in_added = false;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("## ") {
+            in_added = false;
+            let version = rest.strip_prefix("API ").and_then(ApiVersion::parse);
+            in_version = version.is_some();
+            out.extend(version.map(|v| (v, BTreeSet::new())));
+        } else if let Some(rest) = line.strip_prefix("### ") {
+            in_added = in_version && rest.trim() == "Added";
+        } else if let (true, Some((_, names))) = (in_added, out.last_mut()) {
+            names.extend(line.split('`').skip(1).step_by(2).map(str::to_owned));
+        }
+    }
+    out
+}
+
+/// What the change log (`page`) lacks: a section for each version from the first released to
+/// `current`, newest first, and each item added after the first released version in its own
+/// version's `### Added`.
+fn changes_findings(
+    page: &str,
+    current: ApiVersion,
+    items: &[(String, ApiVersion)],
+    said: &[(ApiVersion, BTreeSet<String>)],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let first = ApiVersion::FIRST_RELEASED;
+    let versions: Vec<ApiVersion> = said.iter().map(|(v, _)| *v).collect();
+    for minor in first.minor..=current.minor {
+        let v = ApiVersion::new(current.major, minor);
+        if !versions.contains(&v) {
+            out.push(format!("{page}: no section for API {v}"));
+        }
+    }
+    for v in versions.iter().filter(|v| **v > current || **v < first) {
+        out.push(format!(
+            "{page}: a section for API {v}, outside the API's versions ({first} to {current})"
+        ));
+    }
+    if versions.windows(2).any(|w| w[0] <= w[1]) {
+        out.push(format!(
+            "{page}: the sections are not each a different version, newest first"
+        ));
+    }
+    let added: BTreeMap<ApiVersion, &BTreeSet<String>> =
+        said.iter().map(|(v, names)| (*v, names)).collect();
+    let late: BTreeSet<(ApiVersion, &str)> = items
+        .iter()
+        .filter(|(_, v)| *v != first)
+        .map(|(n, v)| (*v, n.as_str()))
+        .collect();
+    for (v, name) in late.into_iter().rev() {
+        if added.get(&v).is_some_and(|names| !names.contains(name)) {
+            out.push(format!(
+                "{page}: `{name}` ({}) is not in API {v}'s Added",
+                v.added_in()
+            ));
+        }
+    }
+    out
+}
+
 fn named<'a>(items: impl Iterator<Item = (&'a str, ApiVersion)>) -> Vec<(String, ApiVersion)> {
     items.map(|(n, v)| (n.to_owned(), v)).collect()
 }
@@ -162,6 +234,27 @@ pub fn findings(root: &Path) -> Result<Vec<String>, String> {
         ),
         &rows_said(&read("auberean.md")?),
     ));
+    let mut items = named(schema::OPS.iter().map(|o| (o.name, o.since)));
+    items.extend(named(
+        HostCapability::ALL.iter().map(|c| (c.name(), c.since())),
+    ));
+    items.extend(named(schema::ACTIONS.iter().copied()));
+    items.extend(named(
+        events::EVENTS
+            .iter()
+            .chain(events::INTERNAL)
+            .chain(events::STREAM)
+            .chain(events::auberean::SHARED)
+            .chain(events::auberean::OWN)
+            .chain(events::auberean::NOTICES)
+            .map(|e| (e.name, e.since)),
+    ));
+    out.extend(changes_findings(
+        "changes.md",
+        ApiVersion::CURRENT,
+        &items,
+        &changes_said(&read("changes.md")?),
+    ));
     let mut pages = Vec::new();
     for entry in std::fs::read_dir(&dir).map_err(|e| format!("{SPEC}: {e}"))? {
         let path = entry.map_err(|e| format!("{SPEC}: {e}"))?.path();
@@ -184,7 +277,7 @@ pub fn plugin_docs() -> i32 {
     match findings(&crate::util::workspace_root()) {
         Ok(f) if f.is_empty() => {
             println!(
-                "plugin-docs: the spec documents every operation, event, capability and action"
+                "plugin-docs: the spec documents every operation, event, capability and action, and the change log what each version added"
             );
             0
         }
@@ -193,7 +286,7 @@ pub fn plugin_docs() -> i32 {
                 println!("  {line}");
             }
             println!(
-                "plugin-docs: {} finding(s); regenerate the generated pages with DERETH_TEST_GOLDEN=1 (each page's header names its test)",
+                "plugin-docs: {} finding(s); regenerate the generated pages with DERETH_TEST_GOLDEN=1 (each page's header names its test), and write what changes.md lacks by hand",
                 f.len()
             );
             1
@@ -261,6 +354,65 @@ mod tests {
         assert_eq!(
             unnamed_actions(&[("a.md".into(), short)]),
             ["docs/plugins: no page of the spec names the action `trade.close` where it says what it does"]
+        );
+    }
+
+    #[test]
+    fn a_change_log_section_is_its_version_and_the_names_its_added_holds() {
+        let page = "# Changes\n\nSee `x.intro`.\n\n## API 0.9\n\n### Added\n\n- the action `a.one`, and `a.two`'s `field`\n\n### Changed\n\n- `a.old` waits\n\n## API 0.8\n\nNothing added.\n\n## Before\n\n### Added\n\n- `a.none`\n";
+        assert_eq!(
+            changes_said(page),
+            [
+                (
+                    ApiVersion::new(0, 9),
+                    BTreeSet::from(["a.one".into(), "a.two".into(), "field".into()])
+                ),
+                (ApiVersion::new(0, 8), BTreeSet::new()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_missing_version_a_misplaced_one_and_an_item_left_out_are_each_found() {
+        let v = ApiVersion::new;
+        let items = vec![
+            ("a.first".to_owned(), ApiVersion::FIRST_RELEASED),
+            ("a.eight".to_owned(), v(0, 8)),
+            ("a.nine".to_owned(), v(0, 9)),
+            ("b.nine".to_owned(), v(0, 9)),
+        ];
+        let section = |ver, names: &[&str]| {
+            (
+                ver,
+                names
+                    .iter()
+                    .map(|n| (*n).to_owned())
+                    .collect::<BTreeSet<_>>(),
+            )
+        };
+        let whole = [
+            section(v(0, 9), &["a.nine", "b.nine"]),
+            section(v(0, 8), &["a.eight"]),
+            section(v(0, 7), &[]),
+        ];
+        assert!(changes_findings("c.md", v(0, 9), &items, &whole).is_empty());
+        assert_eq!(
+            changes_findings("c.md", v(0, 10), &items, &whole),
+            ["c.md: no section for API 0.10"]
+        );
+        let gaps = [
+            section(v(0, 9), &["a.nine"]),
+            section(v(0, 7), &[]),
+            section(v(0, 11), &[]),
+        ];
+        assert_eq!(
+            changes_findings("c.md", v(0, 9), &items, &gaps),
+            [
+                "c.md: no section for API 0.8",
+                "c.md: a section for API 0.11, outside the API's versions (0.7 to 0.9)",
+                "c.md: the sections are not each a different version, newest first",
+                "c.md: `b.nine` (API 0.9) is not in API 0.9's Added",
+            ]
         );
     }
 

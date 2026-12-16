@@ -207,6 +207,8 @@ use an addition to a capability with no name of its own, it raises its `api`.
 
 ### What each version added
 
+In brief; [changes.md](changes.md) has each version's additions and changes in full.
+
 | version | what it added |
 |---|---|
 | 0.7 | the first released API |
