@@ -14,6 +14,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+## 0.6.1 (2026-12-16)
+
 ## 0.6.0 (2026-12-15)
 - Items a world update removes are now replaced or refunded, with a note saying why.
 - Launch worlds: a new character's first login opens the Welcome Letter.
