@@ -11,6 +11,7 @@ release's own section, dated, and opens a new empty one in the same commit as th
 refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
+- An exported Launch world's README now names the Infiltration data files it plays on.
 
 ## 0.3.7 (2026-12-15)
 - Kept in step with Dereth 0.5.6; no new editor features.
