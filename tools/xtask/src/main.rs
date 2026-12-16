@@ -49,6 +49,7 @@ mod lint;
 mod no_data;
 mod output_hygiene;
 mod package;
+mod plugin_conformance;
 mod plugin_docs;
 mod preflight;
 mod publish;
@@ -124,6 +125,8 @@ Rules (each a row of `check` or `ci tier0`):
   plugin-docs               the plugin spec documents every call, event, capability and action
                             the API defines, with the version that added it, and nothing else;
                             the change log names each under its version
+  plugin-conformance [ARGS] the plugin conformance runner against the headless client over the
+                            plugin connection (ARGS go to the runner: --profile, --case, --out)
   doc                       a check, not a docs build: rustdoc links and doc comments stay correct
                             (every rustdoc warning an error except links to private items). It writes
                             no pages; plain `cargo doc` does
@@ -407,6 +410,7 @@ fn main() {
         Some("comment-lint") => comment_lint::comment_lint(),
         Some("server-hygiene") => server::server_hygiene(),
         Some("plugin-docs") => plugin_docs::plugin_docs(),
+        Some("plugin-conformance") => plugin_conformance::plugin_conformance(&args[1..]),
         Some("test-inventory") => testsrc::test_inventory(&args[1..]),
         Some("test-lint") => test_lint::test_lint(&args[1..]),
         Some("tier-targets") => tier_targets::tier_targets(),

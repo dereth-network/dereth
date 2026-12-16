@@ -6532,7 +6532,8 @@
         "mode": {
           "enum": [
             "in-frame",
-            "mirror"
+            "mirror",
+            "fixture"
           ]
         },
         "pace": {

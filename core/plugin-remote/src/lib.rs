@@ -12,13 +12,15 @@
 //! The contract is `contract/spec/contract.md` and the socket binding `contract/spec/remote.md`.
 //! [`wire`] is a frame's bytes, [`frame`] the messages they carry, [`negotiate`] the hello and
 //! the welcome, [`args`] an operation's arguments by name and in order, [`entry`] an in-frame
-//! plugin's entries, [`token`] the token a connection proves itself with, and [`schema`] the
-//! frames' JSON Schema, generated from the API's schema.
+//! plugin's entries, [`fixture`] the conformance runner's requests and a host's answers,
+//! [`token`] the token a connection proves itself with, and [`schema`] the frames' JSON Schema,
+//! generated from the API's schema.
 
 #![forbid(unsafe_code)]
 
 pub mod args;
 pub mod entry;
+pub mod fixture;
 pub mod frame;
 pub mod negotiate;
 pub mod schema;

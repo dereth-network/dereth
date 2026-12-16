@@ -108,6 +108,7 @@ pub mod policy_doc;
 pub mod quest_flags;
 pub mod quests;
 pub mod reads;
+mod record;
 mod search;
 pub mod services;
 pub mod session;

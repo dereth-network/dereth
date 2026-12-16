@@ -316,7 +316,7 @@ pub fn frames(game: Game) -> String {
                 vec![
                     ("protocol", ty("array").with("items", whole())),
                     ("token", ty("string")),
-                    ("mode", obj().with("enum", strs(&["in-frame", "mirror"]))),
+                    ("mode", obj().with("enum", strs(&["in-frame", "mirror", "fixture"]))),
                     ("plugin", ty("object")),
                     (
                         "feeds",

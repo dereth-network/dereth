@@ -32,6 +32,8 @@ message that reads differently, or a limit the spec now states as hosts always k
   error `pending`) while the record is still being read; ask again the next frame.
 - A mirror plugin that joins after the character entered the world is sent a `snapshot` of it
   ([remote.md](remote.md)).
+- The plugin connection's mode `fixture`, which only the conformance runner says and only a host
+  started for conformance accepts ([conformance.md](conformance.md)).
 - A plugin that runs as a program installs from a plugin source: the manifest's `platforms` in
   `[process]`, and a source's `program` and `platforms`. A program's output goes to `program.log`
   in its data folder.

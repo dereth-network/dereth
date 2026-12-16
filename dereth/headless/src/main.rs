@@ -19,6 +19,9 @@ const USAGE: &str = "\
 dereth-headless -- the dere client with no window and no graphics device
 
   dereth-headless --script <file>      run a script; `-` reads it from stdin
+  dereth-headless --conformance <file> serve the plugin conformance runner its cases: listen,
+                                       write where it connects to <file> (yours alone), and
+                                       play each case it asks on a client of its own
   dereth-headless --daemon --connect <host:port> --script <file>
                                        stay in the world until stopped (Ctrl+C): the
                                        script sets each connection up, and a lost
@@ -133,6 +136,7 @@ fn main() -> ExitCode {
 fn real_main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let mut script: Option<String> = None;
+    let mut conformance: Option<PathBuf> = None;
     let mut log: Option<String> = None;
     let mut opts = Options::default();
     let mut dat_dir_given = false;
@@ -149,6 +153,7 @@ fn real_main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 return Ok(ExitCode::SUCCESS);
             }
             "--script" => script = Some(value("--script")?),
+            "--conformance" => conformance = Some(PathBuf::from(value("--conformance")?)),
             "--dat-dir" => {
                 opts.dat_dir = PathBuf::from(value("--dat-dir")?);
                 dat_dir_given = true;
@@ -225,10 +230,10 @@ fn real_main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             other => return Err(format!("unknown argument {other:?}\n\n{USAGE}").into()),
         }
     }
-    let Some(script) = script else {
+    if script.is_none() && conformance.is_none() {
         eprintln!("{USAGE}");
         return Ok(ExitCode::FAILURE);
-    };
+    }
     install_log(log.as_deref(), log_file.as_deref())?;
     // A settings folder named, as for the desktop client: the preferences and what the journeys
     // learn are kept there between runs.
@@ -272,6 +277,12 @@ fn real_main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         dereth_client_sdk::dat::protect_install(classic);
     }
 
+    if let Some(file) = conformance {
+        // Started for conformance: the runner connects, and its cases are the run.
+        dereth_headless::conformance::serve(&file, &opts)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let script = script.unwrap_or_default();
     let text = if script == "-" {
         let mut s = String::new();
         std::io::stdin().read_to_string(&mut s)?;

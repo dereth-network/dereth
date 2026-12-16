@@ -64,6 +64,7 @@ operation, permission, capability, UI node and limit, generated from the code.
 | [THIRD-PARTY.md](THIRD-PARTY.md) | the third-party code in Dereth's plugin host and its samples |
 | [guide/](guide/README.md) | the guide: getting started in Lua and WebAssembly, lifecycle and sandbox, install and update, publishing, running the samples, each sample walked through |
 | [reference/](reference/README.md) | the reference, generated from the code: operations, permissions, capabilities, UI nodes, limits |
+| [conformance.md](conformance.md) | the conformance cases: what a case holds, the scripted world, and the runner that plays them through any host's fixture, in its own process or over the plugin connection, and reports the profiles a host passes |
 | [conformance/](conformance/) | Dereth's plugin test cases: each a test plugin and what it must produce |
 
 ## A plugin in one page

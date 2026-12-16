@@ -181,6 +181,8 @@ members = [
     "tools/recorder",
     "tools/web-relay",
     "tools/plugin",
+    # The conformance runner for the plugin API: any host's fixture, over the plugin connection.
+    "tools/plugin-conformance",
     "tools/web-dev",
     "tools/corpus",
     # Builds a world's portal table and places for an era from its public world database.
@@ -320,6 +322,7 @@ dereth-pcap = { path = "tools/pcap" }
 dereth-physics = { path = "core/physics" }
 dereth-plugin = { path = "tools/plugin" }
 dereth-plugin-api = { path = "core/plugin-api" }
+dereth-plugin-conformance = { path = "tools/plugin-conformance" }
 dereth-plugin-host = { path = "core/plugin-host" }
 dereth-plugin-immediate = { path = "core/plugin-immediate" }
 dereth-plugin-lua = { path = "core/plugin-lua" }

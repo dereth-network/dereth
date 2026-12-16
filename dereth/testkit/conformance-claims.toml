@@ -1,0 +1,19 @@
+# What this client's in-process driver (the test kit's `DerethFixture`) claims of the plugin API's
+# conformance cases: the API version and the profiles it passes. Every case of each runs and
+# passes; a case it may skip would be listed under [[skip]] with the reason the run gives.
+host = "dereth-testkit"
+api = "0.16"
+profiles = [
+    "audio",
+    "automation",
+    "core",
+    "immediate",
+    "nav",
+    "overlay",
+    "peers",
+    "pregame",
+    "quests",
+    "quests-flags",
+    "ubscript",
+    "ui",
+]

@@ -1,12 +1,17 @@
 //! Plugins that connect of their own accord (a sidecar the player starts): a listener, the
 //! endpoint file it is found by, and a package made from each one's manifest for the host to load.
+//!
+//! The conformance runner connects the same way, with the mode `fixture`
+//! ([`dereth_plugin_remote::fixture`]). Only a host started for conformance takes it
+//! ([`AttachPoint::open_for_conformance`]); every other host refuses it, so a player's session
+//! never hands its player's input to another program.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use dereth_plugin_api::Value;
 use dereth_plugin_package::Package;
-use dereth_plugin_remote::{Frame, Hello};
+use dereth_plugin_remote::{fixture, Frame, Hello, Mode};
 
 use super::engine::{Attached, ATTACHED_ORIGIN};
 use super::owner_only;
@@ -40,6 +45,18 @@ pub struct AttachPoint {
     listener: Listener,
     attached: Attached,
     endpoint_file: Option<PathBuf>,
+    /// For a host started for conformance, the runner's connection once it has connected and
+    /// until the host takes it; `None` for every other host, which refuses a runner.
+    fixture: Option<std::cell::RefCell<FixtureSlot>>,
+}
+
+/// The runner a host started for conformance serves: the first to connect, alone.
+#[derive(Debug, Default)]
+struct FixtureSlot {
+    /// Its connection, welcomed, until the host takes it.
+    waiting: Option<super::Connection>,
+    /// A runner has connected: another is refused.
+    taken: bool,
 }
 
 impl AttachPoint {
@@ -73,7 +90,51 @@ impl AttachPoint {
             listener,
             attached: Attached::default(),
             endpoint_file: endpoint_file.map(Path::to_path_buf),
+            fixture: None,
         })
+    }
+
+    /// Listen as the host `host` started for conformance, writing the endpoint file at
+    /// `endpoint_file`: the conformance runner that connects first, with the mode `fixture`, is
+    /// welcomed and kept for the host to serve ([`Self::take_fixture`]). Plugins connect as to any
+    /// other attach point.
+    ///
+    /// # Errors
+    /// As [`Self::open_as`].
+    pub fn open_for_conformance(host: &str, endpoint_file: &Path) -> Result<Self, String> {
+        let mut point = Self::open_as(host, Some(endpoint_file))?;
+        point.fixture = Some(std::cell::RefCell::new(FixtureSlot::default()));
+        Ok(point)
+    }
+
+    /// The conformance runner that connected, welcomed, for the host to serve its fixture to:
+    /// once, and only on a host opened for conformance.
+    #[must_use]
+    pub fn take_fixture(&self) -> Option<super::Connection> {
+        self.fixture.as_ref()?.borrow_mut().waiting.take()
+    }
+
+    /// [`Self::poll`] until the conformance runner has connected, within `wait`: its connection,
+    /// welcomed. A plugin that connects meanwhile is not loaded.
+    ///
+    /// # Errors
+    /// This host was not opened for conformance, or no runner connected in time.
+    pub fn accept_fixture(&self, wait: Duration) -> Result<super::Connection, String> {
+        if self.fixture.is_none() {
+            return Err(fixture::NOT_OFFERED.to_owned());
+        }
+        let until = std::time::Instant::now() + wait;
+        loop {
+            // A plugin connecting before the runner is no part of a case: it is not loaded.
+            let _ = self.poll(wait);
+            if let Some(link) = self.take_fixture() {
+                return Ok(link);
+            }
+            if std::time::Instant::now() >= until {
+                return Err("no conformance runner connected in time".into());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// The endpoint file it wrote.
@@ -105,7 +166,7 @@ impl AttachPoint {
     /// The plugin's manifest does not read; it is refused and let go.
     pub fn poll(&self, wait: Duration) -> Option<Result<Package, String>> {
         match self.listener.poll(wait) {
-            Ok(Some((link, hello))) => Some(self.admit(link, hello)),
+            Ok(Some((link, hello))) => self.admit(link, hello),
             Ok(None) => None,
             Err(e) => Some(Err(e)),
         }
@@ -117,15 +178,50 @@ impl AttachPoint {
     /// As [`Self::poll`].
     pub fn poll_now(&self) -> Option<Result<Package, String>> {
         match self.listener.poll_now() {
-            Ok(Some((link, hello))) => Some(self.admit(link, hello)),
+            Ok(Some((link, hello))) => self.admit(link, hello),
             Ok(None) => None,
             Err(e) => Some(Err(e)),
         }
     }
 
+    /// A connection that proved the token: a plugin, as the package to load for it, or the
+    /// conformance runner, kept for the host ([`Self::take_fixture`]) and so no package.
+    fn admit(&self, link: super::Connection, hello: Hello) -> Option<Result<Package, String>> {
+        if hello.mode == Mode::Fixture {
+            return self.admit_runner(link).err().map(Err);
+        }
+        Some(self.admit_plugin(link, hello))
+    }
+
+    /// The conformance runner, welcomed and kept where this host was started for conformance and
+    /// no runner came before it; refused and let go otherwise.
+    fn admit_runner(&self, mut link: super::Connection) -> Result<(), String> {
+        let refuse = |link: &mut super::Connection, why: &str| {
+            let _ = link.send(&Frame::Refused {
+                reason: why.to_owned(),
+            });
+            link.close();
+            Err(why.to_owned())
+        };
+        let Some(slot) = &self.fixture else {
+            return refuse(&mut link, fixture::NOT_OFFERED);
+        };
+        let mut slot = slot.borrow_mut();
+        if slot.taken {
+            return refuse(&mut link, "a conformance runner is connected already");
+        }
+        if let Err(e) = link.send_raw(&fixture::welcome()) {
+            link.close();
+            return Err(format!("the conformance runner: {e}"));
+        }
+        slot.taken = true;
+        slot.waiting = Some(link);
+        Ok(())
+    }
+
     /// A plugin that proved the token, as the package to load for it, its connection kept for the
     /// engine; refused and let go when its manifest does not read.
-    fn admit(&self, mut link: super::Connection, hello: Hello) -> Result<Package, String> {
+    fn admit_plugin(&self, mut link: super::Connection, hello: Hello) -> Result<Package, String> {
         let manifest = hello.plugin.clone().unwrap_or_default();
         let id = manifest.get("id").as_str().unwrap_or_default().to_owned();
         let refuse = |link: &mut super::Connection, why: String| {

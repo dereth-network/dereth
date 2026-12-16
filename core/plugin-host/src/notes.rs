@@ -72,3 +72,44 @@ impl Suspension {
         }
     }
 }
+
+impl Note {
+    /// A line printed to the chat, as the conformance suite records it: who printed it (a
+    /// plugin's id, or `None` for the host in its own words) and the line. `None` for a note of
+    /// what the host did.
+    #[must_use]
+    pub fn printed(&self) -> Option<(Option<&str>, &str)> {
+        match self {
+            Self::Printed { plugin, text } => Some((Some(plugin.as_str()), text.as_str())),
+            Self::Told(text) => Some((None, text.as_str())),
+            _ => None,
+        }
+    }
+
+    /// What the host did with a plugin, as the conformance suite names it: the kind, the plugin's
+    /// id, and what more it says (a fault's `<file>:<line>: <message>`, why a plugin was
+    /// suspended, the `/<verb>` an unclaimed key ran). `None` for a printed line.
+    #[must_use]
+    pub fn event(&self) -> Option<(&'static str, &str, Option<String>)> {
+        Some(match self {
+            Self::Printed { .. } | Self::Told(_) => return None,
+            Self::Loaded(p) => ("loaded", p.as_str(), None),
+            Self::Unloaded(p) => ("unloaded", p.as_str(), None),
+            Self::Reloaded(p) => ("reloaded", p.as_str(), None),
+            Self::Fault { plugin, message } => ("fault", plugin.as_str(), Some(message.clone())),
+            Self::StoppedOverBudget(p) => ("stopped_over_budget", p.as_str(), None),
+            Self::Suspended { plugin, why } => {
+                ("suspended", plugin.as_str(), Some(why.name().to_owned()))
+            }
+            Self::Unclaimed { plugin, by, verb } => (
+                if *by == "hotkey" {
+                    "hotkey_unclaimed"
+                } else {
+                    "key_unclaimed"
+                },
+                plugin.as_str(),
+                Some(format!("/{verb}")),
+            ),
+        })
+    }
+}

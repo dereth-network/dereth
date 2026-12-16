@@ -29,6 +29,9 @@ use dereth_client_sdk::runtime::present::{NullPresentation, Presentation};
 use dereth_client_sdk::runtime::scene::SceneConfig;
 use dereth_client_sdk::runtime::sim_present::SimPresentation;
 
+/// Half of one frame's step, the slack a count of frames' summed time is compared with.
+pub(crate) const HALF_STEP: f64 = HEADLESS_STEP / 2.0;
+
 /// What the client names itself when the game asks (`@version`): this program and Dereth's
 /// version, which it carries.
 pub const BUILD_ID: &str = concat!("dereth-headless ", env!("CARGO_PKG_VERSION"));
@@ -608,7 +611,7 @@ impl<'a> Run<'a> {
 
     /// One whole frame. `App::frame` answering `false` means the frame loop returned false, which
     /// is the client shutting itself down; a script cannot carry on past it.
-    fn frame(&mut self) -> Result<(), RunError> {
+    pub(crate) fn frame(&mut self) -> Result<(), RunError> {
         // The portal tunnel is one of the interface's elements, ticked by a front end's UI step;
         // this client has none, so over a server connection it ticks it here. It is what tells
         // the server the character has arrived (`Character_LoginCompleteNotification`), without
@@ -1318,7 +1321,7 @@ impl<'a> Run<'a> {
 
     /// `say <text>`: the line, then each line the chat took in that frame (the client's own
     /// answers among them), as `chat <line>`.
-    fn say(&mut self, text: &str) -> Result<(), RunError> {
+    pub(crate) fn say(&mut self, text: &str) -> Result<(), RunError> {
         self.app.submit_requests(vec![UiRequest::ChatLine {
             text: text.to_owned(),
             window: 0,
@@ -1532,7 +1535,7 @@ impl Run<'_> {
 
     /// The plugin host, installed into the runtime on first use with the packages `--plugins`
     /// names queued for the next frame.
-    fn plugin_host(&mut self) -> &mut PluginHost {
+    pub(crate) fn plugin_host(&mut self) -> &mut PluginHost {
         if self.existing_host().is_none() {
             let storage: Box<dyn PluginStorage> = match &self.opts.plugin_store {
                 Some(root) => Box::new(crate::plugins::DirStorage { root: root.clone() }),
@@ -1864,6 +1867,14 @@ impl Run<'_> {
             "replay fed={fed} frames={frames} left={} state={state:?}",
             self.rest.len()
         ))
+    }
+
+    /// The run's own clock: the frames run, each a fixed step ([`HEADLESS_STEP`]), in seconds. A
+    /// run with no server plays the same on any machine by it.
+    pub(crate) fn frame_time(&self) -> f64 {
+        #[allow(clippy::cast_precision_loss)] // frames a run takes, far below 2^52
+        let frames = self.frames as f64;
+        frames * HEADLESS_STEP
     }
 
     /// The lines queued for the chat windows since the last `chat`: this client has no chat

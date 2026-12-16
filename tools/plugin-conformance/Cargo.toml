@@ -1,0 +1,50 @@
+[package]
+name = "dereth-plugin-conformance"
+description = "The conformance runner for Dereth's plugin API: it reads the conformance cases, plays each through a host's fixture and checks what came out."
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+# One test target per tier, as every crate has.
+autotests = false
+
+[features]
+default = []
+# Tier switch only: selects the `dat` test binary, which runs the runner against the headless
+# client over the plugin connection, the client reading the retail dats under
+# $DERETH_TEST_DAT_DIR.
+retail-dats = []
+
+[[bin]]
+name = "dereth-plugin-conformance"
+path = "src/main.rs"
+
+[dependencies]
+# A case's `expect.toml`, and the cases' headers written back.
+toml.workspace = true
+# What a case hands a host's fixture (its scripted world, a step's arguments), and the reports.
+serde_json.workspace = true
+# The plugin connection a host's fixture is reached over: the runner connects as a plugin does,
+# with the mode `fixture`. The values it carries are the plugin interface's.
+dereth-plugin-api.workspace = true
+dereth-plugin-remote.workspace = true
+dereth-plugin-process.workspace = true
+
+[dev-dependencies]
+# The `dat` tier: the headless client as a host started for conformance, served on a thread, over
+# the retail dats the test locator finds.
+dereth-headless.workspace = true
+dereth-dat = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "cpu"
+path = "tests/cpu/main.rs"
+
+[[test]]
+name = "dat"
+path = "tests/dat/main.rs"
+required-features = ["retail-dats"]

@@ -25,6 +25,9 @@ pub enum Mode {
     InFrame,
     /// The plugin keeps its own copy of the game and never holds the host's frame.
     Mirror,
+    /// Not a plugin: the conformance runner, driving the host's fixture ([`crate::fixture`]). Only
+    /// a host started for conformance welcomes it.
+    Fixture,
 }
 
 impl Mode {
@@ -33,12 +36,13 @@ impl Mode {
         match self {
             Self::InFrame => "in-frame",
             Self::Mirror => "mirror",
+            Self::Fixture => "fixture",
         }
     }
 
     #[must_use]
     pub fn parse(s: &str) -> Option<Self> {
-        [Self::InFrame, Self::Mirror]
+        [Self::InFrame, Self::Mirror, Self::Fixture]
             .into_iter()
             .find(|m| m.name() == s)
     }

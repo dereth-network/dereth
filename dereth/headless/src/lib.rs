@@ -58,6 +58,7 @@
 //! there is no device to read one from.
 
 pub mod capture;
+pub mod conformance;
 pub mod daemon;
 pub mod dialogs;
 pub mod near;

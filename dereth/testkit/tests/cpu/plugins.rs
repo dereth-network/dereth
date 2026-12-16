@@ -3819,9 +3819,9 @@ fn a_floor_under_the_worlds_light_goes_when_the_plugin_that_set_it_stops() {
 
 /// Every Core case, run on the driver's host without what needs the game drawn, as a headless
 /// or a terminal client offers it: each holds, and a plugin that requires the world's light is
-/// refused.
+/// refused (played past the runner, which would leave it out as not offered).
 fn a_host_that_draws_nothing_passes_every_core_case() {
-    use dereth_testkit::conformance::{case, cases, run_drawing_nothing};
+    use dereth_testkit::conformance::{case, cases, run_drawing_nothing, DerethFixture};
     let mut failed = Vec::new();
     let all = cases("core");
     for c in &all {
@@ -3832,9 +3832,16 @@ fn a_host_that_draws_nothing_passes_every_core_case() {
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
     assert!(all.len() > 40, "only {} core cases", all.len());
-    let lit = run_drawing_nothing(&case("overlay", "light"))
-        .outcome
-        .expect("run to its end");
+    assert_eq!(
+        run_drawing_nothing(&case("overlay", "light")).verdict,
+        dereth_testkit::conformance::Verdict::Skip("not offered: world.light".to_owned())
+    );
+    let lit = dereth_plugin_conformance::run_case(
+        &mut DerethFixture::drawing_nothing(),
+        &case("overlay", "light").case,
+    )
+    .outcome
+    .expect("run to its end");
     assert!(
         lit.status == "absent" && lit.console.is_empty(),
         "a plugin requiring world.light ran on a host that draws nothing: {lit:?}"
@@ -3963,27 +3970,70 @@ fn a_budget_case_stops_its_runaway_plugin_at_the_hosts_own_budget() {
     }
 }
 
+/// Behaviour: plugins.conformance.this-clients-driver-passes-every-profile-it-claims-through-the-runner
+/// The whole suite through the conformance runner, with the driver as its fixture in the runner's
+/// own process: every profile the driver claims passes, none incomplete, and its report backs its
+/// claims (`dereth/testkit/conformance-claims.toml`), so a case added to the suite counts at once.
+#[test]
+fn the_driver_passes_every_profile_it_claims_through_the_runner() {
+    use dereth_testkit::conformance::{claims, suite, DerethFixture};
+    let claims = claims();
+    let options = dereth_plugin_conformance::Options {
+        profiles: Some(claims.profiles.clone()),
+        ..dereth_plugin_conformance::Options::default()
+    };
+    let report =
+        dereth_plugin_conformance::run_suite(&mut DerethFixture::new(), &suite(), &options)
+            .expect("the suite runs");
+    let unbacked = claims.problems(&report);
+    assert!(
+        report.passes() && unbacked.is_empty(),
+        "{}\n{}",
+        report.summary(),
+        unbacked.join("\n")
+    );
+    assert!(
+        report.cases.len() > 180,
+        "only {} cases",
+        report.cases.len()
+    );
+}
+
 /// A host that draws nothing cannot offer the game's own panels a case asks its host for, nor can
-/// the driver set up a host key it does not know: the case is skipped, naming the key as a case's
-/// needs name it; the host that draws runs it.
+/// the driver set up a host key it does not know: the case is left out for what the fixture lacks,
+/// naming the key as a case's needs name it; the host that draws runs it.
 #[test]
 fn a_host_key_the_driver_cannot_set_up_leaves_the_case_out_for_it() {
-    use dereth_testkit::conformance::{case, run, run_drawing_nothing, skipped, Verdict};
+    use dereth_plugin_conformance::{select, Fixture as _};
+    use dereth_testkit::conformance::{case, run, run_drawing_nothing, DerethFixture, Verdict};
     for name in ["retail-pages", "fellowship-page"] {
         let c = case("ui", name);
         assert_eq!(
             run_drawing_nothing(&c).verdict,
-            Verdict::Skip("the driver lacks host.retail_ui".to_owned()),
+            Verdict::Lacks("host.retail_ui".to_owned()),
             "{name}"
         );
         assert!(run(&c).passed(), "{name}");
     }
-    let mut weather = case("core", "timers");
-    weather.host = dereth_plugin_api::Value::map().with("weather", true);
-    weather.header.needs.push("host.weather".to_owned());
+    let mut weather = case("core", "timers").case;
+    weather
+        .host
+        .insert("weather".to_owned(), serde_json::Value::Bool(true));
+    weather
+        .header
+        .as_mut()
+        .expect("a header")
+        .needs
+        .push("host.weather".to_owned());
+    let host = DerethFixture::new().describe().expect("described");
     assert_eq!(
-        skipped(&weather, true).as_deref(),
-        Some("the driver lacks host.weather")
+        select(&weather, &host),
+        Some(Verdict::Lacks("host.weather".to_owned()))
+    );
+    // Asked anyway, the fixture says what it lacks rather than guessing at the key.
+    assert_eq!(
+        dereth_plugin_conformance::run_case(&mut DerethFixture::new(), &weather).verdict,
+        Verdict::Lacks("host.weather".to_owned())
     );
 }
 

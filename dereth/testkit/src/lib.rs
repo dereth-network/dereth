@@ -8,10 +8,11 @@
 //! `dereth-primitives`, `dereth-dat`, `dereth-physics`, `dereth-transport`, `dereth-protocol`), and
 //! the plugin host its plugin driver runs (`dereth-plugin-api`, `dereth-plugin-host`,
 //! `dereth-plugin-lua` and `dereth-plugin-wasm`, `dereth-plugin-remote` and
-//! `dereth-plugin-process` for a plugin in its own process, and `dereth-plugin-immediate` for the
+//! `dereth-plugin-process` for a plugin in its own process, `dereth-plugin-conformance`, the
+//! conformance runner the driver is a fixture of, and `dereth-plugin-immediate` for the
 //! input on a plugin's own windows, `dereth-assets` for the scripted world's spell table,
-//! `dereth-navigation` for its journeys and `dereth-audio` for its game sounds, with `toml` for
-//! the conformance cases' expectations).
+//! `dereth-navigation` for its journeys and `dereth-audio` for its game sounds, with `serde_json`
+//! for the parts of a case the runner hands over).
 //! **Used by** nothing: it is a workspace member only so its tests are built and run.
 //!
 //! **Must never** be depended on from any crate's `src/` or from `tools/`, and it holds no oracle

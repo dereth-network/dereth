@@ -464,3 +464,107 @@ fn a_programs_output_keeps_its_newest_lines_as_they_come_and_says_how_many_went(
     out.push("again".into());
     assert_eq!(out.take(), ["again"]);
 }
+
+/// Run `runner` on a thread of its own while the host polls `point` for whoever connects: what the
+/// runner made of it, and what the host's polls answered, in order.
+fn while_polled<T: Send + 'static>(
+    point: &crate::AttachPoint,
+    runner: impl FnOnce() -> T + Send + 'static,
+) -> (T, Vec<Result<(), String>>) {
+    let thread = std::thread::spawn(runner);
+    let mut polled = Vec::new();
+    while !thread.is_finished() {
+        if let Some(r) = point.poll(std::time::Duration::from_millis(50)) {
+            polled.push(r.map(drop));
+        }
+    }
+    (thread.join().expect("the runner"), polled)
+}
+
+/// Behaviour: plugins.conformance.a-host-not-started-for-conformance-refuses-the-runner
+#[test]
+fn a_host_not_started_for_conformance_refuses_the_runners_hello() {
+    use dereth_plugin_remote::fixture::NOT_OFFERED;
+    let point = crate::AttachPoint::open(None).expect("an attach point");
+    let (endpoint, token) = (point.endpoint().to_owned(), point.token().to_owned());
+    let (runner, polled) = while_polled(&point, move || {
+        crate::fixture::Runner::connect(&endpoint, &token).map(drop)
+    });
+    let refused = runner.expect_err("a player's host welcomes no runner");
+    assert!(refused.contains(NOT_OFFERED), "{refused}");
+    assert_eq!(polled, vec![Err(NOT_OFFERED.to_owned())]);
+    assert!(point.take_fixture().is_none());
+}
+
+/// Behaviour: plugins.conformance.a-host-started-for-conformance-serves-one-runner-until-it-says-goodbye
+#[test]
+fn a_host_started_for_conformance_serves_the_first_runner_alone_until_it_says_goodbye() {
+    use dereth_plugin_api::Value;
+    use dereth_plugin_remote::fixture::{Answer, Ask};
+    let dir = folder("fixture");
+    let file = dir.join("endpoint.json");
+    let point = crate::AttachPoint::open_for_conformance("dereth-test", &file).expect("a point");
+    let runner = {
+        let file = file.clone();
+        std::thread::spawn(move || {
+            let mut r = crate::fixture::Runner::attach(&file).expect("welcomed");
+            let described = r.ask(&Ask::new("describe", Value::map()));
+            let load = Ask::new(
+                "plugin.load",
+                Value::map().with(
+                    "files",
+                    Value::map().with("main.lua", Value::Bytes(b"print(1)".to_vec())),
+                ),
+            );
+            let loaded = r.ask(&load);
+            let unknown = r.ask(&Ask::new("world.elsewhere", Value::map()));
+            r.bye();
+            (described, loaded, unknown)
+        })
+    };
+    let mut link = point
+        .accept_fixture(std::time::Duration::from_secs(120))
+        .expect("the runner connected");
+    let mut asked = Vec::new();
+    crate::fixture::serve(&mut link, |ask| {
+        asked.push(ask.op.clone());
+        match ask.op.as_str() {
+            "describe" => Answer::Ok(Value::map().with("host", "dereth-test")),
+            "plugin.load" => {
+                let main = ask.fields.get("files").get("main.lua").clone();
+                assert_eq!(
+                    main,
+                    Value::Bytes(b"print(1)".to_vec()),
+                    "bytes cross whole"
+                );
+                Answer::Ok(Value::map().with("id", "test.loaded"))
+            }
+            other => Answer::Unsupported(format!("the op {other}")),
+        }
+    })
+    .expect("served until goodbye");
+    let (described, loaded, unknown) = runner.join().expect("the runner");
+    assert_eq!(
+        described,
+        Ok(Answer::Ok(Value::map().with("host", "dereth-test")))
+    );
+    assert_eq!(
+        loaded,
+        Ok(Answer::Ok(Value::map().with("id", "test.loaded")))
+    );
+    assert_eq!(
+        unknown,
+        Ok(Answer::Unsupported("the op world.elsewhere".to_owned()))
+    );
+    assert_eq!(asked, ["describe", "plugin.load", "world.elsewhere"]);
+    // A second runner finds the host taken.
+    let (endpoint, token) = (point.endpoint().to_owned(), point.token().to_owned());
+    let (second, _) = while_polled(&point, move || {
+        crate::fixture::Runner::connect(&endpoint, &token).map(drop)
+    });
+    let refused = second.expect_err("one runner at a time");
+    assert!(refused.contains("connected already"), "{refused}");
+    drop(point);
+    assert!(!file.exists(), "the endpoint file goes with the host");
+    let _ = std::fs::remove_dir_all(dir);
+}

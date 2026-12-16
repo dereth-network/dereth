@@ -272,8 +272,10 @@ pub const GATES: &[Gate] = &[
         title: "The behaviour scenarios",
         // `dereth-testkit`'s scenarios drive a real `App` through recorded sessions and the
         // retail dats: its `dat` binary is the end-to-end claim that the behaviour rows hold, so
-        // the data tier runs it. Its `cpu` binary and lib tests need no dats.
-        crates: &["dereth-testkit"],
+        // the data tier runs it. Its `cpu` binary and lib tests need no dats. The plugin
+        // conformance runner's `dat` binary runs its program against the headless client over
+        // the plugin connection, the client over the retail dats.
+        crates: &["dereth-testkit", "dereth-plugin-conformance"],
         harnesses: &[],
     },
     Gate {
@@ -402,6 +404,7 @@ fn tier_features(krate: &str) -> &'static [&'static str] {
         | "dereth-chargen"
         | "dereth-progression"
         | "dereth-headless"
+        | "dereth-plugin-conformance"
         | "dereth-classic-ui"
         | "dereth-classic-dat"
         | "dereth-horizon"

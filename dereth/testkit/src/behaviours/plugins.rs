@@ -1705,6 +1705,48 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.conformance.a-host-not-started-for-conformance-refuses-the-runner",
+        says: "A host in a player's own session refuses the conformance runner's hello (the mode \
+               `fixture`) though it proves the token, as not started for conformance: the runner \
+               types lines and clicks things as the player, so only a host started for it lets \
+               one in.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-1853-FIXTURE-REFUSED"),
+        station: "dereth-plugin-process::lib::tests::a_host_not_started_for_conformance_refuses_the_runners_hello",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.conformance.a-host-started-for-conformance-serves-one-runner-until-it-says-goodbye",
+        says: "A host started for conformance welcomes the first runner that proves its token, \
+               answers each of its requests in order, bytes whole, until it says goodbye, and \
+               refuses a second runner.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC-EVID-1853-FIXTURE-SERVED"),
+        station: "dereth-plugin-process::lib::tests::a_host_started_for_conformance_serves_the_first_runner_alone_until_it_says_goodbye",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.conformance.the-headless-client-serves-the-runner-over-the-plugin-connection",
+        says: "The conformance runner's program, connected to the headless client started for \
+               conformance, plays every case the client can over the plugin connection and each \
+               passes; the cases in a world are left out for what its fixture lacks, never failed.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC-EVID-1853-HEADLESS-SOCKET"),
+        station: "dereth-plugin-conformance::dat::headless::the_runner_plays_the_headless_clients_cases_over_the_plugin_connection",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "plugins.conformance.this-clients-driver-passes-every-profile-it-claims-through-the-runner",
+        says: "Every conformance case runs through the runner with the test kit's driver as its \
+               fixture, and every profile the driver claims passes, none incomplete, its report \
+               backing its claims.",
+        since: TOOLING,
+        evidence: Evidence::Private("AC-EVID-1853-DRIVER-PROFILES"),
+        station: "dereth-testkit::cpu::plugins::the_driver_passes_every_profile_it_claims_through_the_runner",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.data.a-plugin-reads-a-landblock-and-a-dungeon-cell-of-the-game-data",
         says: "A plugin reads a landblock of the game's data, its heights in metres, terrain, \
                roads and the cells inside it, and a dungeon cell, the cells its portals lead to \

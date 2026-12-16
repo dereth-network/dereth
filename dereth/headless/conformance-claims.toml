@@ -1,0 +1,24 @@
+# What the headless client, started for conformance (`--conformance`), claims of the plugin API's
+# conformance cases. It plays a case on its frames alone, so its Core and UI profiles are left
+# incomplete for what its fixture lacks, listed here; every case it plays passes. The runner's
+# `--claims` reads this file (`cargo xtask plugin-conformance` passes it).
+host = "dereth-headless"
+api = "0.16"
+profiles = ["core", "ui"]
+lacks = [
+    "host.api",
+    "host.bindings",
+    "host.later",
+    "host.net",
+    "host.policy_document",
+    "host.retail_ui",
+    "host.store_quota",
+    "input.canvas",
+    "server.enter_world",
+    "world.replay",
+    "world.scripted",
+]
+
+[[skip]]
+case = "core/data-pending"
+reason = "not offered: game.data"

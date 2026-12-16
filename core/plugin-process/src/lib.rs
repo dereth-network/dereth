@@ -19,14 +19,16 @@
 //! it, [`ProcessLauncher`] what starts a package's `[process]` command, [`attach`] the
 //! listener plugins that start of their own accord connect to and the endpoint file they find it
 //! by, [`owner_only`] where that file is kept so only the player's account can read it, and
-//! [`client`] a plugin's side, in Rust. Every connection proves a token made afresh for it, which
-//! a child is handed in its environment and nowhere else.
+//! [`client`] a plugin's side, in Rust, and [`fixture`] the conformance runner's side and a host's
+//! of the fixture mode. Every connection proves a token made afresh for it, which a child is handed
+//! in its environment and nowhere else.
 
 #![cfg(not(target_arch = "wasm32"))]
 
 pub mod attach;
 pub mod client;
 pub mod engine;
+pub mod fixture;
 pub mod outbox;
 pub mod owner_only;
 pub mod transport;

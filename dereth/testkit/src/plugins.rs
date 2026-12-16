@@ -3390,12 +3390,7 @@ impl PluginRun {
     /// drawing.
     #[must_use]
     pub fn overlays(&self) -> String {
-        use std::fmt::Write as _;
-        let mut out = self.host.overlays().dump();
-        for (plugin, b) in self.host.batches() {
-            let _ = writeln!(out, "batch {plugin} {}", b.summary());
-        }
-        out
+        self.host.overlays_text()
     }
 
     /// The client's keys, for the plugins' `bindings`: each action's keys by name, and the actions
@@ -4793,19 +4788,7 @@ impl PluginRun {
     /// and then the tree.
     #[must_use]
     pub fn ui_dump(&self) -> String {
-        let mut out = String::new();
-        for (p, w, win) in self.host.windows() {
-            out.push_str(&format!("window {p} {w} open={}", win.open));
-            if let Some((sw, sh)) = win.size {
-                out.push_str(&format!(" size={sw}x{sh}"));
-            }
-            if win.minimized {
-                out.push_str(" minimized=true");
-            }
-            out.push('\n');
-            out.push_str(&win.tree.dump());
-        }
-        out
+        self.host.windows_text()
     }
 
     /// Every open window laid out as a host with no display lays it out (each character a cell), at
@@ -4813,34 +4796,13 @@ impl PluginRun {
     /// its nodes' places and sizes (`dereth_plugin_api::layout::dump`).
     #[must_use]
     pub fn layout_dump(&self) -> String {
-        let mut out = String::new();
-        for (p, w, win) in self.host.windows() {
-            if !win.open {
-                continue;
-            }
-            out.push_str(&format!("window {p} {w}\n"));
-            out.push_str(&dereth_plugin_api::layout::reference_dump(
-                &win.tree, win.size,
-            ));
-        }
-        out
+        self.host.layout_text()
     }
 
     /// The plugin bar, `id\tstate\topen|closed` each.
     #[must_use]
     pub fn bar(&self) -> Vec<String> {
-        self.host
-            .bar()
-            .into_iter()
-            .map(|e| {
-                format!(
-                    "{}\t{}\t{}",
-                    e.id,
-                    e.state,
-                    if e.open { "open" } else { "closed" }
-                )
-            })
-            .collect()
+        self.host.bar_lines()
     }
 
     /// The player clicks `plugin`'s button on the plugin bar, and a frame runs.

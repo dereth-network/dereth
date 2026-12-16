@@ -6,6 +6,7 @@ use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 use dereth_plugin_remote::token::{hex, same, TOKEN_BYTES};
+use dereth_plugin_remote::wire::{self, Raw};
 use dereth_plugin_remote::{encode, Decoder, Frame, Hello};
 
 /// The environment variable a child the host starts reads its endpoint from.
@@ -77,18 +78,36 @@ impl Connection {
         self.stream.write_all(&bytes)
     }
 
+    /// Write one frame as it is, whatever message it holds: a fixture's request or answer.
+    ///
+    /// # Errors
+    /// The frame breaks the wire's bounds, or the connection is gone.
+    pub fn send_raw(&mut self, raw: &Raw) -> std::io::Result<()> {
+        let bytes = wire::encode(&raw.json, &raw.blobs)
+            .map_err(|e| std::io::Error::new(ErrorKind::InvalidData, e.to_string()))?;
+        self.stream.write_all(&bytes)
+    }
+
     /// The next frame, waiting at most `wait` (forever with `None`).
     ///
     /// # Errors
     /// [`RecvError`].
     pub fn recv(&mut self, wait: Option<Duration>) -> Result<Frame, RecvError> {
+        let raw = self.recv_raw(wait)?;
+        Frame::from_raw(raw).map_err(|e| RecvError::Protocol(e.to_string()))
+    }
+
+    /// The next frame as it is, whatever message it holds, waiting at most `wait` (forever with
+    /// `None`).
+    ///
+    /// # Errors
+    /// [`RecvError`].
+    pub fn recv_raw(&mut self, wait: Option<Duration>) -> Result<Raw, RecvError> {
         let until = wait.map(|w| Instant::now() + w);
         let mut buf = [0u8; 64 * 1024];
         loop {
             match self.decoder.next_frame() {
-                Ok(Some(raw)) => {
-                    return Frame::from_raw(raw).map_err(|e| RecvError::Protocol(e.to_string()))
-                }
+                Ok(Some(raw)) => return Ok(raw),
                 Ok(None) => {}
                 Err(e) => return Err(RecvError::Protocol(e.to_string())),
             }

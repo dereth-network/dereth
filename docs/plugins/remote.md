@@ -39,7 +39,7 @@ reads its manifest itself.
 
 | message | from | when | fields |
 |---|---|---|---|
-| `hello` | plugin | first | `protocol` (a list of the protocol versions it speaks, `[1]`), `token` ([owner-only](#owner-only)), `mode`, `plugin` (its manifest as JSON), `feeds`, `pace`, `sdk` |
+| `hello` | plugin | first | `protocol` (a list of the protocol versions it speaks, `[1]`), `token` ([owner-only](#owner-only)), `mode` (`in-frame` or `mirror`; `fixture` is [the conformance runner](#the-conformance-runner)), `plugin` (its manifest as JSON), `feeds`, `pace`, `sdk` |
 | `welcome` / `refused` | host | in answer | [below](#negotiation) / `reason` |
 | `init` | host | in-frame: once | `entry` (a number, rising) |
 | `deliver` | host | in-frame: per event | `entry`, `event`, `data` |
@@ -477,6 +477,16 @@ platforms = ["windows"]                   # optional: the systems it runs on; ev
   only what the plugin says through the interface goes; the headless client prints it. At most
   1,000 lines wait: past them the oldest are let go, and the log says how many.
 
+## The conformance runner
+
+The plugin API's conformance runner reaches a host in a process of its own over this connection: it
+connects as a plugin that starts of its own accord does, proving the host's token, and says `hello`
+with the mode `fixture` and no manifest. A host started for conformance welcomes it (`welcome`, with
+the mode `fixture`), and then the runner asks the host's fixture to set each case up and take its
+steps, one frame each, and the host answers, as [conformance.md](conformance.md#the-fixture-over-the-plugin-connection)
+says. Every other host refuses it: a fixture types lines and clicks things as the player, so a
+player's own session never offers it.
+
 ## Dereth's hosts
 
 - Dereth's hosts hold 64 MiB of frames waiting for a plugin that falls behind.
@@ -505,6 +515,9 @@ platforms = ["windows"]                   # optional: the systems it runs on; ev
     script's `plugin wait <id>` waits for one to connect (before `enter` or
     `login`, so it hears the whole session), and `--exit-with-plugin <id>` ends the run, logging
     the character out, once that plugin has run and gone.
+  - Started with `--conformance <file>`, it is a host started for conformance: it writes the endpoint
+    file there, serves [the conformance runner](#the-conformance-runner) that connects, and plays each
+    case the runner asks on a client of its own ([conformance.md](conformance.md#dereths-hosts)).
 - The browser client and the retail client run no plugins in their own process.
 
 ## The reference plugin

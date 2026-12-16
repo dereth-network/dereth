@@ -2272,6 +2272,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "dereth-plugin-conformance"
+version = "0.0.0"
+dependencies = [
+ "dereth-dat",
+ "dereth-headless",
+ "dereth-plugin-api",
+ "dereth-plugin-process",
+ "dereth-plugin-remote",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "dereth-plugin-disk"
 version = "0.0.0"
 dependencies = [
@@ -2652,6 +2665,7 @@ dependencies = [
  "dereth-navigation",
  "dereth-physics",
  "dereth-plugin-api",
+ "dereth-plugin-conformance",
  "dereth-plugin-host",
  "dereth-plugin-immediate",
  "dereth-plugin-lua",
@@ -2667,7 +2681,7 @@ dependencies = [
  "dereth-ui",
  "dereth-ui-screens",
  "dereth-world-data",
- "toml",
+ "serde_json",
  "winit",
  "wit-parser",
 ]

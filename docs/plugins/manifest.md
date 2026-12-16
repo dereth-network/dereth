@@ -209,3 +209,8 @@ use an addition to a capability with no name of its own, it raises its `api`.
 ### What each version added
 
 [changes.md](changes.md) lists what each version added and changed, newest first.
+
+The [conformance cases](conformance.md) pin each version's behavior, each case saying the version
+since which it holds (`since`). They are kept with the API, in [`conformance/`](conformance/), and
+their runner is in this repository too: every host of the API is checked with the same cases and
+the same runner, which reports the profiles it passes at its version.

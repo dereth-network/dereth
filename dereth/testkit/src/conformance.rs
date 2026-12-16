@@ -1,61 +1,37 @@
-//! The plugin conformance cases, read, run on this client's driver ([`crate::plugins`]) and checked.
+//! The plugin conformance cases, run on this client's driver ([`crate::plugins`]) through the
+//! conformance runner (`dereth-plugin-conformance`).
 //!
 //! A case is a folder under `docs/plugins/conformance/<profile>/`: a test plugin (`plugin.toml`,
 //! its Lua files or a compiled `plugin.wasm`) and an `expect.toml` saying what it proves, what it
-//! needs of a host, the scenario it runs in, what happens to it, and what it must produce:
+//! needs of a host, the scenario it runs in, what happens to it, and what it must produce
+//! (`docs/plugins/conformance.md`). The runner reads each case, plays it through a host's fixture
+//! and checks what it produced; every host runs the same runner, so none reads a case its own way.
 //!
-//! ```toml
-//! says = "A handler hears the login, then each experience gain, in order."
-//! [case]                     # the header: every case has one
-//! profile = "core"           # its folder's profile
-//! since = "0.3"              # the first API version whose behavior it pins
-//! game = "dereth"            # the game it is for
-//! budget = "host"            # its plugin runs at the host's own time budget; unhurried when absent
-//! needs = ["input.say", "world.scripted"]   # what it needs of a host, sorted (`needs`)
-//! [scenario]                 # absent: no login, the host's frames alone
-//! session = "long-solo-play" # a recording under fixtures/packet-captures, as `character`; or
-//! world = "scripted"         # a scripted world: a character and the tables below; or
-//! world = "any"              # any world the character can stand in, with `ground` meters clear
-//! character = "+Aldric"      # optional
-//! seconds = 120              # seconds to run after entering the world
-//! pk = true                  # a scripted world's flags (pk, motions, repeat_attacks,
-//!                            #   attack_refusals, ambient, sounds, loaded, myquests, ...)
-//! [scenario.pregame]         # optional, with world = "scripted": the character list comes
-//! characters = ["A", "B"]    #   first, and the world is entered by logging on
-//! still_in_world = ["A"]     #   the first entry of each is refused as still in the world
-//! [[object]]                 # a scripted world's tables: object, portal, place, recall, wall,
-//! id = 0x80000010            #   ledge, ceiling, room, contract, spell and skill; a portal or a
-//! name = "Corpse of a Drudge" #  place with `count` and `step` stands for that many alike
-//! [net]                      # optional: HTTPS answers, URL = a file in the case's folder
-//! [host]                     # optional: the host's configuration (`HOST_KEYS`)
-//! [bindings]                 # optional: the client's keys, by action, and those kept
-//! [[step]]
-//! after = 30                 # seconds after entering the world (or after loading)
-//! say = "/xp"                # one kind of step: the player's (`PLAYER_STEPS`) or the scripted
-//!                            #   server's (`SERVER_STEPS`), its arguments beside it
-//! [expect]                   # every key optional (`EXPECT_KEYS`), each compared exactly
-//! status = "running"
-//! console = ["login\t+Brann"]
-//! ```
+//! [`DerethFixture`] is this client's fixture, in the runner's own process: it sets each case's
+//! host and scenario up on a [`PluginRun`] and takes each step as the client takes it. What the
+//! host did with its plugins (loaded, a fault, suspended, ...) comes from the host's own record of
+//! it, never from its words in the chat. [`assert_case`] runs one case on it, and fails with what
+//! differed; [`run`] and [`run_drawing_nothing`] answer how it went.
 //!
-//! [`case`] and [`cases`] read them, and hold each to what it reads: a key nothing reads, a header
-//! that does not name its folder's profile, or needs that are not what the case needs, is an error
-//! in the case. [`run`] plays one on a [`PluginRun`]: it is skipped where the driver cannot be the
-//! host it asks for (another game's, a newer API's, one set up in a way the driver does not know),
-//! and otherwise run and compared with its expectations ([`check`]). What the host did with its
-//! plugins (loaded, a fault, suspended, ...) comes from the host's own record of it, never from its
-//! words in the chat.
+//! [`case`] and [`cases`] give each case as this driver plays it: the runner's reading of it
+//! ([`Case::read`]), with each step's [`Action`] and the case's parts as the plugin interface's
+//! values. [`check`] compares an [`Outcome`] another driver of this client collected with what a
+//! case expects, as the runner does.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use dereth_plugin_api::{ApiVersion, AutoDomain, DomainRule, Value};
+use dereth_plugin_conformance as runner;
 use dereth_plugin_host::{Note, Package, PluginHost};
+
+pub use dereth_plugin_conformance::{
+    Budget, CaseRun, Side, Verdict, DEFAULT_CHARACTER, PLACE_TOLERANCE,
+};
 
 use crate::plugins::{read_package, PluginRun, ScriptedObject, ScriptedPregame};
 
 /// Where the conformance cases are, relative to the workspace root.
-pub const CASES_DIR: &str = "docs/plugins/conformance";
+pub const CASES_DIR: &str = runner::CASES_DIR;
 
 /// The cases about the time budget of an entry itself, as `<profile>/<case>`: a handler that never
 /// returns, stopped by its budget until the plugin is suspended for it. Their headers say
@@ -69,109 +45,25 @@ pub fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-// -------------------------------------------------------------------------------------------------
-// A case, read from its folder
-// -------------------------------------------------------------------------------------------------
+/// The conformance cases' folder.
+#[must_use]
+pub fn suite() -> PathBuf {
+    workspace_root().join(CASES_DIR)
+}
 
-/// The keys a case's `expect.toml` may hold at its top.
-const TOP_KEYS: &[&str] = &[
-    "says", "case", "scenario", "object", "portal", "place", "recall", "wall", "ledge", "ceiling",
-    "room", "contract", "spell", "skill", "step", "expect", "host", "net", "bindings",
-];
+/// What this client's driver claims of the suite (`conformance-claims.toml`): the API version and
+/// the profiles it passes.
+pub const CLAIMS_FILE: &str = "dereth/testkit/conformance-claims.toml";
 
-/// The tables of a scripted world that sit at the top of `expect.toml`, each an array of tables.
-pub const WORLD_TABLES: &[&str] = &[
-    "object", "portal", "place", "recall", "wall", "ledge", "ceiling", "room", "contract", "spell",
-    "skill",
-];
-
-/// The tables of a scripted world whose entries may each stand for many alike (`count`, `step`).
-const COUNTED_TABLES: &[&str] = &["portal", "place"];
-
-/// The keys of `[scenario]` that say which scenario it is, rather than describe its world.
-const SCENARIO_KEYS: &[&str] = &["world", "session", "seconds", "pregame"];
-
-/// The clear ground, in meters, a case in any world has around the character where it says none.
-pub const DEFAULT_GROUND: f64 = 30.0;
-
-/// What a case in any world writes on a line of its Lua where a number that looks like a place is
-/// not one.
-pub const NOT_A_PLACE: &str = "-- not a place";
-
-/// The keys of `[case]`.
-const HEADER_KEYS: &[&str] = &["profile", "since", "game", "needs", "budget"];
-
-/// What a case may expect, each compared by [`check`].
-pub const EXPECT_KEYS: &[&str] = &[
-    "status",
-    "console",
-    "printed",
-    "printed_naming",
-    "events",
-    "hidden",
-    "sent",
-    "moves",
-    "bar",
-    "copied",
-    "keys",
-    "played",
-    "overlays",
-    "place",
-    "ui",
-    "layout",
-    "immediate",
-];
-
-/// The steps the player takes, each a key of a `[[step]]` with the arguments beside it.
-pub const PLAYER_STEPS: &[&str] = &[
-    "say",
-    "click",
-    "set",
-    "bar",
-    "resize",
-    "minimize",
-    "canvas",
-    "hotkey",
-    "unload",
-    "select",
-    "world_pick",
-    "key_for",
-    "press_key",
-    "answer",
-    "answer_question",
-    "choose",
-    "map_click",
-    "player_moves",
-    "pointer",
-    "press",
-    "hold",
-    "drop",
-    "pick_up",
-    "cancel_drag",
-    "key",
-    "type",
-    "paste",
-];
-
-/// The steps a scripted world's server takes.
-pub const SERVER_STEPS: &[&str] = &[
-    "teleport",
-    "die",
-    "server_takes_control",
-    "move_object",
-    "leave_world",
-    "enter_world",
-    "hear",
-    "spawn",
-    "remove",
-    "offer_recipes",
-    "answer_recipes",
-    "ask_craft",
-    "ask",
-    "take_back",
-    "contract",
-    "myquests",
-];
+/// This driver's claims ([`CLAIMS_FILE`]).
+///
+/// # Panics
+/// Panics when the file is not claims: it is committed with the driver.
+#[must_use]
+pub fn claims() -> runner::Claims {
+    runner::Claims::parse(include_str!("../conformance-claims.toml"))
+        .unwrap_or_else(|e| panic!("{CLAIMS_FILE}: {e}"))
+}
 
 /// The keys of a case's `[host]` the driver sets its host up by.
 pub const HOST_KEYS: &[&str] = &[
@@ -187,11 +79,12 @@ pub const HOST_KEYS: &[&str] = &[
     "policy_document",
 ];
 
-/// The character a scripted world plays when its case names none.
-pub const DEFAULT_CHARACTER: &str = "Tester";
-
 /// The game the driver is a host for.
 const GAME: &str = "dereth";
+
+// -------------------------------------------------------------------------------------------------
+// A case, as this driver plays it
+// -------------------------------------------------------------------------------------------------
 
 /// A case's header (`[case]`): what it is for and what it needs of a host.
 #[derive(Debug, Clone, PartialEq)]
@@ -202,53 +95,10 @@ pub struct Header {
     pub since: ApiVersion,
     /// The game it is for: `dereth`, `auberean` or `any`.
     pub game: String,
-    /// What it needs of a host ([`needs`]), sorted.
+    /// What it needs of a host, sorted.
     pub needs: Vec<String>,
     /// The time budget its plugin runs under.
     pub budget: Budget,
-}
-
-/// The time budget a case's plugin runs under.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Budget {
-    /// Unhurried: no entry is stopped for its time however slow the machine (the default).
-    #[default]
-    Unhurried,
-    /// The host's own budget, timed as each entry runs: for the cases about the budget itself.
-    Host,
-}
-
-/// What a case runs in.
-#[derive(Debug, Clone, PartialEq)]
-pub enum World {
-    /// The host's frames alone: no world, no login.
-    Frames,
-    /// A recorded session, from the public recordings ([`Case::scenario`]).
-    Replay,
-    /// A scripted world: `character`, the `[scenario]` flags and the world's tables
-    /// ([`WORLD_TABLES`]).
-    Scripted(Value),
-    /// Any world the character can stand in (`world = "any"`), with this many meters of clear,
-    /// level, open ground about it: here, the scripted world with nothing in it but the character.
-    /// The case works relative to where the character stands.
-    Any(f64),
-    /// The character list first (`characters`, `still_in_world`), then the scripted world entered
-    /// by logging on.
-    Pregame {
-        /// The character list.
-        pregame: Value,
-        /// The world entered, as [`World::Scripted`] holds it.
-        world: Value,
-    },
-}
-
-/// Who takes a step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Side {
-    /// The player, at the host's own input.
-    Player,
-    /// The scripted world's server.
-    Server,
 }
 
 /// What a step does.
@@ -364,7 +214,8 @@ pub struct Step {
     pub action: Action,
 }
 
-/// One case, read from its folder.
+/// One case, as this driver plays it: the runner's reading of it, with its parts as the plugin
+/// interface's values and each step's action.
 #[derive(Debug, Clone)]
 pub struct Case {
     /// Its profile: the folder it is in.
@@ -377,8 +228,6 @@ pub struct Case {
     pub header: Header,
     /// What it proves.
     pub says: String,
-    /// What it runs in.
-    pub world: World,
     /// A recorded session it replays: its name, the character (the first one where `None`), and
     /// the seconds run after entering the world.
     pub scenario: Option<(String, Option<String>, f64)>,
@@ -386,510 +235,98 @@ pub struct Case {
     pub seconds: f64,
     /// The host it runs on (`[host]`).
     pub host: Value,
-    /// HTTPS answers (`[net]`): each URL and the bytes of its file in the case's folder.
-    pub net: Vec<(String, Vec<u8>)>,
-    /// The client's keys (`[bindings]`).
-    pub bindings: Option<Value>,
     /// Its steps, in time order.
     pub steps: Vec<Step>,
     /// What it must produce (`[expect]`).
     pub expect: Value,
+    /// The case as the runner read it, which it plays and checks.
+    pub case: runner::Case,
 }
 
 impl Case {
+    /// The case in `dir`, read by the runner.
+    ///
+    /// # Panics
+    /// Panics when it does not read or is not sound: the cases are committed with the docs.
+    #[must_use]
+    pub fn read(dir: &Path) -> Self {
+        Self::of(runner::read_case(dir).unwrap_or_else(|e| panic!("{e}")))
+    }
+
+    /// A case the runner read, as this driver plays it.
+    ///
+    /// # Panics
+    /// Panics when it has no header or a step does not read: the runner reads neither as sound.
+    #[must_use]
+    pub fn of(case: runner::Case) -> Self {
+        let path = case.dir.join("expect.toml");
+        let h = case
+            .header
+            .clone()
+            .unwrap_or_else(|| panic!("{}: no [case] header", path.display()));
+        let since = ApiVersion {
+            major: u16::try_from(h.since.major).unwrap_or(u16::MAX),
+            minor: h
+                .since
+                .minor
+                .and_then(|m| u16::try_from(m).ok())
+                .unwrap_or(u16::MAX),
+        };
+        let steps = case
+            .steps
+            .iter()
+            .map(|s| Step {
+                after: s.after,
+                side: s.side,
+                kind: s.kind.clone(),
+                action: step_action(&value_of(&s.args), &path),
+            })
+            .collect();
+        let scenario = match &case.scenario {
+            runner::Scenario::Replay {
+                session,
+                character,
+                seconds,
+            } => Some((session.clone(), character.clone(), *seconds)),
+            _ => None,
+        };
+        Self {
+            profile: case.profile.clone(),
+            name: case.name.clone(),
+            dir: case.dir.clone(),
+            header: Header {
+                profile: h.profile,
+                since,
+                game: h.game,
+                needs: h.needs,
+                budget: h.budget,
+            },
+            says: case.says.clone(),
+            scenario,
+            seconds: case.seconds(),
+            host: value_of(&case.host),
+            steps,
+            expect: value_of(&case.expect),
+            case,
+        }
+    }
+
     /// Its id: `profile/name`.
     #[must_use]
     pub fn id(&self) -> String {
-        format!("{}/{}", self.profile, self.name)
+        self.case.id()
     }
 
     /// The other plugins its host loads after its own (`[host] also`): folders in its own.
     #[must_use]
     pub fn also(&self) -> Vec<PathBuf> {
-        self.host
-            .get("also")
-            .as_list()
-            .unwrap_or_default()
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|n| self.dir.join(n))
-            .collect()
-    }
-
-    /// What is wrong with the case beyond what reading it found: a header that does not match its
-    /// folder or what it needs, and in any world what only the scripted world gives. Empty for a
-    /// sound case.
-    fn problems(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        if self.header.profile != self.profile {
-            out.push(format!(
-                "its header's profile is {:?}, but it is in {:?}",
-                self.header.profile, self.profile
-            ));
-        }
-        let needs = needs(self);
-        if self.header.needs != needs {
-            out.push(format!(
-                "its header's needs are {:?}, but it needs {needs:?}",
-                self.header.needs
-            ));
-        }
-        if matches!(self.world, World::Any(_)) {
-            out.extend(self.any_world_problems());
-        }
-        out
-    }
-
-    /// What a case in any world holds that only the scripted world gives: a server's step, a
-    /// place it expects, an overlay drawn at a place, or a number in its Lua that looks like a
-    /// place (a heuristic: a line that ends [`NOT_A_PLACE`] is let be).
-    fn any_world_problems(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        for s in self.steps.iter().filter(|s| s.side == Side::Server) {
-            out.push(format!("in any world, no server takes a step ({})", s.kind));
-        }
-        if !self.expect.get("place").is_nil() {
-            out.push("in any world, it cannot expect a place".to_owned());
-        }
-        let overlays = self.expect.get("overlays").as_str();
-        for line in overlays.into_iter().flat_map(str::lines) {
-            if line.split([' ', '[', ',', ']']).any(is_place_word) {
-                out.push(format!(
-                    "in any world, it cannot expect an overlay at a place: {line}"
-                ));
-            }
-        }
-        for (file, n, number) in places_in_lua(&self.dir) {
-            out.push(format!(
-                "in any world, {file}:{n} names {number}, which looks like a place: work from \
-                 where the character stands, or end the line {NOT_A_PLACE:?} if it is not one"
-            ));
-        }
-        out
+        self.case.also()
     }
 }
 
-/// A word of an overlay line that is a place's coordinate: `42.20N`, `33.80E`.
-fn is_place_word(w: &str) -> bool {
-    w.strip_suffix(['N', 'S', 'E', 'W'])
-        .is_some_and(|n| n.contains('.') && n.parse::<f64>().is_ok())
-}
-
-/// Each number in the Lua under `dir` that looks like a place, on a line that does not say it is
-/// not one: the file (from `dir`), the line and the number. A place's coordinate is written with a
-/// decimal point and is at least 10 (the scripted world stands at 42.2N 33.8E); the seconds,
-/// meters and fractions a case otherwise writes are smaller.
-fn places_in_lua(dir: &Path) -> Vec<(String, usize, String)> {
-    let mut out = Vec::new();
-    for p in files_under(dir) {
-        if p.extension().is_none_or(|e| e != "lua") {
-            continue;
-        }
-        let text = std::fs::read_to_string(&p).unwrap_or_default();
-        let file = p
-            .strip_prefix(dir)
-            .unwrap_or(&p)
-            .to_string_lossy()
-            .replace('\\', "/");
-        for (i, line) in text.lines().enumerate() {
-            if line.trim_end().ends_with(NOT_A_PLACE) {
-                continue;
-            }
-            let code = line.split("--").next().unwrap_or_default();
-            for number in decimals(code) {
-                if number.parse::<f64>().is_ok_and(|v| v >= 10.0) {
-                    out.push((file.clone(), i + 1, number));
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Every file under `dir`, at any depth, in name order within each folder.
-fn files_under(dir: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut dirs = vec![dir.to_path_buf()];
-    while let Some(d) = dirs.pop() {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(&d)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .collect();
-        entries.sort();
-        for p in entries {
-            if p.is_dir() {
-                dirs.push(p);
-            } else {
-                out.push(p);
-            }
-        }
-    }
-    out
-}
-
-/// The numbers with a decimal point in `code`, as written, outside names (`v2.5x` is none).
-fn decimals(code: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let bytes = code.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let starts = bytes[i].is_ascii_digit()
-            && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'));
-        if !starts {
-            i += 1;
-            continue;
-        }
-        let from = i;
-        while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
-            i += 1;
-        }
-        let word = &code[from..i];
-        let ends = i == bytes.len() || !(bytes[i].is_ascii_alphabetic() || bytes[i] == b'_');
-        if ends && word.contains('.') && !word.ends_with('.') {
-            out.push(word.to_owned());
-        }
-    }
-    out
-}
-
-/// Read one case and hold it to what it reads.
-///
-/// # Panics
-/// Panics when `expect.toml` is missing or malformed, or the case is not sound: the cases are
-/// committed with the docs.
-#[must_use]
-pub fn read_case(dir: &Path) -> Case {
-    let path = dir.join("expect.toml");
-    let fail = |what: &str| -> ! { panic!("{}: {what}", path.display()) };
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| fail(&e.to_string()));
-    let table: toml::Table = toml::from_str(&text).unwrap_or_else(|e| fail(&e.to_string()));
-    let doc = dereth_plugin_host::package::toml_to_value(&toml::Value::Table(table));
-    let mut malformed = Vec::new();
-    for key in doc.as_map().into_iter().flatten().map(|(k, _)| k) {
-        if key == "grants" {
-            fail("a case grants nothing: every plugin may do what each permission covers");
-        }
-        if !TOP_KEYS.contains(&key.as_str()) {
-            malformed.push(format!("no case has a {key:?}"));
-        }
-    }
-    let expect = doc.get("expect").clone();
-    for key in expect.as_map().into_iter().flatten().map(|(k, _)| k) {
-        if !EXPECT_KEYS.contains(&key.as_str()) {
-            malformed.push(format!("nothing checks the expectation {key:?}"));
-        }
-    }
-    let (world, scenario, seconds) = scenario(&doc).unwrap_or_else(|e| fail(&e));
-    let steps = steps(&doc, &path).unwrap_or_else(|e| fail(&e));
-    let header = match doc.get("case") {
-        Value::Nil => fail("it has no [case] header"),
-        h => header(h).unwrap_or_else(|e| fail(&e)),
-    };
-    let net = doc
-        .get("net")
-        .as_map()
-        .into_iter()
-        .flatten()
-        .map(|(url, file)| {
-            let f = dir.join(file.as_str().unwrap_or_default());
-            let bytes = std::fs::read(&f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
-            (url.clone(), bytes)
-        })
-        .collect();
-    let name_of = |p: &Path| {
-        p.file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    };
-    let seconds = match world {
-        World::Frames => steps.last().map_or(0.0, |s: &Step| s.after),
-        _ => seconds,
-    };
-    let case = Case {
-        profile: dir.parent().map(name_of).unwrap_or_default(),
-        name: name_of(dir),
-        dir: dir.to_path_buf(),
-        header,
-        says: doc.get("says").as_str().unwrap_or_default().to_owned(),
-        world,
-        scenario,
-        seconds,
-        host: doc.get("host").clone(),
-        net,
-        bindings: doc
-            .get("bindings")
-            .as_map()
-            .map(|_| doc.get("bindings").clone()),
-        steps,
-        expect,
-    };
-    malformed.extend(case.problems());
-    if !malformed.is_empty() {
-        fail(&malformed.join("; "));
-    }
-    case
-}
-
-/// A recorded session's name, character and seconds.
-type Session = (String, Option<String>, f64);
-
-/// What a case runs in, the recorded session it replays, and the seconds it runs.
-fn scenario(doc: &Value) -> Result<(World, Option<Session>, f64), String> {
-    let Some(s) = doc.get("scenario").as_map() else {
-        return Ok((World::Frames, None, 0.0));
-    };
-    let seconds = doc.get("scenario").get("seconds").as_f64().unwrap_or(0.0);
-    let kind = s.get("world").and_then(Value::as_str);
-    if kind == Some("scripted") {
-        let mut world: BTreeMap<String, Value> = s
-            .iter()
-            .filter(|(k, _)| !SCENARIO_KEYS.contains(&k.as_str()))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        world
-            .entry("character".to_owned())
-            .or_insert_with(|| Value::from(DEFAULT_CHARACTER));
-        for t in WORLD_TABLES {
-            let v = doc.get(t);
-            if v.is_nil() {
-                continue;
-            }
-            let v = if COUNTED_TABLES.contains(t) {
-                counted(t, v)?
-            } else {
-                v.clone()
-            };
-            world.insert((*t).to_owned(), v);
-        }
-        let world = Value::Map(world);
-        let w = match s.get("pregame") {
-            Some(p) if p.as_map().is_some() => World::Pregame {
-                pregame: p.clone(),
-                world,
-            },
-            _ => World::Scripted(world),
-        };
-        return Ok((w, None, seconds));
-    }
-    if kind == Some("any") {
-        if let Some(k) = s
-            .keys()
-            .find(|k| !["world", "seconds", "ground"].contains(&k.as_str()))
-        {
-            return Err(format!(
-                "in any world, a scenario has no {k:?}: it is the scripted world's"
-            ));
-        }
-        if let Some(t) = WORLD_TABLES.iter().find(|t| !doc.get(t).is_nil()) {
-            return Err(format!(
-                "in any world, a case has no {t:?}: it is the scripted world's"
-            ));
-        }
-        let ground = s
-            .get("ground")
-            .and_then(Value::as_f64)
-            .unwrap_or(DEFAULT_GROUND);
-        return Ok((World::Any(ground), None, seconds));
-    }
-    if let Some(w) = s.get("world") {
-        return Err(format!("no scenario world {w:?}"));
-    }
-    let session = s
-        .get("session")
-        .and_then(Value::as_str)
-        .ok_or("a scenario is a scripted world, any world or a recorded session")?;
-    let character = s
-        .get("character")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    Ok((
-        World::Replay,
-        Some((session.to_owned(), character, seconds)),
-        seconds,
-    ))
-}
-
-/// A scripted world's `table` with each entry that gives a `count` made that many entries alike:
-/// the nth named `<name> <n>` and standing `step` (`[ns, ew]`) on from the one before, its `at`.
-fn counted(table: &str, v: &Value) -> Result<Value, String> {
-    let Some(entries) = v.as_list() else {
-        return Ok(v.clone());
-    };
-    let mut out = Vec::new();
-    for e in entries {
-        let count = match e.get("count") {
-            Value::Nil => {
-                out.push(e.clone());
-                continue;
-            }
-            c => c
-                .as_i64()
-                .and_then(|n| u32::try_from(n).ok())
-                .filter(|&n| n > 0)
-                .ok_or_else(|| format!("a {table}'s count is a whole number above 0"))?,
-        };
-        let pair = |k: &str| -> Option<(f64, f64)> {
-            match e.get(k).as_list()? {
-                [a, b] => Some((a.as_f64()?, b.as_f64()?)),
-                _ => None,
-            }
-        };
-        let at = pair("at").ok_or_else(|| format!("a counted {table} stands at [ns, ew]"))?;
-        let step = pair("step").ok_or_else(|| format!("a counted {table} has a step, [ns, ew]"))?;
-        let name = e.get("name").as_str().unwrap_or(table).to_owned();
-        let mut one = e.as_map().cloned().unwrap_or_default();
-        one.remove("count");
-        one.remove("step");
-        for n in 0..count {
-            // Rounded to the thousandth of a coordinate, a fraction of a meter, so each stands
-            // where its case's arithmetic puts it.
-            let k = f64::from(n);
-            let round = |x: f64| (x * 1000.0).round() / 1000.0;
-            one.insert("name".to_owned(), Value::from(format!("{name} {}", n + 1)));
-            one.insert(
-                "at".to_owned(),
-                Value::List(vec![
-                    Value::from(round(at.0 + step.0 * k)),
-                    Value::from(round(at.1 + step.1 * k)),
-                ]),
-            );
-            out.push(Value::Map(one.clone()));
-        }
-    }
-    Ok(Value::List(out))
-}
-
-fn steps(doc: &Value, path: &Path) -> Result<Vec<Step>, String> {
-    let mut out = Vec::new();
-    for s in doc.get("step").as_list().unwrap_or_default() {
-        let table = s.as_map().ok_or("a step is a table")?;
-        let after = s.get("after").as_f64().unwrap_or(0.0);
-        let kinds: Vec<(Side, &str)> = PLAYER_STEPS
-            .iter()
-            .map(|k| (Side::Player, *k))
-            .chain(SERVER_STEPS.iter().map(|k| (Side::Server, *k)))
-            .filter(|(_, k)| table.contains_key(*k))
-            .collect();
-        let [(side, kind)] = kinds[..] else {
-            return Err(format!(
-                "a step takes one of {PLAYER_STEPS:?} or {SERVER_STEPS:?}; this one: {:?}",
-                table.keys().filter(|k| *k != "after").collect::<Vec<_>>()
-            ));
-        };
-        out.push(Step {
-            after,
-            side,
-            kind: kind.to_owned(),
-            action: step_action(s, path),
-        });
-    }
-    out.sort_by(|a, b| a.after.total_cmp(&b.after));
-    Ok(out)
-}
-
-fn header(h: &Value) -> Result<Header, String> {
-    let t = h.as_map().ok_or("[case] is a table")?;
-    if let Some(k) = t.keys().find(|k| !HEADER_KEYS.contains(&k.as_str())) {
-        return Err(format!("[case] has no {k:?}"));
-    }
-    let text = |k: &str| h.get(k).as_str();
-    let since = text("since").ok_or("[case] names the version since")?;
-    let since =
-        ApiVersion::parse(since).ok_or(format!("[case] since {since:?} is not a version"))?;
-    let game = text("game").ok_or("[case] names its game")?;
-    if !["dereth", "auberean", "any"].contains(&game) {
-        return Err(format!(
-            "[case] game {game:?} is not dereth, auberean or any"
-        ));
-    }
-    Ok(Header {
-        profile: text("profile")
-            .ok_or("[case] names its profile")?
-            .to_owned(),
-        since,
-        game: game.to_owned(),
-        needs: h
-            .get("needs")
-            .as_list()
-            .ok_or("[case] lists what it needs")?
-            .iter()
-            .map(|n| n.as_str().map(str::to_owned).ok_or("a need is a name"))
-            .collect::<Result<_, _>>()?,
-        budget: match text("budget") {
-            None | Some("unhurried") => Budget::Unhurried,
-            Some("host") => Budget::Host,
-            Some(b) => return Err(format!("[case] budget {b:?} is unhurried or host")),
-        },
-    })
-}
-
-/// What `case` needs of a host, sorted. A need is named by where it comes from:
-/// - `world.scripted`, `world.pregame`, `world.replay` or `world.any`: the scenario (none for the
-///   host's frames alone);
-/// - `world.scripted.<key>`: each key of a scripted world besides its character and its objects
-///   (which any scripted world has): a `[scenario]` flag or a table;
-/// - `input.<kind>` and `server.<kind>`: each kind of step the player and the server take;
-/// - `host.<key>`: each key of `[host]`, and `host.net` and `host.bindings` for `[net]` and
-///   `[bindings]`;
-/// - `outcome.moves` and `outcome.overlays`: what the case expects of the host's record of the
-///   client's movement and of what the plugins drew.
-#[must_use]
-pub fn needs(case: &Case) -> Vec<String> {
-    let mut out = BTreeSet::new();
-    let world = match &case.world {
-        World::Frames => None,
-        World::Replay => {
-            out.insert("world.replay".to_owned());
-            None
-        }
-        World::Scripted(world) => {
-            out.insert("world.scripted".to_owned());
-            Some(world)
-        }
-        World::Pregame { world, .. } => {
-            out.insert("world.pregame".to_owned());
-            Some(world)
-        }
-        World::Any(_) => {
-            out.insert("world.any".to_owned());
-            None
-        }
-    };
-    // Any scripted world has a character, named as the case likes, and objects.
-    for key in world
-        .and_then(Value::as_map)
-        .into_iter()
-        .flatten()
-        .map(|(k, _)| k)
-    {
-        if key != "character" && key != "object" {
-            out.insert(format!("world.scripted.{key}"));
-        }
-    }
-    for s in &case.steps {
-        let side = match s.side {
-            Side::Player => "input",
-            Side::Server => "server",
-        };
-        out.insert(format!("{side}.{}", s.kind));
-    }
-    for (key, _) in case.host.as_map().into_iter().flatten() {
-        out.insert(format!("host.{key}"));
-    }
-    if !case.net.is_empty() {
-        out.insert("host.net".to_owned());
-    }
-    if case.bindings.is_some() {
-        out.insert("host.bindings".to_owned());
-    }
-    for kind in ["moves", "overlays"] {
-        if !case.expect.get(kind).is_nil() {
-            out.insert(format!("outcome.{kind}"));
-        }
-    }
-    out.into_iter().collect()
+/// A part of a case (its world, a step, its host), as the plugin interface's values.
+fn value_of(map: &serde_json::Map<String, serde_json::Value>) -> Value {
+    runner::json::map_to_wire(map)
 }
 
 /// The profiles: the folders under [`CASES_DIR`], in name order.
@@ -898,15 +335,7 @@ pub fn needs(case: &Case) -> Vec<String> {
 /// Panics when the cases' folder cannot be read.
 #[must_use]
 pub fn profiles() -> Vec<String> {
-    let dir = workspace_root().join(CASES_DIR);
-    let mut out: Vec<String> = std::fs::read_dir(&dir)
-        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-        .filter_map(Result::ok)
-        .filter(|e| e.path().is_dir())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    out.sort();
-    out
+    runner::profiles(&suite()).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// Every case of a profile, in name order.
@@ -915,15 +344,11 @@ pub fn profiles() -> Vec<String> {
 /// Panics when the profile's folder cannot be read, or a case of it is not sound.
 #[must_use]
 pub fn cases(profile: &str) -> Vec<Case> {
-    let dir = workspace_root().join(CASES_DIR).join(profile);
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.join("expect.toml").is_file())
-        .collect();
-    dirs.sort();
-    dirs.iter().map(|d| read_case(d)).collect()
+    runner::cases(&suite(), profile)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .map(Case::of)
+        .collect()
 }
 
 /// One case of a profile, by folder name.
@@ -932,7 +357,7 @@ pub fn cases(profile: &str) -> Vec<Case> {
 /// Panics when the profile has no such case, or it is not sound.
 #[must_use]
 pub fn case(profile: &str, name: &str) -> Case {
-    read_case(&workspace_root().join(CASES_DIR).join(profile).join(name))
+    Case::read(&suite().join(profile).join(name))
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -1384,10 +809,11 @@ fn world_objects(w: &Value, path: &Path) -> Vec<ScriptedObject> {
 }
 
 // -------------------------------------------------------------------------------------------------
-// Running a case
+// This client as the runner's fixture
 // -------------------------------------------------------------------------------------------------
 
-/// What a case produced.
+/// What one of this client's drivers collected of a case: its plugin's status and console, the
+/// lines printed, and what the host and the client did. [`check`] compares it with the case.
 #[derive(Debug, Clone, Default)]
 pub struct Outcome {
     /// The case's plugin's status: `running`, `faulted`, `suspended`, or `absent` where it is not
@@ -1428,40 +854,434 @@ pub struct Outcome {
     pub played: Vec<String>,
 }
 
-/// How a case went.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Verdict {
-    /// Everything it expects held.
-    Pass,
-    /// It ran, and produced something other than it expects: each difference.
-    Fail(Vec<String>),
-    /// It was not run, because the driver cannot be the host it asks for: why.
-    Skip(String),
-}
-
-/// A case's run.
-#[derive(Debug, Clone)]
-pub struct CaseRun {
-    /// The case, `profile/name`.
-    pub case: String,
-    /// How it went.
-    pub verdict: Verdict,
-    /// What it produced, where it ran.
-    pub outcome: Option<Outcome>,
-}
-
-impl CaseRun {
-    /// Whether it passed.
+impl Outcome {
+    /// As the runner holds what a case produced: each line printed with who printed it (a
+    /// plugin, here without its id, or the host), and each event by its kind.
     #[must_use]
-    pub fn passed(&self) -> bool {
-        self.verdict == Verdict::Pass
+    pub fn for_runner(&self) -> runner::Outcome {
+        let printed = self
+            .printed
+            .iter()
+            .map(|t| runner::Printed {
+                by: runner::Author::Plugin(String::new()),
+                text: t.clone(),
+            })
+            .chain(self.told.iter().map(|t| runner::Printed {
+                by: runner::Author::Host,
+                text: t.clone(),
+            }))
+            .collect();
+        let events = self
+            .events
+            .iter()
+            .filter_map(|line| {
+                let mut words = line.splitn(3, ' ');
+                let kind = runner::EventKind::parse(words.next()?)?;
+                let plugin = words.next()?.to_owned();
+                Some(runner::Event {
+                    kind,
+                    plugin,
+                    detail: words.next().map(str::to_owned),
+                })
+            })
+            .collect();
+        runner::Outcome {
+            status: self.status.clone(),
+            console: self.console.clone(),
+            printed,
+            events,
+            hidden: self.hidden.clone(),
+            sent: self.sent.clone(),
+            moves: self.moves.clone(),
+            bar: self.bar.clone(),
+            copied: self.copied.clone(),
+            keys: self.keys.clone(),
+            played: self.played.clone(),
+            overlays: self.overlays.clone(),
+            ui: self.ui.clone(),
+            layout: self.layout.clone(),
+            immediate: self.immediate.clone(),
+            place: self.place,
+        }
+    }
+}
+
+/// Compare what a driver of this client collected with what a case expects, as the runner does
+/// ([`runner::check`]): each difference, described. Empty where it holds.
+#[must_use]
+pub fn check(case: &Case, out: &Outcome) -> Vec<String> {
+    runner::check(&case.case, &out.for_runner())
+}
+
+/// What the driver's fixture can do, as a case's header names its needs: every scenario but a live
+/// world, every step, each key of `[host]` it sets its host up by, a case's HTTPS answers and the
+/// client's keys, and the client's movement and the plugins' drawing as it keeps them.
+fn fixture_needs(draws: bool) -> Vec<String> {
+    let mut out: Vec<String> = [
+        "world.scripted*",
+        "world.pregame",
+        "world.replay",
+        "input.*",
+        "server.*",
+        "host.net",
+        "host.bindings",
+        "outcome.*",
+    ]
+    .iter()
+    .map(|n| (*n).to_owned())
+    .collect();
+    out.extend(
+        HOST_KEYS
+            .iter()
+            .filter(|k| draws || **k != "retail_ui")
+            .map(|k| format!("host.{k}")),
+    );
+    out
+}
+
+/// A case begun: its host's configuration and its plugins, until its scenario builds the run.
+struct Begun {
+    /// The case, `profile/name`, to name in a complaint.
+    path: PathBuf,
+    budget: Budget,
+    host: Value,
+    net: Vec<(String, Vec<u8>)>,
+    bindings: Option<Value>,
+    /// The packages loaded before the world, in order.
+    packages: Vec<Package>,
+}
+
+/// This client as the conformance runner's fixture, in the runner's own process: each case on a
+/// [`PluginRun`] of its own, built once the case's plugins are loaded and its scenario is known.
+pub struct DerethFixture {
+    /// The engine asked first for a case's plugin: a plugin in its own process standing in for
+    /// the case's own, the rest of the driver as it is.
+    engine: Option<Box<dyn dereth_plugin_api::engine::ScriptEngine>>,
+    /// Whether the host draws the game: without, it offers none of the capabilities that need it.
+    draws: bool,
+    begun: Option<Begun>,
+    run: Option<PluginRun>,
+    /// The case's own plugin: the first loaded since it began.
+    plugin: Option<String>,
+}
+
+impl std::fmt::Debug for DerethFixture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DerethFixture")
+            .field("draws", &self.draws)
+            .field("plugin", &self.plugin)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for DerethFixture {
+    fn default() -> Self {
+        Self {
+            engine: None,
+            draws: true,
+            begun: None,
+            run: None,
+            plugin: None,
+        }
+    }
+}
+
+impl DerethFixture {
+    /// The client's host, drawing the game.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// With `engine` asked first for the next case's plugins.
+    #[must_use]
+    pub fn with_engine(engine: Box<dyn dereth_plugin_api::engine::ScriptEngine>) -> Self {
+        Self {
+            engine: Some(engine),
+            ..Self::default()
+        }
+    }
+
+    /// A host that draws nothing: the driver's host without the capabilities that need the game
+    /// drawn ([`dereth_plugin_api::HostCapability::needs_drawing`]), as a headless or a terminal
+    /// client offers it, and no world light drawn.
+    #[must_use]
+    pub fn drawing_nothing() -> Self {
+        Self {
+            draws: false,
+            ..Self::default()
+        }
+    }
+
+    fn begun(&self) -> Result<&Begun, runner::FixtureError> {
+        self.begun
+            .as_ref()
+            .ok_or_else(|| runner::FixtureError::Failed("no case begun".to_owned()))
+    }
+
+    /// The case's run, built with no world where its scenario has not built it.
+    fn run(&mut self) -> Result<&mut PluginRun, runner::FixtureError> {
+        if self.run.is_none() {
+            self.start(&Value::Nil)?;
+        }
+        self.run
+            .as_mut()
+            .ok_or_else(|| runner::FixtureError::Failed("no run".to_owned()))
+    }
+
+    /// Build the case's run, its scripted world's server set up as `world` says, and load its
+    /// plugins, the case's own first, so that it hears the login.
+    fn start(&mut self, world: &Value) -> Result<(), runner::FixtureError> {
+        let engine = self.engine.take();
+        let begun = self.begun()?;
+        let mut run = start(begun, world, engine, self.draws);
+        for p in &begun.packages {
+            run.load(p.clone());
+        }
+        self.run = Some(run);
+        Ok(())
+    }
+
+    fn path(&self) -> PathBuf {
+        self.begun
+            .as_ref()
+            .map(|b| b.path.clone())
+            .unwrap_or_default()
+    }
+}
+
+/// The capabilities the driver's host offers, by name.
+fn offered(draws: bool) -> Vec<String> {
+    crate::plugins::conformance_config()
+        .capabilities
+        .iter()
+        .filter(|c| draws || !c.needs_drawing())
+        .map(|c| c.name().to_owned())
+        .collect()
+}
+
+impl runner::Fixture for DerethFixture {
+    fn describe(&mut self) -> Result<runner::Description, runner::FixtureError> {
+        let api = crate::plugins::conformance_config().api;
+        Ok(runner::Description {
+            host: "dereth-testkit".to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            api: runner::Version {
+                major: u32::from(api.major),
+                minor: Some(u32::from(api.minor)),
+            },
+            game: GAME.to_owned(),
+            profiles: claims().profiles,
+            capabilities: offered(self.draws),
+            extensions: std::collections::BTreeMap::new(),
+            needs: fixture_needs(self.draws),
+            clock: runner::Clock::Virtual,
+        })
+    }
+
+    fn begin(&mut self, b: &runner::Begin<'_>) -> Result<(), runner::FixtureError> {
+        self.end();
+        let needs = fixture_needs(self.draws);
+        if let Some(key) = b
+            .host
+            .keys()
+            .map(|k| format!("host.{k}"))
+            .find(|k| !needs.contains(k))
+        {
+            return Err(runner::FixtureError::Unsupported(key));
+        }
+        self.begun = Some(Begun {
+            path: PathBuf::from(b.case),
+            budget: b.budget,
+            host: value_of(b.host),
+            net: b.net.to_vec(),
+            bindings: b.bindings.map(value_of),
+            packages: Vec::new(),
+        });
+        Ok(())
+    }
+
+    fn load(&mut self, package: &Path) -> Result<String, runner::FixtureError> {
+        let package: Package = read_package(package);
+        let id = package
+            .manifest()
+            .map(|m| m.id.to_string())
+            .unwrap_or_default();
+        if self.plugin.is_none() {
+            self.plugin = Some(id.clone());
+        }
+        match self.run.as_mut() {
+            // A plugin the player installs in the world: loaded as it would be before it.
+            Some(run) => run.load(package),
+            None => self
+                .begun
+                .as_mut()
+                .ok_or_else(|| runner::FixtureError::Failed("no case begun".to_owned()))?
+                .packages
+                .push(package),
+        }
+        Ok(id)
+    }
+
+    fn scripted_world(
+        &mut self,
+        world: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<(), runner::FixtureError> {
+        let w = value_of(world);
+        self.start(&w)?;
+        let path = self.path();
+        enter_scripted_world(self.run()?, &w, &path);
+        Ok(())
+    }
+
+    fn pregame(
+        &mut self,
+        pregame: &serde_json::Map<String, serde_json::Value>,
+        world: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<(), runner::FixtureError> {
+        let (pregame, world) = (value_of(pregame), value_of(world));
+        self.start(&world)?;
+        let path = self.path();
+        let names = |v: &Value| -> Vec<String> {
+            v.as_list()
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|n| n.as_str().map(str::to_owned))
+                .collect()
+        };
+        self.run()?.scripted_pregame(ScriptedPregame {
+            characters: names(pregame.get("characters"))
+                .into_iter()
+                .zip(0x5000_0001_u32..)
+                .map(|(n, id)| (id, n))
+                .collect(),
+            still_in_world: names(pregame.get("still_in_world")),
+            objects: world_objects(&world, &path),
+        });
+        Ok(())
+    }
+
+    fn replay(
+        &mut self,
+        session: &str,
+        character: Option<&str>,
+    ) -> Result<(), runner::FixtureError> {
+        self.start(&Value::Nil)?;
+        self.run()?.login(session, character);
+        Ok(())
+    }
+
+    fn advance(&mut self, to: f64) -> Result<(), runner::FixtureError> {
+        advance_to(self.run()?, to);
+        Ok(())
+    }
+
+    fn input(&mut self, step: &runner::Step) -> Result<(), runner::FixtureError> {
+        let action = step_action(&value_of(&step.args), &self.path());
+        let plugin = self.plugin.clone().unwrap_or_default();
+        take(self.run()?, &plugin, &action);
+        Ok(())
+    }
+
+    fn server(&mut self, step: &runner::Step) -> Result<(), runner::FixtureError> {
+        self.input(step)
+    }
+
+    fn collect(&mut self, plugin: &str) -> Result<runner::Outcome, runner::FixtureError> {
+        Ok(collect(self.run()?, plugin))
+    }
+
+    fn end(&mut self) {
+        self.run = None;
+        self.begun = None;
+        self.plugin = None;
+    }
+}
+
+/// What the case produced: its plugin's status and console, the host's own record of the chat and
+/// of what it did with the plugins, and what the client did.
+fn collect(run: &mut PluginRun, plugin: &str) -> runner::Outcome {
+    let notes = run.notes().to_vec();
+    let (printed, events) = host_record(&notes);
+    let host: &mut PluginHost = run.host();
+    let status = host
+        .plugins()
+        .into_iter()
+        .find(|p| p.id == plugin)
+        .map_or_else(|| "absent".to_owned(), |p| p.status);
+    let console = host.console(plugin).unwrap_or_default();
+    runner::Outcome {
+        status,
+        console,
+        printed,
+        events,
+        hidden: run.hidden(),
+        sent: run.sent(),
+        moves: run.moves(),
+        bar: run.bar(),
+        copied: run.immediate_copies(),
+        keys: run.keys_log(),
+        played: run.played(),
+        overlays: run.overlays(),
+        ui: run.ui_dump(),
+        layout: run.layout_dump(),
+        immediate: run.immediate_dump(),
+        place: run.player_place().map(|(ns, ew, _)| (ns, ew)),
+    }
+}
+
+/// From the host's notes, in order: the lines printed to the chat, each with who printed it, and
+/// what the host did with the plugins.
+#[must_use]
+pub fn host_record(notes: &[Note]) -> (Vec<runner::Printed>, Vec<runner::Event>) {
+    let printed = notes
+        .iter()
+        .filter_map(Note::printed)
+        .map(|(by, text)| runner::Printed {
+            by: by.map_or(runner::Author::Host, |p| {
+                runner::Author::Plugin(p.to_owned())
+            }),
+            text: text.to_owned(),
+        })
+        .collect();
+    let events = notes
+        .iter()
+        .filter_map(Note::event)
+        .filter_map(|(kind, plugin, detail)| {
+            Some(runner::Event {
+                kind: runner::EventKind::parse(kind)?,
+                plugin: plugin.to_owned(),
+                detail,
+            })
+        })
+        .collect();
+    (printed, events)
+}
+
+// -------------------------------------------------------------------------------------------------
+// Running a case
+// -------------------------------------------------------------------------------------------------
+
+/// Run a case on `fixture` as the runner selects it: skipped where its host is not the one it asks
+/// for (another game's, a newer API's, one not offering what its plugin requires) or the fixture
+/// cannot set it up, and otherwise run and checked.
+fn run_with(case: &Case, mut fixture: DerethFixture) -> CaseRun {
+    use runner::Fixture as _;
+    let host = fixture.describe().expect("the driver describes itself");
+    match runner::select(&case.case, &host) {
+        Some(verdict) => CaseRun {
+            case: case.id(),
+            verdict,
+            outcome: None,
+        },
+        None => runner::run_case(&mut fixture, &case.case),
     }
 }
 
 /// Run a case on the driver's host and check what it produced.
 #[must_use]
 pub fn run(case: &Case) -> CaseRun {
-    run_with(case, None, true)
+    run_with(case, DerethFixture::new())
 }
 
 /// Run a case with `engine`, when given, asked first for its plugins.
@@ -1470,7 +1290,10 @@ pub fn run_on(
     case: &Case,
     engine: Option<Box<dyn dereth_plugin_api::engine::ScriptEngine>>,
 ) -> CaseRun {
-    run_with(case, engine, true)
+    run_with(
+        case,
+        engine.map_or_else(DerethFixture::new, DerethFixture::with_engine),
+    )
 }
 
 /// Run a case on a host that draws nothing: the driver's host without the capabilities that need
@@ -1478,57 +1301,37 @@ pub fn run_on(
 /// terminal client offers it, and no world light drawn.
 #[must_use]
 pub fn run_drawing_nothing(case: &Case) -> CaseRun {
-    run_with(case, None, false)
+    run_with(case, DerethFixture::drawing_nothing())
 }
 
-fn run_with(
-    case: &Case,
+/// Run a case on the driver's host and fail with its differences, or the reason it was not run.
+///
+/// # Panics
+/// Panics when the case's output differs from its expectations, or it was not run.
+pub fn assert_case(profile: &str, name: &str) -> runner::Outcome {
+    assert_case_on(profile, name, None)
+}
+
+/// [`assert_case`], with `engine` asked first for the case's plugins ([`run_on`]).
+///
+/// # Panics
+/// Panics when the case's output differs from its expectations, or it was not run.
+pub fn assert_case_on(
+    profile: &str,
+    name: &str,
     engine: Option<Box<dyn dereth_plugin_api::engine::ScriptEngine>>,
-    draws: bool,
-) -> CaseRun {
-    if let Some(why) = skipped(case, draws) {
-        return CaseRun {
-            case: case.id(),
-            verdict: Verdict::Skip(why),
-            outcome: None,
-        };
+) -> runner::Outcome {
+    let c = case(profile, name);
+    let run = run_on(&c, engine);
+    match run.verdict {
+        Verdict::Pass => run.outcome.expect("a case run to its end"),
+        Verdict::Fail(diffs) => panic!(
+            "conformance case {profile}/{name} ({}):\n{}",
+            c.says,
+            diffs.join("\n")
+        ),
+        other => panic!("conformance case {profile}/{name}: not run ({other:?})"),
     }
-    let out = play(case, engine, draws);
-    let diffs = check(case, &out);
-    CaseRun {
-        case: case.id(),
-        verdict: if diffs.is_empty() {
-            Verdict::Pass
-        } else {
-            Verdict::Fail(diffs)
-        },
-        outcome: Some(out),
-    }
-}
-
-/// Why a case is not run on the driver's host, if it is not: it is for another game, or for a
-/// newer API; or it needs what the driver cannot set up, a key of `[host]` it does not know or, on
-/// a host that draws nothing, the game's own panels. A capability its plugin requires and the host
-/// does not offer is no reason: the case runs, and the host refuses the plugin as any host would.
-#[must_use]
-pub fn skipped(case: &Case, draws: bool) -> Option<String> {
-    let api = crate::plugins::conformance_config().api;
-    let h = &case.header;
-    if h.game != "any" && h.game != GAME {
-        return Some(format!("for {}", h.game));
-    }
-    if h.since.major != api.major || h.since > api {
-        return Some(format!("newer than the host: since {}", h.since));
-    }
-    let supported = |need: &str| match need.strip_prefix("host.") {
-        Some("retail_ui") => draws,
-        Some(key) => HOST_KEYS.contains(&key) || key == "net" || key == "bindings",
-        None => true,
-    };
-    h.needs
-        .iter()
-        .find(|n| !supported(n))
-        .map(|n| format!("the driver lacks {n}"))
 }
 
 /// The game's data with one record still being read: asked for first at some frame, it is pending
@@ -1565,19 +1368,18 @@ impl dereth_plugin_host::gamedata::PluginGameData for PendingData {
     }
 }
 
-/// The run a case plays on: its host configured as `[host]` says, the scripted world's server set
-/// up as `world` (its flags and tables) says, and the client's keys as `[bindings]` says.
+/// The run a case plays on: its host configured as its `[host]` says, the scripted world's server
+/// set up as `world` (its flags and tables) says, and the client's keys as its `[bindings]` say.
 #[allow(clippy::too_many_lines)] // one block a key of the host or the world
 fn start(
-    case: &Case,
+    case: &Begun,
     world: &Value,
     engine: Option<Box<dyn dereth_plugin_api::engine::ScriptEngine>>,
     draws: bool,
 ) -> PluginRun {
-    let path = case.dir.join("expect.toml");
-    let path = path.as_path();
+    let path = case.path.as_path();
     let host = &case.host;
-    let budget = case.header.budget == Budget::Host;
+    let budget = case.budget == Budget::Host;
     let configure = |c: &mut dereth_plugin_host::HostConfig| {
         if budget {
             c.limits.call_budget_ms = dereth_plugin_api::engine::Limits::default().call_budget_ms;
@@ -1898,70 +1700,6 @@ fn enter_scripted_world(run: &mut PluginRun, w: &Value, path: &Path) {
     }
 }
 
-/// Play a case on a run of its own: its host set up, its plugin loaded before the world so that it
-/// hears the login (the host's other plugins after it), its scenario entered, each step taken at
-/// its time, and the run carried on to the case's end.
-fn play(
-    case: &Case,
-    engine: Option<Box<dyn dereth_plugin_api::engine::ScriptEngine>>,
-    draws: bool,
-) -> Outcome {
-    let path = case.dir.join("expect.toml");
-    let world = match &case.world {
-        World::Scripted(w) | World::Pregame { world: w, .. } => w.clone(),
-        World::Any(_) => Value::map().with("character", DEFAULT_CHARACTER),
-        World::Frames | World::Replay => Value::Nil,
-    };
-    let mut run = start(case, &world, engine, draws);
-    let id = load(&mut run, &case.dir);
-    for other in case.also() {
-        load(&mut run, &other);
-    }
-    match &case.world {
-        World::Frames => {}
-        World::Replay => {
-            let (session, character, _) = case.scenario.as_ref().expect("a recorded session");
-            run.login(session, character.as_deref());
-        }
-        World::Scripted(_) | World::Any(_) => enter_scripted_world(&mut run, &world, &path),
-        World::Pregame { pregame, world } => {
-            let names = |v: &Value| -> Vec<String> {
-                v.as_list()
-                    .unwrap_or_default()
-                    .iter()
-                    .filter_map(|n| n.as_str().map(str::to_owned))
-                    .collect()
-            };
-            run.scripted_pregame(ScriptedPregame {
-                characters: names(pregame.get("characters"))
-                    .into_iter()
-                    .zip(0x5000_0001_u32..)
-                    .map(|(n, id)| (id, n))
-                    .collect(),
-                still_in_world: names(pregame.get("still_in_world")),
-                objects: world_objects(world, &path),
-            });
-        }
-    }
-    for step in &case.steps {
-        advance_to(&mut run, step.after);
-        take(&mut run, &id, &step.action);
-    }
-    advance_to(&mut run, case.seconds);
-    collect(&mut run, &id)
-}
-
-/// Load a plugin package from its folder, as a player-installed one; answers its id.
-fn load(run: &mut PluginRun, dir: &Path) -> String {
-    let package: Package = read_package(dir);
-    let id = package
-        .manifest()
-        .map(|m| m.id.to_string())
-        .unwrap_or_default();
-    run.load(package);
-    id
-}
-
 /// Run the host's frames until `to` seconds after entering the world (after loading, with no
 /// world); nothing where it is there already.
 fn advance_to(run: &mut PluginRun, to: f64) {
@@ -2046,206 +1784,5 @@ fn take(run: &mut PluginRun, id: &str, action: &Action) {
         Action::AnswerQuestion(question, yes) => run.answer_question(*question, *yes),
         Action::Contract(t) => run.send_contract(*t),
         Action::QuestList(lines) => run.answer_quest_list(lines),
-    }
-}
-
-/// What the case produced: its plugin's status and console, the host's own record of the chat and
-/// of what it did with the plugins, and what the client did.
-fn collect(run: &mut PluginRun, plugin: &str) -> Outcome {
-    let notes = run.notes().to_vec();
-    let (printed, told, events) = host_record(&notes);
-    let host: &mut PluginHost = run.host();
-    let status = host
-        .plugins()
-        .into_iter()
-        .find(|p| p.id == plugin)
-        .map_or_else(|| "absent".to_owned(), |p| p.status);
-    let console = host.console(plugin).unwrap_or_default();
-    Outcome {
-        status,
-        console,
-        printed,
-        told,
-        events,
-        hidden: run.hidden(),
-        sent: run.sent(),
-        moves: run.moves(),
-        bar: run.bar(),
-        copied: run.immediate_copies(),
-        keys: run.keys_log(),
-        played: run.played(),
-        overlays: run.overlays(),
-        ui: run.ui_dump(),
-        layout: run.layout_dump(),
-        immediate: run.immediate_dump(),
-        place: run.player_place().map(|(ns, ew, _)| (ns, ew)),
-    }
-}
-
-/// From the host's notes, in order: the lines the plugins printed, the lines the host told in its
-/// own words, and what it did with the plugins, as an expectation writes each.
-fn host_record(notes: &[Note]) -> (Vec<String>, Vec<String>, Vec<String>) {
-    let (mut printed, mut told, mut events) = (Vec::new(), Vec::new(), Vec::new());
-    for n in notes {
-        match n {
-            Note::Printed { text, .. } => printed.push(text.clone()),
-            Note::Told(text) => told.push(text.clone()),
-            Note::Loaded(p) => events.push(format!("loaded {p}")),
-            Note::Unloaded(p) => events.push(format!("unloaded {p}")),
-            Note::Reloaded(p) => events.push(format!("reloaded {p}")),
-            Note::Fault { plugin, message } => events.push(format!("fault {plugin} {message}")),
-            Note::StoppedOverBudget(p) => events.push(format!("stopped_over_budget {p}")),
-            Note::Suspended { plugin, why } => {
-                events.push(format!("suspended {plugin} {}", why.name()));
-            }
-            Note::Unclaimed { plugin, by, verb } => {
-                let kind = if *by == "hotkey" {
-                    "hotkey_unclaimed"
-                } else {
-                    "key_unclaimed"
-                };
-                events.push(format!("{kind} {plugin} /{verb}"));
-            }
-        }
-    }
-    (printed, told, events)
-}
-
-// -------------------------------------------------------------------------------------------------
-// Checking what a case produced
-// -------------------------------------------------------------------------------------------------
-
-/// How near the character's place must be to the expected one, in map coordinates.
-pub const PLACE_TOLERANCE: f64 = 0.01;
-
-/// Compare what a case produced with its expectations: each difference, described. Empty where
-/// it holds.
-///
-/// Every key of `[expect]` is optional, and each is compared exactly:
-/// - `status`, and the line lists `console`, `printed` (the plugins' lines, not the host's),
-///   `events`, `hidden`, `sent`, `moves`, `bar`, `copied`, `keys` and `played`, in order;
-/// - `printed_naming`: for each list of words, some printed line, the plugins' or the host's,
-///   holds them in order (a line's shape where its words are the host's own);
-/// - `overlays`, `ui`, `layout` and `immediate`, as text, trailing space aside;
-/// - `place`, to [`PLACE_TOLERANCE`].
-#[must_use]
-pub fn check(case: &Case, out: &Outcome) -> Vec<String> {
-    let mut diffs = Vec::new();
-    let e = &case.expect;
-    let lines = |key: &str| -> Option<Vec<String>> {
-        e.get(key).as_list().map(|l| {
-            l.iter()
-                .map(|v| v.as_str().unwrap_or_default().to_owned())
-                .collect()
-        })
-    };
-    if let Some(s) = e.get("status").as_str() {
-        if out.status != s {
-            diffs.push(format!(
-                "status: expected {s:?}, got {:?} (console: {:?})",
-                out.status, out.console
-            ));
-        }
-    }
-    for (key, got) in [
-        ("console", &out.console),
-        ("printed", &out.printed),
-        ("events", &out.events),
-        ("hidden", &out.hidden),
-        ("sent", &out.sent),
-        ("moves", &out.moves),
-        ("bar", &out.bar),
-        ("copied", &out.copied),
-        ("keys", &out.keys),
-        ("played", &out.played),
-    ] {
-        if let Some(want) = lines(key) {
-            if &want != got {
-                diffs.push(format!("{key}:\n  expected {want:?}\n  got      {got:?}"));
-            }
-        }
-    }
-    let all_printed: Vec<&str> = out
-        .printed
-        .iter()
-        .chain(&out.told)
-        .map(String::as_str)
-        .collect();
-    for want in e.get("printed_naming").as_list().unwrap_or_default() {
-        let words: Vec<&str> = want
-            .as_list()
-            .unwrap_or_default()
-            .iter()
-            .filter_map(Value::as_str)
-            .collect();
-        let names = |line: &str| {
-            let mut rest = line;
-            words.iter().all(|w| match rest.find(w) {
-                Some(i) => {
-                    rest = &rest[i + w.len()..];
-                    true
-                }
-                None => false,
-            })
-        };
-        if !all_printed.iter().any(|l| names(l)) {
-            diffs.push(format!(
-                "printed_naming: no line names {words:?}\n  got {all_printed:?}"
-            ));
-        }
-    }
-    for (key, got) in [
-        ("overlays", &out.overlays),
-        ("ui", &out.ui),
-        ("immediate", &out.immediate),
-        ("layout", &out.layout),
-    ] {
-        if let Some(want) = e.get(key).as_str() {
-            if want.trim_end() != got.trim_end() {
-                diffs.push(format!("{key}:\n--- expected\n{want}\n--- got\n{got}"));
-            }
-        }
-    }
-    if let Some(want) = e.get("place").as_list() {
-        let want: Vec<f64> = want.iter().filter_map(Value::as_f64).collect();
-        let near = out.place.is_some_and(|(ns, ew)| {
-            want.len() == 2
-                && (ns - want[0]).abs() < PLACE_TOLERANCE
-                && (ew - want[1]).abs() < PLACE_TOLERANCE
-        });
-        if !near {
-            diffs.push(format!("place: expected {want:?}, got {:?}", out.place));
-        }
-    }
-    diffs
-}
-
-/// Run a case on the driver's host and fail with its differences, or the reason it was not run.
-///
-/// # Panics
-/// Panics when the case's output differs from its expectations, or it was skipped.
-pub fn assert_case(profile: &str, name: &str) -> Outcome {
-    assert_case_on(profile, name, None)
-}
-
-/// [`assert_case`], with `engine` asked first for the case's plugins ([`run_on`]).
-///
-/// # Panics
-/// Panics when the case's output differs from its expectations, or it was skipped.
-pub fn assert_case_on(
-    profile: &str,
-    name: &str,
-    engine: Option<Box<dyn dereth_plugin_api::engine::ScriptEngine>>,
-) -> Outcome {
-    let c = case(profile, name);
-    let run = run_on(&c, engine);
-    match run.verdict {
-        Verdict::Pass => run.outcome.expect("a case run to its end"),
-        Verdict::Fail(diffs) => panic!(
-            "conformance case {profile}/{name} ({}):\n{}",
-            c.says,
-            diffs.join("\n")
-        ),
-        Verdict::Skip(why) => panic!("conformance case {profile}/{name}: skipped ({why})"),
     }
 }

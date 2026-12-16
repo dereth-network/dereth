@@ -383,6 +383,15 @@ impl RemoteInstance {
             });
             why
         };
+        if hello.mode == Mode::Fixture {
+            // The conformance runner is no plugin: a host's attach point takes it apart, and
+            // only a host started for conformance (`AttachPoint::open_for_conformance`).
+            let why = refuse(
+                &mut link,
+                dereth_plugin_remote::fixture::NOT_OFFERED.to_owned(),
+            );
+            return Err(self.fault(why));
+        }
         let protocol = match choose_protocol(&hello) {
             Ok(p) => p,
             Err(why) => {

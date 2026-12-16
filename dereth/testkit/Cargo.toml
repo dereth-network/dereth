@@ -65,7 +65,10 @@ dereth-physics.workspace = true
 dereth-client-net = { workspace = true, default-features = true, features = ["test-support"] }
 dereth-transport.workspace = true
 # The plugin conformance driver (`src/plugins.rs`, `src/conformance.rs`): the host, the interface,
-# the Luau engine, and `toml` for each case's `expect.toml`.
+# and the Luau engine; the conformance runner, which reads, plays and checks each case with the
+# driver as its fixture, and `serde_json`, the form it hands a case's parts over in.
+dereth-plugin-conformance.workspace = true
+serde_json.workspace = true
 dereth-plugin-api.workspace = true
 dereth-plugin-host.workspace = true
 # A plugin's windows of its own drawing: the player's input on them.
@@ -76,7 +79,6 @@ dereth-navigation.workspace = true
 dereth-audio.workspace = true
 dereth-plugin-lua.workspace = true
 dereth-plugin-wasm = { workspace = true, default-features = true }
-toml.workspace = true
 # Plugins in processes of their own: the frames the driver's remote cases are checked in, and the
 # connection, the engine and the Rust client they run over.
 dereth-plugin-remote.workspace = true
