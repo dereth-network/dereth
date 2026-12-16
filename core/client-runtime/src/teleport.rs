@@ -24,7 +24,7 @@
 //!   and clears the wait (the server's teleport always sends one, a teleport to where the player
 //!   already stands included);
 //! * the player's **state** arriving past its stamp gate, while the client waits, with
-//!   physics-state bit `0x4000` (hidden) clear ([`Teleport::player_state_set`], fed from the
+//!   physics-state bit `0x4000` (hidden) clear (`Teleport::player_state_set`, fed from the
 //!   object stream's accepted states).
 //!
 //! The first is modelled here as the player's next `0xF748 Movement_PositionEvent`, whatever its
