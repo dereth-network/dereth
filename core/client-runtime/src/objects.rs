@@ -673,6 +673,10 @@ pub struct ObjectStream {
     /// rather than in two independent end-of-batch passes.
     /// App drains this before its later scene snapshot synchronization.
     player_motion_dispatches: Vec<PlayerMotionDispatch>,
+    /// The player's own physics state words the server set (`0xF74B`) past their stamp gate, in
+    /// arrival order, for the teleport state: one with the hidden bit clear ends a wait for a
+    /// teleport. [`Self::take_player_states`] is the drain.
+    player_states: Vec<u32>,
     /// The latest position of the player's own the server sent that was not a teleport, which
     /// holds the player's body near it ([`Self::take_player_constraint`]).
     player_constraint: Option<Position>,
@@ -757,6 +761,7 @@ impl ObjectStream {
             hook_lock_answers: Vec::new(),
             script_events: Vec::new(),
             player_motion_dispatches: Vec::new(),
+            player_states: Vec::new(),
             player_constraint: None,
             // `autonomy_level = 2` initially, so using the server position is false.
             use_position_from_server: false,
@@ -1293,12 +1298,12 @@ impl ObjectStream {
     /// Everything this stream is holding for a consumer that has not drained it yet, summed.
     /// Instrumentation.
     ///
-    /// The nine queues are `created`, `removed`, `notices`, `pending_requests`,
-    /// `session_deleted`, `session_physics_deleted`, `sound_events`, `script_events` and
-    /// `player_motion_dispatches`. Every one of them is drained by some phase of `App::frame`,
-    /// so a settled frame must read zero; a number that climbs cycle over cycle is a drain that
-    /// stopped running, which is a leak *and* a dropped edge. Summed rather than reported nine
-    /// ways because the station's question is "did anything stay behind", and the failure
+    /// The ten queues are `created`, `removed`, `notices`, `pending_requests`,
+    /// `session_deleted`, `session_physics_deleted`, `sound_events`, `script_events`,
+    /// `player_motion_dispatches` and `player_states`. Every one of them is drained by some phase
+    /// of `App::frame`, so a settled frame must read zero; a number that climbs cycle over cycle is
+    /// a drain that stopped running, which is a leak *and* a dropped edge. Summed rather than
+    /// reported ten ways because the station's question is "did anything stay behind", and the failure
     /// message prints the total beside its baseline.
     #[must_use]
     pub fn queued_edge_count(&self) -> usize {
@@ -1311,6 +1316,7 @@ impl ObjectStream {
             + self.sound_events.len()
             + self.script_events.len()
             + self.player_motion_dispatches.len()
+            + self.player_states.len()
     }
 
     /// The player's own object, once `0xF746` and its `0xF745` have both arrived.
@@ -1365,6 +1371,7 @@ impl ObjectStream {
                 self.stats.removes += 1;
                 if self.world.player == Some(id) {
                     self.player_motion_dispatches.clear();
+                    self.player_states.clear();
                 }
             }
             if queue_ui {
@@ -1557,6 +1564,11 @@ impl ObjectStream {
             }
         });
         last
+    }
+
+    /// Take the player's own physics state words the server set since the last call, in order.
+    pub fn take_player_states(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.player_states)
     }
 
     /// Take the position the player's body is to be held near, the latest of the player's own
@@ -2489,12 +2501,13 @@ impl ObjectStream {
     /// applied out of order would not merge wrongly, it would reinstate an entire earlier state —
     /// a door that re-closes because its "open" arrived late.
     ///
-    /// **The `waiting_for_teleport` clause is not reproduced here and the reason is structural.**
-    /// It is about the *player's* body, and this build's player is [`crate::character::Character`],
-    /// which [`crate::object_physics::ObjectPhysics::sync`] excludes by construction so that the
-    /// client keeps one physics body for him rather than two. **22 of the corpus's 57 `0xF74B`
-    /// are about the player** — the teleport hide (`HIDDEN_PS | IGNORE_COLLISIONS_PS`) and the
-    /// unhide that ends it — and they land in this table but not on his body.
+    /// **The `waiting_for_teleport` clause is the teleport state's.** A state of the player's that
+    /// passes the stamp gate is queued for it ([`Self::take_player_states`]), and one with the
+    /// hidden bit clear ends a wait for a teleport there. The word lands in this table but not on
+    /// his body: this build's player is [`crate::character::Character`], which
+    /// [`crate::object_physics::ObjectPhysics::sync`] excludes by construction so that the client
+    /// keeps one physics body for him rather than two. **22 of the corpus's 57 `0xF74B` are about
+    /// the player**: the teleport hide (`HIDDEN_PS | IGNORE_COLLISIONS_PS`) and the unhide.
     fn set_state(&mut self, m: &ItemSetState) {
         let Some(e) = self.presences.get_mut(&m.id) else {
             // The session's gate parks a `0xF74B` for an unknown object on that object's id, so
@@ -2510,6 +2523,9 @@ impl ObjectStream {
             return;
         }
         e.state_ts = m.timestamps.event;
+        if self.world.player == Some(m.id) {
+            self.player_states.push(m.state);
+        }
         // **One word, written once and stored once.** State handling
         // reaches exactly one state word, and the object manager's two readers of bit 0
         // (visible-list update and cell release) read that same
@@ -3153,6 +3169,7 @@ impl ObjectStream {
         // A teleport destination whose session has been torn down names a body that no
         // longer exists.
         self.player_motion_dispatches.clear();
+        self.player_states.clear();
         self.player_constraint = None;
         let mut fresh = new_world();
         fresh.magic.preserve_receipt_serials_from(&self.world.magic);

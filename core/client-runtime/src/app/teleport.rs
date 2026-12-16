@@ -3,6 +3,15 @@
 use super::*;
 
 impl<S: Shell> App<S> {
+    /// Hand the teleport state the player's own states the object stream accepted, in order: one
+    /// with the hidden bit clear ends a wait for a teleport. After each message the session
+    /// delivers, and once a frame for any a queued message delivered when its object arrived.
+    pub(super) fn teleport_take_player_states(&mut self) {
+        for state in self.objects.take_player_states() {
+            self.teleport.player_state_set(state);
+        }
+    }
+
     /// The teleport animation's per-frame step, inside frame step 7.
     ///
     /// Three things reach the rest of the client from here and nothing else does: the world stops

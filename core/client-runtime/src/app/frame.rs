@@ -266,6 +266,7 @@ impl<S: Shell> App<S> {
                 .present
                 .scene(self.world.as_ref())
                 .is_some_and(|s| s.loading_near_viewer());
+        self.teleport_take_player_states();
         self.teleport.step_world_view(blocking);
         // The sound world step: sets the listener, fires the animation sound hooks and runs
         // the ambient sounds.

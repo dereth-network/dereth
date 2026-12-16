@@ -1782,6 +1782,7 @@ impl<S: Shell> App<S> {
             self.interaction
                 .dispatch_ui_selection_notices(body, &mut self.objects, now);
             self.teleport.apply_events(events);
+            self.teleport_take_player_states();
             // Accepted local movement/control-transfer tails precede the next accepted message.
             self.player_teleport_use_time(shell);
             if matches!(

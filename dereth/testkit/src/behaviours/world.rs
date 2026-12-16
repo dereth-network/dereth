@@ -2495,6 +2495,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "world.teleport.a-teleport-to-where-the-player-stands-ends-like-any-other",
+        says: "A teleport to the very place the player already stands plays the portal tunnel and \
+               ends it, as a teleport anywhere else does: the server's teleport brings his \
+               position at the spot with a newer teleport stamp, and that ends the wait.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1886-SAME-PLACE-TELEPORT"),
+        station: "dereth-client-runtime::lib::app::tests::teleport_arrival::a_teleport_to_where_the_player_stands_plays_the_tunnel_and_ends_it",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "world.teleport.an-object-left-behind-waits-for-its-cells-while-they-load",
         says: "While the cells round the player are still loading after a portal trip, the \
                client's object housekeeping waits, so an object left behind by the trip is not \
@@ -2535,6 +2545,16 @@ pub static ROWS: &[Behaviour] = &[
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-1612-CELLS-BLOCK-PHYSICS"),
         station: "dereth-client-runtime::lib::app::tests::teleport_arrival::the_physics_step_waits_while_the_cells_round_the_player_load_after_a_portal_trip",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "world.teleport.the-servers-unhide-ends-the-wait-for-a-teleport",
+        says: "While the client waits for a teleport to land, the server showing the player again \
+               ends the wait, as his position with a newer teleport stamp does; a state that \
+               keeps him hidden, or one older than the state he has, ends nothing.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-1886-UNHIDE-ENDS-WAIT"),
+        station: "dereth-client-runtime::lib::app::tests::teleport_arrival::the_servers_unhide_ends_the_wait_for_a_teleport_with_no_position",
         tier: Tier::Dat,
     },
     behaviour! {

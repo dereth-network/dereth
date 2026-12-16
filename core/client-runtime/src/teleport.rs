@@ -18,12 +18,18 @@
 //! (and `has_been_teleported = 1`) on the first frame after `waiting_for_teleport` has cleared and
 //! the cell manager is no longer blocking.
 //!
-//! What clears `waiting_for_teleport` in the client is the player's next **state** update arriving
-//! with physics-state bit `0x4000` clear. This build's object stream does
-//! not carry that physics state bit, so the equivalent used here is the player's next
-//! `0xF748 Movement_PositionEvent` — the message that in practice carries the post-teleport
-//! position and always accompanies the state update. **This is the one modelled substitution in
-//! this module**, and the first thing to replace once the stream carries the state bit.
+//! Two things clear `waiting_for_teleport` in the client:
+//!
+//! * the player's own position arriving with a newer teleport stamp, which puts his body there
+//!   and clears the wait (the server's teleport always sends one, a teleport to where the player
+//!   already stands included);
+//! * the player's **state** arriving past its stamp gate, while the client waits, with
+//!   physics-state bit `0x4000` (hidden) clear ([`Teleport::player_state_set`], fed from the
+//!   object stream's accepted states).
+//!
+//! The first is modelled here as the player's next `0xF748 Movement_PositionEvent`, whatever its
+//! teleport stamp says. **This is the one modelled substitution in this module**: it ends the
+//! wait on every teleport the client does, and also on a position that is not a teleport.
 //!
 //! # The portal-space line
 //!
@@ -263,13 +269,26 @@ impl Teleport {
                     self.waiting_for_teleport = true;
                 }
             }
-            // The modelled stand-in for `state & 0x4000` clearing — see the module header.
+            // The player's position with a newer teleport stamp, modelled as any position of his:
+            // see the module header.
             Opcode::MOVEMENT_POSITION_EVENT
                 if self.player.is_some() && leading_object_id(body) == self.player =>
             {
                 self.waiting_for_teleport = false;
             }
             _ => {}
+        }
+    }
+
+    /// The player's state, as the server set it and the object stream accepted it past its stamp
+    /// gate. While the client waits for a teleport, a state with the hidden bit clear ends the
+    /// wait: the server has shown the player again, so he has arrived.
+    pub fn player_state_set(&mut self, state: u32) {
+        if self.player.is_some()
+            && self.waiting_for_teleport
+            && state & dereth_protocol::objects::physics_state::HIDDEN_PS == 0
+        {
+            self.waiting_for_teleport = false;
         }
     }
 
@@ -599,6 +618,32 @@ mod tests {
         assert!(t.waiting_for_teleport, "someone else moved");
         t.apply_events(&[position_msg(0x5000_0001)]);
         assert!(!t.waiting_for_teleport);
+    }
+
+    /// Behaviour: world.teleport.the-servers-unhide-ends-the-wait-for-a-teleport
+    ///
+    /// **The player's state with the hidden bit clear ends a wait for a teleport, and nothing
+    /// else about it does.** A hidden state ends nothing; an unhidden one ends the wait; one that
+    /// comes when no teleport is awaited changes nothing.
+    #[test]
+    fn the_players_unhidden_state_ends_the_wait_and_a_hidden_one_does_not() {
+        const HIDDEN: u32 = 0x0000_4410;
+        const SHOWN: u32 = 0x0000_0408;
+        let mut t = Teleport::new();
+        t.player_state_set(SHOWN);
+        assert!(!t.waiting_for_teleport, "no player, nothing awaited");
+        t.apply_events(&[player_created(0x5000_0001), teleport_msg()]);
+        t.player_state_set(HIDDEN);
+        assert!(t.waiting_for_teleport, "hidden, still waiting");
+        t.player_state_set(SHOWN);
+        assert!(!t.waiting_for_teleport, "shown, the wait is over");
+        t.step_world_view(false);
+        assert!(!t.teleport_in_progress(), "the position settles");
+        t.player_state_set(SHOWN);
+        assert!(
+            !t.teleport_in_progress(),
+            "nothing awaited, nothing changes"
+        );
     }
 
     /// Oracle: the whole point of this unit. With the animation never started the world is never

@@ -3980,6 +3980,9 @@ impl PluginRun {
             let one = std::slice::from_ref(&event);
             self.apply_each(one);
             self.teleport.apply_events(one);
+            for state in self.objects.take_player_states() {
+                self.teleport.player_state_set(state);
+            }
             if let SessionEvent::CharacterSet(set) = &event {
                 self.account.clone_from(&set.account);
                 if let Some(want) = self.enter_as.take() {
