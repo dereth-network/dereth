@@ -153,10 +153,12 @@ jobs:
           # Linux runs on a runner of its own architecture, in each of these images: AlmaLinux 8
           # carries glibc 2.28, the floor the binaries are linked against; Ubuntu 24.04 is a
           # current distribution.
+          # The images come from Amazon's copy of Docker's official images, which doesn't throttle a
+          # shared runner's address as Docker Hub does.
           images=""
           case "$TARGET" in
             *-linux-gnu)
-              images="almalinux:8 ubuntu:24.04"
+              images="public.ecr.aws/docker/library/almalinux:8 public.ecr.aws/docker/library/ubuntu:24.04"
               run() { docker run --rm -v "$PWD/$dir:/pkg" -w /pkg "$image" "${@/#$dir//pkg}"; } ;;
           esac
           exe=""; case "$TARGET" in *windows*) exe=".exe" ;; esac

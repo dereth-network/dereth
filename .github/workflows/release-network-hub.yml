@@ -187,9 +187,11 @@ jobs:
           curl -fsS http://127.0.0.1:18650/v1/config | grep -q '"authEnabled":false'
           wait
           # Linux: the glibc 2.28 floor, and a current distribution.
+          # The images come from Amazon's copy of Docker's official images, which doesn't throttle a
+          # shared runner's address as Docker Hub does.
           case "$TARGET" in
             *-linux-gnu)
-              for image in almalinux:8 ubuntu:24.04; do
+              for image in public.ecr.aws/docker/library/almalinux:8 public.ecr.aws/docker/library/ubuntu:24.04; do
                 docker run --rm -v "$PWD/stage/$name:/pkg:ro" "$image" /pkg/dereth-network-hub --version
               done ;;
           esac
