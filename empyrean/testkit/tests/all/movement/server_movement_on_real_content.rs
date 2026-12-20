@@ -337,6 +337,65 @@ mod real {
     }
 
     #[test]
+    fn a_hunter_stays_beside_the_life_stone_after_dying_on_the_run() {
+        use empyrean_entity::enums::PositionType;
+
+        let mut b = create_character(&[]);
+        b.enter_world();
+        teleloc(&mut b, HOLTBURG);
+        let stone = b.location();
+        b.ts.world
+            .objects
+            .get_mut(b.g)
+            .expect("in the world")
+            .set_position(PositionType::Sanctuary, Some(stone));
+        let mut north = body(&b);
+        (north.rotation_w, north.rotation_z) = (1.0, 0.0);
+        b.action(&forward(&north, HOLD_RUN));
+        b.advance(1.5);
+        let here = body(&b);
+        assert!(here.distance_to(&north) > 5.0, "running: {here:?}");
+        b.action(&autonomous(&here));
+        b.advance(0.05);
+        let mark = b.mark();
+        let killer = empyrean_world::entity::damage_history_info::DamageHistoryInfo::new(
+            &b.ts.world,
+            b.g,
+            0.0,
+        );
+        empyrean_world::dispatch::die::die(&mut b.ts.world, b.g, Some(killer), None);
+        let id = b.id;
+        assert!(
+            b.ts.run_until(15.0, |ts| !decode::all_of::<EffectsPlayerTeleport>(
+                &ts.received_raw(id)[mark..]
+            )
+            .is_empty()),
+            "back to the stone"
+        );
+        // A report still on its way from the run reaches the hidden body.
+        b.action(&forward(&here, HOLD_RUN));
+        b.advance(2.);
+        b.action(&CharacterLoginCompleteNotification);
+        b.advance(1.);
+        let landed = body(&b);
+        assert!(
+            landed.distance_to(&stone) < 4.,
+            "landed {landed:?} near {stone:?}"
+        );
+        b.advance(30.);
+        assert!(
+            body(&b).distance_to(&landed) < 0.5,
+            "body now {:?} after landing at {landed:?}",
+            body(&b)
+        );
+        assert!(
+            b.location().distance_to(&landed) < 0.5,
+            "location now {:?}",
+            b.location()
+        );
+    }
+
+    #[test]
     fn a_player_who_is_not_a_player_killer_killed_mid_run_stops_on_the_server_at_once() {
         let mut b = create_character(&[]);
         b.enter_world();

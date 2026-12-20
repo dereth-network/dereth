@@ -50,6 +50,17 @@ pub fn handle(w: &mut World, message: &mut Payload<'_>, session: SessionId) -> H
         return Ok(());
     }
 
+    let teleporting = w
+        .objects
+        .get(player)
+        .is_some_and(|o| o.wo.world_object.teleporting);
+    // DIVERGE: V550, a teleport stops the body. The old movement can still
+    // be in flight. Taking its keys while ignoring its position would start
+    // the player running again at the destination until the next key change.
+    if teleporting && player_tick::server_movement_enabled(w) {
+        return Ok(());
+    }
+
     player_move::fields_mut(w, player).current_move_to_state = move_to_state.clone();
 
     // DIVERGE: V540, the player's own movement ends a melee approach as one that can't get there.
@@ -66,10 +77,6 @@ pub fn handle(w: &mut World, message: &mut Payload<'_>, session: SessionId) -> H
     player_tick::on_move_to_state(w, player, &move_to_state);
     player_move::fields_mut(w, player).last_move_to_state = Some(move_to_state.clone());
 
-    let teleporting = w
-        .objects
-        .get(player)
-        .is_some_and(|o| o.wo.world_object.teleporting);
     if !teleporting {
         let position = move_to_state.position.expect("read with the state");
         player_networking::set_requested_location(w, player, position, false);

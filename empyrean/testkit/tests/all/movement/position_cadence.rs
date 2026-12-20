@@ -1158,6 +1158,41 @@ mod server_movement {
     }
 
     #[test]
+    fn a_running_report_still_on_the_way_at_a_teleport_does_not_restart_the_runner_at_arrival() {
+        let dest = facing(outdoor(FAR_BLOCK, 50.0, 60.0, 20.0), true);
+        let (mut ts, clients) = world(&[
+            ("runner", RUNNER, start()),
+            ("watcher", NEAR, outdoor(FAR_BLOCK, 70.0, 60.0, 20.0)),
+        ]);
+        let runner = clients[0];
+        let running = move_to_state(&start(), true, false);
+        ts.send_game_action(runner, &running);
+        ts.advance(0.5);
+        empyrean_world::world_objects::player_location::teleport(
+            &mut ts.world,
+            ObjectGuid::new(RUNNER),
+            &dest,
+            false,
+        );
+        // In flight from the old landblock. No more keys at arrival.
+        ts.send_game_action(runner, &running);
+        ts.advance(3.0);
+        ts.send_game_action(runner, &CharacterLoginCompleteNotification);
+        ts.advance(3.0);
+        assert!(
+            body(&ts).distance_to(&dest) < 0.1,
+            "stood at {dest:?}, now {:?}",
+            body(&ts)
+        );
+        ts.send_game_action(runner, &move_to_state(&dest, true, false));
+        ts.advance(1.);
+        assert!(
+            body(&ts).distance_to(&dest) > 2.,
+            "fresh movement after arrival"
+        );
+    }
+
+    #[test]
     fn a_teleport_taken_while_running_leaves_the_body_standing_at_the_destination() {
         let dest = facing(outdoor(FAR_BLOCK, 50.0, 60.0, 20.0), true);
         let (mut ts, clients) = world(&[
