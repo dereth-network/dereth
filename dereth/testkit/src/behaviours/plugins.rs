@@ -260,6 +260,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.actions.a-teleport-notice-leaves-a-use-to-its-own-answer",
+        says: "A teleport notice leaves the plugin's use pending until its own answer arrives. A \
+               portal's refusal for traveling too soon still fails the use.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-PORTAL-NOTICE"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_teleport_notice_leaves_a_use_to_its_own_answer",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.actions.a-trade-and-a-salvage-end-at-the-servers-word",
         says: "A plugin's sale and purchase at an open vendor end when the vendor shows its wares \
                again, five of a stackable bought being five (the stack size the vendor's list \

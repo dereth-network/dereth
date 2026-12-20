@@ -2113,11 +2113,10 @@ fn moves_with_the_world(kind: &Kind, frame: &HookFrame<'_>) -> bool {
     }
 }
 
-/// Refusals of something the character said, not did: a tell to someone who is not there, a
-/// channel joined, left or not listened to, a chat emote out of place, a message blocked by a
-/// squelch, the hear list, a gag, and the notice that someone told is away. Each answers the
-/// line that was said, so none settles an action, whatever is waiting when it comes.
-const SAID: &[u32] = &[
+/// A successful teleport and replies to chat arrive on the same channel as refusals.
+/// They leave pending actions waiting for their own answers.
+const NOT_ACTION_REFUSALS: &[u32] = &[
+    0x003C, // the character teleported
     0x0042, 0x0044, // a chat emote in combat, or not standing
     0x0422, 0x0423, 0x0424,
     0x0425, // a channel that does not exist, or is not the character's
@@ -2135,7 +2134,7 @@ const SAID: &[u32] = &[
 /// The server's refusal of the request this action made, if one came this frame. A refusal
 /// carries no word of which request it answers but its object and its kind: one naming an object
 /// (an inventory request or a trade add refused) is this action's only when the object is one of
-/// `objects`; one of something the character said ([`SAID`]) is no action's. A late or stray
+/// `objects`. Chat replies and teleport notices settle no action. A late or stray
 /// refusal is left in the frame's log and settles nothing. A refusal naming an object with no
 /// reason takes the reason the server gave with its acknowledgement in the same frame.
 fn refused(frame: &HookFrame<'_>, objects: &[ObjectId]) -> Option<String> {
@@ -2154,7 +2153,7 @@ fn refused(frame: &HookFrame<'_>, objects: &[ObjectId]) -> Option<String> {
             };
             Some(format!("refused (0x{reason:04X})"))
         }
-        Outcome::WeenieError { code } if !SAID.contains(&code) => {
+        Outcome::WeenieError { code } if !NOT_ACTION_REFUSALS.contains(&code) => {
             Some(format!("refused (0x{code:04X})"))
         }
         _ => None,
@@ -2238,7 +2237,9 @@ fn attack(s: &mut Sent, frame: &HookFrame<'_>, target: ObjectId) -> Option<Resul
     let charging_or_sent = c.build_in_progress || c.attack_server_response_pending;
     for o in frame.outcomes {
         match *o {
-            Outcome::WeenieError { code } if !SAID.contains(&code) => s.error = Some(code),
+            Outcome::WeenieError { code } if !NOT_ACTION_REFUSALS.contains(&code) => {
+                s.error = Some(code);
+            }
             // How the attack ended, for a plugin that wants to know: a sequence the server ended
             // (`done`), the next swing begun (`commenced`), or the sequence cancelled with no
             // refusal (`cancelled`: often the target already fell, or was out of reach).

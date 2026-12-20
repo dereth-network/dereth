@@ -247,6 +247,7 @@ dereth_testkit::scenarios! {
     scenario_a_floor_under_the_worlds_light_goes_when_the_plugin_that_set_it_stops => a_floor_under_the_worlds_light_goes_when_the_plugin_that_set_it_stops ["plugins.overlay.a-floor-under-the-worlds-light-goes-when-the-plugin-that-set-it-stops"],
     scenario_a_host_that_draws_nothing_passes_every_core_case => a_host_that_draws_nothing_passes_every_core_case ["plugins.host.a-host-that-draws-nothing-passes-every-core-case"],
     scenario_a_refusal_of_something_the_character_said_settles_no_action => a_refusal_of_something_the_character_said_settles_no_action ["plugins.actions.a-refusal-of-something-the-character-said-settles-no-action"],
+    scenario_a_teleport_notice_leaves_a_use_to_its_own_answer => a_teleport_notice_leaves_a_use_to_its_own_answer ["plugins.actions.a-teleport-notice-leaves-a-use-to-its-own-answer"],
     scenario_a_refusal_of_the_action_itself_fails_it_with_its_reason => a_refusal_of_the_action_itself_fails_it_with_its_reason ["plugins.actions.a-refusal-of-the-action-itself-fails-it-with-its-reason"],
     scenario_a_friend_add_of_a_name_no_character_has_fails_with_the_servers_words => a_friend_add_of_a_name_no_character_has_fails_with_the_servers_words ["plugins.actions.a-friend-add-of-a-name-no-character-has-fails-with-the-servers-words"],
     scenario_a_fellowship_recruit_the_client_would_not_send_fails_naming_the_check_that_stopped_it => a_fellowship_recruit_the_client_would_not_send_fails_naming_the_check_that_stopped_it ["plugins.actions.a-fellowship-recruit-the-client-would-not-send-fails-naming-the-check-that-stopped-it"],
@@ -522,6 +523,62 @@ commands.add("give", "", function() act_on("give", items.give({GIFT}, {FRIEND}))
             .to_vec()
     );
     note_asserted("plugins.actions.a-refusal-of-something-the-character-said-settles-no-action");
+}
+
+/// A teleport notice can arrive before the answer to the use that opened a portal.
+/// The notice also arrives when a character simply walks through a portal.
+fn a_teleport_notice_leaves_a_use_to_its_own_answer() {
+    use dereth_protocol::comms::CommunicationWeenieError;
+    use dereth_rules::weenie::item_type;
+    use dereth_testkit::plugins::{ui_event, ScriptedObject};
+    const PORTAL: u32 = 0x8000_0D05;
+    let mut run = PluginRun::new();
+    let main = format!(
+        r#"
+commands.add("go", "", function()
+    task.spawn(function() print("go", pawait(act.use({PORTAL}))) end)
+end)
+"#
+    );
+    run.load(Package {
+        origin: "portal".into(),
+        files: [
+            (
+                "plugin.toml".to_owned(),
+                b"id = \"test.portal\"\nname = \"Portal\"\nversion = \"1.0.0\"\napi = \"0.7\"\n\n[permissions]\n\"act.interactive\" = \"Use the portal.\"\n"
+                    .to_vec(),
+            ),
+            ("main.lua".to_owned(), main.into_bytes()),
+        ]
+        .into(),
+    });
+    run.scripted_world(
+        "Tester",
+        vec![ScriptedObject {
+            id: PORTAL,
+            name: "Gateway".to_owned(),
+            obj_type: item_type::PORTAL,
+            place: Some((42.2, 33.80001)),
+            ..ScriptedObject::default()
+        }],
+    );
+    run.advance(0.5);
+    let notice = |error_type| ui_event(&CommunicationWeenieError { error_type });
+    for too_soon in [false, true] {
+        run.type_line("/go");
+        run.advance(1.0 / 30.0);
+        if too_soon {
+            run.server_says(&[notice(0x003C), notice(0x04A7)]);
+        } else {
+            run.server_says(&[notice(0x003C)]);
+        }
+        run.advance(2.0);
+    }
+    assert_eq!(
+        run.console("test.portal"),
+        ["go\ttrue\tnil", "go\tfalse\trefused (0x04A7)"]
+    );
+    note_asserted("plugins.actions.a-teleport-notice-leaves-a-use-to-its-own-answer");
 }
 
 /// A friend add of a name no character has fails with the server's own words: as the game's own
