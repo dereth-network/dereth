@@ -916,7 +916,7 @@ fn walk_to(
     // The frame's object physics: the bodies placed, and their cells told to the object table.
     let c = scene.character.as_mut().expect("a body");
     stream.sync_physics_at(store, &mut c.world, LocalTime(now));
-    stream.publish_physics_cells(&c.world);
+    stream.publish_physics_cells(&mut c.world);
 }
 
 /// Behaviour: objects.corpse.a-corpse-whose-block-leaves-the-nearest-blocks-is-let-go-and-sent-again-on-return

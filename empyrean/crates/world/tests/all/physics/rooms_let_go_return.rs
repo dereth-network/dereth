@@ -256,7 +256,7 @@ mod real_content {
             self.stream
                 .sync_physics_at(&self.store, &mut c.world, LocalTime(self.now));
             c.update(LocalTime(self.now));
-            self.stream.publish_physics_cells(&c.world);
+            self.stream.publish_physics_cells(&mut c.world);
             self.stream.use_time(
                 ServerTime(self.now),
                 None::<&mut dereth_client_net::client_session::Session<dereth_client_net::net::Net>>,

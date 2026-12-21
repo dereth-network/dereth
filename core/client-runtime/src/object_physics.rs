@@ -338,6 +338,46 @@ impl ObjectPhysics {
         self.lost.insert(id);
     }
 
+    /// Take out of the world every server object whose body stands in a block the local body's
+    /// arrival loaded ahead of its static objects: one that walked or was carried across the
+    /// block's edge after it was placed, which the placement's own check cannot see. It waits out
+    /// of the world as one placed there does (the null-cell arm of [`Self::sync`]): no cell, its
+    /// position kept, retried by the next sync, and its destruction scheduled unless it is placed
+    /// again.
+    pub(crate) fn hold_out_of_blocks_loaded_ahead(
+        &mut self,
+        world: &mut PhysicsWorld,
+    ) -> Vec<(ObjectId, Position)> {
+        let ahead: Vec<_> = self
+            .handles
+            .iter()
+            .filter(|(_, h)| {
+                world
+                    .get(**h)
+                    .and_then(|body| body.cell)
+                    .is_some_and(|cell| world.land().cell_loaded_ahead(cell))
+            })
+            .map(|(id, h)| (*id, *h))
+            .collect();
+        let mut held = Vec::with_capacity(ahead.len());
+        for (id, h) in ahead {
+            if let Some(body) = world.get(h) {
+                held.push((id, body.position));
+            }
+            world.remove_shadows_from_cells(h);
+            world.leave_cell(h);
+            if let Some(body) = world.get_mut(h) {
+                body.transient_state.set_active_bit(false);
+            }
+            self.placed.remove(&id);
+            self.stats.unplaced += 1;
+            if self.lost.insert(id) {
+                self.verdicts.push((id, true));
+            }
+        }
+        held
+    }
+
     /// Physical tail of preparing to enter the world. The caller checks the actual loaded cell and
     /// performs the model timer/lost-cell half before sync's existing `set_position` consumer.
     pub(crate) fn prepare_reentry(

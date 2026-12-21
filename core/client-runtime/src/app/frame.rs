@@ -325,8 +325,8 @@ impl<S: Shell> App<S> {
             world.world_mut().smooth_animation = self.smooth_animation;
             world.world_mut().smooth_movement = self.smooth_movement;
             world.update(input, char_input, now, dt);
-            if let Some(c) = world.character() {
-                self.objects.publish_physics_cells(&c.world);
+            if let Some(c) = world.world_mut().character.as_mut() {
+                self.objects.publish_physics_cells(&mut c.world);
             }
             // The real camera, whose swept
             // sphere replaces the debug chase camera `world.update` just placed. It runs here

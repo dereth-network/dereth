@@ -92,7 +92,7 @@ impl Run {
             self.stream
                 .sync_physics_at(&self.store, &mut c.world, LocalTime(self.now));
             c.update(LocalTime(self.now));
-            self.stream.publish_physics_cells(&c.world);
+            self.stream.publish_physics_cells(&mut c.world);
             let cell = self.body_cell(id);
             let drawn = self.ws.server_object_draw_cell(id);
             assert_eq!(

@@ -1027,7 +1027,16 @@ impl ObjectStream {
     /// `pub` rather than `pub(crate)` because it is one of the three steps
     /// [`crate::app::App::frame`] runs per frame, and a station that has to show a reader and the
     /// body agreeing *on one frame* has to be able to run that frame in the production order.
-    pub fn publish_physics_cells(&mut self, world: &dereth_physics::PhysicsWorld) {
+    pub fn publish_physics_cells(&mut self, world: &mut dereth_physics::PhysicsWorld) {
+        // A server object that walked into a block whose static objects are not in yet leaves the
+        // world there, as one the server sends into such a block does, and waits for it where it
+        // stood: that is where it enters again once the block is whole, not back at the last
+        // position the server sent.
+        for (id, position) in self.physics.hold_out_of_blocks_loaded_ahead(world) {
+            if let Some(p) = self.presences.get_mut(&id) {
+                p.set_wire_position(Some(position));
+            }
+        }
         let cells: Vec<_> = self
             .world
             .tables

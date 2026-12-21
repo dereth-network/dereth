@@ -178,8 +178,8 @@ impl Bench {
         // `App::frame` runs this immediately after `world.update`, which is the physics step and
         // `finish_object_physics`. It publishes the body's cell *and* its `position` onto the
         // presence, so the record every reader shares is the body's.
-        if let Some(c) = scene.character.as_ref() {
-            objects.publish_physics_cells(&c.world);
+        if let Some(c) = scene.character.as_mut() {
+            objects.publish_physics_cells(&mut c.world);
         }
     }
 

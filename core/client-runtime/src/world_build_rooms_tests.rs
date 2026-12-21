@@ -393,7 +393,7 @@ fn an_object_sent_into_a_room_beyond_the_nearest_blocks_waits_and_enters_when_th
             let c = ws.character.as_mut().expect("a body");
             stream.sync_physics_at(&store, &mut c.world, LocalTime(now));
             c.update(LocalTime(now));
-            stream.publish_physics_cells(&c.world);
+            stream.publish_physics_cells(&mut c.world);
         }
     };
     let cell_of = |ws: &WorldState| {

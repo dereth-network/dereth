@@ -408,7 +408,7 @@ impl<S: Shell> App<S> {
                         // committed the destination. Publish that live membership before the
                         // queued landscape release asks ObjectStream which cell the player left;
                         // the ordinary post-physics publication is later than this edge.
-                        self.objects.publish_physics_cells(&character.world);
+                        self.objects.publish_physics_cells(&mut character.world);
                         world.release_landscape_for_teleport(pos.cell.landblock());
                         // Nothing of the world is drawn from here until the teleport animation
                         // next decides whether it is hidden. The landscape has just been released
@@ -446,7 +446,7 @@ impl<S: Shell> App<S> {
                         }
                     });
                     if character.position().cell != previous_cell {
-                        self.objects.publish_physics_cells(&character.world);
+                        self.objects.publish_physics_cells(&mut character.world);
                     }
                     if far {
                         world.world_mut().follow_character_now();

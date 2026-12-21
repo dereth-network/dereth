@@ -145,7 +145,7 @@ impl Run {
             LocalTime(*now),
             1.0 / 30.0,
         );
-        stream.publish_physics_cells(&scene.character.as_ref().expect("a body").world);
+        stream.publish_physics_cells(&mut scene.character.as_mut().expect("a body").world);
         scene.stream(store, gpu).expect("the blocks build");
         dereth_client_runtime::world_objects::release_objects_let_go(scene, stream);
         scene.reserve_upload_arena(gpu).expect("the arena");

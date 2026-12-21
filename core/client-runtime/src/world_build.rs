@@ -2196,7 +2196,7 @@ mod tests {
                 let c = ws.character.as_mut().expect("a body");
                 stream.sync_physics_at(&store, &mut c.world, LocalTime(now.get()));
                 c.update(LocalTime(now.get()));
-                stream.publish_physics_cells(&c.world);
+                stream.publish_physics_cells(&mut c.world);
             }
         };
         // A walk: the body moves on, and the window follows it.
@@ -2286,5 +2286,125 @@ mod tests {
             Some(stood),
             "the portal did not come back to the dais"
         );
+    }
+
+    /// A server object that moves out of a block the window holds whole into one it holds beyond
+    /// the scenery radius, without its static objects, leaves the world there and waits, as one
+    /// the server sends into such a block does: it is not put down on whatever lies under the
+    /// missing statics.
+    ///
+    /// Behaviour: world.landblock-arrival.an-object-sent-before-the-block-is-whole-waits-and-stands-on-its-statics
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn an_object_that_moves_into_a_block_held_without_its_statics_leaves_the_world() {
+        use dereth_physics::LandSource as _;
+        use dereth_primitives::{Frame, LandblockId, LocalTime, Position, Quat};
+
+        const PORTAL: ObjectId = ObjectId(0x7000_0003);
+        let store = retail_store();
+        let cfg = SceneConfig {
+            landblock: 0xA9B4,
+            character: true,
+            land_radius: 3,
+            scenery_radius: 1,
+            ..SceneConfig::default()
+        };
+        let (mut ws, mut residency) = load(&store, &cfg).expect("the world loads");
+        let land = std::sync::Arc::clone(ws.character.as_ref().expect("a body").land());
+        let (whole, bare) = (LandblockId(0xA9B3), LandblockId(0xA9B2));
+        assert!(
+            !land.cells_loaded_ahead(whole),
+            "the next block south is whole"
+        );
+        assert!(
+            land.cells_loaded_ahead(bare),
+            "the one beyond it is held without its statics"
+        );
+        let at = |block: LandblockId, cell: u32, x: f32, y: f32| {
+            let z = land.ground_height(block, x, y).expect("the ground");
+            Position::new(
+                CellId((u32::from(block.0) << 16) | cell),
+                Frame::new(Vec3::new(x, y, z), Quat::IDENTITY),
+            )
+        };
+        let mut stream = crate::objects::ObjectStream::new();
+        let mut counters = crate::world_objects::ObjectCounters::default();
+        let now = std::cell::Cell::new(2.0);
+        let mut frames = |ws: &mut WorldState, stream: &mut crate::objects::ObjectStream| {
+            for _ in 0..20 {
+                now.set(now.get() + 1.0 / 20.0);
+                crate::world_objects::sync_objects(
+                    ws,
+                    &store,
+                    &cfg,
+                    stream,
+                    &mut counters,
+                    &mut crate::world_objects::NoAppearance,
+                )
+                .expect("the objects synchronise");
+                let c = ws.character.as_mut().expect("a body");
+                stream.sync_physics_at(&store, &mut c.world, LocalTime(now.get()));
+                c.update(LocalTime(now.get()));
+                stream.publish_physics_cells(&mut c.world);
+            }
+        };
+        let cell = |ws: &WorldState| {
+            let c = ws.character.as_ref().expect("a body");
+            c.world.get(c.world.by_object_id(PORTAL)?)?.cell
+        };
+
+        // At the south edge of the whole block.
+        stream.apply_event(
+            &portal_created_at(PORTAL, at(whole, 0x21, 100.0, 1.0)),
+            LocalTime(now.get()),
+        );
+        frames(&mut ws, &mut stream);
+        assert_eq!(cell(&ws).map(|c| c.landblock()), Some(whole));
+        // Its body is carried just over the edge, as a step of its movement carries it.
+        let over = at(bare, 0x28, 100.0, 191.0);
+        {
+            let c = ws.character.as_mut().expect("a body");
+            let h = c.world.by_object_id(PORTAL).expect("its body");
+            c.world.leave_cell(h);
+            c.world.enter_cell(h, over.cell);
+            if let Some(body) = c.world.get_mut(h) {
+                body.position = over;
+            }
+            assert_eq!(c.world.get(h).and_then(|b| b.cell), Some(over.cell));
+            stream.publish_physics_cells(&mut c.world);
+        }
+        assert_eq!(cell(&ws), None, "it stands where the statics are missing");
+        // It waits there, out of the world, where it walked to: not back where the server last
+        // put it, in the whole block.
+        frames(&mut ws, &mut stream);
+        assert_eq!(cell(&ws), None, "it waits for the block's statics");
+        assert_eq!(
+            stream.presence(PORTAL).and_then(|p| p.position),
+            Some(over),
+            "it waits where it walked to"
+        );
+        // The character goes south, the block comes within the scenery radius and gets its
+        // statics, and the object enters the world where it waited.
+        {
+            let c = ws.character.as_mut().expect("a body");
+            crate::app::complete_player_teleport_at(
+                at(whole, 0x21, 100.0, 96.0),
+                c,
+                &mut crate::character::MovementCommands::default(),
+                &mut crate::character::CharacterInput::default(),
+                |_| {},
+            );
+        }
+        let _ = residency.release_for_teleport(&mut ws, &cfg, whole);
+        residency.stream(&mut ws, &store, &cfg);
+        assert!(
+            !land.cells_loaded_ahead(bare),
+            "premise: the block is whole"
+        );
+        frames(&mut ws, &mut stream);
+        assert_eq!(cell(&ws), Some(over.cell), "it enters where it waited");
     }
 }
