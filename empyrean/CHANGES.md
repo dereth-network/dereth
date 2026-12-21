@@ -14,6 +14,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+## 0.6.2 (2026-12-21)
+
 - Launch worlds now run on the Infiltration (February 2005) data files.
 - Fixed characters continuing to run on the server after a teleport or death.
 
