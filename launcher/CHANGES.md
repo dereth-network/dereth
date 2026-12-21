@@ -9,6 +9,8 @@ not how it was done. `cargo xtask release launcher <version>` turns Unreleased i
 section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
+
+## 0.5.22 (2026-12-21)
 - Launch worlds now need the Infiltration data set, which the Library offers.
 
 ## 0.5.21 (2026-12-16)
