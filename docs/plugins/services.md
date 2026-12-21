@@ -50,6 +50,13 @@ bundled Looter waits while it is, so the two never loot one corpse: it hears it 
 `get_setting` (a setting's name) and `set_setting` (`{ name, value }`), the hooks VTank gave
 other plugins.
 
+`tally` returns the current activity and run totals. `snapshot` supplies the structured
+[Tank status](guide/samples/tank.md#watch-a-run-from-another-terminal), even when export
+to disk is off. On the status board Tank also publishes `patrol` for Navigator, with
+the landblock (`block`), the next waypoint number (`at`), the total (`count`) and up to
+13 `points` in travel order. Each point is `{ x, y, z }` in tenths of a meter within
+the landblock. Tank withdraws the preview when there is no mapped patrol here.
+
 ## The status board
 
 A service answers a request; a state that changes over time, such as what a macro is doing now, is

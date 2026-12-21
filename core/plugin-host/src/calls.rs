@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dereth_client_contract::chat::interface::ChatMessage;
-use dereth_client_contract::view::Vital;
+use dereth_client_contract::view::{GameView, SkillEntry, Vital};
 use dereth_client_runtime::frame_hook::{CameraKey, HookFrame, NavKey};
 use dereth_client_runtime::travel::{HandBacks, TravelAllow, TravelTarget};
 use dereth_plugin_api::event;
@@ -285,6 +285,13 @@ fn journey_allow(opts: &Value, may_buff: bool) -> Result<(TravelAllow, bool), Ca
     Ok((allow, show))
 }
 
+// The Skills list keeps its last rebuild. Its detail view asks the
+// character now, including buffs, dispels and changes in vitae.
+fn current_skill(view: &dyn GameView, row: &SkillEntry) -> i32 {
+    view.skill_advancement(row.id)
+        .map_or(row.effective, |live| live.effective)
+}
+
 fn bad(msg: impl Into<String>) -> CallError {
     CallError::BadArgs(msg.into())
 }
@@ -459,7 +466,7 @@ impl Call<'_, '_> {
                                 },
                             )
                             .with("base", s.level)
-                            .with("current", s.effective)
+                            .with("current", current_skill(view, s))
                     })
                     .collect(),
             ),
@@ -469,6 +476,7 @@ impl Call<'_, '_> {
                     .map(|e| {
                         Value::map()
                             .with("spell", e.spell)
+                            .with("caster", e.caster.map(|id| id.0))
                             .with("name", e.name.as_str())
                             .with("beneficial", e.beneficial)
                             .with("remaining", (!e.permanent).then_some(e.remaining))
@@ -506,6 +514,14 @@ impl Call<'_, '_> {
             "class_id" => Value::from(crate::reads::class_of(w).0),
             "uses" => Value::from(d.structure.map(u32::from)),
             "max_uses" => Value::from(d.max_structure.map(u32::from)),
+            // A zero timer can still be held until the server clears the
+            // group, just as on the inventory icon.
+            "cooldown" => Value::from(
+                d.cooldown_id
+                    .filter(|&id| (1..0x8000).contains(&id))
+                    .and_then(|id| f.view.cooldown_held(id, f.view.now()))
+                    .map(|seconds| seconds.max(0.0)),
+            ),
             "max_stack" => Value::from(d.max_stack_size.map(u32::from)),
             "slot" => Value::from(crate::reads::slot(d.location)),
             "material" => Value::from(d.material_type),
@@ -518,6 +534,20 @@ impl Call<'_, '_> {
                     .map(Value::from)
                     .collect(),
             ),
+            "armor_levels" => f
+                .world
+                .appraisal
+                .get(id)
+                .filter(|p| p.success_flag != 0)
+                .and_then(|p| p.base_armor)
+                .map_or(Value::Nil, |levels| {
+                    Value::List(
+                        levels
+                            .into_iter()
+                            .map(|level| Value::from(level.cast_signed()))
+                            .collect(),
+                    )
+                }),
             "appraised" => Value::from(f.world.appraisal.get(id).is_some()),
             "appraised_at" => Value::from(
                 self.shared
@@ -566,6 +596,13 @@ impl Call<'_, '_> {
             ),
         };
         let monster = filter.get("monster").as_bool();
+        let inventory = match filter.get("inventory") {
+            Value::Nil => None,
+            flag => Some(
+                flag.as_bool()
+                    .ok_or_else(|| bad("inventory must be true or false"))?,
+            ),
+        };
         for k in filter.as_map().into_iter().flatten().map(|(k, _)| k) {
             if ![
                 "name",
@@ -576,6 +613,7 @@ impl Call<'_, '_> {
                 "monster",
                 "wcid",
                 "wielder",
+                "inventory",
                 "class",
                 "where",
                 "limit",
@@ -589,20 +627,26 @@ impl Call<'_, '_> {
         let me = f.places.player();
         let player = f.world.player;
         // A world that asks for parity: only what the radar shows, and what the player holds.
+        let held = if inventory.is_some() || self.config.policy.read_parity {
+            crate::observe::held_items(f)
+        } else {
+            Default::default()
+        };
         let parity: Option<std::collections::BTreeSet<ObjectId>> =
             self.config.policy.read_parity.then(|| {
                 f.view
                     .radar_objects()
                     .iter()
                     .map(|r| r.id)
-                    .chain(crate::observe::held_items(f).into_keys().map(ObjectId))
+                    .chain(held.keys().copied().map(ObjectId))
                     .collect()
             });
-        let mut ids: Vec<u32> = f
+        let ids = f
             .world
             .tables
             .weenies
             .iter()
+            .filter(|(id, _)| inventory.is_none_or(|wanted| held.contains_key(&id.0) == wanted))
             .filter(|(_, w)| {
                 let d = &w.pwd;
                 name.is_none_or(|n| d.name == n)
@@ -636,27 +680,18 @@ impl Call<'_, '_> {
             // What is out of the world is not drawn, and is not found until it stands in it again.
             .filter(|(k, _)| !f.places.out_of_world(*k))
             .filter(|(k, _)| parity.as_ref().is_none_or(|p| p.contains(k)))
-            .filter(|(k, _)| {
-                within.is_none_or(|r| {
-                    me.zip(f.places.object(*k))
-                        .is_some_and(|(a, b)| crate::places::distance(&a, &b) <= r)
-                })
-            })
-            .filter(|(k, _)| conditions.iter().all(|c| c.holds(f.world, *k)))
-            .map(|(k, _)| k.0)
-            .collect();
-        ids.sort_unstable();
-        if nearest_first {
-            let away = |id: u32| {
-                me.zip(f.places.object(ObjectId(id)))
-                    .map_or(f64::INFINITY, |(a, b)| crate::places::distance(&a, &b))
-            };
-            ids.sort_by(|a, b| away(*a).total_cmp(&away(*b)).then(a.cmp(b)));
-        }
-        if let Some(n) = limit {
-            ids.truncate(n);
-        }
-        Ok(Value::List(ids.into_iter().map(Value::from).collect()))
+            .map(|(k, _)| k);
+        Ok(found_objects(
+            ids,
+            within,
+            nearest_first,
+            limit,
+            |id| {
+                me.zip(f.places.object(id))
+                    .map(|(a, b)| crate::places::distance(&a, &b))
+            },
+            |id| conditions.iter().all(|c| c.holds(f.world, id)),
+        ))
     }
 
     fn store_scope(&self, args: &[Value]) -> Result<String, CallError> {
@@ -873,6 +908,10 @@ impl Call<'_, '_> {
                     )?),
                 },
             },
+            "nav.sit" => {
+                self.capability(name, HostCapability::NavSit)?;
+                crate::nav::Goal::Sit
+            }
             "nav.motion" => {
                 let (key, also) = paired_keys(args.get("kind"), motion_key, "a motion")?;
                 crate::nav::Goal::Motion {
@@ -1650,7 +1689,12 @@ impl Call<'_, '_> {
 
     /// What the loot matcher needs to know about the character, with the names of `item`'s
     /// spells.
-    fn loot_character(&self, frame: &HookFrame<'_>, item: ObjectId) -> crate::loot::Character {
+    fn loot_character(
+        &self,
+        frame: &HookFrame<'_>,
+        item: ObjectId,
+        skills: &BTreeSet<u32>,
+    ) -> crate::loot::Character {
         let view = frame.view;
         let mut ch = crate::loot::Character {
             level: frame
@@ -1659,9 +1703,13 @@ impl Call<'_, '_> {
                 .map_or(0, |q| i64::from(q.inq_int(25))),
             ..crate::loot::Character::default()
         };
-        for s in view.skills() {
-            ch.skills
-                .insert(s.id, (i64::from(s.effective), i64::from(s.level)));
+        if !skills.is_empty() {
+            for s in view.skills().iter().filter(|s| skills.contains(&s.id)) {
+                ch.skills.insert(
+                    s.id,
+                    (i64::from(current_skill(view, s)), i64::from(s.level)),
+                );
+            }
         }
         if let Some(p) = frame.world.player {
             let cap = view.items_capacity(p).unwrap_or(102);
@@ -1676,7 +1724,7 @@ impl Call<'_, '_> {
         ch
     }
 
-    fn loot_profile(&self, args: &[Value]) -> Result<&crate::loot::Profile, CallError> {
+    fn loot_profile(&self, args: &[Value]) -> Result<&crate::loot::LoadedProfile, CallError> {
         args.first()
             .and_then(Value::as_i64)
             .and_then(|i| usize::try_from(i).ok())
@@ -2620,6 +2668,16 @@ impl HostCalls for Call<'_, '_> {
                 list.sort();
                 Ok(Value::List(list.into_iter().map(Value::from).collect()))
             }
+            "files.publish_data" => {
+                let path = arg_str(args, 0, "the path")?;
+                let text = arg_str(args, 1, "the snapshot")?;
+                dereth_plugin_api::engine::check_publication(path, text)?;
+                let id = self.slot.manifest.id.to_string();
+                self.files
+                    .publish(&id, path, text.as_bytes(), DATA_FILES_MAX)
+                    .map(Value::Bool)
+                    .map_err(CallError::Failed)
+            }
             "files.save_data" => {
                 let path = arg_str(args, 0, "the file's path")?;
                 let text = arg_str(args, 1, "the file's text")?;
@@ -2634,8 +2692,7 @@ impl HostCalls for Call<'_, '_> {
                     )));
                 }
                 let id = self.slot.manifest.id.to_string();
-                let known = self.files.list(&id);
-                if !known.iter().any(|k| k == path) && known.len() >= DATA_FILES_MAX {
+                if !self.files.fits_file_limit(&id, path, DATA_FILES_MAX) {
                     return Err(CallError::Failed(format!(
                         "a data folder holds at most {DATA_FILES_MAX} files"
                     )));
@@ -2760,7 +2817,7 @@ impl HostCalls for Call<'_, '_> {
                         "a plugin may read at most 64 loot profiles".into(),
                     ));
                 }
-                self.slot.loot_profiles.push(p);
+                self.slot.loot_profiles.push(p.into());
                 Ok(Value::Int(
                     i64::try_from(self.slot.loot_profiles.len() - 1).unwrap_or(0),
                 ))
@@ -2768,7 +2825,8 @@ impl HostCalls for Call<'_, '_> {
             "loot.rules" => {
                 let p = self.loot_profile(args)?;
                 Ok(Value::List(
-                    p.rules
+                    p.profile
+                        .rules
                         .iter()
                         .map(|r| {
                             let mut v = Value::map()
@@ -2798,7 +2856,7 @@ impl HostCalls for Call<'_, '_> {
                             .collect(),
                     )
                 };
-                Ok(p.salvage_combine.as_ref().map_or(Value::Nil, |s| {
+                Ok(p.profile.salvage_combine.as_ref().map_or(Value::Nil, |s| {
                     Value::map().with("default", ranges(&s.default)).with(
                         "materials",
                         Value::List(
@@ -2815,8 +2873,9 @@ impl HostCalls for Call<'_, '_> {
             "loot.classify" | "loot.needs_appraisal" => {
                 let item = arg_id(args, 1)?;
                 let f = self.frame(op)?;
-                let ch = self.loot_character(f, item);
-                let p = self.loot_profile(args)?;
+                let loaded = self.loot_profile(args)?;
+                let ch = self.loot_character(f, item, &loaded.skills);
+                let p = &loaded.profile;
                 if op == "loot.needs_appraisal" {
                     return Ok(Value::Bool(p.needs_appraisal(f.world, &ch, item)));
                 }
@@ -2926,7 +2985,11 @@ impl HostCalls for Call<'_, '_> {
                 let (open, by_player) = match was {
                     Some((true, by_player)) => (true, by_player),
                     _ => {
-                        let open = self.shared.answering || reopened;
+                        // A multi-window plugin can refresh its editors in response to a
+                        // click without opening every one the player closed.
+                        let auto_open =
+                            tree.props.get("auto_open").and_then(Value::as_bool) != Some(false);
+                        let open = (self.shared.answering && auto_open) || reopened;
                         (open, open)
                     }
                 };
@@ -3328,7 +3391,12 @@ fn spell_record(view: &dyn dereth_client_contract::GameView, id: u32) -> Value {
             .with("description", view.spell_description(id))
             .with("difficulty", view.spell_cost(id).map(|c| c.0))
             .with("mana", view.spell_cost(id).map(|c| c.1))
+            .with("range", view.spell_range(id).map(f64::from))
             .with("duration", view.spell_duration(id))
+            .with(
+                "beneficial",
+                s.bitfield & dereth_client_model::magic::spell_index::BENEFICIAL != 0,
+            )
     })
 }
 
@@ -3701,6 +3769,79 @@ fn place_value(p: &dereth_navigation::KnownPlace) -> Value {
         v = v.with("to", crate::places::to_value(t));
     }
     v
+}
+
+/// Measure an object at most once, sharing its distance between the range test and
+/// the ordering. Sort just the requested nearest objects, breaking ties by ID.
+fn found_objects(
+    ids: impl Iterator<Item = ObjectId>,
+    within: Option<f64>,
+    nearest_first: bool,
+    limit: Option<usize>,
+    mut distance: impl FnMut(ObjectId) -> Option<f64>,
+    matches: impl Fn(ObjectId) -> bool,
+) -> Value {
+    let limit = limit.unwrap_or(usize::MAX);
+    if limit == 0 {
+        return Value::List(Vec::new());
+    }
+    let found = ids.filter_map(|id| {
+        let d = if nearest_first || within.is_some() {
+            distance(id)
+        } else {
+            None
+        };
+        if within.is_some_and(|r| !d.is_some_and(|d| d <= r)) || !matches(id) {
+            return None;
+        }
+        Some((id.0, d.unwrap_or(f64::INFINITY)))
+    });
+    if nearest_first {
+        let mut ranked: Vec<_> = found.collect();
+        let order = |a: &(u32, f64), b: &(u32, f64)| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0));
+        if ranked.len() > limit {
+            ranked.select_nth_unstable_by(limit, order);
+            ranked.truncate(limit);
+        }
+        ranked.sort_unstable_by(order);
+        Value::List(ranked.into_iter().map(|(id, _)| Value::from(id)).collect())
+    } else {
+        let mut ids: Vec<_> = found.map(|(id, _)| id).collect();
+        ids.sort_unstable();
+        ids.truncate(limit);
+        Value::List(ids.into_iter().map(Value::from).collect())
+    }
+}
+
+/// Behaviour: plugins.objects.a-plugin-hears-objects-change-and-move-and-finds-them-by-their-properties
+#[test]
+fn a_nearest_search_measures_each_object_once_and_breaks_ties_by_id() {
+    let mut reads = 0;
+    let result = found_objects(
+        (1..=650).rev().map(ObjectId),
+        Some(5.0),
+        true,
+        Some(4),
+        |id| {
+            reads += 1;
+            (id.0 != 1).then(|| f64::from(id.0 % 100))
+        },
+        |id| id.0 != 200,
+    );
+    assert_eq!(reads, 650);
+    assert_eq!(
+        result,
+        Value::List([100_u32, 300, 400, 500].map(Value::from).into())
+    );
+    let by_id = found_objects(
+        [ObjectId(4), ObjectId(3)].into_iter(),
+        None,
+        false,
+        None,
+        |_| panic!("an ID search needs no position"),
+        |_| true,
+    );
+    assert_eq!(by_id, Value::List([3_u32, 4].map(Value::from).into()));
 }
 
 /// The character's learned recalls, as plugins read them.

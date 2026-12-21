@@ -115,7 +115,7 @@ pub enum SubStep {
     LogonChecks,
     /// The interface step: the interface's own frame.
     Interface,
-    /// The interface step: travel, places, the actions the interface declined, and the camera.
+    /// The interface step: travel, the actions the interface declined, and the camera.
     UiInput,
 }
 

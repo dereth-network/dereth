@@ -115,6 +115,10 @@ pub fn is_movement(a: &Action) -> bool {
             | m::TURN_LEFT
             | m::AUTORUN
             | m::JUMP
+            | m::READY
+            | m::SIT
+            | m::CROUCH
+            | m::LAY_DOWN
             | m::TOGGLE_RUN_WALK
     ) && a.phase != ActionPhase::Repeat
 }

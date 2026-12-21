@@ -410,6 +410,11 @@ pub trait GameView: std::fmt::Debug {
         None
     }
 
+    /// The spell's range in meters at the character's current skill, as shown in Examine.
+    fn spell_range(&self, _spell_id: u32) -> Option<f32> {
+        None
+    }
+
     /// The spell's duration in seconds in the spell table, or `None` where the host has no spell
     /// table or the spell does not run out.
     fn spell_duration(&self, _spell_id: u32) -> Option<f64> {

@@ -14,6 +14,9 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Mac windows resize and close cleanly.
+- Overlapping plugin windows stay readable, and crowded tabs open as a menu.
+
 ## 0.5.8 (2026-12-16)
 - Fixed the camera sometimes flying far away when zooming in.
 - Headless: no longer stays in portal space after logging in.

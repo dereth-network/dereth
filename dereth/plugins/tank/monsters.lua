@@ -28,12 +28,16 @@ local VARS = { "name", "typeid", "species", "maxhp", "range", "hasshield", "meta
 -- The rows as last read or saved (a store read carries the whole table, so they are kept).
 local cache = nil
 -- The monsters whose appraisal was asked for, for their maximum health.
-local appraising = {}
+local appraising, requests = {}, {}
+
+function M.removed(id)
+	appraising[id] = nil
+end
 
 -- Forget the kept rows (the character changed).
 function M.forget()
 	cache = nil
-	appraising = {}
+	appraising, requests = {}, {}
 end
 
 function M.rows()
@@ -45,12 +49,10 @@ function M.rows()
 		return store.character.tank_monsters
 	end)
 	rows = ok and rows or nil
-	if ok and rows ~= nil and #rows > 0 then
-		cache = rows
-	end
 	if rows == nil or #rows == 0 then
 		rows = { { name = M.DEFAULT, priority = 1, attack = true, damage = "auto", weapon = "", debuffs = {} } }
 	end
+	if ok then cache = rows end
 	return rows
 end
 
@@ -109,12 +111,49 @@ end
 
 local compiled = {}
 
--- Monster `o`'s appraisal, asked for once, when an expression needs what only it tells.
+-- A crowd should never fill the action queue. Leave two of the host's five appraisals a
+-- second for loot and equipment, and let an unanswered request be tried again later.
 local function appraise(o)
-	if not o.appraised and not appraising[o.id] then
-		appraising[o.id] = true
+	local now = os.clock()
+	if o.appraised or (appraising[o.id] and now - appraising[o.id] < 30) then return end
+	while requests[1] and now - requests[1] >= 1 do table.remove(requests, 1) end
+	if #requests < 3 then
+		table.insert(requests, now)
+		appraising[o.id] = now
 		act.appraise(o.id)
 	end
+end
+
+-- Estimate the protection at each height from the parts a blow
+-- might reach. Zero also stands for an absent part on some bodies.
+local regions = { { 1, 2, 4 }, { 2, 3, 4, 5, 6, 7 }, { 8, 9 } }
+local heights = { "high", "medium", "low" }
+
+function M.aim(o)
+	local fixed = heights[S.get("DefaultMeleeAttackHeight")]
+	if fixed then return fixed end
+	local armor = o.armor_levels
+	if not armor then
+		appraise(o)
+		return "medium"
+	end
+	local best, lowest, known = 2, nil, 0
+	for i, parts in ipairs(regions) do
+		local sum, n = 0, 0
+		for _, part in ipairs(parts) do
+			local value = armor[part]
+			if value and value ~= 0 then sum, n = sum + value, n + 1 end
+		end
+		if n > 0 then
+			known = known + 1
+			local score = sum / n
+			if not lowest or score < lowest or (score == lowest and i == 2) then
+				best, lowest = i, score
+			end
+		end
+	end
+	if known < 2 then return "medium" end
+	return heights[best], true
 end
 
 -- The species' name of monster `o` (its integer property 2, from its appraisal), or "".
@@ -148,19 +187,19 @@ function M.variables(o, meta_state, uses)
 	local function want(v)
 		return uses == nil or uses[v]
 	end
-	vars.name = o.name or ""
-	vars.typeid = o.wcid or 0
+	if want("name") then vars.name = o.name or "" end
+	if want("typeid") then vars.typeid = o.wcid or 0 end
 	if want("species") then
 		vars.species = M.species(o)
 	end
 	if want("maxhp") then
 		vars.maxhp = M.maxhp(o)
 	end
-	vars.range = o:distance() or 0
+	if want("range") then vars.range = o:distance() or 0 end
 	if want("hasshield") then
 		vars.hasshield = M.hasshield(o)
 	end
-	vars.metastate = meta_state or ""
+	if want("metastate") then vars.metastate = meta_state or "" end
 	for _, setting in ipairs(uses and uses.settings or {}) do
 		local v = S.get(setting)
 		if v == nil then

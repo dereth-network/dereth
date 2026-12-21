@@ -6,8 +6,9 @@
 //!
 //! Two developer affordances, neither of which changes what any retail spelling does:
 //!
-//! 1. The **rebuild-only switches** (`--headless`, `--frames`, `--capture`, `--dat-dir`) are spelled
-//!    with two leading command characters. Exactly one command character is stripped before the
+//! 1. The **rebuild-only switches** (`--headless`, `--frames`, `--capture`, `--dat-dir`,
+//!    `--minimize-on-enter` and the rest of `REBUILD_SWITCHES`) are spelled with two leading command
+//!    characters. Exactly one command character is stripped before the
 //!    lookup, so a doubled spelling can never name a retail option, and every retail spelling
 //!    parses exactly as before.
 //! 2. The "you must specify an account name / a host name" check is
@@ -270,6 +271,8 @@ pub struct Config {
     /// `--headless`: no window and an offscreen render target, drawn on the graphics card a run
     /// with a window would use.
     pub headless: bool,
+    /// Ask the desktop to minimize the window once the character enters the world.
+    pub minimize_on_enter: bool,
     /// `--software`: draw on the software rasterizer (WARP on Direct3D 12, a CPU device on Vulkan)
     /// rather than the graphics card, so that what is drawn does not depend on the machine's GPU.
     /// Without it the software rasterizer is used only where there is no graphics card.
@@ -708,6 +711,7 @@ impl Default for Config {
             mouse_look: crate::actions::camera::MouseLookPreferences::default(),
             render: crate::render_prefs::RenderPreferences::default(),
             headless: false,
+            minimize_on_enter: false,
             software: false,
             frames: None,
             capture: None,
@@ -845,6 +849,11 @@ const SWITCHES: &[Switch] = &[
 /// The rebuild-only switches, spelled with two command characters so no retail spelling changes
 /// meaning. See the module documentation.
 const REBUILD_SWITCHES: &[Switch] = &[
+    Switch {
+        long: "minimize-on-enter",
+        short: None,
+        arity: Arity::None,
+    },
     Switch {
         long: "headless",
         short: None,
@@ -1868,6 +1877,7 @@ impl Config {
         let v = value.unwrap_or("");
         match long {
             "headless" => self.headless = true,
+            "minimize-on-enter" => self.minimize_on_enter = true,
             "software" => self.software = true,
             // `--prefs <file>`, the doubled spelling of the retail `-prefs`, so a rebuild-only
             // command line can name its settings file in the same style as its other switches.
@@ -2155,8 +2165,10 @@ impl Config {
             "linger" => {
                 self.linger = v
                     .parse::<f64>()
-                    .map_err(|_| ConfigError::new(format!("bad --linger value {v:?}")))?
-                    .clamp(0.0, 3600.0);
+                    .ok()
+                    .filter(|seconds| seconds.is_finite())
+                    .ok_or_else(|| ConfigError::new(format!("bad --linger value {v:?}")))?
+                    .max(0.0);
             }
             "cast" => {
                 self.cast = Some(

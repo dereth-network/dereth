@@ -20,7 +20,7 @@ const MAGIC: &[u8; 8] = b"DNAVTILE";
 
 /// The format's version: a change to what a tile holds, or to how its polygons are made, makes
 /// every kept tile one to build again.
-pub(crate) const TILE_FORMAT: u32 = 3;
+pub(crate) const TILE_FORMAT: u32 = 4;
 
 /// The checksum of `bytes`: FNV-1a, 64 bits.
 fn checksum(bytes: &[u8]) -> u64 {

@@ -6,7 +6,7 @@
 -- A table may carry fields a later API version adds.
 
 -- a spell of the spell table, as `magic.spell` gives it
-type Spell = { id: number, name: string, icon: number?, known: boolean, school: number, level: number, category: number?, description: string?, difficulty: number?, mana: number?, duration: number? }
+type Spell = { id: number, name: string, icon: number?, known: boolean, school: number, level: number, category: number?, description: string?, difficulty: number?, mana: number?, range: number?, duration: number?, beneficial: boolean }
 
 -- a row of the open vendor's stock or of a basket, as `vendor.info` gives it
 type VendorRow = { id: number, name: string, price: number, amount: number, unlimited: boolean?, wcid: number?, icon: number?, type: number?, stack: number?, max_stack: number?, value: number?, burden: number?, pack_slot: boolean? }
@@ -85,6 +85,8 @@ declare files: {
 	data_list: () -> { string },
 	-- Save a text file to the plugin's data folder (at most 4 MiB, 1000 files).
 	save_data: (path: string, text: string) -> boolean,
+	-- Publish a replaceable snapshot in the plugin's data folder (64 KiB, visible paths up to 512 bytes). A disk host can publish in the background, keeping only the latest pending update per path. True on acceptance, false if a previous write to the path failed. Use files.save_data for immediate readback.
+	publish_data: (path: string, text: string) -> boolean,
 }
 
 declare game: {
@@ -94,6 +96,8 @@ declare game: {
 	light_floor: (floor: number) -> (),
 	-- The ambient light the world is drawn with now and without the floor, and the floor, each `0xRRGGBB`; null while no world is drawn. Needs `world.light`.
 	light: () -> WorldLightResult,
+	-- The equipment slots by name, each its bit of the location mask `obj.slot` and an object's int 9 hold (`docs/plugins/api.md`).
+	slots: { head_wear: number, chest_wear: number, abdomen_wear: number, upper_arm_wear: number, lower_arm_wear: number, hand_wear: number, upper_leg_wear: number, lower_leg_wear: number, foot_wear: number, chest_armor: number, abdomen_armor: number, upper_arm_armor: number, lower_arm_armor: number, upper_leg_armor: number, lower_leg_armor: number, neck_wear: number, wrist_wear_left: number, wrist_wear_right: number, finger_wear_left: number, finger_wear_right: number, melee_weapon: number, shield: number, missile_weapon: number, missile_ammo: number, held: number, two_handed: number, trinket: number, cloak: number, sigil_one: number, sigil_two: number, sigil_three: number, armor: number, clothing: number, wearable: number, weapon: number },
 }
 
 declare magic: {

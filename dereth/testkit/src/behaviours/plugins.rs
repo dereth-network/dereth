@@ -5740,6 +5740,33 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.samples.the-tank-equips-and-fights-in-the-selected-combat-style",
+        says: "Tank can fight one-handed, dual wield or use a two-handed weapon, match arrows, bolts and darts to launchers, and choose war, life or void attacks.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Public("AC-EVID-PLUGINS-TANK-STYLES"),
+        station: "dereth-testkit::cpu::plugins::tank::scenario_the_tank_equips_and_fights_in_the_selected_combat_style",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.samples.the-tank-exports-character-status-only-when-enabled",
+        says: "Tank exports a local character status snapshot once a second only when the player turns on monitoring.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Public("AC-EVID-PLUGINS-TANK-MONITOR"),
+        station: "dereth-testkit::cpu::plugins::tank::scenario_the_tank_exports_character_status_only_when_enabled",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.samples.the-tank-favors-melee-threats-and-wounded-monsters",
+        says: "Tank can favor melee threats and wounded monsters across a crowded scan, avoid charging over a drop, keep a caster equipped and switch to melee when ammunition runs out.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Public("AC-EVID-PLUGINS-TANK-THREATS"),
+        station: "dereth-testkit::cpu::plugins::tank::scenario_the_tank_favors_melee_threats_and_wounded_monsters",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.samples.the-tank-fights-a-monster-in-sight-before-one-behind-a-wall",
         says: "Of two monsters of one priority, the nearer behind a wall that a bolt would hit, \
                the Tank fights the one in a straight line of sight first, as VTank's wall \
@@ -6032,6 +6059,15 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-CRAFT-THRESHOLDS"),
         station: "dereth-testkit::cpu::plugins::tank_crafting::scenario_the_tank_makes_each_tier_from_its_least_buffed_skill_when_no_chance_is_told",
         tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.samples.the-tank-maps-a-patrol-of-connected-dungeon-rooms",
+        says: "Tank maps a circular patrol through two-way room connections, skips outside exits, retries pending reads and replans around blocked passages. Navigator can show its next waypoints.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Public("AC-EVID-PLUGINS-TANK-PATROL"),
+        station: "dereth-testkit::dat::plugins::scenario_the_tank_maps_a_patrol_of_connected_dungeon_rooms",
+        tier: Tier::Dat,
     },
     behaviour! {
         id: "plugins.samples.the-tank-names-ammunition-as-retail-does-and-keeps-wrapped-heads-off-plain-shafts",

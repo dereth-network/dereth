@@ -800,6 +800,13 @@ pub(crate) fn block_id(bx: i32, by: i32) -> Option<LandblockId> {
     Some(LandblockId((x << 8) | y))
 }
 
+/// The landblocks a tile reads. A building next door can reach across the tile's edge.
+pub(crate) fn tile_blocks((bx, by): (i32, i32)) -> impl Iterator<Item = ((i32, i32), LandblockId)> {
+    (-1..=1)
+        .flat_map(move |dx| (-1..=1).map(move |dy| (bx + dx, by + dy)))
+        .filter_map(|(x, y)| Some(((x, y), block_id(x, y)?)))
+}
+
 /// The pieces a region is assembled from, in region space.
 struct Builder<'s, S: ?Sized> {
     source: &'s S,
@@ -1687,10 +1694,7 @@ impl Region {
         lands.insert((bx, by), land);
         let mut round = Vec::new();
         let mut doors = Vec::new();
-        for (nx, ny) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (bx + dx, by + dy))) {
-            let Some(nid) = block_id(nx, ny) else {
-                continue;
-            };
+        for ((nx, ny), nid) in tile_blocks((bx, by)) {
             let own = (nx, ny) == (bx, by);
             if !own {
                 let Some(l) = source.landblock(nid) else {

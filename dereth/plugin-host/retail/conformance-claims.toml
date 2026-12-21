@@ -3,7 +3,7 @@
 # a local server pass them: the profiles, what its fixture lacks (their cases left out for it), and
 # the cases skipped for capabilities it does not offer. The runner's `--claims` reads this file.
 host = "dereth-retail"
-api = "0.16"
+api = "0.17"
 profiles = ["core", "ui", "nav", "automation", "overlay"]
 lacks = [
     "host.bindings",

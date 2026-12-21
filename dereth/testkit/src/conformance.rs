@@ -694,6 +694,7 @@ fn scripted_object(o: &Value, path: &Path) -> ScriptedObject {
         dids: keyed(o.get("dids"), |v| {
             v.as_i64().and_then(|i| u32::try_from(i).ok())
         }),
+        armor_levels: None,
         health: o
             .get("health")
             .as_list()

@@ -7,6 +7,7 @@ use dereth_protocol::combat::{
     AttackerNotification, DefenderNotification, EvasionAttackerNotification,
     EvasionDefenderNotification, VictimNotificationOther,
 };
+use dereth_rules::slots::loc;
 use dereth_rules::weenie::{bitfield, item_type};
 use dereth_testkit::behaviours::note_asserted;
 use dereth_testkit::plugins::{read_package, ui_event, PluginRun, ScriptedObject, SCRIPTED_PLAYER};
@@ -199,7 +200,7 @@ fn xp_meter(storage: &SharedStorage) -> PluginRun {
                 name: "Wand".into(),
                 obj_type: item_type::CASTER,
                 container: Some(SCRIPTED_PLAYER),
-                locations: Some(0x0100_0000),
+                locations: Some(loc::HELD),
                 ..ScriptedObject::default()
             },
         ],

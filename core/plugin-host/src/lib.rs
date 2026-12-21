@@ -62,16 +62,17 @@
 //! # Faults
 //!
 //! A failing handler's error is told in the chat, one line, and written with its traceback to the
-//! client's log. Ten failures within a minute, or three entries stopped by the time budget within
-//! a minute, suspend the plugin; the player is told, and `/plugin reload <id>` starts it again.
+//! client's log. Ten failures within a minute, or three entries stopped at their stop (the larger of
+//! the budget and [`dereth_plugin_api::Limits::stop_ms`]) within a minute, suspend the plugin; the player is told, and `/plugin reload <id>` starts it again.
 //!
 //! # A frame's time
 //!
 //! Besides each entry's budget, a plugin's entries in one frame together have a share of the
 //! frame ([`PLUGIN_FRAME_BUDGETS`] entries' budgets), and all plugins' together a larger one
 //! ([`FRAME_BUDGETS`]). Past either, the events still due for a plugin wait, in order, for the
-//! next frame, and are delivered before its new ones. A plugin past its own share in thirty frames
-//! within a minute is suspended. Loading a plugin is not held to its share (it has a budget of its
+//! next frame, and are delivered before its new ones. Time past its own share is carried into the
+//! frames after (at most [`MAX_DEBT_FRAMES`] shares), so a long entry costs the plugin the frames
+//! that follow, never the plugin itself. Loading a plugin is not held to its share (it has a budget of its
 //! own), though the time is counted. The time is the machine's monotonic clock's, or that of the
 //! clock the host is given ([`PluginHost::with_vm_clock`]).
 
@@ -202,9 +203,9 @@ pub const FRAME_BUDGETS: f64 = 3.0;
 pub const LONG_WORK_SHARE: f64 = 0.25;
 /// The most rounds of long work carried on in one frame, each plugin's piece in turn.
 pub const LONG_WORK_ROUNDS: usize = 256;
-/// Frames past its share within the window that suspend a plugin: a plugin that is heavy now and
-/// then only has its events wait; one that takes more than its share frame after frame is stopped.
-const MAX_FRAME_OVERRUNS: usize = 30;
+/// The most of a plugin's time past its share of a frame carried into the frames after, in shares
+/// of a frame: a plugin that was heavy waits that many frames at most, then has its share again.
+const MAX_DEBT_FRAMES: u32 = 64;
 /// The most events held for a plugin for later frames.
 const MAX_BACKLOG: usize = 1000;
 /// How often stores are written out, in seconds.
@@ -2712,9 +2713,16 @@ impl PluginHost {
             },
             searching,
         );
+        let (mine, _) = self.frame_budgets();
         for s in &mut self.plugins {
             s.prints = 0;
-            s.state.frame_spent = web_time::Duration::ZERO;
+            // Time past the plugin's share is carried into the next frame, so a long entry
+            // costs the plugin the frames after it rather than the plugin itself.
+            s.state.frame_spent = s
+                .state
+                .frame_spent
+                .saturating_sub(mine)
+                .min(mine * MAX_DEBT_FRAMES);
         }
         if !frame.outcomes.is_empty() {
             tracing::debug!(target: "dereth::plugin::actions", "at {:.2}: {:?}", self.now, frame.outcomes);
@@ -3180,7 +3188,11 @@ impl PluginHost {
             std::mem::take(&mut self.shared.abort_attack_if_attacking) && attacking;
         // An attack whose target stopped being selected: its swing must not land elsewhere.
         let misdirected = self.shared.actions.take_abort_swing();
-        if std::mem::take(&mut self.shared.abort_attack) || released_attack || misdirected {
+        // A context.end handler can still stop its attack after logout. Consume that
+        // cancellation here without sending it for a character who has left the world.
+        let cancel =
+            std::mem::take(&mut self.shared.abort_attack) || released_attack || misdirected;
+        if cancel && self.context == Some(Context::World) {
             frame.request(dereth_client_contract::UiRequest::CombatAbortAttack);
         }
         let standing_first = self.shared.nav.take_standing_first();
@@ -4396,11 +4408,6 @@ impl PluginHost {
                 Some((
                     Suspension::Budget,
                     format!("over its time budget {MAX_OVERRUNS} times within a minute"),
-                ))
-            } else if st.frame_overruns.len() >= MAX_FRAME_OVERRUNS {
-                Some((
-                    Suspension::Frame,
-                    format!("over its share of a frame {MAX_FRAME_OVERRUNS} times within a minute"),
                 ))
             } else {
                 None

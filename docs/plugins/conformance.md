@@ -533,7 +533,7 @@ named, `detail` text or absent; `place` `[ns, ew]` or null; each of the others a
 text, as a case's expectations write them.
 
 **The host's description** is `{ host, version, api, game, profiles, capabilities, extensions,
-needs, clock }`: its name and version, the API version it implements (`"0.16"`), its game, the
+needs, clock }`: its name and version, the API version it implements (`"0.17"`), its game, the
 profiles it claims, the capabilities it offers by name, the extensions it offers with their
 versions (none of Dereth's hosts offers any), what its fixture can do, as a case's header names its
 needs (a need ending in `*` covers every one it begins, `input.*`), and the clock its frames run on:
@@ -606,7 +606,7 @@ A host's claims are a file it keeps with itself:
 
 ```toml
 host = "dereth-testkit"         # the host, as it describes itself
-api = "0.16"                    # the API version it claims at
+api = "0.17"                    # the API version it claims at
 profiles = ["core", "ui"]       # the profiles it passes
 lacks = ["world.scripted"]      # what its fixture lacks, as a case's needs name it (none when absent)
 [[skip]]                        # a case of them it may skip, and why, as the run says

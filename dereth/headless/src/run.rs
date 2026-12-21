@@ -1609,7 +1609,9 @@ impl Run<'_> {
                 },
             );
             if let Some(root) = &self.opts.plugin_data {
-                host = host.with_files(Box::new(crate::plugins::DirFiles { root: root.clone() }));
+                host = host.with_files(Box::new(
+                    crate::plugins::DirFiles { root: root.clone() }.with_publications(),
+                ));
             }
             if let Some(text) = &self.opts.plugin_policy {
                 match dereth_client_sdk::plugins::policy_doc::parse(text) {

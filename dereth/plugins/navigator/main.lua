@@ -44,6 +44,7 @@ local L = require("locations")
 local C = require("chatcoords")
 local R = require("route")
 local M = require("map")
+local board = host.has("status") and status or nil
 
 -- The destination: `{ name, place }` for a place, `{ name, object }` for an object it follows;
 -- `travel` is what a journey goes to (a portal's destination for a dungeon, say).
@@ -723,14 +724,22 @@ end
 -- The dungeon map, while its window is open: a few cells read a step, drawn again as the
 -- character moves or turns, the view is zoomed or moved, or the way or the creatures change.
 local drawn_at = nil
-if map_win ~= nil then
-	task.every(100, function()
-		if not map_shown then
-			return
+local patrol
+if map_win and board and permissions.has("plugins.call") then
+	local tank = "network.dereth.tank"
+	on("status.changed", function(e)
+		if e.plugin == tank and e.key == "patrol" then
+			patrol, drawn_at = e.value, nil
 		end
+	end)
+	board.subscribe(tank)
+	patrol = board.read(tank, "patrol")
+end
+if map_win ~= nil then
+	local function update_map()
 		local done = M.step()
 		local me = game.player.position
-		if me == nil then
+		if not map_shown or me == nil then
 			return
 		end
 		local lb = M.inside(me)
@@ -740,12 +749,15 @@ if map_win ~= nil then
 		refresh_way()
 		local creatures = {}
 		local ckey = {}
-		if M.inside(me) ~= nil then
-			for _, o in ipairs(game.world:find({ monster = true, within = 60 })) do
-				if o.position ~= nil then
-					table.insert(creatures, o.position)
-					table.insert(ckey, string.format("%.0f,%.0f", o.position.x or 0, o.position.y or 0))
+		if lb ~= nil then
+			-- Reserve the rest of the canvas for the floor plan and routes.
+			for i, o in ipairs(game.world:find({ monster = true, within = 60, sort = "distance", limit = 256 })) do
+				local p = o.position
+				if p ~= nil then
+					table.insert(creatures, p)
+					table.insert(ckey, string.format("%.0f,%.0f", p.x or 0, p.y or 0))
 				end
+				if i % 16 == 0 and task.checkpoint then task.checkpoint() end
 			end
 		end
 		local read = M.progress()
@@ -756,10 +768,20 @@ if map_win ~= nil then
 			return
 		end
 		drawn_at = key
-		local cmds = M.draw({ target = target_place(), route = way and way.points, creatures = creatures,
+		local preview = patrol and patrol.block == lb and patrol or nil
+		local cmds = M.draw({ target = target_place(), route = way and way.points, creatures = creatures, patrol = preview,
 			marks = marked.marks, name = marked.name })
+		if task.checkpoint then task.checkpoint() end
+		if not map_shown or lb ~= M.inside(game.player.position) then return end
 		map_win:get("map").draw = cmds or {}
-		map_win:get("map_note").text = cmds == nil and "Outdoors: no dungeon to map." or ""
+		map_win:get("map_note").text = cmds == nil and "Outdoors: no dungeon to map."
+			or preview and string.format("Tank patrol • %d / %d", preview.at, preview.count) or ""
+	end
+	local updating
+	task.every(100, function()
+		if map_shown and (not updating or coroutine.status(updating) == "dead") then
+			updating = task.spawn(update_map)
+		end
 	end)
 end
 

@@ -154,6 +154,7 @@ pub fn host_config(world: bool) -> HostConfig {
     ];
     if world {
         caps.push(HostCapability::NavMoveto);
+        caps.push(HostCapability::NavSit);
         caps.push(HostCapability::NavJourney);
         caps.push(HostCapability::NavPath);
         caps.push(HostCapability::GameData);

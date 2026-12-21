@@ -6,6 +6,7 @@
 //! combines. Each runs from `dereth/plugins/tank` in a
 //! scripted world, the test answering each combine as the server would.
 
+use dereth_rules::slots::loc;
 use dereth_rules::weenie::item_type;
 use dereth_testkit::behaviours::note_asserted;
 use dereth_testkit::plugins::{PluginRun, ScriptedObject, SCRIPTED_PLAYER, START_EW, START_NS};
@@ -32,7 +33,7 @@ const CONTAINED: u32 = 0x08;
 const IN_THE_PACK: u32 = CONTAINED | (CONTAINED << 16);
 
 const BOW: u32 = 0x8000_0A00;
-const MISSILE_SLOT: u32 = 0x0040_0000;
+const MISSILE_SLOT: u32 = loc::MISSILE_WEAPON;
 /// The ammunition slot: bit 23 of the equip mask.
 const AMMO_SLOT: u32 = 1 << 23;
 

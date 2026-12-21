@@ -6,13 +6,56 @@ What each version of the plugin API added and changed, newest first. A plugin de
 version whose items it uses (`api` in its manifest, [API versions](manifest.md#api-versions)), and
 the reference gives every operation, event, action and capability the version that added it.
 
-Dereth's releases have run two of these versions: Dereth 0.4.7 to 0.5.5 ran 0.7, and 0.5.6 on runs
+Dereth 0.4.7 to 0.5.5 ran 0.7, and 0.5.6 through 0.5.8 ran
 0.16. The versions between were steps on the way to 0.16 and were never in a release; a plugin may
 still declare any of them, and a 0.16 host runs it.
 
 From 0.7 on, a minor version only adds ([the promise](manifest.md#the-promise)). Under **Changed**
 is what a plugin can still notice: a host doing something in more cases or at a better time, a
 message that reads differently, or a limit the spec now states as hosts always kept it.
+
+## API 0.17
+
+### Added
+
+- `files.publish_data` accepts replaceable text snapshots. On disk, Dereth writes
+  the newest pending report for each path in the background.
+
+- `nav.sit` lets a plugin with `nav.moveto` sit to recover in peace mode and stand
+  on stopping or interruption. Check `host.has("nav.sit")` first.
+- Lua tasks can call `task.checkpoint()` between pieces of work to yield as they use up
+  the current entry's budget.
+- The `inventory` filter on `world.find` includes the character's equipment and the contents
+  of the main pack and side packs.
+- `object.get` exposes `armor_levels`, the nine signed armor levels from
+  a creature's appraisal when available.
+- `object.get` exposes `cooldown` in seconds, including zero if the shared timer has run
+  out and the server has yet to release the items.
+- `items.wield` accepts `offhand = true` for a second one-handed melee weapon on worlds
+  with dual wield.
+- `magic.spell` and `magic.find` include the spell's range in meters at the character's current skill
+  and whether the spell table marks it beneficial.
+- A player enchantment includes the caster's id when the server sends it.
+- `obj:health()` keeps the appraised maximum alongside a selected creature's live health fraction.
+- A window can set `auto_open = false` to wait for an explicit request to show it.
+- `game.slots` names the equipment slots, each its bit of the location mask `obj.slot` and an
+  object's int 9 hold, and their common groups (`armor`, `clothing`, `wearable`, `weapon`).
+
+### Changed
+
+- An entry past its time budget is no longer stopped. It runs to its end, and the time comes out
+  of the plugin's share of the next frames. Only an entry still running at 100 ms (or its budget,
+  if longer) is stopped. The desktop client checks the game thread's CPU time before stopping
+  Lua after a scheduling pause. A plugin is no longer suspended for using more than its share of frames.
+- `vendor.buy` and `vendor.sell` start from empty carts, submit only the items they were given, and
+  clear only their own rows afterward, a refusal included. They fail with `vendor changed` when the
+  shop they were meant for closed or was replaced before their turn, and with `vendor has a pending
+  cart` when the player has items in a cart or a sale split under way.
+- `vendor.close()` closes only the shop the plugin's order used, and only when its carts are empty.
+- `items.wield` of armor or clothing wears it, as a double-click in the pack does. Before, armor
+  outside the clothing slots was refused by the client.
+- `combat.attack` with a missile weapon waits up to half a second for the launcher's ready stance
+  after a stance change or a move, instead of being refused by the client at once.
 
 ## API 0.16
 

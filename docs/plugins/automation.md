@@ -20,6 +20,10 @@ and `game.world:find` then answers only what the radar lists and what the charac
 
 `height` is `high`, `medium` (the default) or `low`; `power` is from 0 to 1 (default 0.5). The
 swing goes out when the client's power bar reaches the power, as a player's click would.
+In missile combat Dereth allows up to half a second from the request for the
+launcher stance and ready motion to settle. The shot stays in the queue during
+that wait. Stopping it cancels the shot and losing its target fails it as
+`target_gone`.
 `combat.fighting()` is whether the character is in a combat mode. `game.world:find` takes
 `monster = true` (creatures the character can attack that are not players, so not a town's
 people) and `within = <metres>` (from the character).

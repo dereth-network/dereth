@@ -6,6 +6,7 @@
 
 use dereth_plugin_api::Value;
 use dereth_plugin_host::PluginFiles;
+use dereth_rules::slots::loc;
 use dereth_rules::weenie::{bitfield, item_type};
 use dereth_testkit::behaviours::note_asserted;
 use dereth_testkit::plugins::{PluginRun, ScriptedObject, SCRIPTED_PLAYER, START_EW, START_NS};
@@ -32,8 +33,8 @@ dereth_testkit::scenarios! {
 const SET_STATE: i32 = 1;
 
 /// The Tank's pages, by their place among the window's tabs.
-const BUFFS_PAGE: i64 = 9;
-const META_PAGE: i64 = 11;
+const BUFFS_PAGE: i64 = 7;
+const META_PAGE: i64 = 3;
 
 /// The line of a window dump that shows node `id`.
 fn node_line(dump: &str, id: &str) -> String {
@@ -49,7 +50,11 @@ fn select(run: &mut PluginRun, node: &str, row: i64) {
     run.host()
         .ui_input(
             TANK,
-            "main",
+            if matches!(node, "editor_pages" | "meta_rules" | "all") {
+                "editor"
+            } else {
+                "setup"
+            },
             dereth_plugin_host::UiInput::Select {
                 node: node.into(),
                 rows: vec![row],
@@ -103,7 +108,7 @@ fn the_tanks_meta_page_edits_a_metas_rules_and_the_running_meta_follows() {
     ] {
         run.type_line(line);
     }
-    run.set(TANK, "main.s:Meta", Value::from("m.met"));
+    run.set(TANK, "editor.s:Meta", Value::from("m.met"));
     run.type_line("/tank start");
     run.advance(1.0);
     // Rule 1 chosen: the editor holds it.
@@ -116,8 +121,8 @@ fn the_tanks_meta_page_edits_a_metas_rules_and_the_running_meta_follows() {
         "{dump}"
     );
     // Its condition made Always and saved: the running meta moves on by it.
-    run.set(TANK, "main.mr_ckind", Value::from("Always"));
-    run.click(TANK, "main.mr_save");
+    run.set(TANK, "editor.mr_ckind", Value::from("Always"));
+    run.click(TANK, "editor.mr_save");
     run.advance(1.0);
     assert!(
         logged(&run, "rule 1 saved; saved metas/m.met") && logged(&run, "meta: Default -> Hunt"),
@@ -133,26 +138,26 @@ fn the_tanks_meta_page_edits_a_metas_rules_and_the_running_meta_follows() {
     );
     assert_eq!(rules[0].get("action").get("data").as_str(), Some("Hunt"));
     // A new rule in Hunt: All of Character Death and an item count, each part edited in turn.
-    run.click(TANK, "main.mr_new");
-    run.set(TANK, "main.mr_state", Value::from("Hunt"));
-    run.set(TANK, "main.mr_ckind", Value::from("All"));
-    run.click(TANK, "main.mr_cpart_add");
-    run.click(TANK, "main.mr_cpart_open");
-    run.set(TANK, "main.mr_ckind", Value::from("Character Death"));
-    run.click(TANK, "main.mr_cback");
-    run.click(TANK, "main.mr_cpart_add");
-    run.click(TANK, "main.mr_cpart_open");
+    run.click(TANK, "editor.mr_new");
+    run.set(TANK, "editor.mr_state", Value::from("Hunt"));
+    run.set(TANK, "editor.mr_ckind", Value::from("All"));
+    run.click(TANK, "editor.mr_cpart_add");
+    run.click(TANK, "editor.mr_cpart_open");
+    run.set(TANK, "editor.mr_ckind", Value::from("Character Death"));
+    run.click(TANK, "editor.mr_cback");
+    run.click(TANK, "editor.mr_cpart_add");
+    run.click(TANK, "editor.mr_cpart_open");
     run.set(
         TANK,
-        "main.mr_ckind",
+        "editor.mr_ckind",
         Value::from("Inventory Item Count <="),
     );
-    run.set(TANK, "main.mr_c1", Value::from("Mana Scarab"));
-    run.set(TANK, "main.mr_c2", Value::from("5"));
-    run.click(TANK, "main.mr_cback");
-    run.set(TANK, "main.mr_akind", Value::from("Chat Command"));
-    run.set(TANK, "main.mr_a1", Value::from("/vt echo low on scarabs"));
-    run.click(TANK, "main.mr_add");
+    run.set(TANK, "editor.mr_c1", Value::from("Mana Scarab"));
+    run.set(TANK, "editor.mr_c2", Value::from("5"));
+    run.click(TANK, "editor.mr_cback");
+    run.set(TANK, "editor.mr_akind", Value::from("Chat Command"));
+    run.set(TANK, "editor.mr_a1", Value::from("/vt echo low on scarabs"));
+    run.click(TANK, "editor.mr_add");
     let rows = node_line(&run.ui_dump(), "meta_rules");
     assert!(
         rows.contains(r#"[3,"Hunt","All { Character Death; Inventory Item Count <=: \"Mana Scarab\", 5 }","Chat Command: \"/vt echo low on scarabs\""]"#),
@@ -169,17 +174,21 @@ fn the_tanks_meta_page_edits_a_metas_rules_and_the_running_meta_follows() {
     assert_eq!(parts[1].get("data").get("n").as_str(), Some("Mana Scarab"));
     assert_eq!(parts[1].get("data").get("c").as_i64(), Some(5));
     // A rule in Hunt that embeds a route file: added, it runs, red in the list.
-    run.click(TANK, "main.mr_new");
-    run.set(TANK, "main.mr_state", Value::from("Hunt"));
-    run.set(TANK, "main.mr_ckind", Value::from("Always"));
-    run.set(TANK, "main.mr_akind", Value::from("Load Embedded Navroute"));
-    run.set(TANK, "main.mr_a1", Value::from("r.nav"));
-    run.click(TANK, "main.mr_add");
+    run.click(TANK, "editor.mr_new");
+    run.set(TANK, "editor.mr_state", Value::from("Hunt"));
+    run.set(TANK, "editor.mr_ckind", Value::from("Always"));
+    run.set(
+        TANK,
+        "editor.mr_akind",
+        Value::from("Load Embedded Navroute"),
+    );
+    run.set(TANK, "editor.mr_a1", Value::from("r.nav"));
+    run.click(TANK, "editor.mr_add");
     run.advance(1.0);
     let set_route =
         |run: &PluginRun| logged_count(run, "route from the meta: circular, 4 waypoints");
     assert_eq!(set_route(&run), 1, "{:#?}", run.console(TANK));
-    select(&mut run, "pages", META_PAGE);
+    select(&mut run, "editor_pages", META_PAGE);
     let rows = node_line(&run.ui_dump(), "meta_rules");
     assert!(
         rows.contains(r##"[{"color":"#FF6060","text":"4"}"##),
@@ -187,9 +196,9 @@ fn the_tanks_meta_page_edits_a_metas_rules_and_the_running_meta_follows() {
     );
     // Another rule changed: the rule that ran stays run, and does not run again.
     select(&mut run, "meta_rules", 2);
-    run.set(TANK, "main.mr_akind", Value::from("Chat Command"));
-    run.set(TANK, "main.mr_a1", Value::from("/vt echo hunting"));
-    run.click(TANK, "main.mr_save");
+    run.set(TANK, "editor.mr_akind", Value::from("Chat Command"));
+    run.set(TANK, "editor.mr_a1", Value::from("/vt echo hunting"));
+    run.click(TANK, "editor.mr_save");
     run.advance(1.0);
     assert_eq!(set_route(&run), 1, "{:#?}", run.console(TANK));
     let saved = dereth_plugin_host::metfile::parse(&read(&files, "metas/m.met").expect("saved"))
@@ -204,15 +213,15 @@ fn the_tanks_meta_page_edits_a_metas_rules_and_the_running_meta_follows() {
     );
     // Moved up, then removed.
     select(&mut run, "meta_rules", 3);
-    run.click(TANK, "main.mr_up");
+    run.click(TANK, "editor.mr_up");
     let rows = node_line(&run.ui_dump(), "meta_rules");
     assert!(rows.contains(r#"[2,"Hunt","All { "#), "{rows}");
-    run.click(TANK, "main.mr_remove");
+    run.click(TANK, "editor.mr_remove");
     let rows = node_line(&run.ui_dump(), "meta_rules");
     assert!(!rows.contains("All { "), "{rows}");
     // A new meta, with no rules, run from now.
-    run.set(TANK, "main.meta_save_name", Value::from("fresh"));
-    run.click(TANK, "main.meta_new");
+    run.set(TANK, "editor.meta_save_name", Value::from("fresh"));
+    run.click(TANK, "editor.meta_new");
     let dump = run.ui_dump();
     assert!(
         logged(&run, "a new meta, metas/fresh.met")
@@ -273,11 +282,11 @@ fn the_tanks_hotkeys_run_and_pause_it_set_the_attack_height_loot_the_open_contai
     ] {
         run.type_line(line);
     }
-    run.set(TANK, "main.s:HotkeyRun", Value::from("ctrl+shift+r"));
-    run.set(TANK, "main.s:HotkeyLow", Value::from("Alt+3"));
-    run.set(TANK, "main.s:HotkeyLootContainer", Value::from("Ctrl+L"));
-    run.set(TANK, "main.s:HotkeyHigh", Value::from("Shift+Q"));
-    run.click(TANK, "main.hk_apply");
+    run.set(TANK, "editor.s:HotkeyRun", Value::from("ctrl+shift+r"));
+    run.set(TANK, "editor.s:HotkeyLow", Value::from("Alt+3"));
+    run.set(TANK, "editor.s:HotkeyLootContainer", Value::from("Ctrl+L"));
+    run.set(TANK, "editor.s:HotkeyHigh", Value::from("Shift+Q"));
+    run.click(TANK, "editor.hk_apply");
     let dump = run.ui_dump();
     assert!(
         node_line(&dump, "hk:HotkeyRun").contains(r#"key="Ctrl+Shift+R""#)
@@ -314,10 +323,10 @@ fn the_tanks_hotkeys_run_and_pause_it_set_the_attack_height_loot_the_open_contai
         run.console(TANK)
     );
     // A meta state bound to a key, entered at it, and unbound.
-    run.set(TANK, "main.s:Meta", Value::from("m.met"));
-    run.set(TANK, "main.meta_state", Value::from("Hunt"));
-    run.set(TANK, "main.meta_key", Value::from("Ctrl+1"));
-    run.click(TANK, "main.meta_bind");
+    run.set(TANK, "editor.s:Meta", Value::from("m.met"));
+    run.set(TANK, "editor.meta_state", Value::from("Hunt"));
+    run.set(TANK, "editor.meta_key", Value::from("Ctrl+1"));
+    run.click(TANK, "editor.meta_bind");
     assert!(
         node_line(&run.ui_dump(), "hk:state:1").contains(r#"command="tank vt setmetastate Hunt""#),
         "{}",
@@ -329,7 +338,7 @@ fn the_tanks_hotkeys_run_and_pause_it_set_the_attack_height_loot_the_open_contai
         "{:#?}",
         run.printed()
     );
-    run.click(TANK, "main.meta_unbind:1");
+    run.click(TANK, "editor.meta_unbind:1");
     assert!(node_line(&run.ui_dump(), "hk:state:1").is_empty());
     note_asserted("plugins.samples.the-tanks-hotkeys-run-and-pause-it-set-the-attack-height-loot-the-open-container-and-enter-meta-states");
 }
@@ -348,7 +357,7 @@ fn the_tanks_remote_control_force_buffs_follows_and_switches_corners_and_target_
         ..ScriptedObject::default()
     }]);
     run.type_line("/tank set EnableNav false");
-    run.set(TANK, "main.s:MiniRemote", Value::Bool(true));
+    run.set(TANK, "setup.s:MiniRemote", Value::Bool(true));
     assert!(
         run.ui_dump()
             .contains("window network.dereth.tank remote open=true"),
@@ -385,7 +394,7 @@ fn the_tanks_remote_control_force_buffs_follows_and_switches_corners_and_target_
         "the lock shows the setting: {}",
         run.ui_dump()
     );
-    run.set(TANK, "main.s:MiniRemote", Value::Bool(false));
+    run.set(TANK, "setup.s:MiniRemote", Value::Bool(false));
     assert!(
         run.ui_dump()
             .contains("window network.dereth.tank remote open=false"),
@@ -418,14 +427,15 @@ fn the_tanks_items_page_keeps_combat_items_and_consumables_from_the_selection() 
         },
         super::tank::monster(MONSTER, "Drudge Skulker", START_NS + 10.0 / 240.0, START_EW),
     ]);
+    run.click(TANK, "main.setup");
     run.select(SWORD);
-    run.click(TANK, "main.item_add");
+    run.click(TANK, "setup.item_add");
     run.select(WAND);
-    run.click(TANK, "main.item_add_nobuff");
+    run.click(TANK, "setup.item_add_nobuff");
     run.select(ESSENCE);
-    run.click(TANK, "main.item_add");
+    run.click(TANK, "setup.item_add");
     run.select(KIT);
-    run.click(TANK, "main.item_add");
+    run.click(TANK, "setup.item_add");
     let items = node_line(&run.ui_dump(), "items");
     assert!(
         items.contains(r#"rows=[["Sword","melee weapon","yes"],["Wand","caster","no"],["Drudge Essence","pet","yes"]]"#),
@@ -442,15 +452,15 @@ fn the_tanks_items_page_keeps_combat_items_and_consumables_from_the_selection() 
     assert_eq!(setting(&mut run, "Weapons"), "Sword, Wand");
     assert_eq!(setting(&mut run, "Pets"), "Drudge Essence");
     select(&mut run, "items", 1);
-    run.click(TANK, "main.item_buff");
+    run.click(TANK, "setup.item_buff");
     select(&mut run, "items", 2);
-    run.click(TANK, "main.item_remove");
+    run.click(TANK, "setup.item_remove");
     assert_eq!(setting(&mut run, "Weapons"), "Sword");
     assert_eq!(setting(&mut run, "NoBuffItems"), "Sword");
     // Consumables: the selected kit, and an item named.
-    run.click(TANK, "main.cons_add");
-    run.set(TANK, "main.cons_name", Value::from("Mana Scarab"));
-    run.click(TANK, "main.cons_add");
+    run.click(TANK, "setup.cons_add");
+    run.set(TANK, "setup.cons_name", Value::from("Mana Scarab"));
+    run.click(TANK, "setup.cons_add");
     let cons = node_line(&run.ui_dump(), "consumables");
     assert!(
         cons.contains(
@@ -459,18 +469,19 @@ fn the_tanks_items_page_keeps_combat_items_and_consumables_from_the_selection() 
         "{cons}"
     );
     select(&mut run, "consumables", 2);
-    run.click(TANK, "main.cons_remove");
+    run.click(TANK, "setup.cons_remove");
     assert_eq!(setting(&mut run, "Consumables"), "Handy Healing Kit");
     // The monster list: the selected monster's name, and the combat items as its weapon.
+    run.click(TANK, "main.editor");
     run.select(MONSTER);
-    run.click(TANK, "main.monster_selected");
+    run.click(TANK, "editor.monster_selected");
     let dump = run.ui_dump();
     assert!(
         node_line(&dump, "monster_name").contains(r#"value="Drudge Skulker""#)
             && node_line(&dump, "monster_weapon").contains(r#"options=["","auto","Sword","Wand"]"#),
         "{dump}"
     );
-    run.set(TANK, "main.s:ManaChargesWhenOff", Value::Bool(true));
+    run.set(TANK, "setup.s:ManaChargesWhenOff", Value::Bool(true));
     assert_eq!(setting(&mut run, "ManaChargesWhenOff"), "true");
     note_asserted("plugins.samples.the-tanks-items-page-keeps-combat-items-and-consumables-from-the-selection");
 }
@@ -485,7 +496,7 @@ fn the_tanks_buffs_page_lists_its_buffs_and_adds_or_leaves_out_one() {
         &files,
         Vec::new(),
     );
-    select(&mut run, "pages", BUFFS_PAGE);
+    select(&mut run, "setup_pages", BUFFS_PAGE);
     run.advance(1.0);
     let rows = node_line(&run.ui_dump(), "buffs");
     assert!(
@@ -493,8 +504,8 @@ fn the_tanks_buffs_page_lists_its_buffs_and_adds_or_leaves_out_one() {
             && rows.contains(r#"["Armor Self","Armor Self I","default"]"#),
         "{rows}"
     );
-    run.set(TANK, "main.buff_name", Value::from("Impregnability Self"));
-    run.click(TANK, "main.buff_add");
+    run.set(TANK, "setup.buff_name", Value::from("Impregnability Self"));
+    run.click(TANK, "setup.buff_add");
     let rows = node_line(&run.ui_dump(), "buffs");
     assert!(
         rows.contains(r#"["Impregnability Self","Impregnability Self I","added"]"#),
@@ -512,17 +523,17 @@ fn the_tanks_buffs_page_lists_its_buffs_and_adds_or_leaves_out_one() {
         i64::try_from(names.iter().position(|n| n == name).expect("listed") + 1).expect("small")
     };
     select(&mut run, "buffs", row_of("Armor Self"));
-    run.click(TANK, "main.buff_exclude");
+    run.click(TANK, "setup.buff_exclude");
     assert!(
         node_line(&run.ui_dump(), "buffs").contains(r#"["Armor Self","Armor Self I","excluded"]"#),
         "{}",
         run.ui_dump()
     );
     assert_eq!(setting(&mut run, "ExcludedBuffs"), "Armor Self");
-    run.click(TANK, "main.buff_include");
+    run.click(TANK, "setup.buff_include");
     assert_eq!(setting(&mut run, "ExcludedBuffs"), "");
     select(&mut run, "buffs", row_of("Impregnability Self"));
-    run.click(TANK, "main.buff_remove");
+    run.click(TANK, "setup.buff_remove");
     assert!(
         !node_line(&run.ui_dump(), "buffs").contains("Impregnability Self"),
         "{}",
@@ -785,8 +796,8 @@ fn the_tank_reads_and_writes_a_vtank_profiles_items_consumables_and_buffs() {
 fn the_tanks_settings_page_loads_this_characters_own_profiles_from_a_list() {
     let (mut run, _) = tank(Vec::new());
     run.type_line("/tank set AttackPower 70");
-    run.set(TANK, "main.char_profile", Value::from("hunter"));
-    run.click(TANK, "main.savechar");
+    run.set(TANK, "editor.char_profile", Value::from("hunter"));
+    run.click(TANK, "editor.savechar");
     run.advance(1.0);
     assert!(
         node_line(&run.ui_dump(), "char_pick").contains(r#"options=["","hunter"]"#),
@@ -794,8 +805,8 @@ fn the_tanks_settings_page_loads_this_characters_own_profiles_from_a_list() {
         run.ui_dump()
     );
     run.type_line("/tank set AttackPower 40");
-    run.set(TANK, "main.char_pick", Value::from("hunter"));
-    run.click(TANK, "main.loadchar");
+    run.set(TANK, "editor.char_pick", Value::from("hunter"));
+    run.click(TANK, "editor.loadchar");
     assert_eq!(setting(&mut run, "AttackPower"), "70");
     note_asserted(
         "plugins.samples.the-tanks-settings-page-loads-this-characters-own-profiles-from-a-list",
@@ -807,7 +818,7 @@ fn the_tanks_settings_page_loads_this_characters_own_profiles_from_a_list() {
 /// list is the one set.
 fn the_tanks_settings_page_finds_a_setting_by_part_of_its_name() {
     let (mut run, _) = tank(Vec::new());
-    run.set(TANK, "main.all_filter", Value::from("corpseapproach"));
+    run.set(TANK, "editor.all_filter", Value::from("corpseapproach"));
     let rows = node_line(&run.ui_dump(), "all");
     let names: Vec<String> = rows
         .split_once("rows=")
@@ -822,8 +833,8 @@ fn the_tanks_settings_page_finds_a_setting_by_part_of_its_name() {
         "{rows}"
     );
     select(&mut run, "all", 2);
-    run.set(TANK, "main.all_value", Value::from("0.01"));
-    run.click(TANK, "main.all_set");
+    run.set(TANK, "editor.all_value", Value::from("0.01"));
+    run.click(TANK, "editor.all_set");
     assert_eq!(setting(&mut run, "CorpseApproachRange-Min"), "0.01");
     assert_eq!(
         setting(&mut run, "CorpseApproachRange-Max"),
@@ -896,7 +907,7 @@ fn the_tank_loads_a_meta_of_hundreds_of_rules_and_shows_it_within_its_budget() {
         .write(TANK, "metas/big.met", met(&rules).as_bytes())
         .expect("in memory");
     let mut run = tank_in(PluginRun::on_a_work_clock(4.0), &files, Vec::new());
-    select(&mut run, "pages", META_PAGE);
+    select(&mut run, "editor_pages", META_PAGE);
     run.type_line("/tank meta big.met");
     run.advance(10.0);
     let dump = run.ui_dump();
@@ -920,7 +931,7 @@ fn the_tank_loads_a_meta_of_hundreds_of_rules_and_shows_it_within_its_budget() {
             .take(600)
             .collect::<String>()
     );
-    run.click(TANK, "main.mr_later");
+    run.click(TANK, "editor.mr_later");
     run.frame();
     select(&mut run, "meta_rules", 2);
     let dump = run.ui_dump();
@@ -1083,12 +1094,12 @@ fn the_tank_sets_settings_for_a_character_of_many_buffs_within_its_budget() {
         run.untrain_skill(skill);
     }
     // The Buffs page shown reads the spell book.
-    select(&mut run, "pages", BUFFS_PAGE);
+    select(&mut run, "setup_pages", BUFFS_PAGE);
     run.advance(5.0);
     for (row, value) in [(1, "0"), (1, "1"), (2, "2"), (2, "3")] {
         select(&mut run, "all", row);
-        run.set(TANK, "main.all_value", Value::from(value));
-        run.click(TANK, "main.all_set");
+        run.set(TANK, "editor.all_value", Value::from(value));
+        run.click(TANK, "editor.all_set");
         run.advance(0.5);
     }
     assert!(
@@ -1097,7 +1108,7 @@ fn the_tank_sets_settings_for_a_character_of_many_buffs_within_its_budget() {
         run.console(TANK)
     );
     assert_eq!(run.status(TANK), "running");
-    select(&mut run, "pages", BUFFS_PAGE);
+    select(&mut run, "setup_pages", BUFFS_PAGE);
     let buffs = node_line(&run.ui_dump(), "buffs");
     assert!(
         buffs.contains("Focus Self")
@@ -1144,6 +1155,12 @@ fn a_thousand_items() -> Vec<ScriptedObject> {
 fn the_tank_builds_its_window_for_a_pack_of_a_thousand_items_within_its_budget() {
     let files = SharedFiles::default();
     let mut run = tank_in(PluginRun::on_a_work_clock(3.0), &files, a_thousand_items());
+    assert!(!node_line(&run.ui_dump(), "monster_weapon").contains("Sword 1"));
+    run.click(TANK, "main.setup");
+    run.advance(1.0);
+    assert!(!node_line(&run.ui_dump(), "monster_weapon").contains("Sword 1"));
+    run.click(TANK, "main.editor");
+    run.advance(1.0);
     for line in [
         "/tank set BuffItems true",
         "/tank set Consumables Mana Potion, Gem of Stillness, Fire Bomb, Handy Healing Kit, Mana Scarab",
@@ -1157,14 +1174,14 @@ fn the_tank_builds_its_window_for_a_pack_of_a_thousand_items_within_its_budget()
     }
     for (row, value) in [(1, "0"), (2, "1")] {
         select(&mut run, "all", row);
-        run.set(TANK, "main.all_value", Value::from(value));
-        run.click(TANK, "main.all_set");
+        run.set(TANK, "editor.all_value", Value::from(value));
+        run.click(TANK, "editor.all_set");
         run.advance(0.5);
     }
-    select(&mut run, "pages", BUFFS_PAGE);
+    select(&mut run, "setup_pages", BUFFS_PAGE);
     run.advance(1.0);
     select(&mut run, "buffs", 1);
-    run.click(TANK, "main.buff_exclude");
+    run.click(TANK, "setup.buff_exclude");
     run.advance(1.0);
     assert!(
         !run.console(TANK).iter().any(|l| l.contains("time budget")),
@@ -1185,7 +1202,9 @@ fn the_tank_builds_its_window_for_a_pack_of_a_thousand_items_within_its_budget()
     );
     let buys = node_line(&dump, "buylist");
     assert!(
-        buys.contains(r#"rows=[["Mana Potion",300,200],["Gem of Stillness",5,100]]"#),
+        buys.contains(
+            r#"rows=[["Mana Potion",300,200,"Default"],["Gem of Stillness",5,100,"Default"]]"#
+        ),
         "{buys}"
     );
     let weapon = node_line(&dump, "monster_weapon");
@@ -1208,4 +1227,98 @@ fn the_tank_builds_its_window_for_a_pack_of_a_thousand_items_within_its_budget()
     note_asserted(
         "plugins.samples.the-tank-builds-its-window-for-a-pack-of-a-thousand-items-within-its-budget",
     );
+}
+
+/// Behaviour: plugins.samples.the-tank-equips-and-fights-in-the-selected-combat-style
+#[test]
+fn combat_styles_keep_attacking_in_a_crowd_with_a_thousand_items_and_the_log_open() {
+    use dereth_client_model::combat::combat_use;
+    use dereth_primitives::ObjectId;
+    for (style, attack) in [
+        ("Dual wield", "melee_attack "),
+        ("Automatic", "melee_attack "),
+        ("Bow", "missile_attack "),
+        ("War magic", "cast 27"),
+    ] {
+        let mut objects = a_thousand_items();
+        for it in &mut objects {
+            it.locations = match it.obj_type {
+                item_type::MELEE_WEAPON => Some(loc::MELEE_WEAPON),
+                item_type::CASTER => Some(loc::HELD),
+                item_type::MISSILE_WEAPON => Some(loc::MISSILE_WEAPON),
+                _ => None,
+            };
+        }
+        objects.push(ScriptedObject {
+            locations: Some(loc::MISSILE_AMMO),
+            stack: Some(100),
+            ..held(0x8000_3000, "Arrow", item_type::MISSILE_WEAPON)
+        });
+        objects.extend(
+            (0..350).map(|i| {
+                super::tank::monster(0x8000_4000 + i, "Drudge", START_NS + 0.01, START_EW)
+            }),
+        );
+        let mut files = SharedFiles::default();
+        let mut run = tank_in(PluginRun::on_a_work_clock(3.0), &files, objects);
+        run.world_mut().era_features.dual_wield = true;
+        if style == "Bow" {
+            run.world_mut().combat.current_style = 0x8000_003F;
+            for (id, role) in [
+                (0x8000_2007, combat_use::MISSILE),
+                (0x8000_3000, combat_use::AMMO),
+            ] {
+                let item = &mut run.world_mut().weenie_mut(ObjectId(id)).unwrap().pwd;
+                item.ammo_type = Some(1);
+                item.combat_use = Some(role);
+            }
+        }
+        for command in [
+            "/tank set EnableBuffing false",
+            "/tank set TargetSelectMethod 4",
+            "/tank set Weapons Sword 0, Bow 0, Wand 0",
+            "/tank set SummonPets true",
+            "/tank monitor on",
+        ] {
+            run.type_line(command);
+        }
+        run.set(TANK, "main.quick:CombatStyle", style.into());
+        run.click(TANK, "main.activity");
+        run.click(TANK, "main.start");
+        run.advance(12.0);
+        let lines = run.console(TANK);
+        assert_eq!(run.status(TANK), "running", "{style}: {lines:?}");
+        assert!(
+            !lines
+                .iter()
+                .any(|l| l.contains("time budget") || l.contains("error:")),
+            "{style}: {lines:?}"
+        );
+        let sent = run.sent();
+        assert_eq!(
+            sent.iter().any(|s| s.ends_with(" 0x200000")),
+            style == "Dual wield",
+            "{style}: {sent:?} {lines:?}"
+        );
+        assert!(
+            sent.iter().filter(|s| s.starts_with(attack)).count() >= 3,
+            "{style}: {sent:?} {lines:?}"
+        );
+        let path = files.list(TANK).pop().expect("status file");
+        let frame: serde_json::Value =
+            serde_json::from_str(&read(&files, &path).unwrap()).expect("JSON snapshot");
+        assert!(frame["attacks"].as_u64().unwrap() >= 2, "{style}: {frame}");
+        assert!(frame["weapon"].is_string(), "{style}: {frame}");
+        if style == "Dual wield" {
+            assert!(frame["offhand"].is_string(), "{frame}");
+        } else if style == "Bow" {
+            assert_eq!(frame["ammo"], "Arrow", "{frame}");
+            assert!(frame["loaded"].as_u64().unwrap() > 0);
+        }
+        if style == "War magic" {
+            assert_eq!(frame["last_attack"], "Flame Bolt I");
+        } else {
+            assert_eq!(frame["last_attack"], frame["weapon"]);
+        }
+    }
 }

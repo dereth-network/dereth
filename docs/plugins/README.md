@@ -1,4 +1,4 @@
-# Dereth plugins: the specification (0.16)
+# Dereth plugins: the specification (0.17)
 
 **Provenance: design.** The plugin interface is Dereth's own addition, not part of the original game client; every statement here is what each of Dereth's hosts does.
 
@@ -11,7 +11,7 @@ Every Dereth client runs the same plugin API: the desktop client, the browser cl
 client and the retail client ([Dereth's hosts](#dereths-hosts)). Each says which capabilities it
 backs, and a plugin reads that rather than assuming.
 
-**The API version is `0.16`.** A plugin written for `0.1` to `0.15` runs unchanged. From 0.7 on, a
+**The API version is `0.17`.** A plugin written for `0.1` to `0.16` runs unchanged. From 0.7 on, a
 minor version only adds; only a major removes or changes anything, and 1.0 will run every 0.x
 plugin. A plugin written for a newer API is refused, and the player is told why
 ([API versions](manifest.md#api-versions)).
@@ -129,19 +129,28 @@ written whole, with its traceback, to the client's log; the other handlers of th
 run. Each entry into a plugin (loading it, or delivering one
 event) has a time budget, 4 ms by default, and a VM has a memory cap, 64 MiB by default. The
 time is the entry's, the host's answers to its calls included (a search, a pattern matched, a file
-written). A handler past its budget is stopped (a Lua script is told where it was, and has a
-millisecond to handle the error; a caught overrun still counts), and an entry reads what is left
-of its budget with `task.budget_left()` ([api.md](api.md#tasks)), a compiled plugin with
-`task-budget-left` ([wasm.md](wasm.md)). Loading a plugin (its entry
+written). An entry reads what is left of its budget with `task.budget_left()`
+([api.md](api.md#tasks)), a compiled plugin with `task-budget-left` ([wasm.md](wasm.md)), and long
+work yields when it runs low (`task.checkpoint()`). An entry past its budget is not stopped: it
+runs to its end, and its time comes out of the plugin's share of the frames after (below), so a
+plugin that is sometimes slow makes a slow frame now and then and is never turned off for it.
+An entry is stopped only at its **stop**, the larger of its budget and 100 ms, the guard against a
+plugin that never returns (a Lua script is told where it was, and has a millisecond to handle the
+error. A caught stop still counts). On Windows, macOS and Linux, Dereth checks
+an apparent Lua overrun against the game thread's CPU time. A pause of at least
+20 ms outside host calls can move the stop once per entry. The plugin log reports
+the pause. The elapsed time still counts toward `task.budget_left()` and the
+plugin's share of the frame. Loading a plugin (its entry
 file's top level) has twenty-five entries' budgets, and so has the entry telling it it is active
 (`context.begin`), where it sets itself up for that part of the session; neither is held to the
 plugin's share of the frame, and compiling its own source is not counted.
 A plugin's entries in one frame together have a share of the frame, two entries' budgets, and all
 plugins' together three: past either, the events still due for a plugin wait, in order, for the
-next frame. Long work the host's libraries carry on between their pieces (see
+next frame. Time a plugin spends past its share is carried into the frames after, up to 64 frames'
+shares: its events wait until it has paid it back. Long work the host's libraries carry on between their pieces (see
 [api.md](api.md)) may take a quarter of the time since the last frame, up to that share; an
-entry of it that ends past the share is not counted against the plugin. Ten failures within a minute, three entries stopped by the budget within a minute, or
-thirty frames past its share within a minute, suspend the plugin and the player is told. A value a plugin hands the host is copied
+entry of it that ends past the share is not counted against the plugin. Ten failures within a
+minute, or three entries stopped within a minute, suspend the plugin and the player is told. A value a plugin hands the host is copied
 within bounds (at most 262,144 values and 16 MiB, a table that appears twice counted twice, and
 one that holds itself refused), and the host keeps at most 200 lines and 256 KiB of what a plugin
 printed, each line cut at 4 KiB.
@@ -173,6 +182,7 @@ refused without them) and checks the rest at run time with `host.has(name)`.
 | `world.picks` | the objects the player picks in the world with the host's key for it, heard as `world.picked` ([events](events.md#picks-in-the-world)) |
 | `world.light` | a floor under the ambient light the world is drawn with, and the light it is drawn with ([overlays](overlays.md#the-worlds-light)) |
 | `audio.play` | sounds a plugin plays once: one of the game's own, or a WAV file of its package, under the player's own sound settings ([audio](audio.md)) |
+| `nav.sit` | sitting to rest in peace mode and standing again |
 | `nav.moveto` | moving the character (turning, the run lock and, with `nav.journey`, running along a path) |
 | `nav.journey` | journeys the client plans and carries out: walking, portals and recalls ([nav](nav.md#journeys)) |
 | `nav.path` | the client's walking route to a target, from elsewhere or to near it, whether straight lines to many targets are clear, rays, straight walks, places to stand, what ground a place is on, shots and rooms, answered without moving ([nav](nav.md#paths-and-lines-of-sight)) |
@@ -193,7 +203,7 @@ refused without them) and checks the rest at run time with `host.has(name)`.
 | `bindings` | the player's keys, by what they do: the keys on an action or a plugin's command, and, after a gesture, a key the player presses in the host's prompt given to one ([api](api.md#key-bindings)) |
 | `status` | the status board: short values each plugin publishes for the others in the client, read or heard as they change ([services](services.md#the-status-board)) |
 
-0.16 defines every capability. A host says which it offers, and how far, in `host.capabilities`
+0.17 defines every capability. A host says which it offers, and how far, in `host.capabilities`
 ([below](#how-far-a-host-backs-a-capability)). A host that draws nothing (the headless client)
 offers none of the capabilities that need the game drawn ([reference](reference/capabilities.md));
 a host without sound does not offer `audio.play`.
@@ -219,11 +229,11 @@ falls back otherwise.
 
 ## Dereth's hosts
 
-| host | `host.name` | capabilities (0.16) |
+| host | `host.name` | capabilities (0.17) |
 |---|---|---|
-| Dereth, desktop | `dereth-desktop` | `core`, `ui.window`, `ui.hud`, `ui.icons`, the four `overlay.*`, `map.clicks`, `world.picks`, `ui.camera`, `world.light`, `audio.play` (with sound), `nav.moveto`, `nav.journey`, `nav.path`, `session.pregame`, `peers.local`, `net.http`, `messages`, `retail_ui`, `game.data`, `craft.recipes`, `quests`, `quests.flags`, `toolbar`, `bindings`, `ui.immediate`, `ui.immediate.textinput`, `ui.drag`, `status` |
+| Dereth, desktop | `dereth-desktop` | `core`, `ui.window`, `ui.hud`, `ui.icons`, the four `overlay.*`, `map.clicks`, `world.picks`, `ui.camera`, `world.light`, `audio.play` (with sound), `nav.moveto`, `nav.sit`, `nav.journey`, `nav.path`, `session.pregame`, `peers.local`, `net.http`, `messages`, `retail_ui`, `game.data`, `craft.recipes`, `quests`, `quests.flags`, `toolbar`, `bindings`, `ui.immediate`, `ui.immediate.textinput`, `ui.drag`, `status` |
 | Dereth in a browser | `dereth-web` | as the desktop but `ui.drag` (`audio.play`, `peers.local` and `net.http` where the page offers them) |
-| Dereth, headless | `dereth-headless` | `core`, `ui.window`, `ui.hud` (the trees are kept and can be clicked by a script; nothing is drawn), `ui.immediate` and `ui.immediate.textinput` (kept on an 800 by 600 screen, input scripted; nothing is drawn), `session.pregame`, `peers.local` (a bus inside its process, or with `--peers <dir>` the other headless clients naming that folder), `messages`, `quests` (the game's text for a contract where it has the game's data), `quests.flags`, `toolbar`, `status`, and `nav.moveto`, `nav.journey`, `nav.path`, `game.data` and `craft.recipes` with `--world`; it draws nothing, so it offers none of the capabilities that need the game drawn |
+| Dereth, headless | `dereth-headless` | `core`, `ui.window`, `ui.hud` (the trees are kept and can be clicked by a script; nothing is drawn), `ui.immediate` and `ui.immediate.textinput` (kept on an 800 by 600 screen, input scripted; nothing is drawn), `session.pregame`, `peers.local` (a bus inside its process, or with `--peers <dir>` the other headless clients naming that folder), `messages`, `quests` (the game's text for a contract where it has the game's data), `quests.flags`, `toolbar`, `status`, and `nav.moveto`, `nav.sit`, `nav.journey`, `nav.path`, `game.data` and `craft.recipes` with `--world`; it draws nothing, so it offers none of the capabilities that need the game drawn |
 | the retail client | `dereth-retail` | `core`, `session.pregame`, `messages`, `ui.window`, `ui.hud`, `ui.immediate`, `ui.immediate.textinput`, `quests`, `quests.flags`, `nav.moveto`, `nav.journey`, `nav.path` (walking routes, where a place is and a dungeon's rooms, read from the game's data files; lines of sight, rays, straight walks and places to stand answer that the host cannot tell), `net.http`, `peers.local` (with the player's desktop and other retail clients on the machine, when started from the launcher), `status` and `toolbar`; `ui.camera`, `overlay.arrow`, `overlay.world`, `overlay.radar`, `overlay.map` and `map.clicks` where it finds the parts of the client they need; `game.data` and `ui.icons` where it read the game's data files; and `craft.recipes` once the server offers to answer recipe queries. It tells who changed the selection as the desktop does: the player's mouse or key, a plugin, or the client |
 
 A plugin's sounds (`audio.play`) play as the game's interface sounds do, under the player's sound

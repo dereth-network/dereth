@@ -109,6 +109,8 @@ struct Resizing {
 /// one chosen and the first one shown.
 #[derive(Debug, Clone)]
 struct OpenChoice {
+    /// A crowded tab bar sends its page number, a choice sends its option text.
+    pages: bool,
     key: (String, String),
     node: String,
     id: u32,
@@ -212,6 +214,8 @@ pub type Sizes = Vec<Size>;
 #[derive(Debug, Default)]
 pub struct PluginUi {
     wins: BTreeMap<(String, String), Win>,
+    /// Plugin window bodies already painted, back to front, this frame.
+    painted: Vec<Rect>,
     inputs: Vec<Input>,
     /// The line or box with the keyboard, by its id; `0` for none.
     focus: u32,
@@ -1016,6 +1020,7 @@ impl PluginUi {
     /// Before any plugin window is drawn this frame: a press off an open choice's list, or
     /// Escape, closes it, and the press goes no further.
     pub fn begin(&mut self, p: &Painter<'_>, ctx: &mut Ctx<'_>) {
+        self.painted.clear();
         self.made_picture = false;
         self.hover_seen = false;
         if let Some(open) = &self.open {
@@ -1037,7 +1042,17 @@ impl PluginUi {
             let picked = kit::dropdown_list(p, ctx, open.anchor, &names, open.at, &mut open.top);
             match picked {
                 Some(i) => {
-                    if let Some(choice) = open.options.get(i) {
+                    if open.pages {
+                        if i != open.at {
+                            self.inputs.push(Input::Select {
+                                plugin: open.key.0,
+                                window: open.key.1,
+                                node: open.node,
+                                row: i64::try_from(i).unwrap_or(0) + 1,
+                                column: None,
+                            });
+                        }
+                    } else if let Some(choice) = open.options.get(i) {
                         self.inputs.push(Input::Set {
                             plugin: open.key.0.clone(),
                             window: open.key.1.clone(),
@@ -1069,6 +1084,14 @@ impl PluginUi {
     /// drew, laid out at the body's size. A body shorter than its nodes scrolls through them (the
     /// wheel, its scrollbar, the pad's focus moving through them).
     pub fn body(&mut self, p: &mut Painter<'_>, ctx: &mut Ctx<'_>, view: &WindowView, body: Rect) {
+        if view.tree.kind == NodeKind::Window {
+            // A translucent panel over the world is readable. Two sets of controls drawn
+            // over one another need a solid ground in the front window.
+            if self.painted.iter().any(|r| r.intersect(&body).is_some()) {
+                p.fill(body, p.art.palette().panel | 0xFF00_0000);
+            }
+            self.painted.push(body);
+        }
         let k = p.scale.max(0.01);
         let size = (body.w / k, (body.h / k).max(0.0));
         let key = (view.plugin.clone(), view.window.clone());
@@ -1360,7 +1383,34 @@ impl PluginUi {
                     r.w,
                     l.children.first().map_or(r.h, |p| p.y * k) - 3.0 * k,
                 );
-                if kit::tabs(p, ctx, bar, &titles, &mut selected) && selected != chosen {
+                // A long strip of abbreviated tabs can make pages indistinguishable. Use the
+                // kit's scrolling option list when the bar cannot fit all the page titles.
+                let crowded = titles.len() > 1
+                    && kit::tab_rects_for(p, bar, &titles, chosen)
+                        .iter()
+                        .zip(&titles)
+                        .any(|(tab, title)| {
+                            tab.w < 48.0 * k
+                                || tab.right() > bar.right() + 1.0
+                                || p.measure(&style, title) > tab.w - 16.0 * k
+                        });
+                let open = self.open.as_ref().is_some_and(|o| o.id == id && o.pages);
+                if (crowded || open) && !titles.is_empty() {
+                    if kit::dropdown_box(p, ctx, bar, titles[chosen], open, true) {
+                        self.open = (!open).then(|| OpenChoice {
+                            pages: true,
+                            key: (plugin, window),
+                            node: node_name,
+                            id,
+                            anchor: bar,
+                            top: chosen.saturating_sub(kit::DROPDOWN_ROWS / 2),
+                            at: chosen,
+                            options: titles.iter().map(|s| (*s).to_owned()).collect(),
+                        });
+                    } else if let Some(menu) = self.open.as_mut().filter(|o| o.id == id) {
+                        menu.anchor = bar;
+                    }
+                } else if kit::tabs(p, ctx, bar, &titles, &mut selected) && selected != chosen {
                     self.inputs.push(Input::Select {
                         plugin,
                         window,
@@ -1484,6 +1534,7 @@ impl PluginUi {
                     } else {
                         let at = options.iter().position(|o| *o == value).unwrap_or(0);
                         self.open = Some(OpenChoice {
+                            pages: false,
                             key: (plugin, window),
                             node: node_name,
                             id,

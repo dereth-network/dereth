@@ -88,6 +88,7 @@ const V0_12: ApiVersion = ApiVersion::new(0, 12);
 const V0_13: ApiVersion = ApiVersion::new(0, 13);
 const V0_14: ApiVersion = ApiVersion::new(0, 14);
 const V0_16: ApiVersion = ApiVersion::new(0, 16);
+const V0_17: ApiVersion = ApiVersion::new(0, 17);
 
 const OPT_STR: Ty = Ty::Opt(&Ty::Str);
 const OPT_INT: Ty = Ty::Opt(&Ty::Int);
@@ -98,7 +99,7 @@ const ID: Param = p("object", Ty::Int);
 pub const WIT_PACKAGE: &str = "dereth:plugin";
 
 /// The API version of the schema, as the WIT package's version.
-pub const WIT_VERSION: &str = "0.16.0";
+pub const WIT_VERSION: &str = "0.17.0";
 
 /// Every host operation, in the order the WIT interface lists them: Dereth's interface, of which
 /// each game has its part ([`Game::ops`]).
@@ -238,6 +239,8 @@ pub const OPS: &[Op] = &[
          doc: "Every file in the plugin's data folder, by path." },
     Op { name: "files.save_data", since: FIRST, lua: Some("files.save_data"), params: &[p("path", Ty::Str), p("text", Ty::Str)], result: Some(Ty::Bool),
          doc: "Save a text file to the plugin's data folder (at most 4 MiB, 1000 files)." },
+    Op { name: "files.publish_data", since: V0_17, lua: Some("files.publish_data"), params: &[p("path", Ty::Str), p("text", Ty::Str)], result: Some(Ty::Bool),
+         doc: "Publish a replaceable snapshot in the plugin's data folder (64 KiB, visible paths up to 512 bytes). A disk host can publish in the background, keeping only the latest pending update per path. True on acceptance, false if a previous write to the path failed. Use files.save_data for immediate readback." },
     Op { name: "profile.usd", since: FIRST, lua: None, params: &[p("text", Ty::Str)], result: Some(Ty::Value),
          doc: "A VTank settings profile's text, read: each table by name, as rows of columns." },
     Op { name: "nav.parse", since: FIRST, lua: None, params: &[p("text", Ty::Str)], result: Some(Ty::Value),
@@ -305,7 +308,7 @@ pub const OPS: &[Op] = &[
     Op { name: "permissions.has", since: FIRST, lua: Some("permissions.has"), params: &[p("permission", Ty::Str)], result: Some(Ty::Bool),
          doc: "Whether the plugin may use what a permission covers: every one but net.http, which its manifest must name." },
     Op { name: "world.find", since: FIRST, lua: None, params: &[p("filter", Ty::Value)], result: Some(Ty::Value),
-         doc: "The ids of the objects a filter matches (by name, class, type, container, wielder, distance and property conditions)." },
+         doc: "The ids of the objects a filter matches (by name, class, type, inventory, container, wielder, distance and property conditions)." },
     Op { name: "world.selection", since: FIRST, lua: None, params: &[], result: Some(Ty::Value),
          doc: "The selected object, or null." },
     Op { name: "world.light_floor", since: V0_10, lua: Some("game.light_floor"), params: &[p("floor", Ty::Int)], result: None,
@@ -408,6 +411,7 @@ pub const ACTIONS: &[(&str, ApiVersion)] = &[
     ("nav.plan", FIRST),
     ("nav.release", V0_9),
     ("nav.rooms", V0_14),
+    ("nav.sit", V0_17),
     ("nav.stop", FIRST),
     ("nav.where", V0_13),
     ("net.fetch", FIRST),
@@ -882,6 +886,18 @@ pub fn luau_definitions(game: Game) -> String {
                 params.join(", ")
             );
         }
+        if ns == "game" && game == Game::Dereth {
+            let names: Vec<String> = crate::slots::EQUIPMENT_SLOTS
+                .iter()
+                .map(|(name, _)| format!("{name}: number"))
+                .collect();
+            let _ = writeln!(
+                s,
+                "\t-- The equipment slots by name, each its bit of the location mask `obj.slot` and \
+                 an object's int 9 hold (`docs/plugins/api.md`).\n\tslots: {{ {} }},",
+                names.join(", ")
+            );
+        }
         s.push_str("}\n");
     }
     s.push_str(&luau_events(game));
@@ -1201,10 +1217,10 @@ mod tests {
     fn each_games_interface_is_generated_under_its_own_package_with_its_own_operations() {
         let dereth = wit(Game::Dereth);
         assert!(dereth.starts_with("// The Dereth plugin interface"));
-        assert!(dereth.contains("package dereth:plugin@0.16.0;"));
+        assert!(dereth.contains("package dereth:plugin@0.17.0;"));
         let auberean = wit(Game::Auberean);
         assert!(auberean.starts_with("// The Auberean plugin interface"));
-        assert!(auberean.contains("package auberean:plugin@0.16.0;"));
+        assert!(auberean.contains("package auberean:plugin@0.17.0;"));
         assert!(auberean.contains("task-timer: func(") && !auberean.contains("magic-known: func("));
         let defs = luau_definitions(Game::Auberean);
         assert!(defs.contains("declare task:") && !defs.contains("declare magic:"));

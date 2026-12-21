@@ -96,7 +96,9 @@ Every node but a window and a HUD also takes `grow` (its share of the room left 
 0), `min_width` and `max_width` (cells) and `min_height` and `max_height` (lines): how it is laid out
 ([Layout](#layout), below).
 
-A `tabs` node shows a tab for each of its pages and the chosen page's nodes below them; choosing a
+A `tabs` node shows the chosen page below its tab bar. When the page titles would be crowded,
+the desktop client shows the current page name in a box that opens a scrolling list of pages.
+In either layout, choosing a
 tab is a `ui.selected` event (`rows = { page }`) and shows that page. A `number` shows its value
 between a step down and a step up, kept between `min` and `max`; a `choice` shows its value on a
 box that opens the list of its options, and the option the player picks there is its new value.
@@ -391,7 +393,9 @@ press on one of its windows, one of its commands typed, bound to a key or put on
 player opening its main window from the plugin bar). `win:show()` opens a window only while the
 plugin answers the player; shown of the plugin's own accord (as it loads, on a timer, on a game
 event), it stays closed. The player opens a plugin's main window from the plugin bar, and a
-plugin opens the rest, and its HUDs, as it answers them. A window the player had open opens again
+plugin opens the rest, and its HUDs, as it answers them. Use `auto_open = false` on a window
+to keep it closed when a click or command rebuilds it. An explicit `win:show()` during
+that gesture still opens it. A window the player had open opens again
 when its plugin is reloaded and declares it again; at the next start, every window is closed.
 Logging out closes every plugin window and HUD that is open, and the plugin panel; the plugin hears
 `session.logout`, and each stays closed until the player opens it again.

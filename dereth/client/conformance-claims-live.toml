@@ -4,7 +4,7 @@
 # incomplete for what its fixture lacks, listed here; every case it plays passes. The runner's
 # `--claims` reads this file (`cargo xtask plugin-conformance --host desktop --live` passes it).
 host = "dereth-desktop"
-api = "0.16"
+api = "0.17"
 profiles = ["core", "ui", "immediate", "nav", "automation", "overlay"]
 lacks = [
     "host.api",

@@ -1704,7 +1704,7 @@ impl<S: Shell> App<S> {
             let lines = self.apply_hud_events(shell, events);
             // What a tie or a lifestone said took, for the travel to learn the recall it sets.
             {
-                let said: Vec<u8> = lines.iter().map(|l| l.ty).collect();
+                let said: Vec<(u8, &str)> = lines.iter().map(|l| (l.ty, l.body.as_str())).collect();
                 let model = &self.objects.world;
                 let name = model
                     .player

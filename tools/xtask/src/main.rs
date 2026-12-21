@@ -1,14 +1,12 @@
 //! The workspace task runner: the gate tiers, the clippy policy, the seams and the checks clippy
 //! cannot express.
 //!
-//! **Depends on** seven of the workspace's crates: `dereth-dat`, for the tests' lookup of the
-//! retail dats (`dereth_dat::testing`); `dereth-world-places`, for where each era's world database
-//! is kept, which the era acceptance reads; `dereth-plugin-api`, whose schema `plugin-docs` holds
-//! the plugin spec to; `dereth-plugin-package`, to pack and list Dereth's own plugin source
-//! (`package plugins`); `dereth-assets` and `dereth-art-catalog`, to read packed
-//! art packs and list Dereth's own art pack source (`package art`); and `dereth-retail-start`, to
-//! check the retail host library's `start` (`package retail-host-dll`). Otherwise it runs `cargo`
-//! and reads the workspace's files.
+//! **Depends on** `dereth-dat` to find the retail dats and `dereth-world-places` to locate
+//! each era's world database. The Tank trial uses `dereth-navigation` to read the world's
+//! portal table. `plugin-docs` checks the plugin spec against the schema in `dereth-plugin-api`.
+//! Packaging uses `dereth-plugin-package` to pack and list plugin source, `dereth-assets` and
+//! `dereth-art-catalog` to read and list art packs, and `dereth-retail-start` to check the
+//! retail host library's `start`. Otherwise it runs `cargo` and reads the workspace's files.
 //! **Used by**
 //! nothing: it is the `cargo xtask` binary (the alias is in `.cargo/config.toml`).
 //!
@@ -51,6 +49,7 @@ mod output_hygiene;
 mod package;
 mod plugin_conformance;
 mod plugin_docs;
+mod plugin_world;
 mod preflight;
 mod publish;
 mod release;
@@ -63,6 +62,7 @@ mod server;
 mod shaders;
 mod skip_claims;
 mod sweep;
+mod tank_trial;
 mod test_lint;
 mod testsrc;
 mod tier_targets;
@@ -129,6 +129,10 @@ Rules (each a row of `check` or `ci tier0`):
                             connection: the headless client, or --host desktop (--live: against
                             an Empyrean of its own on the loopback; --window: in a window). Other
                             ARGS go to the runner: --profile, --case, --out
+  tank-trial [academy|fellowship|market|market-towns|market-hunt|market-loot|mite-tunnels|--dungeon NAME_OR_CELL] [--seconds N] [--window]
+             [--interface modern|horizon] [--style STYLE] [--verify-combat|--verify-auto] [--summon] [--buffbot|--silent-bot|--full-bot] [--mortal] [--armor] [--heavy WEAPON,DEFENSE] [--life-magic] [--refill-tapers|--refill-tinctures] [--at-drop] [--repeat-dispel]
+                            run Tank and Navigator with a new character on a private Empyrean
+                            (DERETH_TEST_DAT_DIR and EMPYREAN_TEST_WORLD_PACK)
   doc                       a check, not a docs build: rustdoc links and doc comments stay correct
                             (every rustdoc warning an error except links to private items). It writes
                             no pages; plain `cargo doc` does
@@ -412,6 +416,7 @@ fn main() {
         Some("comment-lint") => comment_lint::comment_lint(),
         Some("server-hygiene") => server::server_hygiene(),
         Some("plugin-docs") => plugin_docs::plugin_docs(),
+        Some("tank-trial") => tank_trial::run(&args[1..]),
         Some("plugin-conformance") => plugin_conformance::plugin_conformance(&args[1..]),
         Some("test-inventory") => testsrc::test_inventory(&args[1..]),
         Some("test-lint") => test_lint::test_lint(&args[1..]),

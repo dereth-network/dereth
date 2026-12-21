@@ -377,6 +377,7 @@ pub fn route(
 #[must_use]
 pub fn nav_out(r: &NavRequest) -> Option<Out> {
     Some(match *r {
+        NavRequest::Sit(_) => return None,
         NavRequest::Face(h) => Out::Face(h),
         NavRequest::Heading(h) => Out::Heading(h),
         NavRequest::Autorun(on) => Out::Autorun(on),

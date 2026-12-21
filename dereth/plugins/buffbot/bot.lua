@@ -55,6 +55,7 @@ B.PROFILES = {
 
 -- The failures a cast ends with, by the code the game gives.
 local TOO_LITTLE_MANA, FIZZLED, NO_COMPONENT, OUT_OF_RANGE = 0x0401, 0x0402, 0x0400, 0x0550
+local NOT_ACQUIRED, TOO_BUSY = 0x042C, 0x001D
 B.TOO_LITTLE_MANA, B.FIZZLED, B.NO_COMPONENT = TOO_LITTLE_MANA, FIZZLED, NO_COMPONENT
 -- Failures casting again cannot mend: the spell not known, not on that target, the target gone.
 local HOPELESS = { [0x03FE] = "not known", [0x03FF] = "not on that target", [0x0403] = "the target is missing" }
@@ -116,7 +117,11 @@ B.set_state = set_state
 ---------------------------------------------------------------------------------------------------
 -- Settings and profiles, kept with the character.
 
+local components, check_at = {}, 0
+
 function B.load()
+	components, check_at = {}, 0
+	R.load()
 	local saved = store.character.buffbot_settings or {}
 	for k, v in pairs(B.DEFAULTS) do
 		B.settings[k] = v
@@ -138,6 +143,7 @@ end
 
 -- The setting's own spelling, found without case, or nil.
 function B.setting_name(name)
+	if B.DEFAULTS[name] ~= nil then return name end
 	local want = string.lower(tostring(name or ""))
 	for k in pairs(B.DEFAULTS) do
 		if string.lower(k) == want then
@@ -158,8 +164,11 @@ function B.set(name, value)
 		value = tonumber(value)
 	elseif type(value) == "string" and kind == "boolean" then
 		local v = string.lower(value)
-		value = (v == "true" or v == "on" or v == "yes" or v == "1") and true
-			or ((v == "false" or v == "off" or v == "no" or v == "0") and false or nil)
+		if v == "true" or v == "on" or v == "yes" or v == "1" then
+			value = true
+		elseif v == "false" or v == "off" or v == "no" or v == "0" then
+			value = false
+		end
 	end
 	if type(value) ~= kind then
 		return n .. " takes a " .. kind
@@ -657,17 +666,15 @@ local function rest()
 	end
 end
 
--- The components held, by name: { count } each, with what they were at their most.
-local components = {}
-
 -- Counts the components held, and warns of each the character is using up and has few of left.
 function B.check_components()
 	local now = {}
-	for _, it in ipairs(game.inventory.items()) do
-		if it.class == "SpellComponent" then
-			now[it.name] = (now[it.name] or 0) + (it.stack or 1)
-		end
+	for i, it in ipairs(game.world:find({ inventory = true, class = "SpellComponent" })) do
+		local name = it.name
+		if name then now[name] = (now[name] or 0) + (it.stack or 1) end
+		if i % 16 == 0 then task.checkpoint() end
 	end
+	check_at = os.clock() + 2
 	for name, n in pairs(now) do
 		local c = components[name] or { most = n, warned = false }
 		c.count = n
@@ -745,6 +752,19 @@ local function cast_one(r, s)
 		elseif code == OUT_OF_RANGE then
 			B.note("%s on %s: out of range", s.name, r.name)
 			return false, "out of range"
+		elseif code == TOO_BUSY then
+			-- Still changing stance, or another action not yet done: a moment later it can cast.
+			tries = tries + 1
+			if tries >= B.get("Retries") then return false, "too busy" end
+			B.note("%s on %s: too busy; casting again in a moment", s.name, r.name)
+			task.sleep(tries * 1000)
+		elseif code == NOT_ACQUIRED then
+			-- A portal arrival can be visible before spells can
+			-- reach it. Give the server time to finish the transfer.
+			tries = tries + 1
+			if tries >= B.get("Retries") then return false, "target unavailable" end
+			B.note("waiting to target %s again", r.name)
+			task.sleep(math.min(tries, 2) * 1000)
 		elseif code == NO_COMPONENT or string.find(tostring(why), "refused by the client", 1, true) then
 			B.check_components()
 			B.note("%s on %s: a component missing (%s)", s.name, r.name, tostring(why))
@@ -816,7 +836,7 @@ function B.serve(r)
 			table.insert(failed, s.name)
 			B.failures = B.failures + 1
 			B.note("failed %s on %s: %s", s.name, r.name, tostring(why))
-			if why == "stopped" then
+			if why == "stopped" or why == "target unavailable" then
 				break
 			end
 		end
@@ -844,7 +864,11 @@ local function turn()
 		local ok, n = pcall(B.read_book)
 		B.note(ok and "%s spells known" or "could not read the spell book: %s", tostring(n))
 	end
-	B.check_components()
+	-- Casts check their components immediately. Between requests a
+	-- stock check every two seconds is enough.
+	task.checkpoint()
+	if os.clock() >= check_at then B.check_components() end
+	task.checkpoint()
 	-- The character's own buffs first, between players.
 	if Self.step() then
 		return
@@ -855,9 +879,11 @@ local function turn()
 		return
 	end
 	rest()
+	task.checkpoint()
 	local now = B.restock_asked
 	B.restock_asked = false
 	R.step(now)
+	task.checkpoint()
 	local r = table.remove(B.queue, 1)
 	if r ~= nil then
 		B.serve(r)

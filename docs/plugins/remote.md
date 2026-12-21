@@ -80,7 +80,7 @@ The plugin's `hello` says which protocol versions it speaks, the mode it wants a
 The host answers `welcome`, or `refused` with a reason:
 
 ```json
-{ "t": "welcome", "protocol": 1, "api": "0.16", "game": "dereth",
+{ "t": "welcome", "protocol": 1, "api": "0.17", "game": "dereth",
   "host": { "name": "dereth-headless", "version": "0.5.7" },
   "plugin": { "id": "example.xp" },
   "capabilities": { "core": "full", "messages": "full", "ui.window": "kept",

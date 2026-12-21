@@ -168,6 +168,7 @@ impl Harness {
         config.limits = Limits {
             memory_bytes: 16 << 20,
             call_budget_ms: 50.0,
+            stop_ms: 0.0,
             profile: false,
         };
         configure(&mut config);
@@ -295,6 +296,37 @@ fn a_plugin_loads_at_the_first_frame_and_hears_login_and_vitals() {
     );
 }
 
+/// Behaviour: plugins.automation.stopping-an-attack-cancels-it-and-fails-its-promise
+#[test]
+fn an_attack_cancel_from_a_logout_handler_never_reaches_the_departed_character() {
+    use dereth_client_contract::UiRequest;
+    let mut h = Harness::new(vec![package(
+        "test.logout",
+        r#"
+        on("context.begin", function() combat.stop() end)
+        on("context.end", function() combat.stop() print("ended") end)
+        "#,
+        "contexts = [\"world\"]\n[permissions]\n\"auto.combat\" = \"Stops an attack.\"",
+    )]);
+    h.host.set_world_policy(
+        crate::policy_doc::parse("policy_version = 1\n[automation]\ndefault = \"allow\"\n")
+            .expect("automation allowed"),
+    );
+    let cancels = |h: &Harness| {
+        h.requests
+            .iter()
+            .any(|(r, _)| matches!(r, UiRequest::CombatAbortAttack))
+    };
+    h.login();
+    assert!(cancels(&h), "{:?}", h.console("test.logout"));
+    h.view.player = None;
+    h.frame();
+    assert_eq!(h.console("test.logout"), ["ended"]);
+    assert!(!cancels(&h), "no character to cancel an attack for");
+    h.frame();
+    assert!(!cancels(&h), "a cancel cannot leak into another session");
+}
+
 #[test]
 fn a_plugin_is_active_only_in_its_contexts_and_hears_them_begin_and_end() {
     let main = r#"
@@ -394,7 +426,7 @@ fn a_manifest_that_needs_more_than_the_host_offers_is_refused_with_the_reason() 
                 b"id = \"test.newer\"
 name = \"N\"
 version = \"1.0.0\"
-api = \"0.17\"
+api = \"0.18\"
 "
                 .to_vec(),
             ),
@@ -427,7 +459,7 @@ required = [\"overlay.world\"]
     );
     assert!(
         text.contains(
-            "test.newer was not loaded: it needs plugin API 0.17, and this host has 0.16"
+            "test.newer was not loaded: it needs plugin API 0.18, and this host has 0.17"
         ),
         "{text}"
     );
@@ -487,7 +519,7 @@ fn a_plugin_too_new_for_the_host_is_refused_for_its_version_whatever_else_its_ma
         files: [
             (
                 "plugin.toml".to_owned(),
-                b"id = \"test.newer\"\nname = \"N\"\nversion = \"1.0.0\"\napi = \"0.17\"\n\
+                b"id = \"test.newer\"\nname = \"N\"\nversion = \"1.0.0\"\napi = \"0.18\"\n\
                   future = true\n[capabilities]\nrequired = [\"telepathy\"]\n"
                     .to_vec(),
             ),
@@ -503,7 +535,7 @@ fn a_plugin_too_new_for_the_host_is_refused_for_its_version_whatever_else_its_ma
     let text = String::from_utf8(same.files["plugin.toml"].clone())
         .expect("text")
         .replace("test.newer", "test.same")
-        .replace("0.17", "0.16");
+        .replace("0.18", "0.17");
     same.files.insert("plugin.toml".into(), text.into_bytes());
     let mut h = Harness::new(vec![newer, same]);
     h.frame();
@@ -511,7 +543,7 @@ fn a_plugin_too_new_for_the_host_is_refused_for_its_version_whatever_else_its_ma
     let text = h.printed_text().join("\n");
     assert!(
         text.contains(
-            "test.newer was not loaded: it needs plugin API 0.17, and this host has 0.16"
+            "test.newer was not loaded: it needs plugin API 0.18, and this host has 0.17"
         ),
         "{text}"
     );
@@ -1306,7 +1338,13 @@ fn a_plugin_window_opens_only_when_the_player_asks() {
             main:close()
             task.after(200, function() main:show() end)
         end)
-        on("ui.clicked", function(e) ui.window{ id = "reply", title = "Reply" } end)
+        on("ui.clicked", function(e)
+            ui.window{ id = "reply", title = "Reply" }
+            ui.window{ id = "edit", title = "Edit", auto_open = false }
+        end)
+        commands.add("edit", "open just the editor", function()
+            ui.window{ id = "edit", title = "Edit", auto_open = false }:show()
+        end)
         task.after(400, function() ui.window{ id = "nag", title = "Nag" } end)
         "#,
                 "",
@@ -1376,6 +1414,9 @@ fn a_plugin_window_opens_only_when_the_player_asks() {
         Some((true, true)),
         "opened answering a press"
     );
+    assert_eq!(seen(&h, "test.win", "edit"), Some((false, false)));
+    h.frame_with(0.05, &[], &[typed("edit", "")]);
+    assert_eq!(seen(&h, "test.win", "edit"), Some((true, true)));
     for _ in 0..8 {
         h.frame();
     }
@@ -2434,6 +2475,7 @@ end
         config.limits = Limits {
             memory_bytes: 256 << 20,
             call_budget_ms: 60_000.0,
+            stop_ms: 0.0,
             profile: false,
         };
         let mut p = package("test.metcorpus", main, "");
@@ -2717,6 +2759,7 @@ print("ready")
     config.limits = Limits {
         memory_bytes: 64 << 20,
         call_budget_ms: 4.0,
+        stop_ms: 0.0,
         profile: false,
     };
     let mut host = PluginHost::new(
@@ -2823,6 +2866,7 @@ fn world_sized_lists(
     config.limits = Limits {
         memory_bytes: 64 << 20,
         call_budget_ms: budget_ms,
+        stop_ms: 0.0,
         profile: false,
     };
     let mut host = PluginHost::new(
@@ -3126,6 +3170,7 @@ end)
     config.limits = Limits {
         memory_bytes: 256 << 20,
         call_budget_ms: 4.0,
+        stop_ms: 0.0,
         profile: false,
     };
     let mut host = PluginHost::new(
@@ -3608,6 +3653,13 @@ const STEPPED_SHARE: u32 = 8;
 /// A host on whose clock each entry into a VM takes a quarter of an entry's budget; and the
 /// count of its clock's readings, two an entry.
 fn stepped_host(packages: Vec<Package>) -> (PluginHost, Rc<Cell<u32>>) {
+    stepped_host_with_engine(packages, LuauEngine::dereth())
+}
+
+fn stepped_host_with_engine(
+    packages: Vec<Package>,
+    engine: LuauEngine,
+) -> (PluginHost, Rc<Cell<u32>>) {
     let mut config = HostConfig::new("dereth-test", vec![HostCapability::Core]);
     config.limits.call_budget_ms = STEPPED_BUDGET_MS;
     let readings = Rc::new(Cell::new(0));
@@ -3617,13 +3669,86 @@ fn stepped_host(packages: Vec<Package>) -> (PluginHost, Rc<Cell<u32>>) {
     };
     let mut host = PluginHost::new(
         config,
-        Box::new(LuauEngine::dereth()),
+        Box::new(engine),
         Box::new(StaticSource { packages }),
         Box::new(MemoryStorage::default()),
     )
     .with_vm_clock(Box::new(clock));
     host.load_all();
     (host, readings)
+}
+
+/// A clock like [`SteppedClock`] that can make one entry long: armed with a time, it adds that
+/// time inside the next entry (between its two readings).
+#[derive(Debug)]
+struct OneLongEntryClock {
+    step: std::time::Duration,
+    readings: Rc<Cell<u32>>,
+    extra: Rc<Cell<std::time::Duration>>,
+    /// The readings until the extra time is added, once armed.
+    armed: Rc<Cell<Option<u32>>>,
+    added: Cell<std::time::Duration>,
+}
+
+impl VmClock for OneLongEntryClock {
+    fn now(&self) -> std::time::Duration {
+        let n = self.readings.get();
+        self.readings.set(n + 1);
+        if let Some(left) = self.armed.get() {
+            if left == 0 {
+                self.added.set(self.added.get() + self.extra.get());
+                self.armed.set(None);
+            } else {
+                self.armed.set(Some(left - 1));
+            }
+        }
+        self.step * n + self.added.get()
+    }
+}
+
+#[test]
+fn a_plugins_long_entry_costs_it_the_frames_after_and_never_turns_it_off() {
+    let mut config = HostConfig::new("dereth-test", vec![HostCapability::Core]);
+    config.limits.call_budget_ms = STEPPED_BUDGET_MS;
+    let readings = Rc::new(Cell::new(0));
+    let extra = Rc::new(Cell::new(std::time::Duration::ZERO));
+    let armed = Rc::new(Cell::new(None));
+    let step = std::time::Duration::from_secs_f64(STEPPED_BUDGET_MS / 1000.0 / 4.0);
+    let clock = OneLongEntryClock {
+        step,
+        readings: Rc::clone(&readings),
+        extra: Rc::clone(&extra),
+        armed: Rc::clone(&armed),
+        added: Cell::default(),
+    };
+    let mut host = PluginHost::new(
+        config,
+        Box::new(LuauEngine::dereth()),
+        Box::new(StaticSource {
+            packages: vec![package("test.heavy", "task.every(10, function() end)", "")],
+        }),
+        Box::new(MemoryStorage::default()),
+    )
+    .with_vm_clock(Box::new(clock));
+    host.load_all();
+    let mut h = Harness::new(Vec::new());
+    h.host = host;
+    let mut entries = || {
+        let before = readings.get();
+        h.frame();
+        assert_eq!(h.host.plugins()[0].status, "running");
+        (readings.get() - before) / 2
+    };
+    entries();
+    assert_eq!(entries(), 1, "one timer a frame");
+    // The next entry takes ten of the plugin's shares of a frame: it runs to its end, and the
+    // plugin sits out the nine frames that time is worth before it has its share again.
+    extra.set(step * STEPPED_SHARE * 10);
+    armed.set(Some(1));
+    assert_eq!(entries(), 1, "the long entry");
+    let after: Vec<u32> = (0..12).map(|_| entries()).collect();
+    assert_eq!(after[..9], [0; 9], "{after:?}");
+    assert!(after[9..].iter().all(|&n| n >= 1), "{after:?}");
 }
 
 #[test]
@@ -3688,10 +3813,10 @@ fn events_past_a_plugins_share_of_a_frame_wait_in_order_for_the_next() {
 }
 
 #[test]
-fn a_plugin_past_its_share_of_frame_after_frame_is_suspended() {
+fn a_plugin_past_its_share_of_frame_after_frame_is_held_to_it_and_keeps_running() {
     // A hundred and fifty repeating timers due every frame, each entry a quarter of an entry's
     // budget on the host's clock: the plugin is held to its share of each frame (eight entries),
-    // and suspended in the thirtieth frame it has been past it.
+    // frame after frame, and is never turned off for it.
     let (host, readings) = stepped_host(vec![package(
         "test.greedy",
         r#"
@@ -3705,24 +3830,14 @@ fn a_plugin_past_its_share_of_frame_after_frame_is_suspended() {
     h.host = host;
     h.frame();
     let mut entries = Vec::new();
-    while h.host.plugins()[0].status == "running" && entries.len() < 100 {
+    for _ in 0..60 {
         let before = readings.get();
         h.frame();
         entries.push((readings.get() - before) / 2);
     }
-    assert_eq!(
-        entries, [STEPPED_SHARE; 30],
-        "its share of each frame, thirty frames"
-    );
+    assert_eq!(entries, [STEPPED_SHARE; 60], "its share of each frame");
     let info = &h.host.plugins()[0];
-    assert_eq!(info.status, "suspended");
-    assert!(
-        info.reason
-            .as_deref()
-            .is_some_and(|r| r.contains("share of a frame")),
-        "{:?}",
-        info.reason
-    );
+    assert_eq!(info.status, "running", "{:?}", info.reason);
 }
 
 /// Behaviour: plugins.load.a-found-plugin-is-listed-off-until-the-player-ticks-it
@@ -4759,5 +4874,56 @@ fn a_plugins_held_camera_controls_are_let_go_of_when_it_stops() {
         &h.camera[..2],
         [(CameraKey::TurnLeft, false), (CameraKey::Raise, false)],
         "let go of as it stops, before its new instance presses again"
+    );
+}
+
+/// Behaviour: none (the data folder's limits apply to replaceable status files)
+#[test]
+fn publishing_a_snapshot_obeys_the_plugins_file_count_path_and_size_limits() {
+    let mut files = super::MemoryFiles::default();
+    for i in 0..crate::calls::DATA_FILES_MAX {
+        files
+            .files
+            .insert(("test.sender".into(), format!("file{i}")), vec![]);
+    }
+    let main = r#"
+        local publish = files.publish_data
+        print("replace", publish("file0", "ready"), files.data("file0"))
+        print("new", (pcall(publish, "file1000", "blocked")))
+        print("large", (pcall(publish, "file0", string.rep("x",65537))))
+        print("still", files.data("file0"))
+    "#;
+    let other = r#"
+        print("other", files.data("file0") == nil)
+        print("outside", (pcall(files.publish_data, "../test.sender/file0", "blocked")))
+        print("private", (pcall(files.publish_data, ".hidden", "blocked")))
+        print("size", files.publish_data("monitor/me.json", string.rep("x",65536)), #files.data("monitor/me.json"))
+    "#;
+    let mut h = Harness::new(Vec::new());
+    h.host = asking_host(
+        vec![
+            package("test.sender", main, ""),
+            package("test.other", other, ""),
+        ],
+        files,
+    );
+    h.frame();
+    assert_eq!(
+        h.console("test.sender"),
+        [
+            "replace\ttrue\tready",
+            "new\tfalse",
+            "large\tfalse",
+            "still\tready"
+        ]
+    );
+    assert_eq!(
+        h.console("test.other"),
+        [
+            "other\ttrue",
+            "outside\tfalse",
+            "private\tfalse",
+            "size\ttrue\t65536"
+        ]
     );
 }

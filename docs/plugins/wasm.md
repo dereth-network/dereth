@@ -15,7 +15,7 @@ one source of two files, generated from it and checked against it by the test su
 can drift:
 
 - [`wit/dereth-plugin.wit`](wit/dereth-plugin.wit): package `dereth:plugin`, versioned as the API
-  (`0.16.0`). The interface `host` has one function per operation, each answering
+  (`0.17.0`). The interface `host` has one function per operation, each answering
   `result<T, string>`: the error is the text a Lua plugin would see raised (a missing permission,
   a wrong argument), or `pending` from an operation whose answer is still being read (`data-landblock`,
   `data-cell`): no failure, but the answer to ask for again, from the next frame on
@@ -129,7 +129,7 @@ The ABI a compiled plugin's core module is made to is the component model's cano
 32-bit memory, with UTF-8 strings, under the names wit-component gives a core module's imports and
 exports (its plain names: `init`, `deliver`, `cabi_realloc`, `cabi_post_<export>`, and an import
 module named for its interface); the newer `cm32p2` names are not read. It is versioned with the
-interface: the version an import module names (`@0.16.0`) is the ABI's too, read by its major and
+interface: the version an import module names (`@0.17.0`) is the ABI's too, read by its major and
 minor numbers, and a change to it comes only with a new interface version.
 
 - **Imports.** Each operation is a function of the module `dereth:plugin/host@<version>`, named as

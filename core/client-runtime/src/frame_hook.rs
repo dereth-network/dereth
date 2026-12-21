@@ -158,6 +158,9 @@ pub struct HookFrame<'a> {
     /// The player's body as the client animates it this frame; `None` with no body (no world
     /// loaded).
     pub body: Option<BodyMotion>,
+    /// The client's own readiness check for a weapon attack. Other hosts
+    /// leave this unset when only their attack handler can decide.
+    pub attack_ready: Option<bool>,
     /// The ambient light the world is drawn with, where the client draws one.
     pub light: Option<WorldLight>,
     hidden: Vec<usize>,
@@ -814,6 +817,8 @@ pub struct SessionFacts {
 /// lock, holding a movement key or charging a jump does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum NavRequest {
+    /// Sit for a rest, or stand again when released.
+    Sit(bool),
     /// Turn to a heading, in degrees clockwise from north, with the client's turn-to-heading
     /// movement (the one the camera uses in first person).
     Face(f32),
@@ -992,6 +997,14 @@ pub struct HookOutput {
 }
 
 impl HookOutput {
+    /// Drop character actions while waiting for the server to finish logging off.
+    pub(crate) fn release_character(&mut self) {
+        self.requests.clear();
+        self.request_marks.clear();
+        self.nav.clear();
+        self.travel.clear();
+    }
+
     /// Take the requests, each with its mark.
     pub fn take_marked_requests(&mut self) -> Vec<(UiRequest, Option<RequestTag>)> {
         let mut marks = std::mem::take(&mut self.request_marks).into_iter();
@@ -1037,6 +1050,7 @@ impl<'a> HookFrame<'a> {
             map_places: None,
             screen: None,
             body: None,
+            attack_ready: None,
             light: None,
             hidden: Vec::new(),
             printed: Vec::new(),
@@ -1116,6 +1130,13 @@ impl<'a> HookFrame<'a> {
     #[must_use]
     pub const fn with_screen(mut self, screen: Option<&'a ScreenFacts>) -> Self {
         self.screen = screen;
+        self
+    }
+
+    /// The same frame, with the readiness the client tests on an attack.
+    #[must_use]
+    pub const fn with_attack_ready(mut self, ready: bool) -> Self {
+        self.attack_ready = Some(ready);
         self
     }
 

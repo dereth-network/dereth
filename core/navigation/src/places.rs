@@ -486,6 +486,12 @@ impl PortalUseWatch {
         self.used = Some((portal, now));
     }
 
+    /// Whether a portal's use is being watched: used, or its teleport under way.
+    #[must_use]
+    pub const fn pending(&self) -> bool {
+        self.used.is_some() || self.going.is_some()
+    }
+
     /// The body at `at` at `now`, in portal space or not. Answers the portal used and where
     /// it landed the character, once it has.
     pub fn frame(

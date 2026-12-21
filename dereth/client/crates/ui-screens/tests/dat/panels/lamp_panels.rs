@@ -113,6 +113,7 @@ impl GameView for Effects {
 
 fn entry(spell: u32, name: &str, beneficial: bool, remaining: f64) -> EffectEntry {
     EffectEntry {
+        caster: None,
         spell,
         name: name.to_owned(),
         description: format!("{name} description"),
@@ -829,6 +830,7 @@ mod description_scroll {
 
     fn one_buff(description: String) -> Vec<EffectEntry> {
         vec![EffectEntry {
+            caster: None,
             spell: 0x0101,
             name: "Strength Self VI".to_owned(),
             description,

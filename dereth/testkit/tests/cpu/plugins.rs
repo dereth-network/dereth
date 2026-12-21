@@ -14,7 +14,7 @@ use dereth_plugin_host::{Package, PluginHook};
 use dereth_protocol::admin::{AdminQueryPlugin, AdminQueryPluginList};
 use dereth_testkit::behaviours::note_asserted;
 use dereth_testkit::conformance::assert_case;
-use dereth_testkit::plugins::{read_package, PluginRun};
+use dereth_testkit::plugins::{read_package, PluginRun, SharedFiles};
 
 /// The Trackers sample: Mag-Tools' trackers.
 pub(crate) mod admin;
@@ -72,6 +72,8 @@ pub(crate) mod tank_quests;
 
 /// The Tank sample's buffbot trips and its corpse recovery after a death.
 pub(crate) mod tank_buffbot;
+pub(crate) mod tank_recovery;
+pub(crate) mod tank_retreat;
 
 /// The Tank sample's windows and profiles: its meta editor, hotkeys, remote control, Items and
 /// Buffs pages, and VTank settings profiles' items, consumables and buffs.
@@ -2101,11 +2103,13 @@ fn the_tank_takes_the_selected_item_for_a_slot() {
         ],
     );
     run.select(0x8000_00D0);
-    run.click("network.dereth.tank", "main.use:Wand");
-    run.click("network.dereth.tank", "main.use:Ammo");
+    run.click("network.dereth.tank", "setup.use:Wand");
+    run.click("network.dereth.tank", "setup.use:Ammo");
     run.select(0x8000_00D1);
-    run.click("network.dereth.tank", "main.use:Ammo");
+    run.click("network.dereth.tank", "setup.use:Ammo");
     run.type_line("/tank settings");
+    // Forty lines a frame: the rest in the next ones.
+    run.advance(0.5);
     let console = run.console("network.dereth.tank");
     let has = |s: &str| console.iter().any(|l| l.contains(s));
     assert!(has("Wand: Fine Wand"), "{console:#?}");
@@ -2122,22 +2126,6 @@ fn the_tank_takes_the_selected_item_for_a_slot() {
         "{printed}"
     );
     note_asserted("plugins.samples.the-tank-takes-the-selected-item-for-a-slot");
-}
-
-/// Data folders shared with the test, so it can put files in and read what the plugin saved.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct SharedFiles(std::rc::Rc<std::cell::RefCell<dereth_plugin_host::MemoryFiles>>);
-
-impl dereth_plugin_host::PluginFiles for SharedFiles {
-    fn list(&mut self, plugin: &str) -> Vec<String> {
-        self.0.borrow_mut().list(plugin)
-    }
-    fn read(&mut self, plugin: &str, path: &str) -> Option<Vec<u8>> {
-        self.0.borrow_mut().read(plugin, path)
-    }
-    fn write(&mut self, plugin: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
-        self.0.borrow_mut().write(plugin, path, bytes)
-    }
 }
 
 /// The Tank makes a route in the game as VTank's Route tab makes one (a point where the character
@@ -2739,6 +2727,8 @@ commands.add("go", "call the services", function()
 		print("tank state", pawait(services.call("network.dereth.tank", "set_meta_state", { state = "Hunt" })))
 		print("tank setting", await(services.call("network.dereth.tank", "get_setting", "EnableMeta")))
 		print("tank running", await(services.call("network.dereth.tank", "running")))
+		local snapshot = await(services.call("network.dereth.tank", "snapshot"))
+		print("tank snapshot", snapshot.character, snapshot.running)
 	end)
 end)
 "#;
@@ -2762,7 +2752,7 @@ end)
     assert_eq!(
         console,
         [
-            "listed\t8".to_owned(),
+            "listed\t9".to_owned(),
             "double\t42\ttest.caller".to_owned(),
             "fail\tfalse\ttest.provider: main.lua:5: no can do".to_owned(),
             "private\tfalse\tnot_allowed".to_owned(),
@@ -2773,6 +2763,7 @@ end)
             ),
             "tank setting\ttrue".to_owned(),
             "tank running\tfalse".to_owned(),
+            "tank snapshot\tTester\tfalse".to_owned(),
         ],
         "{console:?}"
     );
@@ -4364,6 +4355,69 @@ fn the_specs_event_tables_are_what_the_schema_generates() {
     );
 }
 
+/// The equipment slots the API names (`game.slots`) are the game's own location bits, and a Lua
+/// plugin reads them by name and cannot change them.
+#[test]
+fn the_equipment_slots_the_api_names_are_the_games_location_bits() {
+    use dereth_plugin_api::slots::slot;
+    use dereth_rules::slots::loc;
+    for (name, bits) in [
+        ("head_wear", loc::HEAD_WEAR),
+        ("chest_wear", loc::CHEST_WEAR),
+        ("foot_wear", loc::FOOT_WEAR),
+        ("chest_armor", loc::CHEST_ARMOR),
+        ("lower_leg_armor", loc::LOWER_LEG_ARMOR),
+        ("neck_wear", loc::NECK_WEAR),
+        ("wrist_wear_left", loc::WRIST_WEAR_LEFT),
+        ("finger_wear_right", loc::FINGER_WEAR_RIGHT),
+        ("melee_weapon", loc::MELEE_WEAPON),
+        ("shield", loc::SHIELD),
+        ("missile_weapon", loc::MISSILE_WEAPON),
+        ("missile_ammo", loc::MISSILE_AMMO),
+        ("held", loc::HELD),
+        ("two_handed", loc::TWO_HANDED),
+        ("trinket", loc::TRINKET_ONE),
+        ("cloak", loc::CLOAK),
+        ("sigil_three", loc::SIGIL_THREE),
+        ("armor", loc::ARMOR),
+        ("clothing", loc::CLOTHING),
+        ("wearable", loc::WEARABLE),
+        ("weapon", loc::WEAPON),
+    ] {
+        assert_eq!(slot(name), Some(bits), "{name}");
+    }
+    let mut run = PluginRun::new();
+    run.load(Package {
+        origin: "slots".into(),
+        files: [
+            (
+                "plugin.toml".to_owned(),
+                b"id = \"test.slots\"\nname = \"Slots\"\nversion = \"1.0.0\"\napi = \"0.17\"\n"
+                    .to_vec(),
+            ),
+            (
+                "main.lua".to_owned(),
+                b"print(game.slots.missile_ammo == 8388608)\n\
+                  print(pcall(function() game.slots.missile_ammo = 1 end))\n\
+                  print(game.slots.missile_ammo)\n"
+                    .to_vec(),
+            ),
+        ]
+        .into(),
+    });
+    let lines = run.console("test.slots");
+    assert_eq!(lines.first().map(String::as_str), Some("true"), "{lines:?}");
+    assert!(
+        lines.get(1).is_some_and(|l| l.starts_with("false")),
+        "{lines:?}"
+    );
+    assert_eq!(
+        lines.get(2).map(String::as_str),
+        Some("8388608"),
+        "{lines:?}"
+    );
+}
+
 /// The compiled-plugin interface (WIT), the Luau definitions and the frames of plugins in their
 /// own process (JSON Schema) in the spec are what the API's schema generates, and each Lua function
 /// the schema names is a function of the Lua API. `DERETH_TEST_GOLDEN=1` rewrites the three files.
@@ -4477,4 +4531,133 @@ print(c["core"], c["ui.window"], c["overlay.world"].kept[1], c["net.http"], c["r
         ["full\tkept\tshape\tfull\tnil"]
     );
     note_asserted("plugins.host.a-plugin-reads-how-far-the-host-backs-each-capability");
+}
+
+/// Behaviour: plugins.objects.a-plugin-hears-objects-change-and-move-and-finds-them-by-their-properties
+#[test]
+fn the_inventory_filter_finds_equipment_and_side_pack_items_and_excludes_loose_copies() {
+    use dereth_rules::weenie::item_type;
+    use dereth_testkit::plugins::ScriptedObject;
+    const MAIN: &str = r#"
+commands.add("owned", "show the weapons held and loose", function()
+    for _, held in ipairs({ true, false }) do
+        local ids = {}
+        for _, o in ipairs(game.world:find({ inventory = held, class = "MeleeWeapon" })) do
+            table.insert(ids, string.format("%x", o.id))
+        end
+        print(table.concat(ids, ","))
+    end
+end)
+"#;
+    let mut run = PluginRun::new();
+    run.load(Package {
+        origin: "inventory".into(),
+        files: [
+            (
+                "plugin.toml".to_owned(),
+                b"id = \"test.owned\"\nname = \"Inventory\"\nversion = \"1.0.0\"\napi = \"0.7\"\n"
+                    .to_vec(),
+            ),
+            ("main.lua".to_owned(), MAIN.as_bytes().to_vec()),
+        ]
+        .into(),
+    });
+    let sword = |id| tank::held(id, "Sword", item_type::MELEE_WEAPON);
+    run.scripted_world(
+        "Tester",
+        vec![
+            tank::held(0x8000_0010, "Bag", item_type::CONTAINER),
+            ScriptedObject {
+                worn: true,
+                locations: Some(0x0010_0000),
+                ..sword(0x8000_0011)
+            },
+            ScriptedObject {
+                container: Some(0x8000_0010),
+                ..sword(0x8000_0012)
+            },
+            ScriptedObject {
+                container: None,
+                place: Some((42.2, 33.8)),
+                ..sword(0x8000_0013)
+            },
+        ],
+    );
+    run.advance(0.5);
+    run.type_line("/owned");
+    assert_eq!(run.console("test.owned"), ["80000011,80000012", "80000013"]);
+}
+
+/// Behaviour: vitae.penalty.takes-the-skill-down-leaves-the-row-plain-and-spares-the-attributes
+#[test]
+fn a_plugin_and_its_loot_rules_see_buffs_and_vitae_without_a_skill_update() {
+    use dereth_protocol::types::qualities::{Enchantment, Skill, StatMod};
+    use dereth_rules::enchant::ench_type;
+    let mut run = PluginRun::new().with_trainable_skills(&[(1, "Axe", 2)]);
+    run.load(Package {
+        origin: "skills".into(),
+        files: [
+            ("plugin.toml".to_owned(), b"id = \"test.skills\"\nname = \"Skills\"\nversion = \"1.0.0\"\napi = \"0.17\"\n".to_vec()),
+            ("main.lua".to_owned(), br#"
+local profile = require("dereth.loot").load("UTL\n1\n2\nAxe 120\n\n0;3;1000\n6\n120\n1\nAxe 95\n\n0;1;1000\n5\n95\n1\n")
+task.every(100, function()
+    local s = game.player.skills[1]
+    if not s then return end
+    local hit = profile:classify(game.player.id)
+    print(string.format("%d/%d %s", s.current, s.base, hit and hit.action or "pass"))
+end)
+"#.to_vec()),
+        ].into(),
+    });
+    run.scripted_world("Tester", Vec::new());
+    run.world_mut().player_qualities_mut().unwrap().set_skill(
+        1,
+        Skill {
+            sac: 2,
+            init_level: 100,
+            ..Skill::default()
+        },
+    );
+    run.set_skill("Axe", 100);
+    let read = |run: &mut PluginRun| {
+        run.advance(0.3);
+        run.printed()
+            .pop()
+            .expect("skill and loot decision")
+            .trim_start_matches("[Skills] ")
+            .to_owned()
+    };
+    assert_eq!(read(&mut run), "100/100 keep");
+    let mastery = Enchantment {
+        id: 100,
+        duration: 1800.0,
+        smod: StatMod {
+            kind: ench_type::SKILL | ench_type::ADDITIVE,
+            key: 1,
+            value: 35.0,
+        },
+        ..Enchantment::default()
+    };
+    assert!(run
+        .world_mut()
+        .update_player_enchantment(&mastery, dereth_primitives::LocalTime(0.3)));
+    assert_eq!(read(&mut run), "135/100 sell");
+    run.world_mut().remove_player_enchantment(100);
+    assert_eq!(read(&mut run), "100/100 keep");
+    let penalty = Enchantment {
+        id: 666,
+        duration: -1.0,
+        smod: StatMod {
+            kind: ench_type::VITAE | ench_type::MULTIPLICATIVE,
+            key: 0,
+            value: 0.9,
+        },
+        ..Enchantment::default()
+    };
+    assert!(run
+        .world_mut()
+        .update_player_enchantment(&penalty, dereth_primitives::LocalTime(1.0)));
+    assert_eq!(read(&mut run), "90/100 pass");
+    run.world_mut().remove_player_enchantment(666);
+    assert_eq!(read(&mut run), "100/100 keep");
 }

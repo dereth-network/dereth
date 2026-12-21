@@ -125,3 +125,53 @@ fn a_journey_between_parts_of_a_dungeon_takes_its_portal_and_none_leaves_a_part_
         None
     );
 }
+
+/// Behaviour: plugins.nav.a-journey-between-two-parts-of-a-dungeon-takes-the-portal-inside-it
+/// Tusker Barracks (`0x5A48`), whose portal from the land sets a character down in cell
+/// `0x5A4801B5`: a journey from the land through that portal reaches a place a body stands in that
+/// cell, its dungeon built round it as a hunt there builds it; the cell named alone, its offset
+/// left at nothing (where no part of the dungeon stands), is no such place and no journey reaches
+/// it, which is why a journey to a cell goes to the cell's middle.
+#[test]
+fn a_journey_into_tusker_barracks_reaches_a_place_in_its_landing_cell_not_the_cell_alone() {
+    let mut d = dungeon(0x5A48);
+    let landing = at(0x5A48_01B5, 40.0, -170.0, 0.005);
+    let land = at(0x5A48_0021, 100.0, 100.0, 0.0);
+    let portal = edge("Tusker Barracks", land, landing);
+    let middle = d
+        .nav
+        .rooms(&landing)
+        .expect("the dungeon's rooms")
+        .rooms
+        .into_iter()
+        .find(|r| r.cells.contains(&landing.cell))
+        .and_then(|r| r.middle)
+        .expect("a place to stand in the landing cell");
+    let realm = |p: &Position| -> Option<Realm> {
+        d.nav
+            .walk_set(p)
+            .or_else(|| d.nav.realm(p))
+            .or(Some(Realm::Outdoors))
+    };
+    let journey = |to: &Position| {
+        plan_journey(
+            &land,
+            to,
+            &[&portal],
+            &[],
+            &realm,
+            &JourneyConfig::default(),
+        )
+    };
+    let legs = journey(&middle)
+        .expect("a journey to the landing cell's middle")
+        .legs;
+    assert!(
+        legs.iter()
+            .any(|l| matches!(l, Leg::Portal { edge } if edge.name == "Tusker Barracks")),
+        "{legs:?}"
+    );
+    let alone = at(0x5A48_01B5, 0.0, 0.0, 0.0);
+    assert_ne!(realm(&alone), realm(&middle), "premise: no place there");
+    assert!(journey(&alone).is_none());
+}

@@ -511,6 +511,7 @@ mod tests {
 
     fn e(spell: u32, name: &str, beneficial: bool, remaining: f64) -> EffectEntry {
         EffectEntry {
+            caster: None,
             spell,
             name: name.to_owned(),
             description: String::new(),

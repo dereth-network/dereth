@@ -528,3 +528,70 @@ fn an_eras_place_package_is_taken_in_under_what_play_taught_and_never_written() 
     assert!(!portals_kept.contains("Drudge Hideout"), "{portals_kept}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A portal walked into, not used: the one the body stood touching as portal space began is
+/// learned where it lands the character, and Portal Recall with it; one Portal Recall does not
+/// return to is learned without moving Portal Recall's landing; and a teleport with a recall
+/// under way, or with no portal at hand, teaches nothing.
+///
+/// Behaviour: plugins.nav.a-characters-recalls-are-learned-where-they-land
+#[test]
+fn a_portal_walked_into_is_learned_where_it_lands_and_a_no_recall_one_leaves_portal_recall() {
+    let dir = folder("walked-into");
+    let mut t = travel_in(&dir);
+    t.note_world("Server@10.0.0.1:9000");
+    let recall = Recall::Spell(super::PORTAL_RECALL);
+    let portal = |name: &str, x: f32| PortalSighting {
+        wcid: Some(1000),
+        name: name.to_owned(),
+        position: position(0xA9B4_0011, Vec3::new(x, 10.0, 0.0)),
+        shape: None,
+    };
+    let landed = |t: &Travel, name: &str| {
+        t.store()
+            .portals()
+            .iter()
+            .find(|e| e.name == name)
+            .and_then(|e| e.to)
+    };
+    // Walks into one, two metres from where it stood.
+    let stood = position(0xA9B4_0011, Vec3::new(18.0, 10.0, 0.0));
+    let there = position(0x01AC_0118, Vec3::new(60.0, -50.0, 0.5));
+    let walk_in = |t: &mut Travel, p: Option<(PortalSighting, bool)>, at: f64, to: &Position| {
+        t.body_moved(&stood, false, &|_| None, at);
+        t.body_at(&stood, false, at, "Tester");
+        t.body_moved(&stood, true, &|_| p.clone(), at + 1.0);
+        t.body_at(&stood, true, at + 1.0, "Tester");
+        t.body_moved(to, false, &|_| None, at + 3.0);
+        t.body_at(to, false, at + 3.0, "Tester");
+    };
+    walk_in(
+        &mut t,
+        Some((portal("Zaikhal Portal", 20.0), false)),
+        10.0,
+        &there,
+    );
+    assert_eq!(landed(&t, "Zaikhal Portal"), Some(there));
+    assert_eq!(t.store().recall_destination("Tester", recall), Some(there));
+    // One Portal Recall does not return to: learned, Portal Recall left where it was.
+    let beyond = position(0x01AD_0110, Vec3::new(10.0, -10.0, 0.0));
+    walk_in(
+        &mut t,
+        Some((portal("Arena Portal", 20.5), true)),
+        20.0,
+        &beyond,
+    );
+    assert_eq!(landed(&t, "Arena Portal"), Some(beyond));
+    assert_eq!(t.store().recall_destination("Tester", recall), Some(there));
+    // A recall under way as portal space begins is the recall's, not a portal's.
+    let elsewhere = position(0x01AE_0110, Vec3::new(10.0, -10.0, 0.0));
+    t.recall_used(Recall::Lifestone, 30.0);
+    walk_in(
+        &mut t,
+        Some((portal("Holtburg Portal", 19.0), false)),
+        30.0,
+        &elsewhere,
+    );
+    assert_eq!(landed(&t, "Holtburg Portal"), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}

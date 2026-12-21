@@ -762,8 +762,10 @@ function B.cast(w)
 			skill and (string.format(", %s %d", spells.SCHOOL_SKILL[w.spell.school] or "skill", skill)) or "")
 	end
 	local code = code_of(why)
-	-- Too little mana: buffing waits for the mana cycle, then casts it again.
-	if code == 0x0401 then
+	-- Rest cannot help a spell the character cannot afford even at full mana.
+	local mana = game.player.mana
+	local full = mana and mana.max and mana.current >= mana.max
+	if code == 0x0401 and not full then
 		mana_wait = os.clock() + 10
 		return false, string.format("%s: too little mana", label(w))
 	end
@@ -777,12 +779,15 @@ function B.cast(w)
 	end
 	-- The client's own checks stopped it and nothing was sent (a target the spell cannot take, a
 	-- component missing): asking again at once would be stopped again. Left two minutes, said.
-	if string.find(tostring(why), "refused by the client", 1, true) then
+	if code == 0x0401 or string.find(tostring(why), "refused by the client", 1, true) then
 		skipped[w.key] = os.clock() + 120
 		if B.force ~= nil then
 			B.force.done[w.key] = true
 		end
 		B.step = nil
+		if code == 0x0401 then
+			return false, string.format("%s skipped for now: too little mana even at full", label(w))
+		end
 		return false, string.format("%s skipped for now: the client will not cast it (%s)", label(w), tostring(why))
 	end
 	-- A fizzle, an interrupted cast, a resist: the same spell again, as soon as it can be cast.

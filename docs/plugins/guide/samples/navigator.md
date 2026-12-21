@@ -5,10 +5,10 @@
 
 | | |
 |---|---|
-| id | `network.dereth.navigator`, version 0.5.0, API 0.7 |
+| id | `network.dereth.navigator`, version 0.6.0, API 0.17 |
 | files | `plugin.toml`, `main.lua` (commands and windows), `places.lua` (coordinates and distances), `locations.lua` (the places it knows), `chatcoords.lua` (coordinates seen in chat), `route.lua` (the route finder), `map.lua` (the dungeon map) |
-| permissions | `act.interactive` ("Goes to the place you pick when you click Go or type /nav go or /nav travel, through portals and by your recalls where the client makes journeys."), `auto.nav` ("Carries on along a route between points, where the world allows it.") |
-| capabilities | `ui.window` required; `overlay.world`, `overlay.map`, `map.clicks`, `nav.moveto`, `nav.journey`, `nav.path` and `game.data` optional |
+| permissions | `act.interactive` ("Goes to the place you pick when you click Go or type /nav go or /nav travel, through portals and by your recalls where the client makes journeys."), `auto.nav` ("Carries on along a route between points, where the world allows it."), `plugins.call` ("Shows Tank's next patrol waypoints on the dungeon map.") |
+| capabilities | `ui.window` required; `overlay.world`, `overlay.map`, `map.clicks`, `nav.moveto`, `nav.journey`, `nav.path`, `game.data` and `status` optional |
 
 ## What it does
 
@@ -91,6 +91,11 @@ Abode" both name "Tusker Abode"; the landblock, `0x5C45`, only when none does); 
 set a character down is marked "Drop point", and each portal inside the dungeon (its way out, and
 any to elsewhere) by its own name. The wheel over the map zooms it about the pointer, a drag moves
 it, and **Reset** brings it back to the character.
+
+With [Tank](tank.md) loaded, map a patrol with `/tank patrol`. Navigator shows the next
+12 legs on the current floor in amber, with a ring around the next waypoint. The preview
+updates as you move. It needs the status board and the `plugins.call` permission. The
+lines connect waypoints, so the actual path around walls can differ.
 
 The commands are shortcuts to the window:
 
@@ -220,13 +225,14 @@ Going a way is `nav.path_to(target, opts)` with the way's options and the journe
 which tell each leg as it begins.
 
 **The dungeon map** (`map.lua`). `game.data.landblock(id).cells` lists a dungeon's rooms and
-`game.data.cell(id)` gives each one's floor as polygons in the landblock's frame. The map reads six
-rooms a step, keeps them, and for the character's level (and, dim, the levels within 8 meters
+`game.data.cell(id)` gives each one's floor as polygons in the landblock's frame. The map retries pending
+records and reads up to six rooms a step, keeps them, and for the character's level (and, dim, the levels within 8 meters
 above and below) draws the floors' edges that no other floor of the level shares: the outline of the rooms and
 corridors, without the seams between them. Each command a canvas is handed costs the plugin time,
 so the edges out of view are left out and no more than 500 drawn (zoomed out, an edge under a pixel
 and a half too), and while the dungeon is read the outlines are worked out again only every two
-seconds. The canvas is declared `pointer = true`, so the wheel and a drag on it arrive as
+seconds. It keeps six height bands and groups edges into strips so moving the view can skip
+whole parts of the map. The canvas is declared `pointer = true`, so the wheel and a drag on it arrive as
 `ui.canvas` events, which zoom and move the view; the dungeon's
 name and marks come from `nav.known_portals{ landblock = ... }` (the portals standing in the dungeon
 and those leading into it, chosen by the client, so a whole era's portals cost the plugin no more

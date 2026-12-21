@@ -588,6 +588,8 @@ pub struct TravelInput<'a> {
     pub hand_backs: Vec<HandBackSeen>,
     /// An item of this name the character holds, if any.
     pub holds: &'a dyn Fn(&str) -> Option<ObjectId>,
+    /// Whether the server still holds the item's shared cooldown.
+    pub cooling: &'a dyn Fn(ObjectId) -> bool,
     /// The player's answer to the travel's question, since the last step.
     pub answer: Option<bool>,
     /// The character's body spheres, when it has a body ([`reach::body_of`]); empty for the
@@ -767,9 +769,9 @@ const UNWALKABLE: &str = "no walk reaches";
 /// The most portals one trip learns no walk reaches before it gives up.
 const MAX_UNWALKABLE: usize = 4;
 
-/// How near a portal the body stands, or a walk ends, metres, for the walk not to keep off it: the
-/// body did not go through it (it was refused, or not touched), or the walk goes to it.
-const PORTAL_KEPT_NEAR: f32 = 6.0;
+/// The planning uses a one-meter sphere for a portal with no shapes.
+/// Allow another half meter for the character's body.
+const PORTAL_FALLBACK_REACH: f32 = 1.5;
 
 /// What a journey fails with when its walk has no route and a door on the way would not open.
 const DOOR_SHUT: &str = "door_shut";
@@ -944,6 +946,8 @@ enum Awaited {
     /// A known portal the character walked into on the way, before reaching the leg that uses
     /// it.
     WalkedInto(PortalSighting),
+    /// The next portal, refused while the previous landing was still too recent.
+    RetryPortal(PortalSighting, f64),
     /// Something else took the character away (the server, or a portal the store does not
     /// know).
     Elsewhere,
@@ -962,6 +966,34 @@ enum Purpose {
 
 /// A walking route as planned: the route and whether it goes the whole way, or why there is none.
 type Walked = Result<(NavPath, bool), NoPath>;
+
+/// A portal can set the body down in the air. When the pathfinder has
+/// no floor under the start, save the retry until the descent stops.
+#[derive(Debug)]
+struct Landing {
+    toward: Position,
+    height: f32,
+    changed: f64,
+    deadline: f64,
+}
+
+impl Landing {
+    fn ready(&mut self, now: f64, z: f32) -> bool {
+        if (z - self.height).abs() > 0.01 {
+            self.height = z;
+            self.changed = now;
+        }
+        now >= self.deadline || now - self.changed >= 0.2
+    }
+}
+
+/// A server can start a cooldown even when the use was refused.
+#[derive(Debug)]
+struct BusyGem {
+    item: ObjectId,
+    retry_at: f64,
+    cooling: bool,
+}
 
 /// A journey in progress.
 #[derive(Debug)]
@@ -1001,6 +1033,8 @@ struct Trip {
     /// Whether the journey was planned again because only a drop led on from a walk: once the
     /// walk's places are built, its floors no walk joins are told apart.
     drop_replanned: bool,
+    /// Wall time when the character last left portal space through a portal.
+    portal_landed: Option<f64>,
     /// Recalls that did not land on this trip: not offered again.
     disabled: BTreeSet<Recall>,
     /// Where portals stand that no walk reaches from the land the trip walked on (a portal on a
@@ -1016,10 +1050,17 @@ struct Trip {
     leave_stance: bool,
     /// Casts of the recall being waited for.
     casts: u32,
+    /// Recalls used again on this trip after one did not land: a use the server would not take
+    /// just then (the character still swinging, say) is no reason to give the recall up.
+    recall_retries: u32,
+    /// Earliest retry after a busy reply to this step's recall item.
+    busy_recall: Option<BusyGem>,
     /// The player said yes to handing a token back on this trip.
     confirmed: bool,
     /// The route the walk waits for: the job, and where it was asked toward.
     walking: Option<(u64, Position)>,
+    /// A walk whose starting position is still settling.
+    landing: Option<Landing>,
     /// The places a stopped walk took out were put back for this walk: no route even so.
     unblocked: bool,
     /// The route on from the end of the one being followed, which ends at a window's edge,
@@ -1157,6 +1198,9 @@ const GIVE_WAIT: f64 = 5.0;
 const GIVES: u32 = 4;
 /// Casts of one recall that may fizzle before it is given up.
 const MAX_CASTS: u32 = 4;
+/// Recalls a trip uses again after one did not land, before the next that does not land is given
+/// up.
+const RECALL_RETRIES: u32 = 2;
 
 /// Seconds since 1970 by the wall clock, for when knowledge was confirmed.
 fn unix_now() -> u64 {
@@ -1335,7 +1379,16 @@ pub fn planner(
             land_statics: placements,
         },
         NavConfig::default(),
-    );
+    )
+    // A journey can walk through blocks far from both ends. Terrain is read on demand, but
+    // a building is invisible to the planner until the land has taken in its cells.
+    .with_tile_loader(|source, block| {
+        if source.land.holds_rooms_of(block) {
+            return false;
+        }
+        source.land.load_block_cells(block);
+        source.land.holds_rooms_of(block)
+    });
     Ok(match tiles {
         Some(dir) => nav.with_tile_store(Box::new(CacheTiles::for_store(dir, store))),
         None => nav,
@@ -1751,7 +1804,9 @@ impl Travel {
         // route next leaves the ground; along the walks planned, in short steps. While the walk
         // or the journey is planned again, the way it was following.
         let mut way = t.followed_way();
-        let replanning = t.walking.is_some() || matches!(t.step, Some(Step::Planning { .. }));
+        let replanning = t.walking.is_some()
+            || t.landing.is_some()
+            || matches!(t.step, Some(Step::Planning { .. }));
         if t.follower.is_none() && replanning {
             way.clone_from(&t.held);
         }
@@ -1834,20 +1889,27 @@ impl Travel {
         true
     }
 
-    /// Hand the planning the objects in the world, when they have changed since it was last
-    /// handed them.
-    /// Whether the walk keeps off `o`: anything but a portal, and a portal only where neither the
-    /// body (where it stood as the objects were last set) nor where a walk of the journey goes is
-    /// within [`PORTAL_KEPT_NEAR`] of it. A portal the journey takes, or one the body stands at,
-    /// is no obstacle.
+    /// Keep portals in the walk's obstacles unless the character starts or
+    /// ends in their clearance, or the journey takes them. Walking to a
+    /// player just beyond an entrance must go around that entrance.
     fn kept_off(&self, o: &WorldObstacle) -> bool {
         if o.obstacle.kind != ObstacleKind::Portal {
             return true;
         }
         let q = global(&o.obstacle.position);
+        let clearance = std::cell::LazyCell::new(|| {
+            let body: &[reach::BodySphere] = if self.body.is_empty() {
+                &reach::HUMAN_BODY
+            } else {
+                &self.body
+            };
+            let measured = reach::reach(&o.obstacle.setup, o.obstacle.scale, body);
+            measured.max(PORTAL_FALLBACK_REACH) + PORTAL_MARGIN
+        });
         let near = |p: &Position| {
             let g = global(p);
-            hypotf(g.x - q.x, g.y - q.y) < PORTAL_KEPT_NEAR && (g.z - q.z).abs() < 3.0
+            let d = hypotf(g.x - q.x, g.y - q.y);
+            (g.z - q.z).abs() < 3.0 && d < PORTAL_LOOK && d < *clearance
         };
         if self.body_at.as_ref().is_some_and(near) {
             return false;
@@ -1876,6 +1938,7 @@ impl Travel {
             .any(|p| near(&p))
     }
 
+    /// Hand the planner the current obstacles when the set changes.
     fn send_obstacles(&mut self) {
         let kept: Vec<Obstacle> = self
             .obstacles
@@ -2614,6 +2677,7 @@ impl Travel {
             t.hold_way();
             t.follower = None;
             t.walking = None;
+            t.landing = None;
             t.ahead = None;
             t.step = Some(Step::Planning { job, reason });
         }
@@ -2978,6 +3042,8 @@ impl Travel {
 
     fn set_step(&mut self, step: Step) {
         if let Some(t) = self.trip.as_mut() {
+            t.landing = None;
+            t.busy_recall = None;
             t.step = Some(step);
         }
     }
@@ -3417,6 +3483,7 @@ impl Travel {
             t.hold_way();
             t.follower = None;
             t.walking = Some((id, *to));
+            t.landing = None;
             t.ahead = None;
         }
     }
@@ -3434,13 +3501,15 @@ impl Travel {
             Ok((path, last)) => {
                 tracing::info!(
                     target: "travel",
-                    "route: {:.1} m, {} waypoints, {} cells, from {:08X} {:?}{}, planned in \
-                     {ms:.0} ms",
+                    "route: {:.1} m, {} waypoints, {} cells, from {:08X} {:?} toward {:08X} \
+                     {:?}{}, planned in {ms:.0} ms",
                     path.length(),
                     path.waypoints.len(),
                     path.cells().len(),
                     here.cell.0,
                     here.frame.origin,
+                    to.cell.0,
+                    to.frame.origin,
                     if last { "" } else { " (to the window's edge)" }
                 );
                 self.follow_route(path, last);
@@ -3528,6 +3597,15 @@ impl Travel {
                     t.unblocked = true;
                     if let Some(planning) = self.planning.as_mut() {
                         planning.ask(Job::Unblock);
+                    }
+                    if e == NoPath::NoStandingPlace(dereth_navigation::End::Start) {
+                        t.landing = Some(Landing {
+                            toward: to,
+                            height: here.frame.origin.z,
+                            changed: self.now,
+                            deadline: self.now + 2.0,
+                        });
+                        return;
                     }
                     self.walk_toward(here, &to, out);
                     return;
@@ -3643,7 +3721,10 @@ impl Travel {
     /// The step that waits for what `what` started to land, from `before`.
     fn wait(&self, what: Awaited, before: &Position) -> Step {
         let wait = match what {
-            Awaited::Portal(_) | Awaited::WalkedInto(_) | Awaited::Elsewhere => PORTAL_WAIT,
+            Awaited::Portal(_)
+            | Awaited::WalkedInto(_)
+            | Awaited::RetryPortal(..)
+            | Awaited::Elsewhere => PORTAL_WAIT,
             Awaited::Recall(_) | Awaited::HandBack(_) => RECALL_WAIT,
         };
         Step::Wait {
@@ -3981,6 +4062,7 @@ impl Travel {
         }
         self.hand_backs.clone_from(&input.hand_backs);
         self.answer = input.answer;
+        self.update_busy_gem(input.cooling);
         self.token = match self.trip.as_ref().and_then(|t| t.step.as_ref()) {
             Some(Step::HandBack { hand_back, .. }) => (input.holds)(&hand_back.token),
             _ => None,
@@ -4009,7 +4091,7 @@ impl Travel {
         let Some(p) = input.at else {
             return out;
         };
-        if self.notice(&p, input.portal_refused, &mut out) {
+        if self.notice(&p, input.idle, input.portal_refused, &mut out) {
             return out;
         }
         let Some(t) = self.trip.as_ref() else {
@@ -4045,8 +4127,24 @@ impl Travel {
     /// What the body did since the last step, before the journey's frame: a portal's refusal the
     /// server sent (`refused`), the ground walked, and a teleport, by a jump of a teleport's
     /// length or a set-down where a portal the body stood beside sends. Answers whether the step
-    /// ends here: a refusal dealt with, or no journey.
-    fn notice(&mut self, p: &Position, refused: Option<u32>, out: &mut Vec<TravelCommand>) -> bool {
+    /// ends here: a refusal dealt with, a trip waiting for a landing, or no journey.
+    fn notice(
+        &mut self,
+        p: &Position,
+        idle: bool,
+        refused: Option<u32>,
+        out: &mut Vec<TravelCommand>,
+    ) -> bool {
+        // Login and portal space can report a position before the server accepts item uses.
+        // Start a new journey at the landing. An ongoing one still needs to see the jump.
+        if !idle
+            && self
+                .trip
+                .as_ref()
+                .is_some_and(|t| t.journey.is_none() && t.step.is_none())
+        {
+            return true;
+        }
         if let Some(code) = refused {
             if self.portal_refused(p, code, out) {
                 return true;
@@ -4132,6 +4230,13 @@ impl Travel {
 
     /// One frame of carrying the journey out.
     fn trip_frame(&mut self, p: &Position, idle: bool, out: &mut Vec<TravelCommand>) {
+        if let Some(landing) = self.trip.as_mut().and_then(|t| t.landing.as_mut()) {
+            if idle && landing.ready(self.now, p.frame.origin.z) {
+                let to = landing.toward;
+                self.walk_toward(p, &to, out);
+            }
+            return;
+        }
         let Some(step) = self.trip.as_ref().and_then(|t| t.step.clone()) else {
             return;
         };
@@ -4214,6 +4319,12 @@ impl Travel {
         self.follow(p, out);
     }
 
+    fn update_busy_gem(&mut self, cooling: &dyn Fn(ObjectId) -> bool) {
+        if let Some(gem) = self.trip.as_mut().and_then(|t| t.busy_recall.as_mut()) {
+            gem.cooling = cooling(gem.item);
+        }
+    }
+
     fn wait_frame(
         &mut self,
         p: &Position,
@@ -4223,7 +4334,30 @@ impl Travel {
         out: &mut Vec<TravelCommand>,
     ) {
         let since = watch.since;
-        let outcome = watch.update(p, idle, self.wall);
+        let mut outcome = watch.update(p, idle, self.wall);
+        let busy = matches!(what, Awaited::Recall(_))
+            && matches!(outcome, TeleportOutcome::Waiting)
+            && idle
+            && self
+                .trip
+                .as_ref()
+                .and_then(|t| t.busy_recall.as_ref())
+                .is_some_and(|gem| !gem.cooling && self.wall >= gem.retry_at)
+            && global_distance(p, &watch.before) < 1.0;
+        if busy {
+            outcome = TeleportOutcome::Refused;
+        }
+        if let Awaited::Recall(recall) = what {
+            if !matches!(outcome, TeleportOutcome::Landed(_))
+                && self
+                    .trip
+                    .as_ref()
+                    .is_some_and(|t| t.disabled.contains(recall))
+            {
+                self.recall_failed(p, *recall, "server refused the command", out);
+                return;
+            }
+        }
         // Every ten seconds of waiting, say what the wait sees.
         if ((self.wall - since) / 10.0).floor() > ((self.wall_before - since) / 10.0).floor() {
             tracing::info!(
@@ -4235,12 +4369,23 @@ impl Travel {
         }
         let id = self.trip.as_ref().map_or(0, |t| t.id);
         match outcome {
-            TeleportOutcome::Waiting => {}
+            TeleportOutcome::Waiting => {
+                if let Awaited::RetryPortal(s, due) = what {
+                    if idle && self.wall >= *due {
+                        self.retry_portal(p, s, out);
+                    }
+                }
+            }
             TeleportOutcome::Landed(p) => {
                 // Set down somewhere new: a portal no walk reached from where the body was may be
                 // a walk away from here.
                 if let Some(t) = self.trip.as_mut() {
                     t.unwalkable.clear();
+                    t.portal_landed = matches!(
+                        what,
+                        Awaited::Portal(_) | Awaited::WalkedInto(_) | Awaited::RetryPortal(..)
+                    )
+                    .then_some(self.wall);
                 }
                 let t = unix_now();
                 let name = self.character.name.clone();
@@ -4292,7 +4437,7 @@ impl Travel {
                             }
                         }
                     }
-                    Awaited::WalkedInto(s) => {
+                    Awaited::WalkedInto(s) | Awaited::RetryPortal(s, _) => {
                         tracing::info!(
                             target: "travel",
                             "walked into portal {:?}, which sent the character to {:08X} {:?}; \
@@ -4361,7 +4506,11 @@ impl Travel {
                 self.start_leg(&p, out);
             }
             TeleportOutcome::Refused => {
-                let reason = format!("no teleport within {:.0} s of the use", self.wall - since);
+                let reason = if busy {
+                    String::from("the character was busy")
+                } else {
+                    format!("no teleport within {:.0} s of the use", self.wall - since)
+                };
                 match what {
                     Awaited::Portal(s) => {
                         tracing::warn!(
@@ -4390,12 +4539,35 @@ impl Travel {
                         }
                         self.carry_on(p, out, Some(format!("portal {} refused", s.name)));
                     }
-                    Awaited::Recall(recall) => self.recall_failed(p, *recall, &reason, out),
+                    Awaited::Recall(recall) => {
+                        let again = self
+                            .trip
+                            .as_mut()
+                            .filter(|t| {
+                                t.recall_retries < RECALL_RETRIES
+                                    && t.busy_recall.as_ref().is_none_or(|gem| !gem.cooling)
+                            })
+                            .map(|t| {
+                                t.recall_retries += 1;
+                                t.step = None;
+                            })
+                            .is_some();
+                        if again {
+                            tracing::info!(
+                                target: "travel",
+                                "recall {} did not land ({reason}); using it again",
+                                recall.word()
+                            );
+                            self.start_leg(p, out);
+                        } else {
+                            self.recall_failed(p, *recall, &reason, out);
+                        }
+                    }
                     Awaited::HandBack(name) => {
                         tracing::warn!(target: "travel", "{name} sent the character nowhere ({reason})");
                         self.end(out, Some(p), Some("not_sent_on"));
                     }
-                    Awaited::WalkedInto(_) | Awaited::Elsewhere => {
+                    Awaited::WalkedInto(_) | Awaited::RetryPortal(..) | Awaited::Elsewhere => {
                         if let Some(trip) = self.trip.as_mut() {
                             trip.step = None;
                         }
@@ -4461,8 +4633,8 @@ impl Travel {
 
     /// The server refused a portal with `code` while the body used it or walked into it: the
     /// journey does without it, saying why, and a refusal that lasts is kept for the character so
-    /// later journeys do too. A passing one ends the journey. Answers whether it was such a
-    /// refusal, for a portal the journey was taking.
+    /// later journeys do too. If this trip just landed and the next portal reports a cooldown,
+    /// wait for the balance and retry once. Other passing refusals end the journey.
     fn portal_refused(&mut self, p: &Position, code: u32, out: &mut Vec<TravelCommand>) -> bool {
         let Some((reason, lasting)) = portal_refusal(code) else {
             return false;
@@ -4479,8 +4651,14 @@ impl Travel {
             })
         };
         let portal = match &t.step {
+            // A collision and an explicit use can both be refused. Keep
+            // the original deadline until we actually retry the portal.
             Some(Step::Wait {
-                what: Awaited::Portal(s) | Awaited::WalkedInto(s),
+                what: Awaited::RetryPortal(..),
+                ..
+            }) if code == 0x04A7 => return true,
+            Some(Step::Wait {
+                what: Awaited::Portal(s) | Awaited::WalkedInto(s) | Awaited::RetryPortal(s, _),
                 ..
             }) => Some(s.clone()),
             Some(Step::Walk { .. } | Step::Approach { .. }) => t
@@ -4498,6 +4676,14 @@ impl Travel {
             return false;
         };
         let id = t.id;
+        // Only wait after an explicit refusal. Empyrean measures 3.5 s from
+        // the end of portal space, including time spent walking. Allow a
+        // quarter second for the landing acknowledgment to reach the server.
+        let retry = t
+            .portal_landed
+            .map(|at| at + 3.75)
+            .filter(|due| code == 0x04A7 && self.wall < *due)
+            .map(|due| self.wait(Awaited::RetryPortal(portal.clone(), due), p));
         tracing::warn!(
             target: "travel",
             "portal {:?} refused the character: {reason}",
@@ -4521,9 +4707,16 @@ impl Travel {
             return true;
         };
         t.stats.refusals += 1;
+        t.follower = None;
+        if let Some(wait) = retry {
+            t.portal_landed = None;
+            t.landing = None;
+            t.walking = None;
+            t.step = Some(wait);
+            return true;
+        }
         t.stats.replans += 1;
         t.step = None;
-        t.follower = None;
         if !lasting {
             self.end(out, Some(p), Some(&reason));
         } else if t.stats.replans > MAX_REPLANS {
@@ -4536,6 +4729,26 @@ impl Travel {
             );
         }
         true
+    }
+
+    /// Walking into a portal can trigger a refusal before the walking leg
+    /// ends. Retry only that portal, then plan from the actual landing.
+    fn retry_portal(&mut self, p: &Position, s: &PortalSighting, out: &mut Vec<TravelCommand>) {
+        let Some(seen) = self.portal_near(&s.position, 2.0).filter(|seen| {
+            let at = &seen.sighting;
+            at.name == s.name
+                && at.wcid.zip(s.wcid).is_none_or(|(a, b)| a == b)
+                && global_distance(p, &at.position) <= PORTAL_REACH + 3.0
+        }) else {
+            if let Some(t) = self.trip.as_mut() {
+                t.step = None;
+            }
+            self.carry_on(p, out, Some(format!("lost sight of portal {}", s.name)));
+            return;
+        };
+        tracing::info!(target: "travel", "retrying portal {:?} after the last landing", s.name);
+        out.push(TravelCommand::Use(seen.id));
+        self.set_step(self.wait(Awaited::WalkedInto(seen.sighting.clone()), p));
     }
 
     /// Use the portal standing at `portal`, or learn that none stands there.
@@ -4676,6 +4889,8 @@ impl Travel {
                 // Where the body stopped is no way through, whatever the floor says: the route is
                 // planned again round it.
                 let toward = f.path().waypoints.get(waypoint).map(|w| w.position);
+                let last = f.path().waypoints.len().saturating_sub(1);
+                let refined_legs = f.refined_legs;
                 if let (Some(planning), Some(toward)) = (self.planning.as_mut(), toward) {
                     planning.ask(Job::Block { at: *p, toward });
                 }
@@ -4686,11 +4901,12 @@ impl Travel {
                 }
                 tracing::warn!(
                     target: "travel",
-                    "stuck at {:08X} {:?} facing {:.0} on the way to waypoint {waypoint}; \
-                     near: {:?}",
+                    waypoint_position = ?toward.map(|w| (w.cell, w.frame.origin)),
+                    refined_legs,
+                    "stuck at {:08X} {:?} facing {facing:.0} on the way to waypoint \
+                     {waypoint}/{last}, nearby live objects {:?}",
                     p.cell.0,
                     p.frame.origin,
-                    dereth_primitives::frame::get_heading(&p.frame),
                     self.near(p, 4.0)
                 );
                 if give_up {
@@ -4850,6 +5066,7 @@ impl Trip {
             tried_again: BTreeSet::new(),
             lever_goes: BTreeMap::new(),
             drop_replanned: false,
+            portal_landed: None,
             disabled: BTreeSet::new(),
             unwalkable: Vec::new(),
             route_dirty: None,
@@ -4859,8 +5076,11 @@ impl Trip {
             last: None,
             leave_stance: false,
             casts: 0,
+            recall_retries: 0,
+            busy_recall: None,
             confirmed: false,
             walking: None,
+            landing: None,
             unblocked: false,
             ahead: None,
             held: Vec::new(),
@@ -5060,6 +5280,208 @@ mod tests {
         assert!(out.iter().any(
             |c| matches!(c, TravelCommand::Ask(q) if q.starts_with("Leave the Training Academy"))
         ));
+    }
+
+    /// Behaviour: plugins.nav.a-characters-recalls-are-learned-where-they-land
+    #[test]
+    fn a_denied_command_replans_at_once_without_disabling_gems_or_unrelated_commands() {
+        let here = Position::new(CellId(0x5A48_01B5), Frame::new(Vec3::ZERO, Quat::IDENTITY));
+        let goal = Position::new(CellId(0x8A02_0100), Frame::new(Vec3::ZERO, Quat::IDENTITY));
+        for (recall, code, refused, market) in [
+            (Recall::Lifestone, 0x055D, true, true),
+            (Recall::House, 0x047F, true, false),
+            (Recall::Lifestone, 0x047F, false, false),
+            (Recall::Spell(5175), 0x055D, false, false),
+        ] {
+            let mut travel = Travel::new(StoreFiles::default());
+            travel.planning = Some(Planning::held());
+            let mut trip = Trip::new(
+                1,
+                Purpose::Go,
+                TravelTarget::Place(goal),
+                TravelAllow::default(),
+                0.0,
+                0.0,
+            );
+            trip.goal = Some(goal);
+            travel.trip = Some(trip);
+            let mut out = Vec::new();
+            let gem = matches!(recall, Recall::Spell(_)).then_some(ObjectId(0x8116_87A8));
+            travel.start_recall(&here, recall, gem, &mut out);
+            let Some(Step::Wait { what, watch }) =
+                travel.trip.as_ref().and_then(|t| t.step.clone())
+            else {
+                panic!("expected a pending recall");
+            };
+            travel.server_errors(&[code], 0.0, "Hunter");
+            out.clear();
+            travel.wait_frame(&here, true, &what, &watch, &mut out);
+            let trip = travel.trip.as_ref().unwrap();
+            assert_eq!(trip.stats.replans, u32::from(refused), "{recall:?}");
+            assert_eq!(trip.disabled.contains(&recall), refused);
+            assert_eq!(trip.disabled.contains(&Recall::Marketplace), market);
+            assert!(!trip.disabled.contains(&Recall::Spell(5175)));
+            assert_eq!(trip.recall_retries, 0);
+        }
+    }
+
+    fn pending_gem() -> (Travel, Position, Position, ObjectId) {
+        let place = |cell: u32, x: f32, y: f32| {
+            Position::new(
+                CellId(cell),
+                Frame::new(Vec3::new(x, y, 0.0), Quat::IDENTITY),
+            )
+        };
+        let here = place(0x5A48_01B5, 10.0, -20.0);
+        let hub = place(0x8A02_0100, 5.0, -5.0);
+        let bot = place(0x8A02_0110, 20.0, -5.0);
+        let gem = ObjectId(0x8116_87A8);
+        let journey = Journey {
+            legs: vec![
+                Leg::Teleport {
+                    teleport: dereth_navigation::Teleport {
+                        recall: Recall::Spell(5175),
+                        name: String::from("Facility Hub Portal Gem"),
+                        item: Some(gem),
+                        to: hub,
+                        mana: 0,
+                    },
+                },
+                Leg::Walk { to: bot },
+            ],
+            seconds: 60.0,
+        };
+        let mut travel = Travel::new(StoreFiles::default());
+        travel.planning = Some(Planning::held());
+        let mut trip = Trip::new(
+            1,
+            Purpose::Go,
+            TravelTarget::Place(bot),
+            TravelAllow::default(),
+            0.0,
+            0.0,
+        );
+        trip.goal = Some(bot);
+        travel.trip = Some(trip);
+        let uses = |out: &[TravelCommand]| {
+            out.iter()
+                .filter(|c| matches!(c, TravelCommand::Use(o) if *o == gem))
+                .count()
+        };
+        let mut out = Vec::new();
+        travel.planned(&here, Some(bot), Some((journey, 5.0)), None, None, &mut out);
+        assert_eq!(uses(&out), 1, "{out:?}");
+        (travel, here, hub, gem)
+    }
+
+    /// Behaviour: plugins.nav.a-characters-recalls-are-learned-where-they-land
+    #[test]
+    fn a_busy_reply_retries_a_recall_gem_promptly_only_if_still_at_the_origin_and_idle() {
+        for (case, code, received, idle, landed, retry) in [
+            ("busy", 29, 0.3, true, false, true),
+            ("late", 29, 7.0, true, false, false),
+            ("other", 31, 0.3, true, false, false),
+            ("portaling", 29, 0.3, false, false, false),
+            ("landed", 29, 0.3, true, true, false),
+        ] {
+            let (mut travel, here, hub, gem) = pending_gem();
+            travel.wall = received;
+            travel.server_errors(&[code, code], received, "Hunter");
+            let Some(Step::Wait { what, watch }) =
+                travel.trip.as_ref().and_then(|t| t.step.clone())
+            else {
+                panic!("waiting on the gem");
+            };
+            let mut out = Vec::new();
+            travel.wait_frame(&here, true, &what, &watch, &mut out);
+            assert!(
+                out.is_empty(),
+                "the last action needs time to finish: {out:?}"
+            );
+            travel.wall += 3.0;
+            travel.wait_frame(
+                if landed { &hub } else { &here },
+                idle,
+                &what,
+                &watch,
+                &mut out,
+            );
+            let uses = out
+                .iter()
+                .filter(|c| matches!(c, TravelCommand::Use(o) if *o == gem))
+                .count();
+            assert_eq!(uses, usize::from(retry), "{case}: {out:?}");
+            if retry {
+                let trip = travel.trip.as_ref().unwrap();
+                assert_eq!(trip.recall_retries, 1);
+                let Some(Step::Wait { what, watch }) = trip.step.clone() else {
+                    panic!("waiting on the retry")
+                };
+                out.clear();
+                travel.wall += 5.0;
+                travel.wait_frame(&here, true, &what, &watch, &mut out);
+                assert!(out.is_empty(), "a reply cannot reject a second attempt");
+            }
+        }
+    }
+
+    /// Behaviour: plugins.nav.a-characters-recalls-are-learned-where-they-land
+    #[test]
+    fn a_busy_recall_item_waits_for_the_server_to_lift_its_cooldown() {
+        for clears in [true, false] {
+            let (mut travel, here, _, gem) = pending_gem();
+            travel.server_errors(&[29], 0.0, "Hunter");
+            let Some(Step::Wait { what, watch }) =
+                travel.trip.as_ref().and_then(|t| t.step.clone())
+            else {
+                panic!("waiting on the gem");
+            };
+            let mut out = Vec::new();
+            travel.update_busy_gem(&|id| id == gem);
+            travel.wall = watch.since + 30.0;
+            travel.wait_frame(&here, true, &what, &watch, &mut out);
+            assert!(out.is_empty(), "{out:?}");
+            travel.update_busy_gem(&|id| !clears && id == gem);
+            travel.wall += if clears { 0.25 } else { RECALL_WAIT };
+            travel.wait_frame(&here, true, &what, &watch, &mut out);
+            assert_eq!(
+                out.iter()
+                    .any(|c| matches!(c, TravelCommand::Use(id) if *id == gem)),
+                clears,
+                "{out:?}"
+            );
+        }
+    }
+
+    /// A recall gem used while the character is still busy (the last swing of a fight) is not
+    /// taken: it is used again, twice, before the journey gives it up.
+    #[test]
+    fn a_recall_gem_that_does_not_land_is_used_again_before_it_is_given_up() {
+        let (mut travel, here, _, gem) = pending_gem();
+        let uses = |out: &[TravelCommand]| {
+            out.iter()
+                .filter(|c| matches!(c, TravelCommand::Use(o) if *o == gem))
+                .count()
+        };
+        for n in 1..=3 {
+            let Some(Step::Wait { what, watch }) =
+                travel.trip.as_ref().and_then(|t| t.step.clone())
+            else {
+                panic!("waiting on the gem ({n})");
+            };
+            travel.wall = watch.since + RECALL_WAIT + 1.0;
+            let mut out = Vec::new();
+            travel.wait_frame(&here, true, &what, &watch, &mut out);
+            if n < 3 {
+                assert_eq!(uses(&out), 1, "used again ({n}): {out:?}");
+            } else {
+                assert_eq!(uses(&out), 0, "given up: {out:?}");
+                assert!(travel
+                    .trip
+                    .as_ref()
+                    .is_none_or(|t| t.disabled.contains(&Recall::Spell(5175))));
+            }
+        }
     }
 
     #[test]
@@ -5362,6 +5784,43 @@ mod tests {
                 Ok((through_the_door(), true))
             }
         }
+    }
+
+    /// Behaviour: plugins.nav.a-walk-keeps-off-a-portal-it-is-not-taking
+    #[test]
+    fn a_walk_to_a_player_beyond_a_portal_keeps_the_entrance_out_of_the_way() {
+        use at_a_door::at;
+        let mut travel = Travel::new(StoreFiles::default());
+        let mut trip = Trip::new(
+            1,
+            Purpose::Go,
+            TravelTarget::Place(at(26.0)),
+            TravelAllow::default(),
+            0.0,
+            0.0,
+        );
+        trip.goal = Some(at(26.0));
+        trip.walking = Some((1, at(26.0)));
+        travel.trip = Some(trip);
+        let entrance = WorldObstacle {
+            obstacle: Obstacle {
+                id: ObjectId(7),
+                position: at(21.5),
+                setup: Arc::new(SetupGeometry::default()),
+                scale: 1.0,
+                kind: ObstacleKind::Portal,
+            },
+            name: String::from("Tusker Barracks"),
+        };
+        // A buffbot stands 4.5 m beyond the entrance. Even a replan
+        // from five meters in front must keep the portal as an obstacle.
+        for x in [0.0, 16.5] {
+            travel.body_at = Some(at(x));
+            assert!(travel.kept_off(&entrance), "from {x}");
+        }
+        // The same journey can deliberately go to the entrance instead.
+        travel.trip.as_mut().unwrap().step = Some(Step::Approach { portal: at(21.5) });
+        assert!(!travel.kept_off(&entrance));
     }
 
     /// A walk keeps off the portals it is not taking: of three in sight, the one beside its way is
@@ -6434,6 +6893,30 @@ mod tests {
         }
     }
 
+    /// Behaviour: plugins.nav.a-characters-recalls-are-learned-where-they-land
+    #[test]
+    fn travel_asked_for_in_portal_space_begins_at_the_landing() {
+        let hall = courtyard::at(0x8602_0273, 70.0, -40.0);
+        let shop = courtyard::at(0x8602_032A, 70.7, -59.1);
+        let mut travel = Travel::new(StoreFiles::default());
+        travel.trip = Some(Trip::new(
+            1,
+            Purpose::Go,
+            TravelTarget::Place(hall),
+            TravelAllow::default(),
+            0.0,
+            0.0,
+        ));
+        let mut out = Vec::new();
+        assert!(travel.notice(&hall, false, None, &mut out));
+        assert!(travel.trip.as_ref().unwrap().last.is_none());
+        assert!(!travel.notice(&shop, true, None, &mut out));
+        let trip = travel.trip.as_ref().unwrap();
+        assert_eq!(trip.last, Some(shop));
+        assert_eq!(trip.stats.walked, 0.0);
+        assert!(out.is_empty());
+    }
+
     /// Behaviour: none (the travel's own handling of the server's word)
     /// The server refuses the Courtyard, saying a quest is wanted: the journey does without it at
     /// once and says why, and the character's later journeys leave it out, saying why, while
@@ -6444,7 +6927,7 @@ mod tests {
         let hall = courtyard::at(0x8602_0273, 70.0, -40.0);
         let mut out = Vec::new();
         // In the portal on the walk to it: the server's word arrives.
-        assert!(travel.notice(&hall, Some(0x0474), &mut out));
+        assert!(travel.notice(&hall, true, Some(0x0474), &mut out));
         let why = "You must complete a quest to interact with that portal.";
         assert!(
             travel.events.iter().any(|e| matches!(
@@ -6513,6 +6996,70 @@ mod tests {
         );
     }
 
+    /// Behaviour: plugins.nav.a-journey-reaches-land-walled-off-from-here-through-the-portal-that-leads-in
+    #[test]
+    fn a_second_portal_waits_only_the_remainder_of_the_cooldown_after_a_refusal() {
+        let hall = courtyard::portal().from;
+        let before = courtyard::at(0x8602_0273, 30.0, -40.0);
+        let second = ObjectId(0x8000_9765);
+        for already_through in [false, true] {
+            let mut travel = courtyard::journey("+Climber");
+            travel.sighted.push(PortalSeen {
+                id: second,
+                sighting: courtyard::sighting(),
+            });
+            let mut first = courtyard::sighting();
+            first.name = "First portal".into();
+            first.position = before;
+            first.wcid = None;
+            let mut out = Vec::new();
+            travel.wall = 10.0;
+            let what = Awaited::WalkedInto(first);
+            let Step::Wait { watch, .. } = travel.wait(what.clone(), &before) else {
+                unreachable!()
+            };
+            travel.wait_frame(&hall, true, &what, &watch, &mut out);
+            // Take up the walk from the first landing to the second portal.
+            let walk = courtyard::journey("+Climber").trip.unwrap();
+            let trip = travel.trip.as_mut().unwrap();
+            trip.journey = walk.journey;
+            trip.leg = walk.leg;
+            trip.step = walk.step;
+            trip.last = Some(hall);
+            assert_eq!(trip.stats.portal_uses, 1);
+            travel.wall = 12.6;
+            out.clear();
+            assert!(travel.notice(&hall, true, Some(0x04A7), &mut out));
+            assert!(travel.trip.is_some(), "still waiting on the second portal");
+            // Collision and the explicit use can get separate replies.
+            assert!(travel.notice(&hall, true, Some(0x04A7), &mut out));
+            assert_eq!(travel.trip.as_ref().unwrap().stats.refusals, 1);
+            let uses = |out: &[TravelCommand]| {
+                out.iter()
+                    .filter(|c| matches!(c, TravelCommand::Use(id) if *id == second))
+                    .count()
+            };
+            travel.wall = 13.4;
+            travel.trip_frame(&hall, true, &mut out);
+            assert_eq!(uses(&out), 0);
+            travel.wall = 13.9;
+            let position = if already_through {
+                courtyard::portal().to.unwrap()
+            } else {
+                hall
+            };
+            travel.trip_frame(&position, true, &mut out);
+            assert_eq!(uses(&out), usize::from(!already_through));
+            if already_through {
+                assert_eq!(travel.trip.as_ref().unwrap().stats.portal_uses, 2);
+            } else {
+                // A second refusal, with no new landing, follows the ordinary failure path.
+                assert!(travel.notice(&hall, true, Some(0x04A7), &mut out));
+                assert!(travel.trip.is_none());
+            }
+        }
+    }
+
     /// Behaviour: none (the travel's own handling of the server's word)
     /// A refusal that passes (teleported too recently) ends the journey at once, saying so, and
     /// keeps nothing against the portal; a word that is no portal's refusal is let be.
@@ -6521,9 +7068,9 @@ mod tests {
         let mut travel = courtyard::journey("+Climber");
         let hall = courtyard::at(0x8602_0273, 70.0, -40.0);
         let mut out = Vec::new();
-        assert!(!travel.notice(&hall, Some(crate::travel::FIZZLED), &mut out));
+        assert!(!travel.notice(&hall, true, Some(crate::travel::FIZZLED), &mut out));
         assert!(travel.trip.is_some());
-        assert!(travel.notice(&hall, Some(0x04A7), &mut out));
+        assert!(travel.notice(&hall, true, Some(0x04A7), &mut out));
         assert_eq!(
             courtyard::failed(&travel).as_deref(),
             Some("You have been teleported too recently!")
@@ -6552,7 +7099,7 @@ mod tests {
         );
         let landed = courtyard::at(0x8602_021E, 50.0, -54.0);
         let mut out = Vec::new();
-        assert!(!travel.notice(&landed, None, &mut out));
+        assert!(!travel.notice(&landed, true, None, &mut out));
         let t = travel.trip.as_ref().expect("the journey");
         assert!(
             matches!(
@@ -6941,6 +7488,87 @@ mod tests {
         );
     }
 
+    /// Behaviour: plugins.nav.a-journey-reaches-land-walled-off-from-here-through-the-portal-that-leads-in
+    #[test]
+    fn a_portal_landing_above_the_ground_saves_the_walk_retry_for_the_bottom_of_the_fall() {
+        let mut walk = at_a_door::Walk::new();
+        let travel = &mut walk.travel;
+        let t = travel.trip.as_mut().expect("journey");
+        t.follower = None;
+        t.stats.portal_uses = 1;
+        let to = at_a_door::at(9.0);
+        let mut here = at_a_door::at(0.0);
+        here.frame.origin.z = 1.7;
+        let mut out = Vec::new();
+        travel.walked(
+            &here,
+            to,
+            Err(NoPath::NoStandingPlace(dereth_navigation::End::Start)),
+            0.0,
+            &mut out,
+        );
+        for (now, z) in [(0.0, 1.7), (0.1, 1.5), (0.3, 1.1), (0.5, 0.4), (0.6, 0.0)] {
+            travel.now = now;
+            here.frame.origin.z = z;
+            travel.trip_frame(&here, true, &mut out);
+            assert!(
+                travel
+                    .trip
+                    .as_ref()
+                    .expect("still traveling")
+                    .walking
+                    .is_none(),
+                "planned at height {z}"
+            );
+        }
+        travel.now = 0.9;
+        travel.trip_frame(&here, true, &mut out);
+        let (_, toward) = travel
+            .trip
+            .as_mut()
+            .unwrap()
+            .walking
+            .take()
+            .expect("route from the ground");
+        assert_eq!(toward, to);
+        assert_eq!(travel.body_at, Some(here));
+        travel.walked(
+            &here,
+            to,
+            Ok((at_a_door::round_the_door(), true)),
+            0.0,
+            &mut out,
+        );
+        assert!(travel.trip.as_ref().unwrap().follower.is_some());
+    }
+
+    /// Behaviour: plugins.nav.a-journey-reaches-land-walled-off-from-here-through-the-portal-that-leads-in
+    #[test]
+    fn a_walk_without_a_floor_still_ends_after_one_retry_even_if_the_height_keeps_changing() {
+        let mut walk = at_a_door::Walk::new();
+        let travel = &mut walk.travel;
+        travel.trip.as_mut().unwrap().follower = None;
+        let mut here = at_a_door::at(0.0);
+        let to = at_a_door::at(9.0);
+        let missing = NoPath::NoStandingPlace(dereth_navigation::End::Start);
+        let mut out = Vec::new();
+        travel.walked(&here, to, Err(missing.clone()), 0.0, &mut out);
+        for i in 1..=20 {
+            travel.now = f64::from(i) / 10.0;
+            here.frame.origin.z -= 0.25;
+            travel.trip_frame(&here, true, &mut out);
+        }
+        let (_, toward) = travel
+            .trip
+            .as_mut()
+            .unwrap()
+            .walking
+            .take()
+            .expect("bounded wait");
+        travel.walked(&here, toward, Err(missing), 0.0, &mut out);
+        assert!(travel.trip.is_none());
+    }
+
     /// Behaviour: plugins.nav.a-door-that-will-not-open-ends-the-journey-and-says-so
     #[test]
     fn a_walk_with_no_route_and_no_door_shut_on_it_still_fails_as_no_route() {
@@ -7183,6 +7811,7 @@ mod tests {
                     object,
                     use_of,
                     hand_backs: Vec::new(),
+                    cooling: &|_| false,
                     holds: &holds,
                     answer: None,
                     body: Vec::new(),
@@ -7520,6 +8149,7 @@ mod tests {
                     object: &object,
                     use_of: &|_| None,
                     hand_backs: Vec::new(),
+                    cooling: &|_| false,
                     holds: &holds,
                     answer: None,
                     body: Vec::new(),

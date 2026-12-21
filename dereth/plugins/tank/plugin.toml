@@ -1,7 +1,7 @@
 id = "network.dereth.tank"
 name = "Tank"
-version = "0.4.0"
-api = "0.7"
+version = "0.5.0"
+api = "0.17"
 entry = "main.lua"
 contexts = ["world"]
 description = "An unattended macro in the manner of VTank: walks a route, fights what it meets, loots by a loot profile, salvages and sells what the profile says, heals and rests, gets itself unstuck, and stops, recalls or goes to the vendor when it should."
@@ -10,20 +10,21 @@ license = "MIT"
 
 [permissions]
 "act.interactive" = "Starts and stops when you click or type /tank."
+"session.control" = "Logs the character out when a run stops for good (too many deaths, a corpse given up, a buffbot visit that cannot finish), and says why at the next login."
 "auto.combat" = "Fights the monsters near you."
-"auto.nav" = "Walks your route, to monsters and to corpses, and travels to your route or hunting place through portals and by recalls."
+"auto.nav" = "Walks your route, approaches monsters and corpses, falls back when hurt and travels by portal or recall."
 "auto.loot" = "Takes from your kills' corpses (and, if you say so, your fellows' and others') what your loot profile keeps, salvages or sells."
 "auto.heal" = "Heals you with kits or spells when your health runs low."
 "auto.buff" = "Keeps your buffs up, and casts the recall spell you name when the macro recalls."
 "auto.craft" = "Refills your worn items' mana from mana stones and charges, fills empty stones, salvages what your loot profile salvages, stacks and packs your items, and makes ammunition and healing kits, if you say so."
 "auto.vendor" = "Sells at a vendor what your loot profile sells, and buys your buy list."
 "auto.trade" = "Hands the items your route or meta names to the people it names (a quest step)."
-"chat.send" = "Types the lines your route's chat waypoints hold."
-"messages" = "Reads where the server places your character, for your route's checkpoints."
-"auto.social" = "Recruits into your fellowship whoever tells you xp, and hands its lead on by its vote, if you say so."
+"chat.send" = "Sends your route's chat lines, buff requests and fellowship tells."
+"messages" = "Checks route checkpoints, identifies attackers and counts hits and damage."
+"auto.social" = "Accepts one invitation from a leader you name. Can recruit on xp tells and transfer leadership by vote."
 "auto.support" = "Casts a protection on a player nearby now and then, if you say so (RandomHelperBuffs)."
 "peers.local" = "Tells the Tank in your other clients on this machine, in your own fellow, where you are, your vitals and your debuffs, and hears theirs."
 
 [capabilities]
 required = ["nav.moveto", "ui.window"]
-optional = ["nav.journey", "nav.path", "messages", "peers.local", "ui.hud", "craft.recipes", "status"]
+optional = ["game.data", "nav.sit", "nav.journey", "nav.path", "messages", "peers.local", "ui.hud", "craft.recipes", "status"]

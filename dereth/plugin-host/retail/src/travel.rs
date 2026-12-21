@@ -227,14 +227,14 @@ impl RetailTravel {
         self.travel.request(r);
     }
 
-    /// What the server said since the last frame, as `events`, with the kinds of the chat lines
-    /// it made, the body at `body` and the character named `character`, at `now`: a cast that
+    /// What the server said since the last frame, as `events`, with the chat lines it made (kind
+    /// and text), the body at `body` and the character named `character`, at `now`: a cast that
     /// fizzled (cast again), a portal that would not take the character (done without), and
     /// what a tie or a lifestone said took (the recall it sets, learned).
     pub fn heard(
         &mut self,
         events: &[dereth_client_sdk::net::client_session::SessionEvent],
-        kinds: &[u8],
+        lines: &[(u8, &str)],
         body: Option<&Position>,
         now: f64,
         character: &str,
@@ -252,7 +252,7 @@ impl RetailTravel {
         if let Some(&code) = codes.iter().rev().find(|&&c| portal_refusal(c).is_some()) {
             self.portal_refused = Some(code);
         }
-        self.travel.server_lines(kinds, body, now, character);
+        self.travel.server_lines(lines, body, now, character);
         self.travel.server_errors(&codes, now, character);
     }
 
@@ -425,6 +425,7 @@ impl RetailTravel {
             use_of: &use_of,
             hand_backs,
             holds: &holds,
+            cooling: &|id| feed::cooling(model, id, d.now),
             answer: self.answer.take(),
             body,
             dead: d.dead,

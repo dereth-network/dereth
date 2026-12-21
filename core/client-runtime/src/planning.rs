@@ -1367,6 +1367,112 @@ mod refusal_tests {
         assert_eq!(refused_why(&[]), None);
     }
 
+    /// Behaviour: plugins.nav.a-journey-between-two-parts-of-a-dungeon-takes-the-portal-inside-it
+    /// The owner's hunt in Tusker Barracks (`0x5A48`): the dungeon built round the character as it
+    /// hunts there, then from the land beside its portal, a journey to the cell its portal sets a
+    /// character down in (`0x5A4801B5`, named alone, as `/tank hunt 0x5A4801B5` names it) goes
+    /// through the portal and on to the cell, from beside it or from Facility Hub by the Hub's
+    /// portal of the same name; knowing only the Hub's, which sets the character down outside, no
+    /// journey gets in.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_journey_to_a_cell_of_tusker_barracks_goes_through_its_portal() {
+        let store = Arc::new(dereth_dat::testing::open_store_or_fail());
+        let region = dereth_world_data::landblock::load_region(&store).expect("the region");
+        let land = Arc::new(DatLandSource::new(Arc::clone(&store), &region).expect("the land"));
+        let at = |cell: u32, x: f32, y: f32, z: f32| {
+            Position::new(CellId(cell), Frame::new(Vec3::new(x, y, z), Quat::IDENTITY))
+        };
+        let landing = at(0x5A48_01B5, 40.0, -170.0, 0.005);
+        let portal = PortalEdge {
+            source: dereth_navigation::EdgeSource::Learned,
+            wcid: Some(22661),
+            name: "Tusker Barracks".into(),
+            from: at(0xF07F_0039, 177.07, 15.68, 12.005),
+            to: Some(landing),
+            verified: 0,
+            uses: 1,
+            failures: 0,
+            levels: (None, None),
+            retired: None,
+            requires: Vec::new(),
+            shape: None,
+        };
+        // Facility Hub's portal of the same name, to the land beside the dungeon's.
+        let hub = PortalEdge {
+            wcid: Some(42176),
+            from: at(0x8A02_011E, 80.0, -40.0, -12.05),
+            to: Some(at(0xF07E_0040, 171.613, 188.834, 10.9496)),
+            ..portal.clone()
+        };
+        let mut planning = Planning::in_frame(&land, &store, None).expect("a planner");
+        // Hunting there: the dungeon is built round the character.
+        planning.ask(Job::Prepare(landing));
+        let _ = planning.answers_waited();
+        for (n, from, to) in [
+            (
+                1,
+                at(0xF07F_0039, 170.0, 20.0, 12.0),
+                Goal::Cell(landing.cell),
+            ),
+            (2, at(0xF07F_0039, 170.0, 20.0, 12.0), Goal::Place(landing)),
+            // From the buffbot in Facility Hub, by its portal and then the dungeon's.
+            (
+                3,
+                at(0x8A02_011E, 84.0, -40.0, -12.05),
+                Goal::Cell(landing.cell),
+            ),
+        ] {
+            planning.ask(Job::Journey {
+                id: n,
+                from,
+                to,
+                portals: vec![portal.clone(), hub.clone()],
+                refused: Vec::new(),
+                teleports: Vec::new(),
+                hand_backs: Vec::new(),
+                reach: None,
+                highest_drop: 0.0,
+                falls: None,
+            });
+            match planning.answers_waited().as_slice() {
+                [Answer::Journey {
+                    journey: Some((j, _)),
+                    ..
+                }] => assert!(
+                    j.legs.iter().any(|l| matches!(
+                        l,
+                        dereth_navigation::Leg::Portal { edge } if edge.name == "Tusker Barracks"
+                    )),
+                    "{to:?}: {:?}",
+                    j.legs
+                ),
+                other => panic!("{to:?}: {other:?}"),
+            }
+        }
+        // Knowing only the Hub's portal, which sets the character down outside, there is none:
+        // the dungeon's own portal is the way in.
+        planning.ask(Job::Journey {
+            id: 4,
+            from: at(0x8A02_011E, 84.0, -40.0, -12.05),
+            to: Goal::Cell(landing.cell),
+            portals: vec![hub],
+            refused: Vec::new(),
+            teleports: Vec::new(),
+            hand_backs: Vec::new(),
+            reach: None,
+            highest_drop: 0.0,
+            falls: None,
+        });
+        assert!(matches!(
+            planning.answers_waited().as_slice(),
+            [Answer::Journey { journey: None, .. }]
+        ));
+    }
+
     /// Behaviour: plugins.nav.a-refused-journey-says-why
     /// No journey for a level 1 character to Crater Lair, whose portal asks level 15: the answer
     /// says so.

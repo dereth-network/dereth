@@ -35,20 +35,35 @@ fn ask(
     client: &mut Fake<'_>,
     time: &mut f64,
 ) -> Value {
+    send(stream, request);
+    answer(stream, hooks, client, || {
+        *time += 0.05;
+        *time
+    })
+}
+
+fn send(stream: &mut BufReader<TcpStream>, request: &Value) {
     let mut line = request.to_string();
     line.push('\n');
     stream
         .get_mut()
         .write_all(line.as_bytes())
         .expect("the request is sent");
+}
+
+fn answer(
+    stream: &mut BufReader<TcpStream>,
+    hooks: &Mutex<Option<Hooks>>,
+    client: &mut Fake<'_>,
+    mut frame_time: impl FnMut() -> f64,
+) -> Value {
     stream
         .get_ref()
         .set_nonblocking(true)
         .expect("non-blocking");
     let mut answer = String::new();
     for _ in 0..MAX_FRAMES {
-        *time += 0.05;
-        on_frame(hooks, client, *time);
+        on_frame(hooks, client, frame_time());
         match stream.read_line(&mut answer) {
             Ok(n) if n > 0 && answer.ends_with('\n') => {
                 return serde_json::from_str(&answer).expect("the answer is JSON");
@@ -713,15 +728,23 @@ fn a_test_programs_mouse_messages_are_posted_to_the_clients_own_window_and_let_g
     let _ = dereth_plugin_host_retail::hooks::take_log(&hooks);
     // A drag whose up is left out, and whose second move the window refuses.
     client.refuse_post_at = Some(30.0);
-    let a = ask(
-        json!({ "token": token, "op": "post", "events": [
+    send(
+        &mut stream,
+        &json!({ "token": token, "op": "post", "events": [
             { "kind": "move", "x": 10, "y": 10 },
             { "kind": "down", "x": 10, "y": 10 },
             { "kind": "move", "x": 20, "y": 20 },
             { "kind": "move", "x": 30, "y": 30 }] }),
-        &mut client,
     );
-    assert_eq!(a, json!({ "ok": true }));
+    // The socket's reply can arrive several frames after the first message.
+    // Observe that frame directly and read the reply after the drag.
+    for _ in 0..MAX_FRAMES {
+        time += 0.05;
+        on_frame(&hooks, &mut client, time);
+        if !client.posted.is_empty() {
+            break;
+        }
+    }
     // One message a frame: the first at the frame that took the request, the next at the next.
     assert_eq!(client.posted.len(), 1, "one message a frame");
     on_frame(&hooks, &mut client, 100.0);
@@ -734,6 +757,13 @@ fn a_test_programs_mouse_messages_are_posted_to_the_clients_own_window_and_let_g
     }
     client.drag = Some((false, 0));
     on_frame(&hooks, &mut client, 100.0);
+    let a = answer(&mut stream, &hooks, &mut client, || 100.0);
+    assert_eq!(a, json!({ "ok": true }));
+    let mut ask = |request: Value, client: &mut Fake<'_>| {
+        // Waiting on the socket cannot age the simulated press.
+        send(&mut stream, &request);
+        answer(&mut stream, &hooks, client, || 100.0)
+    };
     let sent: Vec<(Kind, f32, bool)> = client
         .posted
         .iter()
@@ -815,8 +845,8 @@ fn a_test_programs_mouse_messages_are_posted_to_the_clients_own_window_and_let_g
         &mut client,
     );
     assert_eq!(a, json!({ "ok": true }));
-    for _ in 0..4 {
-        on_frame(&hooks, &mut client, 100.0);
+    for frame in 1..=4 {
+        on_frame(&hooks, &mut client, 100.0 + 0.1 * f64::from(frame));
     }
     let sent: Vec<(Kind, f32, bool)> = client
         .posted

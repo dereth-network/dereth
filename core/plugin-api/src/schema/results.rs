@@ -47,7 +47,9 @@ pub const SPELL: Named = Named {
         f("description", OPT_STR, ""),
         f("difficulty", OPT_INT, "the skill the spell is pitched at"),
         f("mana", OPT_INT, "its base mana cost"),
+        f("range", OPT_NUM, "meters at the character's current skill"),
         f("duration", OPT_NUM, "seconds; nil for a spell that does not run out"),
+        f("beneficial", BOOL, "the spell table marks this spell beneficial"),
     ]),
 };
 
@@ -160,7 +162,7 @@ pub const NAMED: &[&Named] = &[&SPELL, &VENDOR_ROW, &QUEST, &QUEST_FLAG];
 
 const VENDOR_ROWS: Shape = Shape::List(&Shape::Named(&VENDOR_ROW));
 
-/// The results of API 0.16's operations that the schema declares, in the order of the operations.
+/// The results of the operations that the schema declares, in the order of the operations.
 #[rustfmt::skip]
 pub const RESULTS: &[OpResult] = &[
     r("player.int", OPT_INT),

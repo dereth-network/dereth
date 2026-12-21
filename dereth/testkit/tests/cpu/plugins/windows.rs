@@ -58,7 +58,7 @@ fn select(run: &mut PluginRun, plugin: &str, node: &str, row: i64) {
     run.host()
         .ui_input(
             plugin,
-            "main",
+            if plugin == TANK { "editor" } else { "main" },
             dereth_plugin_host::UiInput::Select {
                 node: node.into(),
                 rows: vec![row],
@@ -952,21 +952,21 @@ fn tank(objects: Vec<ScriptedObject>) -> (PluginRun, SharedFiles) {
 fn the_tanks_route_page_makes_changes_saves_and_loads_a_vtank_route() {
     use dereth_plugin_host::PluginFiles;
     let (mut run, files) = tank(Vec::new());
-    run.set(TANK, "main.r_kind", Value::from("linear"));
-    run.click(TANK, "main.r_new");
-    run.click(TANK, "main.r_add");
+    run.set(TANK, "editor.r_kind", Value::from("linear"));
+    run.click(TANK, "editor.r_new");
+    run.click(TANK, "editor.r_add");
     run.place_player(42.2, 33.82);
-    run.set(TANK, "main.r_charge", Value::Int(300));
-    run.set(TANK, "main.r_walk", Value::Bool(true));
-    run.set(TANK, "main.r_way", Value::from("strafeleft"));
-    run.click(TANK, "main.r_jump");
-    run.set(TANK, "main.r_pause", Value::Int(1500));
-    run.click(TANK, "main.r_add_pause");
-    run.set(TANK, "main.r_chat", Value::from("/em salutes"));
-    run.click(TANK, "main.r_add_chat");
-    run.set(TANK, "main.r_recall", Value::Int(1635));
-    run.click(TANK, "main.r_add_recall");
-    run.click(TANK, "main.r_checkpoint");
+    run.set(TANK, "editor.r_charge", Value::Int(300));
+    run.set(TANK, "editor.r_walk", Value::Bool(true));
+    run.set(TANK, "editor.r_way", Value::from("strafeleft"));
+    run.click(TANK, "editor.r_jump");
+    run.set(TANK, "editor.r_pause", Value::Int(1500));
+    run.click(TANK, "editor.r_add_pause");
+    run.set(TANK, "editor.r_chat", Value::from("/em salutes"));
+    run.click(TANK, "editor.r_add_chat");
+    run.set(TANK, "editor.r_recall", Value::Int(1635));
+    run.click(TANK, "editor.r_add_recall");
+    run.click(TANK, "editor.r_checkpoint");
     let dump = run.ui_dump();
     let points = node_line(&dump, "r_points");
     assert!(
@@ -986,9 +986,9 @@ fn the_tanks_route_page_makes_changes_saves_and_loads_a_vtank_route() {
     );
     // The pause moved up, then the chat line removed.
     select(&mut run, TANK, "r_points", 3);
-    run.click(TANK, "main.r_up");
+    run.click(TANK, "editor.r_up");
     select(&mut run, TANK, "r_points", 4);
-    run.click(TANK, "main.r_remove");
+    run.click(TANK, "editor.r_remove");
     let points = node_line(&run.ui_dump(), "r_points");
     assert!(
         points.contains(r#"[2,"pause","1500 ms"]"#)
@@ -997,15 +997,15 @@ fn the_tanks_route_page_makes_changes_saves_and_loads_a_vtank_route() {
         "{points}"
     );
     // Reversed, the route runs the other way round; its points keep their order.
-    run.click(TANK, "main.r_reverse");
+    run.click(TANK, "editor.r_reverse");
     let dump = run.ui_dump();
     assert!(
         node_line(&dump, "r_points").contains(r#"[1,"point""#)
             && node_line(&dump, "r_title").contains("linear (run reversed), 5 waypoints"),
         "{dump}"
     );
-    run.set(TANK, "main.r_save_name", Value::from("made"));
-    run.click(TANK, "main.r_save");
+    run.set(TANK, "editor.r_save_name", Value::from("made"));
+    run.click(TANK, "editor.r_save");
     let text = files
         .clone()
         .read(TANK, "routes/made.nav")
@@ -1028,8 +1028,8 @@ fn the_tanks_route_page_makes_changes_saves_and_loads_a_vtank_route() {
             && node_line(&dump, "r_load").contains(r#""holtburg-loop.nav""#),
         "the routes listed, the player's and the Tank's own:\n{dump}"
     );
-    run.set(TANK, "main.r_load", Value::from("holtburg-loop.nav"));
-    run.click(TANK, "main.r_load_go");
+    run.set(TANK, "editor.r_load", Value::from("holtburg-loop.nav"));
+    run.click(TANK, "editor.r_load_go");
     let dump = run.ui_dump();
     assert!(
         node_line(&dump, "r_title").contains("Route holtburg-loop.nav"),
@@ -1044,13 +1044,36 @@ fn the_tanks_route_page_makes_changes_saves_and_loads_a_vtank_route() {
     );
 }
 
+/// Behaviour: plugins.samples.the-tanks-route-page-makes-changes-saves-and-loads-a-vtank-route
+#[test]
+fn the_route_editor_moves_and_removes_the_selected_point_across_pages() {
+    let (mut run, _) = tank(Vec::new());
+    run.click(TANK, "editor.r_new");
+    for _ in 0..48 {
+        run.click(TANK, "editor.r_add");
+    }
+    run.set(TANK, "editor.r_pause", Value::Int(2500));
+    run.click(TANK, "editor.r_add_pause");
+    assert!(node_line(&run.ui_dump(), "r_page").contains("1–48 of 49"));
+    assert!(!node_line(&run.ui_dump(), "r_points").contains("2500 ms"));
+    run.click(TANK, "editor.r_next");
+    assert!(node_line(&run.ui_dump(), "r_points").contains(r#"[49,"pause","2500 ms"]"#));
+    select(&mut run, TANK, "r_points", 1);
+    run.click(TANK, "editor.r_up");
+    assert!(node_line(&run.ui_dump(), "r_points").contains(r#"[48,"pause","2500 ms"]"#));
+    run.click(TANK, "editor.r_down");
+    run.click(TANK, "editor.r_remove");
+    assert!(node_line(&run.ui_dump(), "r_page").contains("1–48 of 48"));
+    assert!(!node_line(&run.ui_dump(), "r_points").contains("2500 ms"));
+}
+
 /// Recording while walking adds a point each time the character has gone the distance the
 /// window sets from the last point it added, and stops when switched off.
 fn the_tank_records_a_route_while_the_character_walks() {
     let (mut run, _) = tank(Vec::new());
-    run.click(TANK, "main.r_new");
-    run.set(TANK, "main.s:RouteRecordMetres", Value::Int(10));
-    run.set(TANK, "main.r_record", Value::Bool(true));
+    run.click(TANK, "editor.r_new");
+    run.set(TANK, "editor.s:RouteRecordMetres", Value::Int(10));
+    run.set(TANK, "editor.r_record", Value::Bool(true));
     run.advance(0.5);
     // 42.2N 33.8E, then about 6, 12 and 24 metres north of it.
     for ns in [42.225, 42.25, 42.30] {
@@ -1065,7 +1088,7 @@ fn the_tank_records_a_route_while_the_character_walks() {
             && !points.contains("42.23N"),
         "a point every 10 m or more: {points}"
     );
-    run.set(TANK, "main.r_record", Value::Bool(false));
+    run.set(TANK, "editor.r_record", Value::Bool(false));
     run.place_player(42.4, 33.8);
     run.advance(0.5);
     assert!(
@@ -1099,8 +1122,8 @@ fn the_tanks_window_sets_every_setting_edits_the_monster_list_and_hunts() {
         .expect("listed")
         + 1;
     select(&mut run, TANK, "all", i64::try_from(row).expect("small"));
-    run.set(TANK, "main.all_value", Value::from("25"));
-    run.click(TANK, "main.all_set");
+    run.set(TANK, "editor.all_value", Value::from("25"));
+    run.click(TANK, "editor.all_set");
     let from = run.printed().len();
     run.type_line("/tank settings");
     run.advance(0.5);
@@ -1118,14 +1141,14 @@ fn the_tanks_window_sets_every_setting_edits_the_monster_list_and_hunts() {
         "set by command, shown in the window"
     );
     select(&mut run, TANK, "all", i64::try_from(row).expect("small"));
-    run.click(TANK, "main.all_default");
+    run.click(TANK, "editor.all_default");
     assert!(node_line(&run.ui_dump(), "all").contains(r#"["TiredAttackPower","10"]"#));
     // A monster row saved, then removed.
-    run.set(TANK, "main.monster_name", Value::from("Drudge Skulker"));
-    run.set(TANK, "main.monster_priority", Value::Int(3));
-    run.set(TANK, "main.monster_damage", Value::from("fire"));
-    run.set(TANK, "main.monster_debuff:imperil", Value::Bool(true));
-    run.click(TANK, "main.monster_save");
+    run.set(TANK, "editor.monster_name", Value::from("Drudge Skulker"));
+    run.set(TANK, "editor.monster_priority", Value::Int(3));
+    run.set(TANK, "editor.monster_damage", Value::from("fire"));
+    run.set(TANK, "editor.monster_debuff:imperil", Value::Bool(true));
+    run.click(TANK, "editor.monster_save");
     let from = run.printed().len();
     run.type_line("/tank monsters");
     assert!(
@@ -1141,10 +1164,20 @@ fn the_tanks_window_sets_every_setting_edits_the_monster_list_and_hunts() {
         "{}",
         run.ui_dump()
     );
-    run.click(TANK, "main.monster_remove");
+    run.click(TANK, "editor.monster_remove");
     assert!(!node_line(&run.ui_dump(), "monsters").contains("Drudge Skulker"));
-    // Hunting at a place typed in the Run page.
+    // A typed destination survives the rebuild when changing configuration. The named
+    // empty choices on the Hunt page clear the underlying setting.
     run.set(TANK, "main.hunt_at", Value::from("42.3N 33.8E"));
+    run.type_line("/tank set TargetLock false");
+    let dump = run.ui_dump();
+    assert!(node_line(&dump, "hunt_at").contains("42.3N 33.8E"));
+    assert!(node_line(&dump, "quick:Route").contains(r#"value="No saved route""#));
+    assert!(node_line(&dump, "quick:LootProfile").contains(r#"value="No loot profile""#));
+    run.set(TANK, "setup.quick:LootProfile", "academy.utl".into());
+    assert!(node_line(&run.ui_dump(), "s:LootProfile").contains(r#"value="academy.utl""#));
+    run.set(TANK, "setup.quick:LootProfile", "No loot profile".into());
+    assert!(node_line(&run.ui_dump(), "s:LootProfile").contains(r#"value="""#));
     run.click(TANK, "main.hunt");
     assert!(
         run.printed()
@@ -1173,10 +1206,10 @@ fn door_across(locked: bool) -> ScriptedObject {
 
 /// A once route of two points: the start, and 30 m east past the door.
 fn route_past_the_door(run: &mut PluginRun) {
-    run.click(TANK, "main.r_new");
-    run.set(TANK, "main.r_kind", Value::from("once"));
-    run.click(TANK, "main.r_new");
-    run.click(TANK, "main.r_add");
+    run.click(TANK, "editor.r_new");
+    run.set(TANK, "editor.r_kind", Value::from("once"));
+    run.click(TANK, "editor.r_new");
+    run.click(TANK, "editor.r_add");
     run.type_line("/tank route add 42.2N 33.925E");
 }
 
@@ -1284,8 +1317,8 @@ fn the_tanks_controls_run_vtanks_commands() {
     run.click(TANK, "main.start");
     run.advance(1.0);
     run.click(TANK, "main.pause");
-    run.click(TANK, "main.forcebuff");
-    run.click(TANK, "main.cancelforcebuff");
+    run.click(TANK, "setup.forcebuff");
+    run.click(TANK, "setup.cancelforcebuff");
     let console = run.console(TANK);
     let logged = |s: &str| console.iter().any(|l| l.contains(s));
     assert!(
@@ -1295,20 +1328,20 @@ fn the_tanks_controls_run_vtanks_commands() {
         "{console:#?}"
     );
     // The meta's states, to set one.
-    run.set(TANK, "main.s:Meta", Value::from("m.met"));
+    run.set(TANK, "editor.s:Meta", Value::from("m.met"));
     assert!(
         node_line(&run.ui_dump(), "meta_state").contains(r#""Hunt""#),
         "{}",
         run.ui_dump()
     );
-    run.set(TANK, "main.meta_state", Value::from("Hunt"));
-    run.click(TANK, "main.meta_set_state");
-    run.set(TANK, "main.mexec", Value::from("1+1"));
-    run.click(TANK, "main.mexec_go");
+    run.set(TANK, "editor.meta_state", Value::from("Hunt"));
+    run.click(TANK, "editor.meta_set_state");
+    run.set(TANK, "editor.mexec", Value::from("1+1"));
+    run.click(TANK, "editor.mexec_go");
     // The selected item against the loot profile.
-    run.set(TANK, "main.s:LootProfile", Value::from("basic.utl"));
+    run.set(TANK, "setup.s:LootProfile", Value::from("basic.utl"));
     run.select(GEM);
-    run.click(TANK, "main.vt:testitem");
+    run.click(TANK, "setup.vt:testitem");
     run.advance(0.5);
     // A setting set in every settings profile.
     let names: Vec<String> = node_line(&run.ui_dump(), "all")
@@ -1324,10 +1357,10 @@ fn the_tanks_controls_run_vtanks_commands() {
         .expect("listed")
         + 1;
     select(&mut run, TANK, "all", i64::try_from(row).expect("small"));
-    run.set(TANK, "main.all_value", Value::from("70"));
-    run.click(TANK, "main.all_setinall");
+    run.set(TANK, "editor.all_value", Value::from("70"));
+    run.click(TANK, "editor.all_setinall");
     // A log type off.
-    run.set(TANK, "main.log:Loot", Value::Bool(false));
+    run.set(TANK, "editor.log:Loot", Value::Bool(false));
     let printed = run.printed();
     let said = |s: &str| printed.iter().any(|l| l.contains(s));
     assert!(said("[Tank] meta state Hunt"), "{printed:#?}");
@@ -1347,11 +1380,11 @@ fn the_tanks_controls_run_vtanks_commands() {
         run.ui_dump()
     );
     // The selected NPC, used once, then until it speaks; a vendor it is not.
-    run.click(TANK, "main.r_new");
+    run.click(TANK, "editor.r_new");
     run.select(NPC);
-    run.click(TANK, "main.r_portal");
-    run.click(TANK, "main.r_talk");
-    run.click(TANK, "main.r_vendor");
+    run.click(TANK, "editor.r_portal");
+    run.click(TANK, "editor.r_talk");
+    run.click(TANK, "editor.r_vendor");
     let points = node_line(&run.ui_dump(), "r_points");
     assert!(
         points.contains(r#"[1,"portal","Town Crier at"#)

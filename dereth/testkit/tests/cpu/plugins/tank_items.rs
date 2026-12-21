@@ -4,6 +4,7 @@
 //! trip there and back, each run from `dereth/plugins/tank` in a scripted world.
 
 use dereth_plugin_host::PluginFiles;
+use dereth_rules::slots::loc;
 use dereth_rules::weenie::{bitfield, item_type};
 use dereth_testkit::behaviours::note_asserted;
 use dereth_testkit::plugins::{
@@ -181,6 +182,67 @@ pub(super) fn pack() -> Vec<ScriptedObject> {
     ]
 }
 
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn a_vendor_trip_walks_to_the_merchant_without_pulling_unengaged_monsters() {
+    let files = SharedFiles::default();
+    let mut objects = vendor();
+    objects.push(monster(
+        0x8000_0110,
+        "Mite",
+        START_NS - 7.0 / 240.0,
+        START_EW,
+    ));
+    let mut run = tank_in(PluginRun::new(), &files, objects);
+    run.set_coins(1000);
+    run.select(VENDOR);
+    for line in [
+        "/tank set EnableBuffing false",
+        "/tank buy 3 Bread",
+        "/tank vendor set",
+        "/tank vendor",
+    ] {
+        run.type_line(line);
+    }
+    until(
+        &mut run,
+        "vendor trip: back from Tester the Shopkeeper",
+        90.0,
+    );
+    assert!(!logged(&run, "target Mite"), "{:?}", run.console(TANK));
+    assert_eq!(held_count(&run, "Bread"), 3);
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn a_hunt_that_runs_out_of_something_on_its_buy_list_goes_to_restock_it() {
+    let files = SharedFiles::default();
+    let mut run = tank_in(PluginRun::new(), &files, vendor());
+    run.set_coins(1000);
+    for line in [
+        "/tank set EnableCombat false",
+        "/tank set EnableBuffing false",
+        "/tank buy 3 Bread",
+    ] {
+        run.type_line(line);
+    }
+    run.select(VENDOR);
+    run.type_line("/tank vendor set");
+    run.type_line("/tank start");
+    until(
+        &mut run,
+        "out of Bread: going to Tester the Shopkeeper",
+        10.0,
+    );
+    until(
+        &mut run,
+        "vendor trip: back from Tester the Shopkeeper",
+        90.0,
+    );
+    assert_eq!(held_count(&run, "Bread"), 3);
+}
+
 /// The vendor trip on the player's `/tank vendor`: the Tank travels to where the player stood when
 /// the vendor was set (the vendor 80 metres off, out of reach of a walk to it), sells what the loot
 /// profile's Sell rules match (not the weapon the settings name, nor what a Keep rule keeps), buys
@@ -261,6 +323,541 @@ fn the_tank_sells_its_loot_and_buys_its_buy_list_on_its_vendor_trip() {
     note_asserted(
         "plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip",
     );
+}
+
+const BROKER: u32 = 0x8000_0350;
+const HEALER: u32 = 0x8000_0360;
+const ARCHMAGE: u32 = 0x8000_0370;
+const LARGE_NOTE: &str = "Trade Note (250,000)";
+
+fn market(tinctures: i32) -> PluginRun {
+    market_with_currency(tinctures, None)
+}
+
+fn market_with_currency(tinctures: i32, archmage_currency: Option<(String, u32)>) -> PluginRun {
+    let mut objects = vendor();
+    objects.extend(pack());
+    let mut at = |id: u32, name: &str, east: f64, buys: u32| {
+        objects.push(ScriptedObject {
+            id,
+            name: name.into(),
+            obj_type: item_type::CREATURE,
+            place: Some((START_NS, START_EW + east / 240.0)),
+            vendor: Some(ScriptedVendor {
+                buys,
+                currency: if id == ARCHMAGE {
+                    archmage_currency.clone()
+                } else {
+                    None
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+    };
+    at(HEALER, "Village Healer", 100.0, item_type::FOOD);
+    at(BROKER, "Town Broker", 186.0, item_type::PROMISSORY_NOTE);
+    at(
+        ARCHMAGE,
+        "Local Archmage",
+        130.0,
+        item_type::SPELL_COMPONENTS,
+    );
+    for (seller, offset, name, price) in [
+        (ARCHMAGE, 1, "Prismatic Taper", 12),
+        (ARCHMAGE, 2, "Lead Scarab", 10),
+        (HEALER, 9, "Prismatic Taper", 90),
+    ] {
+        objects.push(ScriptedObject {
+            value: price,
+            max_stack: Some(1000),
+            ..inside(seller + offset, name, item_type::SPELL_COMPONENTS, seller)
+        });
+    }
+    // These are individual items. The second stock row must only fill what the first lacked.
+    for (i, stock) in [(1, 2), (2, tinctures)] {
+        objects.push(ScriptedObject {
+            stock: Some(stock),
+            value: 100,
+            ..inside(HEALER + i, "Stamina Tincture", item_type::FOOD, HEALER)
+        });
+    }
+    for (seller, value, name) in [
+        (HEALER, 500, "Trade Note (500)"),
+        (BROKER, 100000, "Trade Note (100,000)"),
+        (BROKER, 250000, LARGE_NOTE),
+    ] {
+        objects.push(ScriptedObject {
+            value,
+            max_stack: Some(250),
+            ..inside(
+                seller + if value == 250000 { 4 } else { 3 },
+                name,
+                item_type::PROMISSORY_NOTE,
+                seller,
+            )
+        });
+    }
+    let mut run = tank_in(
+        PluginRun::new(),
+        &data(&[("profiles/sell.utl", &selling_profile())]),
+        objects,
+    );
+    run.set_coins(620000);
+    for line in [
+        "/tank set EnableBuffing false",
+        "/tank set EnableCombat false",
+        "/tank set Weapon Long Sword",
+        "/tank profile sell.utl",
+        "/tank buy 5 Stamina Tincture",
+    ] {
+        run.type_line(line);
+    }
+    for (id, east, role) in [
+        (VENDOR, 20.0, "sell"),
+        (HEALER, 100.0, "set"),
+        (BROKER, 186.0, "notes"),
+    ] {
+        run.place_player(START_NS, START_EW + (east - 2.0) / 240.0);
+        run.select(id);
+        run.type_line(&format!("/tank vendor {role}"));
+    }
+    run.place_player(START_NS, START_EW);
+    run
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn a_shop_receipt_can_arrive_before_the_items_without_skipping_or_repeating_a_purchase() {
+    // A merchant refresh and the request lock clearing can both precede object creation.
+    let entry = r#"
+local v = require("vendor")
+local scan, stale = v.held_counts, 2
+v.held_counts = function(...)
+    local held = scan(...)
+    if held.bread and stale > 0 then
+        held.bread, stale = nil, stale - 1
+    end
+    return held
+end
+require("main")
+"#;
+    let mut objects = vendor();
+    objects.push(ScriptedObject {
+        value: 250000,
+        max_stack: Some(250),
+        ..inside(VENDOR + 3, LARGE_NOTE, item_type::PROMISSORY_NOTE, VENDOR)
+    });
+    let mut run = wrapped_tank(PluginRun::new(), &SharedFiles::default(), entry, objects);
+    run.set_coins(320000);
+    run.select(VENDOR);
+    for line in [
+        "/tank vendor set",
+        "/tank buy 3 Bread",
+        "/tank notes 250000 25000",
+        "/tank vendor",
+    ] {
+        run.type_line(line);
+    }
+    until(&mut run, "stopped: the vendor trip is done", 90.0);
+    assert_eq!(held_count(&run, "Bread"), 3);
+    assert_eq!(held_count(&run, LARGE_NOTE), 1, "{:?}", run.console(TANK));
+    assert_eq!(run.coins(), 32470);
+    assert!(
+        logged(&run, "bought 3 Bread, 1 Trade Note (250,000)"),
+        "{:?}",
+        run.console(TANK)
+    );
+    assert_eq!(
+        run.sent()
+            .iter()
+            .filter(|s| s.starts_with("vendor_buy"))
+            .count(),
+        2
+    );
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn the_vendor_page_assigns_and_clears_jobs_and_sets_a_reserve_for_trade_notes() {
+    let mut run = market(10);
+    run.click(TANK, "main.setup");
+    run.choose(TANK, "setup.setup_pages", vec![8]);
+    for role in ["Vendor", "SellVendor", "NoteVendor"] {
+        run.click(TANK, &format!("setup.clear:{role}"));
+    }
+    assert!(run.ui_dump().contains("Not set"));
+    for (id, button) in [
+        (HEALER, "vendor_set"),
+        (BROKER, "vendor_notes"),
+        (VENDOR, "vendor_seller"),
+    ] {
+        run.select(id);
+        run.click(TANK, &format!("setup.{button}"));
+    }
+    let ui = run.ui_dump();
+    for name in ["Town Broker", "Village Healer", VENDOR_NAME] {
+        assert!(ui.contains(name), "{name} missing");
+    }
+    run.set(TANK, "setup.s:TradeNoteValue", "250,000".into());
+    run.set(TANK, "setup.s:NoteReserve", 50000.into());
+    for line in [
+        "/tank vendor typo",
+        "/tank notes 0 -500",
+        "/tank notes 100000 40000 stray",
+    ] {
+        run.type_line(line);
+    }
+    assert!(run.moves().is_empty());
+    run.click(TANK, "setup.vendor_go");
+    until(&mut run, "stopped: the vendor trip is done", 190.0);
+    assert_eq!(held_count(&run, "Rusty Dagger"), 0);
+    assert_eq!(held_count(&run, "Stamina Tincture"), 5);
+    assert_eq!(held_count(&run, LARGE_NOTE), 1);
+    assert_eq!(run.coins(), 332100);
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn a_merchant_without_the_requested_note_keeps_the_surplus_in_cash() {
+    let mut run = market(10);
+    for line in [
+        "/tank vendor clear notes",
+        "/tank notes 250000 40000",
+        "/tank vendor",
+    ] {
+        run.type_line(line);
+    }
+    until(&mut run, "stopped: the vendor trip is done", 180.0);
+    assert_eq!(run.coins(), 619600);
+    assert_eq!(held_count(&run, "Stamina Tincture"), 5);
+    assert_eq!(held_count(&run, "Trade Note (500)"), 0);
+    assert!(logged(&run, "no 250000 trade notes here"));
+    assert_eq!(sent_count(&run, &format!("use {HEALER:#x}")), 1);
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn a_fixed_note_order_uses_the_note_shop_and_never_starts_an_automatic_supply_trip() {
+    let mut run = market(10);
+    run.type_line("/tank buy 0 Stamina Tincture");
+    run.type_line(&format!("/tank buy 1 {LARGE_NOTE}"));
+    run.type_line("/tank start");
+    run.advance(30.0);
+    assert!(!logged(&run, "vendor trip to"));
+    run.type_line("/tank vendor");
+    until(&mut run, "vendor trip: back from", 180.0);
+    assert_eq!(held_count(&run, LARGE_NOTE), 1);
+    assert_eq!(run.coins(), 332600);
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn a_wrong_shop_open_at_arrival_cannot_receive_the_sale_or_be_closed_by_tank() {
+    use dereth_primitives::ObjectId;
+    let mut run = market(10);
+    run.type_line("/tank vendor");
+    until(&mut run, "vendor trip to Tester", 10.0);
+    run.world_mut().shop.vendor_id = Some(ObjectId(HEALER));
+    until(&mut run, "stopped: the vendor trip is done", 90.0);
+    assert!(!run.sent().iter().any(|s| s.starts_with("vendor_")));
+    assert_eq!(run.world_mut().shop.vendor_id, Some(ObjectId(HEALER)));
+    assert_eq!(run.coins(), 620000);
+    assert!(logged(&run, "a different shop opened"));
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn one_vendor_trip_sells_then_restocks_then_buys_only_the_chosen_notes_out_of_surplus_cash() {
+    for (reserve, notes) in [(40_000, 2), (50_000, 1), (345_000, 0)] {
+        let mut run = market(10);
+        run.type_line(&format!("/tank notes 250000 {reserve}"));
+        assert!(
+            run.moves().is_empty(),
+            "assigning stops should not start a trip"
+        );
+        run.type_line("/tank vendor");
+        until(&mut run, "vendor trip: back from", 190.0);
+        let sent = run.sent();
+        let trades: Vec<_> = sent.iter().filter(|s| s.starts_with("vendor_")).collect();
+        assert_eq!(
+            trades.len(),
+            if notes > 0 { 3 } else { 2 },
+            "{sent:?} {:?}",
+            run.console(TANK)
+        );
+        assert!(trades[0].starts_with(&format!("vendor_sell {VENDOR:#x} ")));
+        assert!(trades[1].starts_with(&format!("vendor_buy {HEALER:#x} ")));
+        if notes > 0 {
+            assert!(trades[2].starts_with(&format!("vendor_buy {BROKER:#x} ")));
+        }
+        assert_eq!(held_count(&run, "Rusty Dagger"), 0);
+        assert_eq!(held_count(&run, "Long Sword"), 1);
+        assert_eq!(held_count(&run, "Stamina Tincture"), 5);
+        for name in ["Trade Note (500)", "Trade Note (100,000)"] {
+            assert_eq!(held_count(&run, name), 0);
+        }
+        assert_eq!(held_count(&run, LARGE_NOTE), notes);
+        assert_eq!(
+            run.coins(),
+            620000 + 100 - 500 - i32::try_from(notes).unwrap() * 287500
+        );
+        assert!(run.coins() >= reserve);
+        let back = run.player_place().unwrap().1;
+        assert!((back - START_EW).abs() * 240.0 < 10.0);
+        assert!(!run.world_mut().shop.is_open());
+        no_errors(&run);
+    }
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn a_restock_is_supply_only_and_an_unfilled_order_keeps_the_pyreal_balance_liquid() {
+    for automatic in [true, false] {
+        let mut run = market(0);
+        run.type_line("/tank notes 250000 40000");
+        run.type_line(if automatic {
+            "/tank start"
+        } else {
+            "/tank vendor"
+        });
+        until(&mut run, "vendor trip: back from", 180.0);
+        run.advance(20.0);
+        assert_eq!(
+            held_count(&run, "Stamina Tincture"),
+            2,
+            "{:?}",
+            run.console(TANK)
+        );
+        assert_eq!(held_count(&run, LARGE_NOTE), 0);
+        assert_eq!(
+            held_count(&run, "Rusty Dagger"),
+            if automatic { 2 } else { 0 }
+        );
+        assert_eq!(run.coins(), if automatic { 619800 } else { 619900 });
+        assert!(!run.sent().iter().any(|s| s == &format!("use {BROKER:#x}")));
+        assert_eq!(
+            run.sent()
+                .iter()
+                .filter(|s| s == &&format!("use {HEALER:#x}"))
+                .count(),
+            1
+        );
+        no_errors(&run);
+    }
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn disabling_automatic_purchases_during_the_trip_returns_without_trading() {
+    let mut run = market(10);
+    run.type_line("/tank start");
+    until(&mut run, "vendor trip to Village Healer", 10.0);
+    run.advance(2.0);
+    run.type_line("/tank set VendorBuy false");
+    until(&mut run, "vendor trip: back from", 90.0);
+    run.advance(15.0);
+    assert!(!run.sent().iter().any(|s| s.starts_with("vendor_")));
+    assert_eq!(run.coins(), 620000);
+    assert!(run.moves().len() >= 2, "{:?}", run.console(TANK));
+    assert!((run.player_place().unwrap().1 - START_EW).abs() * 240.0 < 10.0);
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn an_automatic_supply_trip_buys_only_the_list_and_does_not_repeat_an_unfilled_order() {
+    let shop = utl(
+        &[
+            rule("S: Daggers", 3, None, &[(7, &["1"])]),
+            rule("B: Bread", 1, None, &[(1, &["^Bread$", "1"])]),
+        ],
+        "",
+    );
+    for case in [
+        "threshold",
+        "off",
+        "above",
+        "buy off",
+        "no vendor",
+        "short of cash",
+        "no stock",
+        "nav off",
+        "denied",
+    ] {
+        let mut files = data(&[
+            ("vendors/Tester the Shopkeeper.utl", &shop),
+            ("profiles/sell.utl", &selling_profile()),
+        ]);
+        let mut objects = vendor();
+        objects.extend(pack());
+        let mut run = tank_in(PluginRun::new(), &files, objects);
+        run.set_coins(if case == "short of cash" { 100 } else { 1000 });
+        if case != "no vendor" {
+            run.select(VENDOR);
+            run.type_line("/tank vendor set");
+        }
+        for line in [
+            "/tank set EnableBuffing false",
+            "/tank set EnableCombat false",
+            "/tank profile sell.utl",
+            "/tank monitor on",
+        ] {
+            run.type_line(line);
+        }
+        run.type_line(if case == "no stock" {
+            "/tank buy 50 Arrow"
+        } else {
+            "/tank buy 50 Prismatic Taper"
+        });
+        if case == "buy off" {
+            run.type_line("/tank set VendorBuy false");
+        }
+        if case == "nav off" {
+            run.type_line("/tank set EnableNav false");
+        }
+        if case == "denied" {
+            run.host().set_world_policy(
+                dereth_plugin_host::policy_doc::parse(
+                    "policy_version = 1\n[automation]\ndefault = \"allow\"\nvendor = \"deny\"\n",
+                )
+                .unwrap(),
+            );
+            run.advance(6.0);
+        }
+        if case == "off" {
+            run.type_line("/tank set AutoRestock false");
+        }
+        run.type_line(if case == "above" {
+            "/tank set RestockAt 19"
+        } else {
+            "/tank set RestockAt 20"
+        });
+        run.type_line("/tank start");
+        let goes = matches!(case, "threshold" | "short of cash" | "no stock");
+        if goes {
+            until(
+                &mut run,
+                "vendor trip: back from Tester the Shopkeeper",
+                60.0,
+            );
+        }
+        run.advance(15.0);
+        let lines = run.console(TANK);
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|l| l.contains("vendor trip to "))
+                .count(),
+            usize::from(goes),
+            "{case} {lines:?}"
+        );
+        assert_eq!(
+            held_count(&run, "Prismatic Taper"),
+            match case {
+                "threshold" => 50,
+                "short of cash" => 30,
+                _ => 10,
+            },
+            "{case} {lines:?}"
+        );
+        assert_eq!(held_count(&run, "Bread"), 0, "{case}");
+        assert_eq!(held_count(&run, "Rusty Dagger"), 2, "{case}");
+        let path = files
+            .list(TANK)
+            .into_iter()
+            .find(|p| p.starts_with("monitor/"))
+            .unwrap();
+        let row: serde_json::Value =
+            serde_json::from_slice(&files.read(TANK, &path).unwrap()).unwrap();
+        assert_eq!(row["vendor_trips"], usize::from(goes), "{row}");
+        assert_eq!(row["pyreals"], run.coins());
+        if case == "no stock" {
+            assert!(
+                row["supply"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("Arrow") && s.contains("0/50")),
+                "{row}"
+            );
+        }
+        if case == "threshold" {
+            assert_eq!(run.coins(), 800);
+            for (id, name, _) in run.held_items() {
+                if name == "Prismatic Taper" {
+                    run.remove(id);
+                }
+            }
+            run.advance(35.0);
+            assert_eq!(
+                held_count(&run, "Prismatic Taper"),
+                50,
+                "{:?}",
+                run.console(TANK)
+            );
+            assert_eq!(run.coins(), 550);
+        }
+        no_errors(&run);
+    }
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn a_vendor_return_continues_the_unfinished_leg_instead_of_walking_backwards() {
+    for auto in [true, false] {
+        let mut run = tank_in(PluginRun::new(), &data(&[]), vendor());
+        run.set_coins(1000);
+        run.select(VENDOR);
+        for line in [
+            "/tank vendor set",
+            "/tank set EnableBuffing false",
+            "/tank set EnableCombat false",
+            "/tank set AutoRestock false",
+            "/tank buy 5 Bread",
+            "/tank route new once",
+            "/tank route add 42.2N 33.8E",
+            "/tank route add 42.2N 33.4E",
+            "/tank start",
+        ] {
+            run.type_line(line);
+        }
+        for _ in 0..80 {
+            run.advance(0.2);
+            if run.player_place().unwrap().1 < START_EW - 14.0 / 240.0 {
+                break;
+            }
+        }
+        let left = run.player_place().unwrap().1;
+        assert!((14.0..30.0).contains(&((START_EW - left) * 240.0)));
+        run.type_line(if auto {
+            "/tank set AutoRestock true"
+        } else {
+            "/tank vendor"
+        });
+        until(
+            &mut run,
+            "vendor trip: back from Tester the Shopkeeper",
+            80.0,
+        );
+        let back = run.player_place().unwrap().1;
+        assert!(
+            (back - left).abs() * 240.0 < 12.0,
+            "{auto} {:?}",
+            run.console(TANK)
+        );
+        run.advance(2.0);
+        assert!(
+            run.player_place().unwrap().1 < back - 1.0 / 240.0,
+            "{auto} {:?}",
+            run.console(TANK)
+        );
+        assert_eq!(held_count(&run, "Bread"), 5);
+        no_errors(&run);
+    }
 }
 
 /// The vendor set from fifty meters off (the player stood across the square from it): the trip
@@ -1094,12 +1691,12 @@ fn the_tank_reads_its_consumables_once_a_look_for_dispel_items_potions_grenades_
             monster(0x8000_0080 + i, "Drudge", ns, ew)
         }));
         objects.push(ScriptedObject {
-            locations: Some(0x0010_0000),
+            locations: Some(loc::MELEE_WEAPON),
             worn: true,
             ..held(SWORD, "Sword", item_type::MELEE_WEAPON)
         });
         objects.push(ScriptedObject {
-            locations: Some(0x0040_0000),
+            locations: Some(loc::MISSILE_WEAPON),
             stack: Some(10),
             ..held(BOMB, "Fire Bomb", item_type::MISSILE_WEAPON)
         });
@@ -1492,4 +2089,1262 @@ fn the_tank_looks_through_its_pack_once_for_its_whole_buy_list() {
     );
     no_errors(&run);
     note_asserted("plugins.samples.the-tank-looks-through-its-pack-once-for-its-whole-buy-list");
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn an_empty_launcher_can_leave_a_fight_for_its_own_ammunition_order_only() {
+    for (order, has_stock, enabled, leaves) in [
+        ("Arrow", true, true, true),
+        ("Arrow", false, true, true),
+        ("Arrow", true, false, false),
+        ("Bread", true, true, false),
+        ("Quarrel", true, true, false),
+        ("Arrowhead", true, true, false),
+    ] {
+        let mut objects = vendor();
+        if has_stock {
+            objects.push(ScriptedObject {
+                value: 2,
+                max_stack: Some(250),
+                locations: Some(loc::MISSILE_AMMO),
+                ..inside(VENDOR + 4, "Arrow", item_type::MISSILE_WEAPON, VENDOR)
+            });
+        }
+        objects.extend([
+            ScriptedObject {
+                worn: true,
+                locations: Some(loc::MISSILE_WEAPON),
+                ..held(0x8000_01f0, "Longbow", item_type::MISSILE_WEAPON)
+            },
+            monster(0x8000_0110, "Mite", START_NS, START_EW - 1.0 / 240.0),
+        ]);
+        let mut run = tank_in(PluginRun::new(), &SharedFiles::default(), objects);
+        run.set_coins(1000);
+        run.select(VENDOR);
+        for line in [
+            "/tank set EnableBuffing false",
+            "/tank set CombatStyle bow",
+            "/tank vendor set",
+        ] {
+            run.type_line(line);
+        }
+        if order == "Arrow" && has_stock {
+            run.type_line("/tank buy 25 Barbed Arrow");
+        }
+        run.type_line(&format!("/tank buy 25 {order}"));
+        run.type_line(&format!("/tank set AutoRestock {enabled}"));
+        run.type_line("/tank start");
+        if leaves && has_stock {
+            until(&mut run, "bought 25 Arrow", 30.);
+            assert_eq!(held_count(&run, "Arrow"), 25);
+            let ammo = run
+                .held_items()
+                .iter()
+                .find(|(_, n, _)| n == "Arrow")
+                .unwrap()
+                .0;
+            // Publish the combat properties that the simulated merchant omits.
+            run.world_mut().combat.current_style = 0x8000_003F;
+            for (id, usage) in [(0x8000_01f0, 2), (ammo, 3)] {
+                let item = &mut run
+                    .world_mut()
+                    .weenie_mut(dereth_primitives::ObjectId(id))
+                    .unwrap()
+                    .pwd;
+                item.combat_use = Some(usage);
+                item.ammo_type = Some(1);
+            }
+        }
+        run.advance(36.);
+        assert_eq!(
+            logged(&run, "vendor trip to Tester"),
+            leaves,
+            "{order} {:?}",
+            run.console(TANK)
+        );
+        if leaves {
+            assert_eq!(
+                sent_count(&run, "use 0x80000300"),
+                1,
+                "{:?} {:?}",
+                run.sent(),
+                run.console(TANK)
+            );
+            if has_stock {
+                assert!(
+                    sent_count(&run, "missile_attack 0x80000110") > 0,
+                    "{:?} {:?}",
+                    run.sent(),
+                    run.console(TANK)
+                );
+            } else {
+                assert_eq!(held_count(&run, "Arrow"), 0);
+                assert!(
+                    logged(&run, "paused: out of ammunition"),
+                    "{:?}",
+                    run.console(TANK)
+                );
+                assert!(!logged(&run, "back from Tester"), "{:?}", run.console(TANK));
+            }
+        } else {
+            assert!(
+                logged(&run, "paused: out of ammunition"),
+                "{:?}",
+                run.console(TANK)
+            );
+        }
+        no_errors(&run);
+    }
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn an_out_of_components_mage_can_resume_casting_after_a_confirmed_refill() {
+    for (extra, resumes) in [("Lead Scarab", false), ("Iron Scarab", true)] {
+        let mut objects = vendor();
+        objects.extend([
+            wand(),
+            monster(0x8000_0D15, "Mite", START_NS, START_EW - 1.0 / 240.0),
+        ]);
+        let mut run = tank_in(
+            PluginRun::new().with_cast_failures([0x0400]),
+            &SharedFiles::default(),
+            objects,
+        );
+        run.set_coins(1000);
+        run.casts_land(true);
+        run.select(VENDOR);
+        for line in [
+            "/tank set EnableBuffing false",
+            "/tank set CombatStyle war",
+            "/tank vendor set",
+            "/tank buy 50 Prismatic Taper",
+            &format!("/tank buy 10 {extra}"),
+            "/tank start",
+        ] {
+            run.type_line(line);
+        }
+        run.advance(24.);
+        assert!(
+            logged(&run, "bought 50 Prismatic Taper"),
+            "{:?}",
+            run.console(TANK)
+        );
+        assert_eq!(sent_count(&run, "use 0x80000300"), 1);
+        assert_eq!(
+            sent_count(&run, "cast 27") > 1,
+            resumes,
+            "{:?} {:?}",
+            run.sent(),
+            run.console(TANK)
+        );
+        assert_eq!(logged(&run, "paused:"), !resumes, "{:?}", run.console(TANK));
+        no_errors(&run);
+    }
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn the_hunter_groups_orders_by_shop_and_buys_notes_after_every_delivery() {
+    let mut run = market(10);
+    run.select(ARCHMAGE);
+    for command in [
+        "/tank buy 15 Prismatic Taper @ Local Archmage",
+        "/tank buy 8 Lead Scarab @",
+        "/tank buy 40 Prismatic Taper",
+        "/tank buy 50 Prismatic Taper @ No such vendor",
+        "/tank notes 250000 30000",
+        "/tank vendor",
+    ] {
+        run.type_line(command);
+    }
+    until(&mut run, "vendor trip: back from", 210.);
+    let sent = run.sent();
+    let trades: Vec<_> = sent.iter().filter(|s| s.starts_with("vendor_")).collect();
+    assert_eq!(trades.len(), 4, "{trades:?} {:?}", run.console(TANK));
+    for (trade, (action, id)) in trades.iter().zip([
+        ("sell", VENDOR),
+        ("buy", HEALER),
+        ("buy", ARCHMAGE),
+        ("buy", BROKER),
+    ]) {
+        assert!(
+            trade.starts_with(&format!("vendor_{action} {id:#x} ")),
+            "{trades:?}"
+        );
+    }
+    assert!(
+        trades[2].contains(&format!("{:#x}x30", ARCHMAGE + 1)),
+        "{trades:?}"
+    );
+    assert!(
+        trades[2].contains(&format!("{:#x}x8", ARCHMAGE + 2)),
+        "{trades:?}"
+    );
+    assert_eq!(held_count(&run, "Prismatic Taper"), 40);
+    assert_eq!(held_count(&run, "Lead Scarab"), 8);
+    assert_eq!(held_count(&run, "Stamina Tincture"), 5);
+    assert_eq!(held_count(&run, LARGE_NOTE), 2);
+    assert_eq!(run.coins(), 620000 + 100 - 500 - 30 * 12 - 8 * 10 - 575000);
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn an_automatic_refill_visits_only_shops_with_low_supplies_and_can_work_without_a_default() {
+    for default in [true, false] {
+        let mut run = market(10);
+        if !default {
+            run.type_line("/tank vendor clear");
+            run.remove(MY_TAPERS);
+        }
+        run.type_line("/tank buy 50 Prismatic Taper @ Local Archmage");
+        run.type_line("/tank notes 250000 30000");
+        run.type_line("/tank start");
+        until(&mut run, "vendor trip: back from", 190.);
+        run.advance(15.);
+        let requested = if default { HEALER } else { ARCHMAGE };
+        let other = if default { ARCHMAGE } else { HEALER };
+        assert_eq!(
+            sent_count(&run, &format!("use {requested:#x}")),
+            1,
+            "{:?}",
+            run.console(TANK)
+        );
+        for id in [VENDOR, BROKER, other] {
+            assert_eq!(
+                sent_count(&run, &format!("use {id:#x}")),
+                0,
+                "{:?}",
+                run.console(TANK)
+            );
+        }
+        assert_eq!(
+            held_count(&run, "Prismatic Taper"),
+            if default { 10 } else { 50 }
+        );
+        assert_eq!(
+            held_count(&run, "Stamina Tincture"),
+            if default { 5 } else { 0 }
+        );
+        assert_eq!(held_count(&run, LARGE_NOTE), 0);
+        no_errors(&run);
+    }
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn the_vendor_page_can_assign_one_order_to_the_selection_and_restore_the_default_shop() {
+    let mut run = market(10);
+    run.click(TANK, "main.setup");
+    run.choose(TANK, "setup.setup_pages", vec![8]);
+    run.set(TANK, "setup.buy_name", "Prismatic Taper".into());
+    run.set(TANK, "setup.buy_count", 35.into());
+    run.select(ARCHMAGE);
+    run.click(TANK, "setup.buy_vendor");
+    let shows_shop = |run: &PluginRun, name: &str| {
+        run.ui_dump().lines().any(|l| {
+            l.contains("buylist") && l.contains(&format!(r#"["Prismatic Taper",35,10,"{name}"]"#))
+        })
+    };
+    assert!(
+        shows_shop(&run, "Local Archmage"),
+        "{:?}",
+        run.console(TANK)
+    );
+    run.choose(TANK, "setup.buylist", vec![2]);
+    run.click(TANK, "setup.buy_default");
+    assert!(shows_shop(&run, "Default"));
+    run.type_line("/tank buy 35 Prismatic Taper @ Local Archmage");
+    run.type_line("/tank buy 0 Prismatic Taper");
+    run.type_line("/tank buy 35 Prismatic Taper");
+    run.type_line("/tank vendor");
+    until(&mut run, "vendor trip: back from", 180.);
+    assert_eq!(sent_count(&run, &format!("use {ARCHMAGE:#x}")), 0);
+    assert_eq!(held_count(&run, "Prismatic Taper"), 35);
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn changing_or_listing_orders_keeps_unsaved_names_in_the_vendor_window() {
+    let mut run = market(10);
+    run.click(TANK, "main.setup");
+    run.choose(TANK, "setup.setup_pages", vec![8]);
+    run.set(TANK, "setup.buy_name", "Prismatic Taper".into());
+    run.set(TANK, "setup.buy_count", 37.into());
+    for command in ["/tank buy 9 Stamina Tincture", "/tank buy", "/tank vendor"] {
+        run.type_line(command);
+        let dump = run.ui_dump();
+        assert!(
+            dump.lines()
+                .any(|line| line.contains("buy_name") && line.contains("Prismatic Taper")),
+            "{command}"
+        );
+        assert!(
+            dump.lines().any(|line| line.contains("buylist")
+                && line.contains(r#"["Stamina Tincture",9,0,"Default"]"#)),
+            "{command}"
+        );
+    }
+    run.select(ARCHMAGE);
+    run.click(TANK, "setup.buy_vendor");
+    assert!(run
+        .ui_dump()
+        .contains(r#"["Prismatic Taper",37,10,"Local Archmage"]"#));
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn missing_supplies_at_another_shop_prevent_buying_notes_even_when_the_first_order_arrived() {
+    for case in ["currency", "missing", "removed", "unassigned"] {
+        let alternative = (case == "currency").then(|| ("Token".into(), 999));
+        let mut run = market_with_currency(10, alternative);
+        run.type_line("/tank buy 30 Prismatic Taper @ Local Archmage");
+        if case == "missing" {
+            run.type_line("/tank buy 10 Copper Scarab @ Local Archmage");
+        }
+        if case == "unassigned" {
+            run.type_line("/tank vendor clear");
+        }
+        run.type_line("/tank notes 250000 30000");
+        run.type_line("/tank vendor");
+        if case == "removed" {
+            until(&mut run, "next stop 4/4", 170.);
+            let tapers: Vec<_> = run
+                .held_items()
+                .into_iter()
+                .filter(|(_, name, _)| name == "Prismatic Taper")
+                .map(|(id, _, _)| id)
+                .collect();
+            assert!(!tapers.is_empty());
+            for id in tapers {
+                run.remove(id);
+            }
+        }
+        until(&mut run, "vendor trip: back from", 210.);
+        assert_eq!(
+            held_count(&run, "Stamina Tincture"),
+            if case == "unassigned" { 0 } else { 5 }
+        );
+        assert_eq!(
+            held_count(&run, LARGE_NOTE),
+            0,
+            "{case} {:?}",
+            run.console(TANK)
+        );
+        assert!(
+            logged(
+                &run,
+                match case {
+                    "currency" => "another currency",
+                    "missing" => "still short of Copper Scarab",
+                    "removed" => "still short of Prismatic Taper",
+                    _ => "no supply shop for Stamina Tincture",
+                }
+            ),
+            "{case} {:?}",
+            run.console(TANK)
+        );
+        no_errors(&run);
+    }
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn a_vendor_preview_shows_the_stops_and_outstanding_orders_without_starting_a_trip() {
+    for button in [false, true] {
+        let mut run = market(10);
+        run.type_line("/tank buy 25 Prismatic Taper @ Local Archmage");
+        run.type_line("/tank notes 250000 30000");
+        if button {
+            run.click(TANK, "main.setup");
+            run.choose(TANK, "setup.setup_pages", vec![8]);
+            run.click(TANK, "setup.vendor_status");
+        } else {
+            run.type_line("/tank vendor status");
+        }
+        run.advance(2.);
+        let text = run.printed().join("\n");
+        for line in [
+            "1/4 Tester the Shopkeeper",
+            "2/4 Village Healer",
+            "3/4 Local Archmage",
+            "4/4 Town Broker",
+            "5 Stamina Tincture",
+            "15 Prismatic Taper",
+            "250000",
+            "keep 30000",
+        ] {
+            assert!(text.contains(line), "{line} {text:?}");
+        }
+        assert!(run.moves().is_empty(), "{:?}", run.moves());
+        assert!(!run
+            .sent()
+            .iter()
+            .any(|s| s.starts_with("vendor_") || s.starts_with("use ")));
+        assert_eq!(run.coins(), 620000);
+        no_errors(&run);
+    }
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn assigning_the_same_shop_by_name_and_by_selection_keeps_both_supply_orders() {
+    let mut run = market(10);
+    run.place_player(START_NS, START_EW + 128. / 240.);
+    run.select(ARCHMAGE);
+    for line in [
+        "/tank set VendorSell false",
+        "/tank set Vendor Local Archmage",
+        "/tank buy 0 Stamina Tincture",
+        "/tank buy 12 Prismatic Taper",
+        "/tank buy 3 Lead Scarab @",
+        "/tank vendor",
+    ] {
+        run.type_line(line);
+    }
+    until(&mut run, "vendor trip: back from", 40.);
+    assert_eq!(
+        held_count(&run, "Lead Scarab"),
+        3,
+        "{:?}",
+        run.console(TANK)
+    );
+    assert_eq!(
+        held_count(&run, "Prismatic Taper"),
+        12,
+        "{:?}",
+        run.console(TANK)
+    );
+    assert_eq!(sent_count(&run, &format!("use {ARCHMAGE:#x}")), 1);
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn trip_history_keeps_the_confirmed_sale_and_each_shops_delivery_after_relogging() {
+    let mut run = market(10);
+    run.type_line("/tank buy 25 Prismatic Taper @ Local Archmage");
+    run.type_line("/tank notes 250000 30000");
+    run.type_line("/tank vendor");
+    until(&mut run, "vendor trip: back from", 230.);
+    run.scripted_logout();
+    run.scripted_world("Tester", Vec::new());
+    run.advance(0.5);
+    let before = run.printed().len();
+    run.type_line("/tank trips 20");
+    run.advance(0.5);
+    let lines = run.printed()[before..].join("\n");
+    for (shop, result) in [
+        (VENDOR_NAME, "sold 2"),
+        ("Village Healer", "5 Stamina Tincture"),
+        ("Local Archmage", "15 Prismatic Taper"),
+        ("Town Broker", LARGE_NOTE),
+    ] {
+        assert!(
+            lines
+                .lines()
+                .any(|row| row.contains(shop) && row.contains(result)),
+            "{shop} {result} {lines}"
+        );
+    }
+    assert!(lines.contains("pyreals"));
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn opting_in_to_a_full_refill_sells_first_and_converts_surplus_only_after_a_complete_order() {
+    for (available, reserve, expected) in [(10, 40000, 2), (10, 50000, 1), (0, 40000, 0)] {
+        let mut run = market(available);
+        run.type_line("/tank set FullRestockTrip true");
+        run.type_line(&format!("/tank notes 250000 {reserve}"));
+        run.type_line("/tank start");
+        until(&mut run, "vendor trip: back from", 190.);
+        run.advance(15.);
+        let sent = run.sent();
+        let trades: Vec<_> = sent.iter().filter(|s| s.starts_with("vendor_")).collect();
+        assert_eq!(
+            trades.len(),
+            if expected == 0 { 2 } else { 3 },
+            "{:?} {trades:?}",
+            run.console(TANK)
+        );
+        assert!(trades[0].starts_with(&format!("vendor_sell {VENDOR:#x} ")));
+        assert!(trades[1].starts_with(&format!("vendor_buy {HEALER:#x} ")));
+        if expected > 0 {
+            assert!(trades[2].starts_with(&format!("vendor_buy {BROKER:#x} ")));
+        }
+        assert_eq!(held_count(&run, "Long Sword"), 1);
+        assert_eq!(held_count(&run, "Rusty Dagger"), 0);
+        assert_eq!(
+            held_count(&run, "Stamina Tincture"),
+            if available > 0 { 5 } else { 2 }
+        );
+        assert_eq!(held_count(&run, LARGE_NOTE), expected);
+        assert!(run.coins() >= reserve);
+        assert!(!run.world_mut().shop.is_open());
+        no_errors(&run);
+    }
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn switching_back_to_supplies_only_cancels_a_pending_sale_before_the_shop_opens() {
+    let mut run = market(10);
+    run.type_line("/tank set FullRestockTrip true");
+    run.type_line("/tank notes 250000 40000");
+    run.type_line("/tank start");
+    until(&mut run, "out of Stamina Tincture: going to Tester", 10.);
+    run.type_line("/tank set FullRestockTrip false");
+    until(&mut run, "vendor trip: back from", 100.);
+    assert_eq!(held_count(&run, "Rusty Dagger"), 2);
+    assert_eq!(run.coins(), 620000);
+    assert!(!run.sent().iter().any(|s| s.starts_with("vendor_")));
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn a_missing_merchant_leaves_the_other_supply_stops_available_and_surplus_in_cash() {
+    for missing in [VENDOR, HEALER, ARCHMAGE] {
+        let mut run = market(10);
+        run.type_line("/tank buy 30 Prismatic Taper @ Local Archmage");
+        run.type_line("/tank notes 250000 40000");
+        run.remove(missing);
+        run.type_line("/tank vendor");
+        until(&mut run, "stopped: the vendor trip is done", 230.);
+        assert_eq!(
+            held_count(&run, "Rusty Dagger"),
+            if missing == VENDOR { 2 } else { 0 }
+        );
+        assert_eq!(
+            held_count(&run, "Stamina Tincture"),
+            if missing == HEALER { 0 } else { 5 },
+            "{:?}",
+            run.console(TANK)
+        );
+        assert_eq!(
+            held_count(&run, "Prismatic Taper"),
+            if missing == ARCHMAGE { 10 } else { 30 },
+            "{:?}",
+            run.console(TANK)
+        );
+        assert_eq!(held_count(&run, LARGE_NOTE), 0);
+        assert!(!run
+            .sent()
+            .iter()
+            .any(|s| s.starts_with(&format!("use {BROKER:#x}"))));
+        assert!(!run.world_mut().shop.is_open());
+        assert!(
+            logged(&run, "not at the saved location"),
+            "{:?}",
+            run.console(TANK)
+        );
+        assert!(
+            logged(&run, "vendor trip: back from"),
+            "{:?}",
+            run.console(TANK)
+        );
+        no_errors(&run);
+    }
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn the_vendor_preview_distinguishes_sale_candidates_from_gear_and_refreshes_without_trading() {
+    let mut run = market(10);
+    run.type_line("/tank buy 25 Prismatic Taper @ Local Archmage");
+    run.type_line("/tank notes 250000 40000");
+    run.click(TANK, "main.setup");
+    run.choose(TANK, "setup.setup_pages", vec![8]);
+    run.click(TANK, "setup.vendor_status");
+    run.advance(1.);
+    let view = run.ui_dump();
+    for line in [
+        "Tank vendor preview",
+        "620000 pyreals",
+        r#"["Sell","2 Rusty Dagger"]"#,
+        r#"["Keep","1 Long Sword"]"#,
+        "5 Stamina Tincture",
+        "15 Prismatic Taper",
+        "keep 40000",
+    ] {
+        assert!(view.contains(line), "{line}: {view}");
+    }
+    assert!(!view.contains(r#"["Sell","1 Long Sword"]"#), "{view}");
+    run.remove(DAGGERS[1]);
+    run.type_line("/tank buy 8 Stamina Tincture");
+    run.click(TANK, "preview.preview_refresh");
+    run.advance(1.);
+    let view = run.ui_dump();
+    assert!(
+        view.contains("1 Rusty Dagger")
+            && view.contains("8 Stamina Tincture")
+            && !view.contains("2 Rusty Dagger"),
+        "{view}"
+    );
+    assert!(run.moves().is_empty());
+    assert_eq!(run.coins(), 620000);
+    assert!(!run
+        .sent()
+        .iter()
+        .any(|s| s.starts_with("vendor_") || s.starts_with("use ")));
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn looking_at_a_route_merchant_does_not_replace_the_default_shop_or_start_a_sale() {
+    let mut run = tank_in(PluginRun::new(), &data(&[]), vendor());
+    run.type_line("/tank route new once");
+    run.select(VENDOR);
+    run.type_line("/tank route vendor");
+    run.type_line("/tank vendor status");
+    run.advance(1.);
+    run.type_line("/tank settings");
+    run.advance(1.);
+    let text = run.printed().join("\n");
+    assert!(
+        text.contains("1/1 Tester the Shopkeeper") && text.contains("no sale profile"),
+        "{text}"
+    );
+    assert!(!text.contains("Vendor = Tester the Shopkeeper"), "{text}");
+    assert!(run.moves().is_empty());
+    assert_eq!(run.status(TANK), "running");
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn reviewing_a_thousand_items_keeps_the_client_responsive_and_counts_whole_stacks() {
+    let mut items = vendor();
+    items.extend((0..1000_u32).map(|n| ScriptedObject {
+        stack: Some(2),
+        value: 100,
+        ..held(
+            0x8000_4000 + n,
+            &format!("Sword {}", n % 10),
+            item_type::MELEE_WEAPON,
+        )
+    }));
+    let files = data(&[("profiles/sell.utl", &selling_profile())]);
+    let mut run = tank_in(PluginRun::on_a_work_clock(3.), &files, items);
+    run.type_line("/tank profile sell.utl");
+    run.type_line("/tank set Weapon Sword 8");
+    run.type_line("/tank set Vendor Tester the Shopkeeper");
+    run.click(TANK, "main.setup");
+    run.choose(TANK, "setup.setup_pages", vec![8]);
+    run.click(TANK, "setup.vendor_status");
+    run.advance(12.);
+    let view = run.ui_dump();
+    assert_eq!(run.status(TANK), "running", "{:?}", run.console(TANK));
+    assert!(
+        view.contains(r#"["Sell","200 Sword 9"]"#) && view.contains(r#"["Keep","200 Sword 8"]"#),
+        "{:?}",
+        run.console(TANK)
+    );
+    assert!(!run.console(TANK).iter().any(|l| l.contains("time budget")));
+    assert!(run.moves().is_empty());
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn switching_to_a_wand_before_shopping_keeps_the_previous_weapon_even_under_a_broad_sell_rule() {
+    let mut items = vendor();
+    items.push(wand());
+    for id in DAGGERS {
+        items.push(ScriptedObject {
+            value: 100,
+            worn: id == DAGGERS[0],
+            locations: Some(loc::MELEE_WEAPON),
+            ..held(id, "Rusty Dagger", item_type::MELEE_WEAPON)
+        });
+    }
+    let files = data(&[("profiles/sell.utl", &selling_profile())]);
+    let mut run = tank_in(PluginRun::new(), &files, items);
+    run.select(VENDOR);
+    for line in [
+        "/tank vendor set",
+        "/tank profile sell.utl",
+        "/tank set EnableBuffing false",
+        "/tank set CombatStyle war",
+        "/tank start",
+    ] {
+        run.type_line(line);
+    }
+    run.advance(6.);
+    let sent = run.sent();
+    assert!(
+        sent.iter().any(|s| s.starts_with("wield 0x800000b0 ")),
+        "{sent:?} {:?}",
+        run.console(TANK)
+    );
+    assert_eq!(run.container_of(DAGGERS[0]), Some(SCRIPTED_PLAYER));
+    run.type_line("/tank vendor");
+    until(&mut run, "vendor trip: back from", 50.);
+    assert_eq!(
+        run.container_of(DAGGERS[0]),
+        Some(SCRIPTED_PLAYER),
+        "{:?}",
+        run.console(TANK)
+    );
+    assert_eq!(held_count(&run, "Rusty Dagger"), 1);
+    assert!(run
+        .sent()
+        .contains(&format!("vendor_sell {VENDOR:#x} {:#x}", DAGGERS[1])));
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn always_keep_in_the_preview_protects_every_copy_by_name_across_logins_for_one_character() {
+    let mut run = market(10);
+    run.click(TANK, "main.setup");
+    run.choose(TANK, "setup.setup_pages", vec![8]);
+    run.click(TANK, "setup.vendor_status");
+    run.advance(1.);
+    run.choose(TANK, "preview.preview_rows", vec![2]);
+    run.click(TANK, "preview.preview_keep");
+    run.advance(1.);
+    let view = run.ui_dump();
+    assert!(
+        view.contains(r#"["Always keep","2 Rusty Dagger"]"#)
+            && !view.contains(r#"["Sell","2 Rusty Dagger"]"#),
+        "{view}"
+    );
+    assert!(run.moves().is_empty());
+    run.scripted_logout();
+    run.scripted_world("Someone Else", Vec::new());
+    run.advance(0.5);
+    let start = run.printed().len();
+    run.type_line("/tank vendor keep");
+    assert!(!run.printed()[start..].join(" ").contains("Rusty Dagger"));
+    run.scripted_logout();
+    let mut objects = vendor();
+    objects.extend(pack());
+    objects.push(ScriptedObject {
+        value: 73,
+        ..held(
+            0x8000_0399,
+            "Rusty Dagger of Frost",
+            item_type::MELEE_WEAPON,
+        )
+    });
+    run.scripted_world("Tester", objects);
+    run.advance(0.5);
+    let start = run.printed().len();
+    run.type_line("/tank vendor keep");
+    assert!(run.printed()[start..].join(" ").contains("Rusty Dagger"));
+    run.type_line("/tank profile sell.utl");
+    run.type_line("/tank set VendorBuy false");
+    run.type_line("/tank vendor");
+    run.advance(0.4);
+    run.type_line("/tank vendor release rusty dagger");
+    until(&mut run, "stopped: the vendor trip is done", 90.);
+    assert_eq!(
+        held_count(&run, "Rusty Dagger"),
+        2,
+        "{:?}",
+        run.console(TANK)
+    );
+    assert_eq!(
+        held_count(&run, "Rusty Dagger of Frost"),
+        0,
+        "{:?}",
+        run.console(TANK)
+    );
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn releasing_a_kept_name_restores_the_profile_and_never_starts_a_sale_by_itself() {
+    for method in ["button", "command"] {
+        let mut run = market(10);
+        run.type_line("/tank vendor keep Rusty Dagger");
+        run.click(TANK, "main.setup");
+        run.choose(TANK, "setup.setup_pages", vec![8]);
+        run.click(TANK, "setup.vendor_status");
+        run.advance(1.);
+        assert!(run
+            .ui_dump()
+            .contains(r#"["Always keep","2 Rusty Dagger"]"#));
+        if method == "button" {
+            run.choose(TANK, "preview.preview_rows", vec![4]);
+            run.click(TANK, "preview.preview_release");
+        } else {
+            run.type_line("/tank vendor release RuSty dAgger");
+            run.click(TANK, "preview.preview_refresh");
+        }
+        run.advance(1.);
+        assert!(
+            run.ui_dump().contains(r#"["Sell","2 Rusty Dagger"]"#),
+            "{}",
+            run.ui_dump()
+        );
+        assert!(run.moves().is_empty());
+        assert!(!run
+            .sent()
+            .iter()
+            .any(|s| s.starts_with("vendor_") || s.starts_with("use ")));
+        run.type_line("/tank vendor");
+        until(&mut run, "stopped: the vendor trip is done", 160.);
+        assert_eq!(held_count(&run, "Rusty Dagger"), 0);
+        assert_eq!(held_count(&run, "Long Sword"), 1);
+        no_errors(&run);
+    }
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn a_due_refill_precedes_a_fresh_distant_pull_but_not_a_close_fight_or_player_lock() {
+    const GUARD: u32 = 0x8000_2120;
+    for case in [
+        "distant",
+        "close",
+        "locked",
+        "manual",
+        "engaged",
+        "after kill",
+    ] {
+        let mut objects = vendor();
+        objects.extend(pack());
+        objects.push(wand());
+        objects.push(monster(
+            GUARD,
+            "Guard",
+            START_NS,
+            START_EW - if case == "close" { 4. } else { 15. } / 240.,
+        ));
+        let mut run = tank_in(PluginRun::new(), &data(&[]), objects);
+        run.set_coins(1000);
+        run.set_spell_range(27, 25.);
+        run.casts_land(true);
+        run.select(VENDOR);
+        for line in [
+            "/tank set EnableBuffing false",
+            "/tank set Weapon Wand",
+            "/tank set RestockAt 20",
+            "/tank vendor set",
+        ] {
+            run.type_line(line);
+        }
+        if case == "locked" {
+            run.type_line("/tank set TargetLock true");
+            run.select(GUARD);
+        }
+        if case == "manual" {
+            run.type_line("/tank set TargetSelectMethod 1");
+        }
+        if matches!(case, "engaged" | "after kill") {
+            run.type_line("/tank start");
+            until(&mut run, "Flame Bolt I at Guard", 10.);
+            if case == "after kill" {
+                run.remove(GUARD);
+                run.spawn(vec![monster(
+                    GUARD + 1,
+                    "Mite",
+                    START_NS,
+                    START_EW - 18. / 240.,
+                )]);
+            }
+        }
+        run.type_line("/tank buy 50 Prismatic Taper");
+        if !matches!(case, "engaged" | "after kill") {
+            run.type_line("/tank start");
+        }
+        run.advance(6.);
+        // Whatever the targeting method.
+        let leaves = matches!(case, "distant" | "manual" | "after kill");
+        assert_eq!(
+            logged(&run, "vendor trip to "),
+            leaves,
+            "{case} {:?}",
+            run.console(TANK)
+        );
+        if leaves {
+            assert!(
+                !logged(
+                    &run,
+                    if matches!(case, "distant" | "manual") {
+                        "target Guard"
+                    } else {
+                        "target Mite"
+                    }
+                ),
+                "{case} {:?}",
+                run.console(TANK)
+            );
+            until(&mut run, "bought 40 Prismatic Taper", 45.);
+        } else {
+            assert!(
+                logged(&run, "target Guard"),
+                "{case} {:?}",
+                run.console(TANK)
+            );
+        }
+    }
+}
+
+const HUNT_LOOT: u32 = 0x8000_0510;
+
+fn after_looting_another_dagger() -> PluginRun {
+    let mut run = market(10);
+    let monster_id = 0x8000_0500;
+    let body = 0x8000_0501;
+    run.spawn(vec![monster(
+        monster_id,
+        "Drudge Skulker",
+        START_NS,
+        START_EW + 0.0001,
+    )]);
+    for line in [
+        "/tank set EnableCombat true",
+        "/tank set EnableNav false",
+        "/tank start",
+    ] {
+        run.type_line(line);
+    }
+    kill(
+        &mut run,
+        monster_id,
+        corpse(body, "Drudge Skulker", START_NS, START_EW + 0.0001),
+        vec![ScriptedObject {
+            value: 50,
+            ..inside(HUNT_LOOT, "Rusty Dagger", item_type::MELEE_WEAPON, body)
+        }],
+    );
+    until(
+        &mut run,
+        "looted Corpse of Drudge Skulker: kept 1 of 1",
+        20.,
+    );
+    run.type_line("/tank stop");
+    run.type_line("/tank set EnableNav true");
+    run.type_line("/tank set EnableCombat false");
+    run.type_line("/tank set SellNewLootOnly true");
+    run
+}
+
+fn preview_sales(run: &mut PluginRun) -> String {
+    run.click(TANK, "main.setup");
+    run.choose(TANK, "setup.setup_pages", vec![8]);
+    run.click(TANK, "setup.vendor_status");
+    run.advance(1.);
+    run.ui_dump()
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn new_loot_only_sells_the_dagger_taken_from_a_corpse_and_keeps_both_identical_spares() {
+    let mut run = after_looting_another_dagger();
+    let view = preview_sales(&mut run);
+    for row in [
+        r#"["Sell","1 Rusty Dagger"]"#,
+        r#"["Not new","2 Rusty Dagger"]"#,
+        r#"["Keep","1 Long Sword"]"#,
+    ] {
+        assert!(view.contains(row), "missing {row}");
+    }
+    run.type_line("/tank vendor");
+    until(&mut run, "vendor trip: back from", 190.);
+    for id in [DAGGERS[0], DAGGERS[1], SWORD] {
+        assert_eq!(run.container_of(id), Some(SCRIPTED_PLAYER));
+    }
+    assert_eq!(run.container_of(HUNT_LOOT), Some(0));
+    assert!(logged(&run, "sold 1 (Rusty Dagger)"));
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn new_loot_only_forgets_removed_items_even_when_an_identical_item_uses_the_same_id() {
+    let mut run = after_looting_another_dagger();
+    run.remove(HUNT_LOOT);
+    run.advance(0.5);
+    run.spawn(vec![ScriptedObject {
+        value: 50,
+        ..held(HUNT_LOOT, "Rusty Dagger", item_type::MELEE_WEAPON)
+    }]);
+    let view = preview_sales(&mut run);
+    assert!(
+        view.contains("No new loot to sell") && view.contains(r#"["Not new","3 Rusty Dagger"]"#)
+    );
+    run.type_line("/tank vendor");
+    until(&mut run, "vendor trip: back from", 190.);
+    assert_eq!(run.container_of(HUNT_LOOT), Some(SCRIPTED_PLAYER));
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn the_vendor_preview_explains_a_keep_only_profile_and_protected_matches() {
+    let mut run = market(10);
+    run.type_line("/tank profile basic.utl");
+    let view = preview_sales(&mut run);
+    assert!(
+        view.contains("No Sell rules in the loaded profiles"),
+        "{:?}",
+        run.console(TANK)
+    );
+    run.type_line("/tank profile sell.utl");
+    run.type_line("/tank vendor keep Rusty Dagger");
+    run.click(TANK, "preview.preview_refresh");
+    run.advance(1.);
+    let view = run.ui_dump();
+    assert!(
+        view.contains("All matches are protected")
+            && view.contains(r#"["Always keep","2 Rusty Dagger"]"#)
+    );
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn new_loot_only_keeps_the_setting_and_expires_the_loot_on_logout() {
+    let mut run = after_looting_another_dagger();
+    run.scripted_logout();
+    run.scripted_world(
+        "Tester",
+        vec![ScriptedObject {
+            value: 50,
+            ..held(HUNT_LOOT, "Rusty Dagger", item_type::MELEE_WEAPON)
+        }],
+    );
+    run.advance(0.5);
+    let view = preview_sales(&mut run);
+    assert!(
+        view.contains("No new loot to sell") && view.contains(r#"["Not new","1 Rusty Dagger"]"#)
+    );
+    run.type_line("/tank vendor status");
+    run.advance(1.);
+    assert!(run
+        .printed()
+        .iter()
+        .any(|line| line.contains("No new loot to sell")));
+    run.type_line("/tank set SellNewLootOnly false");
+    run.click(TANK, "preview.preview_refresh");
+    run.advance(1.);
+    assert!(run.ui_dump().contains(r#"["Sell","1 Rusty Dagger"]"#));
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn always_keep_protects_a_new_drop_and_the_shop_receipt_explains_why_nothing_sold() {
+    let mut run = after_looting_another_dagger();
+    run.type_line("/tank vendor keep Rusty Dagger");
+    run.type_line("/tank vendor");
+    until(&mut run, "vendor trip: back from", 190.);
+    assert_eq!(run.container_of(HUNT_LOOT), Some(SCRIPTED_PLAYER));
+    assert!(logged(&run, "sold 0 (All matches are protected)"));
+    let before = run.printed().len();
+    run.type_line("/tank trips 20");
+    run.advance(0.5);
+    assert!(run.printed()[before..]
+        .iter()
+        .any(|line| line.contains(VENDOR_NAME) && line.contains("All matches are protected")));
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-tank-drinks-a-stamina-potion-before-resting
+#[test]
+fn an_automatic_patrol_can_spend_the_dose_above_a_configured_refill_point() {
+    const TINCTURE: u32 = 0x8000_5410;
+    for case in [
+        "order",
+        "split",
+        "next pull",
+        "next pull without order",
+        "at reserve",
+        "wrong order",
+        "no vendor",
+        "disabled",
+        "empty only",
+        "no buy",
+        "denied",
+        "too little room",
+        "unknown boost",
+        "other shop",
+        "other purchase",
+    ] {
+        let mut objects = vendor();
+        if case.starts_with("next pull") {
+            objects.push(monster(
+                0x8000_5412,
+                "Guard",
+                START_NS,
+                START_EW + 16. / 240.,
+            ));
+        }
+        let count = match case {
+            "at reserve" => 5,
+            "split" => 3,
+            _ => 6,
+        };
+        for i in 0..=u32::from(case == "split") {
+            objects.push(ScriptedObject {
+                ints: vec![(89, 4), (90, if case == "unknown boost" { 0 } else { 60 })],
+                stack: Some(count),
+                max_stack: Some(100),
+                ..held(TINCTURE + i, "Stamina Tincture", item_type::MISC)
+            });
+        }
+        let mut run = tank_in(PluginRun::new(), &SharedFiles::default(), objects);
+        run.set_coins(10000);
+        run.set_vitals(
+            (100, 100),
+            (if case == "too little room" { 150 } else { 130 }, 343),
+            (100, 100),
+        );
+        if case != "no vendor" {
+            run.select(VENDOR);
+            if case != "other shop" {
+                run.type_line("/tank vendor set");
+            }
+        }
+        if case == "denied" {
+            run.host().set_world_policy(
+                dereth_plugin_host::policy_doc::parse(
+                    "policy_version = 1\n[automation]\ndefault = \"allow\"\nvendor = \"deny\"\n",
+                )
+                .unwrap(),
+            );
+            run.advance(6.);
+        }
+        for line in [
+            "/tank route new once",
+            "/tank route add 42.2N 33.96E",
+            "/tank set EnableBuffing false",
+            "/tank set RestockAt 20",
+        ] {
+            run.type_line(line);
+        }
+        run.type_line(match case {
+            "wrong order" | "next pull without order" => "/tank buy 25 Stamina Potion",
+            "other shop" => "/tank buy 25 Stamina Tincture @ Tester the Shopkeeper",
+            _ => "/tank buy 25 Stamina Tincture",
+        });
+        match case {
+            "disabled" => run.type_line("/tank set AutoRestock false"),
+            "empty only" => run.type_line("/tank set RestockAt 0"),
+            "no buy" => run.type_line("/tank set VendorBuy false"),
+            "other purchase" => run.type_line("/tank set Consumables Stamina Potion"),
+            _ => {}
+        };
+        run.type_line("/tank start");
+        run.advance(3.);
+        let used = sent_count(&run, "use 0x80005410") + sent_count(&run, "use 0x80005411");
+        assert_eq!(
+            used > 0,
+            matches!(case, "order" | "split" | "other shop" | "next pull"),
+            "{case} {:?} {:?}",
+            run.sent(),
+            run.console(TANK)
+        );
+    }
+}
+
+/// Behaviour: plugins.samples.the-tank-sells-its-loot-and-buys-its-buy-list-on-its-vendor-trip
+#[test]
+fn a_drink_at_the_refill_point_can_start_the_trip_before_sitting_for_the_next_pull() {
+    const TINCTURE: u32 = 0x8000_5410;
+    const MOB: u32 = 0x8000_5412;
+    for case in [
+        "distant",
+        "empty room",
+        "late count",
+        "locked",
+        "low health",
+        "low stamina",
+        "spare",
+        "closer",
+    ] {
+        let mut objects = vendor();
+        if !matches!(case, "empty room" | "late count") {
+            objects.push(monster(MOB, "Guard", START_NS, START_EW + 16. / 240.));
+        }
+        objects.push(ScriptedObject {
+            ints: vec![(89, 4), (90, 60)],
+            stack: Some(if case == "spare" { 7 } else { 6 }),
+            max_stack: Some(100),
+            ..held(TINCTURE, "Stamina Tincture", item_type::MISC)
+        });
+        let (mut run, _) = super::tank::tank(objects);
+        run.set_coins(10000);
+        run.set_vitals(
+            (100, 100),
+            (if case == "low stamina" { 1 } else { 112 }, 343),
+            (100, 100),
+        );
+        run.select(VENDOR);
+        for command in [
+            "/tank vendor set",
+            "/tank route new once",
+            "/tank route add 42.2N 33.96E",
+            "/tank set EnableBuffing false",
+            "/tank set RestockAt 20",
+            "/tank buy 25 Stamina Tincture",
+        ] {
+            run.type_line(command);
+        }
+        if case == "locked" {
+            run.type_line("/tank set TargetLock true");
+            run.select(MOB);
+        }
+        run.type_line("/tank start");
+        for _ in 0..60 {
+            run.advance(0.04);
+            if sent_count(&run, "use 0x80005410") > 0 {
+                break;
+            }
+        }
+        assert_eq!(
+            sent_count(&run, "use 0x80005410"),
+            1,
+            "{case} {:?}",
+            run.console(TANK)
+        );
+        if case == "late count" {
+            // The vital update can arrive before the pack changes.
+            run.set_vitals((100, 100), (172, 343), (100, 100));
+            run.advance(2.);
+            assert!(logged(&run, "resting at"), "{:?}", run.console(TANK));
+            assert!(!logged(&run, "vendor trip to "));
+        }
+        run.world_mut()
+            .weenie_mut(dereth_primitives::ObjectId(TINCTURE))
+            .unwrap()
+            .pwd
+            .stack_size = Some(if case == "spare" { 6 } else { 5 });
+        if case == "closer" {
+            run.spawn(vec![monster(
+                MOB + 1,
+                "Guard",
+                START_NS,
+                START_EW + 2. / 240.,
+            )]);
+        }
+        run.set_vitals(
+            (if case == "low health" { 30 } else { 100 }, 100),
+            (if case == "low stamina" { 61 } else { 172 }, 343),
+            (100, 100),
+        );
+        run.advance(if case == "late count" { 7. } else { 2. });
+        assert_eq!(
+            logged(&run, "vendor trip to "),
+            matches!(case, "distant" | "empty room" | "late count"),
+            "{case} {:?} {:?}",
+            run.sent(),
+            run.console(TANK)
+        );
+        if matches!(case, "distant" | "empty room") {
+            assert!(!logged(&run, "resting at"), "{:?}", run.console(TANK));
+        }
+    }
 }

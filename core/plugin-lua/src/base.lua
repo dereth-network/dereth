@@ -194,6 +194,10 @@ api.files = {
 		assert(type(path) == "string" and type(text) == "string", "files.save_data(path, text) takes two strings")
 		return hostcall("files.save_data", path, text)
 	end,
+	publish_data = function(path, text)
+		assert(type(path) == "string" and type(text) == "string", "files.publish_data(path, text) takes two strings")
+		return hostcall("files.publish_data", path, text)
+	end,
 }
 
 -- Promises -----------------------------------------------------------------------------------------
@@ -681,5 +685,7 @@ local kit = {
 		end
 	end,
 }
+
+api.task.checkpoint = kit.checkpoint
 
 return api, dispatch, new_entry, kit

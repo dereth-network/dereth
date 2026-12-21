@@ -271,6 +271,7 @@ impl NodeKind {
                 ("height", PropType::Int),
                 ("resizable", PropType::Bool),
                 ("minimize", PropType::Bool),
+                ("auto_open", PropType::Bool),
                 ("min_width", PropType::Int),
                 ("min_height", PropType::Int),
                 ("max_width", PropType::Int),

@@ -1702,7 +1702,9 @@ feedback,channel: 0x1A, text},
                         .and_then(|w| w.pwd.stack_size)
                         .unwrap_or(0),
                 ));
-                return if valid & loc::CLOTHING != 0 {
+                // Armor and clothing are worn, as a double-click on one in the pack wears it;
+                // weapons, shields and jewelry are wielded.
+                return if valid & loc::WEARABLE != 0 {
                     game.auto_wear(req, out, item, whole, now, true).is_ok()
                 } else {
                     game.auto_wield(

@@ -2,7 +2,7 @@
 
 **Provenance: design.** Generated from the plugin interface's own code, so it cannot drift from it. Do not edit it: `DERETH_TEST_GOLDEN=1 cargo test -p dereth-testkit --test cpu plugins::the_plugin_reference` rewrites it.
 
-Every operation a plugin reaches in its host, from the API's schema (API 0.16.0). A compiled plugin imports each as a function of the WIT interface `host` in [`wit/dereth-plugin.wit`](../wit/dereth-plugin.wit) ([wasm.md](../wasm.md)). A Lua plugin reaches each through the Lua API ([api.md](../api.md)); where one Lua function is the operation one to one, it is named here, and [`dereth.d.luau`](../dereth.d.luau) declares it. The rest of the Lua API (`on`, promises, window and object handles, the libraries) is built on these operations in Lua and is described in [api.md](../api.md).
+Every operation a plugin reaches in its host, from the API's schema (API 0.17.0). A compiled plugin imports each as a function of the WIT interface `host` in [`wit/dereth-plugin.wit`](../wit/dereth-plugin.wit) ([wasm.md](../wasm.md)). A Lua plugin reaches each through the Lua API ([api.md](../api.md)); where one Lua function is the operation one to one, it is named here, and [`dereth.d.luau`](../dereth.d.luau) declares it. The rest of the Lua API (`on`, promises, window and object handles, the libraries) is built on these operations in Lua and is described in [api.md](../api.md).
 
 An operation that fails answers an error saying why (a wrong argument says which). A Lua plugin sees it raised; a compiled one receives it as `err`.
 
@@ -23,7 +23,7 @@ Where the schema declares what an operation's `value` holds, it says so (*Answer
 
 | shape | its fields |
 |---|---|
-| `spell` | `id` (a whole number), `name` (text), `icon` (a whole number, or nil: the spell's icon in the game's data), `known` (true or false: the character knows it), `school` (a whole number: 1 War, 2 Life, 3 Item, 4 Creature, 5 Void), `level` (a whole number), `category` (a whole number, or nil: the spell table's category, which its levels and its higher namesakes share), `description` (text, or nil), `difficulty` (a whole number, or nil: the skill the spell is pitched at), `mana` (a whole number, or nil: its base mana cost), `duration` (a number, or nil: seconds; nil for a spell that does not run out): a spell of the spell table, as `magic.spell` gives it |
+| `spell` | `id` (a whole number), `name` (text), `icon` (a whole number, or nil: the spell's icon in the game's data), `known` (true or false: the character knows it), `school` (a whole number: 1 War, 2 Life, 3 Item, 4 Creature, 5 Void), `level` (a whole number), `category` (a whole number, or nil: the spell table's category, which its levels and its higher namesakes share), `description` (text, or nil), `difficulty` (a whole number, or nil: the skill the spell is pitched at), `mana` (a whole number, or nil: its base mana cost), `range` (a number, or nil: meters at the character's current skill), `duration` (a number, or nil: seconds; nil for a spell that does not run out), `beneficial` (true or false: the spell table marks this spell beneficial): a spell of the spell table, as `magic.spell` gives it |
 | `vendor_row` | `id` (a whole number: the item), `name` (text), `price` (a whole number: the vendor's price for a stock or a buy basket row; what it pays for a sell basket row), `amount` (a whole number: -1 for a stock without end), `unlimited` (true or false, or absent: a stock row: it sells without end), `wcid` (a whole number, or absent: a stock row: its kind), `icon` (a whole number, or absent: a stock row), `type` (a whole number, or absent: a stock row: its item type), `stack` (a whole number, or absent: a stock row: how many one row of it holds), `max_stack` (a whole number, or absent: a stock row), `value` (a whole number, or absent: a stock row: the whole stack's), `burden` (a whole number, or absent: a stock row), `pack_slot` (true or false, or absent: a stock row: it takes a pack's place (a pack or a focus)): a row of the open vendor's stock or of a basket, as `vendor.info` gives it |
 | `quest` | `id` (a whole number: the contract's number), `stage` (a whole number: as the server gives it: 1 not taken, 2 under way, 3 done, 4 and up under way at step `stage - 4`), `state` (`available`, `in_progress`, `waiting`, `done` or `other`: `available`: it can be taken, or done again; `in_progress`; `waiting`: done, until `ready_at`; `done`: done and not to be repeated; `other`: a stage the game names nothing for), `step` (a whole number, or nil: `stage - 4`, for a stage of 4 and up), `ready_in` (a number, or nil: seconds until it can be done again; nil when no repeat timer runs), `ready_at` (a whole number, or nil: when it can be done again, on the game's clock (`time.unix`); nil with `ready_in`), `timer_left` (a number, or nil: seconds left on the contract's own timer; nil when none runs), `timer_ends_at` (a whole number, or nil: when that timer runs out, on the game's clock; nil with `timer_left`), `name` (text, or nil: the game's name for it; nil when this host has no record of the contract), `description` (text, or nil), `status` (text, or nil: the progress line the game's quest panel shows: `Available`, `In Progress`, `Done`, `Done (… to Repeat)`, or a step's own words), `contact` (text, or nil: whom to see: the one who ends it while it is under way, else the one who starts it), `contact_place` (a `place`, or absent: where the contact stands, when the game says), `area_place` (a `place`, or absent: where the quest takes place, when the game says): a contract the character holds, as `quests.get` gives it |
 | `quest_flag` | `name` (text: its name, as the server gives it), `solves` (a whole number: how many times the character has solved it), `last_solved` (a whole number: when it last did, in Unix seconds), `message` (text, or nil: the server's text for it; nil when the server gives none), `max_solves` (a whole number, or nil: the most times it can be solved, -1 for no limit; nil when the server gives none), `delay` (a whole number, or nil: the seconds between solves; nil when the server gives none), `ready_at` (a whole number, or nil: when it can be solved again, in Unix seconds; nil when it never can (solved as many times as it may be)): a quest flag the server lists for the character, as `quests.flags` gives it |
@@ -47,7 +47,7 @@ Where the schema declares what an operation's `value` holds, it says so (*Answer
 | `quests` | `quests.list`, `quests.get`, `quests.flags` |
 | `toolbar` | `toolbar.get` |
 | `bindings` | `bindings.of`, `bindings.check` |
-| `files` | `files.package`, `files.package_list`, `files.data`, `files.data_list`, `files.save_data` |
+| `files` | `files.package`, `files.package_list`, `files.data`, `files.data_list`, `files.save_data`, `files.publish_data` |
 | `act` | `act.request` |
 | `nav` | `nav.owner`, `nav.journey`, `nav.show_journey`, `nav.search`, `nav.knowledge`, `nav.known_portals`, `nav.known_places`, `nav.recalls`, `nav.sight`, `nav.sights`, `nav.walkable`, `nav.stand`, `nav.ray`, `nav.shot`, `nav.parse` |
 | `meta` | `meta.parse` |
@@ -69,7 +69,7 @@ Where the schema declares what an operation's `value` holds, it says so (*Answer
 | `host` | `host.info`, `host.has` |
 | `time` | `time.clock`, `time.unix` |
 
-123 operations in 36 namespaces.
+124 operations in 36 namespaces.
 
 ## `console`
 
@@ -538,6 +538,14 @@ Save a text file to the plugin's data folder (at most 4 MiB, 1000 files).
 - Lua: `files.save_data(path: string, text: string) -> boolean`
 - Added in: API 0.7 or earlier
 
+### `files.publish_data`
+
+Publish a replaceable snapshot in the plugin's data folder (64 KiB, visible paths up to 512 bytes). A disk host can publish in the background, keeping only the latest pending update per path. True on acceptance, false if a previous write to the path failed. Use files.save_data for immediate readback.
+
+- WIT: `files-publish-data: func(path: string, text: string) -> result<bool, string>`
+- Lua: `files.publish_data(path: string, text: string) -> boolean`
+- Added in: API 0.17
+
 ## `act`
 
 ### `act.request`
@@ -970,7 +978,7 @@ Whether the plugin may use what a permission covers: every one but net.http, whi
 
 ### `world.find`
 
-The ids of the objects a filter matches (by name, class, type, container, wielder, distance and property conditions).
+The ids of the objects a filter matches (by name, class, type, inventory, container, wielder, distance and property conditions).
 
 - WIT: `world-find: func(filter: value) -> result<value, string>`
 - Lua: through the Lua API ([api.md](../api.md))

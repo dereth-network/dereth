@@ -1020,6 +1020,26 @@ impl World {
             .is_some_and(|q| q.inq_bool(SPELL_COMPONENTS_REQUIRED))
     }
 
+    /// Whether the client's component check permits a cast. A world
+    /// without that check never needs a formula. The tracker tests
+    /// ownership of each class, even for a repeated taper.
+    #[must_use]
+    pub fn has_spell_components(&self, base: &SpellBase) -> bool {
+        if !self.are_spell_components_required() {
+            return true;
+        }
+        let formula = self.spell_formula(base);
+        // The client takes as many slots from the front as there are
+        // nonzero components. A hole in the middle still gets checked.
+        formula
+            .iter()
+            .take(num_spell_components(&formula))
+            .all(|scid| {
+                let wcid = self.magic.catalogue.scid_to_wcid(*scid);
+                self.magic.components.component_is_owned(wcid)
+            })
+    }
+
     /// Casts a spell from the UI using the client's validation order.
     ///
     /// Three details a plausible paraphrase gets wrong:
@@ -1062,21 +1082,8 @@ impl World {
         let Some(base) = table.spells.get(&spell_id).cloned() else {
             return Ok(()); // silently return
         };
-        // The client tests whether components are required **first** and only then asks for a
-        // formula; the formula selection has no side effects, so the order is not
-        // observable, but it is kept because it is the client's.
-        if self.are_spell_components_required() {
-            let formula = self.spell_formula(&base);
-            let n = num_spell_components(&formula);
-            // Each of the first `num_spell_components(f)` slots is mapped SCID -> WCID and tested
-            // for ownership — the bound is the **count** of non-zero slots and the index walks from 0, so a
-            // formula with a hole asks about a zero slot. Reproduced by `take(n)`.
-            for scid in formula.iter().take(n) {
-                let wcid = self.magic.catalogue.scid_to_wcid(*scid);
-                if !self.magic.components.component_is_owned(wcid) {
-                    return self.refuse_cast(out, messages::MISSING_COMPONENTS.into());
-                }
-            }
+        if !self.has_spell_components(&base) {
+            return self.refuse_cast(out, messages::MISSING_COMPONENTS.into());
         }
         if base.bitfield & spell_index::SELF_TARGETED != 0 {
             // Free hands and cast on the player's own id — with no

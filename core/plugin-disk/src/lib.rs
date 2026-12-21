@@ -26,6 +26,9 @@ use dereth_plugin_api::PluginId;
 use dereth_plugin_host::package::{is_package_root, MANIFEST_FILE};
 use dereth_plugin_host::{Package, PluginSource, PluginStorage};
 
+#[cfg(not(target_arch = "wasm32"))]
+mod publications;
+
 /// The most files one package may hold before it is refused unread.
 const MAX_FILES: usize = 2_000;
 
@@ -222,6 +225,11 @@ pub struct DirFiles {
 }
 
 impl dereth_plugin_host::PluginFiles for DirFiles {
+    fn fits_file_limit(&mut self, plugin: &str, path: &str, limit: usize) -> bool {
+        // A status file can change every second. Count the folder only for a new path.
+        self.root.join(plugin).join(path).is_file() || self.list(plugin).len() < limit
+    }
+
     fn list(&mut self, plugin: &str) -> Vec<String> {
         let base = self.root.join(plugin);
         let mut out = Vec::new();
@@ -283,3 +291,20 @@ impl dereth_plugin_host::PluginFiles for DirFiles {
 mod sidecars;
 #[cfg(all(feature = "process", not(target_arch = "wasm32")))]
 pub use sidecars::{host_facts, Sidecars};
+
+#[cfg(test)]
+mod tests {
+    use super::DirFiles;
+    use dereth_plugin_host::PluginFiles;
+
+    /// Behaviour: none (the disk host enforces the data folder's file limit).
+    #[test]
+    fn a_full_folder_allows_replacing_a_report_but_refuses_another_file() {
+        let mut files = DirFiles {
+            root: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+        };
+        // Use a read-only fixture already present in every checkout.
+        assert!(files.fits_file_limit("src", "lib.rs", 1));
+        assert!(!files.fits_file_limit("src", "new-report.json", 1));
+    }
+}

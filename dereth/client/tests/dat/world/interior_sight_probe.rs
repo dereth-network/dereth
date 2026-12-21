@@ -44,6 +44,49 @@ fn source(store: &Arc<RetailDatStore>) -> Option<Arc<DatLandSource>> {
     Some(src)
 }
 
+/// Behaviour: plugins.nav.on-the-retail-data-rays-walks-places-to-stand-and-ground-answer-what-a-plugin-asks
+#[test]
+fn a_level_corridor_is_unknown_until_its_rooms_load_then_walkable_both_ways() {
+    use dereth_client_runtime::sight::Sight;
+
+    // From the side room in the Mite Tunnels the near end is in sight, but
+    // the last two rooms of this level corridor have no collision loaded.
+    let src = source(&store()).unwrap();
+    src.set_rooms_by_sight(true);
+    src.set_in_a_dungeon(true);
+    src.load_block_cells(LandblockId(0x01A4));
+    src.hold_rooms_for(CellId(0x01A4_0133));
+    let point = |cell, x, y| {
+        Position::new(
+            CellId(cell),
+            Frame::new(Vec3::new(x, y, -36.0), Quat::IDENTITY),
+        )
+    };
+    let a = point(0x01A4_0125, 40.5, -75.25);
+    let b = point(0x01A4_0122, 41.75, -81.5);
+    let c = point(0x01A4_0126, 41.25, -78.25);
+    let d = point(0x01A4_0124, 43.25, -80.0);
+    let mut w = PhysicsWorld::new(Arc::clone(&src) as Arc<dyn LandSource>);
+    let h = w.create(ObjectId(0), Arc::new(SetupGeometry::dummy()), true);
+    w.enter_cell(h, a.cell);
+    let body = w.get_mut(h).unwrap();
+    body.position = a;
+    body.transient_state.set_active_bit(true);
+    w.calc_cross_cells(h, false);
+    let sight = Sight::new(&mut w, h);
+    let walks = [(a, b), (b, a), (c, d), (d, c)];
+    assert!(sight.walk(&a, &c).expect("near rooms").clear);
+    for (from, to) in walks {
+        let seen = sight.walk(&from, &to);
+        assert!(seen.is_none(), "{from:?} -> {to:?}: {seen:?}");
+    }
+    src.hold_rooms_for(b.cell);
+    for (from, to) in walks {
+        let seen = sight.walk(&from, &to).expect("all rooms loaded");
+        assert!(seen.clear, "{from:?} -> {to:?}: {seen:?}");
+    }
+}
+
 /// A room described by **its own polygon bounds**, in the cell's own space. Used as a position
 /// origin without the cell frame, it reproduces the wrong-space probe.
 fn bounds(g: &EnvCellGeometry) -> Option<(Vec3, Vec3)> {

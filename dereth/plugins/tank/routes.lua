@@ -4,11 +4,11 @@
 -- route saved as a VTank .nav file any VTank-format reader takes.
 
 local R = {}
+local navlib = require("dereth.nav")
 
 -- The character's place as a route names it: map coordinates and a height in metres. Indoors the
 -- map coordinates are worked out from the cell's landblock, as VTank names dungeon places.
-function R.here()
-	local p = game.player.position
+local function coordinates(p)
 	if p == nil then
 		return nil
 	end
@@ -24,18 +24,12 @@ function R.here()
 	}
 end
 
--- An object's place, as `here` names the character's.
+function R.here()
+	return coordinates(game.player.position)
+end
+
 local function place_of(o)
-	local p = o.position
-	if p == nil then
-		return nil
-	end
-	if p.ns ~= nil and p.ew ~= nil then
-		return { ns = p.ns, ew = p.ew, z = p.z or 0 }
-	end
-	local bx = bit32.rshift(p.cell, 24)
-	local by = bit32.band(bit32.rshift(p.cell, 16), 0xFF)
-	return { ns = (by * 192 + p.y) / 240 - 101.9, ew = (bx * 192 + p.x) / 240 - 101.9, z = p.z or 0 }
+	return coordinates(o.position)
 end
 
 -- A new, empty route of `kind` (circular, linear or once), or a follow route of the character
@@ -149,20 +143,26 @@ function R.write(route)
 			"\r\n") .. "\r\n"
 	end
 	local lines = { "uTank2 NAV 1.2", tostring(KIND[route.kind] or 1), tostring(#route.points) }
+	local cells = route.dungeon and {}
 	local function add(...)
 		for _, v in ipairs({ ... }) do
 			table.insert(lines, tostring(v))
 		end
 	end
 	for _, p in ipairs(route.points) do
-		local at = p.position or { ns = 0, ew = 0, z = 0 }
+		local at = coordinates(p.position) or { ns = 0, ew = 0, z = 0 }
+		if cells then
+			local cell = p.position and p.position.cell or 0
+			table.insert(cells, string.format("%04X", cell % 65536))
+		end
 		local ty = TYPE[p.kind]
 		if p.kind == "portal" and p.name == nil then
 			-- A portal known by its object alone is written as a point: its id means nothing
 			-- in another session.
 			ty = 0
 		end
-		add(ty or 0, num(at.ew), num(at.ns), num((at.z or 0) / 240), 0)
+		-- Format the five common lines together, even for a long patrol.
+		table.insert(lines, string.format("%d\r\n%.9g\r\n%.9g\r\n%.9g\r\n0", ty or 0, at.ew or 0, at.ns or 0, (at.z or 0) / 240))
 		if ty == 6 then
 			local exit = p.exit or at
 			add(p.name, p.class or 0, 0, num(exit.ns), num(exit.ew), num((exit.z or 0) / 240))
@@ -181,7 +181,34 @@ function R.write(route)
 			add(num(p.heading), p.shift and "True" or "False", math.floor(p.ms or 0))
 		end
 	end
+	-- Keep all the standard waypoint fields, including the map coordinates. The
+	-- optional last line is beyond the declared point count a VTank reader uses.
+	if cells and #cells > 0 then
+		table.insert(lines, string.format("# Dereth cells %04X %s", route.dungeon, table.concat(cells)))
+	end
 	return table.concat(lines, "\r\n") .. "\r\n"
+end
+
+-- A map coordinate alone cannot distinguish rooms directly above one another.
+-- Recover a saved patrol's indoor positions and its landblock guard. A hand-added
+-- waypoint without a room keeps its map coordinates.
+function R.load(text)
+	local r = navlib.load(text)
+	local block, cells = string.match(text, "\n# Dereth cells (%x%x%x%x) (%x+)%s*$")
+	if not block or r.kind == "follow" then return r end
+	assert(#cells == 4 * #r.points, "saved patrol has a different waypoint count")
+	r.dungeon = tonumber(block, 16)
+	local bx, by = math.floor(r.dungeon / 256), r.dungeon % 256
+	for i, p in ipairs(r.points) do
+		local cell = tonumber(string.sub(cells, i * 4 - 3, i * 4), 16)
+		if cell >= 256 then
+			local pos = p.position
+			p.position = { cell = r.dungeon * 65536 + cell,
+				x = (pos.ew + 101.9) * 240 - bx * 192,
+				y = (pos.ns + 101.9) * 240 - by * 192, z = pos.z }
+		end
+	end
+	return r
 end
 
 -- Map coordinates as typed ("42.2N, 33.8E"), or nil.
@@ -217,8 +244,13 @@ end
 
 -- A waypoint in words, for the window's list: what it is, and where or what it holds.
 function R.describe(p)
-	local at = p.position and string.format("%.2f%s %.2f%s", math.abs(p.position.ns or 0), (p.position.ns or 0) >= 0 and "N" or "S",
-		math.abs(p.position.ew or 0), (p.position.ew or 0) >= 0 and "E" or "W") or ""
+	if p.kind == "point" and p.position and p.position.cell then
+		return string.format("Cell %08X   %.1f, %.1f, %.1f", p.position.cell,
+			p.position.x, p.position.y, p.position.z)
+	end
+	local pos = coordinates(p.position)
+	local at = pos and string.format("%.2f%s %.2f%s", math.abs(pos.ns or 0), (pos.ns or 0) >= 0 and "N" or "S",
+		math.abs(pos.ew or 0), (pos.ew or 0) >= 0 and "E" or "W") or ""
 	if p.kind == "jump" then
 		return string.format("heading %d, %d ms%s%s at %s", math.floor(p.heading or 0), math.floor(p.ms or 0),
 			p.shift and ", walking" or "", p.direction and p.direction ~= "forward" and (", " .. p.direction) or "", at)
@@ -242,13 +274,19 @@ local function route_of(E)
 	return E.route
 end
 
+local function edited(E, r)
+	E.route_edited, r.modified = true, true
+	r.rooms, r.covered, r.visited, r.total = nil, nil, nil, nil
+	r.rows = nil
+end
+
 local function added(E, p, what)
 	if p == nil then
 		return "the character has no place yet"
 	end
 	local r = route_of(E)
 	table.insert(r.points, p)
-	E.route_edited = true
+	edited(E, r)
 	return string.format("waypoint %d: %s", #r.points, what)
 end
 
@@ -266,7 +304,7 @@ function R.remove(E, i)
 	end
 	table.remove(r.points, i)
 	r.at = nil
-	E.route_edited = true
+	edited(E, r)
 	return string.format("waypoint %d removed: %d left", i, #r.points)
 end
 
@@ -280,7 +318,7 @@ function R.move(E, i, by)
 	end
 	r.points[i], r.points[j] = r.points[j], r.points[i]
 	r.at = nil
-	E.route_edited = true
+	edited(E, r)
 	return j
 end
 
@@ -359,7 +397,9 @@ function R.edit(E, verb, words)
 		if not ok then
 			return "could not save " .. name .. ": " .. tostring(why)
 		end
+		-- Keep the live room graph for detours during this run.
 		E.route_name, E.route_edited = name, false
+		E.route.modified = nil
 		if E.route.kind == "follow" then
 			return string.format("saved routes/%s (following %s)", name, tostring(E.route.target))
 		end

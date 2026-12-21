@@ -134,3 +134,77 @@ fn a_lifestone_and_a_person_standing_in_the_world_are_learned_where_they_stand()
     }
     assert_eq!(app.travel.places().places().len(), count, "learned once");
 }
+
+/// Behaviour: plugins.nav.a-characters-recalls-are-learned-where-they-land
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn using_a_lifestone_in_the_interaction_step_teaches_the_recall_when_the_stone_answers() {
+    use dereth_client_contract::UiRequest;
+    use dereth_client_model::Request;
+    use dereth_navigation::Recall;
+
+    let (mut app, mut shell) = logged_in();
+    app.host_state.world_name = Some("Sanctuary".to_owned());
+    app.playable_at = Some(app.timer.local_time);
+    let id = ObjectId(0x7000_0060);
+    let at = app
+        .world
+        .as_ref()
+        .unwrap()
+        .character
+        .as_ref()
+        .unwrap()
+        .position();
+    let mut origin = at.frame.origin;
+    origin.x += 1.5;
+    object_step(
+        &mut app,
+        &mut shell,
+        &create(id.0, "Life Stone", LIFESTONE, 0, origin),
+    );
+    assert!(app.frame(&mut shell));
+    let stone = app.objects.world.weenie_mut(id).unwrap();
+    stone.pwd.useability = Some(dereth_client_model::weenie::item_useable::REMOTE);
+    stone.pwd.bitfield |= dereth_rules::weenie::bitfield::STUCK;
+    app.interaction.queue(vec![], vec![UiRequest::Use(id)]);
+    assert!(app.frame(&mut shell));
+    assert!(app
+        .interaction
+        .last_sent
+        .iter()
+        .any(|r| matches!(r, Request::UseEvent(u) if u.object == id)));
+    // The animation can span many frames. Only the server's answer
+    // at the stone confirms where this recall will land.
+    for _ in 0..30 {
+        assert!(app.frame(&mut shell));
+    }
+    let at = app
+        .world
+        .as_ref()
+        .unwrap()
+        .character
+        .as_ref()
+        .unwrap()
+        .position();
+    assert_eq!(
+        app.travel
+            .store()
+            .recall_destination("Tester", Recall::Lifestone),
+        None
+    );
+    app.travel.server_lines(
+        &[(7, "Your spirit is attuned.")],
+        Some(&at),
+        app.timer.cur_time,
+        "Tester",
+    );
+    assert_eq!(
+        app.travel
+            .store()
+            .recall_destination("Tester", Recall::Lifestone),
+        Some(at)
+    );
+}

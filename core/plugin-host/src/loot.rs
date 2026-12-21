@@ -214,6 +214,29 @@ pub struct Profile {
     pub salvage_combine: Option<SalvageCombine>,
 }
 
+/// The skill requirements collected at load time. A scan of a whole pack
+/// only asks for live values for the skills the profile actually reads.
+#[derive(Debug, Clone)]
+pub struct LoadedProfile {
+    pub profile: Profile,
+    pub skills: std::collections::BTreeSet<u32>,
+}
+
+impl From<Profile> for LoadedProfile {
+    fn from(profile: Profile) -> Self {
+        let skills = profile
+            .rules
+            .iter()
+            .flat_map(|r| &r.reqs)
+            .filter_map(|r| match r {
+                Req::SkillGe(_, id) | Req::BaseSkill(id, _, _) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        Self { profile, skills }
+    }
+}
+
 /// A whole-number workmanship range, both ends counted: `1-6` is 1 to 6, `10` is 10 alone.
 pub type WorkRange = (i64, i64);
 

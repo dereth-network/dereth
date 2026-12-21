@@ -125,6 +125,8 @@ pub const LOCK_ASKED_SECS: f64 = 0.5;
 /// A movement.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Goal {
+    /// Rest until the owner lets go or another movement takes over.
+    Sit,
     MoveTo {
         target: Anchor,
         range: f64,
@@ -173,6 +175,7 @@ impl Goal {
             Self::Face { .. } => "nav.face",
             Self::Jump { .. } => "nav.jump",
             Self::Motion { .. } => "nav.motion",
+            Self::Sit => "nav.sit",
         }
     }
 
@@ -277,6 +280,8 @@ pub struct Nav {
     player_moved: Option<f64>,
     /// The movement controls the host holds for the movement running.
     held: Vec<NavKey>,
+    /// The host asked the character to sit and owes them a return to Ready.
+    seated: bool,
     /// A plugin's held control (a motion with no time) kept on beside its turn: the motion
     /// running again once the turn ends.
     beside: Option<Running>,
@@ -975,6 +980,23 @@ impl Nav {
         // ends a turn-to-heading: a turn is asked for the frame after.
         let mut stopping = letting_go || !self.unheld.is_empty();
         Self::let_go_of(frame, &mut self.unheld);
+        let sitting = self
+            .running
+            .as_ref()
+            .is_some_and(|r| matches!(r.goal, Goal::Sit));
+        let in_combat =
+            sitting && frame.view.combat_mode() > dereth_client_contract::combat_mode::NONCOMBAT;
+        if self.seated
+            && (!sitting
+                || frame.player_input
+                || frame.server_moving
+                || in_combat
+                || frame.places.player().is_none())
+        {
+            self.seated = false;
+            frame.nav(NavRequest::Sit(false));
+            stopping = true;
+        }
         if frame.player_input {
             self.chain = None;
             // The player has the controls: the run lock is theirs, and a movement ends with
@@ -1040,6 +1062,14 @@ impl Nav {
             };
         };
         let end = match r.goal {
+            Goal::Sit if in_combat => Some(Err("in_combat".into())),
+            Goal::Sit => {
+                if !self.seated && !stopping {
+                    frame.nav(NavRequest::Sit(true));
+                    self.seated = true;
+                }
+                None
+            }
             // The travel lets go of the keys later in this frame.
             Goal::MoveAlong { .. } if letting_go => None,
             Goal::MoveAlong { range, .. } => self.along(&mut r, frame, &me, range, now),
@@ -1394,7 +1424,8 @@ impl Nav {
                         let (x, y, _) = places::global(&at);
                         let t = ((x - ax) * dx + (y - ay) * dy) / len2;
                         let across = ((x - ax - t * dx).powi(2) + (y - ay - t * dy).powi(2)).sqrt();
-                        let near = places::ground_distance(me, &at);
+                        // Dungeon floors can have doors at identical map coordinates.
+                        let near = places::distance(me, &at);
                         (t > 0.0 && across <= DOOR_ACROSS && near <= DOOR_NEAR)
                             .then_some((near, id))
                     })

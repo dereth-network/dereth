@@ -127,6 +127,7 @@ pub fn host(packages: Vec<Package>, extras: Extras) -> PluginHost {
         HostCapability::UiCamera,
         HostCapability::WorldLight,
         HostCapability::NavMoveto,
+        HostCapability::NavSit,
         HostCapability::NavJourney,
         HostCapability::NavPath,
         HostCapability::SessionPregame,
@@ -211,6 +212,7 @@ pub fn engine_check() -> Vec<String> {
     let limits = Limits {
         memory_bytes: 4 << 20,
         call_budget_ms: 20.0,
+        stop_ms: dereth_client_sdk::plugin_api::engine::STOP_MS,
         profile: false,
     };
     let mut out = Vec::new();

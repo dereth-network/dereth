@@ -122,14 +122,22 @@ impl Profile {
         let secs = span.as_secs_f64();
         let entries = self.entries.borrow();
         let total: Duration = entries.values().map(|t| t.total).sum();
-        let host: Duration = self.host.borrow().values().map(|t| t.total).sum();
+        let host = self.host.borrow();
+        let host_time: Duration = host.values().map(|t| t.total).sum();
         let mut out = format!(
-            "over {secs:.0} s: {:.1} ms in the plugin ({:.2} ms a second), {:.1} ms of it the host's; {} KiB held\n",
+            "over {secs:.0} s: {:.1} ms in the plugin ({:.2} ms a second), {:.1} ms of it the host's; {} KiB held",
             ms(total),
             ms(total) / secs,
-            ms(host),
+            ms(host_time),
             memory / 1024
         );
+        // A single slow call can miss the tables ranked by total time.
+        for (kind, times) in [("entry", &*entries), ("host call", &*host)] {
+            if let Some((name, t)) = times.iter().max_by_key(|(_, t)| t.max) {
+                out.push_str(&format!(", longest {kind} {name} {:.2} ms", ms(t.max)));
+            }
+        }
+        out.push('\n');
         let mut by: Vec<_> = entries.iter().collect();
         by.sort_by_key(|e| std::cmp::Reverse(e.1.total));
         out.push_str("  entries (count, total ms, longest ms):\n");
@@ -141,7 +149,6 @@ impl Profile {
                 ms(t.max)
             ));
         }
-        let host = self.host.borrow();
         let mut by: Vec<_> = host.iter().collect();
         by.sort_by_key(|e| std::cmp::Reverse(e.1.total));
         out.push_str("  host calls (count, total ms, longest ms):\n");

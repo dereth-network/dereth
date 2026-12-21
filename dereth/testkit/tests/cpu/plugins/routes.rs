@@ -352,6 +352,26 @@ end)
     run
 }
 
+/// Behaviour: plugins.nav.a-path-move-opens-a-shut-door-on-its-way
+#[test]
+fn a_move_along_runs_past_locked_doors_on_other_floors_without_trying_them() {
+    for z in [-12.0, 12.0] {
+        let mut run = through_a_door(true);
+        let other = dereth_plugin_host::places::from_coords(42.2 + 6.0 / 240.0, 33.8, z).unwrap();
+        run.place_object_at(DOOR, other);
+        run.type_line("/go");
+        frames_until(&mut run, 20, |r| {
+            r.console(ID).iter().any(|l| l.starts_with("through"))
+        });
+        assert!(
+            !run.sent().contains(&format!("use {DOOR:#x}")),
+            "{:?}",
+            run.sent()
+        );
+        assert_eq!(run.console(ID), ["through\ttrue\t2\t"], "{:?}", run.moves());
+    }
+}
+
 /// A move along whose leg runs through a shut door stops at it, uses it, and once it stands open
 /// runs on through it to its last point. The door opens as the desktop's does: its body turns
 /// ethereal, and the state the server described stays shut.

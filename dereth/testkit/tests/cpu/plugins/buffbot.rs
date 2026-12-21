@@ -4,6 +4,7 @@
 //! `dereth/plugins/buffbot` in a scripted world on the run's own clock.
 
 use dereth_primitives::ObjectId;
+use dereth_rules::slots::loc;
 use dereth_rules::weenie::{bitfield, item_type};
 use dereth_testkit::behaviours::note_asserted;
 use dereth_testkit::plugins::{
@@ -55,7 +56,7 @@ fn wand() -> ScriptedObject {
         name: "Wand".into(),
         obj_type: item_type::CASTER,
         container: Some(SCRIPTED_PLAYER),
-        locations: Some(0x0100_0000),
+        locations: Some(loc::HELD),
         ..ScriptedObject::default()
     }
 }
@@ -141,6 +142,48 @@ fn no_errors(run: &PluginRun) {
     assert_eq!(run.status(BUFFBOT), "running", "{console:#?}");
 }
 
+/// Behaviour: plugins.samples.the-buffbot-answers-tells-and-buffs-each-player-in-turn
+#[test]
+fn a_buffbot_turned_off_by_a_text_setting_stops_accepting_hunters() {
+    let mut run = buffbot(PluginRun::new(), vec![player(BOB, "Bob", 5.0)]);
+    run.type_line("/buffbot set on false");
+    tell(&mut run, "Bob", BOB, "test");
+    run.advance(5.0);
+    assert!(!logged(&run, "request: Bob"), "{:?}", run.console(BUFFBOT));
+    run.type_line("/buffbot set on yes");
+    tell(&mut run, "Bob", BOB, "test");
+    until(&mut run, "done: Bob, 3 buffs", 60.0);
+    no_errors(&run);
+}
+
+/// Behaviour: plugins.samples.the-buffbot-answers-tells-and-buffs-each-player-in-turn
+#[test]
+fn a_buffbot_checks_a_full_pack_and_still_serves_a_request_within_budget() {
+    let mut pack = vec![player(BOB, "Bob", 5.0)];
+    pack.extend((0..800).map(|i| {
+        super::tank::held(
+            0x8001_0000 + i,
+            &format!("Taper {}", i % 10),
+            item_type::SPELL_COMPONENTS,
+        )
+    }));
+    let mut run = buffbot(PluginRun::on_a_work_clock(3.0), pack);
+    let list = (0..10)
+        .map(|i| format!("Taper {i}=40@Archmage"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    run.type_line(&format!("/buffbot set Restock {list}"));
+    tell(&mut run, "Bob", BOB, "test");
+    run.advance(12.0);
+    no_errors(&run);
+    assert!(
+        logged(&run, "done: Bob, 3 buffs"),
+        "{:?}",
+        run.console(BUFFBOT)
+    );
+    assert!(!logged(&run, "restocking: at"));
+}
+
 /// In a world that denies combat and allows support: `help` and `list` are answered; a player's
 /// request starts its buffs (each family at the highest level known: Endurance Other II, not I)
 /// and "Done" ends them; a second player asking meanwhile is told its place and buffed next.
@@ -203,6 +246,61 @@ fn the_buffbot_answers_tells_and_buffs_each_player_in_turn() {
         .contains(&"wield 0x800000b0 0x1000000".to_owned()));
     no_errors(&run);
     note_asserted("plugins.samples.the-buffbot-answers-tells-and-buffs-each-player-in-turn");
+}
+
+/// Behaviour: plugins.samples.the-buffbot-casts-a-fizzle-again-and-waits-for-a-player-out-of-range
+#[test]
+fn the_buffbot_waits_for_an_arriving_hunter_to_be_targetable_and_honors_cancel() {
+    for cancel in [true, false] {
+        let mut run = buffbot(
+            PluginRun::new().with_cast_failures([0x042C, 0x042C]),
+            vec![player(BOB, "Bob", 5.0)],
+        );
+        tell(&mut run, "Bob", BOB, "test");
+        let attempts =
+            |run: &PluginRun| run.sent().iter().filter(|s| s.starts_with("cast ")).count();
+        for _ in 0..80 {
+            run.advance(0.05);
+            if attempts(&run) > 0 {
+                break;
+            }
+        }
+        run.advance(0.5);
+        assert_eq!(attempts(&run), 1, "{:?}", run.console(BUFFBOT));
+        if cancel {
+            tell(&mut run, "Bob", BOB, "cancel");
+            run.advance(5.0);
+            assert_eq!(attempts(&run), 1, "{:?}", run.console(BUFFBOT));
+        } else {
+            until(&mut run, "done: Bob, 3 buffs", 30.0);
+            assert_eq!(attempts(&run), 5);
+        }
+        no_errors(&run);
+    }
+}
+
+/// A cast refused because the bot is still busy (changing stance) is tried again a moment later,
+/// not at once: an immediate retry is refused the same way and spends every try.
+/// Behaviour: plugins.samples.the-buffbot-casts-a-fizzle-again-and-waits-for-a-player-out-of-range
+#[test]
+fn the_buffbot_casts_again_a_moment_after_being_too_busy() {
+    let mut run = buffbot(
+        PluginRun::new().with_cast_failures([0x001D, 0x001D]),
+        vec![player(BOB, "Bob", 5.0)],
+    );
+    tell(&mut run, "Bob", BOB, "test");
+    let attempts = |run: &PluginRun| run.sent().iter().filter(|s| s.starts_with("cast ")).count();
+    for _ in 0..80 {
+        run.advance(0.05);
+        if attempts(&run) > 0 {
+            break;
+        }
+    }
+    run.advance(0.5);
+    assert_eq!(attempts(&run), 1, "{:?}", run.console(BUFFBOT));
+    until(&mut run, "done: Bob, 3 buffs", 30.0);
+    assert_eq!(attempts(&run), 5);
+    no_errors(&run);
 }
 
 /// A fizzle casts the same spell again, three tries at most; a player further than its range is
@@ -550,7 +648,7 @@ buff = \"allow\"
         "Tester",
         vec![
             wand(),
-            held(SWORD, "Sword", item_type::MELEE_WEAPON, 0x0010_0000),
+            held(SWORD, "Sword", item_type::MELEE_WEAPON, loc::MELEE_WEAPON),
             held(ARMOR, "Breastplate", item_type::ARMOR, 0x0000_0200),
         ],
     );

@@ -1,5 +1,25 @@
 use super::*;
 
+/// Behaviour: plugins.nav.an-unloaded-or-suspended-plugin-lets-go-of-the-character
+#[test]
+fn pending_logout_discards_frame_actions_and_keeps_the_plugins_display_updates() {
+    use crate::frame_hook::{HookOutput, NavRequest};
+    let mut output = HookOutput {
+        requests: vec![dereth_client_contract::UiRequest::CombatAbortAttack],
+        request_marks: vec![None],
+        nav: vec![NavRequest::Face(90.0)],
+        travel: vec![crate::travel::TravelRequest::LearnRecalls { id: 1 }],
+        verbs: Some(vec!["tank".to_owned()]),
+        light_floor: 0x0030_3030,
+        ..HookOutput::default()
+    };
+    output.release_character();
+    assert!(output.requests.is_empty() && output.request_marks.is_empty());
+    assert!(output.nav.is_empty() && output.travel.is_empty());
+    assert_eq!(output.verbs, Some(vec!["tank".to_owned()]));
+    assert_eq!(output.light_floor, 0x0030_3030);
+}
+
 /// Behaviour: presentation.era.commands-follow-the-world-profile
 #[test]
 fn navigation_offers_only_the_recall_commands_the_world_announces() {
@@ -936,6 +956,7 @@ fn a_minimized_window_draws_nothing_and_keeps_its_pace_until_it_is_restored() {
     };
     minimized_frame(&mut app);
     minimized_frame(&mut app);
+    assert!(app.hook_screen_facts(&mut NullShell).minimized);
     // The default: ten frames a second in the background, drawn or not.
     assert!(store::set_value(
         frame_rate::MAX_BACKGROUND_FRAME_RATE,
@@ -968,6 +989,7 @@ fn a_minimized_window_draws_nothing_and_keeps_its_pace_until_it_is_restored() {
         height: 64,
     };
     app.handle_window_event(&mut NullShell, &restored, 0);
+    assert!(!app.hook_screen_facts(&mut NullShell).minimized);
     assert!(app.frame(&mut NullShell));
     assert!(
         app.last_frame_drawn(),

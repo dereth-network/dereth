@@ -147,7 +147,7 @@ pub struct SlotState {
     /// (a click on its window, a command it registered) covers its actions.
     pub activation_until: f64,
     /// The loot profiles the plugin has read, by handle (index).
-    pub loot_profiles: Vec<crate::loot::Profile>,
+    pub loot_profiles: Vec<crate::loot::LoadedProfile>,
     /// The metas it is reading a page at a time.
     pub met_reads: crate::metfile::Reads,
     /// Its markers, by id.

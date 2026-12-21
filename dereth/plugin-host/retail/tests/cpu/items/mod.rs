@@ -47,8 +47,6 @@ struct Census {
     /// Wields and trade adds where Dereth chose another place than the recorded player's (a
     /// plugin names neither).
     placed_otherwise: usize,
-    /// Buys of the same items where the plugin's counts came out otherwise.
-    counted_otherwise: usize,
 }
 
 /// The kinds whose bytes are compared, in the census's order.
@@ -181,22 +179,6 @@ fn replay(name: &str) -> Census {
                         want[place.clone()].copy_from_slice(&got[0][place]);
                         census.placed_otherwise += 1;
                     }
-                    if kind == BUY && got[0][8..] != want[8..] {
-                        // The same vendor and the same items, in the same order; Dereth's buy
-                        // list counts an item that doesn't stack as one, however many were asked
-                        // for.
-                        let read = |bytes: &[u8]| {
-                            let m = VendorBuy::read(&mut unpack_action(bytes).expect("a buy").body)
-                                .expect("a buy");
-                            (
-                                m.vendor_id,
-                                m.items.iter().map(|p| p.iid).collect::<Vec<_>>(),
-                            )
-                        };
-                        assert_eq!(read(&got[0]), read(&want), "{at}");
-                        want = got[0].clone();
-                        census.counted_otherwise += 1;
-                    }
                     assert!(
                         same_but_number(&got[0], &want, client.number),
                         "{at}: sent {:02X?}, the client sent {:02X?}",
@@ -237,46 +219,40 @@ fn item_vendor_and_trade_actions_go_the_clients_own_ways_with_the_retail_clients
     .into_iter()
     .map(|name| (name, replay(name)))
     .collect();
-    let c = |own, sent, placed_otherwise, counted_otherwise| Census {
+    let c = |own, sent, placed_otherwise| Census {
         own,
         sent,
         placed_otherwise,
-        counted_otherwise,
     };
     // By recording: the puts, drops, merges and trade closes through the client's own paths; then, through its
     // sender, by kind (put, wield, drop, merge, split, salvage, buy, sell, trade open, close, add,
-    // accept, reset); then the places and counts Dereth chose otherwise.
+    // accept, reset); then the places Dereth chose otherwise.
     assert_eq!(
         census,
         [
             (
                 "early-inventory-and-casting",
-                c([13, 0, 0, 0], [0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 2, 0)
+                c([13, 0, 0, 0], [0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0)
             ),
             (
                 "long-solo-play",
-                c(
-                    [50, 3, 1, 0],
-                    [0, 24, 0, 0, 2, 0, 5, 1, 0, 0, 0, 0, 0],
-                    5,
-                    1
-                )
+                c([50, 3, 1, 0], [0, 24, 0, 0, 2, 0, 5, 1, 0, 0, 0, 0, 0], 0)
             ),
             (
                 "house-purchase-and-trade",
-                c([5, 0, 0, 1], [0, 3, 0, 0, 2, 0, 0, 0, 1, 0, 10, 2, 1], 8, 0)
+                c([5, 0, 0, 1], [0, 3, 0, 0, 2, 0, 0, 0, 1, 0, 10, 2, 1], 8)
             ),
             (
                 "requested-death-vitae-salvage",
-                c([13, 0, 3, 4], [0, 5, 0, 0, 3, 2, 1, 1, 5, 0, 4, 2, 0], 0, 0)
+                c([13, 0, 3, 4], [0, 5, 0, 0, 3, 2, 1, 1, 5, 0, 4, 2, 0], 0)
             ),
             (
                 "combat-mode-while-moving",
-                c([0, 2, 3, 0], [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0], 0, 0)
+                c([0, 2, 3, 0], [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0], 0)
             ),
             (
                 "post-relog-attribute-training",
-                c([7, 0, 2, 0], [0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, 0)
+                c([7, 0, 2, 0], [0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0)
             ),
         ]
     );

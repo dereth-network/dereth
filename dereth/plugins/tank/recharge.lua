@@ -61,15 +61,10 @@ local function stance_caster()
 	local me = game.player.id
 	local want = string.lower(S.get("CasterWeapon") or "")
 	local first = nil
-	for _, it in ipairs(game.inventory.items()) do
-		if it.class == "WandStaffOrb" then
-			local named = want == "" or string.lower(it.name or "") == want
-			if it.wielder == me and named then
-				return it
-			end
-			if first == nil and named then
-				first = it
-			end
+	for _, it in ipairs(game.world:find({ inventory = true, class = "WandStaffOrb" })) do
+		if want == "" or string.lower(it.name or "") == want then
+			if it.wielder == me then return it end
+			first = first or it
 		end
 	end
 	return first
@@ -107,17 +102,18 @@ end
 
 -- The caster whose own spell serves step `kind` (s2h, m2h) or the spell of `vital`, and its spell,
 -- or nil.
-local function wand_for(kind, vital)
+local function wand_for(kind, vital, it)
 	local families = WAND_FAMILIES[kind == "spell" and vital or kind]
-	local it = families and stance_caster()
-	local id = it and it:int(OWN_SPELL)
+	local id = families and it and it:int(OWN_SPELL)
 	local sp = id and id > 0 and magic.spell(id) or nil
-	if sp ~= nil and families[string.lower(spells.family(sp.name))] and wand_usable(it) then
+	if sp ~= nil and families[string.lower(spells.family(sp.name))] and not it.cooldown and wand_usable(it) then
 		return it, sp
 	end
 	return nil
 end
-R.wand_for = wand_for
+function R.wand_for(kind, vital)
+	return wand_for(kind, vital, stance_caster())
+end
 
 -- Whether the Consumables setting names `name` itself (an empty one names nothing).
 local function named(name)
@@ -210,14 +206,19 @@ end
 local BOOSTER = 89
 local BOOSTED = { [2] = "health", [4] = "stamina", [6] = "mana" }
 
--- Foods and potions by name: the vital each restores (false: none of the three), from an appraisal.
-local food_vitals = {}
+-- Two items with the same name can restore different vitals.
+local food_vitals, retry_food = {}, {}
+local next_unknown = 0
 
 local function food_vital(item)
-	local known = food_vitals[item.name]
+	local known = food_vitals[item.id]
 	if known ~= nil then
 		return known or nil
 	end
+	-- A charge watcher and the main loop can both look for a heal.
+	-- Give an unanswered appraisal time to finish before asking again.
+	if (retry_food[item.id] or 0) > os.clock() then return nil end
+	retry_food[item.id] = os.clock() + 3
 	local ok, a = pawait(act.appraise(item.id))
 	local v = nil
 	if ok and a ~= nil then
@@ -234,15 +235,14 @@ local function food_vital(item)
 	if item.class == "Food" then
 		v = v or vital_in(item.name)
 	end
-	food_vitals[item.name] = v or false
+	if ok or v then
+		food_vitals[item.id] = v or false
+		retry_food[item.id] = nil
+	end
 	return v
 end
 
-function R.forget()
-	food_vitals = {}
-end
-
--- Kits by name: { boost, uses } from an appraisal (the kit's bonus to the skill, its uses left).
+-- Kits by id: { boost, uses } from an appraisal (the kit's bonus to the skill, its uses left).
 local kit_facts = {}
 local BOOST, USES = 90, 92
 
@@ -284,8 +284,9 @@ local function kit(vital)
 	local best, best_f = nil, nil
 	local min = S.share("MinimumHealKitSuccessChance")
 	local allowed = consumables()
-	for _, it in ipairs(game.inventory.items()) do
-		if it.class == "HealingKit" and kit_vital(it.name) == vital and allowed(it.name) then
+	for i, it in ipairs(game.world:find({ inventory = true, class = "HealingKit" })) do
+		if i % 16 == 0 then task.checkpoint() end
+		if kit_vital(it.name) == vital and allowed(it.name) and (it.uses == nil or it.uses > 0) and not it.cooldown then
 			local f = facts(it)
 			if vital ~= "health" or R.kit_chance(f.boost) >= min then
 				if best == nil or f.boost > best_f.boost or (f.boost == best_f.boost and f.uses < best_f.uses) then
@@ -306,13 +307,79 @@ local function edible(it, names)
 	return it.class == "Misc" and (names(it.name) or vital_in(it.name) ~= nil)
 end
 
--- The first food or potion that restores `vital`.
-local function food(vital)
-	local allowed, names = consumables()
-	for _, it in ipairs(game.inventory.items()) do
-		if edible(it, names) and allowed(it.name) and food_vital(it) == vital then
-			return it
+-- Keep enough to refill the bar from empty. Take a full health dose
+-- before the next fight, but let stamina and mana recover on the way.
+local idle_mark = { stamina = "Recharge-NoTarg-Stam", mana = "Recharge-NoTarg-Mana" }
+-- One dose may come from a different stack than the reserve. Count
+-- only appraised boosters still available for the same vital.
+local function spare(doses, vital)
+	if not doses or #doses == 0 then return nil end
+	local v = game.player[vital]
+	if not v or not v.max or v.max <= 0 or not v.current then return nil end
+	local room = v.max * (vital == "health" and 1 or S.share(idle_mark[vital])) - v.current
+	local total, best, cost = 0, nil, math.huge
+	local reserve = vital == "stamina" and R.stamina_reserve and R.stamina_reserve()
+	local counts = reserve and {}
+	for i, id in ipairs(doses) do
+		if i % 16 == 0 then task.checkpoint() end
+		local item = game.world:get(id)
+		local amount = item and item:int(BOOST)
+		if amount and amount > 0 and BOOSTED[item:int(BOOSTER)] == vital and not item.cooldown and item.container then
+			total = total + (item.stack or 1) * amount
+			if reserve and amount <= room then
+				local key = string.lower(item.name or "")
+				if reserve[key] then
+					counts[key] = (counts[key] or 0) + (item.stack or 1)
+					if counts[key] > reserve[key] and R.stamina_reserve() == reserve then return item end
+				end
+			end
+			if amount <= room and amount < cost then best, cost = item, amount end
+			if best and total >= v.max + cost then return best end
 		end
+	end
+	return nil
+end
+
+-- Prefer a known source, then a promising name. Checking the actual
+-- boost keeps a mislabeled potion from taking a turn in an emergency.
+local function food(vital, save_items)
+	local allowed, names = consumables()
+	local likely, unknown = {}, nil
+	local doses = save_items and {}
+	for _, class in ipairs({ "Food", "Misc" }) do
+		for i, it in ipairs(game.world:find({ inventory = true, class = class })) do
+			if i % 16 == 0 then task.checkpoint() end
+			local name = it.name
+			if name and allowed(name) and edible(it, names) and not it.cooldown then
+				local known = food_vitals[it.id]
+				if known == vital then
+					if not doses then return it end
+					table.insert(doses, it.id)
+				end
+				if known == nil and (retry_food[it.id] or 0) <= os.clock() then
+					if vital_in(name) == vital then
+						if #likely < 2 then table.insert(likely, it) end
+					elseif not unknown then
+						unknown = it
+					end
+				end
+			end
+		end
+	end
+	local ready = spare(doses, vital)
+	if ready then return ready end
+	for _, it in ipairs(likely) do
+		if food_vital(it) == vital then
+			if not doses then return it end
+			table.insert(doses, it.id)
+			ready = spare(doses, vital)
+			if ready then return ready end
+		end
+	end
+	-- Discover other food gradually, leaving time to defend or cast.
+	if not save_items and unknown and #likely == 0 and os.clock() >= next_unknown then
+		next_unknown = os.clock() + 0.5
+		if food_vital(unknown) == vital then return unknown end
 	end
 	return nil
 end
@@ -322,7 +389,7 @@ local function spell(vital)
 	if vital == "health" then
 		for _, id in ipairs(S.numbers("HealSpells")) do
 			local sp = magic.spell(id)
-			if sp ~= nil then
+			if sp ~= nil and spells.castable({ id = id }) then
 				return { id = id, name = sp.name }
 			end
 		end
@@ -466,23 +533,51 @@ end
 
 -- Until when the restoring spells wait, after one the character had too little mana for.
 local spell_wait = 0
+-- A completed action need not restore anything. Watch for actual increases,
+-- including one canceled out by incoming damage before the animation ends.
+local gain, failures = {}, {}
+
+function R.changed(e)
+	if e.previous and e.current > e.previous then
+		gain[e.vital] = (gain[e.vital] or 0) + e.current - e.previous
+	end
+end
+
+function R.forget()
+	food_vitals, kit_facts, spell_wait = {}, {}, 0
+	retry_food, next_unknown = {}, 0
+	wand_difficulty, wand_rest = {}, {}
+	gain, failures = {}, {}
+end
 
 -- The first way `R.order` gives that is at hand: { kind, item | spell }, or nil.
-function R.choose(vital, stance, low)
+function R.choose(vital, stance, low, save_items)
+	local caster
+	local function can_cast()
+		if caster == nil then caster = stance_caster() or false end
+		return caster and (not R.blocked or not R.blocked())
+	end
 	for _, kind in ipairs(R.order(vital, stance, low)) do
-		if kind == "kit" then
-			local it = kit(vital)
-			if it ~= nil then
+		local wait = failures[vital .. kind]
+		local current = game.player[vital] and game.player[vital].current
+		if wait and wait.before and current and current > wait.before then
+			failures[vital .. kind], wait = nil, nil
+		end
+		if wait and wait.until_at and os.clock() < wait.until_at then
+			-- Try a different source while this one is ineffective.
+		elseif kind == "kit" then
+			local it = not save_items and kit(vital)
+			if it then
 				return { kind = kind, item = it }
 			end
 		elseif kind == "food" then
-			local it = food(vital)
+			local it = food(vital, save_items)
 			if it ~= nil then
 				return { kind = kind, item = it }
 			end
-		else
+		elseif can_cast() then
 			-- A caster's own spell of the kind first: the caster pays its mana.
-			local wand, wand_spell = wand_for(kind, vital)
+			local wand, wand_spell = wand_for(kind, vital, caster)
 			if wand ~= nil then
 				return { kind = "wand", item = wand, spell = wand_spell }
 			end
@@ -503,17 +598,14 @@ function R.choose(vital, stance, low)
 end
 
 -- Use one way of getting `vital` back; answers ok, a line for the log (nil when none was at hand).
-function R.step(vital, stance, low)
-	local way = R.choose(vital, stance, low)
-	if way == nil then
-		return false, nil
-	end
+local function use(vital, way)
 	local ok, why
 	if way.kind == "kit" then
 		-- With GoToPeaceModeToUseKits, a kit is used in peace mode.
 		if S.get("GoToPeaceModeToUseKits") and (game.player.combat_mode or 1) > 1 then
 			combat.stop()
 			pawait(combat.set_mode("peace"))
+			if not R.active() then return false, nil end
 		end
 		ok, why = pawait(act.use_on(way.item.id, game.player.id))
 	elseif way.kind == "food" then
@@ -524,6 +616,7 @@ function R.step(vital, stance, low)
 		if R.ready ~= nil and not R.ready() then
 			return false, string.format("%s: %s: not in magic stance", vital, way.spell.name)
 		end
+		if not R.active() then return false, nil end
 		if was ~= 8 and S.get("RechargeBoostTimeSeconds") > 0 then
 			R.boost_until = os.clock() + S.get("RechargeBoostTimeSeconds")
 		end
@@ -548,6 +641,7 @@ function R.step(vital, stance, low)
 		if R.ready ~= nil and not R.ready() then
 			return false, string.format("%s: %s: not in magic stance", vital, way.spell.name)
 		end
+		if not R.active() then return false, nil end
 		if was ~= 8 and S.get("RechargeBoostTimeSeconds") > 0 then
 			R.boost_until = os.clock() + S.get("RechargeBoostTimeSeconds")
 		end
@@ -556,15 +650,52 @@ function R.step(vital, stance, low)
 		-- or a rest), rather than being tried again and again.
 		if not ok and string.find(tostring(why), "0x0401", 1, true) then
 			spell_wait = os.clock() + 15
+		elseif not ok and spells.missing_component(way.spell, why) then
+			-- This rank is already set aside until resupply. It says
+			-- nothing about another spell's ability to restore the vital.
+			return false, string.format("%s: %s: missing components", vital, way.spell.name), true
 		end
 	end
 	local what = way.item and way.item.name or way.spell.name
 	return ok, ok and string.format("%s: %s", vital, what) or string.format("%s: %s: %s", vital, what, tostring(why))
 end
 
+function R.apply(vital, way)
+	if not way or not R.active() then return false, nil end
+	local before = game.player[vital] and game.player[vital].current
+	local seen = gain[vital]
+	local ok, line, missing = use(vital, way)
+	if not line or not R.active() then return false, nil end
+	if missing then return false, line, true end
+	local function rose()
+		local now = game.player[vital] and game.player[vital].current
+		return gain[vital] ~= seen or not before or not now or now > before
+	end
+	if ok and not rose() then task.sleep(350) end
+	if not R.active() then return false, nil end
+	local key = vital .. way.kind
+	if ok and rose() then
+		failures[key] = nil
+		return true, line
+	end
+	if string.find(line, "0x001D", 1, true) then return false, line end
+	local prev = failures[key]
+	local now = os.clock()
+	if prev and now - prev.at <= 12 then
+		failures[key] = { at = now, before = before, until_at = now + 15 }
+	else
+		failures[key] = { at = now, before = before }
+	end
+	return false, ok and (line .. " (no increase)") or line
+end
+
+function R.step(vital, stance, low, save_items)
+	return R.apply(vital, R.choose(vital, stance, low, save_items))
+end
+
 -- Whether anything is at hand for `vital`.
-function R.can(vital, stance, low)
-	return R.choose(vital, stance, low) ~= nil
+function R.can(vital, stance, low, save_items)
+	return R.choose(vital, stance, low, save_items) ~= nil
 end
 
 -- Worn items' mana --------------------------------------------------------------------------------
@@ -588,21 +719,15 @@ local function mana(it, fresh)
 end
 
 local function worn()
-	local me = game.player.id
-	local out = {}
-	for _, it in ipairs(game.inventory.items()) do
-		if it.wielder == me then
-			table.insert(out, it)
-		end
-	end
-	return out
+	return game.world:find({ wielder = game.player.id })
 end
 
 -- Mana stones and charges in the pack, with what each holds (appraised).
 local function stones()
 	local out = {}
-	for _, it in ipairs(game.inventory.items()) do
-		if it.class == "ManaStone" and it.wielder == nil then
+	for i, it in ipairs(game.world:find({ inventory = true, class = "ManaStone" })) do
+		if i % 16 == 0 then task.checkpoint() end
+		if it.wielder == nil then
 			table.insert(out, { item = it, mana = mana(it) })
 		end
 	end

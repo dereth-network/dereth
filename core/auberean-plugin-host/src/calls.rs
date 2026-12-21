@@ -439,6 +439,21 @@ impl Call<'_> {
             "files.data_list" => Ok(Value::List(
                 self.files.list(&me).into_iter().map(Value::from).collect(),
             )),
+            "files.publish_data" => {
+                let path = arg_str(args, 0, "the path")?;
+                let text = arg_str(args, 1, "the snapshot")?;
+                dereth_plugin_api::engine::check_publication(path, text)?;
+                let known = self.files.list(&me);
+                if known.len() >= 1000 && !known.iter().any(|p| p == path) {
+                    return Err(CallError::Failed(
+                        "a data folder holds at most 1000 files".into(),
+                    ));
+                }
+                self.files
+                    .write(&me, path, text.as_bytes())
+                    .map(|()| Value::Bool(true))
+                    .map_err(CallError::Failed)
+            }
             "files.save_data" => {
                 let path = arg_str(args, 0, "the path")?;
                 if !dereth_plugin_api::manifest::is_package_path(path) {

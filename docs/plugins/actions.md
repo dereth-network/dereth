@@ -74,10 +74,18 @@ answers come, each once; those settled in the same frame, in the order they were
 | `busy` | it waited more than 30 seconds for its turn |
 | `refused (0x…)`, `refused (words)` | the server refused it: the number is the reason it gave, or, where the server answers in words, its own words (a friend add of a name no character has fails `refused (That character does not exist.)`) |
 | `failed (0x…)` | a use or a cast was acknowledged as failed, with the reason |
-| `refused by the client` | the client's own checks stopped it: nothing was sent (a use while busy, an item already moving, a spell the character cannot cast). It may carry the check that stopped it in brackets, `refused by the client (why)`, so a plugin should match the prefix |
+| `refused by the client` | the client's own checks stopped it: nothing was sent (a use while busy, an item already moving, a spell the character cannot cast). It may carry the check that stopped it in brackets, `refused by the client (why)`, so a plugin should match the prefix. A cast blocked by the spell-component check gives `refused by the client (missing components)` |
 | `target_gone` | an attack's target stopped being the selection before the attack was answered: its swing was dropped, or canceled if it had gone out, and never lands on what is selected now ([automation](automation.md)) |
 | `denied_by_world` | the world does not allow the action's automation domain without a gesture |
 | `unavailable` | the host has no way to carry it out, so nothing was sent: a host inside another program fails at once each action that program gives it no way to ask for. `unavailable (why)` is one the host cannot carry out just now, with the reason |
+| `vendor changed` | the shop the plugin intended to use closed or was replaced before its turn |
+| `vendor has a pending cart` | the player has items in a cart or a sale split in progress. A plugin order or close leaves them alone |
+
+**Vendor orders.** The plugin's order starts with empty carts and submits just the items
+it supplied. A count includes every copy, even for items that cannot stack. Each such
+copy needs its own slot. Only the order's own rows are cleared, including on a refusal.
+The vendor can answer before the pack or purse updates. Check for delivery before placing
+another order.
 
 **Which refusal is an action's.** A server refusal names no request: `Communication_WeenieError`
 (`0x028A`) and its form with a string (`0x028B`) carry only a reason, and
@@ -106,13 +114,13 @@ Movements, pre-game operations and HTTPS requests are settled by their own signa
 | `items.merge(id, target [, count])` | a merge | the stack has shrunk or gone | 10 s | as `items.move` |
 | `items.drop(id)` | a drop | the item is on the ground or gone | 10 s | `craft` |
 | `items.give(id, target [, count])` | a give | the item has left, or its stack has shrunk | 10 s | `trade` |
-| `items.wield(id)` | a wield (or wear) where the item goes | the player wields it | 10 s | `combat` for a weapon, caster or ammunition; else `craft` |
+| `items.wield(id [, opts])` | wield or wear the item. With `{ offhand = true }`, put a one-handed melee weapon in the left hand on worlds with dual wield | the player wields it, in the left hand if requested | 10 s | `combat` for a weapon, caster or ammunition; else `craft` |
 | `items.unwield(id)` | a put-in-container to the main pack | as `items.move` | 10 s | as `items.wield` |
 | `items.inscribe(id, text)` | an inscription | at once | 2 s | `craft` |
 | `items.salvage(ids [, tool])` | the salvage of the items, with the pack's salvaging tool when none is named | every item has left the pack (salvaged into bags), or the use is acknowledged | 10 s | `craft` |
-| `vendor.buy{ … }` | the items added to the buy list (a stackable one given first the stack size the vendor's list gives it when it shows the stock, so the count asked for is bought), then a buy of the list | the vendor answers | 10 s | `vendor` |
-| `vendor.sell(ids)` | the items added to the sell list, then a sale of the list | the vendor answers | 10 s | `vendor` |
-| `vendor.close()` | nothing (the window closes) | the vendor is closed | 2 s | `vendor` |
+| `vendor.buy{ … }` | buy these quantities at the open vendor, then clear this order's rows | the vendor answers | 10 s | `vendor` |
+| `vendor.sell(ids)` | sell these items at the open vendor, then clear this order's rows | the vendor answers | 10 s | `vendor` |
+| `vendor.close()` | close the original shop only if its carts are empty | the vendor is closed | 2 s | `vendor` |
 | `vendor.fill_components([max_price])` | nothing (the buy list is filled) | at once | 2 s | `vendor` |
 | `trade.open(player)` | a use of the player, which opens a trade | the trade is open | 20 s | `trade` |
 | `trade.add(id)` | an add to the trade | the item is on the player's side | 10 s | `trade` |

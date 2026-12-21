@@ -1692,6 +1692,33 @@
           }
         },
         {
+          "description": "Publish a replaceable snapshot in the plugin's data folder (64 KiB, visible paths up to 512 bytes). A disk host can publish in the background, keeping only the latest pending update per path. True on acceptance, false if a previous write to the path failed. Use files.save_data for immediate readback.",
+          "properties": {
+            "args": {
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "text"
+              ],
+              "type": "object"
+            },
+            "op": {
+              "const": "files.publish_data"
+            }
+          },
+          "x-result": {
+            "type": "boolean"
+          }
+        },
+        {
           "description": "A VTank settings profile's text, read: each table by name, as rows of columns.",
           "properties": {
             "args": {
@@ -2492,7 +2519,7 @@
           }
         },
         {
-          "description": "The ids of the objects a filter matches (by name, class, type, container, wielder, distance and property conditions).",
+          "description": "The ids of the objects a filter matches (by name, class, type, inventory, container, wielder, distance and property conditions).",
           "properties": {
             "args": {
               "additionalProperties": false,
@@ -7602,7 +7629,7 @@
       "description": "The open vendor, or null."
     },
     "result.world.find": {
-      "description": "The ids of the objects a filter matches (by name, class, type, container, wielder, distance and property conditions).",
+      "description": "The ids of the objects a filter matches (by name, class, type, inventory, container, wielder, distance and property conditions).",
       "items": {
         "type": "integer"
       },
@@ -8215,6 +8242,10 @@
     "shape.spell": {
       "description": "a spell of the spell table, as `magic.spell` gives it",
       "properties": {
+        "beneficial": {
+          "description": "the spell table marks this spell beneficial",
+          "type": "boolean"
+        },
         "category": {
           "anyOf": [
             {
@@ -8293,6 +8324,17 @@
         "name": {
           "type": "string"
         },
+        "range": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "meters at the character's current skill"
+        },
         "school": {
           "description": "1 War, 2 Life, 3 Item, 4 Creature, 5 Void",
           "type": "integer"
@@ -8309,7 +8351,9 @@
         "description",
         "difficulty",
         "mana",
-        "duration"
+        "range",
+        "duration",
+        "beneficial"
       ],
       "type": "object"
     },

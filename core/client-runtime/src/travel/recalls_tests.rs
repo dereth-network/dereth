@@ -135,9 +135,9 @@ fn a_ties_recall_is_learned_by_use_and_a_lifestone_sets_where_its_recall_lands()
     // Its word late: nothing.
     t.lifestone_used(stone, 20.0);
     t.server_lines(
-        &[7],
+        &[(7, ATTUNED)],
         Some(&beside),
-        20.0 + RecallWatch::ANSWER + 1.0,
+        20.0 + RecallWatch::ATTUNE_ANSWER + 1.0,
         "Tester",
     );
     assert_eq!(
@@ -146,22 +146,86 @@ fn a_ties_recall_is_learned_by_use_and_a_lifestone_sets_where_its_recall_lands()
     );
     // The character walked away before it spoke: nothing.
     t.lifestone_used(stone, 40.0);
-    t.server_lines(&[7], Some(&away), 41.0, "Tester");
+    t.server_lines(&[(7, ATTUNED)], Some(&away), 41.0, "Tester");
     assert_eq!(
         t.portals.recall_destination("Tester", Recall::Lifestone),
         None
     );
     // A line of another kind does not answer it; the lifestone's own word does.
     t.lifestone_used(stone, 60.0);
-    t.server_lines(&[0], Some(&beside), 61.0, "Tester");
+    t.server_lines(&[(0, ATTUNED)], Some(&beside), 61.0, "Tester");
     assert_eq!(
         t.portals.recall_destination("Tester", Recall::Lifestone),
         None
     );
-    t.server_lines(&[7], Some(&beside), 63.0, "Tester");
+    // The server walks the character to the stone and plays its bow first: a word some
+    // seconds after the use still answers it.
+    t.server_lines(&[(7, ATTUNED)], Some(&beside), 60.0 + 20.0, "Tester");
     assert_eq!(
         t.portals.recall_destination("Tester", Recall::Lifestone),
         Some(beside)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What a lifestone says to the character it takes: its use message.
+const ATTUNED: &str =
+    "You have attuned your spirit to this Lifestone. You will resurrect here after you die.";
+
+/// A server that says a tie took in a line of its own, rather than by the code, sets the tie's
+/// recall to land there all the same: a lifestone tie on the line about the life stone, a portal
+/// tie on the one about the portal; a line that says something else sets nothing.
+///
+/// Behaviour: plugins.nav.a-characters-recalls-are-learned-where-they-land
+#[test]
+fn a_tie_the_server_says_took_in_a_line_sets_its_recalls_landing() {
+    let dir = folder("tied-by-line");
+    let mut t = travel_in(&dir);
+    let stone = lifestone_seen(40.0);
+    t.spell_cast_at(2644, &stone, 10.0);
+    t.server_lines(&[(7, "You cast Lifestone Tie.")], None, 11.0, "Tester");
+    t.server_lines(
+        &[(7, "You have successfully linked with the portal.")],
+        None,
+        11.5,
+        "Tester",
+    );
+    assert_eq!(
+        t.portals.recall_destination("Tester", Recall::Spell(1635)),
+        None
+    );
+    t.server_lines(
+        &[(7, "You have successfully linked with the life stone.")],
+        None,
+        12.0,
+        "Tester",
+    );
+    assert_eq!(
+        t.portals.recall_destination("Tester", Recall::Spell(1635)),
+        stone.at
+    );
+    let portal = portal_seen(30.0);
+    let beyond = at(0x8588_002C, 120.0, 95.0);
+    t.portals.learn_use(
+        &dereth_navigation::PortalSighting {
+            wcid: Some(portal.wcid),
+            name: portal.name.clone(),
+            position: portal.at.expect("placed"),
+            shape: None,
+        },
+        &beyond,
+        1,
+    );
+    t.spell_cast_at(47, &portal, 20.0);
+    t.server_lines(
+        &[(7, "You have successfully linked with the portal.")],
+        None,
+        22.0,
+        "Tester",
+    );
+    assert_eq!(
+        t.portals.recall_destination("Tester", Recall::Spell(48)),
+        Some(beyond)
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

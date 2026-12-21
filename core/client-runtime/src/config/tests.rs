@@ -1,5 +1,27 @@
 use super::*;
 
+/// Behaviour: none (minimizing after entry is an explicit request for a real window).
+#[test]
+fn minimizing_after_world_entry_keeps_the_desktop_window() {
+    assert!(!parse(&[]).unwrap().minimize_on_enter);
+    let cfg = parse(&["--enter-world", "--minimize-on-enter", "--linger", "90"]).unwrap();
+    assert!(cfg.minimize_on_enter);
+    assert!(!cfg.headless);
+    assert_eq!(cfg.linger, 90.0);
+}
+
+/// Behaviour: none (the requested duration of a scripted world session).
+#[test]
+fn scripted_hunts_can_outlast_an_hour_and_still_log_off() {
+    for length in ["0", "0.125", "23520", "23700"] {
+        let cfg = parse(&["--enter-world", "--linger", length]).unwrap();
+        assert_eq!(cfg.linger, length.parse::<f64>().unwrap());
+    }
+    for length in ["NaN", "inf", "1e400"] {
+        assert!(parse(&["--enter-world", "--linger", length]).is_err());
+    }
+}
+
 /// Behaviour: none (the object identity budget distinguishes connected and offline startup).
 #[test]
 fn connected_clients_work_out_the_object_identity_in_the_background_unless_told_not_to() {

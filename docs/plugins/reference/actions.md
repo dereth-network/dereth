@@ -50,6 +50,7 @@ Every action a plugin asks for by name (`act.request`, which the Lua functions o
 | `nav.plan` | API 0.7 or earlier |
 | `nav.release` | API 0.9 |
 | `nav.rooms` | API 0.14 |
+| `nav.sit` | API 0.17 |
 | `nav.stop` | API 0.7 or earlier |
 | `nav.where` | API 0.13 |
 | `net.fetch` | API 0.7 or earlier |

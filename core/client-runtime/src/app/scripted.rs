@@ -193,6 +193,7 @@ impl<S: Shell> App<S> {
             use_of: &use_of,
             hand_backs,
             holds: &holds,
+            cooling: &|id| feed::cooling(&objects.world, id, self.timer.local_time),
             answer,
             body,
             dead: self

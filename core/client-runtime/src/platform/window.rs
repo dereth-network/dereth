@@ -61,6 +61,9 @@ pub trait WindowHost {
         false
     }
 
+    /// Ask the window system to minimize this window.
+    fn minimize(&self) {}
+
     /// The native window's identity, which the host's cursor images find the window by; `None`
     /// without a window.
     fn raw_handle(&self) -> Option<isize> {

@@ -283,6 +283,8 @@ fn engine(host: &Recorder) -> WasmEngine {
 const LIMITS: Limits = Limits {
     memory_bytes: 4 * 65_536,
     call_budget_ms: 2.0,
+    // Stopped at the budget itself, so the cases about the stop run in a budget's time.
+    stop_ms: 0.0,
     profile: false,
 };
 
@@ -547,6 +549,7 @@ fn the_budget_left_is_the_less_of_the_fuels_and_what_the_hosts_time_leaves() {
         clock: &clock,
         spent: &spent,
         budget: Duration::from_millis(2),
+        stop: Duration::from_millis(2),
         over: &over,
     };
     let left = |fuel| crate::budget_left_ms(&lent, fuel);

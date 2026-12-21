@@ -112,6 +112,7 @@ fn run_with(
 ) -> Result<(), String> {
     let capture = cfg.capture.clone();
     let headless = cfg.headless;
+    let minimize = cfg.minimize_on_enter && !headless;
     let linger = cfg.linger;
     let mut scene = cfg.scene_config();
     let want_world = cfg.world;
@@ -304,6 +305,8 @@ fn run_with(
                 Err(e) => tracing::warn!("capture in the world: {e}"),
             }
         })
+    } else if minimize {
+        app.run_with_moment(1.0, |app| app.window.minimize())
     } else {
         app.run()
     };

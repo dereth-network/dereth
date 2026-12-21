@@ -7,11 +7,11 @@ public documentation says VTank does; each such statement names its page by a ke
 
 | | |
 |---|---|
-| id | `network.dereth.tank`, version 0.4.0, API 0.7 |
-| files | `plugin.toml`, `main.lua` (commands, events), `engine.lua` (the macro), `buffbot.lua` (buffs asked of a buffbot), `settings.lua` (the settings), `monsters.lua` (the monster list), `names.lua` (the game's species and materials), `spells.lua` (spells by family), `buffs.lua`, `profile.lua` (VTank `.usd` settings profiles), `metas.lua` (VTank `.met` metas and VTank's `/vt` commands), `metaedit.lua` (the meta editor), `hotkeys.lua` (its hotkeys), `recharge.lua` (vitals and worn mana), `vendor.lua` (trading at vendors, and the trip to the vendor and back), `pack.lua` (salvaging, salvage bags combined, stacking and cramming), `fellows.lua` (helping fellows, its own fellow on the machine, running a fellowship), `pets.lua` (summoning), `craft.lua` (missile ammunition and healing kits), `window.lua` (its window), `routes.lua` (routes made in the game, and written as VTank files), `quest.lua` (quest steps: an item handed over, picked up or used on something), `routes/` (VTank `.nav` routes), `profiles/` (VTank `.utl` loot profiles), `metas/` (VTank `.met` metas: the Training Academy profile and the litmus profile) |
+| id | `network.dereth.tank`, version 0.5.0, API 0.17 |
+| files | `plugin.toml`, `main.lua` (commands, events), `engine.lua` (the macro), `gear.lua` (combat styles), `feedback.lua` (combat notices), `retreat.lua` (falling back), `kills.lua` (matching corpses), `recovery.lua` (recovering gear), `patrol.lua` (dungeon routes), `traps.lua` (buff loss spots), `monitor.lua` (local status), `buffbot.lua` (buffbot visits), `buffcheck.lua` (checking active spells), `settings.lua` (the settings), `monsters.lua` (the monster list), `names.lua` (the game's species and materials), `spells.lua` (spells by family), `buffs.lua`, `profile.lua` (VTank `.usd` settings profiles), `metas.lua` (VTank `.met` metas and VTank's `/vt` commands), `metaedit.lua` (the meta editor), `hotkeys.lua` (its hotkeys), `recharge.lua` (vitals and worn mana), `vendor.lua` (trading at vendors, and the trip to the vendor and back), `pack.lua` (salvaging, salvage bags combined, stacking and cramming), `fellows.lua` (helping fellows, its own fellow on the machine, running a fellowship), `pets.lua` (summoning), `craft.lua` (missile ammunition and healing kits), `window.lua` (its window), `routes.lua` (routes made in the game, and written as VTank files), `quest.lua` (quest steps: an item handed over, picked up or used on something), `routes/` (VTank `.nav` routes), `profiles/` (VTank `.utl` loot profiles), `metas/` (VTank `.met` metas: the Training Academy profile and the litmus profile) |
 | contexts | `world` |
-| permissions | `act.interactive`, `auto.combat`, `auto.nav`, `auto.loot`, `auto.heal`, `auto.buff` (buffs and the recall spell), `auto.craft` (worn items' mana, salvaging, stacking and cramming, ammunition and healing kits), `auto.vendor` (selling and buying at vendors), `auto.trade` (a quest step's item handed to a person), `auto.social` (recruiting into the fellowship it leads), `auto.support` (helper buffs on other players), `chat.send` (a route's chat waypoints, the fellowship manager's tells), `messages` (the server's word on where the character stands, for checkpoints), `peers.local` (its own fellow on the machine) |
-| capabilities | `nav.moveto` and `ui.window` required; `nav.journey`, `nav.path`, `messages`, `peers.local`, `ui.hud` (the remote control), `craft.recipes` (the world's recipe answers) and `status` (the status board) optional |
+| permissions | `act.interactive`, `auto.combat`, `auto.nav`, `auto.loot`, `auto.heal`, `auto.buff` (buffs and the recall spell), `auto.craft` (worn items' mana, salvaging, stacking and cramming, ammunition and healing kits), `auto.vendor` (selling and buying at vendors), `auto.trade` (a quest step's item handed to a person), `auto.social` (recruiting into the fellowship it leads), `auto.support` (helper buffs on other players), `chat.send` (a route's chat waypoints, the fellowship manager's tells), `messages` (checkpoints and combat notices), `peers.local` (its own fellow on the machine) |
+| capabilities | `nav.moveto` and `ui.window` required; `game.data`, `nav.journey`, `nav.path`, `messages`, `peers.local`, `ui.hud` (the remote control), `craft.recipes` (the world's recipe answers) and `status` (the status board) optional |
 
 ## Start here
 
@@ -19,21 +19,620 @@ The Tank plays a character for you: it walks a route, fights what it meets, loot
 itself healed and buffed, and stops or goes to a vendor when it should. It reads VTank's routes,
 loot profiles, settings profiles and metas, and takes VTank's option names.
 
-1. **Open its window:** `/tank` (or its button on the plugin bar).
-2. **Choose a route** on the Nav page, from the `routes/` folder, or record one in the game.
-3. **Choose a loot profile** on the Loot page, from the `profiles/` folder.
-4. **Arm the character:** wield the weapon it should fight with, or name it on the Items page.
-   With a bow, crossbow or atlatl, carry ammunition, or turn on **Craft ammo** and carry bundles
-   of heads and shafts.
-5. **Start:** the Start button, or `/tank start`. **Pause** keeps the run; **Stop** ends it.
+Tank 0.5 and Navigator 0.6 need a client with plugin API 0.17.
 
-What it does each moment is on its status line, and its log keeps a line for each thing it did and
-why. Each page of its window is a group of settings (below, *Settings*); a setting can also be
-typed: `/tank set AttackDistance 0.05`.
+**Already in a dungeon?** On a world that permits automation, enable **Fight**
+and **Navigate**, leave **Hunt at** blank and click **Hunt here**. The idle
+window shows **At the drop** within four meters of a known landing, or
+your current dungeon farther inside. You can also type `/tank hunt here`.
+A named hunt such as `/tank hunt Tusker Barracks` starts
+from your room if you're already inside. A due buffbot or supply trip can
+still take you back to town. Use `/tank trips` to check why Tank left.
 
-Where to read on: *What it does* lists its loop in order; the sections after it take each part in
-turn (fighting, buffs, vitals, looting, vendors, crafting, death, doors, routes); *Trying it* has a
-first run in four lines.
+[Start the client](#use-your-character) · [Choose combat](#pick-a-combat-style) ·
+[Set up a buffbot](#hunt-at-a-place-and-renew-buffs-in-town) · [Assign shops](#vendors) ·
+[Watch a run](#watch-a-run-from-a-browser-or-terminal) · [Join a fellowship](#fellows)
+
+### Try a disposable character
+
+Set `DERETH_TEST_DAT_DIR` to your AC1 data folder and `EMPYREAN_TEST_WORLD_PACK` to your
+`world.pack`. From the workspace root run
+
+```sh
+cargo xtask tank-trial
+```
+
+This builds Dereth and Empyrean, starts a private server on loopback, creates a player at
+the Training Academy and starts Tank and Navigator. Watch the terminal for patrol progress,
+targets, health and kills.
+The desktop client uses your GPU even when running offscreen.
+The default stay is 90 seconds plus startup and logout. Add `--window` to see the client or
+`--seconds 180` to stay longer. The run has its own settings and databases. It removes them
+when it finishes.
+
+Use `--minimized` in place of `--window` to minimize a real window after login.
+The trial checks that Tank keeps reporting and lists update gaps of three seconds
+or longer. Use `--interface horizon` or `--interface modern` to choose the UI.
+For a regular desktop client, the startup option is `--minimize-on-enter`.
+
+To try a town trip on the modern world pack, run
+`cargo xtask tank-trial market --window --interface horizon`. Use `--interface modern`
+to compare the two interfaces. Both swords match the same Sell rule. The trial protects
+the Long Sword with **Always keep**, sells the Short Sword to a weaponsmith, and buys five
+Stamina Tinctures from a healer, 50 Prismatic Tapers and 10 Lead Scarabs from an
+archmage, 200 arrows from a bowyer and one 250,000-pyreal note from an armorer.
+A second plugin checks the inventory, cash reserve, closed shop and return to the starting
+place independently of Tank. Leave out `--window` to run offscreen.
+
+For two towns, run `cargo xtask tank-trial market-towns --minimized --interface horizon`.
+Tank remembers the Eastham shops and the protected name across logout. Starting in
+Holtburg, it sells the Short Sword to Sedor Wystan, buys Stamina Tinctures from Thelnoth Cort, takes the Town
+Network to Eastham for the other supplies and a trade note, and returns to Holtburg.
+The inventory check also requires a visit to Eastham during the trip.
+
+To test an automatic refill, run `cargo xtask tank-trial market-hunt --minimized --interface modern`.
+The hunter binds in Holtburg and starts a patrol in Tusker Barracks with **Full trip on refill**.
+A second plugin drinks the last Stamina Tincture on patrol. Tank waits for a break in combat
+and visits the five merchants. The check requires the supplies, the sale, a note, the cash
+reserve and a closed shop, then a return within ten meters of the departure point on
+the same floor and three more patrol steps.
+
+For a sale from a real corpse, run `cargo xtask tank-trial market-loot --minimized --interface horizon`.
+The hunter uses **New loot only** with a Sell rule for melee and missile weapons. The observer
+waits for a weapon drop before drinking the last tincture. It checks the original swords by
+object ID after the trip and compares the missing drops with Tank’s sale count.
+
+Add `--profile-plugins` to see where each plugin spends time. At the end of the
+trial you get a summary for each full 30-second interval, including the longest
+callback and host call. Profiling adds work. Try the same hunt without it to
+check performance under normal conditions. A timeout or suspension fails the run.
+
+For a larger map with a choice of weapons, spells and pets, try
+
+```sh
+cargo xtask tank-trial mite-tunnels --style drain --summon --seconds 180
+```
+
+This trial boosts a temporary administrator character, gives it supplies for the chosen
+style, moves it inside Mite Tunnels and logs back in with routine self-buffing off.
+Use any style from the table below. Omit `--summon` to fight alone. For an ordinary
+level one character use the Academy run.
+
+To try a dungeon in your world pack, use its published name or landing cell.
+
+```sh
+cargo xtask tank-trial --dungeon "Mite Maze" --style bow
+cargo xtask tank-trial --dungeon 0x02F30297 --style 2h
+```
+
+If a name leads to several dungeons, the trial lists the cell IDs. Entrances to
+the same landing count once. Without `--mortal` the hunter is trained as a tier 3
+character (`--tier 3`), with finite health and supplies; either way it starts near an
+entrance and takes the portal. A buffbot's character is trained as a caster the same way.
+These runs need an outdoor approach or the cave mouth at Mite Tunnels. Portal
+requirements, nearby monsters and terrain can keep a trial character from getting in.
+
+To exercise the round trip with a second client, run
+
+```sh
+cargo xtask tank-trial mite-tunnels --style dual --buffbot
+```
+
+The private world publishes its portal table. The hunter asks Bufftester for buffs,
+enters Mite Tunnels by name and starts mapping. After a few patrol points a trial-only
+plugin removes the buffs. Look for a second visit, then another trip through the
+entrance and more patrol progress. The trial checks for two successful visits and a
+finish inside the dungeon. It defaults to 180 seconds plus both characters' setup time.
+The client logs are also checked for plugin timeouts and suspensions.
+
+To check a bot that sends no tells, use
+
+```sh
+cargo xtask tank-trial mite-tunnels --style war --tier 2 --silent-bot --seconds 240
+```
+
+The bot casts three buffs on the first visit. On the return trip it deliberately
+casts only one. Tank must wait and ask again for the other two before heading
+back. The trial checks each request on the bot and inspects all three spells on
+each dungeon entry, including later visits on long runs.
+
+To try a level 60 hunter with a buffbot in Holtburg, run
+
+```sh
+cargo xtask tank-trial --dungeon "Tusker Barracks" --mortal --xp 130000000 --style 2h --tier 3 --town-bot
+```
+
+The disposable hunter gives Jonathan its exit token and uses the Holtburg Life Stone.
+The trial checks that Dereth learned the recall. Tank then has to find its
+way to the dungeon, back to the bot and in again. This needs a world with
+a route in both directions. The default stay is 660 seconds. Add `--silent-bot`
+to interrupt the first renewal.
+
+To test a long order without tells or a preset minimum, change `--silent-bot`
+to `--full-bot`. The companion casts 20 level VI spells on the first visit.
+On the next visit it stops after ten and waits for another request before
+casting the other ten. The trial checks each spell on every dungeon entry.
+The companion keeps its spell components for long hunts. The hunter uses
+normal supplies. With `--logs`, the hunter's log shows which effects landed
+before each portal, including spells that overlap equipment bonuses.
+
+For a hunter that can run out of stamina, potions and mana, try
+
+```sh
+cargo xtask tank-trial mite-tunnels --mortal --style war --summon --seconds 240
+```
+
+This still uses a disposable administrator account. It grants experience for skill credits,
+trains and checks the selected skills, adjusts attributes and gives the hunter 25 health potions,
+15 stamina potions and 15 mana potions. After a fresh login the hunter travels from the
+entrance to Mite Tunnels and starts a patrol. A death fails this trial. Add `--buffbot` to
+include the second client. With both options, the default is 540 seconds to allow for
+fights and rest between visits. For melee or missile trials, `--tier 2` and `--tier 3`
+supply stronger weapons and, where applicable, ammunition. For war and void they
+add higher bolt spells. Add `--armor` for a mortal hunter wearing a Superior Helmet,
+a Greater Amuli Shadow coat and leggings, and Platemail Gauntlets and Sollerets.
+With `--verify-combat`, the observer also checks that all five pieces are worn when
+the hunter attacks. Results vary with the monsters and the supplies you use.
+
+Add `--life-magic` to train a mortal hunter in Life Magic and Mana Conversion
+alongside the selected combat style. It brings a wand, a focus and components
+for Heal Self, Revitalize Self and Stamina to Mana Self. The three tiers add
+spell levels I, III and VI. Use `--bare` to leave the potions behind. The trial
+grants extra experience for skill credits. A lower `--xp` can leave too few
+credits to train all the selected skills.
+
+```sh
+cargo xtask tank-trial --dungeon "Tusker Barracks" --style void --armor --tier 3 --life-magic --bare --verify-combat
+```
+
+Use `--verify-auto` to train a mortal character for the attack in `--style`,
+leave Tank on **Automatic**, and check the weapon and attack on the wire.
+Archers carry all three kinds of launcher. At tiers 1 and 2, crossbow and
+atlatl trials leave starter arrows behind. Tier 3 checks whether Tank
+prefers the stronger ammunition even with starter arrows in the pack.
+
+```sh
+cargo xtask tank-trial --dungeon "Tusker Barracks" --at-drop --style crossbow --tier 3 --armor --verify-auto
+```
+
+Use `--at-drop` without a buffbot to begin inside the dungeon, issue
+`/tank hunt` and check that Tank formed a patrol without a journey.
+
+```sh
+cargo xtask tank-trial --dungeon "Tusker Barracks" --at-drop --minimized --interface horizon
+```
+
+Use `--heavy 377,338` to train a mortal hunter to those base Heavy Weapons
+and Melee Defense values before equipping armor and receiving buffs. The
+Minor Smoldering Atlan Sword requires at least 325 base Heavy Weapons.
+The observer checks the sword at the first one-handed attack and records
+both current skills. Try the same settings with another dungeon name for
+an XP comparison. Allow enough time for two round trips from Holtburg.
+
+```sh
+cargo xtask tank-trial --dungeon "Tusker Armory" --heavy 377,338 --armor --tier 3 --xp 130000000 --full-bot --town-bot --minimized --interface horizon --seconds 1800
+```
+
+To simulate a hidden trigger, add `--repeat-dispel` to a town trip with
+`--full-bot` or `--silent-bot`. The trial takes the buffs off again at the
+same spot. It checks for a third refill and further movement and kills.
+Choose a dungeon where the character can return and hunt around the spot.
+
+```sh
+cargo xtask tank-trial --dungeon "Tusker Barracks" --heavy 377,338 --armor --tier 3 --xp 130000000 --full-bot --town-bot --repeat-dispel --minimized --interface horizon --seconds 1150
+```
+
+The fellowship trial runs two clients. One creates an XP fellowship and
+takes requests, the other asks to join. It checks the roster while both
+are in the world.
+
+```sh
+cargo xtask tank-trial fellowship --minimized --interface horizon
+```
+
+Use `--refill-tapers` with War, Void, Drain or Harm to test a supply run
+during a hunt. It includes `--mortal`, `--town-bot` and `--verify-combat`.
+The hunter registers Archmage Cindrue in Holtburg and orders 200 Prismatic
+Tapers with a 20% restock threshold. The observer checks for 40 or fewer
+tapers inside the dungeon, a merchant visit, at least 200 tapers in the
+pack and another attack back in the dungeon. Allow time for two buffbot
+visits and enough casts to start the errand. The default is 1,380 seconds.
+
+```sh
+cargo xtask tank-trial --dungeon "Tusker Barracks" --style void --tier 3 --armor --life-magic --bare --full-bot --refill-tapers --minimized --interface horizon
+```
+
+For a stamina refill use `--refill-tinctures`. The hunter carries six Stamina Tinctures
+in place of the stamina potions. The healer is saved and Auto refill is set to 20% of
+25. A drink takes the pack to the restock mark of five.
+The observer checks that the character used its stock on patrol, bought enough from
+the healer in Holtburg to carry 25, and attacked again in the same dungeon. A hunter
+that rarely runs low may need a longer trial.
+
+```sh
+cargo xtask tank-trial --dungeon "Tusker Armory" --armor --heavy 377,338 --tier 3 --xp 130000000 --full-bot --refill-tinctures --minimized --interface horizon
+```
+
+Add `--verify-combat` to require an attack in the requested style. A separate
+observer checks outgoing actions and equipped gear. Dual wield requires a
+weapon in each hand. Missile checks include the loaded ammunition. A caster
+must send a matching attack spell, so Harm alone doesn't pass a Drain trial.
+With `--summon`, the observer also checks that the hunter's pet appears.
+Give the hunter enough time to find a monster.
+
+```sh
+cargo xtask tank-trial mite-tunnels --mortal --style dual --tier 2 --summon --verify-combat
+```
+
+### Use your character
+
+Append `--plugins dereth/plugins/tank --plugins dereth/plugins/navigator` to
+your normal Dereth launch from the workspace root. For example, add your usual client
+connection and login options to the following command.
+
+```sh
+cargo run --profile test-release -p dereth-client -- --plugins dereth/plugins/tank --plugins dereth/plugins/navigator
+```
+
+Add `--plugin-dev` if you are editing the plugins and want live reload.
+
+1. Type `/tank` or click **Tank** on the plugin bar. Use a world that allows the actions
+   you want to automate. Carry healing supplies and any ammunition or spell components you need.
+2. Pick **Style** or equip a weapon and leave **Automatic** selected. Turn on **Summon** if
+   you have a charged summoning device. Enable **Fight** and **Navigate**.
+3. Open **Setup → Hunt** to choose targeting, a loot profile and an optional route. Leave
+   **Loot** off until you've reviewed the profile. See **Edit** for detailed rules.
+4. Click **Start** to fight here. To travel first, enter a destination under **Hunt at** and
+   click **Hunt**. For a partial name or several dungeons of one name, click **Find**,
+   select the entrance by its location and click **Hunt**. **Go** only travels.
+   **Pause** keeps the run, **Start** resumes it and
+   **Stop** ends it. **Activity** shows the log and tally.
+
+<a id="AC-EVID-PLUGINS-TANK-STYLES"></a>
+
+### Pick a combat style
+
+Use the main window or `/tank set CombatStyle dual`. A monster rule can override the weapon
+or damage type. The style supplies the defaults for the other fights.
+
+| Style value | What to bring |
+|---|---|
+| `auto` | Tank checks your trained attack skills and the gear you carry. With no clear choice, it keeps the weapon in hand or tries melee first. |
+| `1h` | A one-handed weapon. Keep a worn shield or take the usable shield with the highest known armor level. In **Setup → Items**, turn off **Use a shield with 1h** to leave an empty hand free, or choose a specific **Offhand**. |
+| `dual` | Two one-handed weapons, even two of the same name. The world must support dual wield. |
+| `2h` | A two-handed melee weapon. |
+| `bow`, `crossbow`, `atlatl` | A launcher and arrows, bolts or darts respectively. **Craft ammo** can use heads and shafts. |
+| `war`, `void` | A caster and war attacks or nether attacks respectively. |
+| `drain`, `harm` | A caster and life drain or harm spells respectively. Drain can also replenish stamina or mana. |
+
+**Automatic** compares your current trained attack skills, using specialization
+to break ties. Once it has read your spells, a caster needs a usable attack.
+Life Magic with Drain Health Other can use **Drain**. With Harm Other alone
+it uses **Harm**. Healing spells alone leave your other attacks in charge.
+
+For one-handed fighters, **Automatic** can pair two usable weapons when
+**Dual Wield** is trained. It keeps your equipped shield. With an empty hand
+and a shield available, it compares Dual Wield with Shield and favors the shield
+on a tie. Choose **Offhand** to name a weapon or shield. If the world refuses
+a second weapon, Automatic continues with one.
+
+With **Missile Weapons** trained, **Automatic** prefers a launcher you can fire.
+It keeps a supplied launcher in hand and checks for another when the last
+stack runs out. With none in hand it favors higher grades of ammunition. A bow with no arrows can give way to a crossbow and bolts.
+Choose a specific style to stick with one kind of weapon. A usable **Weapon**
+you name takes priority across styles in Automatic. Setting **Wand** for buffs
+still lets Tank choose a melee or missile weapon. A named offhand is reserved for the other hand when possible.
+
+Tank checks known level and skill requirements, favors trained skills, then compares damage,
+accuracy and attack speed. Ties favor the weapon in hand. It tracks each item by ID, even
+when two blades have the same name. Tank asks for up to five appraisals at a time, checks
+the rest between fights and tries another eligible item if the world refuses a weapon.
+If gear or spells are missing, check the pause reason, correct the setup and press **Start**.
+
+**Summon** adds pets to any style. Select devices and thresholds under
+**Items** and **Combat**. `/tank vt testpet` reports the current choice. A device use
+counts as a summon once Tank sees your pet. It waits four seconds if the pet goes out of sight. Check **Activity** if no pet appears.
+Drain uses Harm to finish a wounded enemy when possible. While taking hits,
+automatic targeting saves mana and stamina transfers for the in-combat thresholds
+so a routine top-up won't delay an attack. Tank stops trying to draw
+mana or stamina from a target after two attempts without a gain. If mana is short,
+it looks for a lower level of the attack spell before recharging. If a spell lacks
+components, Tank tries another usable spell and checks again after a minute.
+
+For melee and missile attacks, **Aim** defaults to **by armor**. Tank starts
+at medium height and uses the target's appraisal to estimate which region
+has the least protection. Zeroes can mean missing body parts, so it ignores
+them. Pick **high**, **medium** or **low** to lock the height. Use
+`/tank set DefaultMeleeAttackHeight 0` to restore automatic aim.
+
+With navigation on, **Take clear shots before moving** lets a ranged fighter engage
+targets as far out as **Approach range**. Tank checks the launcher's arc when it knows
+the speed, or the next spell's range at the character's current skill. Turn this off to
+approach to **Attack range** first. A weapon user can keep patrolling while mana returns
+for routine buffs. A forced buff waits for mana.
+
+With automatic targeting, a caster on a quiet patrol can keep moving while
+mana recovers. With the defaults, Tank keeps walking at 45% mana and rests
+below that until 60%. It also checks the in-combat threshold and reserves
+enough mana for three more casts of the last attack spell when its cost is
+known. Tank waits before pulling another distant monster, even if one
+respawns during the rest. It still fights targets inside **Attack range**,
+answers attacks, finishes a fight and respects **Target lock**.
+This applies when **Rest when idle** is on and **Consumables** is empty.
+After a fight, a caster low on mana can move back to rest even with plenty of health.
+
+Tank reassesses the fight after each heal. If a recovery method twice fails to raise the
+vital, Tank tries alternatives and gives that method up to 15 seconds to recover. With
+`RestWhenIdle`, a hurt or exhausted hunter without supplies rests before approaching another
+monster. Automatic targeting also lets stamina reach its idle mark before a new pull
+and saves kits on quiet patrols. Below the idle mark it will use a health potion
+if the full dose fits, or a stamina or mana potion if the dose also fits under
+the idle mark. It normally saves enough verified doses to refill that vital
+from empty. With a saved shop and a positive refill point, a patrol can also
+use spare stamina doses down to that point before a pull. On a quiet automatic
+patrol with only reserve doses, Tank waits for health halfway between the combat and idle marks
+(65% by default). Name supplies in **Consumables** to use them for routine
+top-ups, or turn off **Rest when idle**. A nearby threat or an incoming
+attack interrupts rest. After a serious hit, a patrol with **Fall back from
+danger** can move 12 to 20 meters back to rest. Tank checks the ground,
+nearby monsters, portals and places where it recently fought. If a pursuer
+catches up after a retreat, Tank can continue up to 24 meters farther back
+along the cleared patrol before resting.
+
+**Sit when safe** lets automatic targeting sit to recover stamina or health on a
+quiet patrol. Tank waits for six seconds without an attack, or ten seconds
+below half health. It stays up near monsters within ten meters and watches
+for threats in sight out to 25 meters. After half a minute it can sit if
+they have stayed away. Your own pet is safe. The monitor shows why Tank is
+sitting or standing.
+It stands when a monster comes close, you move or pause, or the rest ends. Hosts
+without `nav.sit` rest standing. Use `/tank set SitWhenSafe false` to stay standing.
+
+Automatic targeting compares the largest hit in six seconds with all the damage
+taken in the last two seconds. It leaves room for two more hits or bursts of the
+larger size, plus a margin. The idle health setting caps the healing threshold.
+With stamina at 5% or less and below its recharge mark, Tank
+prioritizes stamina if health is at least 30% and another hit is unlikely to kill.
+For urgent healing, Tank checks known
+supplies first, then items with matching names, and verifies which vital a potion restores.
+It skips kits, potions and wand spells on cooldown.
+
+Between equally urgent targets, Tank can switch to a single attacker responsible
+for at least a fifth of your health in six seconds and at least 50% more damage
+than the next attacker. It needs a unique match for the name in the combat
+notice. Your target lock and monster priorities still apply.
+
+An archer or caster can finish the current target before switching to a
+new melee threat. At four meters or closer, Tank will try this with up to
+half the target's health left if the last ordinary hit would finish it.
+Farther away the limit is a quarter of its health.
+
+If three quick heals gain at most five percentage points under attack, Tank
+can fight back above 30% health. It still heals if another recent hit or
+burst would consume most of its remaining health.
+
+After a successful emergency heal on patrol, Tank can take a finishing shot
+before spending another potion. It needs enough health to survive a similar
+blow with room to spare. The attacker must still be in sight and within three
+meters, with at most half its health and no more than the last ordinary hit
+left. Critical hits and drains don't establish that estimate.
+
+After two consecutive spell resists from the same target, automatic targeting
+tries Magic Yield if known. To opt out for a monster, set its **yield** rule to
+off. When the caster is also taking damage, Tank can heal up to the idle mark
+before the next attempt.
+
+With **Fall back from danger** (`RetreatWhenHurt`), a caster or archer hit hard at
+close range can run back along recent footsteps. With **Take clear shots before
+moving** on, Tank can also back away before the first shot when a door
+or corner reveals several monsters within seven meters. If a group catches up at
+melee range, Tank can step back again between attacks to take a clear shot.
+When at least three monsters are within 20 meters on the same floor, it watches
+briefly for a rush before the first shot. Casters check again between spells.
+If two come into view and close fast, Tank can give up the shot to get
+clear, even if that means ducking behind a corner.
+A single monster can trigger an escape if another blow like the last one
+could kill you. Tank checks for a clear way back along your patrol and avoids
+running through pursuers. Against a distant attacker, Tank needs a spot that
+blocks the attacker's line of sight. Tank checks the walk for walls, drops, portals
+and other monsters. If the target dies, Tank keeps moving while another monster is
+close. When badly hurt, Tank can back off up to 25 meters from a nearby
+monster or 30 meters to escape a losing fight. It checks for another group
+appearing on the way. A second retreat continues from where the first one
+ended. Tank keeps the interrupted patrol leg and checks health again after
+the move. If healing has already failed to keep up, Tank can escape even below
+25% health. If you fall to a quarter health or less during the escape and a heal
+is available, Tank stops to use it. This needs automatic targeting, navigation
+and combat notices.
+The live view counts retreat attempts.
+
+On a trip to a merchant or buffbot, Tank fights visible monsters within three
+meters and responds to direct hits from farther away. Melee fighters can close
+up to eight meters on an attacker. After healing above your usual threshold,
+Tank can strike back if it has enough health to survive another heavy hit.
+
+With automatic targeting and navigation, Tank checks a target again after three
+successful casts with no hit, resistance or change in its health bar. It waits for
+the last bolt and asks for fresh health. If **Fall back from danger** is on, it can
+move once to a clear shot along the same safe ground. If the bolts still miss,
+it leaves that monster for later. This check needs visible health and honors
+**Target lock** and higher failed-attack limits.
+
+### Hunt at a place and renew buffs in town
+
+Select the buffbot in town. In **Setup → Hunt** click **Use selected buffbot**.
+Set **Request** to the word the bot expects and **Renew at (min)** to the time left
+when you want Tank to return. Zero means manual visits. **Clear** or `/tank buffbot clear`
+stops scheduling visits. **Buff settings** includes wait and retry times. Clear the route to let
+Tank plan a dungeon patrol. The equivalent commands for a bot that accepts `buffs` are
+
+```text
+/tank route none
+/tank buffbot set
+/tank set BuffbotMinutes 10
+/tank hunt Mite Tunnels
+```
+
+Replace `Mite Tunnels` with a known dungeon, a place name or coordinates such as
+`42.2N 33.8E`. The client needs a journey to the destination and a way back for errands.
+If the destination is unknown, stand within 60 meters of a single visible entrance and
+use the exact portal name. The client can learn its landing on the first trip.
+If you know a nearby bot's name, you can also use `/tank set Buffbot Bud`. Tank
+allows eight seconds for that player to come into view on the first visit.
+It remembers where you stood when you asked, so it can go back later.
+Tank visits the bot first if buffs are due, then goes to the hunt. Inside a dungeon with
+no active route, **Map dungeon hunts on arrival** (`AutoPatrol`, on by default) builds
+a circuit while Tank can still fight and heal. After a refresh in town, Tank returns to
+the hunt and continues the unfinished leg. If the route changed or Tank couldn't
+get back to the departure spot, it resumes from a nearby point.
+
+For later sessions set **Hunt at login** and enable **Start at login**. The character
+starts after ten seconds. Leave the destination blank to start where the character enters
+the world. An unknown or ambiguous name leaves the run stopped. A manual stop cancels
+the pending start. To disable the next login start, clear **Start at login**.
+
+<a id="AC-EVID-PLUGINS-TANK-PATROL"></a>
+
+### Try a dungeon patrol
+
+Use a world that permits unattended combat and navigation. For a first run, equip a weapon,
+bring healing supplies and clear any active meta so its rules cannot replace your patrol.
+In the main window turn on **Fight** and **Navigate**. In **Setup → Hunt** choose
+**melee threats, then wounded** under **Targets**. Leave **Loot** off until you choose a profile. The included `basic.utl` keeps
+valuables, gems and pyreals. A profile can also direct salvaging or selling, so review it first.
+
+1. Enter a dungeon and stop Tank. **Map dungeon** or `/tank patrol` scans from your current
+   room. Check the progress line, then open **Edit → Route** to review the points. If page titles
+   would be cut off, click the page name at the top of the window to choose another page.
+   With Navigator loaded, open `/nav` and choose **Dungeon Map** to see the upcoming legs
+   in amber. The ring marks the next point.
+2. Press **Start**. To do both steps together next time, use **Setup → Hunt → Map and start here** or
+   `/tank patrol start`. This uses your current settings. Navigation must be on to start
+   automatically. Pressing **Start** during a scan queues the patrol. **Pause** and **Stop**
+   cancel an unfinished scan and prevent a pending login start.
+3. Check `/tank status` for the current action and tally. Use `/tank pause` to hold the run,
+   `/tank start` to resume it, or `/tank stop` to end it. Clear the route with `/tank route none`.
+
+The planner asks the client's navigator for walkable room centers and two-way passages
+inside this landblock. It excludes blocked passages, drops and exits. Tank checks for
+known and visible portal triggers along the way. If the entrance lands you on the return
+portal, the loop starts in a neighboring room. When the host has
+only cell data, it reads adjoining cells in batches, retries pending records and picks
+points inside floor triangles. Ramps without a flat floor can connect two rooms.
+It goes to the nearest unvisited room by number of
+openings, taking a dead end first at a tie. It returns to the starting room by the shortest
+chain of openings. If a passage is blocked, the new circuit gives priority to rooms
+Tank has yet to visit and keeps the older branches in the loop for later laps.
+The monitor counts each reachable room with a patrol point once, even if Tank
+passes through it several times. After a chase Tank uses the walking planner to rejoin its patrol. It
+checks each leg as rooms load and can take a side room around a portal or ledge.
+The client handles doors, obstacles and movement. The scan does not plan
+jumps, drops, keys or travel through teleporters.
+
+If a passage stays blocked after the configured retries, Tank closes it in the map and
+plans a new loop through the reachable rooms. If it gets stuck within the destination
+room, it drops just that waypoint. With no loop left it stays in place and can still fight.
+Stop and map again to retry the blocked passage. Editing the points disables automatic
+replanning to preserve your changes. Tank checks for drops along short patrol legs when
+the host can test the ground. With **Avoid drops** (`AvoidDrops`, on by default) Tank also
+avoids melee charges over detected drops, whatever the targeting method, while allowing spells
+and missile attacks from a clear position.
+
+If two or more timed buffs disappear together with over 30 seconds left, Tank
+logs the location in **Activity → Trips**. A single incident can be a dispel. After
+a second loss within four meters on the same floor, an automatic patrol plans around
+the spot. Tank can still use a
+passage directly above or below. If the only passage is a wide hall, Tank tries
+both sides, checks each turn in both directions and leaves room to stop before turning. When no safe walk connects
+the rooms and an entire lap yields no kills, it waits 45 seconds for respawns
+and shows why. Tank keeps up to 64 locations per character across logins and
+leaves hand-edited routes alone.
+
+Use `/tank traps` to check the current dungeon or `/tank traps clear` to forget
+both confirmed spots and single observations there. A new patrol can still hit a
+trap before Tank has learned its location.
+
+A successful scan replaces the current route in memory. Save any manual edits first. Leaving
+the mapped dungeon stops the patrol. To keep a copy, use `/tank route save cave` and reload
+it with `/tank route cave.nav`. Tank adds a line of room IDs after the standard `.nav`
+waypoints so the preview and exit guard still work after loading. Map again to restore
+automatic detours. Without the live map Tank holds position if the saved path is blocked.
+In **Edit → Route**, use **Previous**, **Next** and **Current point** to inspect long routes.
+
+### Check a trip after the fact
+
+Open **Activity → Trips** for buffbot visits, early buff losses and vendor visits, newest first.
+This works with export off. Tank saves up to 96 events with the character, separate
+from the combat log. Type `/tank trips` for the last ten events in time order or
+`/tank trips 20` for a longer view. An **!** marks a problem or interruption.
+
+- For a partial rebuff, compare **ready** with the number you expected.
+  **Landed** counts distinct buff families cast by the bot on this visit,
+  including casts with no caster ID. **Already active** counts effects that
+  still cover a requirement from before the visit. **From others** counts
+  new coverage the server credits to another caster or to you. **Announced**
+  is the count the bot gave, if known. These counts can overlap when a new
+  spell lands under a stronger effect. Look for the first missing spell, a
+  retry, a wait or a return with incomplete coverage.
+- For a shopping problem, check the shop name, confirmed sale count, items
+  received, and pyreals before and after. The history flags a counter action
+  that lasts 15 seconds. It also marks a pause, stop or death during a visit.
+- An update gap of three seconds or longer during a trip includes the last
+  observed window state when available. This records when the delay happened.
+  It can't tell you what caused it.
+
+Trip history leaves out the request text and private replies. The regular
+Activity log can include both. Review it before sharing.
+
+<a id="AC-EVID-PLUGINS-TANK-MONITOR"></a>
+
+### Export status
+
+In **Activity** turn on **Export status** or type `/tank monitor on` to have Tank write
+its status to a file each second while you're logged in. `/tank monitor off` stops it.
+
+For a local test world, the trial can record that status as it runs:
+
+```powershell
+cargo xtask tank-trial mite-tunnels --style 1h --mortal --buffbot --record hunt.jsonl
+```
+
+The recording has one report per line, in time order, and contains character and world
+names, locations, targets and combat details. Keep it private.
+
+Tank writes one versioned JSON snapshot per world and character each second under
+`plugin-data/network.dereth.tank/monitor/` in the client settings folder. It includes world and
+character names, location, vitals, free pack slots, activity, policy restrictions, current target,
+its health, distance and relative position when known,
+targeting reason, pause reason, style, equipped weapon, last attack, hunt destination,
+travel errors, buffbot visits, buffs received, pet and summon attempts, route progress,
+detours and counters. With export on, `window` shows whether the client was in the
+foreground, in the background or minimized at the last sample. After three seconds
+or longer between Tank updates, `update_gap` shows the latest gap in seconds for
+one minute. During a visit, `buff_elapsed` shows seconds since the last observed
+bot buff. A gap alone doesn't tell you what interrupted the visit.
+The status file includes the latest trip result or issue (`last_trip`),
+its time (`trip_at`), kind (`trip_kind`) and warning flag (`trip_issue`).
+This can include shop and buffbot names, purchases and wallet balances.
+The opt-in file includes up to 128 expected spells in `buff_set`, with each
+entry giving the learned name, seconds left (−1 for permanent), and state.
+`buff_next` counts down to the renewal threshold for `buff_next_name`.
+Manual visits have no countdown.
+
+A dungeon patrol includes up to 13 upcoming positions as
+`preview` triples in tenths of a meter. The `monsters` triples use the same units
+relative to your position, without names or IDs. `damage_6s` sums up to 64 recent
+weapon and spell hits. Attacks count requests. With permission to read combat messages,
+the file also has weapon hits, critical hits, evades and damage reported by the world.
+Spell hits, health drains, damage and resists use the world's English combat messages.
+Some worlds omit these or use different wording. For example, a killing spell
+on Empyrean can produce a kill with no reported spell hit. Tank counts kills
+by matching corpses after recent attacks.
+When the world omits the victim ID, Tank looks for the closest matching name within four
+meters, including the height difference between floors. Unknown values are omitted. The file contains
+location information, so keep it private. Use `/tank monitor off` to stop writing. Logging out with export enabled
+marks the character **Offline** and stops further updates. The last file
+stays on disk. Other local plugins can call the read-only `snapshot` service without file export.
 
 ## What it does
 
@@ -44,8 +643,12 @@ the most pressing thing:
 
 1. waits out portal space and death;
 2. stops, or recalls and stops, when told to: a full pack (`OnFullPack`; or the trip to its
-   vendor and back, below), too many deaths (`StopAfterDeaths`), a time limit
-   (`StopAfterMinutes`); and carries out the vendor trip under way;
+   vendor and back, below), too many deaths (`StopAfterDeaths`, 5 by default), a time limit
+   (`StopAfterMinutes`); and carries out the vendor trip under way. Too many deaths, a corpse
+   given up, or a buffbot visit that cannot finish stops the run for good: Tank says why and,
+   with **Log out when it stops for good** (`LogOutOnGiveUp`, on by default, where the world
+   allows a plugin to log out), logs the character out. The next login says why the last run
+   stopped;
 3. heals when health is under `Recharge-Norm-HitP`, then dispels a heavy vulnerability
    (`UseDispelItems`, `CastDispelSelf`, under *Vitals*), then helps a fellow in need (`DoHelp`,
    under *Fellows*);
@@ -97,14 +700,44 @@ further than five metres off. On the Monsters page a row is added by its name, o
 selected in the game (**The selected**), and its Weapon and Offhand are chosen from the combat items
 (below) and the pack's [std].
 
+<a id="AC-EVID-PLUGINS-TANK-THREATS"></a>
+
 Of the monsters of one priority it fights first one in a straight line of sight, before one a
 wall, the ground or a closed door stands in front of: a bolt or an arrow would hit that first
-(VTank's wall detection [log 1.0.0.0], which chooses another target). Then, by `TargetSelectMethod`
-[adv, log 0.3.0.17], the nearest (1), the one it turns least to face (2), or (3, the default) by
-turning within `TargetSelectAngleRange` and by distance beyond it. It keeps its target unless one
-of higher priority comes, or it goes out of sight while one of its priority is in sight. With
-`TargetLock` [adv, faq], the monster the player selects is fought first while it is one the Tank
-would fight, unless one of higher priority is about.
+(VTank's wall detection [log 1.0.0.0], which chooses another target).
+By default (`TargetSelectMethod 4`), among targets of equal priority and visibility Tank prefers a
+monster within three meters, then one known to have at most 30% health left.
+Before switching, a caster or archer can take another shot at the current target
+within attack range if it has at most 25% health and a repeat of the last hit would
+finish it. Tank needs an appraised maximum and a hit within four seconds. Critical
+hits and drains do not count. Among otherwise tied monsters, one the server says
+hit you within six seconds comes first. The
+notice must match just one nearby monster by name. Tank skips a creature
+whose health has already reached zero even if it is still selected. A visible approach beats a
+detour around a wall at equal priority. On patrol, a hidden monster whose walking
+route exceeds **Approach range** can wait until it comes closer, attacks, comes
+into view or the player locks onto it. Tank checks again after 20 seconds.
+
+If a fight takes Tank beyond **Attack range** of the next point on an automatic
+dungeon patrol, it avoids chasing ordinary monsters even farther away. It still
+finishes the current approach and fight, answers attacks and engages monsters
+within three meters.
+A locked target or higher monster priority can also take it off course.
+
+The other choices [adv, log 0.3.0.17] are nearest (1),
+least turning (2) and least turning within `TargetSelectAngleRange` then distance beyond it (3).
+Use `/tank set TargetSelectMethod 3` for Tank's earlier default. It keeps an eligible
+current target among ties. The targeting method only
+chooses the target: escapes, keeping clear, rests, healing under pressure, refills before a pull
+and backup weapons work the same under every method, each behind its own setting. `TargetLock` [adv, faq] puts the player's selection first within the same
+priority and visibility. A creature on another floor, one marked dead or one excluded by a monster
+rule cannot keep the lock. Tank requests up to three monster appraisals a second, leaving room
+for inventory and loot requests. A caster already in hand stays equipped on startup unless
+you name a different weapon. In **Auto**, Tank can take up a spare melee weapon if
+the launcher runs dry or the last usable attack spell runs out of components.
+It honors the combat list and any explicit weapon choice. Tank goes back to
+the launcher when it finds compatible ammo and rechecks spells after a purchase,
+a minute or a manual resume.
 
 **Getting to a monster.** A monster further than `AttackDistance`, or behind a wall, is walked to
 along the client's own route to it (its `nav.path` capability, the planner its journeys walk): round
@@ -117,7 +750,12 @@ A melee attack from beyond melee distance is the server's charge straight at the
 a person (a townsperson, a vendor, a player) standing across that line the Tank walks round them
 first, as a charge into them would stop short. After a kill it chooses the next monster itself: a
 swing still charging when the fallen monster's body goes is dropped, never sent at whatever the
-client selects next.
+client selects next. When a world repeats swings, Tank waits for the sequence to end
+before asking again. It can still switch targets, change power, heal or pause. If the world
+goes silent, Tank tries again after four seconds. A long charge can be interrupted by an
+urgent heal or a closer threat. With repeating attacks off the server can end each swing with
+`ActionCancelled`. Tank continues fighting a living target through those replies. A refusal
+or a timeout still counts against it.
 
 With a caster in hand it casts the row's debuffs, then the best attack bolt it knows of the row's
 damage type (`auto`: the first type it knows one of; for a character with Void Magic trained and
@@ -132,11 +770,13 @@ fight it gets mana back first (Stamina to Mana, a mana potion) rather than casti
   more are within `RingDistance`, and attacks as usual with fewer; one marked R that does not attack
   rings while any monster of a row marked R is within `RingDistance`, and attacks those beyond with
   the usual spell.
-- **Damage modes** [faq, log 0.3.1.113, 0.3.1.115]: `drain` (VTank's Drain Auto) drains the vital
-  the character is short of from the monster (mana under `Recharge-NoTarg-Mana`, else stamina under
-  `Recharge-NoTarg-Stam`, else its health; which drain VTank picks is not published, so this is the
-  plugin's reading); `auto`, for a character with neither War Magic nor Void Magic trained, is
-  drains [faq]. `harm` casts Harm Other (else Martyr's Hecatomb). `fists` faces the monster and
+- **Damage modes** [faq, log 0.3.1.113, 0.3.1.115] include `drain` (VTank's Drain Auto).
+  Tank prefers Drain Health when hurt and finishes a wounded target with Harm. Otherwise
+  it can take mana below `Recharge-NoTarg-Mana` or stamina below `Recharge-NoTarg-Stam`.
+  After two such transfers it attacks for damage. Two transfers of the same vital without
+  a net gain rule out that drain for the rest of the fight. With neither War Magic nor Void
+  Magic trained, `auto` uses drains. `harm` casts Harm Other (else Martyr's Hecatomb).
+  `fists` faces the monster and
   casts Tusker Fists ahead, its hail going down a straight path. `random` fights each monster with a
   damage type chosen at random, once a monster, of those it knows an attack spell of.
 - **Damage over time** [faq, adv]: Corruption, Destructive Curse and Corrosion are cast again only
@@ -183,12 +823,19 @@ uses a summoning device (an essence) of those `Pets` names (VTank's Items tab's 
 the pack) of the character's summoning mastery, its skill enough for it, with charges left. Its
 element is the one the row of the highest-priority monster in range asks for: `pauto` (the
 default) the element the character fights it with, else the first of the auto list a device has;
-`auto` that first; `none` never summons for it; an element only that element. A failed summon
-waits half a minute. How VTank refills a device's charges (`PetRefillCount-Idle`,
+`auto` that first; `none` never summons for it; an element only that element.
+Tank keeps fighting while an essence is on cooldown. If the server says a pet
+is still active out of sight, Tank checks again in five seconds. A failed
+device waits half a minute before another try. How VTank refills a device's charges (`PetRefillCount-Idle`,
 `PetRefillCount-Normal`) is not published, so it is not carried. `/vt testpet` [cmd] says what it
 would summon here now, or why nothing.
 
-A melee or missile swing goes at `AttackPower` (`TiredAttackPower` when stamina is under
+With **Auto power and accuracy** and automatic targeting, an archer switches
+to full draw after the selected target evades a shot. The adjustment lasts
+for that fight. Low stamina and Recklessness still limit the bar. The monitor
+shows the accuracy bar as a percentage of full draw.
+
+A melee or missile swing normally goes at `AttackPower` (`TiredAttackPower` when stamina is under
 `Recharge-Norm-Stam`). With `AutoAttackPower` [adv, log 0.3.1.0], a melee weapon that both thrusts
 and slashes is swung on the side of the thrust mark (a third of the bar) that strikes with the
 row's damage type, pierce or slash. With `UseRecklessness` [adv] and Recklessness trained, the
@@ -198,9 +845,11 @@ weapon that monster's row names (to peace mode, then the weapon).
 
 It recovers on its own: a monster it cannot reach, or that will not die, is left alone for
 `BlacklistMonsterTimeoutSeconds` (longer each time it fails again), after
-`BlacklistMonsterAttemptCount` failed attacks; a monster on another floor is not run at; stuck on
-the route, it first tries a journey to the waypoint, which finds a way round, then backs off to one
-side and tries again, and after `StuckTries` skips the waypoint. A **ghost** [adv, cmd], a monster
+`BlacklistMonsterAttemptCount` failed attacks, unless it keeps hitting the character from within
+reach; a monster on another floor is not run at; stuck on
+the route, it first tries a journey around the obstacle. If that fails it can take a short step
+back over clear ground it just crossed. After `StuckTries` it skips the waypoint or replans
+the dungeon patrol. A **ghost** [adv, cmd], a monster
 the client shows that the server no longer has, is left alone until it goes: one whose casts never
 begin `GhostMonsterSpellAttemptCount` times running (with `DeleteGhostMonsters`), one whose health
 has not changed in `GhostDeleteHPTrackerSeconds` of fighting (with
@@ -260,8 +909,10 @@ A buff is done only when its effect shows on its target: the character's enchant
 item's appraised spells. A fizzle, a cast that ends with nothing to show, or any other failure casts
 the same spell again as soon as the character can cast (the server's end of the failed cast, once
 the character is back in its ready stance), never the next buff. Too little mana runs the mana cycle
-(Stamina to Mana, Revitalize) and then casts it again; a level the skill no longer casts reliably
-drops to the next one down. Only a refusal casting again cannot mend (the spell not known, a
+(Stamina to Mana, Revitalize) and then casts it again. The five-mana reserve is capped at
+the character's maximum. If the server still reports too little mana at full, Tank leaves
+the buff for two minutes and carries on. A level the skill no longer casts reliably
+drops to the next one down. A refusal casting again cannot mend (the spell not known, a
 component missing, a target it cannot take) skips the buff, said once; a cast the client itself
 will not send is left two minutes, said. A spell that fails 15 times in a row pauses buffing for a
 minute, said, and is then cast again.
@@ -272,23 +923,105 @@ as VTank's author describes the feature.
 
 **Buffs from a buffbot.** A character that casts no buffs of its own asks another player's
 character for them: a **buffbot** (the [Buffbot](buffbot.md) sample, or a player buffing by hand).
-On the Buffs page: the buffbot (`Buffbot`, its character's name, or **Set the selected buffbot**,
-which keeps its place and where the character stood), the tell that asks it (`BuffbotRequest`,
-`buffs`), and when to go: when a buff it gave has under `BuffbotMinutes` left or is gone (a death
-takes them all), or when the character has none from it yet (`0`: only when told). **Go to the
-buffbot** (`/tank buffbot`, a meta's or a route's line typing it) goes now. The **buffbot trip**
-goes to it (a journey when it is far, through portals too), tells it the request, and waits for the
-buffs to land, answering what it says: a place in line keeps it waiting, "come within N m" walks it
-nearer, "Done" ends the wait (once the last buffs have landed). It gives up, and goes back to where
-it left as the vendor trip does, on a refusal (the buffbot's cap, a full line, a word it does not
-know), on no answer (it asks three times, half a minute apart), on a buffbot not where it was (a
-minute's wait), or after `BuffbotWaitSeconds`; and after a trip that brought no buffs it asks again
-only after `BuffbotRetryMinutes`, so an absent buffbot does not hold the macro up. The buffs that
-landed while it waited are the buffbot's, kept with the character. Dead on the trip, it asks again
-where it comes back to life and stays there after. On a vendor trip, buffs it gave with under twice
-`BuffbotMinutes` left are renewed while the character is in town: from the vendor it goes on to the
-buffbot, and from there back to where the vendor trip set out. The words it understands are the
-Buffbot sample's.
+On **Setup → Buffs**, select another player and use **Use selected bot** or
+`/tank buffbot set`. Tank saves the bot's name, its position and the spot where
+you stood. **Tell it** (`BuffbotRequest`) is the word or phrase it expects,
+initially `buffs`. **Rebuff** or `/tank buffbot` goes now. Tank returns to the
+part of the hunt it interrupted, traveling through portals or recalls when needed.
+
+**Teach Tank a full set.** When you have all the buffs you want, use **Learn buffs** or `/tank buffbot learn`. This replaces the expected set for this
+bot and request with the active buffs the server attributes to that player.
+Use it again if the bot changes its spell list. If the server omits the caster
+or you start without a full set, you can set **Minimum buffs** to the number of
+different spell categories you expect, for example `/tank set BuffbotMinimum 24`.
+Zero lets Tank learn during visits. A bot that gives no count and no messages
+can leave an incomplete first set, so set a minimum if you know it.
+If the bot announces a larger set, Tank remembers the new count after a cast
+lands, even if you stop or log out during the visit. A locked list keeps its
+own requirements.
+
+**Setup → Buffs → Check buffs** opens a live list of your bot's spells, even
+while Tank is stopped. Use `/tank buffbot status` for a summary in chat.
+The status export lists the expected spells. **Missing** means the spell is gone.
+**Renew** means it has too little time left. **Covered** means another caster
+is keeping that spell category active. Both **covered** and **ready** count
+toward the total. If the minimum is higher than the number of known spells,
+Tank shows how many it still needs to learn. Replays mark retries and waits.
+
+**Require a spell before the first visit.** In **Check buffs**, type the
+spell’s exact name or numeric ID, then click **Add required**. For example,
+`/tank buffbot require Armor Other VI` requires rank VI or higher in the
+Armor family. The character doesn't have to know the spell. Use an ID if
+two different buffs share a name. Adding another rank of a required buff
+keeps the higher rank. Select a named entry and click **Remove** to drop
+it. If the bot casts it again, Auto can learn it again.
+
+**Choose which buffs matter.** Auto uses every learned spell family and
+the bot's reported count. If your bot counts extra spells, use **Lock list**
+while you have the right set. To skip a spell, select it and click **Make
+optional**. Either change switches to Custom. New spells then start as
+optional, and the bot's count no longer changes the target. Choose **Require**
+to add one back. **Minimum buffs** still applies. For example, with three
+required spells and a minimum of five, you need all three and two more.
+Optional spells cannot replace a required spell.
+
+If the server applies a buff under your own name or another caster's name,
+use **Show active buffs**. Select a timed benefit and click **Require**.
+You can build the list this way even if **Learn buffs** found nothing.
+If you want every new timed benefit shown, click **Require 20 active**
+(the number is how many will be added), or use `/tank buffbot require active`.
+Check for short-lived effects like potions first. This keeps any missing requirements,
+minimum ranks and optional spells you already chose. It leaves permanent and
+harmful effects out. A timed spell still appears if an item covers the same family.
+
+**Keep the current ranks.** With **Show active buffs** on and no row selected,
+click **With ranks** or use `/tank buffbot require active ranks`. This adds the
+same timed buffs and sets minimum ranks for them and your existing required
+spells. Tank uses the strongest timed rank it can identify in each family.
+A later import can't lower a requirement or make an optional spell mandatory.
+
+By default a lower rank can cover a family. To change just one, select
+that family and click **Require rank 7+** for a rank VII spell, for example.
+Tank offers the stronger rank even when a weaker item spell lasts longer.
+A lower rank alone then shows **Too weak** and triggers a visit.
+**Any rank** accepts any rank of the same spell family again.
+
+Tank remembers the selection for the character, bot and request. You can
+adjust it during a long wait after a retry. **Use auto** returns to every
+learned spell and clears rank requirements. **Learn buffs** replaces the list and restores Auto.
+
+Tank compares active enchantments with the categories it has learned. A category
+covered at the required rank for long enough counts. A different player cannot add new categories
+to the set when the server identifies the caster. A partial renewal keeps the
+previous set. Tank goes back when a spell disappears or has less than
+`BuffbotMinutes` left, capped at half its observed duration on short-buff worlds.
+Set this to zero for manual visits. During a vendor trip, Tank checks for buffs
+that would run low before the next visit and can renew them on the way home.
+If a buff comes due during a long health rest, Tank can finish resting by
+the bot once the character is strong enough for the trip and the area is quiet.
+
+Tank can ask within four meters while fighting. It waits until combat ends to walk.
+A queue position extends the wait, and a request to come closer moves the character
+nearer. A completion message with a known count gives late spells three seconds
+to land. With no count, a simple “done” gets the same wait as a silent bot,
+`BuffbotQuietSeconds` after the most recent buff, normally 20.
+Set this to zero to wait for a completion message or `BuffbotWaitSeconds`.
+Each new application restarts that timer, even when gear grants a longer effect
+in the same spell family. Removing the gear doesn't count as a new cast.
+A gap in client updates counts as one observation. Meeting the minimum alone
+doesn't end a quiet wait.
+
+When a spell is still missing, Tank allows late casts and asks once more. With
+**Stay for missing buffs** (`WaitForBuffs`) on, an automatic hunt waits by the
+bot even if it is absent and checks for late spells, retrying after
+`BuffbotRetryMinutes` (10 by default). A different player can fill a known
+gap. Starting a hunt after a failed manual visit still waits for required
+buffs. Tank respects the remaining retry time before asking again.
+Turn this off to keep hunting after a partial visit. A visit that still cannot finish after
+**Give up waiting after** (`BuffbotWaitMinutes`, 30 by default) stops the run for good. If the bot is
+absent or silent and there is no known requirement, Tank gives up and tries
+again later. The status export shows how many buffs are ready, the first
+missing or expiring spell, and the time until a retry.
 
 ### Vitals
 
@@ -381,41 +1114,127 @@ is a step at a time, with nothing to fight.
 
 ### Vendors
 
-VTank leaves buying and selling to the Virindi Item Tool [vit]; the Tank does it itself, at a
-vendor whose wares it opens:
+Open **Setup → Vendor**. A single supply shop can do all three jobs. If the healer won't
+buy your loot or only stocks small trade notes, assign different merchants. Stand by each
+merchant, select them, then click the matching **Set** button or use these commands.
 
-- **It sells** (`VendorSell`) what the pack holds that the loot profile's Sell rules match, and
-  what the vendor's own profile's Sell rules match. Nothing worn or wielded is sold, nor a pack,
-  nor an item a setting names for the macro's own use (`Weapon`, `CasterWeapon`, `Ammo`,
-  `Offhand`, `Weapons`, `Consumables`, `NoBuffItems`).
-- **It buys** (`VendorBuy`) each item of its **buy list** the vendor stocks, up to the list's
-  count, counting what the pack holds (the Item Tool's list of what to buy, with a number each
-  [vit]); and by the vendor's own profile, what a Keep # rule matches up to its count and one of
-  what a Keep rule matches that the pack lacks. It buys no more than its pyreals pay for.
-- **A vendor's own profile** is `vendors/<the vendor's name>.utl` in the data folder, the vendor
-  profiles Mag-Tools reads [mag]: its published samples (named after their vendors) sell with
-  Sell rules and buy with Keep # and Keep rules.
+| Job | Command | What Tank does |
+| --- | --- | --- |
+| Sell loot | `/tank vendor sell` | Sell items marked **Sell** in your loot profile or this merchant's profile. |
+| Supplies | `/tank vendor set` | Refill supplies and follow the shop's Keep rules. |
+| Trade notes | `/tank vendor notes` | Buy the requested notes, using the shop's actual price. |
 
-It trades at a route's vendor waypoint, once the wares are open, and closes them after; on the
-vendor trip; and with `/tank sell` at a vendor whose wares the player opened. Each trade is said
-in the log: what it sold, what it bought, and the pyreals before and after.
+Each assignment saves the merchant and the place you're standing for this character.
+You can also give a nearby name, as in `/tank vendor set Sodyla Thurmad the Healer`. To go back to
+one merchant, use `/tank vendor clear sell` and `/tank vendor clear notes`. If you never
+set a supply shop, a vendor waypoint on the current route can supply it.
 
-**The vendor trip** goes to the vendor it was given (**Set the selected vendor**, `/tank vendor
-set`, or `/tank vendor set <name>` for the nearest in sight of that name: its place, and where the
-character stands then, are kept with the character; else the first vendor waypoint of the route).
-From further than 30 metres it travels by a journey (portals and recalls too) to where the
-character stood when the vendor was set (a place a body stands, near the vendor), else to the
-vendor's own place; within 30 metres it walks as far as a walking route goes and uses the vendor,
-the server walking the character the last of the way (to a shopkeeper behind a counter, say). It
-trades, goes back to where it left by a journey, and carries on the route from its nearest
-waypoint; a monster close at hand on the way is fought first. It starts on:
+For a first run, assign these jobs and open **Setup → Vendor**. Turn on
+**New loot only** to protect spare gear already in your pack. The default is off.
+With it on, only items Tank took from corpses since login can sell. A recovered
+body, a changed stack and anything left over from an earlier login stay in your
+pack. Your Sell rules and all other protections still apply.
 
-- `/tank vendor` (the Vendor page's **Go to the vendor**): with the macro stopped, a run for the
-  trip alone, which stops when it is done;
-- a meta's Chat Command, or a route's chat waypoint, typing `/tank vendor` (a VTank meta's usual
-  vendor rule, Pack Slots <= n, can so send the Tank);
-- a full pack, with `OnFullPack` `vendor`: back from the vendor, the macro hunts on, or stops
-  when the pack is still full.
+`basic.utl` has no Sell rules. The bundled `litmus.utl` sells broad categories
+including melee weapons and armor. Check **Preview** before sending Tank shopping.
+For example, while stopped you can use these commands.
+
+```text
+/tank set SellNewLootOnly true
+/tank profile litmus.utl
+/tank buy 25 Stamina Tincture
+/tank set RestockAt 20
+/tank notes 250000 40000
+/tank vendor status
+```
+
+**Preview** opens the trip plan without traveling or trading. It lists each stop,
+the items that match Sell rules, protected items, and how many supplies are
+missing. **Not new** marks older items. When there is nothing to sell, the plan and
+the receipt explain why. Tank checks prices, stock and what the shop accepts at the counter.
+Press **Refresh** after changing your pack or settings. `/tank vendor status`
+prints a summary in chat. During a trip it shows the current action.
+
+Select a sale item and press **Always keep** to protect every copy of that
+name at every shop. This is saved for this character across logins. Select
+the protected name and press **Use profile** to remove the exception.
+That restores the usual rules and protections. Neither button starts a trade.
+Make changes between trips. You can also use `/tank vendor keep Long Sword`,
+`/tank vendor keep` to list names, and `/tank vendor release Long Sword`.
+
+**Start trip** (`/tank vendor`) sells first, tops up to 25 tinctures, then buys as many
+250,000-pyreal notes as it can while leaving at least 40,000 cash after fees. It never
+substitutes another denomination. A short supply order blocks surplus conversion.
+If a merchant is missing or unreachable, Tank tries the other supply stops and
+keeps surplus cash. A different shop opening ends the shopping part of the trip.
+`/tank notes 0` switches conversion off, the default. The cash reserve applies to surplus
+conversion only. A trade note explicitly on the buy list remains an ordinary fixed order.
+Remove it with a count of zero, for example `/tank buy 0 Trade Note (250,000)`.
+
+**More than one supply shop** is optional. Select the archmage, then pick an
+order under **Setup → Vendor** and press **Set shop**. Use **Default** to send
+it back to your supply shop. You can also set a shop when adding an item.
+For example, with the archmage selected and the bowyer nearby, enter
+
+```text
+/tank buy 50 Prismatic Taper @
+/tank buy 10 Lead Scarab @
+/tank buy 200 Arrow @ Bowyer Bronwin
+```
+
+Tank fills both component orders together. Changing a count keeps its shop.
+Use `/tank buy 200 Arrow @ default` to restore the supply shop or
+`/tank buy 0 Arrow` to remove the order and its assignment. Type `/tank buy`
+to see what you have and where Tank will buy more. These shop assignments
+stay with this character. Use **Trade notes** for the note shop.
+
+Tank combines consecutive jobs at the same merchant. It uses journeys, including portals
+and recalls, to return to the saved locations and then to the place it left. It resumes the
+interrupted route leg, or stops after a standalone trip. A due buffbot visit can share that
+return journey. To take the same trip whenever the pack fills during looting, set
+`/tank set OnFullPack vendor`. If the pack is still full after the trip, Tank stops.
+A meta or route chat command can also start a trip.
+
+By default, **Auto refill** visits only shops with low supplies during a hunt. It fills the
+other orders at those shops too. You can assign each item its own shop and
+leave the default blank. At 20% of a target of 25, it goes when five or fewer remain.
+For example, with six Stamina Tinctures and a saved healer, Tank can drink
+one between fights if all 60 stamina fit below the idle mark, then refill to 25.
+When the pack reaches five and Tank is fit to travel, the trip can interrupt
+an idle rest even if the new count arrives after the stamina update.
+Zero percent, the default, waits until the item runs out. With the default target
+selection, a quiet break between fights is enough to leave even with monsters
+beyond **Attack range**. Tank still honors a target lock.
+This trip buys only supplies on the list. It skips sales, notes and shop profile purchases.
+To sell and buy notes on refills too, turn on **Full trip on refill** in **Setup → Vendor**
+or use `/tank set FullRestockTrip true`. This follows the same rules as `/tank vendor`,
+including shop profiles, sale rules and the reserve for notes. Both modes can leave for
+supplies during a quiet health rest once health and stamina reach their combat marks.
+An unfilled order cannot trigger another trip until its count rises above the threshold,
+you change the list or shop, or you restart the hunt. Use `/tank set AutoRestock false`
+to disable these trips.
+
+An empty launcher or a failed spell can also trigger a refill during combat when
+there's no backup attack. Add the exact supply names, for example `/tank buy 200 Arrow`
+or `/tank buy 100 Prismatic Taper`. Tank checks the launcher type or the spell's
+scarab level and ignores unrelated orders. Both the client's component check and
+the server's missing-component reply let Tank try a different spell rank.
+If the shop cannot supply what's missing,
+Tank pauses there. Check **Activity**, restock, then press **Start** to resume.
+
+**Trade here** (`/tank sell`) runs one trade at the open merchant. A route vendor waypoint
+does the same and closes the shop. Tank checks the merchant and the shop's accepted types
+and prices. It leaves money, trade notes, worn gear, packs and items on your buy list
+alone. Until logout, it also keeps the pieces you wore when Tank started and the gear
+Tank switched out during combat or casting. Identically named loot can still sell.
+**Always keep** and the names in `Weapon`, `CasterWeapon`, `Ammo`, `Offhand`,
+`Weapons`, `Consumables` and `NoBuffItems` protect all copies across logins.
+Buying counts items already held [vit]. A merchant's
+optional `vendors/<name>.utl` file [mag] can add Sell rules, **Keep #** targets, or
+**Keep** for one copy when you have none. Tank uses pyreal shops only.
+
+**Activity** records each shop, items sold and received, and the pyreal balance before
+and after. The monitor shows low stock, the active stop and action, and the last shop issue.
 
 ### Crafting
 
@@ -493,27 +1312,62 @@ The Tank's own skills are where each tier's skill check reaches a 90% chance:
 
 ### Death
 
-With `StopMacroOnDeath` off, the macro carries on after a death. With `RecoverCorpse` (on by
-default) it goes back for the **corpse**: where the character fell is kept with it (so a client that
-logs in again still goes back), and once it is alive again, buffed again where a buffbot trip is
-due, it travels there by a journey, finds the corpse of its own name, opens it and takes back
-everything in it, then carries on. A character that has not left the Training Academy comes back
-alive in it, and the way back leaves it for good: the journey goes only with `LeaveAcademy` on
-(off by default); otherwise the corpse is given up at once, the log saying why. A death the game says left nothing ("You have retained all your
-items") is not gone back for; a corpse not found where the character fell, or not reached after
-three tries, or after half an hour, is given up. Then, far from its route, it travels back to it:
-to the hunting place (`/tank hunt`) when there is one, else to the route's nearest waypoint.
+With `RecoverCorpse` on, Tank saves where you died, gets fresh buffs if due
+and travels back to pick up your gear. If your usual weapon is missing,
+Tank can take a spare melee weapon for the trip. It checks for your chosen
+style again after getting the weapon back. Tank takes weapons first and
+puts your armor back on. Personal gear can use slots reserved from normal looting.
+If the pack is full or pickups keep failing, Tank stops with the location
+saved. Make room and start again.
+
+With automatic targeting, a ranged hunter can fire at a monster matching
+the recent attacker while it stands within six meters of the body on the
+same floor. If that kind of monster has already killed you twice and still
+guards the body, Tank waits up to three minutes for it to move away. It
+checks again on arrival and between pickups. This also applies when the
+earlier death left nothing behind. Tank also waits for a group of three
+when one is within 12 meters of the body and the others have a clear path
+in sight within 18 meters on that floor. Tank also stops short of a visible
+group directly in the way, even before the body comes into view.
+If you already opened the body
+and are still within two meters, Tank can finish collecting your gear
+after the group stays at least eight meters back for six quiet seconds.
+If the way stays blocked, Tank stops and saves the location for another try.
+
+If you're hurt and out of ways to heal, smart targeting can rest on quiet
+ground before crossing the last rooms to a body. It waits for the combat
+health mark, leaves at least five minutes of the recovery window and picks
+up gear within three meters first. Turn off **Rest when idle** to skip the wait.
+
+With **Fall back from danger** on, automatic targeting also watches the path
+ahead after two recent deaths to the same kind of monster. If one is in
+sight on the path, Tank can back away or take another branch of a mapped
+dungeon. Without another route, Tank waits for the way to clear. This
+precaution lasts until the first death is 20 minutes old.
+
+If you die on the way back, Tank goes to the newest body first, then the
+earlier one. The locations survive logout. A server notice that you kept all
+your items applies only to that death. The main window shows how many bodies
+are left. The monitor reports how many are left (`recovering`) and how many
+Tank has emptied this run (`recovered`). You can jump to each recovery in a replay.
+
+Three deaths in 20 minutes stop the run. Turn on `StopMacroOnDeath` to stop
+at the first death. A return journey that leaves the Training Academy for
+good requires `LeaveAcademy`, off by default. Tank gives up on a missing body,
+three failed attempts to reach it, or a recovery older than 30 minutes. It
+returns to your hunting place or patrol once recovery is done. An ordinary
+exit from a mapped dungeon still stops the patrol.
 
 ### Doors
 
-With `OpenDoors` [adv] (on by default), before it walks a leg of its route a closed door standing
-across the leg (within `DoorOpenRange` of it) is opened: the Tank uses it and waits, three seconds
-at most, for it to stand open, as the client's own journeys open the doors on their way, and then
-walks through. Walking to a monster or a corpse, it opens each door the client's route to it names,
-the same way, from the corner before it; a door that does not open leaves the monster alone a
-while.
+With `OpenDoors` [adv] on, Tank opens closed doors within `DoorOpenRange` of the
+next leg. It checks height along the route to ignore doors on floors above and
+below. After a successful use, it waits up to three seconds for the door to
+open. On a walk to a monster or corpse, it opens the doors on the client's route
+from the corner before each door. If the door stays shut, Tank leaves the
+monster alone for a while.
 
-A door that does not open is locked. Its lock is picked [std, adv, beg] with a lockpick
+Tank treats a door that stays shut as locked. Its lock is picked [std, adv, beg] with a lockpick
 `Consumables` allows (empty: any in the pack; the one of the highest bonus): the door is looked at
 (appraised, from within `DoorIDRange`) for its lock's resistance, and picked when the character's
 lockpicking and the pick's bonus beat it by `DoorLockpickDiffExcessThreshold`, three tries at most,
@@ -523,9 +1377,30 @@ round or the waypoint being skipped.
 
 ### Routes
 
-Where the client makes journeys (`NavJourneys` on, the default), it travels: `/tank hunt <place>`
-goes there first, through portals and by the character's recalls, and then runs the macro (typed
-while it runs, a meta's line, say, it travels there at its next step); a route further than
+Inside a dungeon, leave **Hunt at** blank and click **Hunt here**, or type
+`/tank hunt here`. Tank starts in your current room, even on a world
+without a portal catalog. Getting back after a trip still needs a way in.
+
+If you're already inside Tusker Barracks, `/tank hunt Tusker Barracks` and
+`/tank hunt portal Tusker Barracks` both start locally. Tank maps while you
+fight and keeps the entrance for the return. If two dungeons share a name, **Hunt** prefers
+the one you're in. **Go** still asks you to choose. Use `/tank go Tusker Barracks`
+to travel to the drop itself. A hunt targeting a cell
+ID such as `/tank hunt 0x5A4801B5` still checks that specific cell.
+If the world has no catalog, the client can learn where a portal leads
+when you use it. With no known entrance, `/tank patrol start` maps and hunts
+the dungeon you are standing in without needing its name.
+
+With smart targeting, Tank can pause a long journey to heal below the combat
+health mark and continue from there. During a recall the character is busy,
+so Tank waits for the landing before trying to heal. When a vendor or buffbot trip returns
+to a mapped dungeon, nearby enemies can end the walk back early. The patrol
+takes over from that room and keeps the next waypoint. A hand-edited route
+still returns to the saved spot.
+
+From elsewhere, `/tank hunt <place>` uses portals and recalls to get there
+when `NavJourneys` is on (the default). A running hunt takes the new
+destination on its next step. A route further than
 `JourneyToRouteMetres` is traveled to: to the hunting place when there is one (a dungeon's
 entrance, which a route's map coordinates cannot name from outside it), else to the route's nearest
 waypoint. Three such journeys failing in a row stop the macro. Where only a drop off a ledge leads
@@ -598,6 +1473,7 @@ or the player. Typed by a route, a step is finished before the route goes on:
 - `/tank go <place>` stops the macro and travels to the place by the client's journey (a place as
   `/tank hunt` takes it): through portals, by recalls, or by a token handed back where a person
   sends the character on (the Training Academy's way out, which the player is asked about first).
+  Stop or Pause cancels the journey. Starting another trip or hunt also cancels the previous Go.
 
 A name ending in `*` names whatever begins with the rest (`Training *`: the character's training
 weapon, whichever it is). Whether a step was done is the game's word: the item gone from the pack,
@@ -677,6 +1553,26 @@ Academy, with buffs from a buffbot, selling its loot in Holtburg, as long as it 
 ```
 
 ### Fellows
+
+**Join a fellowship** with `/tank join Bob Smith`, or select its leader and
+use `/tank join`. Stand within 20 m. Tank sends the leader an `xp` tell and can
+accept one invitation from that name for 60 seconds. The leader needs to
+invite you or run a manager that understands `xp`. Use `/tank join status` to
+check the timer and `/tank join cancel` to stop accepting. For a longer wait,
+accept the invitation yourself. Tell the leader `remove` to leave their queue.
+
+Turn off **Ignore Fellowship Requests** first. Leave **Automatically Accept
+Fellowship Requests** off to restrict automatic acceptance to that leader.
+Tank keeps both settings as you chose them. If the world blocks social
+actions or the invitation does not name the leader, accept it yourself.
+You can always send `/t Bob Smith, xp` directly. The client's `/join`
+command is for chat channels.
+
+**Lead a fellowship** with `/tank fellow create Tusker Patrol`. This requests
+XP sharing. Use `/tank set AutoFellowManagement true` to take `xp` tells and
+`/tank fellow` to check the count, leader and queue. Only current members
+can propose a leader or vote. Include the candidate's full name. Only votes
+from members still present at the end count.
 
 **Helping** [adv, std, main]: with `DoHelp`, a fellow under a helper mark (`Recharge-Helper-HitP`,
 `-Stam`, `-Mana`) and within its distance (`HelperDistanceHitP`, `-Stam`, `-Mana`) is healed (Heal
@@ -771,15 +1667,23 @@ Any other `/vt` command is said not to be answered.
 
 | command | does |
 |---|---|
+| `/tank`, `/tank setup`, `/tank edit`, `/tank activity` | open the controls, setup, editor or log |
 | `/tank start`, `/tank pause`, `/tank stop` | runs (or resumes), pauses or stops the macro |
+| `/tank patrol [start]` | map a circular dungeon route and optionally start it |
+| `/tank monitor on`, `/tank monitor off` | export status, or stop |
 | `/tank toggle` | runs (or resumes) the macro, or pauses it while it runs |
 | `/tank forcebuff`, `/tank cancelforcebuff` | Force Buff, and its cancel |
 | `/tank status` | the state, the target and the run's tally |
-| `/tank log [n]` | the last lines of the run's log (kept with the character, so it survives the client) |
+| `/tank log [n]` | the last lines of the current character's Activity log this login |
+| `/tank trips [1-30]` | show recent shop visits, buffbot visits and early buff losses across logins |
+| `/tank traps [clear]` | check or clear buff loss spots in this dungeon |
 | `/tank settings` | every setting and its value, forty lines a frame |
 | `/tank set <setting> <value>` | changes a setting (names without case; distances in map units, 1 = 240 m, as VTank's) |
 | `/tank route <file>`, `/tank profile <file>` | the route and the loot profile, from its folders |
 | `/tank route new [circular, linear, once or follow]` | starts a route made in the game (a follow route of the selected character) |
+| `/tank fellow [status]` or `/tank fellow create <name>` | shows the fellowship or creates one with XP sharing |
+| `/tank join [leader]` | asks the named or selected leader for an invitation |
+| `/tank join status` or `/tank join cancel` | checks or cancels one-time acceptance |
 | `/tank follow [name]` | follows the selected character (or the one named), VTank's MiniRemote FC |
 | `/tank route add [coordinates]` | a point where the character stands (or at the coordinates), or a waypoint using the selected portal, vendor or NPC |
 | `/tank route portal`, `talk`, `vendor` | a waypoint using the selected portal or NPC (once), the selected NPC (until it speaks), or the selected vendor |
@@ -787,52 +1691,47 @@ Any other `/vt` command is said not to be answered.
 | `/tank route pause <ms>`, `chat <line>`, `recall <spell id>`, `checkpoint` | the other waypoints, here |
 | `/tank route reverse`, `/tank route points`, `/tank route save <name>` | runs the route the other way; lists its waypoints; saves it as `routes/<name>.nav` |
 | `/tank jump <heading> <true or false> <ms> [direction]` | one jump now, as VTank's `/vt jump` |
-| `/tank hunt <place>` | travels to the place by a journey, then runs the macro there; a place is `42.2N 33.8E`, a cell `0x019E0140`, a dungeon's or a place's name as the Navigator lists it (`Tusker Abode`: a dungeon of the name over a place outdoors of the same name; a name that could be two places, or none, is said with what it could be), `portal <name>` (where a known portal sends) or `lifestone` / `marketplace` |
-| `/tank go <place>` | stops the macro and travels to the place by a journey |
+| `/tank hunt here` | Start a hunt in your current dungeon. |
+| `/tank hunt <place>` | Hunt at a dungeon or place by name, coordinates (`42.2N 33.8E`), a cell (`0x019E0140`), `portal <name>`, `lifestone` or `marketplace`. A named hunt in your current dungeon starts in your room. |
+| `/tank go <place>` | Stop the hunt and travel to the destination. For a dungeon this takes you to its drop. |
 | `/tank give <item> to <person>`, `/tank pickup <item>`, `/tank useon <item> on <target>` | the quest steps (above) |
 | `/tank monsters`, `/tank monster <field> <value> <name>` | the monster list; sets a row's priority, attack, ring, streak, damage (a type, or `drain`, `harm`, `fists`, `random`), weapon (`auto` to choose), offhand, extra vulnerability (`exvuln`), pet element (`petdmg`) or a debuff (`remove` drops it) |
 | `/tank vendor`, `/tank vendor set [name]` | the vendor trip now; the selected vendor (or the nearest in sight of that name) taken for the trip's |
+| `/tank buffbot learn` | replace the expected set with this bot’s active buffs |
+| `/tank buffbot require <name or ID>` | require this timed buff at its rank or higher for this bot and request |
+| `/tank buffbot require active` | add every new timed benefit on you, including server buffs |
+| `/tank buffbot require active ranks` | add the same buffs and require the current timed ranks or better |
+| `/tank buffbot status` | check each expected spell and its remaining time without visiting |
 | `/tank buffbot`, `/tank buffbot set [name]` | the buffbot trip now; the selected player (or the nearest in sight of that name) taken for the buffbot |
 | `/tank sell` | sells and buys at the vendor whose wares are open |
 | `/tank lootcontainer` | takes from the open container what the loot profile takes |
-| `/tank buy <count> <item>`, `/tank buy` | buys the item up to the count at vendors (0 takes it off the list); the buy list |
+| `/tank buy <count> <item> [@ shop]`, `/tank buy` | Sets the target count or shows the list. Use `@` for the selected vendor, `@ default` for your usual shop and zero to remove an item. |
 | `/tank import <x.usd>`, `/tank export <x.usd>` | reads a VTank settings profile (its settings, monster list, combat items, consumables and buffs) from the data folder, or saves this character's as one |
 | `/tank meta <x.met>` | runs a VTank meta with the macro (`none` for none) |
 | `/tank vt <command>` | a VTank command as a meta types it (above) |
 | `/tank files` | what is in its data folder |
 
-The **window** holds everything the commands change, in VTank's tabs: Run (Start, Pause and Stop, a
-place to hunt at, Hunt and Go, the remote control switched on, the meta and its state, the state,
-the vitals, the tally, and the log, its time a fixed column and its line the rest, taking the rest
-of the page), Combat (the targeting, rings, arcs, debuffing, melee, dodging and ghost settings,
-summoning; the selected monster tested, its properties, or marked a ghost; a step toward a
-monster's weapon), Monsters (the monster list: a row chosen fills the fields under it, its name
-typed or the selected monster's, its attack, rings and streaks, damage, weapon and offhand of the
-combat items, extra vulnerability, pet element and debuffs, which save it or remove it), Items (the
-slots set from the selected item, the combat items and the consumables, above), Nav (following
-around corners, and the doors and their locks), Route (above, Follow the selected, and the quest
-steps: an item named, Give to the selected person, Pick up, Use on the selected object, at once or
-as a waypoint), Loot (the corpse settings, others' and rare corpses, combining salvage, stacking
-and cramming, the selected item tested against the profile, the open container looted, the profile
-saved as another file), Vitals (with the dispels, kits in peace mode, the recharge boost and
-refilling worn mana while stopped; helping fellows, the Healer's Heart, running the fellowship,
-and its own fellow on the machine), Buffs (the buffs kept up, added and left out, the buff
-profiles, fast-cast buffs and helper buffs, Force Buff and its cancel, a spell tested, and the
-buffbot: who, the tell, when, Set the selected buffbot and Go to the buffbot), Vendor
-(selling and buying, the vendor set from the selection, the trip, a trade at the open vendor, and
-the buy list, each row its item, its count and what the pack holds, set from a name or the selected
-item, or removed), Meta (above), and Settings (when to stop, the hotkeys, then every setting by
-name with its value, found by part of its name as VTank's advanced options are [log 0.3.1.41],
-set, put back to its default or set in every profile; the log's types; the
-dumps; a settings profile imported, the character's exported, and this character's own saved and
-chosen from a list to load, as VTank's [Char] profiles [std]).
-Each setting is a toggle, a number (distances in metres there), a choice, or text typed in. A page
-too tall for the window scrolls under its row of tabs. The commands stay, as shortcuts to the same.
+The compact **Tank** window holds the run controls, status, vitals, destination and the
+most common switches. The other windows stay closed until you open them.
+
+- **Setup** opens on **Hunt**. Use **Combat** for targeting, melee, spells and pets,
+  **Items** for gear and consumables, **Nav** for routes, doors and movement, **Loot**
+  for profiles, **Vitals** for recovery and fellowship, **Buffs** for spells and a
+  buffbot, and **Vendor** for trade and supplies.
+- **Edit** opens the **Monsters**, **Route**, **Meta** and **Settings** pages. Pick a row
+  to edit it. **Settings** includes stop conditions, hotkeys, a searchable list of all
+  settings, profiles and log filters.
+- **Activity** shows the last 100 log entries, tally, current meta and the switch for
+  external status. The log includes the reasons for decisions.
+
+Tall pages scroll below the tabs. When page names would be cut off, click the current
+page name to open the menu. Distances in the windows are in meters.
+
 What the window shows of the pack (each item's kind and how many the pack holds, the weapons and
 offhands a monster row may take, the auras of what it carries) is looked up once the window is
 built, a part a frame for a large pack, so with hundreds of items it fills in over a few frames.
 
-**The remote control** [huds, log 0.3.1.142]: with `MiniRemote` (the Run page's switch) a small bar
+**The remote control** [huds, log 0.3.1.142]: with `MiniRemote` (the switch on **Setup → Hunt**) a small bar
 stands on the screen, as VTank's Remote Control does: **F** Force Buff, **CF** its cancel, **FC**
 follow the selected character, and two switches, **C** following around corners
 (`FollowAroundCorners`) and the lock (`TargetLock`), each showing its setting however it was set.
@@ -853,7 +1752,7 @@ Where the host keeps the status board (the capability `status`), the Tank publis
 
 Other plugins in the client reach the Tank by its **services** ([services.md](../../services.md)):
 `running` (whether the macro is running, for a plugin that asks, or a host without the board), `tally` (whether it runs,
-its state and the run's tally in words, for a plugin that logs the run), `get_meta_state`,
+its state and the run's tally in words, for a plugin that logs the run), `snapshot` (structured run and character status), `get_meta_state`,
 `set_meta_state`, `get_setting` and `set_setting`.
 
 The player's own files (routes, loot profiles, settings profiles, metas) go in the plugin's **data
@@ -903,13 +1802,14 @@ its own.
   `BreakableTurn` and `FastCastBuffs`.
 - **The plugin's own:** `PeerFellow` (its own fellow on the machine), `AttackPower`, `TiredAttackPower`, `GiveUpSeconds`, `StuckTries`,
   `NavJourneys`, `LeaveAcademy` (a journey may leave the Training Academy, for good),
-  `JourneyToRouteMetres`, `HealSpells`, `UseHealingKits`, `RestWhenIdle`,
-  `MinFreeSlots`, `OnFullPack` (stop, recall, vendor or keep), `VendorSell`, `VendorBuy`,
+  `JourneyToRouteMetres`, `HealSpells`, `UseHealingKits`, `RestWhenIdle`, `SitWhenSafe`,
+  `MinFreeSlots`, `OnFullPack` (stop, recall, vendor or keep), `VendorSell`, `SellNewLootOnly`, `VendorBuy`,
   `BuyList` (`Prismatic Taper=50, Bread=5`; a name may hold a comma, as
-  `Trade Note (250,000)=4`), `Vendor`, `StopAfterDeaths`, `RecallSpell`,
+  `Trade Note (250,000)=4`), `Vendor`, `SellVendor`, `NoteVendor`, `AutoRestock`, `FullRestockTrip`, `RestockAt`,
+  `TradeNoteValue`, `NoteReserve`, `StopAfterDeaths`, `LogOutOnGiveUp`, `RecallSpell`,
   `StopAfterMinutes`, `RecoverCorpse` (back to the corpse a death left), `Buffbot`, `BuffbotRequest`,
-  `BuffbotMinutes`, `BuffbotWaitSeconds`, `BuffbotRetryMinutes` (buffs from a buffbot),
-  `StartOnLogin`, `RouteRecordMetres`, `Weapon`, `CasterWeapon`, `Ammo`, `CraftAmmo`, `CraftMinChance`, `CraftSkills`, `Route`, `LootProfile`,
+  `BuffbotMinutes`, `BuffbotMinimum`, `WaitForBuffs`, `BuffbotQuietSeconds`, `BuffbotWaitSeconds`, `BuffbotRetryMinutes`, `BuffbotWaitMinutes` (buffs from a buffbot),
+  `StartOnLogin`, `HuntOnLogin`, `AutoPatrol`, `CombatStyle`, `RouteRecordMetres`, `Weapon`, `CasterWeapon`, `Ammo`, `CraftAmmo`, `CraftMinChance`, `CraftSkills`, `Route`, `LootProfile`,
   `Meta`, `BuffSpells`, `BuffItems`, `ItemBuffMinutes`, `MaxSpellLevel`, `DebuffRecastSeconds`,
   `LogOff` (the log's types turned off), `MiniRemote` (the remote control), `HotkeyRun`,
   `HotkeyHigh`, `HotkeyMid`, `HotkeyLow`, `HotkeyLootContainer` and `MetaStateHotkeys` (the

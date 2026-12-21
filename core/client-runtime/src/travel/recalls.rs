@@ -5,10 +5,40 @@
 //! stood when a lifestone took its spirit; Lifestone Recall's, from the lifestone tied to. Each is
 //! kept in this world's portal store for the character, with the portals.
 
-use dereth_navigation::{global_distance, Recall};
+use dereth_navigation::{global_distance, Leg, Recall};
 use dereth_primitives::Position;
 
-use super::{unix_now, PlaceSeen, Travel};
+use super::{unix_now, Awaited, PlaceSeen, Step, Travel};
+
+// A busy reply has no request id. Consider only one close to the use
+// of a recall item, with time for the preceding action to finish.
+const TOO_BUSY: u32 = 29;
+const BUSY_WINDOW: f64 = 2.0;
+const RETRY_DELAY: f64 = 1.5;
+
+/// Only an explicit refusal of the pending command rules out further attempts.
+/// Spells and gems still work when the server has disabled command recalls.
+fn refused_commands(pending: Recall, code: u32) -> &'static [Recall] {
+    use Recall::{Allegiance, House, Lifestone, Mansion, Marketplace, Spell};
+    if matches!(pending, Spell(_)) {
+        return &[];
+    }
+    match (pending, code) {
+        // The Academy restriction and the player combat timer apply to every command.
+        (_, 0x055D | 0x04CC) => &[Lifestone, Marketplace, House, Mansion, Allegiance],
+        (Marketplace | House | Mansion | Allegiance, 0x0593) => {
+            &[Marketplace, House, Mansion, Allegiance]
+        }
+        (
+            Mansion | Allegiance,
+            dereth_client_contract::chat::failure::YOU_ARE_NOT_IN_ALLEGIANCE,
+        ) => &[Mansion, Allegiance],
+        (House, 0x047F) => &[House],
+        (Mansion, 0x0480..=0x0482) => &[Mansion],
+        (Allegiance, 0x054C) => &[Allegiance],
+        _ => &[],
+    }
+}
 
 /// The linking spells and the recall each sets the landing of: Primary Portal Tie to Primary
 /// Portal Recall, Secondary Portal Tie to Secondary Portal Recall, Lifestone Tie to Lifestone
@@ -62,6 +92,11 @@ pub(super) struct RecallWatch {
 }
 
 impl RecallWatch {
+    /// Whether a recall the player set off is being watched: set off, or its teleport under way.
+    pub(super) const fn pending(&self) -> bool {
+        self.used.is_some() || self.going.is_some()
+    }
+
     /// How long after a recall is set off its teleport may begin, in seconds: a spell is cast,
     /// a command's recall played out, first.
     pub const WAIT: f64 = 30.0;
@@ -71,6 +106,9 @@ impl RecallWatch {
     /// How long after a tie is cast or a lifestone used the server's word of it may come, in
     /// seconds.
     pub const ANSWER: f64 = 15.0;
+    /// How long after a lifestone is used its word may come, in seconds: the server walks the
+    /// character to it and plays the whole of its bow first.
+    pub const ATTUNE_ANSWER: f64 = 30.0;
     /// How near a lifestone the body stands when it takes the character's spirit, in metres.
     pub const NEAR: f32 = 10.0;
 
@@ -110,20 +148,37 @@ impl RecallWatch {
         self.attune = Some((at, now));
     }
 
-    /// A line from the server (`ty` its kind) at `now`, the body at `body`: a lifestone's word
-    /// after it was used answers the lifestone recall, landing where the body stands.
+    /// A line from the server (`ty` its kind, `text` what it says) at `now`, the body at `body`:
+    /// a lifestone's word after it was used answers the lifestone recall, landing where the body
+    /// stands; and a tie's word that it linked answers the tie, as its code does (a server that
+    /// says it in a line of its own rather than by the code).
     pub fn line(
         &mut self,
         ty: u8,
+        text: &str,
         body: Option<&Position>,
         now: f64,
     ) -> Option<(Recall, Position)> {
         if self
             .attune
             .as_ref()
-            .is_some_and(|(_, when)| now - when > Self::ANSWER)
+            .is_some_and(|(_, when)| now - when > Self::ATTUNE_ANSWER)
         {
             self.attune = None;
+        }
+        if ty == MAGIC_LINE {
+            let said = text.to_lowercase();
+            if let Some((recall, _, when)) = self.tie.as_ref() {
+                let what = if *recall == Recall::Spell(1635) {
+                    said.contains("life stone") || said.contains("lifestone")
+                } else {
+                    said.contains("portal")
+                };
+                if now - when <= Self::ANSWER && said.contains("successfully link") && what {
+                    let (recall, landing, _) = self.tie.take()?;
+                    return Some((recall, landing));
+                }
+            }
         }
         if ty == MAGIC_LINE {
             let (stone, _) = self.attune.as_ref()?;
@@ -199,10 +254,37 @@ impl Travel {
         }
     }
 
-    /// The server's error codes this frame, at `now`: the tie they say took is learned for
-    /// `character`.
+    /// Learn a confirmed tie and drop commands the server refused for this journey.
     pub fn server_errors(&mut self, codes: &[u32], now: f64, character: &str) {
         for code in codes {
+            if let Some(trip) = self.trip.as_mut() {
+                if let Some(Step::Wait {
+                    what: Awaited::Recall(pending),
+                    watch,
+                }) = &trip.step
+                {
+                    if *code == TOO_BUSY && self.wall - watch.since <= BUSY_WINDOW {
+                        let item = match trip.journey.as_ref().and_then(|j| j.legs.get(trip.leg)) {
+                            Some(Leg::Teleport { teleport }) if teleport.recall == *pending => {
+                                teleport.item
+                            }
+                            _ => None,
+                        };
+                        if let Some(item) = item {
+                            trip.busy_recall.get_or_insert(super::BusyGem {
+                                item,
+                                retry_at: self.wall + RETRY_DELAY,
+                                cooling: false,
+                            });
+                        }
+                    }
+                    let denied = refused_commands(*pending, *code);
+                    if !denied.is_empty() {
+                        tracing::info!(target: "travel", "server refused {} ({code:#06X})", pending.word());
+                        trip.disabled.extend(denied);
+                    }
+                }
+            }
             if let Some((recall, landing)) = self.recall_watch.error(*code, now) {
                 self.learn_recall_for(character, recall, &landing);
             }
@@ -215,17 +297,17 @@ impl Travel {
         self.recall_watch.attuning(at, now);
     }
 
-    /// The kinds of the server's lines this frame, at `now`, the body at `body`: what a lifestone
-    /// said took is learned for `character`.
+    /// The server's lines this frame (kind and text), at `now`, the body at `body`: what a
+    /// lifestone or a tie said took is learned for `character`.
     pub fn server_lines(
         &mut self,
-        kinds: &[u8],
+        lines: &[(u8, &str)],
         body: Option<&Position>,
         now: f64,
         character: &str,
     ) {
-        for ty in kinds {
-            if let Some((recall, landing)) = self.recall_watch.line(*ty, body, now) {
+        for (ty, text) in lines {
+            if let Some((recall, landing)) = self.recall_watch.line(*ty, text, body, now) {
                 self.learn_recall_for(character, recall, &landing);
             }
         }

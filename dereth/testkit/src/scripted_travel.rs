@@ -236,8 +236,7 @@ fn scripted_rooms(at: &Position, places: &ScriptedPlaces) -> dereth_navigation::
             continue;
         };
         let door = places
-            .closed_doors
-            .iter()
+            .doors_between(&at, &at)
             .find(|(_, d)| {
                 let d = flat(d);
                 dereth_primitives::num::math::hypot(d.0 - mid.0, d.1 - mid.1) <= DOOR_IN_WAY
@@ -517,7 +516,7 @@ fn route_round(
     let mut doors = Vec::new();
     for (i, leg) in points.windows(2).enumerate() {
         let (a, b) = (flat(&leg[0]), flat(&leg[1]));
-        for (id, d) in &places.closed_doors {
+        for (id, d) in places.doors_between(&leg[0], &leg[1]) {
             if point_segment_distance(flat(d), a, b) < DOOR_RADIUS + LEG_CLEAR {
                 doors.push((dereth_primitives::ObjectId(*id), i));
             }

@@ -36,6 +36,8 @@ pub enum HostCapability {
     AudioPlay,
     /// The client's own move-to machine.
     NavMoveto,
+    /// The client can sit for a rest and stand again.
+    NavSit,
     /// Journeys planned and carried out by the client: walking, portals and recalls.
     NavJourney,
     /// The client's walking routes and lines of sight, answered without moving.
@@ -75,7 +77,7 @@ pub enum HostCapability {
 }
 
 impl HostCapability {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::Core,
         Self::UiWindow,
         Self::UiHud,
@@ -90,6 +92,7 @@ impl HostCapability {
         Self::WorldLight,
         Self::AudioPlay,
         Self::NavMoveto,
+        Self::NavSit,
         Self::NavJourney,
         Self::NavPath,
         Self::SessionPregame,
@@ -126,6 +129,7 @@ impl HostCapability {
             Self::WorldLight => "world.light",
             Self::AudioPlay => "audio.play",
             Self::NavMoveto => "nav.moveto",
+            Self::NavSit => "nav.sit",
             Self::NavJourney => "nav.journey",
             Self::NavPath => "nav.path",
             Self::SessionPregame => "session.pregame",
@@ -159,6 +163,7 @@ impl HostCapability {
             Self::UiImmediate | Self::UiImmediateText => ApiVersion::new(0, 8),
             Self::AudioPlay => ApiVersion::new(0, 11),
             Self::Status => ApiVersion::new(0, 16),
+            Self::NavSit => ApiVersion::new(0, 17),
             Self::WorldPicks
             | Self::UiCamera
             | Self::WorldLight
@@ -267,6 +272,7 @@ impl HostCapability {
                  WAV file of its package, at a volume, under the player's own sound settings."
             }
             Self::NavMoveto => "The client's own move-to machine.",
+            Self::NavSit => "Sit for a rest (`nav.sit`) and stand again on stopping or interruption.",
             Self::NavJourney => {
                 "Journeys the client plans and carries out: walking round what is in the way, \
                  portals and the character's recalls."

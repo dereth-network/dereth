@@ -3,7 +3,7 @@
 
 local S = require("settings")
 
-local M = {}
+local M = { revision = 0 }
 
 local ROMAN = { I = 1, II = 2, III = 3, IV = 4, V = 5, VI = 6, VII = 7, VIII = 8 }
 
@@ -140,7 +140,7 @@ function M.refresh(in_task)
 							end
 						end
 						if have == nil then
-							table.insert(list, { id = ids[i], name = names[i], level = levels[i], category = cats[i], higher = true,
+							table.insert(list, { id = ids[i], name = names[i], level = levels[i], category = cats[i], higher = true, family = f.key,
 								difficulty = diffs[i] or nil, mana = manas[i] or nil, school = schools[i] or nil })
 						elseif ids[i] < have.id then
 							have.id, have.name = ids[i], names[i]
@@ -153,6 +153,7 @@ function M.refresh(in_task)
 	end
 	-- Each list is put in order when first asked for.
 	by_family = fresh
+	M.revision = M.revision + 1
 	book = { cats = cats, ids = ids, levels = levels, names = names, diffs = diffs, manas = manas, schools = schools }
 	return n
 end
@@ -206,10 +207,26 @@ function M.skill(school)
 	return sk and sk.current or nil
 end
 
+-- A missing component can rule out one level while a lower one still works.
+-- Try it again after resupply, or when the player resumes.
+local missing = {}
+function M.restock()
+	missing = {}
+	M.revision = M.revision + 1
+end
+
+function M.missing_component(s, why)
+	if why ~= "refused by the client (missing components)"
+		and not string.find(tostring(why), "0x0400", 1, true) then return false end
+	missing[s.id] = os.clock() + 60
+	return true
+end
+
 -- Whether the character casts `s` reliably: as VTank reckons it, its buffed skill in the spell's
 -- school at least the spell's difficulty and `excess` more (VTank's SpellDiffExcessThreshold).
 -- With no difficulty or no skill known, it is taken as castable.
 function M.castable(s, excess)
+	if missing[s.id] and missing[s.id] > os.clock() then return false end
 	if excess == nil or s.difficulty == nil then
 		return true
 	end
@@ -257,7 +274,7 @@ end
 -- The best known spell of a family, no higher than `max_level` when given and, with `excess`, one
 -- the character casts reliably now: `{ id, name, level, difficulty, mana }`. Asked again as the
 -- skill rises (a mastery buff landed), it answers the higher level: buffing climbs.
-function M.best(family, max_level, excess)
+function M.best(family, max_level, excess, mana)
 	if by_family == nil then
 		M.refresh()
 	end
@@ -271,11 +288,22 @@ function M.best(family, max_level, excess)
 	end
 	local levels = excluded_levels()
 	for _, s in ipairs(list) do
-		if (max_level == nil or s.level <= max_level) and M.castable(s, excess) and not levels[s.level] then
+		if (max_level == nil or s.level <= max_level) and (not mana or (s.mana or 0) <= mana)
+			and M.castable(s, excess) and not levels[s.level] then
 			return s
 		end
 	end
 	return nil
+end
+
+-- The spell table gives the base cost, before mana conversion. Prefer
+-- a reliable lower level if it fits. If none does, keep the original
+-- spell so the caster can recharge or try it with mana conversion.
+function M.within_mana(spell, excess)
+	if not spell or not spell.mana then return spell end
+	local m = game.player.mana
+	if not m or not m.current or spell.mana <= m.current then return spell end
+	return M.best(spell.family or M.family(spell.name), spell.level, excess, m.current) or spell
 end
 
 -- The war (and void) bolts, streaks and arcs by damage type.
@@ -369,6 +397,24 @@ M.want({ "Stamina to Mana Self" })
 for _, set in ipairs({ M.VULNS, M.DEBUFFS }) do
 	for _, f in pairs(set) do
 		M.want({ f })
+	end
+end
+
+-- Automatic can be asked for a style by the monitor before the first
+-- hunt. Only the hunt reads the full book, a page at a time. Once read,
+-- require an attack. Knowing a heal or mana transfer alone is not enough.
+function M.fighting_style(style)
+	if not M.ready() then return style end
+	local max, excess = S.get("MaxSpellLevel"), S.get("SpellDiffExcessThreshold-Hunt")
+	if style == "drain" then
+		if M.best(M.DRAINS.health, max, excess) then return style end
+		if M.best("Harm Other", max, excess) then return "harm" end
+	elseif style == "void" then
+		if M.attack("nether", max, excess) then return style end
+	elseif style == "war" then
+		for _, element in ipairs(M.AUTO_ORDER) do
+			if element ~= "nether" and M.attack(element, max, excess) then return style end
+		end
 	end
 end
 

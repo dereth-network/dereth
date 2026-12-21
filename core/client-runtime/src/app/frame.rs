@@ -207,7 +207,6 @@ impl<S: Shell> App<S> {
         // therefore of the typing barrier. It is before `WorldScene::update` reads `char_input`,
         // and after step 7 because the UI gets first refusal.
         self.travel_use_time();
-        self.places_use_time();
         self.apply_input_actions(shell);
         self.apply_orbit_camera();
         spans.step(FrameStep::WorldViewStep);
@@ -411,6 +410,10 @@ impl<S: Shell> App<S> {
         // *this* frame's camera and raises the smart-box object-found notice before the UI overlay
         // draws, so the pick runs after the camera update and before the frame bracket.
         self.interaction_use_time(shell);
+        // Both the UI and the interaction step send requests. Learn uses,
+        // casts and recall commands from the complete list before the next
+        // frame's registered systems clear it.
+        self.places_use_time();
         // This frame's requests have gone out; a headless client with no server has its stand-in
         // answer them, and the answers are read from the next frame on.
         if let Some(stub) = self.server_stub.as_mut() {

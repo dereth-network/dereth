@@ -3,6 +3,7 @@
 //! character busy for one at a time; each settled once, when its own answer comes.
 
 use dereth_plugin_host::Package;
+use dereth_rules::slots::loc;
 use dereth_rules::weenie::{bitfield, item_type};
 use dereth_testkit::behaviours::note_asserted;
 use dereth_testkit::plugins::{
@@ -77,6 +78,11 @@ commands.add("eat", "", function()
 	act_on("bread", act.use({BREAD}))
 	act_on("apple", act.use({APPLE}))
 end)
+commands.add("shoot", "", function()
+	act_on("shot", combat.attack({DRUDGE}, {{ power = 0.5 }}))
+	act_on("select lurker", act.select({LURKER}))
+end)
+commands.add("cease", "", function() combat.stop() end)
 commands.add("fight", "", function()
 	task.spawn(function()
 		await(combat.set_mode("combat"))
@@ -181,7 +187,7 @@ fn run_on(run: PluginRun) -> PluginRun {
             ..ScriptedObject::default()
         },
         ScriptedObject {
-            locations: Some(0x0100_0000),
+            locations: Some(loc::HELD),
             ..held(WAND, "Wand", item_type::CASTER)
         },
         held(BREAD, "Bread", item_type::FOOD),
@@ -374,6 +380,70 @@ fn actions_out_together_each_settle_once_as_their_answers_come() {
     );
     assert_eq!(settled.len(), 4, "each settled once: {settled:#?}");
     note_asserted("plugins.actions.actions-out-together-each-settle-once-as-their-answers-come");
+}
+
+/// Behaviour: plugins.actions.a-plugins-selection-waits-for-what-goes-at-the-selection
+#[test]
+fn a_shot_waits_briefly_for_the_missile_stance_before_it_takes_the_selection() {
+    use dereth_client_model::combat::{CombatMode, MISSILE_READY_STYLES, MOTION_READY};
+    for case in ["moving", "changing stance", "stopped", "not ready", "gone"] {
+        let mut run = run();
+        let stance = &mut run.world_mut().combat;
+        stance.combat_mode = CombatMode::Missile;
+        if case == "changing stance" {
+            stance.current_style = 0;
+        } else {
+            stance.current_style = MISSILE_READY_STYLES[0];
+            stance.forward_command = 0;
+        }
+        run.type_line("/shoot");
+        run.advance(0.2);
+        let console = run.console("test.pace");
+        assert!(
+            settled(&console, "shot").is_empty() && settled(&console, "select lurker").is_empty(),
+            "{case} {console:?} {:?}",
+            run.sent()
+        );
+        match case {
+            "stopped" => run.type_line("/cease"),
+            "gone" => run.remove(DRUDGE),
+            _ => {}
+        }
+        if case != "not ready" {
+            let stance = &mut run.world_mut().combat;
+            stance.current_style = MISSILE_READY_STYLES[0];
+            stance.forward_command = MOTION_READY;
+        }
+        run.advance(3.0);
+        let console = run.console("test.pace");
+        let shots = settled(&console, "shot");
+        assert_eq!(shots.len(), 1, "{case} {console:?} {:?}", run.sent());
+        let expected = match case {
+            "stopped" => "shot\tfalse\tstopped",
+            "not ready" => "shot\tfalse\trefused by the client",
+            "gone" => "shot\tfalse\ttarget_gone",
+            _ => "shot\ttrue\t",
+        };
+        assert!(
+            shots[0].starts_with(expected),
+            "{case} {console:?} {:?}",
+            run.sent()
+        );
+        assert_eq!(
+            run.sent()
+                .iter()
+                .filter(|s| s.starts_with("missile_attack"))
+                .count(),
+            usize::from(matches!(case, "moving" | "changing stance")),
+            "{case} {:?}",
+            run.sent()
+        );
+        assert_eq!(
+            settled(&console, "select lurker").len(),
+            1,
+            "{case} {console:?}"
+        );
+    }
 }
 
 /// The lines the plugin printed for `name`'s settling.
@@ -787,4 +857,151 @@ fn the_character_reads_animating_while_a_stance_change_or_a_pickup_plays() {
         "{edges:#?}"
     );
     note_asserted("plugins.player.the-character-reads-animating-while-a-motion-it-was-given-plays");
+}
+
+/// A shop, a plugin's stock order, and a dagger it may sell. The player's basket starts empty.
+fn shopping(coins: i32) -> PluginRun {
+    use super::tank_items::{pack, vendor, VENDOR};
+    let mut objects = vendor();
+    let bread = objects[2].id;
+    objects[2].max_stack = None;
+    let goods = pack();
+    let dagger = goods[0].id;
+    objects.extend(goods);
+    let mut run = PluginRun::new();
+    let mut p = package();
+    let code = format!(
+        r#"
+commands.add("shop_test", "", function() act_on("shop", act.use({VENDOR})) end)
+commands.add("buy_test", "", function() act_on("buy", vendor.buy({{{{id={bread},count=2}}}})) end)
+commands.add("sell_test", "", function() act_on("sell", vendor.sell({{{dagger}}})) end)
+commands.add("close_test", "", function() act_on("close", vendor.close()) end)
+"#
+    );
+    p.files
+        .get_mut("main.lua")
+        .unwrap()
+        .extend_from_slice(code.as_bytes());
+    run.load(p);
+    run.scripted_world("Tester", objects);
+    run.set_coins(coins);
+    run.place_player(
+        dereth_testkit::plugins::START_NS,
+        dereth_testkit::plugins::START_EW + 19.0 / 240.0,
+    );
+    run.advance(0.5);
+    run.type_line("/shop_test");
+    run.advance(1.0);
+    assert!(
+        run.world_mut().shop.is_open(),
+        "{:?}",
+        run.console("test.pace")
+    );
+    run
+}
+
+/// Behaviour: plugins.actions.actions-the-server-is-busy-with-go-one-at-a-time
+#[test]
+fn a_plugin_order_can_buy_more_than_one_nonstackable_item() {
+    let mut run = shopping(1000);
+    run.type_line("/buy_test");
+    run.advance(1.0);
+    assert_eq!(run.coins(), 980, "{:?}", run.sent());
+    assert!(run.sent().iter().any(|s| s.ends_with("0x80000302x2")));
+    assert!(run.world_mut().shop.buy_list.is_empty());
+}
+
+/// Behaviour: plugins.actions.actions-the-server-is-busy-with-go-one-at-a-time
+#[test]
+fn a_refused_plugin_purchase_leaves_no_cart_to_confirm_when_closing_the_shop() {
+    let mut run = shopping(0);
+    run.type_line("/buy_test");
+    run.advance(1.0);
+    assert!(!run.sent().iter().any(|s| s.starts_with("vendor_buy")));
+    assert!(
+        run.world_mut().shop.buy_list.is_empty(),
+        "{:?}",
+        run.console("test.pace")
+    );
+    run.type_line("/close_test");
+    run.advance(1.0);
+    assert!(
+        !run.world_mut().shop.is_open(),
+        "{:?}",
+        run.console("test.pace")
+    );
+}
+
+/// Behaviour: plugins.actions.actions-the-server-is-busy-with-go-one-at-a-time
+#[test]
+fn a_plugin_cannot_submit_or_clear_the_players_pending_purchase_or_sale() {
+    use super::tank_items::{pack, vendor};
+    use dereth_primitives::ObjectId;
+    for sell in [true, false] {
+        let mut run = shopping(1000);
+        let pending = if sell {
+            &mut run.world_mut().shop.sell_list
+        } else {
+            &mut run.world_mut().shop.buy_list
+        };
+        let row = (
+            ObjectId(if sell { pack()[1].id } else { vendor()[1].id }),
+            1,
+        );
+        pending.push(row);
+        run.type_line(if sell { "/sell_test" } else { "/buy_test" });
+        run.advance(1.0);
+        run.type_line("/close_test");
+        run.advance(0.5);
+        assert!(
+            !run.sent()
+                .iter()
+                .any(|s| s.starts_with("vendor_sell") || s.starts_with("vendor_buy")),
+            "{:?}",
+            run.sent()
+        );
+        let shop = &run.world_mut().shop;
+        assert!(shop.is_open());
+        assert_eq!(
+            if sell {
+                &shop.sell_list
+            } else {
+                &shop.buy_list
+            },
+            &[row]
+        );
+        let lines = run.console("test.pace");
+        assert_eq!(
+            lines.iter().filter(|s| s.contains("pending cart")).count(),
+            2,
+            "{lines:?}"
+        );
+    }
+}
+
+/// Behaviour: plugins.actions.actions-the-server-is-busy-with-go-one-at-a-time
+#[test]
+fn a_sale_waiting_on_an_inventory_request_cannot_switch_merchants() {
+    use dereth_client_model::inventory::requests::InventoryRequest;
+    use dereth_primitives::{ObjectId, ServerTime};
+    let mut run = shopping(1000);
+    run.world_mut().request_lock.record(
+        ObjectId(APPLE),
+        InventoryRequest::ShopEvent,
+        ServerTime(0.0),
+    );
+    run.type_line("/sell_test");
+    run.world_mut().shop.vendor_id = Some(ObjectId(UNKNOWN));
+    run.world_mut().request_lock.clear();
+    run.advance(1.0);
+    assert!(
+        !run.sent().iter().any(|s| s.starts_with("vendor_sell")),
+        "{:?}",
+        run.sent()
+    );
+    let lines = run.console("test.pace");
+    assert!(
+        lines.iter().any(|s| s.contains("vendor changed")),
+        "{lines:?}"
+    );
 }

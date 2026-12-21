@@ -774,7 +774,7 @@ impl Game {
         self.note_plugins_questions();
         // What the server said that the plugins' travel hears: a fizzle, a portal's refusal, a
         // tie that took.
-        let kinds: Vec<u8> = chat.iter().map(|l| l.ty).collect();
+        let said: Vec<(u8, &str)> = chat.iter().map(|l| (l.ty, l.body.as_str())).collect();
         let character = self
             .objects
             .world
@@ -783,7 +783,7 @@ impl Game {
             .map(|w| w.pwd.name.clone())
             .unwrap_or_default();
         self.travel
-            .heard(&events, &kinds, self.body.as_ref(), self.now, &character);
+            .heard(&events, &said, self.body.as_ref(), self.now, &character);
         self.since.chat.extend(chat);
         self.since.outcomes.extend(outcomes_of(&events));
         if self.keep_messages {

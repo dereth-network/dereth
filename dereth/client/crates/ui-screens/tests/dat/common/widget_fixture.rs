@@ -247,6 +247,7 @@ impl GameView for Effects {
 
 pub(crate) fn entry(spell: u32, name: &str, beneficial: bool) -> EffectEntry {
     EffectEntry {
+        caster: None,
         spell,
         name: name.to_owned(),
         description: format!("{name} description"),

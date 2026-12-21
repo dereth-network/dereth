@@ -350,8 +350,9 @@ fn public_iid(w: &Weenie, key: u32) -> Option<u32> {
 }
 
 /// What the client knows of `id`'s health: `{ current, max, fraction }` from the fellowship's
-/// figures for a fellow, from the last appraisal for a creature, or `{ fraction }` from the
-/// selected object's health bar when it is the one selected; nil when it knows nothing.
+/// figures for a fellow or the last appraisal for a creature. The selected
+/// object's live fraction replaces the appraised current value and keeps
+/// the known maximum. Returns nil when no health is known.
 #[must_use]
 pub fn health(world: &World, view: &dyn dereth_client_contract::GameView, id: ObjectId) -> Value {
     let whole = |cur: u32, max: u32| {
@@ -374,16 +375,20 @@ pub fn health(world: &World, view: &dyn dereth_client_contract::GameView, id: Ob
             return whole(m.current_health, m.max_health);
         }
     }
-    if world.selected == Some(id) {
-        if let (Some(fraction), _) = view.selected_meters() {
-            return Value::map().with("fraction", f64::from(fraction));
-        }
-    }
-    if let Some(c) = world
+    let creature = world
         .appraisal
         .get(id)
-        .and_then(|a| a.creature_profile.as_ref())
-    {
+        .and_then(|a| a.creature_profile.as_ref());
+    if world.selected == Some(id) {
+        if let (Some(fraction), _) = view.selected_meters() {
+            let bar = Value::map().with("fraction", f64::from(fraction));
+            return match creature {
+                Some(c) if c.max_health > 0 => bar.with("max", c.max_health),
+                _ => bar,
+            };
+        }
+    }
+    if let Some(c) = creature {
         return whole(c.health, c.max_health);
     }
     Value::Nil

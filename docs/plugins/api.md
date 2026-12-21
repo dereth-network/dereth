@@ -73,6 +73,7 @@ Timers run on the host's frame clock, so a replay fires them on the same frames 
 | `task.cancel(id)` | cancels a timer |
 | `task.spawn(fn, ...)` | runs `fn(...)` as a task (a coroutine) that may sleep |
 | `task.sleep(ms)` | inside a task: waits `ms`, then carries on |
+| `task.checkpoint()` | in a spawned Lua task, yield after a quarter of the entry budget and resume when the host has time, possibly in this frame. Does nothing outside that task. |
 | `task.budget_left()` | the milliseconds of its time budget the entry in progress has left, 0 once it has run out ([README](README.md#how-a-plugin-runs)); a compiled plugin's `task-budget-left` ([wasm.md](wasm.md)) |
 
 Inside a task, the host's libraries split their long work (reading a large VTank meta, for one)
@@ -80,10 +81,10 @@ over the task's entries: once an entry has spent a quarter of its budget, the wo
 carries on in the next. That next entry may come in the same frame: after the frame's events, the
 host carries long work on while the plugin has spent less than a quarter of the time since the
 last frame (and no more than its share of the frame), so a client held to a low frame rate does
-not wait a frame for each piece. Anywhere else, a plugin's own coroutine inside a task included,
-it is the one entry's work: a task's own long loop reads `task.budget_left()` and sleeps
-(`task.sleep(0)`) before its entry runs out, as `os.clock`, on the host's frame clock, does not
-move within an entry.
+not wait a frame for each piece. Call `task.checkpoint()` between pieces of a long loop in
+`task.spawn`. Recheck the target and whether the operation was canceled before acting after a
+yield. On older hosts use `task.budget_left()` and `task.sleep(0)` to wait for another frame.
+The frame clock `os.clock()` does not move within an entry.
 
 Timers that come due in the same frame fire earliest due first; of those due at the same time, the
 plugin loaded first, then the timer started first ([events.md](events.md#order)). A repeating
@@ -114,6 +115,20 @@ data table), or nil; `files.package_list()` the path of every file in it.
 stay inside the folder). It needs no permission: a plugin reaches only its own folder. Where a
 host keeps it is in [the README](README.md#where-dereth-finds-plugins); a host with nowhere to keep
 it answers nil and refuses the write.
+
+For a changing status file, use `files.publish_data(path, text)`. Use a dedicated
+path in the plugin's data folder, up to 512 bytes, with no hidden path components.
+Each report can be up to 64 KiB. The folder limit still applies.
+
+On desktop Dereth, the headless client and the retail host, a worker writes the file
+and replaces the old copy when the new one is complete. A newer report for the same
+path replaces any pending one. The queue holds four pending paths per plugin and
+32 in total. Hosts with in-memory files can publish immediately.
+
+A call returns true when accepted, or false when a previous write to this path
+failed and the new report has been accepted. A full queue or invalid arguments
+raise an error. A read can still see the previous report. Use `files.save_data`
+when the next read needs the new text or every write matters.
 
 **A file the player picks.** `files.import{ prompt, extensions }` is a promise of `{ name, text }`
 (at most 4 MiB): the host asks the player each time, in a dialog of the interface
@@ -303,7 +318,7 @@ runs, so a read made again in the same run (a field of `game.player` or of an ob
 | `combat_mode` | the combat mode number |
 | `vitae` | the vitae fraction |
 | `skills` | the character's skills, where the host has them: `{ id, name, training, base, current }` each (`training` is `untrained`, `trained` or `specialized`; `current` counts enchantments) |
-| `enchantments` | the character's enchantments: `{ spell, name, beneficial, remaining, category }` each (`remaining` in seconds, nil when it does not run out) |
+| `enchantments` | the character's enchantments: `{ spell, name, beneficial, remaining, category, caster }` each (caster object ID when the world sends one) (`remaining` in seconds, nil when it does not run out) |
 | `attributes` | the six attributes, `{ id, name, base, current, cost }` each (`strength`, `endurance`, `quickness`, `coordination`, `focus`, `self`; `current` counts enchantments; `cost` the experience to raise it one) |
 | `vital_stats` | the vitals' maximums as attributes, `{ id, name, base, current, cost }` each (`health`, `stamina`, `mana`) |
 | `fellowship` | the fellowship, or nil: `{ name, leader, share_xp, even_split, open, locked, members }`, each member `{ id, name, level, xp_percent, health, stamina, mana }` with each vital `{ current, max }` |
@@ -322,7 +337,7 @@ runs, so a read made again in the same run (a field of `game.player` or of an ob
 | function | answers |
 |---|---|
 | `game.world:get(id)` | the object with that id, or nil |
-| `game.world:find{ ... }` | every known object matching all of `name` (exact), `name_contains` (without case), `container` (an id), `wielder` (an id), `type` (the object type number), `wcid` (its kind's number), `class` (a class name below, without case, or its number), `monster` (true: creatures the character can attack that are not players), `within` (meters from the character) and `where` (a list of property conditions, below); in id order, or nearest first with `sort = "distance"`; at most `limit` of them. `find` answers only objects in the world: an object out of it (left behind when the client lets its landblock go, or waiting for a landblock still loading) is not found until it stands in the world again, as it is not drawn. Whether `get` still answers it by id meanwhile is the host's own: a host may keep an object past its cell (Dereth's do) or let it go, so a plugin reads nil as gone for now, not gone for good |
+| `game.world:find{ ... }` | every known object matching all of `name` (exact), `name_contains` (without case), `container` (an id), `wielder` (an id), `inventory` (true for items in the player’s packs or equipped, false to exclude them), `type` (the object type number), `wcid` (its kind's number), `class` (a class name below, without case, or its number), `monster` (true: creatures the character can attack that are not players), `within` (meters from the character) and `where` (a list of property conditions, below); in id order, or nearest first with `sort = "distance"`; at most `limit` of them. `find` answers only objects in the world: an object out of it (left behind when the client lets its landblock go, or waiting for a landblock still loading) is not found until it stands in the world again, as it is not drawn. Whether `get` still answers it by id meanwhile is the host's own: a host may keep an object past its cell (Dereth's do) or let it go, so a plugin reads nil as gone for now, not gone for good |
 | `game.world:find(filter, pred)` | as `find`, keeping only the objects for which `pred(obj)` is true (the filter may be left out: `game.world:find(pred)`) |
 | `game.world:first(filter, pred)` | the first object `find` answers, or nil |
 | `game.selection()` | the selected object, or nil |
@@ -335,7 +350,7 @@ runs, so a read made again in the same run (a field of `game.player` or of an ob
 | `game.inventory.packs()` | the character's packs, the main pack first and then the side packs in the order the main pack shows them: `{ id, name, capacity, used }` each (`used`: the items in it; the side packs are not items of the main pack) |
 | `vendor.info()` | the open vendor, or nil: `{ id, name, buy_rate, sell_rate, currency, money, buys, stock, buy_list, sell_list }`. `sell_rate` is what it charges and `buy_rate` what it pays, each a multiple of an item's value. `currency` is nil when it deals in pyreals, else the item it takes as payment, `{ wcid, name, server_count }` (`name` as the vendor's list gives it, singular or plural as its server wrote it; `server_count`: the count of it the vendor's list last told); `money` is what the client lets the character spend there: its pyreals, or `server_count` less what it has bought there since the vendor's list came (the server checks again). `buys` is what it buys: `{ types, min_value, max_value, magic }` (`types` an item-type mask, the value limits nil when there are none). Rows are `{ id, name, price, amount }` (`price` each, at the vendor's rate; `amount` how many, `-1` for a stock row without end); a stock row also has `unlimited`, `wcid`, `icon`, `type`, `stack` (how many one row holds), `max_stack`, `value` (the whole stack's), `burden` and `pack_slot` (it takes a pack's place: a pack or a focus) |
 | `trade.info()` | the open trade, `{ partner, partner_name, mine, theirs, accepted, partner_accepted }`, or nil |
-| `magic.spell(id)` | `{ id, name, icon, known, school, level, category, description, difficulty, mana, duration }` (`icon`: the spell's icon in the game's data) (`difficulty`: the skill the spell is pitched at; `mana`: its base mana cost; `duration`: how long it lasts, in seconds, nil for a spell that does not run out) (`category`: the spell table's category of the spell, which its levels and its higher namesakes share, and kindred spells too; nil where there is none) (school 1 War, 2 Life, 3 Item, 4 Creature, 5 Void), or nil where the host has no spell table |
+| `magic.spell(id)` | `{ id, name, icon, known, school, level, category, description, difficulty, mana, range, duration, beneficial }` (`beneficial` is true when the spell table marks the spell beneficial) (`icon`: the spell's icon in the game's data) (`difficulty`: the skill the spell is pitched at; `mana`: its base mana cost; `range`: meters at the character's current skill when known; `duration`: how long it lasts, in seconds, nil for a spell that does not run out) (`category`: the spell table's category of the spell, which its levels and its higher namesakes share, and kindred spells too; nil where there is none) (school 1 War, 2 Life, 3 Item, 4 Creature, 5 Void), or nil where the host has no spell table |
 | `magic.find(name)` | every spell of the spell table with this name, case aside, each as `magic.spell` gives it: the ones the character knows first, then the rest, each in id order; an empty list when no spell has the name. One name can be several spells (a spell and the versions items and creatures cast often share it), and their icons can differ: `magic.find("Heal Self I")[1].icon` is a spell's icon by name. An item's icon by name is a known object's: `game.world:find{ name = "Pyreal", limit = 1 }[1].icon` |
 | `magic.known([from, count])` | the character's spell book: `{ id, name, school, level, category, difficulty, mana }` for each spell it knows that the spell table has, in id order; with `from` and `count`, only `count` of them from the `from`th (counting from 1). A character can know thousands of spells: read the book a page at a time, a page a frame, to stay within the time budget |
 | `regex.match(pattern, text [, ignore_case])` | the first match of a regular expression, `{ text, groups, named }`, or nil (the dialect: [automation.md](automation.md#patterns)) |
@@ -502,7 +517,7 @@ otherwise 0 `Unknown`. `find`'s `class` takes the name, without case, or the num
 | `obj:int(key)`, `obj:float(key)`, `obj:str(key)`, `obj:bool(key)` | a property by its number: what every client is told (name, value, burden, material, …) and what the last appraisal added. Integer keys from `0x0D000000` and float keys from `0x0A000000` name figures kept outside the property tables, as loot profiles number them (`0x0D000006` the stack size, `0x0D000022` a weapon's maximum damage, `0x0A00000B` its variance, …) |
 | `obj:int64(key)`, `obj:did(key)`, `obj:iid(key)` | a 64-bit integer, data-id (a number naming game data: an icon, a setup, a palette) or instance-id (another object) property: the object's own qualities (the client keeps them for the player's character), then the last appraisal, and for `iid` then the public description (its container 2, wielder 3, monarch 26, house owner 32, pet owner 44) |
 | `obj:prop(type, key)` | any property by its type's name: `int`, `int64`, `float`, `string`, `bool`, `did` or `iid` |
-| `obj:health()` | what the client knows of its health: `{ current, max, fraction }` for the player, a fellow (the fellowship's figures) or a creature it has appraised; `{ fraction }` for the selected object's health bar alone; nil when it knows nothing |
+| `obj:health()` | Returns `{ current, max, fraction }` for the player, a fellow or an appraised creature. A selected creature's live health bar takes precedence over the appraisal and returns `{ fraction }` plus `max` when known. Returns nil if health is unknown. |
 | `obj:appraisal()` | the last appraisal, or nil: `{ success, ints, int64s, floats, strings, bools, spells }`, each table keyed by property number, `spells` a list of spell ids |
 | `obj:properties([type])` | every property the client knows of it, `{ ints, int64s, floats, strings, bools, dids, iids }`, each table keyed by property number: what its public description told every client, under the game's own property numbers (its type 1, burden 5, stack 12, value 19, icon 8, container 2, …), then what the last appraisal added, then its own qualities (the character's); with `type` (`int`, `string`, …), that type's table alone; nil once it is gone |
 
@@ -545,6 +560,29 @@ Its fields also give `obj.uses` and `obj.max_uses` (a kit's or a tool's), `obj.m
 (whether the client holds an appraisal of it) and `obj.open` (whether a door stands open, as the
 client's own animation of it has it: the server opens and closes a door by its motion alone).
 
+From API 0.17, `game.slots` names the equipment slots, read only. Each is its bit of the location
+mask that `obj.slot` holds (where an object is worn or wielded) and an object's int 9 holds (where
+it may go), so `obj.slot == game.slots.missile_ammo` or
+`bit32.band(obj:int(9) or 0, game.slots.shield) ~= 0` reads without a number to look up:
+
+| Names | Slots |
+|---|---|
+| `head_wear`, `chest_wear`, `abdomen_wear`, `upper_arm_wear`, `lower_arm_wear`, `hand_wear`, `upper_leg_wear`, `lower_leg_wear`, `foot_wear` | clothing, bits 0 to 8 |
+| `chest_armor`, `abdomen_armor`, `upper_arm_armor`, `lower_arm_armor`, `upper_leg_armor`, `lower_leg_armor` | armor, bits 9 to 14 |
+| `neck_wear`, `wrist_wear_left`, `wrist_wear_right`, `finger_wear_left`, `finger_wear_right` | jewelry, bits 15 to 19 |
+| `melee_weapon`, `shield`, `missile_weapon`, `missile_ammo`, `held`, `two_handed` | weapons, a shield, ammunition and a caster, bits 20 to 25 |
+| `trinket`, `cloak`, `sigil_one`, `sigil_two`, `sigil_three` | bits 26 to 30 |
+| `armor`, `clothing`, `wearable`, `weapon` | groups: the six armor slots; the nine clothing slots and the cloak; both; a melee, missile or two-handed weapon |
+
+From API 0.17, `obj.armor_levels` gives the signed armor levels a successful
+appraisal reports for the head, chest, abdomen, upper arm, lower arm, hand,
+upper leg, lower leg and foot, in that order. The field is nil when unavailable.
+A zero can mean that the creature lacks that part.
+
+From API 0.17, `obj.cooldown` gives the seconds left on the item's shared cooldown.
+It stays at zero while the server still holds the cooldown. It is nil when no
+cooldown is known. This uses the same timer as the inventory icon.
+
 A **property condition** in `find`'s `where` is `{ type, key, op, value }`: `type` one of `int`,
 `int64`, `float`, `string`, `bool`, `did`, `iid`; `key` the property number; `op` one of `==`,
 `~=`, `<`, `<=`, `>`, `>=`, `contains` (a string, without case), `exists` and `missing` (no
@@ -560,7 +598,7 @@ local rich = game.world:find{ container = game.player.id, sort = "distance",
 
 | name | value |
 |---|---|
-| `host.api` | the API version this host implements, `"0.16"` |
+| `host.api` | the API version this host implements, `"0.17"` |
 | `messages.version` | the [message stream](messages.md)'s own version, `1` |
 | `game.player.busy` | whether the character is busy (an item request or a cast outstanding) |
 | `game.player.animating` | whether a motion the character's body was given is still playing out (a stance change, a pickup's rise, a cast's recoil, the end of a step); the client sends a stance change only once it has. False with no body |

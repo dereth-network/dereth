@@ -33,6 +33,8 @@ local C = {}
 -- The ammunition type a launcher shoots, or an item of ammunition is (its public description's
 -- int 50): an arrow, a bolt or a dart, each with its crystal and chorizite kinds.
 local AMMO_TYPE = 50
+local PUBLIC_AMMO_TYPE, LOCATIONS = 0x0D000011, 0x0D00000E
+local AMMO, LAUNCHER = game.slots.missile_ammo, game.slots.missile_weapon
 local BY_TYPE = {
 	[1] = "arrow", [8] = "arrow", [64] = "arrow",
 	[2] = "bolt", [16] = "bolt", [128] = "bolt",
@@ -292,12 +294,12 @@ end
 
 -- The kind of ammunition a launcher shoots: by its ammunition type, else by its name.
 function C.launcher_kind(it)
-	local t = it.int and it:int(AMMO_TYPE)
+	local t = it.int and (it:int(PUBLIC_AMMO_TYPE) or it:int(AMMO_TYPE))
 	if t ~= nil and BY_TYPE[t] ~= nil then
 		return BY_TYPE[t]
 	end
 	local n = string.lower(it.name or "")
-	if n:find("crossbow", 1, true) then
+	if n:find("crossbow", 1, true) or n:find("xbow", 1, true) then
 		return "bolt"
 	elseif n:find("atlatl", 1, true) then
 		return "dart"
@@ -305,16 +307,23 @@ function C.launcher_kind(it)
 	return "arrow"
 end
 
--- The kind of finished ammunition an item is, or nil (a bundle of heads or shafts is none).
-function C.ammo_kind(it)
-	if it.class ~= "MissileWeapon" then
-		return nil
-	end
-	local n = plain(it.name)
+-- Both a launcher and its ammunition can carry the ammunition type. Distinguish
+-- them by the equipment slot first, including when their names are custom.
+function C.is_ammo(it)
+	if it.class ~= "MissileWeapon" then return false end
+	local loc = it.slot or (it.int and it:int(LOCATIONS)) or 0
+	if bit32.band(loc, AMMO) ~= 0 then return true end
+	if bit32.band(loc, LAUNCHER) ~= 0 then return false end
+	local n = string.lower(it.name or "")
+	return (n:find("arrow") or n:find("bolt") or n:find("quarrel") or n:find("dart")) ~= nil
+end
+
+-- Before the shop opens an order has a name but no public ammo type.
+local function ammunition(name, t)
+	local n = plain(name)
 	if n:find("arrowhead", 1, true) or n:find("shaft", 1, true) or n:find("bundle", 1, true) then
 		return nil
 	end
-	local t = it.int and it:int(AMMO_TYPE)
 	if t ~= nil and BY_TYPE[t] ~= nil then
 		return BY_TYPE[t]
 	end
@@ -326,6 +335,18 @@ function C.ammo_kind(it)
 		return "arrow"
 	end
 	return nil
+end
+
+function C.ammo_kind(it)
+	if not C.is_ammo(it) then return nil end
+	return ammunition(it.name, it.int and (it:int(PUBLIC_AMMO_TYPE) or it:int(AMMO_TYPE)))
+end
+
+function C.ammo_order(weapon, key)
+	if not weapon or weapon.class ~= "MissileWeapon" then return false end
+	local want = string.lower(S.get("Ammo") or "")
+	if want ~= "" then return want == key end
+	return ammunition(key) == C.launcher_kind(weapon) and special_allowed(key)
 end
 
 -- Whether heads of these words make ammunition named `want` for `kind`: the name is the words, then
@@ -346,18 +367,21 @@ function C.makes(words, kind, want)
 	return false
 end
 
+function C.allowed_ammo(it, want)
+	if (it.stack or 1) <= 0 then return false end
+	if want and want ~= "" then return string.lower(it.name or "") == string.lower(want) end
+	return special_allowed(it.name)
+end
+
 -- The loose ammunition of `kind` the pack holds that may be readied (the one `want` names when it
 -- names one), best first.
 function C.loose(kind, want)
 	local me = game.player.id
 	local out = {}
-	for _, it in ipairs(game.inventory.items()) do
-		if it.wielder ~= me and C.ammo_kind(it) == kind then
-			local named = want ~= nil and want ~= ""
-			if (named and string.lower(it.name or "") == string.lower(want))
-				or (not named and special_allowed(it.name)) then
-				table.insert(out, it)
-			end
+	for i, it in ipairs(game.world:find({ inventory = true, class = "MissileWeapon" })) do
+		if i % 32 == 0 then task.checkpoint() end
+		if it.wielder ~= me and C.ammo_kind(it) == kind and C.allowed_ammo(it, want) then
+			table.insert(out, it)
 		end
 	end
 	table.sort(out, function(a, b)
@@ -373,7 +397,8 @@ end
 -- How much loose ammunition of `kind` the pack holds, counting every stack.
 local function loose_count(kind)
 	local n = 0
-	for _, it in ipairs(game.inventory.items()) do
+	for i, it in ipairs(game.world:find({ inventory = true, class = "MissileWeapon" })) do
+		if i % 32 == 0 then task.checkpoint() end
 		if C.ammo_kind(it) == kind then
 			n = n + (it.stack or 1)
 		end

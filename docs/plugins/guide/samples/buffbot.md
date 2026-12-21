@@ -26,6 +26,9 @@ A buffbot: a character that buffs other players who ask. A player tells it the n
   most `PerPlayerCap` times an hour.
 - **Range.** A player further than `Range` meters when their turn comes is told to come within
   that distance and waited for `ComeCloserSeconds`; one who does not come is told so and skipped.
+  A player arriving through a portal can appear before the server allows a spell to reach them.
+  If the server cannot acquire the target, the bot waits one second before trying again and
+  two seconds between further attempts. After `Retries` attempts it moves on to the next player.
 - **The spells.** Each family of the profile ("Strength Other") is cast at the highest level the
   character knows, at most `MaxLevel`, whose difficulty its skill in the spell's school beats by
   `SkillMargin`. An Incantation ("Incantation of Strength Other") is its family's level 8, and a

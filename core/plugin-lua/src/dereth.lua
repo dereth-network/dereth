@@ -155,7 +155,7 @@ api.items = {
 		return request("items.give", { id = id, target = target, count = count })
 	end,
 	wield = function(id, opts)
-		return request("items.wield", { id = id, purpose = opts and opts.purpose })
+		return request("items.wield", { id = id, purpose = opts and opts.purpose, offhand = opts and opts.offhand })
 	end,
 	unwield = function(id, opts)
 		return request("items.unwield", { id = id, purpose = opts and opts.purpose })
@@ -420,6 +420,8 @@ api.nav = {
 			direction = opts.direction,
 		})
 	end,
+	-- Sit until this movement is stopped, replaced or interrupted.
+	sit = function() return request("nav.sit", {}) end,
 	-- `nav.motion(kind, ms, { walk })`: hold one movement control (`forward`, `backward`,
 	-- `strafe_left`, `strafe_right`, `turn_left`, `turn_right`) for `ms`, then let go; with no
 	-- `ms`, until `nav.release(kind)`.
@@ -923,6 +925,10 @@ api.game = {
 		end,
 	}),
 }
+
+-- The equipment slots by name (`game.slots`), each its bit of the location mask an object's
+-- `slot` and its int 9 hold, read only.
+api.game.slots = table.freeze(kit.slots)
 
 -- The game's own data, read only (`game.data`): a landblock's terrain and cells, a dungeon cell's
 -- place, portals and floor, for maps.
@@ -4740,10 +4746,12 @@ builtin["dereth.combat"] = function()
 	-- The weapon held (melee, missile other than ammunition, or a caster), or nil.
 	local function held_weapon()
 		local me = api.game.player.id
-		for _, it in ipairs(api.game.inventory.items()) do
+		if not me then return nil end
+		for _, it in ipairs(api.game.world:find({ wielder = me })) do
 			local n = string.lower(it.name or "")
-			local ammo = n:find("arrow") or n:find("bolt") or n:find("quarrel") or n:find("dart")
-			if it.wielder == me and (it.class == "MeleeWeapon" or it.class == "WandStaffOrb"
+			local ammo = it.slot == 0x00800000 or (not it.slot and
+				(n:find("arrow") or n:find("bolt") or n:find("quarrel") or n:find("dart")))
+			if it.wielder == me and it.slot ~= 0x00200000 and (it.class == "MeleeWeapon" or it.class == "WandStaffOrb"
 				or (it.class == "MissileWeapon" and not ammo)) then
 				return it
 			end

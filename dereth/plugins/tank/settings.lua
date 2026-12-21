@@ -3,7 +3,21 @@
 -- "landblocks"), vital marks in percent. Names are matched without case, as VTank matches them.
 -- A few settings are this plugin's own and say so.
 
-local S = {}
+local S = { gear_revision = 0 }
+local gear_settings = { Weapon = true, Weapons = true, Offhand = true, AutoShield = true, Ammo = true, Consumables = true,
+	UseSpecialAmmo = true, CombatStyle = true }
+
+-- The command names and picker labels share a single order.
+S.styles = {
+	{ "auto", "Automatic" }, { "1h", "One-handed" }, { "dual", "Dual wield" },
+	{ "2h", "Two-handed" }, { "bow", "Bow" }, { "crossbow", "Crossbow" },
+	{ "atlatl", "Atlatl" }, { "war", "War magic" }, { "drain", "Life drain" },
+	{ "harm", "Life harm" }, { "void", "Void magic" },
+}
+local styles = { dw = "dual", xbow = "crossbow" }
+for _, pair in ipairs(S.styles) do
+	styles[pair[1]], styles[string.lower(pair[2])] = pair[1], pair[1]
+end
 
 -- One map unit in metres.
 S.UNIT = 240
@@ -12,7 +26,9 @@ S.UNIT = 240
 S.defaults = {
 	-- The macro's parts.
 	EnableCombat = true,
+	CombatStyle = "auto",
 	EnableNav = true,
+	AutoPatrol = true, -- map on arrival at a dungeon hunt with no route
 	EnableLooting = true,
 	EnableBuffing = true,
 	EnableMeta = true,
@@ -22,14 +38,17 @@ S.defaults = {
 	AttackDistance = 8 / 240,
 	AttackMinimumDistance = 0,
 	ApproachDistance = 20 / 240,
-	DefaultMeleeAttackHeight = 2, -- 1 high, 2 mid, 3 low
+	UseRangedReach = true, -- shoot or cast from here when a target in approach range is reachable
+	RetreatWhenHurt = true, -- fall back along recent steps under heavy melee pressure
+	AvoidDrops = true, -- never charge a monster across a drop off a ledge
+	DefaultMeleeAttackHeight = 0, -- 0 by armor, 1 high, 2 mid, 3 low
 	-- The monster the player selects is attacked first while it is a target the macro would fight,
 	-- unless a monster of higher priority is about.
 	TargetLock = false,
 	-- Which of the monsters of one priority is fought first: 1 the nearest, 2 the one the
 	-- character turns least to face, 3 (VTank's default) by turning within
-	-- TargetSelectAngleRange and by distance beyond it.
-	TargetSelectMethod = 3,
+	-- TargetSelectAngleRange and by distance beyond it, 4 melee threats then wounded monsters.
+	TargetSelectMethod = 4,
 	TargetSelectAngleRange = 10 / 240, -- VTank publishes no default; this is the plugin's
 	-- Debuffs before attacks: 1 debuffs the target and attacks it (VTank's default), 2 debuffs
 	-- every monster of the target's priority in range first, 3 every monster in range first.
@@ -78,7 +97,9 @@ S.defaults = {
 	GhostMonsterSpellAttemptCount = 4,
 	DeleteGhostMonstersByHPTracker = false,
 	GhostDeleteHPTrackerSeconds = 30,
-	StopMacroOnDeath = true,
+	-- Off, unlike VTank: an unattended hunter goes back to work after a death. Dying again and
+	-- again in a short time stops it instead (DEATHS_TOO_OFTEN in the engine).
+	StopMacroOnDeath = false,
 
 	-- Navigation.
 	NavCloseStopRange = 1.5 / 240, -- how close counts as reaching a waypoint, and as following
@@ -264,6 +285,7 @@ S.defaults = {
 	-- plugin's name).
 	FastCastBuffs = false,
 	Offhand = "", -- the shield or offhand weapon taken up beside a melee weapon, where a monster's row names none
+	AutoShield = true,
 	Weapons = "", -- the weapons a monster row's `auto` weapon is chosen from, by name, comma separated (VTank's Items tab; empty: every weapon in the pack)
 	Pets = "", -- the summoning devices summoned from, by name, comma separated (VTank's Items tab's pets; empty: any the pack holds of the character's mastery)
 	PeerFellow = "", -- the name of the Tank's own fellow over this machine's clients (VTank's VI2 fellow); empty: none
@@ -281,6 +303,7 @@ S.defaults = {
 	LogOff = "", -- the log's types left out, comma separated (VTank's /vt log <type> off)
 	HealSpells = "", -- heal spells, by id, comma separated, tried before kits
 	UseHealingKits = true,
+	SitWhenSafe = true,
 	RestWhenIdle = true, -- with nothing to recharge with, wait in peace mode for stamina and mana
 	MinFreeSlots = 2, -- fewer free pack slots than this is a full pack
 	-- stop, recall (then stop), vendor (the vendor trip, then on; stopping if still full), or keep
@@ -290,7 +313,15 @@ S.defaults = {
 	-- Sell rules sold, and the buy list ("Prismatic Taper=50, Bread=5") and the vendor profile's
 	-- Keep # and Keep rules bought.
 	VendorSell = true,
+	SellNewLootOnly = false, -- only items Tank looted from corpses this session
 	VendorBuy = true,
+	AutoRestock = true,
+	FullRestockTrip = false, -- take the ordinary vendor trip when a supply runs low
+	RestockAt = 0, -- a percentage of the buy-list count, zero means empty
+	SellVendor = "", -- defaults to the regular vendor
+	NoteVendor = "", -- defaults to the regular vendor
+	TradeNoteValue = 0, -- exact face value, zero turns conversion off
+	NoteReserve = 25000, -- cash kept after buying notes
 	BuyList = "",
 	Vendor = "", -- the vendor the vendor trip goes to, by name (set from the selection)
 	-- Buffs from a buffbot (this plugin's own): the buffbot's character, by name (set from the
@@ -300,14 +331,20 @@ S.defaults = {
 	Buffbot = "",
 	BuffbotRequest = "buffs",
 	BuffbotMinutes = 10,
+	BuffbotMinimum = 0, -- minimum useful buffs, even before Tank has learned a set
+	WaitForBuffs = true, -- stay with the bot after an incomplete visit
+	BuffbotWaitMinutes = 30, -- how long an incomplete visit waits before the run stops for good
 	BuffbotWaitSeconds = 300,
+	BuffbotQuietSeconds = 20, -- after its last buff with no completion tell (0 waits for the tell)
 	BuffbotRetryMinutes = 10,
 	-- After a death that left a corpse, back to it and everything in it taken again (this
 	-- plugin's own).
 	RecoverCorpse = true,
-	StopAfterDeaths = 0, -- stop after this many deaths in one run (0: never)
+	StopAfterDeaths = 5, -- stop after this many deaths in one run (0: never)
+	LogOutOnGiveUp = true, -- log the character out when the run stops for good, saying why
 	RecallSpell = 0, -- the spell the macro recalls with (0: none)
 	StopAfterMinutes = 0, -- stop after running this long (0: never)
+	HuntOnLogin = "", -- destination for StartOnLogin, blank starts here
 	StartOnLogin = false, -- start the macro when this character enters the world
 	RouteRecordMetres = 5, -- recording a route while walking, a point each time the character has gone this far
 	Weapon = "", -- the weapon to fight with, by name (else whatever is wielded, else the first in the pack)
@@ -389,6 +426,7 @@ end
 
 -- The character's settings over the defaults.
 function S.load()
+	S.gear_revision = S.gear_revision + 1
 	local saved = store.character.tank_settings or {}
 	S.extra = {}
 	for k, v in pairs(S.defaults) do
@@ -397,6 +435,7 @@ function S.load()
 	for k, v in pairs(saved) do
 		local n = S.name(k)
 		if n ~= nil and type(v) == type(S.defaults[n]) then
+			if n == "CombatStyle" then v = styles[string.lower(v)] or "auto" end
 			S.values[n] = v
 		end
 	end
@@ -469,6 +508,22 @@ function S.set(name, value, save)
 	if type(value) ~= kind then
 		return nil, n .. " takes a " .. kind
 	end
+	if n == "RestockAt" and not (value >= 0 and value <= 90 and value % 1 == 0) then
+		return nil, "choose a restock percentage from 0 to 90"
+	end
+	if (n == "TradeNoteValue" or n == "NoteReserve") and not (value >= 0 and value <= 2147483647 and value % 1 == 0) then
+		return nil, "enter a whole number of pyreals"
+	end
+	if n == "BuffbotMinimum" and not (value >= 0 and value <= 128 and value % 1 == 0) then
+		return nil, "choose 0 to learn, or 1 to 128 buffs"
+	end
+	if n == "CombatStyle" then
+		value = styles[string.lower(value)]
+		if not value then
+			return nil, "choose auto, 1h, dual, 2h, bow, crossbow, atlatl, war, drain, harm or void"
+		end
+	end
+	if gear_settings[n] and S.values[n] ~= value then S.gear_revision = S.gear_revision + 1 end
 	S.values[n] = value
 	if save ~= false then
 		S.save()

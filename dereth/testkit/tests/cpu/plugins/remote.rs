@@ -1915,9 +1915,9 @@ fn a_mirror_plugin_that_sends_faster_than_the_host_answers_is_slowed_not_stopped
     );
 }
 
-/// A plugin in its own process, in-frame, hearing every frame's facts, each entry taking more than
-/// its share of a frame on the host's clock: suspended, it is told why and its connection closes,
-/// so it is not left waiting on a host that will never enter it again.
+/// A plugin in its own process, in-frame, hearing every frame's facts, each entry failing:
+/// suspended, it is told why and its connection closes, so it is not left waiting on a host that
+/// will never enter it again.
 fn a_suspended_plugin_in_its_own_process_is_let_go() {
     let (told, status) = hang_guard(|| {
         let point = dereth_plugin_process::AttachPoint::open(None).expect("listening");
@@ -1964,7 +1964,7 @@ fn a_suspended_plugin_in_its_own_process_is_let_go() {
                     Ok(Frame::Deliver { entry, .. }) => link
                         .send(&Frame::Done {
                             entry,
-                            answer: Ok(Value::Nil),
+                            answer: Err("it fails".into()),
                         })
                         .map_err(|e| e.to_string())?,
                     Ok(Frame::Bye { reason }) => return Ok::<_, String>(reason),
@@ -2021,7 +2021,7 @@ fn a_suspended_plugin_in_its_own_process_is_let_go() {
     });
     assert_eq!(status, "suspended");
     assert!(
-        told.starts_with("suspended: over its share of a frame"),
+        told.starts_with("suspended: 10 errors within a minute"),
         "{told}"
     );
     note_asserted("plugins.remote.a-suspended-plugin-in-its-own-process-is-let-go");

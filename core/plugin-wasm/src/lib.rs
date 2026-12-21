@@ -88,7 +88,9 @@ struct Lent<'a> {
     /// The host's time on this entry's calls so far, and the most it may be.
     spent: &'a Cell<Duration>,
     budget: Duration,
-    /// Set when the host's time ran past the budget.
+    /// Where the entry is stopped: the larger of its budget and the limits' stop.
+    stop: Duration,
+    /// Set when the host's time ran past the stop.
     over: &'a Cell<bool>,
 }
 
@@ -100,6 +102,7 @@ impl<'a, 'b> scoped_tls_hkt::ReborrowMut<'a> for Lent<'b> {
             clock: self.clock,
             spent: self.spent,
             budget: self.budget,
+            stop: self.stop,
             over: self.over,
         }
     }
@@ -153,7 +156,7 @@ pub fn host_import(op: usize, guest: &mut dyn Guest, args: &[Flat]) -> Result<Ve
     guest.spend(fuel_for(took.as_secs_f64() * 1000.0))?;
     let over = HOST.with(|h| {
         h.spent.set(h.spent.get() + took);
-        let over = h.spent.get() > h.budget;
+        let over = h.spent.get() > h.stop;
         if over {
             h.over.set(true);
         }
@@ -175,8 +178,12 @@ const BUDGET_LEFT: &str = "task.budget_left";
 fn budget_left_ms(h: &Lent<'_>, fuel: Option<i64>) -> f64 {
     let by_clock = h.budget.saturating_sub(h.spent.get()).as_secs_f64() * 1000.0;
     // Even a load's fuel is far inside an f64's exact integers.
+    // The fuel runs to the stop; what is past the budget is none of the budget's.
+    let slack = fuel_for(h.stop.saturating_sub(h.budget).as_secs_f64() * 1000.0);
     #[allow(clippy::cast_precision_loss)]
-    let by_fuel = fuel.map_or(f64::INFINITY, |f| f.max(0) as f64 / FUEL_PER_MS as f64);
+    let by_fuel = fuel.map_or(f64::INFINITY, |f| {
+        f.saturating_sub(slack).max(0) as f64 / FUEL_PER_MS as f64
+    });
     by_clock.min(by_fuel).max(0.0)
 }
 
@@ -286,7 +293,8 @@ impl WasmInstance {
     ) -> Result<R, ScriptError> {
         let max_bytes = usize::try_from(self.max_pages() * 65_536).unwrap_or(usize::MAX);
         let budget_ms = self.limits.call_budget_ms * entries;
-        let fuel = fuel_for(budget_ms);
+        let stop_ms = budget_ms.max(self.limits.stop_ms);
+        let fuel = fuel_for(stop_ms);
         let m = self
             .running
             .as_deref_mut()
@@ -299,6 +307,7 @@ impl WasmInstance {
             clock: &*self.clock,
             spent: &spent,
             budget: Duration::from_secs_f64(budget_ms.max(0.0) / 1000.0),
+            stop: Duration::from_secs_f64(stop_ms.max(0.0) / 1000.0),
             over: &over,
         };
         let r = HOST.set(lent, || f(m));

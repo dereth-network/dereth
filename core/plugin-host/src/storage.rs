@@ -46,6 +46,12 @@ pub trait PluginFiles: std::fmt::Debug {
     /// Every file in the plugin's folder, by path.
     fn list(&mut self, plugin: &str) -> Vec<String>;
 
+    /// Replacing an existing file costs no slot, even when the folder is full.
+    fn fits_file_limit(&mut self, plugin: &str, path: &str, limit: usize) -> bool {
+        let known = self.list(plugin);
+        known.len() < limit || known.iter().any(|entry| entry == path)
+    }
+
     /// One file's bytes, if it is there.
     fn read(&mut self, plugin: &str, path: &str) -> Option<Vec<u8>>;
 
@@ -54,6 +60,25 @@ pub trait PluginFiles: std::fmt::Debug {
     /// # Errors
     /// The host could not write it.
     fn write(&mut self, plugin: &str, path: &str, bytes: &[u8]) -> Result<(), String>;
+
+    /// Publish a replaceable snapshot. A host with a background writer
+    /// can coalesce pending updates to one path. False reports a previous
+    /// failure even when the new snapshot was accepted.
+    ///
+    /// # Errors
+    /// The host could not accept the snapshot.
+    fn publish(
+        &mut self,
+        plugin: &str,
+        path: &str,
+        bytes: &[u8],
+        limit: usize,
+    ) -> Result<bool, String> {
+        if !self.fits_file_limit(plugin, path, limit) {
+            return Err(format!("a data folder holds at most {limit} files"));
+        }
+        self.write(plugin, path, bytes).map(|()| true)
+    }
 
     /// Add `bytes` to the end of one file, making it when it isn't there.
     ///

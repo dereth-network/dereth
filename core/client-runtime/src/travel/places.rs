@@ -30,7 +30,18 @@ pub(super) struct Learning {
     watch: PortalUseWatch,
     /// Portal uses learned outside a journey, for [`Travel::places_revision`].
     portals_learned: u64,
+    /// Where the body last stood out of portal space, and whether it was in portal space last
+    /// frame: a portal walked into is the one it stood touching as portal space began.
+    stood: Option<Position>,
+    in_portal_space: bool,
+    /// The portal being watched is one Portal Recall does not return to (its appraisal says so).
+    no_recall: bool,
 }
+
+/// How near a portal's place the body stands when walking into it takes it, in metres.
+const WALKED_INTO: f32 = 4.0;
+/// `PortalBitmask`'s flag for a portal Portal Recall does not return to.
+const NO_RECALL: i32 = 0x20;
 
 impl Learning {
     /// The places, as a borrow of this field alone: travel reads them while its trip is borrowed.
@@ -154,6 +165,20 @@ impl Travel {
             }
         }
         let now = f.now;
+        // A portal whose appraisal, where the client has one, says Portal Recall does not return
+        // to it.
+        let no_recall = |id: ObjectId| {
+            model
+                .appraisal
+                .get(id)
+                .and_then(|p| {
+                    dereth_client_model::appraisal_model::inq::int(
+                        p,
+                        dereth_client_contract::panels::examination::PORTAL_BITMASK,
+                    )
+                })
+                .is_some_and(|b| b & NO_RECALL != 0)
+        };
         // What sets off a recall, or sets where one lands.
         let recall_spell = |spell: u32| {
             model
@@ -196,6 +221,7 @@ impl Travel {
                 continue;
             }
             if let Some(position) = o.at {
+                self.places.no_recall = no_recall(u.object);
                 self.portal_used(
                     dereth_navigation::PortalSighting {
                         wcid: (o.wcid != 0).then_some(o.wcid),
@@ -207,6 +233,32 @@ impl Travel {
                 );
             }
         }
+        // A portal walked into rather than used: the one the body stood touching as portal space
+        // began.
+        let touching = |stood: &Position| {
+            model
+                .tables
+                .physics
+                .iter()
+                .filter_map(|(id, _)| seen(id))
+                .filter(|o| o.kind() == Some(dereth_navigation::PlaceKind::Portal))
+                .filter_map(|o| {
+                    let at = o.at?;
+                    let d = dereth_navigation::global_distance(&at, stood);
+                    (d <= WALKED_INTO).then_some((d, o, at))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, o, position)| {
+                    let sighting = dereth_navigation::PortalSighting {
+                        wcid: (o.wcid != 0).then_some(o.wcid),
+                        name: o.name,
+                        position,
+                        shape: None,
+                    };
+                    (sighting, no_recall(o.id))
+                })
+        };
+        self.body_moved(&f.body, f.portal_space, &touching, now);
         let name = model
             .player
             .and_then(|p| model.weenie(p))
@@ -470,6 +522,33 @@ impl Travel {
         self.places.watch.used(portal, now);
     }
 
+    /// The character's body at `body` at `now`, in portal space or not, before [`Self::body_at`]:
+    /// as portal space begins with no use or recall under way, the portal the body stood touching
+    /// (`touching` answers it for where the body stood, with whether Portal Recall does not
+    /// return to it) is taken as walked into, and watched as a use is.
+    pub fn body_moved(
+        &mut self,
+        body: &Position,
+        portal_space: bool,
+        touching: &dyn Fn(&Position) -> Option<(PortalSighting, bool)>,
+        now: f64,
+    ) {
+        if portal_space
+            && !self.places.in_portal_space
+            && !self.places.watch.pending()
+            && !self.recall_watch.pending()
+        {
+            if let Some((portal, no_recall)) = self.places.stood.as_ref().and_then(touching) {
+                self.places.no_recall = no_recall;
+                self.portal_used(portal, now);
+            }
+        }
+        if !portal_space {
+            self.places.stood = Some(*body);
+        }
+        self.places.in_portal_space = portal_space;
+    }
+
     /// The character's body at `at` at `now`, in portal space or not: where a portal the player
     /// used sends them is learned once it has, into this world's portal store, as a journey
     /// learns it (a journey under way learns its own).
@@ -490,8 +569,10 @@ impl Travel {
             landed.frame.origin
         );
         self.portals.learn_use(&portal, &landed, t);
-        if !character.is_empty() {
-            // Portal Recall sends a character to where the last portal it used sent it.
+        let no_recall = std::mem::take(&mut self.places.no_recall);
+        if !character.is_empty() && !no_recall {
+            // Portal Recall sends a character to where the last portal it used sent it, unless
+            // that portal is one it does not return to.
             self.portals
                 .learn_recall(character, Recall::Spell(PORTAL_RECALL), &landed, t);
         }

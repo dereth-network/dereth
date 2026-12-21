@@ -1,0 +1,13 @@
+character world time started_at ended_at phase level xp_gained xp_hour fellows leading state paused pause_reason blocked stopped portal
+health health_max stamina stamina_max mana mana_max style target target_health target_distance
+attack_skill attack_value attack_base melee_defense melee_base missile_defense missile_base magic_defense magic_base
+decision aim accuracy weapon offhand ammo loaded last_attack pet summon pet_status summons summon_attempts
+navigation combat hunt journey_starts traveling destination_error route waypoint points reached visited rooms detours trap_count
+skipped stuck holding patrol cell x y z ns ew dx dy dz kills deaths recovering recovered attacks hits misses criticals
+damage damage_taken hits_taken evades spell_hits spell_damage spell_damage_taken spells_resisted
+last_hit last_attacker last_hit_kind damage_6s nearby nearby_limited timed_buffs buff_seconds buff_ready buff_expected buff_required buff_missing buff_retry
+given_up buffs heals recharges rests retreats buffbot_stage buff_visits bot_buffs free_slots looted
+window update_gap buff_elapsed buff_next buff_next_name buff_landed buff_kept buff_other buff_announced
+trip_at trip_kind trip_issue last_trip
+supply vendor vendor_stage vendor_stop vendor_stops vendor_trips vendor_reason sold bought notes pyreals
+control_seq control_result style_used avoiding stance

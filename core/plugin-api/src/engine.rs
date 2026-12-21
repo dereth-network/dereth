@@ -21,21 +21,30 @@ pub struct Limits {
     /// How long one entry into the VM (loading a chunk, or delivering one event) may run, in
     /// milliseconds, before the VM stops it.
     pub call_budget_ms: f64,
+    /// The shortest time after which an entry is stopped, in milliseconds. An entry past its
+    /// budget but short of this runs on, and its time is billed to the plugin's share of the next
+    /// frames: a slow frame now and then, never a plugin turned off for one. This guards against a
+    /// plugin that never returns.
+    pub stop_ms: f64,
     /// Keep a profile of where the VM's time goes and write it to the log now and then (a tool
     /// for a plugin's author; off by default).
     pub profile: bool,
 }
 
 impl Default for Limits {
-    /// 64 MiB and 4 ms per call, the spec's defaults.
+    /// 64 MiB, 4 ms per call and a stop at 100 ms, the spec's defaults.
     fn default() -> Self {
         Self {
             memory_bytes: 64 << 20,
             call_budget_ms: 4.0,
+            stop_ms: STOP_MS,
             profile: false,
         }
     }
 }
+
+/// An entry runs at least this long, in milliseconds, before it is stopped ([`Limits::stop_ms`]).
+pub const STOP_MS: f64 = 100.0;
 
 /// The most values (each argument, table, string, number, boolean and nil; an entry is its value,
 /// its key none) one value a plugin hands the host may hold, counted as it is copied: a table that shares its parts is counted once for every
@@ -68,6 +77,28 @@ pub const CONSOLE_LINE_BYTES: usize = 4096;
 /// plugin process's binary attachment is held to the same, so a host whose address space is small
 /// (a 32-bit one) never needs one larger block.
 pub const BYTES_MAX: usize = 16 << 20;
+
+/// Check a replaceable snapshot before any host copies it for a writer.
+/// Hidden entries are excluded from the disk host's folder count.
+///
+/// # Errors
+/// The path is outside the data folder, hidden or too long, or the text
+/// exceeds the size reserved for one publication.
+pub fn check_publication(path: &str, text: &str) -> Result<(), CallError> {
+    if !crate::manifest::is_package_path(path)
+        || path.len() > 512
+        || path.contains('\0')
+        || path.split('/').any(|part| part.starts_with('.'))
+    {
+        return Err(CallError::BadArgs(
+            "publish to a visible data file with a path of at most 512 bytes".into(),
+        ));
+    }
+    if text.len() > 64 * 1024 {
+        return Err(CallError::BadArgs("a snapshot is at most 64 KiB".into()));
+    }
+    Ok(())
+}
 
 /// Why a copy into the host is refused for its size.
 fn too_large() -> String {

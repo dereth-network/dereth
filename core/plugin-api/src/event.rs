@@ -23,7 +23,7 @@ impl Event {
     }
 }
 
-/// Dereth's events of API 0.16 a plugin subscribes to, with each one's data ([`Game::events`] gives
+/// Dereth's events a plugin subscribes to, with each one's data ([`Game::events`] gives
 /// each game's). The schema declares them
 /// ([`crate::schema::events`]), and the spec's event tables (`docs/plugins/events.md`) are generated
 /// from it.

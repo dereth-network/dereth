@@ -163,6 +163,20 @@ pub fn character(
     out
 }
 
+/// The server removes a shared cooldown when an item can be used again.
+/// An expired local countdown alone is insufficient.
+#[must_use]
+pub fn cooling(world: &dereth_client_model::world::World, item: ObjectId, now: f64) -> bool {
+    let Some(id) = world.weenie(item).and_then(|w| w.pwd.cooldown_id) else {
+        return false;
+    };
+    world.player_qualities().is_some_and(|q| {
+        q.enchantments
+            .cooldown_held(id.wrapping_add(0x8000), dereth_primitives::LocalTime(now))
+            .is_some()
+    })
+}
+
 /// The character's stance and caster, for the travel's casting.
 #[must_use]
 pub fn stance(world: &dereth_client_model::world::World) -> super::Stance {

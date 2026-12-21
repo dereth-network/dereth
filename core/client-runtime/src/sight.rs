@@ -223,7 +223,8 @@ impl Sight<'_> {
     /// Whether the body walking straight from `from` to `to` gets there: its own collision walk,
     /// with its step up and step down, and nothing moved. Where it stops short, where and why;
     /// where it gets there across the ground but the ground there lies more than a step below
-    /// `to`, a drop. `None` when the walk cannot be made, or an end is on a landblock not loaded.
+    /// `to`, a drop. `None` when the walk cannot be made, or either end's landblock or room
+    /// has no collision loaded.
     #[must_use]
     pub fn walk(&self, from: &Position, to: &Position) -> Option<WalkSeen> {
         let mut world = self.world.try_borrow_mut().ok()?;
@@ -232,7 +233,18 @@ impl Sight<'_> {
         }
         let start = Self::placed(&mut world, from);
         let end = Self::placed(&mut world, to);
-        let t = world.transition(self.mover, &start, &end, false)?;
+        // The planner knows the whole dungeon. The body only has the rooms in sight.
+        // A missing room would look like a ledge on the way in and clear air on the way out.
+        let cells = dereth_physics::CellResolver::new(world.land());
+        for p in [start, end] {
+            if p.cell.index() >= 0x100 {
+                cells.get_visible(p.cell)?;
+            }
+        }
+        let mut t = world.transition(self.mover, &start, &end, false)?;
+        if short_on_landing(&t, &start, &end) {
+            t = world.transition(self.mover, &t.sphere_path.curr_pos, &end, false)?;
+        }
         let at = t.sphere_path.curr_pos;
         let object = t
             .collision_info
@@ -254,7 +266,16 @@ impl Sight<'_> {
                 start.frame.origin.y + (at.frame.origin.y - start.frame.origin.y) * f,
                 last.unwrap_or(start.frame.origin.z),
             );
-            let p = Self::placed(&mut world, &p);
+            // The previous sample's height can be below the next room's
+            // floor on an uphill ramp. If it is outside all visible rooms,
+            // resolve the room at the top of the downward probe instead.
+            let mut cell = world.adjust_position(&p, Vec3::ZERO).and_then(|(_, c)| c);
+            if cell.is_none() && p.cell.index() >= 0x100 {
+                let mut top = p;
+                top.frame.origin.z += WALK_STEP + GROUND_RADIUS;
+                cell = world.adjust_position(&top, Vec3::ZERO).and_then(|(_, c)| c);
+            }
+            p.cell = cell.unwrap_or(p.cell);
             let ground = ground_below(&mut world, self.mover, &p, WALK_STEP);
             match (last, ground) {
                 (Some(a), Some(b)) if a - b <= WALK_STEP => last = Some(b),
@@ -314,6 +335,24 @@ impl Sight<'_> {
     }
 }
 
+/// A sweep projects its travel onto the slope under the body. Crossing
+/// onto a flat landing can use up the sweep a little short of the goal.
+/// Try the remaining step on that floor only if nothing blocked the walk.
+fn short_on_landing(t: &dereth_physics::Transition, start: &Position, end: &Position) -> bool {
+    let at = &t.sphere_path.curr_pos;
+    let hit = &t.collision_info;
+    at.cell.index() >= 0x100
+        && at.cell == end.cell
+        && at.frame.origin.z > start.frame.origin.z + REACH
+        && (at.frame.origin.z - end.frame.origin.z).abs() < REACH
+        && hit.contact_plane_valid
+        && !hit.collided_with_environment
+        && !hit.collision_normal_valid
+        && !hit.sliding_normal_valid
+        && hit.last_collided_object.is_none()
+        && (WALK_REACH..=WALK_SAMPLE).contains(&dereth_physics::math::xy_distance(at, end))
+}
+
 /// The height of the ground under `p`: a small sphere swept down from `above` metres over it to
 /// as far below it as a building's floors reach; `None` where it meets nothing.
 fn ground_below(
@@ -322,21 +361,20 @@ fn ground_below(
     p: &Position,
     above: f32,
 ) -> Option<f32> {
-    const RADIUS: f32 = 0.05;
     let mut top = *p;
-    top.frame.origin.z += above + RADIUS;
+    top.frame.origin.z += above + GROUND_RADIUS;
     let mut bottom = *p;
     bottom.frame.origin.z -= GROUND_DEPTH;
     let t = world.sweep_sphere(
         mover,
         dereth_physics::globals::VIEWER_OBJECT_INFO_STATE,
-        Sphere::new(Vec3::ZERO, RADIUS),
+        Sphere::new(Vec3::ZERO, GROUND_RADIUS),
         p.cell,
         &top,
         &bottom,
     )?;
     (dereth_physics::math::distance(&t.sphere_path.curr_pos, &bottom) > REACH)
-        .then_some(t.sphere_path.curr_pos.frame.origin.z - RADIUS)
+        .then_some(t.sphere_path.curr_pos.frame.origin.z - GROUND_RADIUS)
 }
 
 /// The height of the land's own terrain under `p`, outdoors; `None` indoors, or where the land is
@@ -355,6 +393,9 @@ fn terrain_z(world: &PhysicsWorld, p: &Position) -> Option<f32> {
     let n = poly.plane.normal;
     (n.z.abs() > f32::EPSILON).then(|| -(poly.plane.d + n.x * o.x + n.y * o.y) / n.z)
 }
+
+/// Radius of the downward ground probe, metres.
+const GROUND_RADIUS: f32 = 0.05;
 
 /// How far under a place a floor is looked for, metres.
 const GROUND_DEPTH: f32 = 60.0;

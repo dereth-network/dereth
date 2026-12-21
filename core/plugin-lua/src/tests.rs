@@ -72,7 +72,7 @@ impl HostCalls for Recorder {
     fn call(&mut self, op: &str, args: &[Value]) -> Result<Value, CallError> {
         self.calls.push((op.to_owned(), args.to_vec()));
         match op {
-            "task.timer" => {
+            "task.timer" | "task.soon" => {
                 self.next_timer += 1;
                 Ok(Value::Int(self.next_timer))
             }
@@ -164,6 +164,8 @@ fn vm_of(host: &Recorder, call_budget_ms: f64) -> Box<dyn ScriptInstance> {
     let limits = Limits {
         memory_bytes: 8 << 20,
         call_budget_ms,
+        // Stopped at the budget itself, so the cases about the stop run in a budget's time.
+        stop_ms: 0.0,
         profile: false,
     };
     Box::new(LuauInstance::with_clock(DERETH, limits, host.clock.clone()).expect("vm"))
@@ -346,6 +348,157 @@ fn a_short_entry_the_system_stalls_is_not_over_its_budget() {
     vm.deliver(&mut host, &Event::new("stall", Value::map()))
         .expect("a stalled short entry completes");
     assert_eq!(host.console, ["done\t5050"]);
+}
+
+/// Behaviour: none (a long scheduling pause in the dispatcher must preserve the action's waiter).
+#[test]
+fn a_stall_before_dispatch_preserves_the_completion_and_still_spends_the_budget() {
+    #[derive(Debug, Default)]
+    struct Paused {
+        reads_left: Cell<usize>,
+        now: Cell<Duration>,
+    }
+    impl VmClock for Paused {
+        fn now(&self) -> Duration {
+            let left = self.reads_left.get();
+            if left == 1 {
+                self.now.set(self.now.get() + Duration::from_millis(149));
+            }
+            self.reads_left.set(left.saturating_sub(1));
+            self.now.get()
+        }
+    }
+
+    // Pause at the first few interrupts of a timer or action dispatch, before
+    // the handler itself has done any work. Even the next entry can be paused.
+    let clock = Rc::new(Paused::default());
+    let mut host = Recorder {
+        offers: vec!["session.logout"],
+        ..Recorder::default()
+    };
+    let mut vm = LuauInstance::built(
+        BASE,
+        DERETH,
+        Limits::default(),
+        clock.clone(),
+        Some(|| Some(Duration::ZERO)),
+    )
+    .expect("vm");
+    vm.load(
+        &mut host,
+        "wait.lua",
+        "task.spawn(function() print(await(session.logout()), task.budget_left()) end)
+         on('tick', function() print('tick', task.budget_left()) end)",
+    )
+    .expect("load");
+    clock.reads_left.set(5);
+    vm.deliver(
+        &mut host,
+        &Event::new(
+            "action.completed",
+            Value::map().with("id", 1_i64).with("value", "resumed"),
+        ),
+    )
+    .expect("deliver");
+    clock.reads_left.set(5);
+    vm.deliver(&mut host, &Event::new("tick", Value::map()))
+        .expect("tick");
+    vm.deliver(&mut host, &Event::new("tick", Value::map()))
+        .expect("next tick");
+    assert_eq!(
+        host.console,
+        [
+            "resumed\t0",
+            "action.completed: the game thread was off the CPU for 149.0 ms",
+            "tick\t0",
+            "tick: the game thread was off the CPU for 149.0 ms",
+            "tick\t4",
+        ]
+    );
+}
+
+/// Behaviour: none (the hard stop still bounds elapsed work with a stalled or missing CPU clock).
+#[test]
+fn a_pause_only_moves_the_stop_once_and_never_discounts_a_blocking_host_call() {
+    let hundred = Duration::from_millis(100);
+    let later = Duration::from_millis(149);
+    let budget = super::Budget {
+        thread_clock: Some(|| Some(Duration::ZERO)),
+        ..Default::default()
+    };
+    budget.sample(Duration::ZERO);
+    assert!(!budget.exhausted(later, hundred, 5));
+    let stop = budget.stop.get().unwrap();
+    assert_eq!(stop, later + hundred);
+    assert!(budget.exhausted(stop + TICK, stop, super::MIN_WORK));
+
+    budget.sample(Duration::ZERO);
+    budget.in_host.set(later);
+    assert!(budget.exhausted(later, hundred, 5));
+    let no_clock = super::Budget::default();
+    no_clock.sample(Duration::ZERO);
+    assert!(no_clock.exhausted(later, hundred, 5));
+}
+
+/// Behaviour: none (CPU work on both sides of a pause still counts toward the same stop).
+#[test]
+fn a_pause_never_grants_another_full_run_or_excuses_an_actual_overrun() {
+    let budget = super::Budget {
+        thread_clock: Some(|| Some(Duration::from_millis(200))),
+        ..Default::default()
+    };
+    let stop = Duration::from_millis(100);
+    let later = Duration::from_millis(155);
+    // 80 ms of work and 75 ms of waiting. Only 20 ms of work remain.
+    budget
+        .sampled
+        .set(Some((Duration::ZERO, Duration::from_millis(120))));
+    assert!(!budget.exhausted(later, stop, super::MIN_WORK));
+    let adjusted = budget.stop.get().unwrap();
+    assert_eq!(adjusted, Duration::from_millis(175));
+    assert!(budget.exhausted(adjusted + TICK, adjusted, super::MIN_WORK));
+    // 105 ms of CPU time despite a 50 ms scheduling pause.
+    budget
+        .sampled
+        .set(Some((Duration::ZERO, Duration::from_millis(95))));
+    assert!(budget.exhausted(later, stop, super::MIN_WORK));
+}
+
+/// Behaviour: none (a unit check of the budget's measure: past the budget is not past the stop).
+#[test]
+fn an_entry_past_its_budget_runs_on_to_the_stop_and_a_runaway_one_is_stopped_there() {
+    let mut host = Recorder::default();
+    let limits = Limits {
+        memory_bytes: 8 << 20,
+        call_budget_ms: 4.0,
+        ..Limits::default()
+    };
+    let mut vm = LuauInstance::with_clock(DERETH, limits, host.clock.clone()).expect("vm");
+    // Each read of 0xDEAD costs ten milliseconds of the host's time, and each loop is work enough
+    // to be past the least an overrun needs.
+    vm.load(
+        &mut host,
+        "main.lua",
+        "local function heavy(reads)\n\
+           local n = 0\n\
+           for r = 1, reads do\n\
+             for i = 1, 400 do n = n + i end\n\
+             local _ = game.world:get(0xDEAD)\n\
+           end\n\
+           print('done', reads, task.budget_left())\n\
+         end\n\
+         on('slow', function() heavy(5) end)\n\
+         on('runaway', function() heavy(15) end)",
+    )
+    .expect("load");
+    vm.deliver(&mut host, &Event::new("slow", Value::map()))
+        .expect("fifty milliseconds is past the budget, short of the stop");
+    assert_eq!(host.console, ["done\t5\t0"]);
+    let err = vm
+        .deliver(&mut host, &Event::new("runaway", Value::map()))
+        .expect_err("a hundred and fifty milliseconds is past the stop");
+    assert_eq!(err.kind, ScriptErrorKind::Budget);
+    assert_eq!(host.console.len(), 1, "{:?}", host.console);
 }
 
 /// Behaviour: none (a unit check of the budget's measure; `core/budget-left` pins the call).
@@ -649,6 +802,37 @@ fn a_profile_counts_entries_host_calls_and_the_lines_that_ran() {
     assert!(table.contains("load"), "{table}");
     assert!(table.contains("object.exists"), "{table}");
     assert!(table.contains("busy.lua:2"), "{table}");
+}
+
+/// Behaviour: none (the profile summary includes spikes even outside the busiest rows).
+#[test]
+fn the_profile_reports_the_longest_entry_and_host_call_even_if_rare() {
+    use web_time::Duration;
+    let p = crate::profile::Profile::default();
+    p.begin(Duration::ZERO);
+    let d = Duration::from_millis(1);
+    for i in 0..13 {
+        for _ in 0..5 {
+            p.host_call(&format!("common{i}"), d, d);
+            p.end(&format!("frequent{i}"), d, 0, d);
+        }
+    }
+    p.host_call("nav.walkable", d * 2, d * 2);
+    p.end("task.timer", d * 3, 0, d * 3);
+    let table = p.table(Duration::from_secs(1), 0);
+    let summary = table.lines().next().unwrap();
+    assert!(
+        summary.contains("longest entry task.timer 3.00 ms"),
+        "{table}"
+    );
+    assert!(
+        summary.contains("longest host call nav.walkable 2.00 ms"),
+        "{table}"
+    );
+    assert!(!table
+        .lines()
+        .skip(1)
+        .any(|l| l.contains("task.timer") || l.contains("nav.walkable")));
 }
 
 /// Behaviour: none (a unit check of the bindings' cost: the game is the frame's for an entry).
@@ -1451,4 +1635,38 @@ fn the_lua_layer_asks_for_every_listed_action_and_only_those() {
         Vec::<&String>::new(),
         "listed, and asked for by no Lua function"
     );
+}
+
+/// Behaviour: none (unit check of cooperative scheduling on the VM clock).
+#[test]
+fn a_checkpoint_defers_only_a_spawned_task_that_spent_its_slice() {
+    let mut host = Recorder::default();
+    let mut vm = vm_of(&host, 4.0);
+    vm.load(
+        &mut host,
+        "main.lua",
+        "on('look', function()
+            task.spawn(function()
+                task.checkpoint()
+                print('fresh')
+                local _ = game.world:get(0xBEEF)
+                task.checkpoint()
+                print('continued')
+            end)
+            task.checkpoint()
+            print('handler')
+        end)",
+    )
+    .expect("load");
+    vm.deliver(&mut host, &Event::new("look", Value::map()))
+        .expect("handler");
+    assert_eq!(host.console, ["fresh", "handler"]);
+    assert_eq!(host.next_timer, 1);
+    assert!(host.calls.iter().any(|(op, _)| op == "task.soon"));
+    vm.deliver(
+        &mut host,
+        &Event::new("task.timer", Value::map().with("id", 1_i64)),
+    )
+    .expect("continuation");
+    assert_eq!(host.console, ["fresh", "handler", "continued"]);
 }

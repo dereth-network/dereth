@@ -469,6 +469,32 @@ fn what_is_typed_in_a_line_reaches_the_plugin_as_its_whole_text() {
     );
 }
 
+/// Behaviour: plugins.ui.a-plugin-window-is-drawn-over-the-game-and-its-button-reaches-the-plugin
+#[test]
+fn overlapping_window_bodies_hide_the_text_underneath_until_the_back_window_closes() {
+    let make = |id| view(window(id, vec![node("label").with("text", "Status")]), 1);
+    let views = [make("back"), make("front")];
+    let mut h = Harness::new();
+    for id in ["back", "front"] {
+        h.layer.ui.place_hint("test.kit", id, 100.0, 100.0);
+    }
+    let plates = |h: &Harness, id: &str| {
+        let solid = h.art.palette().panel | 0xFF00_0000;
+        h.drawn()
+            .windows
+            .iter()
+            .filter(|((_, w), _, _)| w == id)
+            .flat_map(|(_, _, list)| list.quads.iter())
+            .filter(|q| q.tex.is_none() && q.colour == solid)
+            .count()
+    };
+    h.frame(&views);
+    let back = plates(&h, "back");
+    assert_eq!(plates(&h, "front"), back + 1);
+    h.frame(&views[1..]);
+    assert_eq!(plates(&h, "front"), back);
+}
+
 /// A press on a window under another brings it to the front, and a press where two windows
 /// overlap reaches only the one in front.
 #[test]
@@ -1021,4 +1047,48 @@ fn a_canvas_that_takes_the_pointer_reports_the_wheel_and_a_drag_in_its_own_pixel
             "{released:?} {after:?}"
         );
     }
+}
+
+#[test]
+fn a_crowded_tab_bar_lists_full_titles_and_selects_the_page_by_number() {
+    let pages: Vec<_> = (1..=16)
+        .map(|i| {
+            node("group")
+                .with("title", format!("Hunting settings {i}"))
+                .with("children", vec![node("label").with("text", "Options")])
+        })
+        .collect();
+    let views = [view(
+        window(
+            "main",
+            vec![node("tabs").with("id", "pages").with("children", pages)],
+        ),
+        1,
+    )];
+    let mut h = Harness::new();
+    h.layer.ui.size_hint("test.kit", "main", 320.0, 220.0);
+    h.frame(&views);
+    h.frame(&views);
+    let field = controls(&h)[0];
+    let out = h.click(&views, field.x + field.w / 2.0, field.y + field.h / 2.0);
+    assert!(
+        out.is_empty() && h.layer.ui.choosing(),
+        "{out:?} {field:?} {:?}",
+        controls(&h)
+    );
+    let rows: Vec<_> = controls(&h)
+        .into_iter()
+        .filter(|r| r.y > field.bottom())
+        .collect();
+    let row = rows[2];
+    assert_eq!(
+        h.click(&views, row.x + 4.0, row.y + row.h / 2.0),
+        vec![Input::Select {
+            plugin: "test.kit".into(),
+            window: "main".into(),
+            node: "pages".into(),
+            row: 3,
+            column: None,
+        }]
+    );
 }

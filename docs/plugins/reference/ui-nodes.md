@@ -8,7 +8,7 @@ Every node may also have an `id`, a string unique within its window; a node that
 
 | kind | holds nodes | properties |
 |---|---|---|
-| [`window`](#window) | yes | `title`, `width`, `height`, `resizable`, `minimize`, `min_width`, `min_height`, `max_width`, `max_height`, `gap`, `align`, `justify` |
+| [`window`](#window) | yes | `title`, `width`, `height`, `resizable`, `minimize`, `auto_open`, `min_width`, `min_height`, `max_width`, `max_height`, `gap`, `align`, `justify` |
 | [`hud`](#hud) | yes | `anchor`, `width`, `gap`, `align`, `justify` |
 | [`row`](#row) | yes | `grow`, `min_width`, `max_width`, `min_height`, `max_height`, `gap`, `align`, `justify` |
 | [`column`](#column) | yes | `grow`, `min_width`, `max_width`, `min_height`, `max_height`, `gap`, `align`, `justify` |
@@ -41,6 +41,7 @@ A window: the root of a declared tree, with a frame, a title, a close box and, d
 | `height` | a whole number from 0 to 10000 |
 | `resizable` | a boolean |
 | `minimize` | a boolean |
+| `auto_open` | a boolean |
 | `min_width` | a whole number from 0 to 10000 |
 | `min_height` | a whole number from 0 to 10000 |
 | `max_width` | a whole number from 0 to 10000 |

@@ -9,6 +9,8 @@
 -- /tank forcebuff | cancelforcebuff   cast every buff again now (VTank's Force Buff), or stop doing so
 -- /tank status                  what it is doing, and the run's tally
 -- /tank log [n]                 the last n lines of the run's log
+-- /tank trips [n]               recent shop and buffbot visits, including previous logins
+-- /tank traps [clear]           check or clear buff loss spots in this dungeon
 -- /tank set <setting> <value>   change a setting (/tank settings lists them)
 -- /tank route <file>            the route, from the routes folder ("none" for none)
 -- /tank route new [kind]        a new route (circular, linear or once), made in the game:
@@ -25,6 +27,9 @@
 --                               VTank .nav
 -- /tank route new follow        a follow route of the selected character (route add sets whom
 --                               it follows to the selection)
+-- /tank fellow [create <name>]  check the group or create an XP fellowship
+-- /tank join [leader]           ask the selected or named leader for a fellowship invitation
+-- /tank join status | cancel    check or cancel automatic acceptance of that invitation
 -- /tank follow [name]           follow the selected character (or the one named): VTank's FC
 -- /tank jump <heading> <true|false> <ms> [direction]   one jump now
 -- /tank hunt <place>            travel there (walking, portals, recalls), then run the macro; a
@@ -36,11 +41,13 @@
 --                               quest steps: hand an item to a person, pick one up off the ground,
 --                               use one on something (a route waiting for each, see quest.lua)
 -- /tank profile <file>          the loot profile, from the profiles folder ("none" for none)
--- /tank vendor [set [name]]     go to the vendor, sell and buy there, and come back; with set, the
---                               selected vendor (or the nearest of that name) becomes the one it
---                               goes to
+-- /tank vendor                  sell loot, refill supplies, buy notes and return
+-- /tank vendor set|sell|notes    assign the selected merchant, or give its name after the job
+-- /tank notes value [reserve]   buy this denomination from surplus cash (zero switches it off)
 -- /tank buffbot [set [name]]    go to the buffbot, ask it for buffs, and come back; with set, the
 --                               selected player (or the nearest of that name) becomes the buffbot
+-- /tank buffbot status          show the expected buffs and time remaining without asking for buffs
+-- /tank buffbot require active [ranks]    add timed benefits, optionally at their current ranks
 -- /tank sell                    sell and buy at the vendor whose wares are open
 -- /tank lootcontainer           take from the open container what the loot profile takes (VTank's
 --                               "Loot this Container")
@@ -71,14 +78,18 @@ local buffs = require("buffs")
 local recharge = require("recharge")
 local routes = require("routes")
 local vendors = require("vendor")
+local gear = require("gear")
 local fellows = require("fellows")
 local quest = require("quest")
 local bb = require("buffbot")
+local pets = require("pets")
 
 -- The words after /tank route that change the route rather than load one.
 local ROUTE_EDITS = { new = true, add = true, jump = true, pause = true, chat = true, recall = true,
 	checkpoint = true, reverse = true, points = true, save = true, portal = true, talk = true, vendor = true }
 local E = require("engine")
+local patrol = require("patrol")
+local monitor = require("monitor")
 
 metas.E = E
 metas.import = profile.import
@@ -224,22 +235,167 @@ services.offer("set_setting", function(args)
 	assert(type(args) == "table", "set_setting takes { name, value }")
 	local done, why = S.set(tostring(args.name), args.value, false)
 	assert(done, tostring(why))
+	window.sync_setting(S.name(tostring(args.name)))
 	return S.get(tostring(args.name))
 end)
 
+local dirty = false
 local function refresh()
+	dirty = false
 	window.refresh(E)
 end
 
-E.on_state = function()
-	refresh()
+-- A burst of notes or state changes needs only one update to the run log.
+E.on_state = function() dirty = true end
+E.on_note = E.on_state
+local shown_route, shown_at, shown_reverse
+local function show_patrol()
+	local r = E.route
+	if r and (not r.dungeon or E.route_done or patrol.block(game.player.position) ~= r.dungeon) then r = nil end
+	if r ~= shown_route or (r and (r.at ~= shown_at or r.reversed ~= shown_reverse)) then
+		shown_route, shown_at, shown_reverse = r, r and r.at, r and r.reversed
+		if board then board.publish("patrol", patrol.preview(r)) end
+		dirty = true
+	end
 end
-E.on_note = function()
+task.every(250, function()
+	monitor.tick(E)
+	E.retreat.sample(E)
+	show_patrol()
+	if dirty then
+		refresh()
+	end
+end)
+
+services.offer("snapshot", function() return monitor.snapshot(E) end)
+
+E.watching = false
+local retry_export
+local function publish(leaving, periodic)
+	if not E.watching or (not leaving and retry_export and os.clock() < retry_export) then return end
+	local ok, saved = pcall(monitor.write, E, leaving == true, periodic)
+	if ok and saved == "canceled" then return end
+	if ok and saved then
+		if retry_export then E.note("Status export resumed.") end
+		retry_export = nil
+	elseif not leaving then
+		-- One busy write should not end the export. Back off on repeated failures
+		-- so an unavailable folder cannot interrupt the hunt every second.
+		local first = retry_export == nil
+		retry_export = os.clock() + (first and 2 or 61)
+		if first then E.note("Could not write the monitor file. Retrying.") end
+	end
+end
+local function set_export(enabled)
+	if not enabled then monitor.reset() end
+	retry_export, E.watching = nil, enabled
+	publish()
+	window.win:get("watch").value = E.watching
+end
+task.every(1000, function()
+	patrol.traps.sample(E)
+	if window.locate(E) then refresh() end
+	if E.watching then task.spawn(publish, false, true) end
+	window.coverage.refresh(E, window.win)
+end)
+
+-- A manual run, pause, stop or patrol supersedes the delayed start at login.
+local scan, login_timer
+local function cancel_login()
+	if login_timer then
+		task.cancel(login_timer)
+		login_timer = nil
+	end
+end
+
+local function cancel_pending()
+	cancel_login()
+	if E.go then
+		E.go = nil
+		nav.stop()
+		E.note("journey canceled")
+		E.show_status()
+		return "Journey canceled."
+	end
+	if scan then
+		scan = nil
+		E.scan_status = "Scan canceled."
+		return E.scan_status
+	end
+	return false
+end
+
+local function map_dungeon(run_after)
+	E.destination_error = nil
+	if scan then
+		cancel_pending()
+		refresh()
+		return
+	end
+	local here = game.player.position
+	local block = patrol.block(here)
+	if not block or E.running or window.recording or (E.route_edited and E.route and (not E.route.dungeon or E.route.modified)) then
+		E.scan_status = not block and "Enter a dungeon first." or E.running and "Stop Tank before mapping."
+			or window.recording and "Stop recording first." or "Save your edited route first."
+		E.note("%s", E.scan_status)
+		chat.print("[Tank] " .. E.scan_status)
+		refresh()
+		return
+	end
+	cancel_pending()
+	local token, previous = { start = run_after }, E.route
+	scan = token
+	E.scan_status = "Reading dungeon..."
 	refresh()
+	task.spawn(function()
+		task.sleep(0)
+		local function active()
+			return scan == token and not E.running and not window.recording and previous == E.route and not (previous and previous.modified)
+				and patrol.block(game.player.position) == block
+		end
+		local ok, r, why = pcall(patrol.plan, here, active, function(n)
+			if scan ~= token then return end
+			E.scan_status = string.format("Mapping dungeon • %d cells%s", n, token.start and " • Start queued" or "")
+			dirty = true
+		end)
+		if scan ~= token then return end
+		local ready = false
+		if not active() then
+			cancel_pending()
+		elseif not ok or not r then
+			E.scan_status = why or "Could not read this dungeon."
+			E.destination_error = E.scan_status
+			if not ok then E.note("Dungeon scan: %s", tostring(r)) end
+		else
+			E.route_name, E.route_edited = string.format("Patrol %04X", block), true
+			E.set_route(r, E.route_name)
+			E.scan_status = string.format("Patrol ready • %d rooms • Press Start", r.total)
+			ready = S.get("EnableNav")
+			if not ready then E.scan_status = "Patrol ready • Turn on navigation" end
+		end
+		scan = nil
+		if ready and token.start then
+			E.hunt, E.hunt_name, E.hunt_entrance = nil, nil, nil
+			E.scan_status = nil
+			E.on_start()
+		else
+			chat.print("[Tank] " .. E.scan_status)
+		end
+		refresh()
+	end)
 end
 
 -- Start the macro, or resume it where it was paused (`opts` as `E.start` takes them).
 local function start(opts)
+	E.destination_error = nil
+	if scan and not opts and not E.hunt then
+		scan.start = true
+		E.scan_status = "Mapping dungeon • Start queued"
+		refresh()
+		return
+	end
+	cancel_pending()
+	E.scan_status = nil
 	if E.running then
 		E.resume("by you")
 		refresh()
@@ -247,6 +403,12 @@ local function start(opts)
 	end
 	S.load()
 	E.load_files()
+	if E.route and E.route.dungeon and not E.hunt and patrol.block(game.player.position) ~= E.route.dungeon then
+		E.scan_status = "Map this dungeon or choose another route first."
+		E.note("%s", E.scan_status)
+		refresh()
+		return
+	end
 	-- The meta is checked before the macro first acts, as VTank checks it before the macro's own
 	-- work.
 	metas.start()
@@ -255,13 +417,20 @@ local function start(opts)
 end
 E.on_start = start
 
+local function run_here_or_resume()
+	if not E.running then E.hunt, E.hunt_name, E.hunt_entrance = nil, nil, nil end
+	start()
+end
+
 -- VTank's Run Macro switch, as its hotkey works it: run (or resume), or pause the run under way.
 local function toggle()
-	if E.running and not E.paused then
+	if scan and scan.start then
+		cancel_pending()
+		refresh()
+	elseif E.running and not E.paused then
 		E.pause("by you")
 	else
-		E.hunt, E.hunt_name = nil, nil
-		start()
+		run_here_or_resume()
 	end
 end
 
@@ -295,30 +464,6 @@ E.on_files = function()
 	refresh()
 end
 
--- The character's settings come with it; the macro starts by itself if told to.
-on("context.begin", function()
-	monsters.forget()
-	E.forget_kept_log()
-	S.load()
-	E.load_corpse()
-	E.load_files()
-	window.build(E)
-	refresh()
-	if S.get("StartOnLogin") then
-		-- A moment in, so what other plugins type at login is done first.
-		task.after(10000, function()
-			if not E.running then
-				E.note("starting by itself (StartOnLogin)")
-				start()
-			end
-		end)
-	end
-end)
-
-on("context.end", function()
-	E.stop("left the world")
-end)
-
 on("world.object_created", function(e)
 	if E.running then
 		E.object_created(e.id)
@@ -327,6 +472,7 @@ end)
 
 -- An object gone: a kill counted while running, and a ghost forgotten whenever.
 on("world.object_removed", function(e)
+	vendors.forget_pickup(e.id)
 	E.object_removed(e.id)
 end)
 
@@ -340,19 +486,50 @@ end)
 on("chat.line", function(e)
 	fellows.chat_line(e)
 	bb.chat_line(e, fellows.parse_tell)
-	E.corpse_line(tostring(e.text or ""))
+	pets.chat_line(e)
+	E.corpse_line(e)
 end)
 
+-- Total XP changes independently of skill purchases or the source of a gain.
+on("character.xp", function(e)
+	if E.running and e.gained > 0 then E.tally.xp = (E.tally.xp or 0) + e.gained end
+end)
+
+on("character.vital", function(e)
+	recharge.changed(e)
+	if E.running and e.vital == "health" and e.previous and e.current < e.previous then
+		E.hurt_at = os.clock()
+	end
+end)
+
+on("character.enchantment_removed", function(e)
+	patrol.traps.removed(E, e.spell)
+end)
+
+on("session.portal_enter", function() patrol.traps.cancel() end)
+
 on("character.death", function()
+	patrol.traps.cancel()
 	if E.running then
 		E.died()
 	end
 end)
 
--- A portal's name as its destination's: "Portal to Drudge Hideout" and "Drudge Hideout Portal" both
--- name "Drudge Hideout", as the Navigator reads them.
-local function destination_name(portal)
-	return string.match(portal, "^[Pp]ortal [Tt]o (.+)$") or string.match(portal, "^(.+) [Pp]ortal$") or portal
+local destination_name = patrol.destination_name
+
+-- A world may supply no portal table at all. An exact name on one visible
+-- entrance is enough to learn the destination on the first trip.
+local function nearby_portal(text)
+	local pick
+	local want = string.lower(text)
+	for _, o in ipairs(game.world:find({ class = "Portal", within = 60 })) do
+		local name = string.lower(o.name or "")
+		if o.position and (name == want or destination_name(name) == want) then
+			if pick then return nil, "several nearby portals match " .. text end
+			pick = { entrance = { id = o.id, name = o.name, from = o.position } }
+		end
+	end
+	return pick
 end
 
 -- A place as the chat says it: map coordinates, else its cell.
@@ -368,21 +545,21 @@ end
 -- dungeon each portal leads into (by where it sends), the place outdoors each other portal sends
 -- to, and the towns and landmarks; one each for a spot several portals lead to. And the names the
 -- search found that are not exactly it.
-local function named_places(text)
+local function named_places(text, browsing)
 	if nav.search == nil or not host.has("nav.journey") then
 		return {}, {}
 	end
-	local want = string.lower(text)
-	local r = nav.search(want, { portals = true, places = true, kind = { "town", "landmark" }, limit = 50 })
+	local want = destination_name(string.lower(text))
+	local r = nav.search(want, { portals = true, places = true, kind = { "town", "landmark" }, limit = browsing and 24 or 50 })
 	local out, seen, near = {}, {}, {}
-	local function add(name, kind, place, shown)
+	local function add(name, kind, place, shown, portal)
 		local key = kind .. "|" .. (place.ns ~= nil and string.format("%.2f,%.2f", place.ns, place.ew)
 			or string.format("%d:%.0f,%.0f", place.cell or 0, place.x or 0, place.y or 0))
-		if string.lower(name) ~= want then
+		if not browsing and string.lower(name) ~= want then
 			near[name] = true
 		elseif not seen[key] then
 			seen[key] = true
-			table.insert(out, { name = name, kind = kind, place = place, shown = shown })
+			table.insert(out, { name = name, kind = kind, place = place, shown = shown, portal = portal })
 		end
 	end
 	for _, e in ipairs(r.items or {}) do
@@ -391,10 +568,15 @@ local function named_places(text)
 				local to = e.to.ns ~= nil and { ns = e.to.ns, ew = e.to.ew }
 					or { cell = e.to.cell, x = e.to.x, y = e.to.y, z = e.to.z }
 				if to.ns == nil then
-					-- A dungeon is shown by its entrance.
-					add(destination_name(e.name), "dungeon", to, e.from or to)
+					-- A named dungeon covers the map. Its drop is the
+					-- destination only when approaching from outside.
+					to.drop = true
+					add(destination_name(e.name), "dungeon", to, e.from or to, e.name)
 				else
-					add(destination_name(e.name), "destination", to, to)
+					-- Hunting there means inside the dungeon beside it: its portal, of the same
+					-- name, is gone through on arrival when no dungeon beside it is known.
+					to.portal_named = string.lower(destination_name(e.name))
+					add(destination_name(e.name), "destination", to, to, e.name)
 				end
 			end
 		elseif e.at ~= nil then
@@ -402,20 +584,101 @@ local function named_places(text)
 			add(e.name, e.kind, at, at)
 		end
 	end
+	-- Hunting is mostly done inside: a dungeon first, then the rest as the client found them.
+	for i, f in ipairs(out) do f.order = i end
+	table.sort(out, function(a, b)
+		if (a.kind == "dungeon") ~= (b.kind == "dungeon") then return a.kind == "dungeon" end
+		return a.order < b.order
+	end)
 	local others = {}
 	for n in pairs(near) do
 		table.insert(others, n)
 	end
 	table.sort(others)
-	return out, others
+	return out, others, (r.total or 0) > #(r.items or {})
+end
+
+-- The inside of a dungeon whose portal stands at `place` (a landmark named for the dungeon, the
+-- land a portal of the same name leads to, a portal seen there): where a hunt at that place
+-- means to hunt. Answers the place inside and the dungeon's name, or nil.
+local function dungeon_beside(place)
+	if not nav.known_portals or not host.has("nav.journey") or place == nil then return end
+	local near = place.entrance and place.entrance.from or place
+	local ok, list = pcall(nav.known_portals, { near = near, within = 30, limit = 8 })
+	if not ok or type(list) ~= "table" then return end
+	for _, p in ipairs(list) do
+		local to = p.to
+		if p.retired == nil and to and to.ns == nil and to.cell and to.cell % 65536 >= 0x100 then
+			return { cell = to.cell, x = to.x, y = to.y, z = to.z, drop = true }, destination_name(p.name or "")
+		end
+	end
+end
+
+local function find_places(query)
+	local items, _, more = named_places(query, true)
+	-- A world may not publish its portals. Keep a visible entrance
+	-- usable on the first trip, even without a known landing.
+	if #items == 0 then
+		local want = string.lower(query)
+		for _, o in ipairs(game.world:find({ class = "Portal", within = 60, sort = "distance", limit = 32 })) do
+			if o.position and o.name and string.find(string.lower(o.name), want, 1, true) then
+				local entrance = { id = o.id, name = o.name, from = o.position }
+				table.insert(items, { name = destination_name(o.name), kind = "entrance",
+					place = { entrance = entrance }, shown = o.position })
+			end
+		end
+	end
+	local rows = {}
+	for i, f in ipairs(items) do rows[i] = { f.name, f.kind, said_place(f.shown) } end
+	local prompt = #rows == 0 and "No matches" or more and "Type more to narrow the list" or "Select a place"
+	window.show_places(query, items, rows, prompt)
+end
+
+-- Whether the character stands in a dungeon named `want` (lowercase): one a known portal of that
+-- name leads into, or one it went into by a portal of that name.
+local function inside_named(want)
+	local block = patrol.block(game.player.position)
+	if not block then return false end
+	local names = {}
+	local via = E.entrances[block] or (E.hunt_entrance and E.hunt_entrance.block == block and E.hunt_entrance)
+	if via then table.insert(names, via.entrance.name) end
+	if host.has("nav.journey") and nav.known_portals then
+		for _, e in ipairs(nav.known_portals({ landblock = block, limit = 128 })) do
+			if not e.retired and e.name and patrol.block(e.to) == block and patrol.block(e.from) ~= block then
+				table.insert(names, e.name)
+			end
+		end
+	end
+	for _, name in ipairs(names) do
+		if string.lower(destination_name(name)) == want then return true end
+	end
+	return false
+end
+
+-- Several entrances can have the same name. A hunt in the
+-- current dungeon has no reason to choose a different entrance.
+local function current_dungeon(found)
+	local here = game.player.position
+	local block = patrol.block(here)
+	if not block then return end
+	local current
+	for _, f in ipairs(found) do
+		if f.kind == "dungeon" then
+			if f.place.cell == here.cell then return f.place end
+			if patrol.block(f.place) == block then current = current or f.place end
+		end
+	end
+	return current
 end
 
 -- The place a name names, or nil and what to say. A dungeon of the name is taken over a place
 -- outdoors of the same name (a portal to the land beside a dungeon is often named for it); more than
 -- one of the kind taken, or none at all, is said with the places it could be.
-local function place_named(text)
+local function place_named(text, hunting)
 	local found, others = named_places(text)
 	if #found == 0 then
+		local nearby, problem = nearby_portal(text)
+		if nearby or problem then return nearby, problem end
 		if #others == 0 then
 			return nil, "no place named " .. text .. " is known"
 		end
@@ -431,15 +694,22 @@ local function place_named(text)
 			table.insert(dungeons, f)
 		end
 	end
+	local current = hunting and current_dungeon(dungeons)
+	if current then return current end
+	-- Inside a dungeon of this name already, though no journey knows a portal into it: hunt here.
+	if hunting and inside_named(destination_name(string.lower(text))) then
+		local here = game.player.position
+		return { cell = here.cell, x = here.x, y = here.y, z = here.z, drop = true }
+	end
 	local pick = #dungeons > 0 and dungeons or found
 	if #pick == 1 then
-		return pick[1].place
+		return #dungeons == 0 and dungeon_beside(pick[1].place) or pick[1].place
 	end
 	local listed = {}
 	for i, f in ipairs(pick) do
 		listed[i] = string.format("%s (%s) at %s", f.name, f.kind, said_place(f.shown))
 	end
-	return nil, string.format("%s names %d places: %s; give its coordinates instead", text, #pick,
+	return nil, string.format("%s names %d places: %s; use Find to choose one", text, #pick,
 		table.concat(listed, "; "))
 end
 
@@ -447,50 +717,155 @@ end
 -- the name of a dungeon or a place the client knows (`place_named`). Answers nil and what to say
 -- when it is none of them.
 local function hunting_place(words)
-	local rest = table.concat(words, " ", 2)
+	local rest = string.match(table.concat(words, " ", 2), "^%s*(.-)%s*$")
+	if words[1] == "hunt" and string.lower(rest) == "here" then
+		local here = game.player.position
+		if patrol.block(here) then
+			return { cell = here.cell, x = here.x, y = here.y, z = here.z, drop = true }
+		end
+		return nil, "enter a dungeon or use Start to hunt outdoors"
+	end
 	local ns, nsh, ew, ewh = string.match(rest, "^([%d%.]+)%s*([NnSs])[,%s]*([%d%.]+)%s*([EeWw])$")
 	if ns ~= nil then
+		if not tonumber(ns) or not tonumber(ew) then return nil, "check the coordinates" end
 		local n = tonumber(ns) * ((nsh == "S" or nsh == "s") and -1 or 1)
 		local e = tonumber(ew) * ((ewh == "W" or ewh == "w") and -1 or 1)
 		return { ns = n, ew = e }
 	end
 	local cell = string.match(rest, "^0[xX](%x+)$")
 	if cell ~= nil then
+		if #cell > 8 or tonumber(cell, 16) == 0 then return nil, "check the cell id" end
 		return { cell = tonumber(cell, 16) }
 	end
 	local portal = string.match(rest, "^portal%s+(.+)$")
 	if portal ~= nil then
+		local found = named_places(portal)
+		local current = words[1] == "hunt" and current_dungeon(found)
+		if current then return current end
+		if #found == 0 then
+			local nearby, problem = nearby_portal(portal)
+			if nearby or problem then return nearby, problem end
+		end
+		-- Search accepts a short name. The journey requires the actual portal name.
+		if #found == 1 and found[1].portal then portal = found[1].portal end
 		return { portal = portal }
 	end
 	if rest == "lifestone" or rest == "marketplace" then
 		return { recall = rest }
 	end
 	if rest ~= "" then
-		return place_named(rest)
+		return place_named(rest, words[1] == "hunt")
 	end
 	return nil
 end
 
+local function failed_destination(why)
+	E.destination_error = why
+	E.note("%s", why)
+	chat.print("[Tank] " .. string.upper(string.sub(why, 1, 1)) .. string.sub(why, 2) .. ".")
+	refresh()
+end
+
 -- The Tank goes hunting: travel to `place`, then run the macro there.
 local function hunt(place, name)
-	E.hunt, E.hunt_name = place, name
+	cancel_pending()
+	-- A destination beside a dungeon: inside it, when the client knows the way in.
+	if rawget(place, "portal_named") then place = dungeon_beside(place) or place end
+	if E.route and E.route.rooms then
+		-- An automatic circuit belongs to the old hunt. Keep hand-edited routes.
+		E.route, E.route_name, E.route_edited = nil, nil, false
+	end
+	E.hunt, E.hunt_name, E.hunt_entrance = place, name, nil
+	window.hunt_draft = nil
+	if window.destination and window.destination.place ~= place then window.destination = nil end
+	window.win:get("hunt_at").value = name
 	-- A run under way travels there at its next step (a meta's line, say); else the run starts
 	-- by traveling there.
 	E.hunt_due = E.running
+	if E.running and not E.trip and not E.btrip then nav.stop() end
 	start()
 	chat.print("[Tank] Hunting at " .. name .. ".")
 end
+
+-- The character's settings come with it; the macro starts by itself if told to.
+on("context.begin", function(e)
+	if e.context ~= "world" then return end
+	E.route, E.route_name, E.route_edited, E.scan_status = nil, nil, false, nil
+	E.hunt, E.hunt_name, E.hunt_due, E.hunt_entrance = nil, nil, false, nil
+	E.entrances = {}
+	E.destination_error = nil
+	window.hunt_draft, window.destination, window.places = nil, nil, nil
+	bb.reset()
+	patrol.traps.reset()
+	fellows.clear_requests()
+	gear.clear_used()
+	vendors.forget_pickup()
+	monsters.forget()
+	E.forget_kept_log()
+	S.load()
+	E.load_corpse()
+	-- Why the last run stopped for good (and logged out), said once at the next login.
+	local last = store.character.tank_last_stop
+	if last and last.why then
+		chat.print("[Tank] The last run stopped: " .. last.why .. ".")
+		store.character.tank_last_stop = nil
+	end
+	E.load_files()
+	window.build(E)
+	refresh()
+	if S.get("StartOnLogin") then
+		-- A moment in, so what other plugins type at login is done first.
+		login_timer = task.after(10000, function()
+			login_timer = nil
+			if S.get("StartOnLogin") and not E.running and not scan then
+				E.note("starting by itself (StartOnLogin)")
+				local name = S.get("HuntOnLogin")
+				if name == "" then
+					start()
+				else
+					local place, why = hunting_place({ "hunt", name })
+					if place then
+						hunt(place, name)
+					else
+						E.scan_status = "Login hunt skipped • Check the destination"
+						E.note("login hunt skipped: %s", why or name)
+						refresh()
+					end
+				end
+			end
+		end)
+	end
+end)
+
+on("context.end", function()
+	cancel_pending()
+	E.stop("left the world")
+	publish(true)
+	monitor.reset()
+	retry_export, E.watching = nil, false
+	window.clear_session()
+end)
 
 -- Travel to `place` by a journey, the macro stopped: a run's last step (a meta's leaving of a
 -- dungeon), or the player's. The journey is the client's, through portals and by recalls, or by
 -- handing a token back where a person sends the character on (asked first).
 local function go(place, name)
+	cancel_pending()
+	E.destination_error = nil
 	if E.running then
 		E.stop("going to " .. name)
 	end
+	local trip = { name = name }
+	E.go, E.scan_status = trip, nil
+	E.show_status()
 	E.note("going to %s", name)
 	task.spawn(function()
-		local ok, r = E.travel(place, "to " .. name)
+		local function active() return E.go == trip end
+		local ok, r = E.travel(place, "to " .. name, active)
+		if not active() then return end
+		E.go = nil
+		if not ok then E.destination_error = "Could not get to " .. name .. " • " .. tostring(r) end
+		E.show_status()
 		E.note(ok and "arrived at %s" or "did not get to %s: %s", name, tostring(r))
 		E.save_log()
 		refresh()
@@ -524,7 +899,7 @@ end
 
 -- The buffbot trip, now: within the run, or a run for it alone. Answers the line to tell.
 local function buffbot_go(why)
-	local line = bb.start(why)
+	local line = bb.start(why, nil, true)
 	if E.btrip ~= nil and not E.running then
 		start({ btrip_only = true })
 	end
@@ -533,11 +908,12 @@ end
 
 -- Trade with the open vendor by profile, now.
 local function trade_now()
-	if vendor.info() == nil then
+	local shop = vendor.info()
+	if not shop or not shop.id then
 		return "no vendor's wares are open"
 	end
 	task.spawn(function()
-		vendors.trade(E, E.note)
+		vendors.trade(E, E.note, nil, shop.id)
 		refresh()
 	end)
 	return "selling and buying"
@@ -599,6 +975,14 @@ local function export_settings(name, tell)
 	end)
 end
 
+local read_book
+
+local function open_window(id)
+	window.win[id]:show()
+	window.visible(id, true)
+	refresh()
+end
+
 on("ui.clicked", function(e)
 	if e.window == "remote" then
 		-- VTank's remote control: F, CF and FC.
@@ -613,40 +997,120 @@ on("ui.clicked", function(e)
 		refresh()
 		return
 	end
-	if e.window ~= "main" then
+	if not window.win[e.window] then
 		return
 	end
 	local win = window.win
-	if e.id == "loot_container" then
+	if e.id == "setup" or e.id == "editor" or e.id == "activity" then
+		open_window(e.id)
+		return
+	elseif e.id == "places" then
+		local query = win:get("hunt_at").value or ""
+		win:get("place_query").value = query
+		find_places(query)
+		open_window("places")
+		return
+	elseif e.id == "place_hunt" or e.id == "place_go" then
+		local p = window.places
+		local chosen = p and p.items[p.selected]
+		-- A hunt at a portal or a place beside a dungeon is a hunt inside it: the dungeon of the
+		-- same name in the list, or the one a portal standing there leads into.
+		if chosen and e.id == "place_hunt" and chosen.kind ~= "dungeon" then
+			local inside
+			for _, f in ipairs(p.items) do
+				if f.kind == "dungeon" and string.lower(f.name) == string.lower(chosen.name) then
+					inside = f
+					break
+				end
+			end
+			if not inside then
+				local place, name = dungeon_beside(chosen.place)
+				if place then inside = { name = name ~= "" and name or chosen.name, kind = "dungeon", place = place } end
+			end
+			if inside then
+				E.note("hunting inside %s, not at its door", inside.name)
+				chosen = inside
+			end
+		end
+		if chosen then
+			window.destination, window.hunt_draft = not chosen.place.entrance and chosen or nil, chosen.name
+			win:get("hunt_at").value = chosen.name
+			win.places:close()
+			if e.id == "place_go" then go(chosen.place, chosen.name) else hunt(chosen.place, chosen.name) end
+		end
+		return
+	elseif e.id == "edit_route" then
+		win:get("editor_pages").selected = window.ROUTE_PAGE
+		open_window("editor")
+		return
+	elseif e.id == "open_buffs" then
+		win:get("setup_pages").selected = window.BUFFS_PAGE
+		read_book()
+	elseif e.id == "loot_container" then
 		E.note("%s", loot_container())
+	elseif e.id == "map_dungeon" or e.id == "patrol_now" then
+		map_dungeon(e.id == "patrol_now")
+		return
 	elseif e.id == "start" then
-		E.hunt, E.hunt_name = nil, nil
-		start()
+		run_here_or_resume()
 	elseif e.id == "stop" then
+		cancel_pending()
 		E.stop("stopped by you")
 	elseif e.id == "pause" then
+		cancel_pending()
 		E.pause("by you")
 	elseif e.id == "forcebuff" then
 		E.force_buff()
 	elseif e.id == "cancelforcebuff" then
 		E.note("%s", buffs.cancel_force())
-	elseif e.id == "vendor_set" then
-		E.note("%s", vendors.set_vendor(game.selection()))
-		window.build(E)
+	elseif e.id == "vendor_set" or e.id == "vendor_seller" or e.id == "vendor_notes" then
+		local role = e.id == "vendor_set" and "Vendor" or e.id == "vendor_seller" and "SellVendor" or "NoteVendor"
+		E.note("%s", vendors.set_vendor(game.selection(), role))
+		window.sync_setting(role)
+	elseif e.id == "clear:Vendor" or e.id == "clear:SellVendor" or e.id == "clear:NoteVendor" then
+		local role = string.sub(e.id, 7)
+		E.note("%s", vendors.clear(role))
+		window.sync_setting(role)
+	elseif e.id == "vendor_status" then
+		open_window("preview")
+		window.preview.show(E, win, true)
+	elseif e.id == "preview_keep" or e.id == "preview_release" then
+		window.preview.edit(E, win, e.id == "preview_keep")
+	elseif e.id == "preview_refresh" then
+		window.preview.show(E, win)
 	elseif e.id == "vendor_go" then
 		E.note("%s", vendor_go("by you"))
 	elseif e.id == "vendor_trade" then
 		E.note("%s", trade_now())
-	elseif e.id == "buffbot_set" then
+	elseif e.id == "buffbot_set" or e.id == "quick_bot" then
 		E.note("%s", bb.set_buffbot(game.selection()))
-		window.build(E)
+		window.sync_setting("Buffbot")
+	elseif e.id == "clear_bot" then
+		S.set("Buffbot", "")
+		window.sync_setting("Buffbot")
+	elseif e.id == "buffbot_status" then
+		open_window("coverage")
+		window.coverage.refresh(E, win, true)
+		return
+	elseif e.id == "buffbot_learn" or e.id == "coverage_learn" then
+		E.note("%s", bb.learn())
+		window.coverage.refresh(E, win, true)
+	elseif e.window == "coverage" then
+		window.coverage.choose(E, win, e.id)
 	elseif e.id == "buffbot_go" then
 		E.note("%s", buffbot_go("by you"))
 	elseif e.id == "hunt" or e.id == "go" then
 		local text = win:get("hunt_at").value or ""
-		local place, why = hunting_place({ "hunt", text })
+		if e.id == "hunt" and text:match("^%s*$") and patrol.block(game.player.position) then text = "here" end
+		local chosen = window.destination
+		local place, why
+		if chosen and chosen.name == text then
+			place = chosen.place
+		else
+			place, why = hunting_place({ e.id, text })
+		end
 		if place == nil then
-			E.note("%s where? %s", e.id, why or "42.2N 33.8E, 0x019E0140, a dungeon's or a place's name, portal <name>, lifestone or marketplace")
+			failed_destination(why or "enter a place or coordinates like 42.2N 33.8E")
 		elseif e.id == "go" then
 			go(place, text)
 		else
@@ -662,9 +1126,10 @@ on("ui.clicked", function(e)
 		local name = win:get("r_load").value or ""
 		S.set("Route", name)
 		E.route_edited = false
-		E.route_name = nil
+		E.route_name, E.scan_status = nil, nil
 		E.load_files()
-		window.build(E)
+		window.sync_setting("Route")
+		window.refresh_route(E)
 	elseif e.id == "import" then
 		local name = win:get("import_file").value or ""
 		if name ~= "" then
@@ -725,7 +1190,11 @@ on("ui.changed", function(e)
 		end
 		return
 	end
-	if e.window ~= "main" then
+	if not window.win[e.window] then
+		return
+	end
+	if e.id == "place_query" then
+		find_places(e.value or "")
 		return
 	end
 	-- The meta editor's fields: the rule they hold follows (the window built again for a kind).
@@ -752,7 +1221,26 @@ on("ui.changed", function(e)
 		metas.command("/vt log " .. kind .. (e.value == true and " on" or " off"))
 		return
 	end
+	if e.id == "trips" then
+		window.trips = e.value == true
+		refresh()
+		return
+	end
+	if e.id == "watch" then
+		set_export(e.value == true)
+		return
+	end
 	local name = window.changed(e)
+	if e.id == "hunt_at" and (E.destination_error or window.location) then
+		E.destination_error = nil
+		refresh()
+	end
+	if name == "EnableNav" then
+		E.scan_status = nil
+		refresh()
+	elseif name == "Buffbot" or name == "BuffbotMinutes" then
+		refresh()
+	end
 	-- The remote control shown or hidden, and its switches kept with the settings they show.
 	if name == "MiniRemote" or name == "FollowAroundCorners" or name == "TargetLock" then
 		window.build_remote()
@@ -760,7 +1248,7 @@ on("ui.changed", function(e)
 	if name == "Route" or name == "LootProfile" or name == "Meta" then
 		if name == "Route" then
 			E.route_edited = false
-			E.route_name = nil
+			E.route_name, E.scan_status = nil, nil
 		end
 		E.load_files()
 		-- A meta read: its states to set in the window.
@@ -773,7 +1261,7 @@ end)
 
 -- The spell book read for the Buffs page's list, a page a frame, once.
 local reading_book = false
-local function read_book()
+read_book = function()
 	if spells.ready() or reading_book then
 		return
 	end
@@ -789,18 +1277,28 @@ end
 -- The remote control opens with the window, while MiniRemote is on: a window opens only when the
 -- player asks.
 on("ui.opened", function(e)
+	window.visible(e.window, true)
 	if e.window == "main" then
 		window.build_remote()
+		refresh()
+	elseif e.window == "activity" then
+		refresh()
 	end
 end)
 
+on("ui.closed", function(e)
+	window.visible(e.window, false)
+end)
+
 on("ui.selected", function(e)
-	if e.window ~= "main" then
+	if not window.win[e.window] then
 		return
 	end
-	if e.id == "pages" then
-		if e.rows and e.rows[1] == window.BUFFS_PAGE then
+	if e.id == "setup_pages" or e.id == "editor_pages" then
+		if e.id == "setup_pages" and e.rows and e.rows[1] == window.BUFFS_PAGE then
 			read_book()
+		elseif e.id == "editor_pages" and e.rows and e.rows[1] == window.SETTINGS_PAGE then
+			window.refresh_settings()
 		end
 		refresh()
 	else
@@ -856,14 +1354,28 @@ end)
 
 local function tank_command(args, words)
 	local w = words[1]
-	if w == "start" then
-		E.hunt, E.hunt_name = nil, nil
-		start()
-		chat.print("[Tank] Started.")
+	local changed
+	if w == "setup" or w == "edit" or w == "activity" then
+		open_window(w == "edit" and "editor" or w)
+		return
+	elseif w == "patrol" then
+		map_dungeon(words[2] == "start")
+		return
+	elseif w == "monitor" then
+		if words[2] == "on" or words[2] == "off" then
+			set_export(words[2] == "on")
+		end
+		chat.print("[Tank] " .. (E.watching and ("Writing " .. monitor.path())
+			or "Monitor off. /tank monitor on"))
+		return
+	elseif w == "start" then
+		run_here_or_resume()
+		chat.print(scan and "[Tank] Starting when the patrol is ready." or E.running and "[Tank] Started."
+			or "[Tank] Could not start. Check the run log.")
 	elseif (w == "hunt" or w == "go") and words[2] ~= nil then
 		local place, why = hunting_place(words)
 		if place == nil and why ~= nil then
-			chat.print("[Tank] " .. string.upper(string.sub(why, 1, 1)) .. string.sub(why, 2) .. ".")
+			failed_destination(why)
 		elseif place == nil then
 			chat.print("[Tank] /tank " .. w .. " 42.2N 33.8E | 0x019E0140 | <dungeon or place name> | portal <name> | lifestone | marketplace")
 		elseif w == "go" then
@@ -879,11 +1391,13 @@ local function tank_command(args, words)
 		quest_step(quest.parse(words))
 		return
 	elseif w == "stop" then
+		cancel_pending()
 		E.stop("stopped by you")
 		chat.print("[Tank] Stopped.")
 	elseif w == "pause" then
+		local canceled = cancel_pending()
 		E.pause("by you")
-		chat.print("[Tank] Paused.")
+		chat.print("[Tank] " .. (canceled or "Paused."))
 	elseif w == "toggle" then
 		toggle()
 	elseif w == "lootcontainer" then
@@ -893,8 +1407,15 @@ local function tank_command(args, words)
 	elseif w == "cancelforcebuff" then
 		chat.print("[Tank] " .. buffs.cancel_force())
 	elseif w == "status" or w == nil then
-		chat.print(string.format("[Tank] %s%s%s. %s", E.state, E.target and (" on " .. E.target.name) or "",
+		if w == nil then open_window("main") end
+		chat.print(string.format("[Tank] %s%s%s. %s", not E.running and E.scan_status or E.state,
+			E.why_paused and (" (" .. E.why_paused .. ")") or E.target and (" on " .. E.target.name) or "",
 			metas.meta and (", meta " .. tostring(metas.name) .. " in " .. tostring(metas.meta.state)) or "", E.tally_text()))
+	elseif w == "traps" then
+		chat.print("[Tank] " .. patrol.traps.command(E, patrol.block(game.player.position), words[2]))
+		return
+	elseif w == "trips" then
+		E.trips.print(words)
 	elseif w == "log" then
 		local n = tonumber(words[2]) or 10
 		for i = math.max(1, #E.log - n + 1), #E.log do
@@ -914,6 +1435,11 @@ local function tank_command(args, words)
 		local value = table.concat(words, " ", 3)
 		local ok, why = S.set(words[2], value)
 		chat.print(ok and string.format("[Tank] %s = %s", words[2], tostring(S.get(words[2]))) or ("[Tank] " .. why))
+		if not ok then return end
+		changed = S.name(words[2])
+		if S.name(words[2]) == "Route" then
+			E.route_name, E.route_edited, E.scan_status = nil, false, nil
+		end
 		if S.name(words[2]) == "Route" or S.name(words[2]) == "LootProfile" then
 			E.load_files()
 		end
@@ -1002,11 +1528,18 @@ local function tank_command(args, words)
 			monsters.set(name, fields)
 			chat.print("[Tank] " .. name .. ": " .. field .. " " .. value)
 		end
+	elseif w == "fellow" then
+		chat.print("[Tank] " .. fellows.command(words))
+		return
+	elseif w == "join" then
+		chat.print("[Tank] " .. fellows.join(table.concat(words, " ", 2)))
+		return
 	elseif w == "follow" then
 		-- VTank's MiniRemote FC: a follow route of the selected character (or the one named).
 		chat.print("[Tank] " .. follow(table.concat(words, " ", 2)))
 	elseif w == "route" and ROUTE_EDITS[string.lower(words[2] or "")] then
 		chat.print("[Tank] Route: " .. tostring(routes.edit(E, string.lower(words[2]), words)))
+		if string.lower(words[2]) == "save" then changed = "Route" end
 	elseif w == "jump" then
 		local j = routes.jump_of(words, 2)
 		if j == nil then
@@ -1018,57 +1551,109 @@ local function tank_command(args, words)
 			end)
 		end
 	elseif w == "vendor" then
-		if string.lower(words[2] or "") == "set" then
-			-- The selected vendor, or the nearest one in sight of the name given.
-			local name = table.concat(words, " ", 3)
-			local o = name ~= "" and game.world:first({ name = name, sort = "distance" }) or game.selection()
-			chat.print("[Tank] " .. vendors.set_vendor(o))
-		else
+		local roles = { set = "Vendor", supplies = "Vendor", sell = "SellVendor", notes = "NoteVendor" }
+		local cmd = string.lower(words[2] or "")
+		if cmd == "" then
 			chat.print("[Tank] Vendor trip: " .. vendor_go("by a command"))
+		elseif cmd == "status" and not words[3] then
+			window.preview.show(E)
+		elseif cmd == "keep" or cmd == "release" then
+			chat.print("[Tank] " .. vendors.keep(E, table.concat(words, " ", 3), cmd == "keep"))
+		elseif roles[cmd] then
+			local name = table.concat(words, " ", 3)
+			local o = vendors.nearby(name)
+			changed = roles[cmd]
+			chat.print("[Tank] " .. vendors.set_vendor(o, changed))
+		elseif cmd == "clear" and roles[string.lower(words[3] or "set")] and not words[4] then
+			changed = roles[string.lower(words[3] or "set")]
+			chat.print("[Tank] " .. vendors.clear(changed))
+		else
+			chat.print("[Tank] /tank vendor status | /tank vendor [set|sell|notes] [name] | /tank vendor clear [supplies|sell|notes] | /tank vendor keep|release <item>")
 		end
+	elseif w == "notes" then
+		chat.print("[Tank] " .. vendors.notes(not words[4] and words[2], words[3]))
+		window.sync_setting("NoteReserve")
+		changed = "TradeNoteValue"
 	elseif w == "buffbot" then
-		if string.lower(words[2] or "") == "set" then
+		local action = string.lower(words[2] or "")
+		if action == "status" and not words[3] then
+			bb.status()
+		elseif action == "require" then
+			chat.print("[Tank] " .. bb.require_buff(table.concat(words, " ", 3)))
+			window.coverage.refresh(E, window.win, true)
+		elseif action == "learn" and not words[3] then
+			chat.print("[Tank] " .. bb.learn())
+		elseif action == "set" then
 			-- The selected player, or the nearest one in sight of the name given.
 			local name = string.lower(table.concat(words, " ", 3))
-			local o = name ~= "" and game.world:first({ class = "Player", sort = "distance" }, function(p)
-				return string.lower((string.gsub(p.name or "", "^%+", ""))) == name
-			end) or game.selection()
+			local o = game.selection()
+			if name ~= "" then
+				o = game.world:first({ class = "Player", sort = "distance" }, function(p)
+					return string.lower((string.gsub(p.name or "", "^%+", ""))) == name
+				end)
+			end
 			chat.print("[Tank] " .. bb.set_buffbot(o))
-		else
+			changed = "Buffbot"
+		elseif action == "clear" and not words[3] then
+			S.set("Buffbot", "")
+			changed = "Buffbot"
+			chat.print("[Tank] Buffbot cleared.")
+		elseif action == "" then
 			chat.print("[Tank] Buffbot trip: " .. buffbot_go("by a command"))
+		else
+			chat.print("[Tank] /tank buffbot [set [name]|require <spell>|require active [ranks]|learn|status|clear]")
 		end
 	elseif w == "sell" then
 		chat.print("[Tank] " .. trade_now())
 	elseif w == "buy" then
 		local n = tonumber(words[2] or "")
 		if n ~= nil and words[3] ~= nil then
-			chat.print("[Tank] " .. vendors.set_buy(table.concat(words, " ", 3), math.floor(n)))
+			local at = table.find(words, "@")
+			local name = table.concat(words, " ", 3, at and (at - 1) or #words)
+			local source = at and table.concat(words, " ", at + 1) or nil
+			chat.print("[Tank] " .. vendors.set_buy(name, math.floor(n), source))
+			changed = "BuyList"
 		else
 			local held = vendors.held_counts()
 			for _, r in ipairs(vendors.buy_list()) do
-				chat.print(string.format("[Tank] buy %s up to %d (%d held)", r.name, r.count, vendors.held(r.name, held)))
+				chat.print(string.format("[Tank] buy %s up to %d (%d held)%s", r.name, r.count,
+					vendors.held(r.name, held), r.shop and (" at " .. r.shop.name) or ""))
 			end
 		end
 	elseif (w == "route" or w == "profile") and words[2] ~= nil then
-		local name = words[2] == "none" and "" or words[2]
-		S.set(w == "route" and "Route" or "LootProfile", name)
+		local name = words[2] == "none" and "" or table.concat(words, " ", 2)
+		changed = w == "route" and "Route" or "LootProfile"
+		S.set(changed, name)
 		if w == "route" then
+			E.route_name, E.scan_status = nil, nil
 			E.route_edited = false
 		end
 		E.load_files()
 		chat.print("[Tank] " .. (w == "route" and "Route: " or "Loot profile: ") .. (name ~= "" and name or "none"))
 	else
-		chat.print("[Tank] /tank start | pause | stop | toggle | forcebuff | status | log [n] | settings | set <setting> <value> | route <file> | profile <file>")
+		chat.print("[Tank] /tank start | pause | stop | setup | edit | activity | patrol | monitor on/off | toggle | forcebuff | status | log [n] | trips [n] | traps [clear] | settings | set <setting> <value> | route <file> | profile <file> | fellow [create <name>] | join [leader|status|cancel]")
 	end
 	-- What a command changed shows in the window (a meta still being read, once it is read).
-	if w ~= "status" and w ~= "log" and w ~= "settings" and w ~= "monsters" and w ~= "files" and w ~= nil
-		and not (w == "meta" and E.meta_loading()) then
+	if changed == "Route" or changed == "LootProfile" then
+		-- Read the directory and update the file pickers separately from parsing the file.
+		local win = window.win
+		task.after(0, function()
+			if window.win == win then
+				window.sync_setting(changed)
+				refresh()
+			end
+		end)
+		return
+	elseif changed then
+		window.sync_setting(changed)
+	elseif w ~= "start" and w ~= "stop" and w ~= "pause" and w ~= "toggle" and w ~= "status" and w ~= "log" and w ~= "settings" and w ~= "monsters" and w ~= "files" and w ~= "route" and w ~= "hunt" and w ~= nil
+		and w ~= "buy" and w ~= "vendor" and w ~= "sell" and not (w == "meta" and E.meta_loading()) then
 		window.build(E)
 	end
 	refresh()
 end
 
-commands.add("tank", "/tank start | pause | stop | toggle | forcebuff | status | log [n] | settings | set <setting> <value> | route <file> | profile <file> | hunt <place> | go <place> | give <item> to <person> | pickup <item> | useon <item> on <target> | vendor | buffbot | sell | buy", tank_command)
+commands.add("tank", "/tank start | pause | stop | setup | edit | activity | patrol | monitor on/off | toggle | forcebuff | status | log [n] | trips [n] | traps [clear] | settings | set <setting> <value> | route <file> | profile <file> | hunt <place> | go <place> | fellow [create <name>] | join [leader|status|cancel] | give <item> to <person> | pickup <item> | useon <item> on <target> | vendor | buffbot | sell | buy", tank_command)
 
 -- A `/tank` line a meta's chat action or a route's chat waypoint types is answered as the player's
 -- would be (a line a plugin types never reaches its own command).

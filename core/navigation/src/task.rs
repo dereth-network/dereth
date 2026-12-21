@@ -441,13 +441,8 @@ impl<S: NavSource> NavWorld<S> {
                             None => return Some(Self::failed(task, NoPath::NoCell(cell))),
                         }
                     }
-                    Ok(Located::Outdoor(window)) => match self.next_tile(&window, true) {
-                        crate::world::NextTile::ReadBack => {
-                            *budget = budget.saturating_sub(crate::world::READ_BACK_UNITS);
-                            if *budget == 0 {
-                                return None;
-                            }
-                        }
+                    Ok(Located::Outdoor(window)) => match self.next_tile(&window, budget) {
+                        crate::world::NextTile::Pending => return None,
                         crate::world::NextTile::Build(block) => match self.start_tile(block) {
                             Some(f) => task.phase = Phase::BuildTile(block, Box::new(f)),
                             None => self.keep_tile(block, None),

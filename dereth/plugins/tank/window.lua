@@ -1,14 +1,11 @@
--- The Tank's window, in the manner of VTank's: tabs for the run, combat, the monster list, the
--- items (the combat items and the consumables), navigation, the route, looting, vitals, buffing,
--- the vendor, the meta (its rules edited in the game), and the settings (when to stop, the
--- hotkeys, then every setting by name), each a control; and VTank's remote control, a small bar on
--- the screen. Everything a /tank command changes shows here too. Distances show in meters (the
--- settings keep VTank's map units of 240 m).
+-- Compact run controls and independent setup, editing and activity windows.
+-- Distances are shown in meters. Settings keep VTank's map units of 240 m.
 
 local S = require("settings")
 local monsters = require("monsters")
 local spells = require("spells")
 local routes = require("routes")
+local patrol = require("patrol")
 local metas = require("metas")
 local vendors = require("vendor")
 local metaedit = require("metaedit")
@@ -16,7 +13,7 @@ local hotkeys = require("hotkeys")
 local buffs = require("buffs")
 local craft = require("craft")
 
-local W = {}
+local W = { coverage = require("coverage"), preview = require("preview") }
 
 -- The route recorder: on, and where the last point it added stands.
 W.recording = false
@@ -57,10 +54,14 @@ end
 W.PAGES = {
 	{ "Combat", {
 		{ "EnableCombat", "Combat", "toggle" },
+		{ "CombatStyle", "Style", "pick", S.styles },
 		{ "AttackDistance", "Attack range (m)", "metres", { 1, 60, 1 } },
 		{ "ApproachDistance", "Approach range (m)", "metres", { 0, 120, 5 } },
+		{ "UseRangedReach", "Take clear shots before moving", "toggle" },
+		{ "RetreatWhenHurt", "Fall back from danger", "toggle" },
+		{ "AvoidDrops", "Avoid drops", "toggle" },
 		{ "AttackPower", "Power (%)", "number", { 0, 100, 10 } },
-		{ "AutoAttackPower", "Power by damage type", "toggle" },
+		{ "AutoAttackPower", "Auto power and accuracy", "toggle" },
 		{ "UseRecklessness", "Recklessness", "toggle" },
 		{ "UseArcs", "Arcs for bolts", "toggle" },
 		{ "ArcRange", "Arcs from (m)", "metres", { 0, 60, 1 } },
@@ -69,9 +70,9 @@ W.PAGES = {
 		{ "SwitchWandsToDebuff", "Wand to debuff", "toggle" },
 		{ "DoJiggle", "Dodge spells", "toggle" },
 		{ "BreakableTurn", "Look again after turning", "toggle" },
-		{ "DefaultMeleeAttackHeight", "Height (1 high, 3 low)", "number", { 1, 3, 1 } },
+		{ "DefaultMeleeAttackHeight", "Aim", "pick", { { 0, "by armor" }, { 1, "high" }, { 2, "medium" }, { 3, "low" } } },
 		{ "TargetLock", "Attack the selected first", "toggle" },
-		{ "TargetSelectMethod", "Targets", "pick", { { 1, "nearest" }, { 2, "least turn" }, { 3, "turn near, then nearest" } } },
+		{ "TargetSelectMethod", "Targets", "pick", { { 1, "nearest" }, { 2, "least turn" }, { 3, "turn near, then nearest" }, { 4, "melee threats, then wounded" } } },
 		{ "TargetSelectAngleRange", "By turning within (m)", "metres", { 0, 60, 1 } },
 		{ "DebuffEachFirst", "Debuff first", "pick", { { 1, "the target" }, { 2, "its priority" }, { 3, "all" } } },
 		{ "DebuffPrecastSeconds", "Recast debuffs before (s)", "number", { 0, 600, 5 } },
@@ -92,6 +93,7 @@ W.PAGES = {
 		{ "CasterWeapon", "Wand", "text" },
 		{ "Ammo", "Ammo", "text" },
 		{ "Offhand", "Offhand", "text" },
+		{ "AutoShield", "Use a shield with 1h", "toggle" },
 		{ "CraftAmmo", "Craft ammo", "toggle" },
 		{ "CraftMinChance", "Craft at (%)", "number", { 0, 100, 5 } },
 		{ "UseSpecialAmmo", "Special ammo", "pick", { { 0, "none" }, { 1, "Raider" }, { 2, "currency" }, { 3, "both" } } },
@@ -100,6 +102,7 @@ W.PAGES = {
 	} },
 	{ "Nav", {
 		{ "EnableNav", "Navigation", "toggle" },
+		{ "AutoPatrol", "Map dungeon hunts on arrival", "toggle" },
 		{ "Route", "Route", "choice", files_in("routes", ".nav") },
 		{ "NavPriorityBoost", "Walk before fighting", "toggle" },
 		{ "NavCloseStopRange", "Arrived (and follow) within (m)", "metres", { 1, 10, 0.5 } },
@@ -151,6 +154,7 @@ W.PAGES = {
 		{ "RechargeBoostAmount", "Boost by (points)", "number", { 0, 1000, 10 } },
 		{ "ClearLevelBoostFlagOnCast", "Boost ends at another spell", "toggle" },
 		{ "RestWhenIdle", "Rest when idle", "toggle" },
+		{ "SitWhenSafe", "Sit when safe", "toggle" },
 		{ "RefillWornMana", "Refill worn mana", "toggle" },
 		{ "ManaChargesWhenOff", "Refill while stopped", "toggle" },
 		{ "RefillWornMana-Item-ManaPercent", "Refill items under (%)", "number", { 0, 100, 5 } },
@@ -191,18 +195,36 @@ W.PAGES = {
 		{ "Buffbot", "Buffbot", "input" },
 		{ "BuffbotRequest", "Tell it", "input" },
 		{ "BuffbotMinutes", "Go with its buffs under (min)", "number", { 0, 120, 1 } },
+		{ "BuffbotMinimum", "Minimum buffs (0 learns)", "number", { 0, 128, 1 } },
+		{ "WaitForBuffs", "Stay for missing buffs", "toggle" },
+		{ "BuffbotQuietSeconds", "Wait after last buff (s)", "number", { 0, 300, 5 } },
 		{ "BuffbotWaitSeconds", "Wait there for buffs (s)", "number", { 30, 3600, 30 } },
-		{ "BuffbotRetryMinutes", "Ask again after none (min)", "number", { 1, 240, 1 } },
+		{ "BuffbotRetryMinutes", "Retry after (min)", "number", { 1, 240, 1 } },
+		{ "BuffbotWaitMinutes", "Give up waiting after (min)", "number", { 0, 600, 5 } },
 	} },
 	{ "Vendor", {
-		{ "VendorSell", "Sell by the Sell rules", "toggle" },
-		{ "VendorBuy", "Buy the buy list", "toggle" },
-		{ "Vendor", "Vendor", "text" },
+		{ "VendorSell", "Sell by profile", "toggle" },
+		{ "SellNewLootOnly", "New loot only", "toggle", "Only sell items Tank looted from corpses since login" },
+		{ "VendorBuy", "Buy supplies and notes", "toggle" },
+		{ "AutoRestock", "Auto refill", "toggle" },
+		{ "FullRestockTrip", "Full trip on refill", "toggle" },
+		{ "RestockAt", "At or below %", "number", { 0, 90, 5 } },
+		{ "TradeNoteValue", "Note value", "pick", {
+			{ 0, "Off" }, { 250000, "250,000" }, { 200000, "200,000" }, { 150000, "150,000" },
+			{ 100000, "100,000" }, { 75000, "75,000" }, { 50000, "50,000" }, { 25000, "25,000" },
+			{ 20000, "20,000" }, { 15000, "15,000" }, { 10000, "10,000" }, { 5000, "5,000" },
+			{ 1000, "1,000" }, { 500, "500" }, { 100, "100" },
+		} },
+		{ "NoteReserve", "Keep cash", "number", { 0, 2147483647, 5000 } },
+		{ "Vendor", "Supply shop", "text" },
+		{ "SellVendor", "Loot buyer", "text" },
+		{ "NoteVendor", "Note shop", "text" },
 	} },
 	{ "Stop", {
 		{ "StopMacroOnDeath", "Stop when dead", "toggle" },
 		{ "RecoverCorpse", "Go back for the corpse", "toggle" },
 		{ "StopAfterDeaths", "Stop after deaths", "number", { 0, 100, 1 } },
+		{ "LogOutOnGiveUp", "Log out when it stops for good", "toggle" },
 		{ "StopAfterMinutes", "Stop after (min)", "number", { 0, 1440, 15 } },
 		{ "RecallSpell", "Recall spell", "number", { 0, 100000, 1 } },
 		{ "StartOnLogin", "Start at login", "toggle" },
@@ -212,7 +234,7 @@ W.PAGES = {
 		{ "Meta", "Meta file", "choice", files_in("metas", ".met") },
 	}, into = "Meta" },
 	{ "Remote", {
-		{ "MiniRemote", "Remote control (F, CF, FC, C, lock)", "toggle" },
+		{ "MiniRemote", "Show shortcut bar", "toggle" },
 	}, into = "Run" },
 }
 
@@ -250,13 +272,15 @@ local function debuff_keys()
 	return out
 end
 
+local empty_choice = { Route = "No saved route", LootProfile = "No loot profile" }
+
 -- Control ids: "s:<setting>" for a setting; the other pages' own ids are plain.
-local function control(entry)
+local function control(entry, alternate)
 	local name, label, kind, extra = entry[1], entry[2], entry[3], entry[4]
-	local id = "s:" .. name
+	local id = alternate or "s:" .. name
 	local v = S.get(name)
 	if kind == "toggle" then
-		return ui.toggle({ id = id, text = label, value = v == true })
+		return ui.toggle({ id = id, text = label, value = v == true, tooltip = extra })
 	elseif kind == "metres" then
 		return ui.number({ id = id, text = label, value = math.floor(v * 240 * 10 + 0.5) / 10,
 			min = extra[1], max = extra[2], step = extra[3] })
@@ -282,15 +306,24 @@ local function control(entry)
 		if not have then
 			table.insert(options, tostring(v))
 		end
+		if alternate and empty_choice[name] then
+			options[1] = empty_choice[name]
+			if v == "" then v = options[1] end
+		end
 		return ui.choice({ id = id, text = label, options = options, value = tostring(v) })
+	end
+	if name == "Vendor" or name == "SellVendor" or name == "NoteVendor" then
+		if v == "" then v = name == "Vendor" and "Not set" or "Use supply shop" end
+		return ui.label({ id = id, text = v, grow = 1 })
 	end
 	return ui.label({ id = id, text = label .. ": " .. tostring(v) })
 end
 
-local kinds, picks = {}, {}
+local kinds, picks, entries = {}, {}, {}
 for _, page in ipairs(W.PAGES) do
 	for _, entry in ipairs(page[2]) do
 		kinds[entry[1]] = entry[3]
+		entries[entry[1]] = entry
 		if entry[3] == "pick" then
 			picks[entry[1]] = entry[4]
 		end
@@ -345,12 +378,30 @@ local function setting_rows()
 	return rows
 end
 
+-- Only format the visible page of the route. Selections and edits use absolute point numbers.
+local PAGE = 48
+local function route_offset(r)
+	return r and math.min(r.offset or 0, math.max(0, (#r.points - 1) // PAGE * PAGE)) or 0
+end
+
 local function route_rows(E)
+	local route = E.route
+	if not route then return {} end
+	if route.rows then return route.rows end
+	route.offset = route_offset(route)
 	local rows = {}
-	for i, p in ipairs(E.route and E.route.points or {}) do
+	for i = route.offset + 1, math.min(route.offset + PAGE, #route.points) do
+		local p = route.points[i]
 		table.insert(rows, { i, p.kind, routes.describe(p) })
 	end
+	route.rows = rows
 	return rows
+end
+
+local function page_label(r)
+	local offset = route_offset(r)
+	local n = r and #r.points or 0
+	return n == 0 and "No points" or string.format("%d–%d of %d", offset + 1, math.min(offset + PAGE, n), n)
 end
 
 local function route_title(E)
@@ -417,7 +468,10 @@ end
 -- the pack's order; and whether it holds a weapon and a caster, for the auras the Buffs page lists.
 -- A build shows what the last look saw, then looks again: the lists show what the look sees as
 -- soon as it ends, in the same entry for most packs and over a few frames for a large one.
-local pack = { named = {}, weapons = {}, offhands = {}, weapon = false, caster = false }
+local function empty_pack()
+	return { named = {}, weapons = {}, offhands = {}, weapon = false, caster = false }
+end
+local pack, viewing = empty_pack(), {}
 
 -- A look sleeps to the next frame when its entry's time budget runs low.
 local pace = buffs.pace
@@ -425,7 +479,7 @@ local pace = buffs.pace
 -- One look through the pack, answering what `pack` holds.
 local function look_through_pack()
 	pace()
-	local seen = { named = {}, weapons = {}, offhands = {}, weapon = false, caster = false }
+	local seen = empty_pack()
 	local listed = { weapons = {}, offhands = {} }
 	local function add(list, name, key)
 		if not listed[list][key] then
@@ -433,8 +487,8 @@ local function look_through_pack()
 			table.insert(seen[list], name)
 		end
 	end
-	for _, it in ipairs(game.inventory.items()) do
-		pace()
+	for i, it in ipairs(game.inventory.items()) do
+		if i % 16 == 0 then task.checkpoint() end
 		local class = it.class
 		seen.weapon = seen.weapon or class == "MeleeWeapon" or class == "MissileWeapon"
 		seen.caster = seen.caster or class == "WandStaffOrb"
@@ -451,7 +505,7 @@ local function look_through_pack()
 				add("weapons", name, key)
 			end
 			-- A shield is armor worn in the shield's place (its equip places, property 9).
-			local shield = class == "Armor" and (bit32.band(it:int(9) or 0, 0x00200000) ~= 0
+			local shield = class == "Armor" and (bit32.band(it:int(9) or 0, game.slots.shield) ~= 0
 				or string.find(key, "shield", 1, true) ~= nil)
 			if class == "MeleeWeapon" or shield then
 				add("offhands", name, key)
@@ -473,7 +527,7 @@ end
 local function buy_rows()
 	local rows = {}
 	for _, r in ipairs(vendors.buy_list()) do
-		table.insert(rows, { r.name, r.count, select(2, in_pack(r.name)) })
+		table.insert(rows, { r.name, r.count, select(2, in_pack(r.name)), r.shop and r.shop.name or "Default" })
 	end
 	return rows
 end
@@ -685,12 +739,18 @@ local function show_pack()
 			list.selected = nil
 		end
 	end
-	show("items", item_rows())
-	show("consumables", consumable_rows())
-	win:get("buylist").rows = buy_rows()
-	win:get("monster_weapon").options = row_items("weapon")
-	win:get("monster_offhand").options = row_items("offhand")
-	if S.get("BuffItems") and (pack.weapon ~= listed_for.weapon or pack.caster ~= listed_for.caster) then
+	if viewing.setup then
+		show("items", item_rows())
+		task.checkpoint()
+		show("consumables", consumable_rows())
+		win:get("buylist").rows = buy_rows()
+	end
+	if viewing.editor then
+		task.checkpoint()
+		win:get("monster_weapon").options = row_items("weapon")
+		win:get("monster_offhand").options = row_items("offhand")
+	end
+	if viewing.setup and S.get("BuffItems") and (pack.weapon ~= listed_for.weapon or pack.caster ~= listed_for.caster) then
 		if task.budget_left ~= nil and coroutine.isyieldable() then
 			task.sleep(0)
 		end
@@ -716,53 +776,170 @@ local look, look_again = nil, false
 
 -- Look through the pack, in a task, for what the window's lists show of it.
 local function look_at_pack()
+	if not (viewing.setup or viewing.editor) then return end
 	if look ~= nil and coroutine.status(look) ~= "dead" then
 		look_again = true
 		return
 	end
 	look = task.spawn(function()
+		local session = viewing
 		repeat
 			look_again = false
-			pack = look_through_pack()
-			pace()
-			show_pack()
+			local items = look_through_pack()
+			task.checkpoint()
+			if session ~= viewing then return end
+			pack = items
+			if not look_again then show_pack() end
 		until not look_again
 	end)
 end
 
+-- Only Setup and Edit display what the character carries. Opening either one
+-- reads the current pack, even after a long hunt with both windows closed.
+function W.visible(id, open)
+	if id == "main" then W.main_open = open end
+	if id == "coverage" then W.coverage.visible(open) end
+	if id == "preview" and not open then W.preview.close() end
+	if id == "activity" then W.activity_open = open end
+	if (id == "setup" or id == "editor") and viewing[id] ~= open then
+		viewing[id] = open
+		if open then look_at_pack() end
+	end
+end
+
+function W.clear_session()
+	W.main_open, W.location = false, nil
+	patrol.clear_location()
+	W.coverage.visible(false)
+	W.preview.close()
+	viewing, pack, look, look_again = {}, empty_pack(), nil, false
+	W.activity_open, W.hunt_draft, W.trips = false, nil, false
+	W.places, W.destination = nil, nil
+end
+
 -- The pages of the window, built from the settings as they are now.
+local switches = { EnableCombat = "Fight", EnableNav = "Navigate", EnableBuffing = "Buff", EnableLooting = "Loot", SummonPets = "Summon", AutoPatrol = "Map dungeon hunts without a route", StartOnLogin = "Start at login" }
+local function quick(name)
+	return ui.toggle({ id = "quick:" .. name, text = switches[name], value = S.get(name) })
+end
+
+local function dashboard(E)
+	return { id = "main", title = "Tank", width = 44, minimize = true, auto_open = false,
+		ui.row({
+			ui.button({ id = "start", text = "Start", tooltip = "Start or resume" }),
+			ui.button({ id = "pause", text = "Pause" }),
+			ui.button({ id = "stop", text = "Stop" }),
+			ui.label({ id = "state", text = "Stopped", grow = 1 }),
+		}),
+		ui.label({ id = "plan", text = "", width = 43 }),
+		ui.label({ id = "vitals", text = "", width = 43 }),
+		ui.separator({}),
+		ui.row({
+			control({ "CombatStyle", "Style", "pick", S.styles }, "quick:CombatStyle"),
+			quick("SummonPets"),
+		}),
+		ui.row({ quick("EnableCombat"), quick("EnableNav"), quick("EnableBuffing"), quick("EnableLooting") }),
+		ui.row({
+			ui.input({ id = "hunt_at", text = "Hunt at", value = W.hunt_draft or E.hunt_name or S.get("HuntOnLogin"), placeholder = "Name or coords", grow = 1 }),
+			ui.button({ id = "places", text = "Find", tooltip = "Search nearby and known destinations" }),
+			ui.button({ id = "hunt", text = "Hunt", width = 11, tooltip = "Hunt there, or leave blank to hunt this dungeon" }),
+			ui.button({ id = "go", text = "Go", tooltip = "Travel there once" }),
+		}),
+		ui.row({
+			ui.button({ id = "map_dungeon", text = "Map dungeon", tooltip = "Preview a patrol here. Click again to cancel." }),
+			ui.button({ id = "setup", text = "Setup" }),
+			ui.button({ id = "editor", text = "Edit", tooltip = "Monsters, routes, metas and all settings" }),
+			ui.button({ id = "activity", text = "Activity", tooltip = "Activity log and external status" }),
+		}),
+	}
+end
+
+local function places()
+	local p = W.places or {}
+	return { id = "places", title = "Tank places", width = 60, auto_open = false,
+		ui.input({ id = "place_query", text = "Find", value = p.query or "", placeholder = "Dungeon, town or landmark", grow = 1 }),
+		ui.list({ id = "place_matches", columns = { "Place", { title = "Type", width = 12 }, { title = "Location", width = 17 } },
+			rows = p.rows or {}, selected = p.selected, height = 8, grow = 1 }),
+		ui.row({
+			ui.label({ id = "place_hint", text = p.hint or "", grow = 1 }),
+			ui.button({ id = "place_hunt", text = "Hunt", enabled = p.selected ~= nil }),
+			ui.button({ id = "place_go", text = "Go", enabled = p.selected ~= nil, tooltip = "Travel once" }),
+		}),
+	}
+end
+
+-- Keep the exact landing behind each row. Several dungeons can share
+-- a name, and the coordinates in the list describe the entrance.
+function W.select_place(row)
+	local p = W.places
+	if not p then return end
+	local f = p.items[row]
+	p.selected = f and row or nil
+	p.hint = f and f.place.cell and string.format("Landing 0x%08X", f.place.cell)
+		or f and p.rows[row][3] or p.prompt
+	W.win:get("place_hint").text = p.hint
+	W.win:get("place_hunt").enabled = f ~= nil
+	W.win:get("place_go").enabled = f ~= nil
+end
+
+function W.show_places(query, items, rows, prompt)
+	W.places = { query = query, items = items, rows = rows, prompt = prompt }
+	local list = W.win:get("place_matches")
+	list.rows = rows
+	list.selected = nil
+	W.select_place(nil)
+end
+
+local function activity(E)
+	return { id = "activity", title = "Tank activity", width = 62, auto_open = false,
+		ui.row({
+			ui.toggle({ id = "watch", text = "Export status", value = E.watching == true,
+				tooltip = "Write a local JSON file every second while logged in" }),
+			ui.toggle({ id = "trips", text = "Trips", value = W.trips == true,
+				tooltip = "Recent buffbot and shop visits, including previous logins" }),
+			ui.label({ id = "run_meta", text = "", grow = 1 }),
+		}),
+		ui.label({ id = "tally", text = "", width = 56 }),
+		ui.list({ id = "log", columns = { { title = "Time", width = 7 }, "Activity" }, rows = {}, height = 12, grow = 1 }),
+	}
+end
+
 local function pages(E)
 	local guest = guests()
 	local keys = hotkeys.nodes()
 	local out = {
-		ui.group({ title = "Run",
+		ui.group({ title = "Hunt",
+			control({ "TargetSelectMethod", "Targets", "pick", picks.TargetSelectMethod }, "quick:TargetSelectMethod"),
+			control({ "LootProfile", "Loot profile", "choice", files_in("profiles", ".utl") }, "quick:LootProfile"),
+			control({ "Route", "Route", "choice", files_in("routes", ".nav") }, "quick:Route"),
+			quick("AutoPatrol"),
 			ui.row({
-				ui.button({ id = "start", text = "Start", tooltip = "Run the macro, or resume it where it was paused" }),
-				ui.button({ id = "pause", text = "Pause", tooltip = "Pause the run, keeping what it knows" }),
-				ui.button({ id = "stop", text = "Stop" }),
-				ui.label({ id = "state", text = "Stopped", width = 30 }),
+				ui.button({ id = "patrol_now", text = "Map and start here", tooltip = "Stop cancels the scan" }),
+				ui.button({ id = "edit_route", text = "Edit route" }),
+			}),
+			ui.separator({}),
+			ui.label({ id = "bot_status", text = "No buffbot" }),
+			ui.row({
+				ui.button({ id = "quick_bot", text = "Use selected buffbot" }),
+				ui.button({ id = "clear_bot", text = "Clear", enabled = S.get("Buffbot") ~= "", tooltip = "Stop scheduling visits after this trip" }),
+				ui.button({ id = "open_buffs", text = "Buff settings" }),
 			}),
 			ui.row({
-				ui.input({ id = "hunt_at", text = "Hunt at", value = E.hunt_name or "", placeholder = "42.2N 33.8E, 0x019E0140, Tusker Abode, portal <name>, lifestone",
-					grow = 1 }),
-				ui.button({ id = "hunt", text = "Hunt" }),
-				ui.button({ id = "go", text = "Go", tooltip = "Travel there by a journey, the macro stopped" }),
+				ui.input({ id = "quick:BuffbotRequest", text = "Request", value = S.get("BuffbotRequest"), grow = 1 }),
+				ui.number({ id = "quick:BuffbotMinutes", text = "Renew at (min)", value = S.get("BuffbotMinutes"), min = 0, max = 120, step = 1,
+					tooltip = "Visit when buffs have this many minutes left. Zero for manual visits." }),
 			}),
-			ui.row(guest.Run or {}),
-			ui.label({ id = "run_meta", text = metas.meta and string.format("Meta %s, in state %s", tostring(metas.name),
-				tostring(metas.meta.state)) or "No meta", width = 50 }),
-			ui.label({ id = "vitals", text = "", width = 50 }),
-			ui.label({ id = "tally", text = "", width = 50 }),
-			-- The log takes the rest of the page: its time a fixed column, its line the rest.
-			ui.list({ id = "log", columns = { { title = "Time", width = 7 }, "Line" }, rows = {}, height = 10,
-				grow = 1 }),
+			ui.separator({}),
+			quick("StartOnLogin"),
+			ui.input({ id = "s:HuntOnLogin", text = "Hunt at login", value = S.get("HuntOnLogin"), placeholder = "Leave blank to start here" }),
+			table.unpack(guest.Run or {}),
 		}),
 	}
 	for _, page in ipairs(W.PAGES) do
 		if page.into == nil then
 			local nodes = { title = page[1] }
-			for _, entry in ipairs(page[2]) do
-				table.insert(nodes, control(entry))
+			if page[1] ~= "Vendor" then
+				for _, entry in ipairs(page[2]) do table.insert(nodes, control(entry)) end
 			end
 			if page[1] == "Items" then
 				-- The item selected in the game, taken for a slot at a click.
@@ -839,26 +1016,41 @@ local function pages(E)
 					ui.button({ id = "loot_save", text = "Save" }),
 				}))
 			elseif page[1] == "Vendor" then
-				-- The vendor the trip goes to, the trip, a trade at the open vendor, and the buy
-				-- list (the Item Tool's: what to buy up to how many).
 				table.insert(nodes, ui.row({
-					ui.button({ id = "vendor_set", text = "Set the selected vendor" }),
-					ui.button({ id = "vendor_go", text = "Go to the vendor", tooltip = "Sell and buy there, then come back" }),
-					ui.button({ id = "vendor_trade", text = "Sell and buy now", tooltip = "At the vendor whose wares are open" }),
+					ui.label({ text = "Select a merchant.", grow = 1 }),
+					ui.button({ id = "vendor_status", text = "Preview", tooltip = "Review sales and purchases at each stop" }),
+					ui.button({ id = "vendor_go", text = "Start trip", tooltip = "Sell, buy supplies, buy notes and return" }),
+					ui.button({ id = "vendor_trade", text = "Trade here", tooltip = "Sell and buy at the open shop only" }),
 				}))
+				local function assign(role, id)
+					local entry = entries[role]
+					table.insert(nodes, ui.row({
+						ui.button({ id = id, text = "Set " .. string.lower(entry[2]) }),
+						control(entry),
+						ui.button({ id = "clear:" .. role, text = "Clear" }),
+					}))
+				end
+				assign("SellVendor", "vendor_seller")
+				assign("Vendor", "vendor_set")
+				assign("NoteVendor", "vendor_notes")
+				table.insert(nodes, ui.row({ control(entries.VendorSell), control(entries.SellNewLootOnly), control(entries.VendorBuy) }))
+				table.insert(nodes, ui.row({ control(entries.TradeNoteValue), control(entries.NoteReserve) }))
+				table.insert(nodes, ui.separator({}))
+				table.insert(nodes, ui.row({ control(entries.AutoRestock), control(entries.RestockAt), control(entries.FullRestockTrip) }))
 				table.insert(nodes, ui.list({ id = "buylist", columns = { "Buy", { title = "Up to", width = 7 },
-					{ title = "Held", width = 6 } }, rows = buy_rows(), height = 6 }))
+					{ title = "Held", width = 6 }, "Shop" }, rows = buy_rows(), height = 4 }))
 				table.insert(nodes, ui.row({
 					ui.input({ id = "buy_name", text = "Item", value = "", grow = 1 }),
 					ui.number({ id = "buy_count", text = "Up to", value = 10, min = 0, max = 100000, step = 1 }),
 				}))
 				table.insert(nodes, ui.row({
 					ui.button({ id = "buy_set", text = "Set" }),
-					ui.button({ id = "buy_selected", text = "The selected item", tooltip = "Its name in the item field" }),
+					ui.button({ id = "buy_selected", text = "Use selection", tooltip = "Its name in the item field" }),
 					ui.button({ id = "buy_remove", text = "Remove" }),
+					ui.button({ id = "buy_vendor", text = "Set shop", tooltip = "Buy this item at the selected vendor" }),
+					ui.button({ id = "buy_default", text = "Default", tooltip = "Buy this item at your supply shop" }),
 				}))
 			elseif page[1] == "Buffs" then
-				W.BUFFS_PAGE = #out + 1
 				-- VTank's Buffs tab: the buffs kept up, a buff added (a skill not trained, say)
 				-- and one left out.
 				local listed = buff_rows()
@@ -886,8 +1078,10 @@ local function pages(E)
 				}))
 				-- The buffbot the macro asks for buffs, and the trip to it now.
 				table.insert(nodes, ui.row({
-					ui.button({ id = "buffbot_set", text = "Set the selected buffbot" }),
-					ui.button({ id = "buffbot_go", text = "Go to the buffbot", tooltip = "Ask for buffs, then come back" }),
+					ui.button({ id = "buffbot_set", text = "Use selected bot" }),
+					ui.button({ id = "buffbot_learn", text = "Learn buffs", tooltip = "Replace the expected set with this bot's buffs on you now" }),
+					ui.button({ id = "buffbot_status", text = "Check buffs", tooltip = "See time left and choose which buffs to require" }),
+					ui.button({ id = "buffbot_go", text = "Rebuff", tooltip = "Ask for buffs, then come back" }),
 				}))
 			end
 			table.insert(out, ui.group(nodes))
@@ -928,11 +1122,16 @@ local function pages(E)
 				}))
 			elseif page[1] == "Nav" then
 				-- The route, made and changed in the game as VTank's Route tab makes it.
-				W.ROUTE_PAGE = #out + 1
 				table.insert(out, ui.group({ title = "Route",
 					ui.label({ id = "r_title", text = route_title(E) }),
 					ui.list({ id = "r_points", columns = { { title = "#", width = 4 }, { title = "Kind", width = 10 }, "Where, what" },
 						rows = route_rows(E), height = 8 }),
+					ui.row({
+						ui.button({ id = "r_previous", text = "Previous", enabled = route_offset(E.route) > 0 }),
+						ui.label({ id = "r_page", text = page_label(E.route) }),
+						ui.button({ id = "r_next", text = "Next", enabled = E.route ~= nil and route_offset(E.route) + PAGE < #E.route.points }),
+						ui.button({ id = "r_current", text = "Current point", enabled = E.route ~= nil and E.route.at ~= nil }),
+					}),
 					ui.row({
 						ui.button({ id = "r_up", text = "Up" }),
 						ui.button({ id = "r_down", text = "Down" }),
@@ -1003,7 +1202,6 @@ local function pages(E)
 			end
 		end
 	end
-	W.META_PAGE = #out + 1
 	table.insert(out, meta_page(guest, keys))
 	-- When to stop, the hotkeys, then every setting by name, as /tank set changes it, and settings
 	-- profiles read and written.
@@ -1107,15 +1305,52 @@ local function fill_setting(row)
 end
 
 -- Build the window (again): settings read now.
+local displayed_rows
 function W.build(E)
+	displayed_rows = nil
 	E = E or {}
 	log_types = E.LOG_TYPES or {}
-	local selected = W.win and W.win:get("pages").selected or 1
-	W.win = ui.window({ id = "main", title = "Tank", width = 64,
-		ui.tabs({ id = "pages", selected = selected, table.unpack(pages(E)) }),
-	})
+	local setup, editor = {}, {}
+	local edit = { Monsters = true, Route = true, Meta = true, Settings = true }
+	for _, group in ipairs(pages(E)) do
+		local list = edit[group.title] and editor or setup
+		table.insert(list, group)
+		if group.title == "Buffs" then W.BUFFS_PAGE = #list end
+		if group.title == "Route" then W.ROUTE_PAGE = #list end
+		if group.title == "Meta" then W.META_PAGE = #list end
+		if group.title == "Settings" then W.SETTINGS_PAGE = #list end
+	end
+	-- A rebuild keeps the selected page in each window. Every control has one
+	-- owner, even when another window has a shortcut for the same setting.
+	local function tabs(id, title, list)
+		local selected = W.win and W.win:get(id .. "_pages").selected or 1
+		return { id = id, title = title, width = 64, auto_open = false,
+			ui.tabs({ id = id .. "_pages", max_width = 76, max_height = 22, selected = selected, table.unpack(list) }),
+		}
+	end
+	local windows, owners = {}, {}
+	local function index(win, nodes)
+		for _, node in ipairs(nodes) do
+			if node.id then owners[node.id] = win end
+			if #node.children > 0 then index(win, node.children) end
+		end
+	end
+	for _, tree in ipairs({ dashboard(E), places(), tabs("setup", "Tank setup", setup),
+		tabs("editor", "Tank editor", editor), activity(E), W.coverage.tree(), W.preview.tree() }) do
+		local win = ui.window(tree)
+		windows[tree.id] = win
+		index(win, tree)
+	end
+	function windows:get(id)
+		return assert(owners[id], "unknown control " .. id):get(id)
+	end
+	function windows:has(id)
+		return owners[id] ~= nil
+	end
+	W.win = windows
+	W.coverage.refresh(E, windows, true)
 	if chosen.points ~= nil then
-		W.win:get("r_points").selected = chosen.points
+		W.refresh_route(E)
 	end
 	if chosen.monsters ~= nil then
 		W.win:get("monsters").selected = chosen.monsters
@@ -1127,6 +1362,57 @@ function W.build(E)
 	end
 	W.build_remote()
 	look_at_pack()
+end
+
+-- Keep an open editor (and unsaved text in it) intact when a command changes one setting.
+function W.sync_setting(name)
+	if not name then return end
+	local win = W.win
+	if name == "BuyList" then
+		local list = win:get("buylist")
+		chosen.buylist, list.selected = nil, nil
+		list.rows = buy_rows()
+	end
+	local id = "s:" .. name
+	if win:has(id) then
+		local entry = entries[name]
+		local field = win:get(id)
+		local options
+		if entry then
+			local node = control(entry)
+			if kinds[name] == "text" then
+				field.text = node.text
+			else
+				if kinds[name] == "choice" then
+					options = node.options
+					field.options = options
+				end
+				field.value = node.value
+			end
+		else
+			field.value = S.get(name)
+		end
+		if win:has("quick:" .. name) then
+			local short = win:get("quick:" .. name)
+			if empty_choice[name] then
+				if name == "Route" then win:get("r_load").options = options end
+				options[1] = empty_choice[name]
+				short.options = options
+				short.value = S.get(name) == "" and options[1] or S.get(name)
+			else
+				short.value = field.value
+			end
+		end
+	end
+	if name == "MiniRemote" or name == "FollowAroundCorners" or name == "TargetLock" then
+		W.build_remote()
+	end
+	if chosen.all or win:get("editor_pages").selected == W.SETTINGS_PAGE then W.refresh_settings() end
+end
+
+function W.refresh_settings()
+	W.win:get("all").rows = setting_rows()
+	if chosen.all then fill_setting(chosen.all) end
 end
 
 -- VTank's remote control (its Virindi HUDs' VTank Remote Control), shown while MiniRemote is on: F
@@ -1161,12 +1447,30 @@ function W.refresh_route(E)
 	end
 	win:get("r_title").text = route_title(E)
 	local rows = route_rows(E)
-	win:get("r_points").rows = rows
-	if chosen.points ~= nil and rows[chosen.points] == nil then
+	local r = E.route
+	local offset = route_offset(r)
+	if displayed_rows ~= rows then
+		win:get("r_points").rows = rows
+		win:get("r_page").text = page_label(r)
+		win:get("r_previous").enabled = offset > 0
+		win:get("r_next").enabled = r ~= nil and offset + PAGE < #r.points
+		displayed_rows = rows
+	end
+	win:get("r_current").enabled = r ~= nil and r.at ~= nil
+	if chosen.points ~= nil and rows[chosen.points - offset] == nil then
 		chosen.points = nil
 	end
-	win:get("r_points").selected = chosen.points
+	win:get("r_points").selected = chosen.points and (chosen.points - offset)
 	win:get("r_record").value = W.recording
+end
+
+-- Only the open, idle window needs a location hint. A player
+-- can walk away from the drop without starting the macro.
+function W.locate(E)
+	local location = W.main_open and not E.running and not E.go and patrol.location() or nil
+	if location == W.location then return false end
+	W.location = location
+	return true
 end
 
 -- The run page's live lines.
@@ -1175,7 +1479,7 @@ function W.refresh(E)
 	if win == nil then
 		return
 	end
-	local page = win:get("pages").selected or 1
+	local page = win:get("editor_pages").selected or 1
 	if page == W.ROUTE_PAGE then
 		W.refresh_route(E)
 	end
@@ -1187,15 +1491,61 @@ function W.refresh(E)
 		win:get("meta_rules").rows = metaedit.rows(metas.file, m and m.state, m and m.ran)
 		win:get("meta_rules").selected = metaedit.chosen_row()
 	end
-	if page ~= 1 then
-		return
+	local bot = S.get("Buffbot")
+	local check = E.buff_check
+	local coverage = check and check.expected > 0 and string.format(" • %d/%d ready", check.ready, check.expected) or ""
+	win:get("bot_status").text = bot ~= "" and ("Buffbot • " .. bot .. (S.get("BuffbotMinutes") <= 0 and " • Manual visits" or coverage)) or "No buffbot selected"
+	win:get("clear_bot").enabled = bot ~= ""
+	local route = E.route
+	W.locate(E)
+	local local_hunt = W.location and (win:get("hunt_at").value or ""):match("^%s*$")
+	win:get("hunt").text = local_hunt and "Hunt here" or "Hunt"
+	local plan = W.location or "Start here or choose a destination"
+	if route and route.covered and not route.modified then
+		plan = string.format("%s • %d / %d rooms", E.route_name or "Patrol", route.visited, route.total)
+	elseif route then
+		plan = route.kind == "follow" and E.route_words(route)
+			or string.format("%s • %d / %d", E.route_name or S.get("Route") ~= "" and S.get("Route") or "Route",
+				route.at or 1, #route.points)
 	end
-	win:get("run_meta").text = m and string.format("Meta %s, in state %s", tostring(metas.name), tostring(m.state)) or "No meta"
-	win:get("state").text = E.state .. (E.target and (" " .. E.target.name) or "")
+	if E.running and route and route.dungeon and E.route_done then
+		plan = "Patrol blocked • Staying here"
+	elseif route and route.detours then
+		plan = plan .. " • Detours " .. route.detours
+	end
+	if E.trip then
+		local trip = E.trip
+		plan = string.format("%s %d/%d • %s • %s", trip.stock and "Refill" or "Vendor", trip.at,
+			#trip.stops, trip.action or trip.stage, trip.vendor.name)
+	elseif E.btrip then
+		plan = "Buffbot • " .. E.btrip.stage .. coverage .. (coverage == "" and " • " .. E.btrip.bot.name or "")
+	elseif E.corpse then
+		plan = string.format("Corpse recovery • %d left", 1 + #E.corpse.earlier)
+	elseif E.hunt_due and E.hunt_name then
+		plan = "Travel to " .. E.hunt_name
+	end
+	if E.why_paused then
+		plan = "Paused • " .. E.why_paused
+	elseif E.running and next(E.paused_domains) then
+		plan = "World restrictions • " .. tostring(next(E.paused_domains)) .. " paused"
+	elseif E.running and E.target and E.target.reason then
+		plan = plan .. " • " .. E.target.reason
+	end
+	win:get("plan").text = E.destination_error or E.go and ("Go to " .. E.go.name)
+		or E.state == "Waiting for enemies" and E.route and E.route.wait_reason
+		or (not E.running or E.state == "Mapping") and E.scan_status or plan
+	win:get("state").text = E.go and "Traveling" or E.state .. (E.target and (" " .. E.target.name) or "")
 	win:get("vitals").text = E.vitals_text()
+	if not W.activity_open then return end
+	win:get("watch").value = E.watching == true
+	win:get("run_meta").text = m and string.format("Meta %s • %s", tostring(metas.name), tostring(m.state)) or "No meta"
 	local t = E.tally
 	win:get("tally").text = string.format("Kills %d  Deaths %d  Looted %d  Kept %d  Stuck %d  Buffs %d", t.kills,
 		t.deaths, t.looted, t.kept, t.stuck, t.buffs or 0)
+	if W.trips then
+		win:get("log").rows = E.trips.rows()
+		return
+	end
 	local rows = {}
 	for i = math.max(1, #E.log - 99), #E.log do
 		local time, line = string.match(E.log[i], "^%s*(%S+)%s(.*)$")
@@ -1206,10 +1556,7 @@ end
 
 -- The item selected in the game taken for a slot (`Weapon`, `Bow`, `Wand`, `Ammo`): answers the
 -- line to log.
-local function ammo(it)
-	local n = string.lower(it.name or "")
-	return it.class == "MissileWeapon" and (n:find("arrow") or n:find("bolt") or n:find("quarrel") or n:find("dart")) ~= nil
-end
+local ammo = craft.is_ammo
 
 function W.use_selected(slot)
 	local it = game.selection()
@@ -1246,12 +1593,28 @@ end
 -- A control changed: the setting it stands for takes the new value. Answers the setting's name
 -- when it was one. The filter of the settings list narrows it as it is typed.
 function W.changed(e)
+	if e.id == "hunt_at" then
+		W.hunt_draft = e.value
+		W.destination = nil
+		return nil
+	end
 	if e.id == "all_filter" then
 		W.filter = tostring(e.value or "")
 		chosen.all = nil
 		W.win:get("all").rows = setting_rows()
 		W.win:get("all").selected = nil
 		return nil
+	end
+	local shortcut = string.match(e.id or "", "^quick:(.+)$")
+	if shortcut and not switches[shortcut] then
+		local value = e.value == empty_choice[shortcut] and "" or e.value
+		W.win:get("s:" .. shortcut).value = value
+		return W.changed({ id = "s:" .. shortcut, value = value })
+	end
+	if shortcut and switches[shortcut] then
+		S.set(shortcut, e.value == true)
+		W.win:get("s:" .. shortcut).value = S.get(shortcut)
+		return shortcut
 	end
 	local name = string.match(e.id or "", "^s:(.+)$")
 	if name == nil then
@@ -1268,6 +1631,10 @@ function W.changed(e)
 		end
 	end
 	S.set(name, value)
+	if switches[name] then W.win:get("quick:" .. name).value = S.get(name) end
+	if name == "TargetSelectMethod" or name == "CombatStyle" or name == "BuffbotRequest" or name == "BuffbotMinutes" or empty_choice[name] then
+		W.win:get("quick:" .. name).value = e.value == "" and empty_choice[name] or e.value
+	end
 	return name
 end
 
@@ -1275,8 +1642,14 @@ end
 function W.selected(E, e)
 	local win = W.win
 	local row = e.rows and e.rows[1]
-	if e.id == "r_points" then
-		chosen.points = row
+	if e.id == "preview_rows" then
+		W.preview.select(E, win, row)
+	elseif e.id == "coverage_spells" then
+		W.coverage.select(E, win, row)
+	elseif e.id == "place_matches" then
+		W.select_place(row)
+	elseif e.id == "r_points" then
+		chosen.points = row and row + route_offset(E.route)
 	elseif e.id == "monsters" then
 		chosen.monsters = row
 		fill_monster(row)
@@ -1503,15 +1876,16 @@ function W.clicked(E, e)
 		chosen.monsters = select(2, monsters.find(name))
 		W.rebuild = true
 		return "monster row " .. name .. " saved"
-	elseif id == "buy_set" or id == "buy_remove" then
+	elseif id == "buy_set" or id == "buy_remove" or id == "buy_vendor" or id == "buy_default" then
 		local name = win:get("buy_name").value or ""
 		if name == "" then
 			return "name the item first"
 		end
 		local count = id == "buy_remove" and 0 or math.floor(tonumber(win:get("buy_count").value) or 0)
-		chosen.buylist = nil
-		W.rebuild = true
-		return vendors.set_buy(name, count)
+		local source = id == "buy_vendor" and "" or id == "buy_default" and "default" or nil
+		local line = vendors.set_buy(name, count, source)
+		W.sync_setting("BuyList")
+		return line
 	elseif id == "buy_selected" then
 		local it = game.selection()
 		if it == nil then
@@ -1527,10 +1901,19 @@ function W.clicked(E, e)
 		chosen.monsters = nil
 		W.rebuild = true
 		return "monster row " .. name .. " removed"
+	elseif id == "r_previous" or id == "r_next" or id == "r_current" then
+		local r = E.route
+		if not r then return end
+		chosen.points = id == "r_current" and r.at or nil
+		r.offset = chosen.points and (chosen.points - 1) // PAGE * PAGE
+			or math.max(0, route_offset(r) + (id == "r_next" and PAGE or -PAGE))
+		r.rows = nil
+		return nil
 	elseif id == "r_up" or id == "r_down" then
 		local j = routes.move(E, chosen.points, id == "r_up" and -1 or 1)
 		if j ~= nil then
 			chosen.points = j
+			E.route.offset = (j - 1) // PAGE * PAGE
 		end
 		return nil
 	elseif id == "r_remove" then
@@ -1616,8 +1999,9 @@ function W.clicked(E, e)
 		for w in string.gmatch(name, "%S+") do
 			table.insert(words, w)
 		end
-		W.rebuild = true
-		return "route: " .. tostring(routes.edit(E, "save", words))
+		local line = routes.edit(E, "save", words)
+		W.sync_setting("Route")
+		return "route: " .. tostring(line)
 	elseif string.sub(id, 1, 3) == "vt:" then
 		W.vt = "/vt " .. string.sub(id, 4)
 		return nil

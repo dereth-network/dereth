@@ -678,6 +678,15 @@ fn the_hosts_dialog_for_a_file_is_drawn_in_the_games_frame_beside_the_plugins_an
 /// The Tank sample read from its folder, active before the world (the fixture has no character)
 /// and asking nothing of the host's movement, with a few lines in its log.
 fn tank_host() -> PluginHost {
+    // These captures check layout. Give the same inputs to the same frame
+    // on a loaded machine, without a delay for the host's share of a frame.
+    #[derive(Debug)]
+    struct LayoutClock;
+    impl dereth_plugin_host::VmClock for LayoutClock {
+        fn now(&self) -> std::time::Duration {
+            std::time::Duration::ZERO
+        }
+    }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/tank");
     let mut files = std::collections::BTreeMap::new();
     let mut stack = vec![root.clone()];
@@ -713,6 +722,50 @@ fn tank_host() -> PluginHost {
     main.extend_from_slice(
         b"\nfor i = 1, 14 do E.note(\"a line of the run's log, number %d, longer than the others\", i) end\nwindow.refresh(E)\n",
     );
+    main.extend_from_slice(br#"
+local t = { bot = { name = "Town Mage" }, landed = { true, true } }
+E.trips.buffs(t, "waiting before retry", { ready = 2, expected = 3, missing = "Armor Self I" }, true)
+E.trips.receipt("Village Healer", {}, { "5 Stamina Tincture" }, 335144, 334369)
+E.trips.receipt("Town Broker", {}, { "1 Trade Note (250,000)" }, 334369, 46869)
+S.set("SellVendor", "Sedor Wystan", false)
+S.set("SellNewLootOnly", true, false)
+S.set("Vendor", "Thelnoth Cort the Healer", false)
+S.set("NoteVendor", "Getram", false)
+S.set("BuyList", "Stamina Tincture=25", false)
+S.set("TradeNoteValue", 250000, false)
+S.set("NoteReserve", 40000, false)
+-- The character's pack and settings are unavailable before login.
+vendors.vendor = function(role) return { name = S.get(role or "Vendor") } end
+vendors.buy_list = function() return { { name = "Stamina Tincture", count = 25 } } end
+vendors.coins = function() return 335144 end
+patrol.location = function() return "Tusker Barracks \u{2022} At the drop" end
+vendors.held_counts = function() return { ["stamina tincture"] = 5 } end
+vendors.kept_names = function() return {} end
+vendors.sale_preview = function()
+    return { Sell = { ["Rusty Dagger"] = 2 }, Keep = { ["Long Sword"] = 1 },
+        Refused = {}, ["Not new"] = { ["Rusty Dagger"] = 1 } }, 2
+end
+on("ui.clicked", function(e)
+    if e.id ~= "buffbot_status" then return end
+    local plan = { required = { 1, 2 }, buffs = {
+        { category = 1, name = "Blade Protection Other VI" },
+        { category = 2, name = "Impregnability Other VI" },
+        { category = 3, name = "Strength Other VI" },
+    } }
+    local t = { bot = { name = "Town Mage" }, stage = "holding", plan = plan }
+    -- A server-applied set long enough to scroll, with a double-digit count.
+    local check = require("buffcheck")
+    local report = check.report
+    local effects = { { category = 2, name = "Impregnability Other VI", beneficial = true, remaining = 1261 } }
+    for i, name in ipairs({ "Acid Protection", "Arcane Enlightenment", "Armor", "Bludgeoning Protection",
+        "Cold Protection", "Coordination", "Endurance", "Fire Protection", "Focus",
+        "Lightning Protection", "Piercing Protection", "Quickness" }) do
+        table.insert(effects, { category = i + 3, name = name .. " Other VI", beneficial = true, remaining = 1200 + i })
+    end
+    check.report = function(engine, _, items, active) return report(engine, effects, items, active) end
+    window.coverage.choose({ btrip = t }, window.win, "coverage_active")
+end)
+"#);
     files.insert("main.lua".into(), main);
     let config = HostConfig::new(
         "dereth-desktop",
@@ -732,54 +785,142 @@ fn tank_host() -> PluginHost {
             }],
         }),
         Box::new(MemoryStorage::default()),
-    );
+    )
+    .with_vm_clock(Box::new(LayoutClock));
     host.load_all();
     host
 }
 
-/// The Tank's window is drawn whole on the screen under each interface, on its Run, Combat, Items,
-/// Nav, Route, Loot, Vitals, Vendor and Meta pages; on a screen too short for its Vitals page, the
-/// page scrolls through it under its row of tabs (under Horizon, which draws everything smaller on
-/// a short screen, the page fits).
+/// Open the Tank's controls, places, setup, editor and log from the main window. Each fits
+/// on screen. On a short display the Vitals controls scroll beneath the page picker.
 /// Behaviour: plugins.ui.with-tabs-only-the-pages-content-scrolls
 #[test]
 fn the_tanks_window_is_drawn_on_its_pages_under_each_interface_and_scrolls_on_a_short_screen() {
     let _gpu = gpu_lock();
-    // The pages shown, and each one's place among the window's tabs.
+    use dereth_plugin_host::UiInput;
+    const TANK: &str = "network.dereth.tank";
     let pages = [
-        ("run", 1),
-        ("combat", 2),
-        ("items", 4),
-        ("nav", 5),
-        ("route", 6),
-        ("loot", 7),
-        ("vitals", 8),
-        ("vendor", 10),
-        ("meta", 11),
+        ("run", "main", 0),
+        ("vitals", "setup", 6),
+        ("places", "places", 0),
+        ("hunt", "setup", 1),
+        ("combat", "setup", 2),
+        ("items", "setup", 3),
+        ("nav", "setup", 4),
+        ("loot", "setup", 5),
+        ("buffs", "setup", 7),
+        ("coverage", "coverage", 0),
+        ("vendor", "setup", 8),
+        ("preview", "preview", 0),
+        ("monsters", "editor", 1),
+        ("route", "editor", 2),
+        ("meta", "editor", 3),
+        ("settings", "editor", 4),
+        ("activity", "activity", 0),
+        ("trips", "activity", 0),
     ];
     for interface in [Interface::Modern, Interface::Classic, Interface::Horizon] {
-        for (screen, shown) in [((800, 600), &pages[..]), ((800, 360), &pages[6..7])] {
+        for (screen, shown) in [((800, 600), &pages[..]), ((800, 360), &pages[..3])] {
             let mut app = gameplay_at(tank_host(), interface == Interface::Classic, screen);
             if interface != Interface::Modern {
                 choose(&mut app, interface);
             }
-            for &(page, at) in shown {
-                hook(&mut app)
-                    .host
-                    .ui_input(
-                        "network.dereth.tank",
-                        "main",
-                        dereth_plugin_host::UiInput::Select {
-                            node: "pages".into(),
-                            rows: vec![at],
-                            column: None,
-                        },
-                    )
-                    .expect("the page is chosen");
+            let mut previous = "main";
+            for &(page, id, at) in shown {
+                if id != previous {
+                    if previous != "main" {
+                        hook(&mut app)
+                            .host
+                            .ui_input(TANK, previous, UiInput::Close)
+                            .expect("close the previous window");
+                    }
+                    let (parent, button) = match id {
+                        "coverage" => ("setup", "buffbot_status"),
+                        "preview" => ("setup", "vendor_status"),
+                        _ => ("main", id),
+                    };
+                    hook(&mut app)
+                        .host
+                        .ui_input(
+                            TANK,
+                            parent,
+                            UiInput::Click {
+                                node: button.into(),
+                            },
+                        )
+                        .expect("open the window");
+                    app.frame();
+                    previous = id;
+                }
+                if page == "trips" {
+                    hook(&mut app)
+                        .host
+                        .ui_input(
+                            TANK,
+                            "activity",
+                            UiInput::Change {
+                                node: "trips".into(),
+                                value: true.into(),
+                            },
+                        )
+                        .expect("show the character's trips");
+                    app.frame();
+                }
+                if at != 0 {
+                    hook(&mut app)
+                        .host
+                        .ui_input(
+                            TANK,
+                            id,
+                            UiInput::Select {
+                                node: format!("{id}_pages"),
+                                rows: vec![at],
+                                column: None,
+                            },
+                        )
+                        .expect("the page is chosen");
+                }
                 for _ in 0..4 {
                     app.frame();
                 }
-                let window = panel(&app, "Tank");
+                if id == "main" {
+                    let host = &hook(&mut app).host;
+                    let tree = host.window(TANK, "main").unwrap().tree.dump();
+                    assert!(
+                        tree.contains("Tusker Barracks • At the drop")
+                            && tree.contains("Hunt here"),
+                        "{interface:?} dungeon start: {tree} {:?}",
+                        host.console(TANK)
+                    );
+                }
+                if id == "coverage" {
+                    let host = &hook(&mut app).host;
+                    let tree = host.window(TANK, "coverage").unwrap().tree.dump();
+                    assert!(
+                        tree.contains("Require 12 active") && tree.contains("With ranks"),
+                        "{interface:?} active buffs: {tree} {:?}",
+                        host.console(TANK)
+                    );
+                }
+                if id == "preview" {
+                    let host = &hook(&mut app).host;
+                    let tree = host.window(TANK, "preview").unwrap().tree.dump();
+                    assert!(
+                        tree.contains("20 Stamina Tincture") && tree.contains("Not new"),
+                        "{interface:?} shop preview: {tree} {:?}",
+                        host.console(TANK)
+                    );
+                }
+                let title = if id == "main" {
+                    "Tank".to_string()
+                } else if id == "coverage" {
+                    "Tank buff coverage".to_string()
+                } else if id == "preview" {
+                    "Tank vendor preview".to_string()
+                } else {
+                    format!("Tank {id}")
+                };
+                let window = panel(&app, &title);
                 let short = screen.1 < 600;
                 let shot = format!(
                     "tank-{}-{page}{}",
@@ -795,8 +936,34 @@ fn the_tanks_window_is_drawn_on_its_pages_under_each_interface_and_scrolls_on_a_
                     "{interface:?} {page}: the Tank's window is on the screen: {:?}",
                     window.rect
                 );
+                if id == "main" {
+                    for destination in ["Tusker Barracks", ""] {
+                        hook(&mut app)
+                            .host
+                            .ui_input(
+                                TANK,
+                                id,
+                                UiInput::Change {
+                                    node: "hunt_at".into(),
+                                    value: destination.into(),
+                                },
+                            )
+                            .expect("edit the destination");
+                        for _ in 0..4 {
+                            app.frame();
+                        }
+                        let tree = hook(&mut app).host.window(TANK, id).unwrap().tree.dump();
+                        assert_eq!(tree.contains("Hunt here"), destination.is_empty());
+                        let after = panel(&app, &title).rect;
+                        assert!(
+                            (after.2 - w).abs() < 0.5,
+                            "{interface:?}: changing the hunt button moved the right edge from {w} to {}",
+                            after.2
+                        );
+                    }
+                }
                 // Horizon draws its whole interface smaller on a short screen, so the page fits.
-                if short && interface != Interface::Horizon {
+                if short && page == "vitals" && interface != Interface::Horizon {
                     // The body scrolls: a list as wide as the window's body, its rows its controls.
                     let scrolling = app.kit_controls().lists.iter().any(|l| {
                         l.area.x >= x - 0.5

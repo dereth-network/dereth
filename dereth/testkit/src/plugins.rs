@@ -58,7 +58,7 @@ use dereth_client_net::client_session::testing::capture::{peer, Datagram};
 use dereth_client_net::client_session::{SessionEvent, SessionState};
 use dereth_client_runtime::frame_hook::{
     claim_line, outcomes_of, ExtensionCommand, HookFrame, NavKey, NavRequest, Outcome, Places,
-    SessionFacts, SessionPhase, SessionRequest, StreamPlaces, WireMessage, WorldLight,
+    ScreenFacts, SessionFacts, SessionPhase, SessionRequest, StreamPlaces, WireMessage, WorldLight,
 };
 use dereth_client_runtime::hud::Hud;
 use dereth_client_runtime::interaction::Interaction;
@@ -410,9 +410,8 @@ impl Places for ScriptedPlaces {
                     .is_some_and(|t| under_top(c, za + (zb - za) * t, 0.0)),
             });
         let door = self
-            .closed_doors
-            .values()
-            .any(|d| point_segment_distance(flat(d), a, b) < DOOR_RADIUS);
+            .doors_between(from, to)
+            .any(|(_, d)| point_segment_distance(flat(d), a, b) < DOOR_RADIUS);
         Some(!walled && !door)
     }
 
@@ -459,7 +458,7 @@ impl Places for ScriptedPlaces {
             }
         }
         let except = |id: &u32| ask.except.contains(&ObjectId(*id));
-        for (id, d) in &self.closed_doors {
+        for (id, d) in self.doors_between(from, to) {
             let d = flat(d);
             if !except(id) && point_segment_distance(d, a, b) < DOOR_RADIUS + margin {
                 take(along(d), Some(*id));
@@ -545,7 +544,7 @@ impl Places for ScriptedPlaces {
                 take(t, RayWhat::Wall, Vec3::new(nx as f32, ny as f32, 0.0));
             }
         }
-        for (id, d) in &self.closed_doors {
+        for (id, d) in self.doors_between(from, to) {
             let d = flat(d);
             if point_segment_distance(d, a, b) < DOOR_RADIUS + r {
                 take(along(d), RayWhat::Object(ObjectId(*id)), back(d));
@@ -626,7 +625,7 @@ impl Places for ScriptedPlaces {
                 );
             }
         }
-        for (id, d) in &self.closed_doors {
+        for (id, d) in self.doors_between(from, to) {
             let d = flat(d);
             let gap = point_segment_distance(d, a, b);
             if gap < DOOR_RADIUS {
@@ -662,7 +661,7 @@ impl Places for ScriptedPlaces {
             return None;
         }
         let p = flat(at);
-        if self.clear_to_stand(p) {
+        if self.clear_to_stand(p, at) {
             return Some(Self::place_at(p.0, p.1, 0.0));
         }
         let within = f64::from(within);
@@ -673,7 +672,7 @@ impl Places for ScriptedPlaces {
                     f64::from(k) * std::f64::consts::TAU / 32.0,
                 );
                 let q = (p.0 + r * sin, p.1 + r * cos);
-                if self.clear_to_stand(q) {
+                if self.clear_to_stand(q, at) {
                     return Some(Self::place_at(q.0, q.1, 0.0));
                 }
             }
@@ -684,6 +683,19 @@ impl Places for ScriptedPlaces {
 }
 
 impl ScriptedPlaces {
+    /// A door in a stacked corridor only blocks paths on its own floor.
+    pub(crate) fn doors_between(
+        &self,
+        from: &Position,
+        to: &Position,
+    ) -> impl Iterator<Item = (&u32, &Position)> {
+        let (a, b) = (from.frame.origin.z, to.frame.origin.z);
+        self.closed_doors.iter().filter(move |(_, d)| {
+            let z = d.frame.origin.z;
+            z >= a.min(b) - 2.0 && z <= a.max(b) + 2.0
+        })
+    }
+
     /// The outdoor place at the point `(x, y)` (metres from the world's corner), at height `z`.
     fn place_at(x: f64, y: f64, z: f64) -> Option<Position> {
         use dereth_plugin_host::places::{from_coords, ORIGIN, UNIT};
@@ -692,11 +704,11 @@ impl ScriptedPlaces {
 
     /// Whether a body can stand at the ground point `p`: clear of every wall's reach and every
     /// closed door's.
-    fn clear_to_stand(&self, p: (f64, f64)) -> bool {
+    fn clear_to_stand(&self, p: (f64, f64), at: &Position) -> bool {
         self.walls
             .iter()
             .all(|(c, d)| point_segment_distance(p, flat(c), flat(d)) >= WALL_REACH)
-            && self.closed_doors.values().all(|d| {
+            && self.doors_between(at, at).all(|(_, d)| {
                 ((flat(d).0 - p.0).powi(2) + (flat(d).1 - p.1).powi(2)).sqrt() >= DOOR_RADIUS
             })
     }
@@ -736,8 +748,8 @@ impl ScriptedPlaces {
 
     /// Whether a closed door stands at the global place `(gx, gy)` (metres), within
     /// [`DOOR_RADIUS`] of its middle.
-    fn door_at(&self, gx: f64, gy: f64) -> bool {
-        self.closed_doors.values().any(|d| {
+    fn door_at(&self, gx: f64, gy: f64, at: &Position) -> bool {
+        self.doors_between(at, at).any(|(_, d)| {
             let (dx, dy, _) = dereth_plugin_host::places::global(d);
             ((dx - gx).powi(2) + (dy - gy).powi(2)).sqrt() < DOOR_RADIUS
         })
@@ -756,12 +768,22 @@ impl ScriptedPlaces {
             gx + dereth_primitives::num::math::sin(h) * d,
             gy + dereth_primitives::num::math::cos(h) * d,
         );
-        if self.door_at(gx, gy) || self.walled(from, (gx, gy)) {
+        if self.door_at(gx, gy, p) || self.walled(from, (gx, gy)) {
             return;
         }
         let Some(p) = self.player.as_mut() else {
             return;
         };
+        // A step indoors stays in the current cell's frame. Only a scripted placement
+        // changes the room or floor. Converting to map coordinates would put it outside.
+        if !dereth_plugin_host::places::outdoors(p.cell) {
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                p.frame.origin.x += (gx - from.0) as f32;
+                p.frame.origin.y += (gy - from.1) as f32;
+            }
+            return;
+        }
         let ns = gy / dereth_plugin_host::places::UNIT - dereth_plugin_host::places::ORIGIN;
         let ew = gx / dereth_plugin_host::places::UNIT - dereth_plugin_host::places::ORIGIN;
         if let Some(mut moved) = dereth_plugin_host::places::from_coords(ns, ew, z) {
@@ -888,35 +910,13 @@ impl ScriptedPlaces {
             dereth_primitives::frame::set_heading(&mut p.frame, next.rem_euclid(360.0) as f32);
         }
         if self.autorun {
-            let h = dereth_plugin_host::places::heading(p).to_radians();
-            let (gx, gy, z) = dereth_plugin_host::places::global(p);
-            let from = flat(p);
+            let heading = dereth_plugin_host::places::heading(p);
             let pace = if self.held.contains(&NavKey::Walk) {
                 WALK_SPEED
             } else {
                 RUN_SPEED
             };
-            let (gx, gy) = (
-                gx + dereth_primitives::num::math::sin(h) * pace * dt,
-                gy + dereth_primitives::num::math::cos(h) * pace * dt,
-            );
-            // A closed door or a wall in the way stops the run.
-            let blocked = self.closed_doors.values().any(|d| {
-                let (dx, dy, _) = dereth_plugin_host::places::global(d);
-                ((dx - gx).powi(2) + (dy - gy).powi(2)).sqrt() < DOOR_RADIUS
-            }) || self.walled(from, (gx, gy));
-            if blocked {
-                return;
-            }
-            let Some(p) = self.player.as_mut() else {
-                return;
-            };
-            let ns = gy / dereth_plugin_host::places::UNIT - dereth_plugin_host::places::ORIGIN;
-            let ew = gx / dereth_plugin_host::places::UNIT - dereth_plugin_host::places::ORIGIN;
-            if let Some(mut moved) = dereth_plugin_host::places::from_coords(ns, ew, z) {
-                moved.frame.rotation = p.frame.rotation;
-                *p = moved;
-            }
+            self.shift(heading, pace * dt);
         }
     }
 }
@@ -974,6 +974,8 @@ pub struct ScriptedObject {
     pub dids: Vec<(u32, u32)>,
     /// A creature's health, `(current, max)`, which its appraisal tells.
     pub health: Option<(u32, u32)>,
+    /// Armor reported by a creature's appraisal, from head to foot.
+    pub armor_levels: Option<[i32; 9]>,
     /// Where it stands, for an object on the ground: map coordinates `(ns, ew)`.
     pub place: Option<(f64, f64)>,
     /// Where it may be worn or wielded (the equip mask), for an item a wield can take up.
@@ -1283,8 +1285,13 @@ impl Scripted {
                         ..Default::default()
                     }
                 });
+                let base_armor = o.armor_levels.map(|values| {
+                    flags |= af::BASE_ARMOR;
+                    values.map(i32::cast_unsigned)
+                });
                 let profile = AppraisalProfile {
                     flags,
+                    base_armor,
                     success_flag: 1,
                     spell_book: Some(o.spells.clone()),
                     tables,
@@ -1586,6 +1593,7 @@ pub fn intent_text(r: &Request) -> String {
         Request::CastUntargetedSpell(m) => format!("cast {}", m.spell_id),
         Request::CastTargetedSpell(m) => format!("cast {} {:#x}", m.spell_id, m.target.0),
         Request::TargetedMeleeAttack(m) => format!("melee_attack {:#x}", m.target.0),
+        Request::TargetedMissileAttack(m) => format!("missile_attack {:#x}", m.target.0),
         Request::VendorSell(m) => format!(
             "vendor_sell {:#x} {}",
             m.vendor_id.0,
@@ -1609,6 +1617,8 @@ pub fn intent_text(r: &Request) -> String {
         Request::Emote(m) => format!("emote {}", m.message),
         Request::TalkDirectByName(m) => format!("tell {}: {}", m.target_name, m.message),
         Request::Talk(m) => format!("talk {}", m.message),
+        Request::FellowshipCreate(m) => format!("fellowship_create {} {}", m.name, m.share_xp),
+        Request::FellowshipAssignNewLeader(m) => format!("fellowship_leader {:#x}", m.target.0),
         Request::FellowshipRecruit(m) => format!("fellowship_recruit {:#x}", m.target.0),
         Request::RecipeQuery(m) => format!(
             "recipe_query {} {}",
@@ -1708,10 +1718,8 @@ fn message_name(r: &Request) -> String {
         AllegianceClearOfficers,
         AllegianceRecallHometown,
         FellowshipUpdateRequest,
-        FellowshipCreate,
         FellowshipQuit,
         FellowshipDismiss,
-        FellowshipAssignNewLeader,
         FellowshipChangeFellowOpenness,
         SocialAddFriend,
         SocialRemoveFriend,
@@ -1801,9 +1809,26 @@ fn message_name(r: &Request) -> String {
 /// theirs.
 pub const IMMEDIATE_SCREEN: (f64, f64) = (800.0, 600.0);
 
+/// Data folders shared with the test, so it can put files in and read what the plugin saved.
+#[derive(Debug, Clone, Default)]
+pub struct SharedFiles(std::rc::Rc<std::cell::RefCell<dereth_plugin_host::MemoryFiles>>);
+
+impl dereth_plugin_host::PluginFiles for SharedFiles {
+    fn list(&mut self, plugin: &str) -> Vec<String> {
+        self.0.borrow_mut().list(plugin)
+    }
+    fn read(&mut self, plugin: &str, path: &str) -> Option<Vec<u8>> {
+        self.0.borrow_mut().read(plugin, path)
+    }
+    fn write(&mut self, plugin: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
+        self.0.borrow_mut().write(plugin, path, bytes)
+    }
+}
+
 /// A plugin host over a replayed recording or a scripted world.
 pub struct PluginRun {
     host: PluginHost,
+    screen_facts: Option<ScreenFacts>,
     objects: ObjectStream,
     hud: Hud,
     interaction: Interaction,
@@ -1880,6 +1905,8 @@ pub struct PluginRun {
     /// Whether the scripted server repeats attacks: a swing ends with attack-done `0` (the
     /// sequence goes on) instead of the sequence's end.
     repeat_attacks: bool,
+    /// Time the scripted server takes to reach the target and finish each swing.
+    swing_seconds: f64,
     /// The codes the scripted server fails the next casts with, one cast each (a fizzle is
     /// `0x0402`).
     cast_failures: VecDeque<u32>,
@@ -1941,7 +1968,7 @@ pub struct PluginRun {
     /// How the scripted server answers a command it does not have.
     unknown_commands: UnknownCommands,
     /// Whether the HUD's clock is kept as the client keeps it, the run's own: a run with contracts
-    /// keeps it, as the contracts the server sends are stamped with it when they arrive and aged
+    /// or item cooldowns keeps it, as both are stamped with it when they arrive and aged
     /// from that stamp. The other runs leave it at the start, as they were written for.
     hud_clock: bool,
     /// The game's Unix time the plugins read (`time.unix`, `os.time()`), when a test sets it: the
@@ -2175,6 +2202,23 @@ fn insert_objects(w: &mut dereth_client_model::World, player: u32, objects: &[Sc
             }
         }
     }
+    // A side pack and its contents may arrive in either order. Only populate
+    // the character's own packs. External containers reveal their items on open.
+    for o in objects {
+        let Some(pack) = o.container.map(ObjectId).filter(|id| id.0 != player) else {
+            continue;
+        };
+        if w.inventory(ObjectId(player))
+            .is_some_and(|inv| inv.containers.contains(&pack))
+        {
+            if let Some(inv) = w.tables.inventories.get_mut(pack) {
+                let id = ObjectId(o.id);
+                if !inv.items.contains(&id) {
+                    inv.items.push(id);
+                }
+            }
+        }
+    }
 }
 
 impl Default for PluginRun {
@@ -2203,6 +2247,7 @@ pub fn conformance_config() -> HostConfig {
             HostCapability::WorldLight,
             HostCapability::AudioPlay,
             HostCapability::NavMoveto,
+            HostCapability::NavSit,
             HostCapability::NavJourney,
             HostCapability::NavPath,
             HostCapability::SessionPregame,
@@ -2228,6 +2273,11 @@ pub fn conformance_config() -> HostConfig {
 }
 
 impl PluginRun {
+    /// Supply a window state for a host configured to report screen facts.
+    pub fn set_screen_facts(&mut self, facts: Option<ScreenFacts>) {
+        self.screen_facts = facts;
+    }
+
     /// A host offering what the headless client offers.
     #[must_use]
     pub fn new() -> Self {
@@ -2327,10 +2377,12 @@ impl PluginRun {
             keys: crate::scripted_keys::ScriptedKeys::default(),
             player_id: SCRIPTED_PLAYER,
             world_name: WORLD_NAME.to_owned(),
+            screen_facts: None,
             pk: false,
             attack_refusals: VecDeque::new(),
             player_requests: Vec::new(),
             repeat_attacks: false,
+            swing_seconds: SCRIPTED_SWING,
             cast_failures: VecDeque::new(),
             casts_land: false,
             item_spells: Vec::new(),
@@ -2502,6 +2554,13 @@ impl PluginRun {
         self
     }
 
+    /// The server takes this long to reach the target and finish an attack.
+    #[must_use]
+    pub fn with_swing_seconds(mut self, seconds: f64) -> Self {
+        self.swing_seconds = seconds;
+        self
+    }
+
     /// The same run, its scripted server refusing the next attacks with `codes`, one each (a
     /// `Communication_WeenieError` and the end of the attack sequence, as the server refuses one).
     #[must_use]
@@ -2653,6 +2712,43 @@ impl PluginRun {
     pub fn send_contract(&mut self, t: ScriptedTracker) {
         self.hud_clock = true;
         self.reply(0.0, t.event());
+    }
+
+    /// Start an item group's cooldown on the run's clock. The server
+    /// keeps it until it removes the cooldown with `None`.
+    pub fn set_cooldown(&mut self, group: u16, seconds: Option<f64>) {
+        use dereth_protocol::types::qualities::StatMod;
+        use dereth_rules::enchant::{ench_type, Enchantment};
+        self.hud_clock = true;
+        let id = u32::from(group) + 0x8000;
+        let list = &mut self
+            .objects
+            .world
+            .player_qualities_mut()
+            .expect("player")
+            .enchantments
+            .cooldown_list;
+        list.retain(|e| e.id != id);
+        if let Some(duration) = seconds {
+            list.push(Enchantment {
+                id,
+                spell_category: 0x8000,
+                power_level: 0,
+                start_time: self.now,
+                duration,
+                caster: ObjectId(0),
+                degrade_modifier: 0.0,
+                degrade_limit: 0.0,
+                last_time_degraded: self.now,
+                smod: StatMod {
+                    kind: ench_type::COOLDOWN,
+                    key: 0,
+                    value: 0.0,
+                },
+                spell_set_id: None,
+            });
+        }
+        self.frame();
     }
 
     /// The HUD's clock made the run's, as the client stamps it before each batch, where the run
@@ -2889,6 +2985,9 @@ impl PluginRun {
     /// Object `id` stands at `at`, which may be indoors (a cell and offset).
     pub fn place_object_at(&mut self, id: u32, at: dereth_primitives::Position) {
         self.places.objects.insert(id, at);
+        if let Some(door) = self.places.closed_doors.get_mut(&id) {
+            *door = at;
+        }
         self.frame();
     }
 
@@ -2940,6 +3039,39 @@ impl PluginRun {
         for b in blobs {
             self.receive(std::slice::from_ref(b));
         }
+    }
+
+    /// A tell from another character of the scripted world.
+    pub fn receive_tell(&mut self, sender: u32, name: &str, said: &str) {
+        use dereth_protocol::comms::CommunicationHearDirectSpeech;
+        self.server_says(&[ui_event(&CommunicationHearDirectSpeech {
+            message: said.into(),
+            sender_name: name.into(),
+            sender_id: ObjectId(sender),
+            target_id: ObjectId(self.player_id),
+            text_type: dereth_client_model::chat::text_type::SPEECH_DIRECT,
+            secret_flags: 0,
+        })]);
+    }
+
+    /// A scripted buff landing on the player, its spell ID also its category.
+    pub fn receive_buff(&mut self, caster: u32, spell: u32, secs: f64) {
+        self.server_says(&[ui_event(
+            &dereth_protocol::qualities::MagicUpdateEnchantment(
+                dereth_protocol::types::qualities::Enchantment {
+                    id: spell,
+                    category_word: spell,
+                    duration: secs,
+                    caster: ObjectId(caster),
+                    smod: dereth_protocol::types::qualities::StatMod {
+                        kind: 0x0200_8001,
+                        key: 1,
+                        value: 10.0,
+                    },
+                    ..Default::default()
+                },
+            ),
+        )]);
     }
 
     /// The server sends `events` now: they are applied as a frame applies them, then a frame runs.
@@ -3404,6 +3536,15 @@ impl PluginRun {
         self.frame();
     }
 
+    /// The scripted character's specialized skill, including its current value.
+    pub fn specialize_skill(&mut self, name: &str, current: i32) {
+        self.set_skill(name, current);
+        if let Some(skill) = self.hud.skills.iter_mut().find(|s| s.name == name) {
+            skill.sac = 3;
+        }
+        self.frame();
+    }
+
     /// The skill `name` untrained (set with [`Self::set_skill`] first, or added untrained).
     pub fn untrain_skill(&mut self, name: &str) {
         self.set_skill(name, 0);
@@ -3419,6 +3560,16 @@ impl PluginRun {
         self.session.portal_space = true;
         self.advance(1.0);
         self.places.player = dereth_plugin_host::places::from_coords(ns, ew, 0.0);
+        self.session.portal_space = false;
+        self.frame();
+    }
+
+    /// A teleport of the scripted character: a second in portal space, then placed at `at`,
+    /// indoors or out.
+    pub fn teleport_to(&mut self, at: dereth_primitives::Position) {
+        self.session.portal_space = true;
+        self.advance(1.0);
+        self.places.player = Some(at);
         self.session.portal_space = false;
         self.frame();
     }
@@ -3562,6 +3713,38 @@ impl PluginRun {
     /// wherever each says. The scripted server answers the client from then on.
     pub fn scripted_world(&mut self, character: &str, objects: Vec<ScriptedObject>) {
         self.enter_scripted(character, objects);
+        self.frame();
+    }
+
+    /// Install the world's spell definitions in the HUD and simulation after entering a scripted world.
+    pub fn set_spell_table(&mut self, table: std::sync::Arc<dereth_assets::tables::SpellTable>) {
+        self.hud.spell_table = Some((*table).clone());
+        self.objects.world.magic.spell_table = Some(table);
+    }
+
+    /// Give a scripted spell a fixed range in meters, in the HUD and simulation alike.
+    pub fn set_spell_range(&mut self, spell: u32, range: f32) {
+        let table = self.hud.spell_table.as_mut().expect("scripted world");
+        let base = table.spells.get_mut(&spell).expect("scripted spell");
+        base.base_range_constant = range;
+        base.base_range_mod = 0.0;
+        self.objects.world.magic.spell_table = Some(std::sync::Arc::new(table.clone()));
+    }
+
+    /// Give a scripted spell its base mana cost in the HUD and simulation.
+    pub fn set_spell_mana(&mut self, spell: u32, cost: i32) {
+        let table = self.hud.spell_table.as_mut().expect("scripted world");
+        table
+            .spells
+            .get_mut(&spell)
+            .expect("scripted spell")
+            .base_mana = cost;
+        self.objects.world.magic.spell_table = Some(std::sync::Arc::new(table.clone()));
+    }
+
+    /// Return to the character list. The client clears the player before plugins hear context.end.
+    pub fn scripted_logout(&mut self) {
+        self.pregame_due.push_back((self.now, PregameStep::List));
         self.frame();
     }
 
@@ -4050,6 +4233,9 @@ impl PluginRun {
                         .push(format!("autorun {}", if on { "on" } else { "off" }));
                     self.places.autorun = on;
                 }
+                NavRequest::Sit(sit) => self
+                    .moves
+                    .push(if sit { "sit" } else { "stand" }.to_owned()),
                 NavRequest::Hold(key, down) => {
                     self.moves.push(format!(
                         "{} {}",
@@ -4178,8 +4364,10 @@ impl PluginRun {
             .with_outcomes(&outcomes)
             .with_locked(&locked)
             .with_messages(&messages)
+            .with_screen(self.screen_facts.as_ref())
             .with_session(Some(&self.world_name), None)
             .with_pregame(&self.session)
+            .with_attack_ready(self.interaction.ready_for_attack(&self.objects.world))
             .with_body(body)
             .with_light(light);
             let stream = StreamPlaces {
@@ -4401,7 +4589,7 @@ impl PluginRun {
                                 ));
                                 answers.push((SCRIPTED_LATENCY, end));
                             } else {
-                                answers.push((SCRIPTED_SWING, end));
+                                answers.push((self.swing_seconds, end));
                             }
                             SCRIPTED_LATENCY
                         }

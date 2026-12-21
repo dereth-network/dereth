@@ -253,3 +253,38 @@ fn a_kept_tile_garbled_on_disk_is_let_go_of_and_built_again() {
     third.nav.plan(&a, &b).expect("the route a third time");
     assert_eq!(third.nav.tiles_built(), 0, "the tile kept whole again");
 }
+
+/// Behaviour: plugins.nav.landblock-tiles-kept-between-sessions-are-read-back-not-built-again
+#[test]
+fn a_sliced_plan_loads_buildings_one_block_at_a_time_and_a_saved_tile_needs_no_reload() {
+    use dereth_client_runtime::travel::{blocks_round, planner};
+    use dereth_navigation::Task;
+    use dereth_primitives::CellId;
+    use dereth_world_data::land_source::DatLandSource;
+
+    let d = outdoors(0xA9B2, 0);
+    let start = ground(&d, 0xA9B2, 77.5, 71.0);
+    let shop = CellId(0xA9B2_0114);
+    let kept = Kept::default();
+    let session = || {
+        let land = Arc::new(DatLandSource::beside(&d.nav.source().land));
+        let nav = planner(&land, &store(), None)
+            .expect("planner")
+            .with_tile_store(Box::new(kept.clone()));
+        (land, nav)
+    };
+    // The window around the casino, plus the blocks whose buildings can reach into its edges.
+    let blocks = blocks_round(CellId(0xA8B1_0001), CellId(0xAAB3_0001));
+    let held = |land: &DatLandSource| blocks.iter().filter(|&&b| land.holds_rooms_of(b)).count();
+    let (cold, mut nav) = session();
+    let mut task = Task::place(start, 1.0);
+    let mut budget = 1;
+    assert!(nav.advance(&mut task, &mut budget).is_none());
+    assert_eq!(held(&cold), 1, "a slice yields after the first load");
+    assert!(nav.region(start.cell).expect("built").contains(shop));
+
+    let (warm, mut next) = session();
+    assert!(next.region(start.cell).expect("read back").contains(shop));
+    assert_eq!(next.tiles_built(), 0);
+    assert_eq!(held(&warm), 0, "cached tiles include their buildings");
+}

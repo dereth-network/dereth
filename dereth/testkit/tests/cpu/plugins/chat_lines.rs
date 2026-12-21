@@ -19,6 +19,7 @@ use dereth_protocol::comms::{
     CommunicationWeenieErrorWithString,
 };
 use dereth_protocol::items::{SalvageResult, SalvageResultMessage};
+use dereth_rules::slots::loc;
 use dereth_rules::weenie::{bitfield, item_type};
 use dereth_testkit::behaviours::note_asserted;
 use dereth_testkit::plugins::{ui_event, PluginRun, ScriptedObject, SCRIPTED_PLAYER};
@@ -215,7 +216,7 @@ end)
                 name: "Wand".into(),
                 obj_type: item_type::CASTER,
                 container: Some(SCRIPTED_PLAYER),
-                locations: Some(0x0100_0000),
+                locations: Some(loc::HELD),
                 ..ScriptedObject::default()
             },
             ScriptedObject {
@@ -290,7 +291,7 @@ end)
                 name: "Wand".into(),
                 obj_type: item_type::CASTER,
                 container: Some(SCRIPTED_PLAYER),
-                locations: Some(0x0100_0000),
+                locations: Some(loc::HELD),
                 ..ScriptedObject::default()
             },
             ScriptedObject {
@@ -404,7 +405,7 @@ fn acting_run_holding(name: &str, obj_type: u32, in_hand: bool) -> PluginRun {
         "Tester",
         vec![
             ScriptedObject {
-                locations: Some(0x0100_0000),
+                locations: Some(loc::HELD),
                 worn: in_hand,
                 ..held(WAND, name, obj_type)
             },

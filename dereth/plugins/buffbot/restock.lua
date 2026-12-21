@@ -26,11 +26,17 @@ local WARES_WAIT = 5
 -- not get there another is tried, seconds.
 local POST_REACH, POST_RETRY = 5, 60
 
+local post
 local retry_at = nil
 local post_retry_at = nil
 
 function R.init(bot)
 	B = bot
+end
+
+function R.load()
+	post = store.character.buffbot_post
+	retry_at, post_retry_at = nil, nil
 end
 
 -- The restock list: { name, count, vendor } each, as the Restock setting writes it.
@@ -48,7 +54,7 @@ end
 
 -- The post: { cell, x, y, z, heading }, or nil.
 function R.post()
-	return store.character.buffbot_post
+	return post
 end
 
 -- The post is where the character stands now; answers the line to tell.
@@ -57,7 +63,8 @@ function R.set_post()
 	if p == nil or p.cell == nil then
 		return "no place to keep as the post"
 	end
-	store.character.buffbot_post = { cell = p.cell, x = p.x, y = p.y, z = p.z, heading = p.heading }
+	post = { cell = p.cell, x = p.x, y = p.y, z = p.z, heading = p.heading }
+	store.character.buffbot_post = post
 	return string.format("its post is here (%08X %.1f, %.1f)", p.cell, p.x or 0, p.y or 0)
 end
 
@@ -81,29 +88,34 @@ function R.from_post()
 	return math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2 + (bz - az) ^ 2)
 end
 
--- How many of `name` the pack holds, stacks counted whole, without case.
-function R.held(name)
-	local want, n = string.lower(name), 0
-	for _, it in ipairs(game.inventory.items()) do
-		if string.lower(it.name or "") == want then
-			n = n + (it.stack or 1)
-		end
+-- Count stacks once for the whole shopping list.
+local function stock()
+	local count = {}
+	for i, it in ipairs(game.inventory.items()) do
+		local name = string.lower(it.name or "")
+		count[name] = (count[name] or 0) + (it.stack or 1)
+		if i % 16 == 0 then task.checkpoint() end
 	end
-	return n
+	return count
 end
 
 -- The listed items due: under RestockAt percent of their count. Answers them, and whether one has
 -- run out.
-function R.due()
-	local due, out = {}, false
-	for _, e in ipairs(R.list()) do
-		local held = R.held(e.name)
-		if held < e.count * B.get("RestockAt") / 100 then
-			e.held = held
+function R.due(now)
+	local list = R.list()
+	if #list == 0 then return {}, false end
+	local counts, fraction = stock(), B.get("RestockAt") / 100
+	local due, low, out = {}, {}, false
+	for _, e in ipairs(list) do
+		e.held = counts[string.lower(e.name)] or 0
+		if e.held < e.count * fraction then
 			table.insert(due, e)
-			out = out or held == 0
+			out = out or e.held == 0
+		elseif now and e.held < e.count then
+			table.insert(low, e)
 		end
 	end
+	if now and #due == 0 then return low, false end
 	return due, out
 end
 
@@ -127,11 +139,12 @@ local function buy(items)
 		return {}
 	end
 	local coins = game.player_int(20) or 0
-	local rows, before = {}, {}
-	for _, r in ipairs(info.stock or {}) do
+	local rows, before = {}, stock()
+	for i, r in ipairs(info.stock or {}) do
+		if i % 16 == 0 then task.checkpoint() end
 		for _, e in ipairs(items) do
 			if string.lower(r.name or "") == string.lower(e.name) then
-				local need = e.count - R.held(e.name)
+				local need = e.count - (before[string.lower(e.name)] or 0)
 				if r.amount ~= nil and r.amount >= 0 then
 					need = math.min(need, r.amount)
 				end
@@ -141,7 +154,6 @@ local function buy(items)
 				end
 				if need > 0 then
 					table.insert(rows, { id = r.id, count = need })
-					before[e.name] = R.held(e.name)
 					coins = coins - need * price
 				end
 			end
@@ -153,8 +165,10 @@ local function buy(items)
 		if not ok then
 			B.note("restocking: buying: %s", tostring(why))
 		end
+		local after = stock()
 		for _, e in ipairs(items) do
-			local got = R.held(e.name) - (before[e.name] or R.held(e.name))
+			local name = string.lower(e.name)
+			local got = (after[name] or 0) - (before[name] or 0)
 			if got > 0 then
 				table.insert(bought, string.format("%d %s", got, e.name))
 			end
@@ -259,15 +273,7 @@ function R.step(now)
 	if not now and retry_at ~= nil and os.clock() < retry_at then
 		return
 	end
-	local due, out = R.due()
-	if now and #due == 0 then
-		for _, e in ipairs(R.list()) do
-			e.held = R.held(e.name)
-			if e.held < e.count then
-				table.insert(due, e)
-			end
-		end
-	end
+	local due, out = R.due(now)
 	if #due == 0 then
 		return
 	end

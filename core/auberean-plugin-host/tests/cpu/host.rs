@@ -519,3 +519,19 @@ fn the_player_closing_a_window_closes_it_and_its_plugin_hears_it_once() {
     assert!(printed(&mut h).is_empty(), "told once");
     assert!(h.close_window("test.closing", "other").is_err());
 }
+
+/// Behaviour: none (the shared data folder also takes snapshots on the AC2 host)
+#[test]
+fn a_plugin_can_publish_a_small_snapshot_only_in_its_own_folder() {
+    let mut h = host().with_files(Box::new(auberean_plugin_host::MemoryFiles::default()));
+    h.request_load(package("test.status", "auberean", EVERYWHERE, r#"
+        print(files.publish_data("monitor/me.json","ready"), files.data("monitor/me.json"))
+        print((pcall(files.publish_data,"../bad","text")), (pcall(files.publish_data,"large",string.rep("x",65537))))
+    "#));
+    frame(&mut h, 0., Phase::World, &[]);
+    let lines = printed(&mut h);
+    assert_eq!(
+        &lines[..2],
+        ["test.status: true\tready", "test.status: false\tfalse"]
+    );
+}

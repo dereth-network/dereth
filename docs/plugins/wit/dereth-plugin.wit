@@ -2,7 +2,7 @@
 // Generated from the plugin API's schema; the Lua definitions come from the same schema.
 // Do not edit: regenerate it (`docs/plugins/wasm.md` says how).
 
-package dereth:plugin@0.16.0;
+package dereth:plugin@0.17.0;
 
 /// The host: every operation a plugin reaches. An operation that fails (a missing
 /// permission, wrong arguments) answers `err` with the reason.
@@ -211,6 +211,9 @@ interface host {
     /// Save a text file to the plugin's data folder (at most 4 MiB, 1000 files).
     files-save-data: func(path: string, text: string) -> result<bool, string>;
 
+    /// Publish a replaceable snapshot in the plugin's data folder (64 KiB, visible paths up to 512 bytes). A disk host can publish in the background, keeping only the latest pending update per path. True on acceptance, false if a previous write to the path failed. Use files.save_data for immediate readback.
+    files-publish-data: func(path: string, text: string) -> result<bool, string>;
+
     /// A VTank settings profile's text, read: each table by name, as rows of columns.
     profile-usd: func(text: string) -> result<value, string>;
 
@@ -310,7 +313,7 @@ interface host {
     /// Whether the plugin may use what a permission covers: every one but net.http, which its manifest must name.
     permissions-has: func(permission: string) -> result<bool, string>;
 
-    /// The ids of the objects a filter matches (by name, class, type, container, wielder, distance and property conditions).
+    /// The ids of the objects a filter matches (by name, class, type, inventory, container, wielder, distance and property conditions).
     world-find: func(filter: value) -> result<value, string>;
 
     /// The selected object, or null.
@@ -1144,8 +1147,12 @@ interface results {
         difficulty: option<s64>,
         /// its base mana cost
         mana: option<s64>,
+        /// meters at the character's current skill
+        range: option<f64>,
         /// seconds; nil for a spell that does not run out
         duration: option<f64>,
+        /// the spell table marks this spell beneficial
+        beneficial: bool,
     }
 
     /// a row of the open vendor's stock or of a basket, as `vendor.info` gives it
@@ -1450,7 +1457,7 @@ interface results {
         notes: option<string>,
     }
 
-    /// `world.find`: The ids of the objects a filter matches (by name, class, type, container, wielder, distance and property conditions).
+    /// `world.find`: The ids of the objects a filter matches (by name, class, type, inventory, container, wielder, distance and property conditions).
     type world-find = list<s64>;
 
     /// `world.selection`: The selected object, or null.

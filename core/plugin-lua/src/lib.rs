@@ -23,15 +23,21 @@
 //!
 //! # Budgets
 //!
+//! An entry has two limits. Its **budget** is what it should take: `task.budget_left()` reads what
+//! is left of it, and a cooperative task yields once it is spent. Running past it is not a fault;
+//! the host bills the time to the plugin's share of later frames. Its **stop** is the larger of the
+//! budget and [`Limits::stop_ms`]: the guard against a plugin that loops forever.
+//!
 //! Luau calls the interrupt at every loop back-edge and function call. The interrupt compares the
 //! clock (the machine's monotonic clock, unless the VM is given another:
-//! [`LuauInstance::with_clock`]) with the entry's deadline and stops the VM past it, so a plugin
-//! that loops forever costs one budget and is then reported. The time is the entry's, the host's
+//! [`LuauInstance::with_clock`]) with the entry's stop and stops the VM past it, so a plugin
+//! that loops forever costs one stop and is then reported. The time is the entry's, the host's
 //! answers to its calls included: a call that makes the host work (a search, a pattern, a file
-//! written) is the plugin's time. Past the deadline the entry is stopped once it has also done a
+//! written) is the plugin's time. Past the stop the entry is stopped once it has also done a
 //! least amount of work ([`MIN_WORK`] interrupts), so that a thread the system set aside for a
-//! moment in the middle of a short entry has not overrun; and past the deadline by [`STALL`] it is
-//! stopped whatever work it did, so that a few long calls cannot carry it on. The memory cap is
+//! moment in the middle of a short entry has not overrun. Past the stop by [`STALL`] even a
+//! few long calls can stop it. With [`LuauEngine::with_thread_clock`] a long scheduling pause
+//! outside host calls can move the stop once, leaving the frame charge intact. The memory cap is
 //! the VM allocator's: an allocation past it fails as a Lua memory error, which the plugin cannot
 //! turn into success.
 
@@ -110,12 +116,16 @@ const HOST_KEY: &str = "dereth.host";
 /// Values nested deeper than this do not cross between a plugin and its host.
 const MAX_DEPTH: usize = 64;
 
+/// The game thread's CPU time, when the host can measure it.
+type ThreadClock = fn() -> Option<Duration>;
+
 /// The Luau engine, running one game's bindings.
 #[derive(Debug, Clone, Copy)]
 pub struct LuauEngine {
     /// The bindings every game shares: this crate's `base.lua`, unless given others.
     base: &'static str,
     bindings: Bindings,
+    thread_clock: Option<ThreadClock>,
 }
 
 impl LuauEngine {
@@ -130,13 +140,25 @@ impl LuauEngine {
     /// from their files) in place of the ones built into this crate.
     #[must_use]
     pub const fn from_layers(base: &'static str, bindings: Bindings) -> Self {
-        Self { base, bindings }
+        Self {
+            base,
+            bindings,
+            thread_clock: None,
+        }
     }
 
     /// An engine running Dereth's bindings ([`DERETH`]).
     #[must_use]
     pub const fn dereth() -> Self {
         Self::new(DERETH)
+    }
+
+    /// Check an apparent runaway script against this thread's CPU time. The
+    /// host can return `None` on systems without a per-thread clock.
+    #[must_use]
+    pub const fn with_thread_clock(mut self, read: ThreadClock) -> Self {
+        self.thread_clock = Some(read);
+        self
     }
 
     /// The bindings its VMs run.
@@ -152,7 +174,7 @@ impl ScriptEngine for LuauEngine {
     }
 
     fn instantiate(&self, limits: Limits) -> Result<Box<dyn ScriptInstance>, ScriptError> {
-        LuauInstance::new(self.base, self.bindings, limits)
+        LuauInstance::new(self.base, self.bindings, limits, self.thread_clock)
             .map(|i| Box::new(i) as Box<dyn ScriptInstance>)
             .map_err(|e| {
                 ScriptError::new(
@@ -185,8 +207,7 @@ pub fn compile_check(chunk_name: &str, source: &[u8]) -> Result<(), String> {
 /// any budget holds, more than a short entry does.
 pub const MIN_WORK: u32 = 256;
 
-/// How far past its deadline an entry is stopped whatever work it did: longer than the system sets
-/// a thread aside for, short enough that a few long calls cannot run on past it.
+/// The margin for small entries and the least pause worth correcting.
 pub const STALL: Duration = Duration::from_millis(20);
 
 /// Loading a plugin (its entry file's top level) has this many entries' budgets: it sets the plugin
@@ -241,10 +262,60 @@ fn where_running(lua: &Lua) -> String {
 const GRACE: Duration = Duration::from_millis(1);
 
 impl Budget {
-    /// Move the entry's deadline on by `by`: time that is not the plugin's.
-    fn extend(&self, by: Duration) {
+    /// Start a wall and thread CPU interval. Compiling a script is already
+    /// excluded, so a wait during compilation never earns time twice.
+    fn sample(&self, now: Duration) {
+        self.sampled.set(
+            self.thread_clock
+                .and_then(|read| read())
+                .map(|cpu| (now, cpu)),
+        );
+        self.in_host.set(Duration::ZERO);
+    }
+
+    /// Check the hard stop once against the game thread's CPU time. A pause
+    /// outside a host call consumes the frame and cooperative budget as usual.
+    /// Charge at least all host time, even for calls blocked on I/O. Taking the
+    /// sample bounds the correction even if the CPU clock stops advancing.
+    fn exhausted(&self, now: Duration, stop: Duration, work: u32) -> bool {
+        let due = |at| now > at && (work >= MIN_WORK || now > at + STALL);
+        if !due(stop) {
+            return false;
+        }
+        let Some((wall, cpu)) = self.sampled.take() else {
+            return true;
+        };
+        let Some(ran) = self
+            .thread_clock
+            .and_then(|read| read())
+            .and_then(|t| t.checked_sub(cpu))
+        else {
+            return true;
+        };
+        let pause = now
+            .saturating_sub(wall)
+            .saturating_sub(ran.max(self.in_host.get()));
+        if pause < STALL {
+            return true;
+        }
+        let adjusted = stop.saturating_add(pause);
+        self.stop.set(Some(adjusted));
+        self.pause.set(pause);
+        due(adjusted)
+    }
+
+    /// Exclude compilation from both limits and start a fresh interval if
+    /// this entry still has its CPU check.
+    fn exclude_compilation(&self, start: Duration, end: Duration) {
+        if self.sampled.get().is_some() {
+            self.sample(end);
+        }
+        let by = end.saturating_sub(start);
         if let Some(d) = self.deadline.get() {
             self.deadline.set(Some(d + by));
+        }
+        if let Some(d) = self.stop.get() {
+            self.stop.set(Some(d + by));
         }
     }
 
@@ -271,9 +342,17 @@ impl Budget {
 /// The deadline of the entry in progress, on the VM's clock.
 #[derive(Debug, Default)]
 struct Budget {
+    thread_clock: Option<ThreadClock>,
+    /// Wall and CPU time at the start of the interval, until checked once.
+    sampled: Cell<Option<(Duration, Duration)>>,
+    in_host: Cell<Duration>,
+    pause: Cell<Duration>,
     /// When the entry began.
     began: Cell<Option<Duration>>,
+    /// The end of the entry's budget: what `task.budget_left` and a cooperative task read.
     deadline: Cell<Option<Duration>>,
+    /// Where the entry is stopped: never before its deadline.
+    stop: Cell<Option<Duration>>,
     /// Interrupts since the entry began.
     work: Cell<u32>,
     tripped: Cell<bool>,
@@ -317,7 +396,12 @@ impl std::fmt::Debug for LuauInstance {
 }
 
 impl LuauInstance {
-    fn new(base: &str, bindings: Bindings, limits: Limits) -> mlua::Result<Self> {
+    fn new(
+        base: &str,
+        bindings: Bindings,
+        limits: Limits,
+        thread_clock: Option<ThreadClock>,
+    ) -> mlua::Result<Self> {
         Self::built(
             base,
             bindings,
@@ -325,6 +409,7 @@ impl LuauInstance {
             Rc::new(MachineClock {
                 start: Instant::now(),
             }),
+            thread_clock,
         )
     }
 
@@ -338,7 +423,7 @@ impl LuauInstance {
         limits: Limits,
         clock: Rc<dyn VmClock>,
     ) -> mlua::Result<Self> {
-        Self::built(BASE, bindings, limits, clock)
+        Self::built(BASE, bindings, limits, clock, None)
     }
 
     /// A VM running `base` as the shared bindings and `bindings` over it, its budget read from
@@ -348,24 +433,28 @@ impl LuauInstance {
         bindings: Bindings,
         limits: Limits,
         clock: Rc<dyn VmClock>,
+        thread_clock: Option<ThreadClock>,
     ) -> mlua::Result<Self> {
         #[cfg(target_arch = "wasm32")]
         wasm_rt::init();
         let lua = Lua::new();
-        let budget = Rc::new(Budget::default());
+        let budget = Rc::new(Budget {
+            thread_clock,
+            ..Budget::default()
+        });
         let b = budget.clone();
         let profile = limits.profile.then(|| Rc::new(profile::Profile::default()));
         let p = profile.clone();
         let c = clock.clone();
         lua.set_interrupt(move |lua| {
-            if let Some(deadline) = b.deadline.get() {
+            if let Some(deadline) = b.stop.get() {
                 let now = c.now();
                 if let Some(p) = &p {
                     p.sample(lua, now);
                 }
                 let work = b.work.get().saturating_add(1);
                 b.work.set(work);
-                if now > deadline && (work >= MIN_WORK || now > deadline + STALL) {
+                if now > deadline && b.exhausted(now, deadline, work) {
                     match b.grace.get() {
                         None => b.grace.set(Some(now + GRACE)),
                         Some(end) if now < end => return Ok(VmState::Continue),
@@ -406,7 +495,7 @@ impl LuauInstance {
                     chunk = chunk.set_environment(env);
                 }
                 let f = chunk.into_function();
-                compiling.extend(c.now().saturating_sub(started));
+                compiling.exclude_compilation(started, c.now());
                 f
             },
         )?;
@@ -430,6 +519,12 @@ impl LuauInstance {
             .set_name("=bindings")
             .set_mode(ChunkMode::Text)
             .call((hostcall, compile, traceback, libraries, spent, left))?;
+        // The equipment slots by name, for a game's layer to give as `game.slots`.
+        let slots = lua.create_table()?;
+        for (name, bits) in dereth_plugin_api::slots::EQUIPMENT_SLOTS {
+            slots.set(*name, *bits)?;
+        }
+        kit.set("slots", slots)?;
         lua.load(bindings.layer)
             .set_name(format!("=bindings.{}", bindings.name))
             .set_mode(ChunkMode::Text)
@@ -495,8 +590,14 @@ impl LuauInstance {
         };
         let began = clock.now();
         self.budget.began.set(Some(began));
-        self.budget.deadline.set(Some(
-            began + Duration::from_secs_f64(self.limits.call_budget_ms.max(0.0) * entries / 1000.0),
+        self.budget.pause.set(Duration::ZERO);
+        self.budget.sample(began);
+        let budget_ms = self.limits.call_budget_ms.max(0.0) * entries;
+        self.budget
+            .deadline
+            .set(Some(began + Duration::from_secs_f64(budget_ms / 1000.0)));
+        self.budget.stop.set(Some(
+            began + Duration::from_secs_f64(budget_ms.max(self.limits.stop_ms) / 1000.0),
         ));
         let profile = self.profile.as_deref();
         let new_entry = self.new_entry.clone();
@@ -510,9 +611,13 @@ impl LuauInstance {
                     _ => String::new(),
                 });
                 let out = host_call(lua, &cell, args);
-                if let (Some(p), Some(op)) = (profile, op) {
+                if self.budget.sampled.get().is_some() || profile.is_some() {
                     let now = clock.now();
-                    p.host_call(&op, now.saturating_sub(start), now);
+                    let elapsed = now.saturating_sub(start);
+                    self.budget.in_host.set(self.budget.in_host.get() + elapsed);
+                    if let (Some(p), Some(op)) = (profile, op) {
+                        p.host_call(&op, elapsed, now);
+                    }
                 }
                 out
             })?;
@@ -521,8 +626,16 @@ impl LuauInstance {
             body(lua)
         });
         self.budget.deadline.set(None);
+        self.budget.stop.set(None);
         self.budget.began.set(None);
         let _ = lua.set_named_registry_value(HOST_KEY, mlua::Value::Nil);
+        let pause = self.budget.pause.get();
+        if !pause.is_zero() {
+            cell.borrow_mut().note(&format!(
+                "{label}: the game thread was off the CPU for {:.1} ms",
+                pause.as_secs_f64() * 1000.0
+            ));
+        }
         let table = self.profile.as_ref().and_then(|p| {
             let now = clock.now();
             p.end(label, now.saturating_sub(entered), lua.used_memory(), now)
@@ -979,7 +1092,7 @@ impl ScriptInstance for LuauInstance {
                 .set_name(format!("={chunk_name}"))
                 .set_mode(ChunkMode::Text)
                 .into_function()?;
-            budget.extend(clock.now().saturating_sub(started));
+            budget.exclude_compilation(started, clock.now());
             chunk.call::<()>(())
         })?;
         if self.budget.tripped.take() {

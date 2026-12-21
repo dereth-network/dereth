@@ -1,4 +1,4 @@
-//! Routes in Holtburg's Training Academy where a new character's walks went wrong, planned over
+//! Routes in Holtburg and its Training Academy where a new character's walks went wrong, planned over
 //! the retail cells and driven by keys through the physics world at 60, 20, 10 and 5 frames a
 //! second, as the client's travel drives the player's character.
 
@@ -98,4 +98,75 @@ fn the_dry_wells_tunnels_are_driven_from_its_portal_to_its_far_end() {
         (region.position(arrival), region.position(far))
     };
     driven_at_every_frame_rate(&mut d, "dry well", &from, &to);
+}
+
+/// Behaviour: plugins.nav.a-walking-route-on-the-retail-data-goes-round-a-building-and-a-line-of-sight-stops-at-it
+#[test]
+fn a_long_walk_to_holtburg_goes_around_the_casino_between_the_two_ends() {
+    use dereth_client_runtime::planning::{Answer, Goal, Job, Planning};
+
+    // Physics knows the casino. The journey starts two landblocks short of it and ends two
+    // beyond it, so loading only the buildings around the two ends leaves its wall out.
+    let mut d = load(
+        &[0xA9B0, 0xA9B1, 0xA9B2, 0xA9B3, 0xA9B4],
+        true,
+        Default::default(),
+    );
+    let from = at(0xA9B0_0011, 71.184_14, 5.692_749_5, 73.124_2);
+    let to = at(0xA9B4_0019, 82.75, 10.25, 94.005);
+    let body = std::sync::Arc::new(dereth_world_data::land_source::DatLandSource::beside(
+        &d.nav.source().land,
+    ));
+    let mut planning = Planning::in_frame(&body, &store(), None).expect("planner");
+    planning.ask(Job::Journey {
+        id: 1,
+        from,
+        to: Goal::Place(to),
+        portals: Vec::new(),
+        refused: Vec::new(),
+        teleports: Vec::new(),
+        hand_backs: Vec::new(),
+        reach: None,
+        highest_drop: 0.0,
+        falls: None,
+    });
+    let Some(Answer::Journey {
+        first: Some(Ok((path, true))),
+        ..
+    }) = planning.answers_waited().pop()
+    else {
+        panic!("the journey is one walk into Holtburg");
+    };
+    for fps in [60.0, 20.0, 10.0, 5.0] {
+        let r = drive(&mut d.world, &d.player, path.clone(), fps, &mut |_, _| None);
+        assert!(r.arrived && r.stuck == 0, "at {fps} frames a second: {r:?}");
+    }
+    // The same map must also take a character already up against the south wall around it.
+    for (x, y) in [
+        (77.508_12, 74.435_78),
+        (77.990_42, 74.351_19),
+        (78.498_31, 74.355_34),
+    ] {
+        let from = at(0xA9B2_001C, x, y, 94.005);
+        planning.ask(Job::Route {
+            id: 2,
+            from,
+            to: Goal::Place(to),
+            reach: None,
+            snap: Some(6.0),
+            from_snap: None,
+        });
+        let Some(Answer::Route {
+            route: Ok((path, true)),
+            ..
+        }) = planning.answers_waited().pop()
+        else {
+            panic!("no route from the wall at {x}, {y}");
+        };
+        let r = drive(&mut d.world, &d.player, path, 30.0, &mut |_, _| None);
+        assert!(
+            r.arrived && r.stuck == 0,
+            "from the wall at {x}, {y}: {r:?}"
+        );
+    }
 }

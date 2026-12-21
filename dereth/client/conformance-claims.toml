@@ -3,7 +3,7 @@
 # for what its fixture lacks, listed here; every case it plays passes. The runner's `--claims`
 # reads this file.
 host = "dereth-desktop"
-api = "0.16"
+api = "0.17"
 profiles = ["core", "ui", "immediate"]
 lacks = [
     "host.api",

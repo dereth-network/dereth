@@ -6,6 +6,7 @@
 
 use dereth_plugin_host::PluginFiles;
 use dereth_primitives::ObjectId;
+use dereth_rules::slots::loc;
 use dereth_rules::weenie::{bitfield, item_type};
 use dereth_testkit::behaviours::note_asserted;
 use dereth_testkit::plugins::{
@@ -337,17 +338,18 @@ fn the_tank_follows_turning_as_it_runs_and_breaks_off_to_fight() {
             .any(|m| m.starts_with("face "));
 
     // Caught up with a leader who stands, the follower stands too and the macro's other work has
-    // its turn: tired, it sets about getting its stamina back.
+    // its turn. With no caster or supplies, the follower rests.
     let tired = |run: &PluginRun| {
         run.console(TANK)
             .iter()
-            .filter(|l| l.contains(" stamina: "))
+            .filter(|l| l.contains("resting at H 100% S 10%"))
             .count()
     };
     let before = tired(&run);
     run.set_vitals((100, 100), (10, 100), (100, 100));
     run.advance(3.0);
     let rested = tired(&run) > before;
+    assert!(!logged(&run, "not in magic stance"));
     run.set_vitals((100, 100), (100, 100), (100, 100));
     run.advance(2.0);
 
@@ -530,7 +532,7 @@ fn the_tank_heals_restams_and_gives_mana_to_fellows_within_reach_and_heals_with_
             character(BOB, "Bob", 0.0, 6.0),
             ScriptedObject {
                 worn: true,
-                locations: Some(0x0100_0000),
+                locations: Some(loc::HELD),
                 spell_id: Some(1166),
                 useability: Some(used(WIELDED, REMOTE | NEVER_WALK)),
                 target_type: Some(item_type::CREATURE),
@@ -767,6 +769,76 @@ fn tanks_in_one_fellow_on_a_machine_heal_each_other_and_share_their_debuffs() {
     );
 }
 
+/// Behaviour: plugins.samples.the-tank-summons-a-pet-of-its-mastery-and-the-monsters-element-once-enough-gather
+#[test]
+fn a_device_use_without_a_spawn_tries_another_and_only_an_owned_creature_counts() {
+    let mut files = data(&[]);
+    let essence = |id, name| ScriptedObject {
+        effects: Some(0x20),
+        structure: Some(50),
+        ..held(id, name, item_type::MISC)
+    };
+    let mut run = tank_in(
+        PluginRun::new(),
+        &files,
+        vec![
+            essence(0x8000_0D01, "Fire Skeleton Essence"),
+            essence(0x8000_0D02, "Fire Golem Essence"),
+            monster(0x8000_0D10, "Drudge", START_NS, START_EW + 4.0 / 240.0),
+        ],
+    );
+    for line in [
+        "/tank set EnableBuffing false",
+        "/tank set SummonPets true",
+        "/tank monitor on",
+        "/tank start",
+    ] {
+        run.type_line(line);
+    }
+    run.advance(8.0);
+    let path = files.list(TANK).pop().expect("status");
+    let report = |files: &mut SharedFiles| -> serde_json::Value {
+        serde_json::from_slice(&files.read(TANK, &path).unwrap()).unwrap()
+    };
+    let frame = report(&mut files);
+    assert_eq!(
+        frame["summon_attempts"],
+        2,
+        "{frame} {:?}",
+        run.console(TANK)
+    );
+    assert_eq!(frame["summons"], 0, "{frame}");
+    assert_eq!(sent_count(&run, "use 0x80000d01"), 1);
+    assert_eq!(sent_count(&run, "use 0x80000d02"), 1);
+    let pet = 0x8000_0D20;
+    run.spawn(vec![monster(pet, "Fire Golem", START_NS, START_EW + 0.002)]);
+    run.world_mut()
+        .weenie_mut(ObjectId(pet))
+        .unwrap()
+        .pwd
+        .pet_owner = Some(ObjectId(SCRIPTED_PLAYER));
+    run.advance(20.0);
+    let frame = report(&mut files);
+    assert_eq!(frame["pet"], "Fire Golem", "{frame}");
+    assert_eq!(frame["summon_attempts"], 2);
+    assert_eq!(frame["summons"], 1);
+    assert_eq!(sent_count(&run, "melee_attack 0x80000d20"), 0);
+    // A pet can leave the visible rooms briefly as its owner turns a corner.
+    run.remove(pet);
+    run.advance(2.5);
+    run.spawn(vec![monster(pet, "Fire Golem", START_NS, START_EW + 0.002)]);
+    run.world_mut()
+        .weenie_mut(ObjectId(pet))
+        .unwrap()
+        .pwd
+        .pet_owner = Some(ObjectId(SCRIPTED_PLAYER));
+    run.advance(4.0);
+    let frame = report(&mut files);
+    assert_eq!(frame["summon_attempts"], 2, "{frame}");
+    assert_eq!(frame["summons"], 1, "{frame}");
+    no_errors(&run);
+}
+
 /// VTank's SummonPets: with no pet of the character's out and enough monsters its rows summon for in
 /// pet range, the summoning device of the character's mastery whose element is the monster's row's
 /// (PetDmg) is used; a device of another mastery is never used; with too few monsters, or a pet
@@ -861,6 +933,38 @@ fn the_tank_summons_a_pet_of_its_mastery_and_the_monsters_element_once_enough_ga
     );
 }
 
+/// Behaviour: plugins.samples.the-tank-picks-a-locked-doors-lock-when-its-skill-beats-it
+#[test]
+fn a_door_on_another_floor_never_interrupts_tanks_waypoint() {
+    const DOOR: u32 = 0x8000_0E01;
+    let route = "uTank2 NAV 1.2\r\n4\r\n1\r\n0\r\n33.8\r\n42.25\r\n0\r\n0\r\n";
+    for z in [-12.0, 12.0] {
+        let files = data(&[("routes/floor.nav", route)]);
+        let ns = START_NS + 6.0 / 240.0;
+        let door = ScriptedObject {
+            id: DOOR,
+            name: "Door".into(),
+            obj_type: item_type::MISC,
+            place: Some((ns, START_EW)),
+            door: Some(dereth_testkit::plugins::ScriptedDoor { locked: true }),
+            ..ScriptedObject::default()
+        };
+        let mut run = tank_in(PluginRun::new(), &files, vec![door]);
+        let other = dereth_plugin_host::places::from_coords(ns, START_EW, z).unwrap();
+        run.place_object_at(DOOR, other);
+        for line in QUIET {
+            run.type_line(line);
+        }
+        run.type_line("/tank route floor.nav");
+        run.type_line("/tank start");
+        run.advance(15.0);
+        assert!(!logged(&run, "opening Door"), "{:?}", run.console(TANK));
+        assert_eq!(sent_count(&run, &format!("use {DOOR:#x}")), 0);
+        assert!(logged(&run, "route: finished"), "{:?}", run.console(TANK));
+        no_errors(&run);
+    }
+}
+
 /// VTank's lockpicks for doors: a locked door across the route's leg is looked at and its lock
 /// picked with a lockpick when the character's lockpicking beats the lock by
 /// DoorLockpickDiffExcessThreshold, then opened and walked through; one whose lock is beyond the
@@ -935,7 +1039,7 @@ fn the_tank_recharges_with_its_wands_own_spell_keeping_the_wand_in_hand() {
             &data(&[]),
             vec![ScriptedObject {
                 worn: true,
-                locations: Some(0x0100_0000),
+                locations: Some(loc::HELD),
                 spell_id: Some(1679),
                 useability: Some(used(WIELDED, CONTAINED | SELF)),
                 target_type: Some(item_type::CREATURE),
@@ -982,4 +1086,197 @@ fn the_tank_recharges_with_its_wands_own_spell_keeping_the_wand_in_hand() {
     note_asserted(
         "plugins.samples.the-tank-recharges-with-its-wands-own-spell-keeping-the-wand-in-hand",
     );
+}
+
+/// Behaviour: plugins.samples.the-tank-recruits-on-xp-tells-and-answers-vtanks-fellowship-commands
+#[test]
+fn asking_to_join_accepts_one_invitation_only_from_the_named_leader() {
+    let mut run = tank_in(
+        PluginRun::new(),
+        &data(&[]),
+        vec![character(BOB, "Bob Smith", 0., 3.)],
+    );
+    run.world_mut().player_system.options.set(
+        dereth_client_model::player::option::IGNORE_FELLOWSHIP_REQUESTS,
+        false,
+    );
+    run.ask(4, 0x15, "Bob Smith");
+    run.advance(0.2);
+    run.take_back(4, 0x15);
+    run.select(BOB);
+    run.type_line("/tank join");
+    run.advance(0.2);
+    assert_eq!(
+        sent_count(&run, "tell Bob Smith: xp"),
+        1,
+        "{:?}",
+        run.sent()
+    );
+    for (kind, id, text) in [
+        (1, 0x16, "Bob Smith"),
+        (7, 0x17, "Bob Smith"),
+        (4, 0x18, "Bob"),
+        (4, 0x19, "Someone else invites Bob Smith"),
+        (4, 0x20, "BOB SMITH"),
+        (4, 0x21, "Bob Smith"),
+    ] {
+        run.ask(kind, id, text);
+        run.advance(0.3);
+        run.take_back(kind, id);
+        run.advance(0.2);
+    }
+    let sent = run.sent();
+    let answers: Vec<_> = sent
+        .iter()
+        .filter(|s| s.starts_with("confirm "))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        answers,
+        ["confirm 4 0x20 yes"],
+        "{sent:?} {:?}",
+        run.console(TANK)
+    );
+}
+
+/// Behaviour: plugins.samples.the-tank-recruits-on-xp-tells-and-answers-vtanks-fellowship-commands
+#[test]
+fn asking_to_join_expires_can_be_canceled_and_leaves_existing_memberships_alone() {
+    for case in [
+        "expired",
+        "canceled",
+        "changed",
+        "already joined",
+        "joined meanwhile",
+        "denied",
+    ] {
+        let mut run = tank_in(PluginRun::new(), &data(&[]), vec![]);
+        run.world_mut().player_system.options.set(
+            dereth_client_model::player::option::IGNORE_FELLOWSHIP_REQUESTS,
+            false,
+        );
+        if case == "already joined" {
+            fellowship(&mut run, &[]);
+        }
+        if case == "denied" {
+            run.host().set_world_policy(
+                dereth_plugin_host::policy_doc::parse(
+                    "policy_version = 1\n[automation]\ndefault = \"deny\"\n",
+                )
+                .unwrap(),
+            );
+            run.advance(6.);
+        }
+        run.type_line("/tank join Bob Smith");
+        run.advance(0.2);
+        match case {
+            "expired" => run.advance(61.),
+            "canceled" => run.type_line("/tank join cancel"),
+            "changed" => run.type_line("/tank join Jane"),
+            "joined meanwhile" => fellowship(&mut run, &[]),
+            _ => {}
+        }
+        run.advance(0.2);
+        run.ask(4, 0x23, "Bob Smith");
+        run.advance(0.5);
+        assert_eq!(
+            sent_count(&run, "tell Bob Smith: xp"),
+            usize::from(case != "already joined"),
+            "{case} {:?}",
+            run.sent()
+        );
+        assert_eq!(
+            sent_count(&run, "confirm 4 0x23 yes"),
+            0,
+            "{case} {:?}",
+            run.sent()
+        );
+    }
+}
+
+/// Behaviour: plugins.samples.the-tank-recruits-on-xp-tells-and-answers-vtanks-fellowship-commands
+#[test]
+fn asking_to_join_explains_invitation_options_and_leaves_them_alone() {
+    use dereth_client_model::player::option;
+    for (setting, phrase, sent) in [
+        (
+            option::IGNORE_FELLOWSHIP_REQUESTS,
+            "Ignore Fellowship Requests",
+            0,
+        ),
+        (
+            option::FELLOWSHIP_AUTO_ACCEPT_REQUESTS,
+            "Automatically Accept Fellowship Requests",
+            1,
+        ),
+    ] {
+        let mut run = tank_in(PluginRun::new(), &data(&[]), vec![]);
+        let options = &mut run.world_mut().player_system.options;
+        options.set(option::IGNORE_FELLOWSHIP_REQUESTS, false);
+        options.set(setting, true);
+        run.type_line("/tank join Bob");
+        run.advance(0.2);
+        assert_eq!(sent_count(&run, "tell Bob: xp"), sent, "{:?}", run.sent());
+        assert!(
+            run.printed().iter().any(|s| s.contains(phrase)),
+            "{:?}",
+            run.printed()
+        );
+        run.ask(4, 0x24, "Bob");
+        run.advance(0.5);
+        assert_eq!(sent_count(&run, "confirm 4 0x24 yes"), 0);
+        assert!(run.world_mut().player_system.options.get(setting));
+    }
+}
+
+/// Behaviour: plugins.samples.the-tank-recruits-on-xp-tells-and-answers-vtanks-fellowship-commands
+#[test]
+fn a_shared_xp_fellowship_can_vote_for_a_multiword_name_only_while_the_voters_are_members() {
+    const FAR: u32 = 0x5000_0003;
+    for case in ["yes", "voter left", "target left", "nonmember proposed"] {
+        let mut run = tank_in(PluginRun::new(), &data(&[]), vec![]);
+        run.type_line("/tank fellow create Tusker Patrol");
+        run.advance(0.3);
+        assert_eq!(
+            sent_count(&run, "fellowship_create Tusker Patrol 1"),
+            1,
+            "{:?}",
+            run.sent()
+        );
+        let bob = (BOB, "Bob Smith", [(10, 10); 3]);
+        let far = (FAR, "Old Fellow", [(10, 10); 3]);
+        fellowship(&mut run, &[bob, far]);
+        run.type_line("/tank set AutoFellowManagement true");
+        run.type_line("/tank fellow");
+        run.advance(0.5);
+        assert!(
+            run.printed()
+                .iter()
+                .any(|s| s.contains("3/9") && s.contains("Taking xp tells")),
+            "{:?}",
+            run.printed()
+        );
+        let (sender, name) = if case == "nonmember proposed" {
+            (0x5000_0010, "Stranger")
+        } else {
+            (far.0, far.1)
+        };
+        tell(&mut run, name, sender, "startvote giveleader bob SMITH");
+        run.advance(1.0);
+        tell(&mut run, "Old Fellow", FAR, "vote 1 yes");
+        run.advance(1.0);
+        match case {
+            "voter left" => fellowship(&mut run, &[bob]),
+            "target left" => fellowship(&mut run, &[far]),
+            _ => {}
+        }
+        run.advance(121.);
+        assert_eq!(
+            sent_count(&run, &format!("fellowship_leader {BOB:#x}")),
+            usize::from(case == "yes"),
+            "{case}: {:?}",
+            run.sent()
+        );
+        no_errors(&run);
+    }
 }

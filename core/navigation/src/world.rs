@@ -7,11 +7,11 @@ use std::sync::Arc;
 use dereth_physics::globals::FLOOR_Z;
 use dereth_physics::source::SetupGeometry;
 use dereth_primitives::num::floor_to_i32;
-use dereth_primitives::{CellId, ObjectId, Position, Quat, Vec3};
+use dereth_primitives::{CellId, LandblockId, ObjectId, Position, Quat, Vec3};
 
 use crate::mesh::SearchWork;
 use crate::path::{global, global_distance, NavPath, NoPath, Waypoint, WaypointAction};
-use crate::region::{block_xy, Region, LAND_CELL};
+use crate::region::{block_xy, tile_blocks, Region, LAND_CELL};
 use crate::search::{Gate, Gates, Steps};
 use crate::solids::{object_shapes, Shape};
 use crate::source::{NavConfig, NavSource};
@@ -278,6 +278,8 @@ pub struct NavWorld<S> {
     tile_order: VecDeque<(i32, i32)>,
     /// Where tiles are kept between sessions, when the caller keeps them.
     tile_store: Option<Box<dyn TileStore>>,
+    /// Make a landblock's buildings resident before reading them for a new tile.
+    load_cells: Option<fn(&S, LandblockId) -> bool>,
     /// How many tiles have been built rather than read back.
     tiles_built: usize,
     /// The bound on the dungeon regions kept, in the bytes [`Region::memory_bytes`] counts
@@ -295,12 +297,12 @@ pub(crate) enum NextTile {
     Build((i32, i32)),
     /// Nothing: every tile is held.
     Ready,
-    /// A tile was read back from the store; there may be more to do.
-    ReadBack,
+    /// The slice ran out while reading tiles or their buildings.
+    Pending,
 }
 
-/// The units a tile read back from the store is counted as: about its time, in microseconds.
-pub(crate) const READ_BACK_UNITS: u64 = 8192;
+/// Charge a tile read or a landblock's cells decoded as one large read.
+const READ_UNITS: u64 = 8192;
 
 /// The most landblock tiles kept at once: more than the most an outdoor region holds.
 pub const MAX_TILES: usize = 40;
@@ -321,6 +323,7 @@ impl<S: NavSource> NavWorld<S> {
             tiles: HashMap::new(),
             tile_order: VecDeque::new(),
             tile_store: None,
+            load_cells: None,
             tiles_built: 0,
             region_bound: 0,
             region_used: std::cell::RefCell::new(BTreeMap::new()),
@@ -406,21 +409,34 @@ impl<S: NavSource> NavWorld<S> {
         self.tiles_built
     }
 
+    /// Before building an outdoor tile, make its landblock's cells and those of its neighbors
+    /// resident. The loader returns true only for a fresh load, so a sliced plan can yield after
+    /// each one. Tiles already built or read back need no cells.
+    #[must_use]
+    pub fn with_tile_loader(mut self, load: fn(&S, LandblockId) -> bool) -> Self {
+        self.load_cells = Some(load);
+        self
+    }
+
     /// The first landblock of `window` with no tile yet, after reading back from the store any
     /// it keeps.
     pub(crate) fn tile_missing(&mut self, blocks: &BTreeSet<(i32, i32)>) -> Option<(i32, i32)> {
         loop {
-            match self.next_tile(blocks, false) {
+            let mut all = u64::MAX;
+            match self.next_tile(blocks, &mut all) {
                 NextTile::Build(b) => return Some(b),
                 NextTile::Ready => return None,
-                NextTile::ReadBack => {}
+                NextTile::Pending => {}
             }
         }
     }
 
-    /// What `blocks` want next: a tile to build, or none, every one held; with `one_read`, a
-    /// stop after each tile read back from the store, for the caller to count it.
-    pub(crate) fn next_tile(&mut self, blocks: &BTreeSet<(i32, i32)>, one_read: bool) -> NextTile {
+    /// Read the tiles the store has, then prepare the first one still to build.
+    pub(crate) fn next_tile(
+        &mut self,
+        blocks: &BTreeSet<(i32, i32)>,
+        budget: &mut u64,
+    ) -> NextTile {
         for &(bx, by) in blocks {
             if self.tiles.contains_key(&(bx, by)) {
                 // Wanted again: the last to go.
@@ -446,11 +462,24 @@ impl<S: NavSource> NavWorld<S> {
             match kept {
                 Some(region) => {
                     self.remember_tile((bx, by), Some(Arc::new(region)));
-                    if one_read {
-                        return NextTile::ReadBack;
+                    *budget = budget.saturating_sub(READ_UNITS);
+                    if *budget == 0 {
+                        return NextTile::Pending;
                     }
                 }
-                None => return NextTile::Build((bx, by)),
+                None => {
+                    if let Some(load) = self.load_cells {
+                        for (_, id) in tile_blocks((bx, by)) {
+                            if load(&self.source, id) {
+                                *budget = budget.saturating_sub(READ_UNITS);
+                                if *budget == 0 {
+                                    return NextTile::Pending;
+                                }
+                            }
+                        }
+                    }
+                    return NextTile::Build((bx, by));
+                }
             }
         }
         NextTile::Ready

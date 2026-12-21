@@ -125,6 +125,36 @@ fn a_hooks_jump_put_down_while_it_charges_ends_without_a_leap() {
 
 /// Behaviour: plugins.nav.a-held-motion-presses-a-movement-control-for-the-time-asked
 #[test]
+fn a_hooks_rest_sits_and_returns_to_ready_without_reporting_player_input() {
+    use dereth_animation::MotionCommand;
+
+    let mut app = setup();
+    player_description(&mut app, "early-inventory-and-casting");
+    let (queue, seen) = holder(&mut app);
+    frames(&mut app, 2);
+    seen.borrow_mut().clear();
+    for (sit, stance) in [
+        (true, MotionCommand::SITTING),
+        (false, MotionCommand::READY),
+    ] {
+        queue.borrow_mut().push_back(vec![NavRequest::Sit(sit)]);
+        frames(&mut app, 60);
+        let interp = &body(&app).driver().movement.interp;
+        assert_eq!(
+            interp.raw_state.forward_command, stance,
+            "reported to the server"
+        );
+        assert_eq!(
+            interp.interpreted_state.forward_command, stance,
+            "on the body"
+        );
+    }
+    assert!(seen.borrow().iter().all(|v| !*v));
+    app.shutdown();
+}
+
+/// Behaviour: plugins.nav.a-held-motion-presses-a-movement-control-for-the-time-asked
+#[test]
 fn a_hooks_held_sidestep_moves_the_body_sideways_until_let_go() {
     let mut app = setup();
     player_description(&mut app, "early-inventory-and-casting");

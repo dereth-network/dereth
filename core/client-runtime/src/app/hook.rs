@@ -73,7 +73,9 @@ impl<S: Shell> App<S> {
         crate::frame_hook::ScreenFacts {
             pick,
             foreground: self.pump.state.is_active_app,
-            minimized: self.pump.state.is_minimized,
+            // Focus can arrive after a restore or before the zero-size
+            // event. Match what actually suppresses drawing in this frame.
+            minimized: self.window_has_no_extent,
             width,
             height,
             typing: shell.typing(),
@@ -193,6 +195,7 @@ impl<S: Shell> App<S> {
             )
             .with_map_places(self.map_places.as_deref().map(Vec::as_slice))
             .with_screen(screen)
+            .with_attack_ready(self.interaction.ready_for_attack(&self.objects.world))
             .with_body(body)
             .with_light(light)
             .with_control(
@@ -207,6 +210,12 @@ impl<S: Shell> App<S> {
             hook.step(&mut frame);
             frame.into_output()
         };
+        // The server can remove the character before its logout acknowledgment reaches
+        // us. Still deliver messages and UI updates, but never start another swing or
+        // movement during that interval.
+        if self.duties.leaving_world || self.script == EnterWorldScript::LoggingOff {
+            output.release_character();
+        }
         let requests = output.take_marked_requests();
         self.hook_control_losses = self.movement.lists.control_losses;
         self.hook_player_moves = self.player_moves;
@@ -381,6 +390,11 @@ impl<S: Shell> App<S> {
                 // The client's own steering: the game's run lock, whatever the interface makes
                 // of the player's keys, as a wanted state the movement stage settles.
                 NavRequest::Autorun(on) => self.actions.steer_run_lock(on),
+                NavRequest::Sit(down) => {
+                    use dereth_client_contract::actions::movement as m;
+                    let stance = if down { m::SIT } else { m::READY };
+                    self.actions.steer(crate::actions::Action::begin(stance));
+                }
                 NavRequest::Hold(key, down) => {
                     // The client's own steering too: the control's press or release reaches the
                     // movement step as the game's own movement, the jump's charge and leap

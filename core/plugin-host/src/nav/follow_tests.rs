@@ -296,6 +296,9 @@ impl Scene {
                     log.faces += 1;
                     self.turning_to = Some(f64::from(h));
                 }
+                NavRequest::Sit(_) => {
+                    panic!("following should never change the character's stance")
+                }
                 NavRequest::Heading(h) => {
                     let (x, y) = xy(&self.me);
                     self.me = place(x, y, f64::from(h));

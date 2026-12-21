@@ -39,6 +39,8 @@ pub const ACTIVATION_SECS: f64 = 30.0;
 pub const APPRAISALS_PER_SECOND: usize = 5;
 /// The longest an action waits in the queue before it fails as `busy`, in seconds.
 pub const QUEUE_WAIT_SECS: f64 = 30.0;
+/// A missile stance can still be settling after the mode or a movement finishes.
+const MISSILE_READY_SECS: f64 = 0.5;
 /// The most actions one plugin may have queued.
 pub const MAX_QUEUED: usize = 256;
 
@@ -87,12 +89,15 @@ pub enum Kind {
         item: ObjectId,
         target: ObjectId,
     },
-    Wield(ObjectId),
+    Wield {
+        item: ObjectId,
+        offhand: bool,
+    },
     Inscribe(ObjectId),
     Salvage(Vec<ObjectId>),
-    VendorBuy,
-    VendorSell,
-    VendorClose,
+    VendorBuy(ObjectId),
+    VendorSell(ObjectId),
+    VendorClose(Option<ObjectId>),
     FillComponents,
     TradeOpen(ObjectId),
     TradeAdd(ObjectId),
@@ -143,12 +148,12 @@ impl Kind {
             Self::Merge { .. } => "items.merge",
             Self::Drop(_) => "items.drop",
             Self::Give { .. } => "items.give",
-            Self::Wield(_) => "items.wield",
+            Self::Wield { .. } => "items.wield",
             Self::Inscribe(_) => "items.inscribe",
             Self::Salvage(_) => "items.salvage",
-            Self::VendorBuy => "vendor.buy",
-            Self::VendorSell => "vendor.sell",
-            Self::VendorClose => "vendor.close",
+            Self::VendorBuy(_) => "vendor.buy",
+            Self::VendorSell(_) => "vendor.sell",
+            Self::VendorClose(_) => "vendor.close",
             Self::FillComponents => "vendor.fill_components",
             Self::TradeOpen(_) => "trade.open",
             Self::TradeAdd(_) => "trade.add",
@@ -226,9 +231,9 @@ impl Kind {
                 | Self::Merge { .. }
                 | Self::Drop(_)
                 | Self::Give { .. }
-                | Self::Wield(_)
-                | Self::VendorBuy
-                | Self::VendorSell
+                | Self::Wield { .. }
+                | Self::VendorBuy(_)
+                | Self::VendorSell(_)
         )
     }
 
@@ -253,7 +258,7 @@ impl Kind {
             | Self::ClearSelection
             | Self::Inscribe(_)
             | Self::FillComponents
-            | Self::VendorClose
+            | Self::VendorClose(_)
             | Self::SetOption(..)
             | Self::Confirm { .. }
             | Self::Answer { .. } => 2.0,
@@ -677,11 +682,32 @@ pub fn plan(name: &str, args: &Value, frame: &HookFrame<'_>) -> Result<Plan, Cal
                 Some(_) => return Err(bad("a wield's purpose is for a caster")),
                 None => combat_or_craft(item),
             };
-            one(
-                Kind::Wield(item),
-                UiRequest::Inventory(InventoryIntent::Wield { item }),
-                Some(domain),
-            )
+            let offhand = match arg("offhand") {
+                Value::Nil => false,
+                v => v
+                    .as_bool()
+                    .ok_or_else(|| bad("items.wield's offhand must be true or false"))?,
+            };
+            let request = if offhand {
+                use dereth_rules::{slots::loc, weenie::item_type};
+                if !frame.world.era_features.dual_wield {
+                    return Err(bad("dual wield is unavailable in this era"));
+                }
+                if !frame.world.weenie(item).is_some_and(|w| {
+                    w.pwd.obj_type & item_type::MELEE_WEAPON != 0
+                        && w.pwd.combat_use
+                            != Some(dereth_client_model::combat::combat_use::TWO_HANDED)
+                        && w.pwd.valid_locations.unwrap_or(0)
+                            & (loc::MELEE_WEAPON | loc::TWO_HANDED)
+                            == loc::MELEE_WEAPON
+                }) {
+                    return Err(bad("dual wield requires a one-handed melee weapon"));
+                }
+                UiRequest::AutoWield { item, side: 1 }
+            } else {
+                UiRequest::Inventory(InventoryIntent::Wield { item })
+            };
+            one(Kind::Wield { item, offhand }, request, Some(domain))
         }
         "items.unwield" => {
             let item = id_of(&arg("id"), "items.unwield's id")?;
@@ -738,30 +764,42 @@ pub fn plan(name: &str, args: &Value, frame: &HookFrame<'_>) -> Result<Plan, Cal
             )
         }
         "vendor.buy" => {
-            if !frame.world.shop.is_open() {
+            let Some(merchant) = frame.world.shop.vendor_id else {
                 return Err(CallError::Failed("vendor.buy: no vendor is open".into()));
-            }
+            };
             let rows = arg("items");
             let rows = rows
                 .as_list()
                 .ok_or_else(|| bad("vendor.buy takes a list of {id, count}"))?;
             let mut requests = Vec::new();
+            // The two slot counts used by buy_all are signed bytes. Bound expansion
+            // before allocating cart rows on behalf of a plugin.
+            let mut singles_left = 254_u32;
             for r in rows {
                 let item = id_of(r.get("id"), "vendor.buy's id")?;
                 let n = count_of(r.get("count"), "vendor.buy's count")?.unwrap_or(1);
                 // A stackable stock row takes the stack size the vendor's list gives it before it
                 // is added, as the list does when it shows the stock: the whole stack it sells (or
                 // all it has), so the count asked for is bought rather than one.
-                if let Some(row) = frame.world.shop.stock.iter().find(|p| p.iid == item) {
+                if let Some(row) = frame.world.shop.stock_item(item) {
                     let max = i32::from(row.pwd.max_stack_size.unwrap_or(0));
-                    if max > 1 {
-                        let size = if row.amount == -1 {
-                            max
-                        } else {
-                            row.amount.min(max)
-                        };
-                        requests.push(UiRequest::VendorSetObjectStackSize { item, size });
+                    if max <= 1 {
+                        // Add-to-list takes just one for a single. Count each slot and
+                        // let the shop combine identical ids into one wire entry.
+                        singles_left = singles_left.checked_sub(n).ok_or_else(|| {
+                            bad("vendor.buy asks for more individual items than can fit")
+                        })?;
+                        for _ in 0..n {
+                            requests.push(UiRequest::VendorAddToBuyList { item, split: 1 });
+                        }
+                        continue;
                     }
+                    let size = if row.amount == -1 {
+                        max
+                    } else {
+                        row.amount.min(max)
+                    };
+                    requests.push(UiRequest::VendorSetObjectStackSize { item, size });
                 }
                 requests.push(UiRequest::VendorAddToBuyList {
                     item,
@@ -772,17 +810,24 @@ pub fn plan(name: &str, args: &Value, frame: &HookFrame<'_>) -> Result<Plan, Cal
                 return Err(bad("vendor.buy needs at least one item"));
             }
             requests.push(UiRequest::VendorBuyAll);
+            // An order runs in a single batch, starting with an empty cart. A refusal
+            // normally keeps the rows for manual editing. Clear this order's rows
+            // before another click or a close request can act on them.
+            requests.push(UiRequest::VendorClearList {
+                sell: false,
+                item: None,
+            });
             Plan {
-                kind: Kind::VendorBuy,
+                kind: Kind::VendorBuy(merchant),
                 requests,
                 domain: Some(AutoDomain::Vendor),
                 gesture_only: false,
             }
         }
         "vendor.sell" => {
-            if !frame.world.shop.is_open() {
+            let Some(merchant) = frame.world.shop.vendor_id else {
                 return Err(CallError::Failed("vendor.sell: no vendor is open".into()));
-            }
+            };
             let items = ids_of(&arg("ids"), "vendor.sell's ids")?;
             if items.is_empty() {
                 return Err(bad("vendor.sell needs at least one item"));
@@ -792,15 +837,19 @@ pub fn plan(name: &str, args: &Value, frame: &HookFrame<'_>) -> Result<Plan, Cal
                 .map(|item| UiRequest::VendorAddToSell { item })
                 .collect();
             requests.push(UiRequest::VendorSellAll);
+            requests.push(UiRequest::VendorClearList {
+                sell: true,
+                item: None,
+            });
             Plan {
-                kind: Kind::VendorSell,
+                kind: Kind::VendorSell(merchant),
                 requests,
                 domain: Some(AutoDomain::Vendor),
                 gesture_only: false,
             }
         }
         "vendor.close" => one(
-            Kind::VendorClose,
+            Kind::VendorClose(frame.world.shop.vendor_id),
             UiRequest::VendorClose,
             Some(AutoDomain::Vendor),
         ),
@@ -1262,6 +1311,8 @@ struct Baseline {
     delivery: u64,
     /// The client's count of uses and casts awaiting their acknowledgement.
     busy: u32,
+    /// A missing component when the cast was sent to the client.
+    missing_components: bool,
     level: i64,
     stack: u32,
     fellowship_open: Option<bool>,
@@ -1797,6 +1848,24 @@ impl ActionQueue {
     fn ready(&mut self, q: &Queued, frame: &HookFrame<'_>) -> Ready {
         let now = frame.local_time;
         let w = frame.world;
+        // A queued order still belongs to the shop at which it was placed.
+        // Never submit or discard a cart the player has been filling meanwhile.
+        match q.plan.kind {
+            Kind::VendorBuy(id) | Kind::VendorSell(id) if w.shop.vendor_id != Some(id) => {
+                return Ready::Fail("vendor changed");
+            }
+            Kind::VendorClose(id) if w.shop.vendor_id.is_some() && w.shop.vendor_id != id => {
+                return Ready::Fail("vendor changed");
+            }
+            Kind::VendorBuy(_) | Kind::VendorSell(_) | Kind::VendorClose(_)
+                if !w.shop.buy_list.is_empty()
+                    || !w.shop.sell_list.is_empty()
+                    || w.shop.pending_sell_split.is_some() =>
+            {
+                return Ready::Fail("vendor has a pending cart");
+            }
+            _ => {}
+        }
         if q.plan.kind.uses_item_lock() && !w.request_lock.is_idle() {
             return Ready::Wait;
         }
@@ -1856,6 +1925,26 @@ impl ActionQueue {
                 || self.put_answers.contains_key(context)
             {
                 return Ready::Fail("no_such_question");
+            }
+        }
+        // The missile attack needs a launcher stance and the ready motion.
+        // The client drops the release if it arrives between the mode change
+        // and that motion. Wait here, before the attack takes the selection.
+        if let (
+            Kind::Attack(target),
+            Some(ready),
+            dereth_client_model::combat::CombatMode::Missile,
+        ) = (&q.plan.kind, frame.attack_ready, w.combat.combat_mode)
+        {
+            if w.weenie(*target).is_none() {
+                return Ready::Fail(TARGET_GONE);
+            }
+            if !ready {
+                return if now - q.queued_at < MISSILE_READY_SECS {
+                    Ready::Wait
+                } else {
+                    Ready::Fail(CLIENT_REFUSED)
+                };
             }
         }
         // Spells are cast in magic stance, as the spell bar is only there in it; the server lets
@@ -1971,6 +2060,14 @@ fn baseline(kind: &Kind, frame: &HookFrame<'_>) -> Baseline {
     };
     match kind {
         Kind::Appraise(id) => b.delivery = w.appraisal.delivery(*id),
+        Kind::Cast(id) => {
+            b.missing_components = w
+                .magic
+                .spell_table
+                .as_ref()
+                .and_then(|t| t.spells.get(id))
+                .is_some_and(|base| !w.has_spell_components(base));
+        }
         Kind::Split { item, .. } | Kind::Merge { item, .. } | Kind::Give { item, .. } => {
             b.stack = w
                 .weenie(*item)
@@ -2011,7 +2108,7 @@ fn moves_with_the_world(kind: &Kind, frame: &HookFrame<'_>) -> bool {
             mine(item) != mine(container)
         }
         Kind::Merge { item, target } => mine(item) != mine(target),
-        Kind::Wield(item) => !mine(item),
+        Kind::Wield { item, .. } => !mine(item),
         _ => false,
     }
 }
@@ -2114,8 +2211,13 @@ fn use_done(frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
 /// A use or a cast the client did not send: by the first frame after it was asked for, the
 /// client's count of uses awaiting acknowledgement has not risen and no item was taken.
 fn client_refused(s: &Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
-    (s.frames == 1 && !s.locked && frame.world.magic.busy_count <= s.base.busy)
-        .then(|| Err("refused by the client".to_owned()))
+    (s.frames == 1 && !s.locked && frame.world.magic.busy_count <= s.base.busy).then(|| {
+        if s.base.missing_components {
+            Err(format!("{CLIENT_REFUSED} (missing components)"))
+        } else {
+            Err(CLIENT_REFUSED.to_owned())
+        }
+    })
 }
 
 /// An attack's state this frame. The server answers an attack request with no message of its
@@ -2326,11 +2428,15 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
             }) && s.frames > 1;
             item_request(s, item, on_ground)
         }
-        Kind::Wield(item) => {
-            let worn = player.is_some() && weenie(item).and_then(|x| x.pwd.wielder_id) == player;
+        Kind::Wield { item, offhand } => {
+            let worn = player.is_some()
+                && weenie(item).is_some_and(|x| {
+                    x.pwd.wielder_id == player
+                        && (!offhand || x.pwd.location == Some(dereth_rules::slots::loc::SHIELD))
+                });
             item_request(s, item, worn)
         }
-        Kind::VendorBuy | Kind::VendorSell => {
+        Kind::VendorBuy(_) | Kind::VendorSell(_) => {
             if let Some(r) = refused(frame, &trade_objects(&s.q.plan.requests, frame)) {
                 return Some(Err(r));
             }
@@ -2344,7 +2450,7 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
                 Err("refused by the client".into())
             })
         }
-        Kind::VendorClose => (!w.shop.is_open()).then_some(Ok(Value::Nil)),
+        Kind::VendorClose(_) => (!w.shop.is_open()).then_some(Ok(Value::Nil)),
         Kind::TradeOpen(with) => {
             if view.trade().open {
                 return Some(Ok(Value::Nil));

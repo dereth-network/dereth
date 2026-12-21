@@ -280,10 +280,105 @@ local VOTE_SECONDS, COMMANDS, COMMAND_WINDOW = 120, 8, 180
 local line = {}
 -- The players being recruited: name lower -> { name, id, chance, at }.
 local recruiting = {}
--- The votes: n -> { by, what, target, yes = {}, no = {}, ends, done }.
+-- The votes: n -> { by, what, target, yes = {}, no = {}, ends }.
 local votes, vote_count = {}, 0
 -- When each command answered was answered.
 local answered = {}
+
+-- This is a one-time request. Only the name carried by a fellowship
+-- invitation can match it. Chat and other confirmation types never do.
+local invitation
+local function waiting()
+	if invitation and (game.player.fellowship or os.clock() >= invitation.until_at
+		or game.player.id ~= invitation.player) then invitation = nil end
+	return invitation
+end
+
+function F.clear_requests()
+	invitation, recruiting, line, votes, answered = nil, {}, {}, {}, {}
+end
+
+function F.join(name)
+	local option = string.lower(name)
+	if option == "cancel" then
+		invitation = nil
+		return "No longer accepting an invitation. To leave a queue, tell the leader remove."
+	elseif option == "status" then
+		local req = waiting()
+		if game.player.fellowship then return "In " .. game.player.fellowship.name .. "." end
+		if not req then return "No invitation pending. Use /tank join <leader>." end
+		return string.format("Waiting for %s for %d more seconds.", req.name, math.ceil(req.until_at - os.clock()))
+	end
+	if game.player.fellowship then return "Already in a fellowship." end
+	if name == "" then
+		local o = game.selection()
+		if o and o.class == "Player" then name = o.name or "" end
+	end
+	if name == "" or name:find("[,%c;]") or F.E.same_name(name, game.player.name) then
+		return "Select another player or use /tank join <leader>."
+	end
+	invitation = nil
+	local settings = game.player.options or {}
+	if settings.ignore_fellowship_requests then
+		return "Turn off Ignore Fellowship Requests before asking to join."
+	end
+	local ok, why = pcall(chat.command, "/t " .. name .. ", xp")
+	if not ok then return "Could not ask " .. name .. " to join: " .. tostring(why) end
+	if settings.fellowship_auto_accept_requests then
+		return "Sent xp to " .. name .. ". Automatically Accept Fellowship Requests is on for everyone."
+	end
+	local blocked = F.E.missing("social")
+	if blocked then return "Sent xp to " .. name .. ". Accept the invitation yourself: " .. blocked end
+	invitation = { name = name, player = game.player.id, until_at = os.clock() + 60 }
+	return "Sent xp to " .. name .. ". Accepting only their invitation for 60 seconds. /tank join cancel"
+end
+
+on("social.question", function(e)
+	if e.type ~= "fellowship" then return end
+	local req = waiting()
+	if not req or req.answering or not F.E.same_name(e.text, req.name) then return end
+	req.answering = true
+	task.spawn(function()
+		if waiting() ~= req then return end
+		invitation = nil
+		if F.E.missing("social") then return end
+		local ok, why = pawait(social.answer(e.question, true))
+		F.E.note(ok and "fellow: accepted %s's invitation" or "fellow: could not accept %s's invitation: %s",
+			req.name, tostring(why))
+	end)
+end)
+
+on("character.fellowship", function(e)
+	if e.change == "joined" or e.change == "left" then F.clear_requests() end
+end)
+
+-- Creating a fellowship does not change who can join it.
+function F.command(words)
+	local sub = string.lower(words[2] or "")
+	local f = game.player.fellowship
+	if sub == "create" and words[3] then
+		if f then return "Already in a fellowship." end
+		local name = table.concat(words, " ", 3)
+		task.spawn(function()
+			local ok, why = pawait(social.fellowship_create(name, true))
+			if not ok then chat.print("[Tank] Could not create the fellowship: " .. tostring(why)) end
+		end)
+		return "Creating " .. name .. " with XP sharing."
+	elseif sub ~= "" and sub ~= "status" then
+		return "/tank fellow [create <name>|status] or /tank join <leader>"
+	end
+	if not f then return "No fellowship. /tank fellow create <name> or /tank join <leader>" end
+	local leader = "unknown"
+	for _, m in ipairs(f.members or {}) do
+		if m.id == f.leader then leader = m.name end
+	end
+	local management = ""
+	if game.player.id == f.leader then
+		management = S.get("AutoFellowManagement") and string.format(" Taking xp tells, %d waiting.", #line)
+			or " To take xp tells, use /tank set AutoFellowManagement true."
+	end
+	return string.format("%s, %d/%d, led by %s.%s", f.name, #f.members, FULL, leader, management)
+end
 
 local function tell(name, text)
 	pcall(chat.command, "/t " .. name .. ", " .. SIGN .. text .. TAIL)
@@ -378,7 +473,7 @@ local function command(name, id, said)
 	end
 	table.insert(answered, os.clock())
 	local E = F.E
-	E.note("fellow: %s says %s", name, said)
+	E.note("fellow: %s says %s", name, verb)
 	if verb == "xp" then
 		if member(f, name) then
 			tell(name, "You are already in the fellowship.")
@@ -414,11 +509,12 @@ local function command(name, id, said)
 	elseif verb == "leader" then
 		tell(name, "The fellowship leader is " .. tostring(game.player.name) .. ".")
 	elseif verb == "startvote" then
-		if words[2] ~= "giveleader" or words[3] == nil or not member(f, words[3]) then
+		if not member(f, name) then return true end
+		local target = words[3] and member(f, table.concat(words, " ", 3))
+		if words[2] ~= "giveleader" or not target then
 			tell(name, "Start a vote with: startvote giveleader <a fellow's name>")
 			return true
 		end
-		local target = member(f, words[3])
 		vote_count = vote_count + 1
 		votes[vote_count] = { by = name, what = "giveleader " .. target.name, target = target, yes = {}, no = {},
 			ends = os.clock() + VOTE_SECONDS }
@@ -427,12 +523,13 @@ local function command(name, id, said)
 	elseif verb == "vote" then
 		local n = tonumber(words[2] or "")
 		local v = n and votes[n]
-		if v == nil or v.done or (words[3] ~= "yes" and words[3] ~= "no") or not member(f, name) then
+		local voter = member(f, name)
+		if not v or os.clock() >= v.ends or (words[3] ~= "yes" and words[3] ~= "no") or not voter then
 			tell(name, "Vote with: vote <number> yes, or vote <number> no")
 			return true
 		end
-		v.yes[string.lower(name)], v.no[string.lower(name)] = nil, nil
-		v[words[3]][string.lower(name)] = true
+		v.yes[voter.id], v.no[voter.id] = nil, nil
+		v[words[3]][voter.id] = true
 		tell(name, string.format("Your vote on '%s' is %s.", v.what, words[3]))
 	elseif verb == "help" then
 		tell(name, "Available commands: xp, line, remove, leader, startvote, vote, help")
@@ -454,11 +551,9 @@ end
 -- The fellowship looked after, twice a second: the players asked to come near recruited, the next in
 -- line recruited once there is a place, and the votes counted when they end.
 task.every(500, function()
-	if not S.get("AutoFellowManagement") then
-		return
-	end
 	local lead, f = leading()
-	if not lead then
+	if not lead or not S.get("AutoFellowManagement") then
+		if next(recruiting) or next(line) or next(votes) then recruiting, line, votes = {}, {}, {} end
 		return
 	end
 	for _, r in pairs(recruiting) do
@@ -472,18 +567,19 @@ task.every(500, function()
 		recruiting[string.lower(w.name)] = { name = w.name, id = w.id, chance = false, at = os.clock() + 3 }
 	end
 	for n, v in pairs(votes) do
-		if not v.done and os.clock() >= v.ends then
-			v.done = true
+		if os.clock() >= v.ends then
+			votes[n] = nil
 			local yes, all = 0, 0
-			for _ in pairs(v.yes) do
-				yes, all = yes + 1, all + 1
-			end
-			for _ in pairs(v.no) do
-				all = all + 1
+			for _, m in ipairs(f.members or {}) do
+				if v.yes[m.id] then yes, all = yes + 1, all + 1
+				elseif v.no[m.id] then all = all + 1 end
 			end
 			fellowship_say(string.format("Vote total for '%s' (%d): %d/%d", v.what, n, yes, all))
 			if yes * 2 > all and F.E.can("social") then
 				task.spawn(function()
+					local lead_now, current = leading()
+					local target = member(current, v.target.name)
+					if not lead_now or not target or target.id ~= v.target.id then return end
 					local ok, why = pawait(social.fellowship_leader(v.target.id))
 					F.E.note(ok and "fellow: %s leads now" or "fellow: giving the lead to %s: %s", v.target.name, tostring(why))
 				end)

@@ -25,6 +25,10 @@ local CELLS_A_TURN = 100
 -- dungeon zoomed out has thousands of edges. Zoomed out, an edge shorter than `SHORTEST` pixels is
 -- left out: it would draw as a dot.
 local MAX_LINES = 500
+-- Width in meters of each strip of the floor plan. Only strips touching the viewport are drawn.
+local STRIP = 32
+-- Walking a ramp can pass through many half-meter height bands.
+local MAX_LEVELS = 6
 local SHORTEST = 1.5
 -- The most commands a canvas holds.
 local MAX_COMMANDS = 1000
@@ -42,6 +46,7 @@ local ZOOM_MIN, ZOOM_MAX = 0.25, 8
 local LEVEL_COLOR = "#C8B070"
 local NEAR_COLOR = "#4A4230"
 local ROUTE_COLOR = "#40C0FF"
+local PATROL_COLOR = "#FFAA40"
 local TARGET_COLOR = "#FF60FF"
 local CREATURE_COLOR = "#FF4040"
 local ME_COLOR = "#40FF40"
@@ -109,23 +114,39 @@ function M.step()
 		return true
 	end
 	if dungeon == nil or dungeon.lb ~= lb then
-		local block = game.data.landblock(lb)
-		dungeon = { lb = lb, ids = block and block.cells or {}, next = 1, cells = {}, outlines = {} }
+		local block, why = game.data.landblock(lb)
+		if why == "pending" then
+			return false
+		end
+		dungeon = { lb = lb, ids = block and block.cells or {}, next = 1, pending = {}, cells = {}, outlines = {} }
 	end
 	local d = dungeon
-	local read = 0
-	while d.next <= #d.ids and read < CELLS_A_STEP do
-		local c = game.data.cell(d.ids[d.next])
-		d.next = d.next + 1
-		read = read + 1
-		if c ~= nil and c.bounds ~= nil and #c.floor > 0 then
-			d.cells[c.id] = { floor_z = c.bounds.min.z, top_z = c.bounds.max.z, floors = c.floor }
+	-- Alternate new and pending records so that a slow batch cannot hold up the rest.
+	-- Try each record at most once in this step, including on the last few retries.
+	local retries = #d.pending
+	for i = 1, CELLS_A_STEP do
+		local id
+		if retries > 0 and (d.next > #d.ids or i % 2 == 0) then
+			id = table.remove(d.pending, 1)
+			retries = retries - 1
+		elseif d.next <= #d.ids then
+			id = d.ids[d.next]
+			d.next = d.next + 1
+		else
+			break
 		end
+		local c, why = game.data.cell(id)
+		if why == "pending" then
+			table.insert(d.pending, id)
+		else
+			d.stale = true
+			if c ~= nil and c.bounds ~= nil and #c.floor > 0 then
+				d.cells[c.id] = { floor_z = c.bounds.min.z, top_z = c.bounds.max.z, floors = c.floor }
+			end
+		end
+		if task.checkpoint then task.checkpoint() end
 	end
-	if read > 0 then
-		d.stale = true
-	end
-	return d.next > #d.ids
+	return d.next > #d.ids and #d.pending == 0
 end
 
 -- How many of the dungeon's cells are read, and how many it has.
@@ -133,7 +154,7 @@ function M.progress()
 	if dungeon == nil then
 		return 0, 0
 	end
-	return dungeon.next - 1, #dungeon.ids
+	return dungeon.next - 1 - #dungeon.pending, #dungeon.ids
 end
 
 -- Whether a cell (`{ floor_z, top_z }`) is on the level of a character whose feet are at `z`.
@@ -154,7 +175,10 @@ local function outline_of(cells, keep, turn)
 	for _, c in ipairs(cells) do
 		turn()
 		if keep(c) then
-			for _, poly in ipairs(c.floors) do
+			for i, poly in ipairs(c.floors) do
+				if i % 16 == 0 and task.checkpoint then
+					task.checkpoint()
+				end
 				for i = 1, #poly do
 					local a, b = poly[i], poly[i % #poly + 1]
 					local ka, kb = key(a.x, a.y), key(b.x, b.y)
@@ -175,10 +199,22 @@ local function outline_of(cells, keep, turn)
 			end
 		end
 	end
-	local out = {}
-	for _, e in ipairs(edges) do
+	local out, strips = {}, {}
+	for i, e in ipairs(edges) do
+		if i % 64 == 0 and task.checkpoint then
+			task.checkpoint()
+		end
 		if count[e.ka][e.kb] == 1 then
-			table.insert(out, e)
+			local index = math.floor(math.min(e.x1, e.x2) / STRIP)
+			local strip = strips[index]
+			if not strip then
+				strip = { left = index * STRIP, right = index * STRIP }
+				strips[index] = strip
+				table.insert(out, strip)
+			end
+			strip.right = math.max(strip.right, e.x1, e.x2)
+			e.ka, e.kb = nil, nil
+			table.insert(strip, e)
 		end
 	end
 	return out
@@ -198,7 +234,9 @@ local function work_out(d, z, at)
 		local n = 0
 		local function turn()
 			n = n + 1
-			if n % CELLS_A_TURN == 0 then
+			if task.checkpoint then
+				task.checkpoint()
+			elseif n % CELLS_A_TURN == 0 then
 				task.sleep(0)
 			end
 		end
@@ -210,6 +248,12 @@ local function work_out(d, z, at)
 				return not on_level(c, z) and math.abs(c.floor_z - z) <= NEAR_LEVELS
 			end, turn),
 		}
+		if d ~= dungeon then return end
+		d.levels = d.levels or {}
+		if #d.levels >= MAX_LEVELS then
+			d.outlines[table.remove(d.levels, 1)] = nil
+		end
+		table.insert(d.levels, at)
 		d.outlines[at], d.last = got, got
 		d.version = (d.version or 0) + 1
 		d.working = false
@@ -221,8 +265,8 @@ end
 local function outlines(z)
 	local d = dungeon
 	-- Cells read since they were worked out: worked out again once all are read, or a while after.
-	if d.stale and not d.working and (d.next > #d.ids or os.clock() - (d.outlined or -math.huge) >= OUTLINE_EVERY) then
-		d.outlines, d.stale, d.outlined = {}, false, os.clock()
+	if d.stale and not d.working and ((d.next > #d.ids and #d.pending == 0) or os.clock() - (d.outlined or -math.huge) >= OUTLINE_EVERY) then
+		d.outlines, d.levels, d.stale, d.outlined = {}, {}, false, os.clock()
 	end
 	local at = math.floor(z * 2 + 0.5)
 	local have = d.outlines[at]
@@ -263,15 +307,21 @@ function M.draw(extra)
 	-- under it.
 	local count = 0
 	local shortest = view.zoom < 1 and SHORTEST or 0
-	local function lines_of(edges, color)
+	local left, right = cx - half / s, cx + half / s
+	local function lines_of(strips, color)
 		local out = {}
-		for _, e in ipairs(edges) do
-			local x1, y1 = at(e.x1, e.y1)
-			local x2, y2 = at(e.x2, e.y2)
-			if (seen(x1, y1) or seen(x2, y2)) and count < MAX_LINES
-				and math.abs(x2 - x1) + math.abs(y2 - y1) >= shortest then
-				count = count + 1
-				table.insert(out, { op = "line", x1 = x1, y1 = y1, x2 = x2, y2 = y2, color = color })
+		for _, strip in ipairs(strips) do
+			if strip.right >= left and strip.left <= right then
+				for _, e in ipairs(strip) do
+					if count >= MAX_LINES then return out end
+					local x1, y1 = at(e.x1, e.y1)
+					local x2, y2 = at(e.x2, e.y2)
+					if (seen(x1, y1) or seen(x2, y2))
+						and math.abs(x2 - x1) + math.abs(y2 - y1) >= shortest then
+						count = count + 1
+						table.insert(out, { op = "line", x1 = x1, y1 = y1, x2 = x2, y2 = y2, color = color })
+					end
+				end
 			end
 		end
 		return out
@@ -280,6 +330,24 @@ function M.draw(extra)
 	local cmds = lines_of(o.near, NEAR_COLOR)
 	for _, c in ipairs(level) do
 		table.insert(cmds, c)
+	end
+	-- Tank's next few legs on this floor. A ring marks its next waypoint.
+	if extra.patrol then
+		local last_x, last_y
+		for i, p in ipairs(extra.patrol.points) do
+			if math.abs(p[3] / 10 - (me.z or 0)) <= NEAR_FLOOR then
+				local x, y = at(p[1] / 10, p[2] / 10)
+				if i == 1 then
+					local ex, ey = edge(x, y)
+					table.insert(cmds, { op = "circle", x = ex, y = ey, r = 5, color = PATROL_COLOR })
+				elseif last_x and (seen(last_x, last_y) or seen(x, y)) then
+					table.insert(cmds, { op = "line", x1 = last_x, y1 = last_y, x2 = x, y2 = y, color = PATROL_COLOR, width = 2 })
+				end
+				last_x, last_y = x, y
+			else
+				last_x, last_y = nil, nil
+			end
+		end
 	end
 	-- The way to the target, a line from corner to corner.
 	local route = extra.route or {}

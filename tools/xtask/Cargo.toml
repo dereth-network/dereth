@@ -28,6 +28,8 @@ toml.workspace = true
 dereth-dat = { workspace = true, features = ["test-support"] }
 # Where each era's world database is published, for the era acceptance's inputs.
 dereth-world-places.workspace = true
+# `tank-trial` reads the private server's portal table the same way the client does.
+dereth-navigation.workspace = true
 
 # `package`: the release archives (a .zip for Windows, a .tar.gz elsewhere, with the same
 # zlib-rs deflate the importer already builds) and their checksums.

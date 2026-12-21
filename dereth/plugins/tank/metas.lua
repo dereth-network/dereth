@@ -12,7 +12,6 @@ local buffs = require("buffs")
 local spells = require("spells")
 local names = require("names")
 local metalib = require("dereth.meta")
-local navlib = require("dereth.nav")
 local X = require("dereth.expr")
 local routes = require("routes")
 
@@ -303,7 +302,7 @@ function M.command(line)
 		if text == nil then
 			E.note("meta: no route %s", rest4)
 		else
-			local ok, r = pcall(navlib.load, text)
+			local ok, r = pcall(routes.load, text)
 			if ok then
 				E.set_route(r, rest4)
 			else

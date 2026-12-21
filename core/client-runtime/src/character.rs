@@ -683,9 +683,9 @@ impl MovementCommands {
                     // press and a stop-motion on the release for *any* command
                     // it is given; the six direction bools below are this build's shorthand for
                     // the three that belong to a list. A command on **no** list -- every one of
-                    // the emote input-action table's 91, plus `Ready`, which has its own arm
-                    // in `move_player` -- has no bool to be shorthand for, so it is queued for
-                    // [`Self::take_transient_motions`] instead of being dropped.
+                    // the emote input-action table's 91 -- is queued for
+                    // [`Self::take_transient_motions`]. Ready also clears the movement
+                    // slots, but only issuing it to the body ends a seated stance.
                     // A dead body is moved by nothing: the lists are cleared, the current
                     // movement (now none) applied, and the command dropped, press or release.
                     K::Move { .. } if self.lists.player_dead => {
@@ -717,10 +717,7 @@ impl MovementCommands {
                         // today and is here because the condition it is missing from would be
                         // invisible: an approach walk routed through the interpreter would
                         // otherwise be re-issued as a body motion.
-                        if which_list(command) == CommandList::None
-                            && command != c::READY
-                            && command != c::MOVE_TO
-                        {
+                        if which_list(command) == CommandList::None && command != c::MOVE_TO {
                             self.transient_motions.push((command, start));
                             self.last_transient_motion = Some((command, start));
                         }

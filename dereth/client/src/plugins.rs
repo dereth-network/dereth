@@ -357,6 +357,7 @@ impl DesktopPlugins {
                 HostCapability::WorldLight,
                 HostCapability::AudioPlay,
                 HostCapability::NavMoveto,
+                HostCapability::NavSit,
                 HostCapability::NavJourney,
                 HostCapability::NavPath,
                 HostCapability::SessionPregame,
@@ -420,9 +421,16 @@ impl DesktopPlugins {
         // (and so to the log, `dereth::plugin` at debug) every half minute.
         config.limits.profile =
             std::env::var_os("DERETH_PLUGIN_PROFILE").is_some_and(|v| !v.is_empty() && v != "0");
+        let lua = dereth_plugin_lua::LuauEngine::dereth();
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        let lua = lua.with_thread_clock(|| {
+            cpu_time::ThreadTime::try_now()
+                .ok()
+                .map(|t| t.as_duration())
+        });
         let mut host = PluginHost::new(
             config,
-            Box::new(dereth_plugin_lua::LuauEngine::dereth()),
+            Box::new(lua),
             Box::new(DirSource::new(self.extra_dirs.clone())),
             storage,
         )
@@ -438,9 +446,12 @@ impl DesktopPlugins {
             host = host.with_arrivals(Box::new(Sidecars(point)));
         }
         if let Some(dir) = &self.settings_dir {
-            host = host.with_files(Box::new(DirFiles {
-                root: dir.join(DATA_DIR_NAME),
-            }));
+            host = host.with_files(Box::new(
+                DirFiles {
+                    root: dir.join(DATA_DIR_NAME),
+                }
+                .with_publications(),
+            ));
         }
         if let Some(dir) = &self.settings_dir {
             match LoopbackPeers::open(dir) {

@@ -362,7 +362,10 @@ fn adapter_display_modes(
 ///
 /// The window is declared first so it is dropped first, before the loop it was made on.
 pub struct DesktopWindow {
+    #[cfg(not(target_os = "macos"))]
     window: winit::window::Window,
+    #[cfg(target_os = "macos")]
+    window: AppKitWindow,
     /// Borrowed mutably only while a drain runs; a cursor is made between drains.
     event_loop: std::cell::RefCell<winit::event_loop::EventLoop<()>>,
     /// How the window holds the pointer for a camera drag, if it does.
@@ -454,10 +457,53 @@ fn is_x11(window: &winit::window::Window) -> bool {
     })
 }
 
+/// Closing an AppKit window sends a final event synchronously. Keep the event
+/// handler installed for the close, up to the last owner of the window.
+#[cfg(target_os = "macos")]
+struct AppKitWindow(Option<winit::window::Window>);
+
+#[cfg(target_os = "macos")]
+impl std::ops::Deref for AppKitWindow {
+    type Target = winit::window::Window;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().expect("the desktop window is alive")
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl winit::application::ApplicationHandler for AppKitWindow {
+    fn resumed(&mut self, _: &winit::event_loop::ActiveEventLoop) {}
+
+    fn new_events(&mut self, _: &winit::event_loop::ActiveEventLoop, _: winit::event::StartCause) {
+        self.0.take();
+    }
+
+    fn about_to_wait(&mut self, _: &winit::event_loop::ActiveEventLoop) {
+        self.0.take();
+    }
+
+    fn window_event(
+        &mut self,
+        _: &winit::event_loop::ActiveEventLoop,
+        _: winit::window::WindowId,
+        _: winit::event::WindowEvent,
+    ) {
+        self.0.take();
+    }
+}
+
 impl Drop for DesktopWindow {
     /// A pointer held for a camera drag is let go of before the window closes.
     fn drop(&mut self) {
         self.let_pointer_go(None);
+        #[cfg(target_os = "macos")]
+        if !std::thread::panicking() {
+            use winit::platform::pump_events::EventLoopExtPumpEvents;
+            self.event_loop
+                .get_mut()
+                .pump_app_events(Some(std::time::Duration::ZERO), &mut self.window);
+        }
     }
 }
 
@@ -844,6 +890,9 @@ trait FixedSizeWindow {
 /// What this module remembers about the window's size from one frame to the next.
 #[derive(Debug, Default)]
 struct HeldSize {
+    /// AppKit reports the new frame from inside the resize call.
+    #[cfg(any(target_os = "macos", test))]
+    resize_in_drain: std::cell::Cell<Option<(u32, u32)>>,
     /// Whether the window system's last size for the window was nothing: it is minimized.
     minimized: std::cell::Cell<bool>,
     /// The windowed client size last asked for; `None` while the window is full screen.
@@ -882,6 +931,14 @@ fn resize_fixed_window(
         window.set_size_limits(Some(size));
     }
     window.request_client_size(size)
+}
+
+/// Apply a pending request once while winit can deliver the resize event.
+#[cfg(any(target_os = "macos", test))]
+fn apply_window_size(window: &impl FixedSizeWindow, held: &HeldSize) {
+    if let Some(size) = held.resize_in_drain.take() {
+        resize_fixed_window(window, held, size, false);
+    }
 }
 
 /// Enter or leave full screen.
@@ -1033,6 +1090,31 @@ impl WinitWindow {
             right: p.x + i32::try_from(o.width).unwrap_or(0),
             bottom: p.y + i32::try_from(o.height).unwrap_or(0),
         })
+    }
+
+    fn drain(
+        &self,
+        requested: (u32, u32),
+        full_screen: bool,
+        queue: &mut Vec<HostEvent>,
+    ) -> winit::platform::pump_events::PumpStatus {
+        use winit::platform::pump_events::EventLoopExtPumpEvents;
+
+        let mut drain = Drain {
+            shared: &self.shared,
+            held: &self.held,
+            pins_size_limits: self.pins_size_limits,
+            presentation: (
+                (self.shared.units == ClientUnits::Pixels)
+                    .then(|| winit::dpi::PhysicalSize::new(requested.0, requested.1)),
+                full_screen,
+            ),
+            queue,
+        };
+        self.shared
+            .event_loop
+            .borrow_mut()
+            .pump_app_events(Some(std::time::Duration::ZERO), &mut drain)
     }
 
     fn counted(&self) -> Counted<'_> {
@@ -1230,7 +1312,10 @@ pub fn open_window(
     // [`WinitWindow::frame_metrics`] and [`WinitWindow::window_rect`], which are those same three
     // expressions and are also what a later frame re-reads.
     let shared = std::rc::Rc::new(DesktopWindow {
+        #[cfg(not(target_os = "macos"))]
         window,
+        #[cfg(target_os = "macos")]
+        window: AppKitWindow(Some(window)),
         event_loop: std::cell::RefCell::new(event_loop),
         hold: std::cell::Cell::new(Hold::Free),
         units: ClientUnits::of(look),
@@ -1331,6 +1416,17 @@ struct Drain<'a> {
     queue: &'a mut Vec<HostEvent>,
 }
 
+#[cfg(target_os = "macos")]
+impl Drain<'_> {
+    fn resize_window(&self) {
+        let window = Counted {
+            window: &self.shared.window,
+            units: self.shared.units,
+        };
+        apply_window_size(&window, self.held);
+    }
+}
+
 impl winit::application::ApplicationHandler for Drain<'_> {
     fn new_events(
         &mut self,
@@ -1338,6 +1434,13 @@ impl winit::application::ApplicationHandler for Drain<'_> {
         _cause: winit::event::StartCause,
     ) {
         event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
+        #[cfg(target_os = "macos")]
+        self.resize_window();
+    }
+
+    #[cfg(target_os = "macos")]
+    fn about_to_wait(&mut self, _: &winit::event_loop::ActiveEventLoop) {
+        self.resize_window();
     }
 
     /// The window is made once, by [`open_window`]; a loop resumed later has nothing to make.
@@ -1483,8 +1586,8 @@ fn focus_to_tell(told: bool, drained: &[HostEvent], now: bool) -> (bool, Option<
 /// window that lost the focus hears of getting it back from the window system, and one restored
 /// behind another window is told nothing until it gets it.
 ///
-/// Only Windows reports a minimized window as a size of nothing. On macOS and Linux a minimized
-/// window keeps its size, and its focus comes and goes with the window system's own word.
+/// Windows reports the zero size itself. A Mac keeps the size and reports
+/// minimization separately, so the drain supplies the matching resize.
 ///
 /// `minimized` is whether the window's last size was nothing, and is kept up to date; `focused` is
 /// whether the window has the focus now. Answers whether the window is now minimized, when this
@@ -1536,6 +1639,23 @@ fn follow_minimized(
         hidden.borrow_mut().extend(thread.hide_inert());
     } else {
         thread.show(&hidden.take());
+    }
+}
+
+/// A Mac keeps the drawable size while minimized. Only emit the zero
+/// extent and restoration on transitions. A window covered by another
+/// app is still shown and must continue to draw at its background rate.
+#[cfg(any(target_os = "macos", test))]
+fn native_minimization(
+    queue: &mut Vec<HostEvent>,
+    last: &std::cell::Cell<bool>,
+    minimized: Option<bool>,
+    restored_size: impl FnOnce() -> (u32, u32),
+    focused: bool,
+) {
+    if let Some(hidden) = minimized.filter(|v| *v != last.get()) {
+        let size = if hidden { (0, 0) } else { restored_size() };
+        queue_resized(queue, last, size, focused);
     }
 }
 
@@ -1595,6 +1715,10 @@ impl WindowHost for WinitWindow {
         } else {
             client
         }
+    }
+
+    fn minimize(&self) {
+        self.shared.window.set_minimized(true);
     }
 
     fn has_window(&self) -> bool {
@@ -1731,6 +1855,24 @@ impl WindowHost for WinitWindow {
     /// [`resize_fixed_window`]: on Wayland a window that is not resizable moves its size limits
     /// with it.
     fn request_inner_size(&self, width: u32, height: u32) -> (u32, u32) {
+        // AppKit can send frame changes synchronously. Drain with a handler installed
+        // and preserve any other events for the next frame.
+        #[cfg(target_os = "macos")]
+        let applied = {
+            self.held.resize_in_drain.set(Some((width, height)));
+            let mut queue = self.events.borrow_mut();
+            if matches!(
+                self.drain((width, height), false, &mut queue),
+                winit::platform::pump_events::PumpStatus::Exit(_)
+            ) {
+                queue.push(HostEvent::Destroyed);
+            }
+            let window = &self.shared.window;
+            self.shared
+                .units
+                .client_size(window.inner_size(), window.scale_factor())
+        };
+        #[cfg(not(target_os = "macos"))]
         let applied = resize_fixed_window(
             &self.counted(),
             &self.held,
@@ -1781,25 +1923,10 @@ impl WindowHost for WinitWindow {
     /// "the pump drains the queue completely each frame — it is not the classic `PeekMessage`-or-
     /// render alternation", which is what a zero timeout on `pump_app_events` gives.
     fn pump_events(&mut self, requested: (u32, u32), full_screen: bool) -> PumpedEvents {
-        use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
+        use winit::platform::pump_events::PumpStatus;
 
         let mut queue = self.events.borrow_mut();
-        let mut drain = Drain {
-            shared: &self.shared,
-            held: &self.held,
-            pins_size_limits: self.pins_size_limits,
-            presentation: (
-                (self.shared.units == ClientUnits::Pixels)
-                    .then(|| winit::dpi::PhysicalSize::new(requested.0, requested.1)),
-                full_screen,
-            ),
-            queue: &mut queue,
-        };
-        let status = self
-            .shared
-            .event_loop
-            .borrow_mut()
-            .pump_app_events(Some(std::time::Duration::ZERO), &mut drain);
+        let status = self.drain(requested, full_screen, &mut queue);
         // On a Mac, a window that becomes the active one as it starts up can go unsaid.
         if cfg!(target_os = "macos") {
             let told = self.focused.get();
@@ -1818,6 +1945,14 @@ impl WindowHost for WinitWindow {
             let (width, height) = self.client_size();
             coalesce_resized(&mut queue, width, height);
         }
+        #[cfg(target_os = "macos")]
+        native_minimization(
+            &mut queue,
+            &self.held.minimized,
+            self.shared.window.is_minimized(),
+            || self.client_size(),
+            self.shared.window.has_focus(),
+        );
         // A held pointer that moved during the drain is put back, as the final client put it
         // back once a frame under mouse look.
         self.shared.put_pointer_back();
@@ -2236,6 +2371,38 @@ pub fn monitor_work_area(handle: isize) -> Option<dereth_client_contract::window
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Behaviour: frame.minimized.a-minimized-window-draws-nothing-and-the-world-runs-on
+    #[test]
+    fn a_minimize_without_a_resize_hides_the_view_until_restored_even_behind_another_app() {
+        let mut events = Vec::new();
+        let hidden = std::cell::Cell::new(false);
+        for state in [
+            None,
+            Some(false),
+            Some(true),
+            Some(true),
+            None,
+            Some(false),
+            Some(false),
+        ] {
+            native_minimization(&mut events, &hidden, state, || (1280, 720), false);
+        }
+        assert_eq!(
+            events,
+            [
+                HostEvent::Resized {
+                    width: 0,
+                    height: 0
+                },
+                HostEvent::Resized {
+                    width: 1280,
+                    height: 720
+                },
+            ]
+        );
+        assert!(!hidden.get());
+    }
     use std::cell::Cell;
 
     const MONITOR: (u32, u32) = (2560, 1440);
@@ -2497,6 +2664,20 @@ mod tests {
             (true, Some(true))
         );
         assert_eq!(focus_to_tell(true, &[Focused(false)], false), (false, None));
+    }
+
+    /// Behaviour: presentation.window.a-mac-window-counts-its-size-in-points
+    #[test]
+    fn a_mac_window_applies_a_size_once_when_the_event_handler_is_ready() {
+        let held = HeldSize::default();
+        let window = Compositor::fixed((800, 600));
+        held.resize_in_drain.set(Some((1024, 768)));
+        assert_eq!(window.size_requests.get(), 0);
+        apply_window_size(&window, &held);
+        apply_window_size(&window, &held);
+        assert_eq!(window.size_requests.get(), 1);
+        assert_eq!(held.requested.get(), Some((1024, 768)));
+        assert_eq!(window.client.get(), (1024, 768));
     }
 
     /// A window counted in points opens as large on a Retina screen as on any other, and the

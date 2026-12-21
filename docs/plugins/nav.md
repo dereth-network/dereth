@@ -95,6 +95,7 @@ starting another fails the one running with `replaced`.
 | `nav.follow(object, range)` | never: it keeps within about `range` (default 3) of the object, as [following](#following) says | `lost` (the object out of sight for 3 s), `interrupted`, `stopped`, `replaced` |
 | `nav.face(heading [, { at_once }])` | facing within 5° of the heading; with `at_once`, the frame it is asked, the heading set exactly | `timeout` (3 s), `interrupted`, `stopped`, `replaced` |
 | `nav.jump{ ms, heading, walk, direction }` | a frame after the leap; answers `{ held, heading }` (`held`: the milliseconds charged) | `timeout` (3 s to face the heading), `interrupted`, `stopped`, `replaced` |
+| `nav.sit()` | stays pending while seated in peace mode | `interrupted`, `in_combat`, `stopped`, `replaced` |
 | `nav.motion(kind, ms [, { walk }])` | once the control has been held `ms`, or with no `ms` once `nav.release(kind)` lets it go; answers `{ held }` | `interrupted`, `stopped`, `replaced` |
 | `nav.autorun(on)` | at once | |
 
@@ -211,6 +212,9 @@ own movement under any interface, the way a player holds them:
   two, a diagonal. The jump is pressed before
   the direction, so a jump charged standing still stands while it charges and leaps the way the
   direction says, as a player's standing long jump does. Then it lets go of the jump: the leap.
+- `nav.sit()` needs the `nav.sit` capability in addition to `nav.moveto`. Keep the
+  returned promise and call `nav.stop(p)` to stand. A new movement, combat, movement
+  by the player or server, or stopping the plugin also ends the rest.
 - `nav.motion(kind, ms, { walk })` holds one control, `forward`, `backward`, `strafe_left`,
   `strafe_right`, `turn_left` or `turn_right`, for `ms` (at most 10,000), with the walk key when
   `walk` is true, then lets go. From API 0.15 `kind` may be a list of two, a forward or backward
@@ -636,7 +640,9 @@ another (objects or places, at most 48 meters apart; farther is an error) gets t
 true }`, or `{ clear = false, stop, why }` with `stop` where it stops and `why` one of `wall`, `object`
 (with its id in `object`: a closed door, say) and `drop` (the ground falls away by more than a step;
 `stop` is the edge). It is the body's own walk, round nothing: a plugin asks it before cutting a
-corner, or to learn which way is open. One costs four lines of sight.
+corner, or to learn which way is open. One costs four lines of sight. A walk with either end in
+an unloaded room returns `nil`. A dungeon map can show rooms before the client loads their
+collision. Check again as the character gets closer.
 
 `nav.stand(place [, opts])` answers the place a body is put down to stand at or near an object or
 a place: `{ at, ground, distance }`, `at` the place on the ground there, `ground` its height and

@@ -2,7 +2,7 @@
 # conformance cases: the API version and the profiles it passes. Every case of each runs and
 # passes; a case it may skip would be listed under [[skip]] with the reason the run gives.
 host = "dereth-testkit"
-api = "0.16"
+api = "0.17"
 profiles = [
     "audio",
     "automation",
