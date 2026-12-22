@@ -5429,6 +5429,15 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::world::server_properties::the_first_start_deletes_stored_defaults_and_lists_the_rest`, \
                 `empyrean-command::all::commands::empyrean_commands::resetproperty_puts_a_changed_property_back_to_its_default_at_once`",
     },
+    Divergence {
+        id: "V-stamina-and-mana-drain-share",
+        kind: "retail",
+        headline: "Drain Stamina and Drain Mana Other I to III take 25% of the target's pool, as \
+                   retail's did, where ACE's data has 10, 15 and 20%; the content is corrected as \
+                   it is read, on end-of-retail worlds only.",
+        tests: "`empyrean-content::lib::corrections::tests::the_low_stamina_and_mana_drains_take_a_quarter_of_the_pool`, \
+                `empyrean-content::lib::corrections::tests::a_world_that_stores_another_drain_share_keeps_it`",
+    },
 ];
 
 #[cfg(test)]

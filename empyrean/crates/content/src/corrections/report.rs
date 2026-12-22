@@ -12,10 +12,11 @@ use std::collections::BTreeMap;
 use empyrean_entity::enums::{MotionCommand, PlayScript};
 
 use super::{
-    current, digest, emote_motion_shifts, entries_apply_to, play_script_shifts, spell_holds,
-    EmoteMotionField, EmoteMotionShift, PlayScriptShift, SpellCorrection, SpellValue, Value,
-    WeenieCorrection, DIGEST_FORMAT, EMOTE_MOTION_SHIFT_DIVERGENCE, EMOTE_MOTION_SHIFT_EVIDENCE,
-    PLAY_SCRIPT_SHIFT_DIVERGENCE, PLAY_SCRIPT_SHIFT_EVIDENCE, SPELL_CORRECTIONS,
+    current, current_spell, digest, emote_motion_shifts, entries_apply_to, play_script_shifts,
+    spell_holds, EmoteMotionField, EmoteMotionShift, PlayScriptShift, SpellCorrection, SpellValue,
+    Value, WeenieCorrection, DIGEST_FORMAT, EMOTE_MOTION_SHIFT_DIVERGENCE,
+    EMOTE_MOTION_SHIFT_EVIDENCE, PLAY_SCRIPT_SHIFT_DIVERGENCE, PLAY_SCRIPT_SHIFT_EVIDENCE,
+    SPELL_CORRECTIONS,
 };
 use crate::models::world::Spell;
 use crate::pack::TableId;
@@ -54,14 +55,14 @@ pub struct WeenieEntry {
 }
 
 /// One spell entry and its state.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SpellEntry {
     pub correction: &'static SpellCorrection,
     pub state: EntryState,
 }
 
 /// What the corrections do to one world database.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CorrectionsReport {
     /// This build's corrections digest.
     pub digest: String,
@@ -120,7 +121,7 @@ impl CorrectionsReport {
                     _ if !in_scope => EntryState::OtherEra,
                     None => EntryState::Absent,
                     Some(s) if spell_holds(&s, c.stored) => EntryState::Applies,
-                    Some(s) => EntryState::Stale(spell_value_text(SpellValue::Wcid(s.wcid))),
+                    Some(s) => EntryState::Stale(spell_value_text(current_spell(&s, c.stored))),
                 };
                 SpellEntry {
                     correction: c,
@@ -430,6 +431,8 @@ fn spell_value_text(v: SpellValue) -> String {
     match v {
         SpellValue::Wcid(Some(x)) => format!("wcid {x}"),
         SpellValue::Wcid(None) => "wcid none".to_owned(),
+        SpellValue::Proportion(Some(x)) => format!("proportion {x}"),
+        SpellValue::Proportion(None) => "proportion none".to_owned(),
     }
 }
 

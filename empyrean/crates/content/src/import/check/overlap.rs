@@ -76,7 +76,14 @@ pub fn ours_from_corrections(
     for c in corrections::SPELL_CORRECTIONS {
         out.push((
             (TableId::SPELL, u64::from(c.spell_id)),
-            format!("correction {} spell wcid", c.divergence),
+            format!(
+                "correction {} spell {}",
+                c.divergence,
+                match c.stored {
+                    corrections::SpellValue::Wcid(_) => "wcid",
+                    corrections::SpellValue::Proportion(_) => "proportion",
+                }
+            ),
         ));
     }
     for d in diffs.iter().filter(|d| d.id == TableId::WEENIE.0) {

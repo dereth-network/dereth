@@ -3039,8 +3039,11 @@ mod retail_projectiles {
             let s = stored
                 .get_cached_spell(c.spell_id)
                 .unwrap_or_else(|| panic!("spell {} is in the pack", c.spell_id));
-            let empyrean_content::corrections::SpellValue::Wcid(want) = c.corrected;
-            assert_eq!(s.wcid, want, "{c:?} applies to the pack");
+            assert_eq!(
+                empyrean_content::corrections::current_spell(&s, c.corrected),
+                c.corrected,
+                "{c:?} applies to the pack"
+            );
         }
 
         let mut h = world();

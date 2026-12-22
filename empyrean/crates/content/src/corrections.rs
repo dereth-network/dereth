@@ -127,6 +127,8 @@ const AFTER_IMPACT: i32 = 0x0012_0034;
 
 const PROJECTILE_STATE: &str = "retail captures: projectile-physics-state";
 
+const DRAIN_SHARE: &str = "retail captures: drain-share";
+
 const fn in_flight(weenie_class_id: u32) -> WeenieCorrection {
     WeenieCorrection {
         weenie_class_id,
@@ -268,14 +270,16 @@ pub const WEENIE_CORRECTIONS: &[WeenieCorrection] = &[
 ];
 
 /// A spell field in a correction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SpellValue {
     /// The projectile weenie (`wcid`).
     Wcid(Option<u32>),
+    /// The share of the source's pool a transfer takes (`proportion`).
+    Proportion(Option<f32>),
 }
 
 /// One corrected spell field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpellCorrection {
     pub spell_id: u32,
     /// The field and the value the dump stores.
@@ -298,12 +302,28 @@ const fn projectile(spell_id: u32, stored: u32, corrected: u32) -> SpellCorrecti
     }
 }
 
+/// A Stamina or Mana Drain, which took a quarter of the pool on retail.
+const fn drain(spell_id: u32, stored: f32) -> SpellCorrection {
+    SpellCorrection {
+        spell_id,
+        stored: SpellValue::Proportion(Some(stored)),
+        corrected: SpellValue::Proportion(Some(0.25)),
+        divergence: "V-stamina-and-mana-drain-share",
+        evidence: DRAIN_SHARE,
+    }
+}
+
 /// Nether Streak's projectile weenie (the dump's "netherstreak").
 const NETHER_STREAK_WCID: u32 = 43231;
 /// Nether Arc's projectile weenie (the dump's "netherarc").
 const NETHER_ARC_WCID: u32 = 43232;
 
 /// Every spell correction, in spell id order.
+///
+/// Drain Stamina and Drain Mana Other I to III take 25% of the target's pool, as Drain Health does
+/// and as retail's players and creatures were seen losing. The dump has the 10, 15 and 20% of the
+/// client's spell descriptions, which date from July 2002; June 2003 made them work as the health
+/// drains do. What they give back, and their caps, are June 2003's in the dump already.
 ///
 /// The Nether Streak and Nether Arc spells launch each other's projectile on retail. Retail's
 /// 43231 flew with Gravity, like every other arc projectile, in 39,289 CreateObjects over 423
@@ -312,6 +332,12 @@ const NETHER_ARC_WCID: u32 = 43232;
 /// weenies in the dump) all cast Nether Arc; two cast Nether Streak. So the common,
 /// falling projectile is the arc's.
 pub const SPELL_CORRECTIONS: &[SpellCorrection] = &[
+    drain(1249, 0.10),                                     // Drain Stamina Other I
+    drain(1250, 0.15),                                     // Drain Stamina Other II
+    drain(1251, 0.20),                                     // Drain Stamina Other III
+    drain(1260, 0.10),                                     // Drain Mana Other I
+    drain(1261, 0.15),                                     // Drain Mana Other II
+    drain(1262, 0.20),                                     // Drain Mana Other III
     projectile(5332, NETHER_STREAK_WCID, NETHER_ARC_WCID), // Bael'zharon's Nether Streak
     projectile(5333, NETHER_ARC_WCID, NETHER_STREAK_WCID), // Bael'zharon's Nether Arc
     projectile(5345, NETHER_STREAK_WCID, NETHER_ARC_WCID), // Nether Streak V
@@ -333,15 +359,23 @@ pub const SPELL_CORRECTIONS: &[SpellCorrection] = &[
     projectile(5370, NETHER_STREAK_WCID, NETHER_ARC_WCID), // Incantation of Nether Streak
 ];
 
-fn spell_holds(s: &Spell, v: SpellValue) -> bool {
+/// What `s` holds in the field `v` names.
+#[must_use]
+pub fn current_spell(s: &Spell, v: SpellValue) -> SpellValue {
     match v {
-        SpellValue::Wcid(want) => s.wcid == want,
+        SpellValue::Wcid(_) => SpellValue::Wcid(s.wcid),
+        SpellValue::Proportion(_) => SpellValue::Proportion(s.proportion),
     }
+}
+
+fn spell_holds(s: &Spell, v: SpellValue) -> bool {
+    current_spell(s, v) == v
 }
 
 fn spell_set(s: &mut Spell, v: SpellValue) {
     match v {
         SpellValue::Wcid(value) => s.wcid = value,
+        SpellValue::Proportion(value) => s.proportion = value,
     }
 }
 
@@ -888,6 +922,7 @@ fn canonical_value(v: Value) -> String {
 fn canonical_spell_value(v: SpellValue) -> String {
     match v {
         SpellValue::Wcid(x) => format!("wcid {}", opt_text(x)),
+        SpellValue::Proportion(x) => format!("proportion {}", opt_text(x)),
     }
 }
 
@@ -1119,6 +1154,64 @@ mod tests {
         assert!(SPELL_CORRECTIONS
             .windows(2)
             .all(|p| p[0].spell_id < p[1].spell_id));
+    }
+
+    /// Divergence: V-stamina-and-mana-drain-share
+    /// The six low Stamina and Mana Drains read as taking a quarter of the pool on end-of-retail
+    /// content. What they give back and their caps stay as stored.
+    #[test]
+    fn the_low_stamina_and_mana_drains_take_a_quarter_of_the_pool() {
+        for (id, share, loss, cap) in STORED_DRAINS {
+            let db = crate::MemContent::new().spell(stored_drain(id, share, loss, cap));
+            let read = crate::WorldDatabase::get_cached_spell(&db, id).expect("the spell");
+            assert_eq!(read.proportion, Some(0.25), "{id}");
+            assert_eq!(
+                (read.loss_percent, read.transfer_cap),
+                (Some(loss), Some(cap)),
+                "{id}"
+            );
+        }
+    }
+
+    /// Divergence: V-stamina-and-mana-drain-share
+    /// A world of an earlier era keeps the shares it stores, as in the months when 10, 15 and 20%
+    /// were right, and an end-of-retail world keeps any share but the one the correction names.
+    #[test]
+    fn a_world_that_stores_another_drain_share_keeps_it() {
+        for (id, share, loss, cap) in STORED_DRAINS {
+            for era in [EraId::Launch, EraId::Infiltration, EraId::NewDereth] {
+                let db = crate::MemContent::new()
+                    .era(era)
+                    .spell(stored_drain(id, share, loss, cap));
+                let read = crate::WorldDatabase::get_cached_spell(&db, id).expect("the spell");
+                assert_eq!(read.proportion, Some(share), "{id} in {era:?}");
+            }
+            for own in [0.05, 0.25, 0.5] {
+                let db = crate::MemContent::new().spell(stored_drain(id, own, loss, cap));
+                let read = crate::WorldDatabase::get_cached_spell(&db, id).expect("the spell");
+                assert_eq!(read.proportion, Some(own), "{id}");
+            }
+        }
+    }
+
+    /// The six drains as ACE's dump stores them: id, share, loss and cap.
+    const STORED_DRAINS: [(u32, f32, f32, i32); 6] = [
+        (1249, 0.10, -1.0, 60),
+        (1250, 0.15, -0.6, 80),
+        (1251, 0.20, -0.33, 100),
+        (1260, 0.10, -1.0, 60),
+        (1261, 0.15, -0.6, 80),
+        (1262, 0.20, -0.33, 100),
+    ];
+
+    fn stored_drain(id: u32, share: f32, loss: f32, cap: i32) -> Spell {
+        Spell {
+            id,
+            proportion: Some(share),
+            loss_percent: Some(loss),
+            transfer_cap: Some(cap),
+            ..Spell::default()
+        }
     }
 
     #[test]

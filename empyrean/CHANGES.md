@@ -14,6 +14,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Stamina and Mana Drain I to III take 25%, as on retail.
+
 ## 0.6.2 (2026-12-21)
 
 - Launch worlds now run on the Infiltration (February 2005) data files.
