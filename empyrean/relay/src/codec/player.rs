@@ -1,15 +1,16 @@
 //! `0x0013`, the player description, as the ac1999 server sends it: normalized to the later message.
 //!
 //! The qualities carry 1999 strings, no Int64 table (experience rides two Int keys) and combat modes
-//! numbered in sequence. The player module is the short 1999 form: a selector, the options, the
-//! shortcuts when the selector says so, and one spell bar.
+//! numbered in sequence. A primary attribute's first word is its whole value, innate part included.
+//! The player module is the short 1999 form: a selector, the options, the shortcuts when the selector
+//! says so, and one spell bar.
 
 use dereth_primitives::ObjectId;
 use dereth_protocol::{
     login::{player_module_flags, LoginPlayerDescription, PlayerModule, ShortCutData},
     types::{
         qualities::{
-            base_flags, quality_flags, AcBaseQualities, AcQualities, AttributeCache,
+            base_flags, quality_flags, AcBaseQualities, AcQualities, Attribute, AttributeCache,
             EnchantmentRegistry, PropertyTables, Skill, SpellBookPage,
         },
         ContentProfile, InventoryPlacement, PositionWire,
@@ -64,6 +65,34 @@ pub fn combat_mode_from_later(mode: u32) -> u32 {
         4 => 3,
         8 => 4,
         other => other,
+    }
+}
+
+/// A primary attribute as the later wire's. The 1999 one opens with the whole value and states the
+/// innate part again beside it; the later one opens with the raises alone, and its reader adds the
+/// two. A server that states no innate part sends the same bytes either way.
+#[must_use]
+pub fn attribute_to_later(a: Attribute) -> Attribute {
+    Attribute {
+        level_from_cp: a.level_from_cp.saturating_sub(a.init_level),
+        ..a
+    }
+}
+
+/// The six primary attributes as the later wire's. The vitals are the same on both.
+fn attributes_to_later(cache: &mut AttributeCache) {
+    for a in [
+        &mut cache.strength,
+        &mut cache.endurance,
+        &mut cache.quickness,
+        &mut cache.coordination,
+        &mut cache.focus,
+        &mut cache.self_,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        *a = attribute_to_later(*a);
     }
 }
 
@@ -149,7 +178,9 @@ fn read_qualities(r: &mut Reader<'_>) -> Result<AcQualities, MessageError> {
         ..AcQualities::default()
     };
     if has(f::ATTRIBUTE_CACHE) {
-        q.attribute_cache = Some(AttributeCache::read(r)?);
+        let mut cache = AttributeCache::read(r)?;
+        attributes_to_later(&mut cache);
+        q.attribute_cache = Some(cache);
     }
     if has(f::SKILLS) {
         q.skills = Some(r.packed_hash(|r| {

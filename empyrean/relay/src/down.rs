@@ -40,7 +40,7 @@ use dereth_protocol::{
     trade::{
         MiscPortalStorm, MiscPortalStormBrewing, MiscPortalStormImminent, MiscPortalStormSubsided,
     },
-    types::qualities::{Enchantment, SecondaryAttribute, Skill},
+    types::qualities::{Attribute, Enchantment, SecondaryAttribute, Skill},
     write_blob, Opcode, OrderedEventHeader, Reader, Writer,
 };
 use empyrean_net::{GameMessageGroup, OutboundMessage};
@@ -48,7 +48,7 @@ use empyrean_net::{GameMessageGroup, OutboundMessage};
 use crate::codec::{
     self,
     objects::{CreateObject, ObjDescEvent},
-    player::{self, PlayerDescription},
+    player::{self, attribute_to_later, PlayerDescription},
     CreateResponse, Envelope, News, Roster,
 };
 
@@ -570,7 +570,7 @@ impl Down {
             0x000F => self.update_string(body),
             0x0010 | 0x0011 | 0x0043 | 0x0057 | 0x002C | 0x002F => self.update_word(opcode, body),
             0x002E => self.update_float(body),
-            0x0026 => self.update_struct(body, later::stat_type::ATTRIBUTE, 12, 0x02E3, 0x02E4),
+            0x0026 => self.update_attribute(body),
             0x0028 => self.update_skill(body),
             0x0029 => self.update_vital(body),
             // The ac1999 server's layout: text, name, id.
@@ -909,20 +909,25 @@ impl Down {
         Ok(self.scalar(object, key, later::stat_type::FLOAT, 0x02D3, 0x02D4, value))
     }
 
-    fn update_struct(
+    /// `0x0026`: a primary attribute, in the later wire's form.
+    fn update_attribute(
         &mut self,
         body: &[u8],
-        stat: u32,
-        size: usize,
-        private: u32,
-        public: u32,
     ) -> Result<Translated, dereth_protocol::MessageError> {
-        let (Some(object), Some(key), Some(value)) =
-            (word(body, 0), word(body, 4), body.get(8..8 + size))
-        else {
+        let (Some(object), Some(key)) = (word(body, 0), word(body, 4)) else {
             return Err(codec::invalid("ac1999 attribute update"));
         };
-        Ok(self.scalar(object, key, stat, private, public, value))
+        let attribute = Attribute::read(&mut Reader::body(&body[8..]))?;
+        let mut w = Writer::new();
+        attribute_to_later(attribute).write(&mut w);
+        Ok(self.scalar(
+            object,
+            key,
+            later::stat_type::ATTRIBUTE,
+            0x02E3,
+            0x02E4,
+            &w.into_inner(),
+        ))
     }
 
     /// `0x0028`: the skill's later form marks its format in the top half of the level word.

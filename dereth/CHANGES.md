@@ -14,6 +14,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- AC1999: fixed attributes, health, stamina and mana showing too high.
+
 ## 0.5.9 (2026-12-21)
 
 - Mac windows resize and close cleanly.

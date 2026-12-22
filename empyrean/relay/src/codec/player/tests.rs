@@ -1,6 +1,7 @@
 //! Behaviour: none (the 1999 player description, written by the stand-in's half of the codec).
 
 use dereth_protocol::archive::PackedHash;
+use dereth_protocol::types::qualities::{attribute_cache_mask, SecondaryAttribute};
 use dereth_protocol::{read_body, write_blob, write_body};
 
 use super::*;
@@ -139,6 +140,47 @@ fn shortcuts_come_when_the_selector_says_so() {
     }]);
     let d = through(&p);
     assert_eq!(d.player_module.shortcuts.unwrap()[0].index, 2);
+}
+
+#[test]
+fn a_primary_attributes_innate_part_is_not_counted_twice() {
+    let raised = |level_from_cp, init_level| Attribute {
+        level_from_cp,
+        init_level,
+        cp_spent: 7,
+    };
+    let health = SecondaryAttribute {
+        attribute: raised(15, 5),
+        current_level: 20,
+    };
+    let mut p = description(Vec::new(), Vec::new());
+    p.0.qualities.attribute_cache = Some(AttributeCache {
+        flags: attribute_cache_mask::FULL,
+        // Ten raises over an innate 60, sent as the whole 70 beside the 60.
+        strength: Some(raised(70, 60)),
+        endurance: Some(raised(40, 40)),
+        // A server that states no innate part.
+        quickness: Some(raised(55, 0)),
+        coordination: Some(raised(10, 10)),
+        // Less than its own innate part, which no server should send.
+        focus: Some(raised(5, 10)),
+        self_: Some(raised(100, 90)),
+        health: Some(health),
+        stamina: Some(health),
+        mana: Some(health),
+    });
+    let read = through(&p).qualities.attribute_cache.unwrap();
+    assert_eq!(read.strength, Some(raised(10, 60)));
+    assert_eq!(read.endurance, Some(raised(0, 40)));
+    assert_eq!(read.quickness, Some(raised(55, 0)));
+    assert_eq!(read.coordination, Some(raised(0, 10)));
+    assert_eq!(read.focus, Some(raised(0, 10)));
+    assert_eq!(read.self_, Some(raised(10, 90)));
+    // The vitals come in the later form already.
+    assert_eq!(
+        (read.health, read.stamina, read.mana),
+        (Some(health), Some(health), Some(health))
+    );
 }
 
 #[test]

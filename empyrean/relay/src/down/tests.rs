@@ -177,12 +177,36 @@ fn a_maximum_vital_sends_the_whole_attribute_and_a_current_one_only_its_level() 
     let mut r = Reader::body(&sent[9..]);
     let read = SecondaryAttribute::read(&mut r).unwrap();
     assert_eq!(read.current_level, 44);
+    assert_eq!(
+        (read.attribute.level_from_cp, read.attribute.init_level),
+        (10, 20),
+        "a vital's own level says nothing of the part it started with"
+    );
     let mut body = vec![PLAYER, 2];
     body.extend(vital);
     let (_, sent) = unwrapped(&one(&mut d, &words(0x0029, &body)));
     assert_eq!(sent[..4], 0x02E9u32.to_le_bytes());
     assert_eq!(sent[5..9], 2u32.to_le_bytes());
     assert_eq!(sent[9..], 44u32.to_le_bytes());
+}
+
+#[test]
+fn a_raised_attribute_is_sent_without_the_innate_part_its_value_holds() {
+    let mut d = entered();
+    for (server, client) in [
+        ([71u32, 60, 900], [11u32, 60, 900]),
+        ([55, 0, 9], [55, 0, 9]),
+    ] {
+        let mut body = vec![PLAYER, 1];
+        body.extend(server);
+        let (_, sent) = unwrapped(&one(&mut d, &words(0x0026, &body)));
+        assert_eq!(sent[..4], 0x02E3u32.to_le_bytes());
+        assert_eq!(sent[5..9], 1u32.to_le_bytes());
+        let want: Vec<u8> = client.iter().flat_map(|w| w.to_le_bytes()).collect();
+        assert_eq!(sent[9..], want);
+    }
+    // A truncated one is dropped, not misread.
+    assert!(later(d.message(&words(0x0026, &[PLAYER, 1, 71, 60]))).is_empty());
 }
 
 #[test]
