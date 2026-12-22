@@ -598,73 +598,18 @@ impl<S: Shell> App<S> {
         self.objects.world.world_rules = self.cfg.world_rules.clone();
         self.host_state.world_rules = self.cfg.world_rules.clone();
         self.hud.load_tables(&self.store, &self.objects.world);
-        // The same table computes the maximum a received current vital is clamped to, which the
-        // world's quality-update paths apply before storing.
-        if let Some(t) = self.hud.vitals_table {
-            self.objects.world.install_vital_formulas(t);
-        }
-        // The maximum is enchanted only as far as the quality filter allows.
-        if let Some(f) = self.hud.quality_filter.clone() {
-            self.objects.world.install_quality_filter(f);
-        }
-        // Inventory refusal text is built by `World`, but its material names are
-        // process-owned DAT content loaded here with the rest of the HUD's enum mappers. Resolve
-        // them through the one material-type-to-string transcription and give the model strings,
-        // not a second table decoder or material-name formatter.
-        let material_names = self.hud.material_names.as_ref().map_or_else(
-            std::collections::BTreeMap::new,
-            |names| {
-                names
-                    .enum_to_name
-                    .iter()
-                    .filter_map(|(id, _)| {
-                        crate::hud::material_name_of(Some(names), *id).map(|name| (*id, name))
-                    })
-                    .collect()
-            },
-        );
-        self.objects.world.install_material_names(material_names);
+        self.hud.install_tables(&mut self.objects.world);
         // The enum lookup `(0x11, 2, 0x14)` resolves to the shipped TabooTable `0x0E00001E`.
         // Load it once beside the other UI-owned tables; the option itself is synchronized at the
         // head of every HUD event batch because a world reset replaces `Scroll`.
-        let taboo_id = DataId(0x0E00_001E);
-        self.taboo_table = self
-            .store
-            .read(taboo_id)
-            .map_err(|e| e.to_string())
-            .and_then(|bytes| {
-                <dereth_assets::TabooTable as dereth_assets::Decode>::decode_payload(
-                    taboo_id, &bytes,
-                )
-                .map_err(|e| e.to_string())
-            })
-            .map(std::sync::Arc::new)
-            .map_err(|e| tracing::warn!("TabooTable: {e}"))
-            .ok();
+        self.taboo_table = read_taboo_table(&self.store);
         // The enum lookup `(7, 2, 0x11)` selects the `ChatPoseTable`, registered by
         // the client and fetched as chat-pose lookup's first act. Loaded once, beside the
         // HUD's own tables, because `Interaction` has no dat store: it is the table that turns
         // `*wave*` into a motion, a `0x01E1` and a local echo, and the pose lookup's
         // `if (!table) return false` is exactly what a miss here reproduces.
         if self.interaction.chat_pose_table.is_none() {
-            match self
-                .store
-                .ids_of(dereth_dat::DbType::ChatPoseTable)
-                .into_iter()
-                .next()
-                .ok_or_else(|| "client_portal.dat carries no ChatPoseTable".to_owned())
-                .and_then(|id| {
-                    self.store
-                        .read(id)
-                        .map_err(|e| e.to_string())
-                        .and_then(|b| {
-                            <dereth_assets::tables::ChatPoseTable as dereth_assets::Decode>::decode_payload(id, &b)
-                                .map_err(|e| e.to_string())
-                        })
-                }) {
-                Ok(t) => self.interaction.chat_pose_table = Some(std::sync::Arc::new(t)),
-                Err(e) => tracing::warn!("ChatPoseTable: {e}"),
-            }
+            self.interaction.chat_pose_table = read_chat_pose_table(&self.store);
         }
         Ok(())
     }
@@ -776,4 +721,42 @@ impl<S: Shell> App<S> {
         });
         self.startup_sound_played = true;
     }
+}
+
+/// The words chat may not carry. A miss is reported, and nothing is filtered.
+pub(super) fn read_taboo_table(
+    store: &dereth_dat::RetailDatStore,
+) -> Option<std::sync::Arc<dereth_assets::TabooTable>> {
+    let id = DataId(0x0E00_001E);
+    store
+        .read(id)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| {
+            <dereth_assets::TabooTable as dereth_assets::Decode>::decode_payload(id, &bytes)
+                .map_err(|e| e.to_string())
+        })
+        .map(std::sync::Arc::new)
+        .map_err(|e| tracing::warn!("TabooTable: {e}"))
+        .ok()
+}
+
+/// The chat poses. A miss is reported, and no pose is played.
+pub(super) fn read_chat_pose_table(
+    store: &dereth_dat::RetailDatStore,
+) -> Option<std::sync::Arc<dereth_assets::tables::ChatPoseTable>> {
+    store
+        .ids_of(dereth_dat::DbType::ChatPoseTable)
+        .into_iter()
+        .next()
+        .ok_or_else(|| "client_portal.dat carries no ChatPoseTable".to_owned())
+        .and_then(|id| {
+            let bytes = store.read(id).map_err(|e| e.to_string())?;
+            <dereth_assets::tables::ChatPoseTable as dereth_assets::Decode>::decode_payload(
+                id, &bytes,
+            )
+            .map_err(|e| e.to_string())
+        })
+        .map(std::sync::Arc::new)
+        .map_err(|e| tracing::warn!("ChatPoseTable: {e}"))
+        .ok()
 }

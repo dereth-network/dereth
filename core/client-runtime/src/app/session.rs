@@ -955,6 +955,10 @@ impl<S: Shell> App<S> {
                                             ddd: &mut self.ddd,
                                             generation: &mut self.store_generation,
                                             hud: &mut self.hud,
+                                            interaction: &mut self.interaction,
+                                            taboo_table: &mut self.taboo_table,
+                                            nav_spells: &mut self.nav_spells,
+                                            nav_academies: &mut self.nav_academies,
                                         },
                                         std::sync::Arc::new(fresh),
                                     ),
@@ -1482,17 +1486,22 @@ impl<S: Shell> App<S> {
     /// reaches it in play, a landblock answering a run-time get, is handed to the land source by
     /// its caller.
     pub fn adopt_store(&mut self, fresh: std::sync::Arc<dereth_dat::RetailDatStore>) {
-        adopt_store_into(
-            StoreHolders {
-                store: &mut self.store,
-                anim_assets: &mut self.anim_assets,
-                objects: &mut self.objects,
-                ddd: &mut self.ddd,
-                generation: &mut self.store_generation,
-                hud: &mut self.hud,
-            },
-            fresh,
-        );
+        adopt_store_into(self.store_holders(), fresh);
+    }
+
+    fn store_holders(&mut self) -> StoreHolders<'_> {
+        StoreHolders {
+            store: &mut self.store,
+            anim_assets: &mut self.anim_assets,
+            objects: &mut self.objects,
+            ddd: &mut self.ddd,
+            generation: &mut self.store_generation,
+            hud: &mut self.hud,
+            interaction: &mut self.interaction,
+            taboo_table: &mut self.taboo_table,
+            nav_spells: &mut self.nav_spells,
+            nav_academies: &mut self.nav_academies,
+        }
     }
 
     /// How many times the data files have been reopened since start-up. See
@@ -1529,7 +1538,8 @@ impl<S: Shell> App<S> {
             match self.reopen_store() {
                 Ok(fresh) => {
                     let fresh = std::sync::Arc::new(fresh);
-                    self.adopt_store(std::sync::Arc::clone(&fresh));
+                    // A land record is all that changed: no table is read again for it.
+                    adopt_files(&mut self.store_holders(), std::sync::Arc::clone(&fresh));
                     land.resupply(fresh, &resupplied);
                     tracing::info!(
                         "0xF7E2 answered {} run-time get(s); the land source was reseeded",
@@ -2184,13 +2194,29 @@ pub(super) struct StoreHolders<'a> {
     pub ddd: &'a mut crate::ddd::DddPatcher,
     pub generation: &'a mut u64,
     pub hud: &'a mut crate::hud::Hud,
+    pub interaction: &'a mut crate::interaction::Interaction,
+    pub taboo_table: &'a mut Option<std::sync::Arc<dereth_assets::TabooTable>>,
+    pub nav_spells: &'a mut Option<std::sync::Arc<dereth_assets::tables::SpellTable>>,
+    pub nav_academies: &'a mut Option<Vec<u16>>,
 }
 
 /// [`App::adopt_store`] on its holders, for a caller that holds the link at the same time.
 pub(super) fn adopt_store_into(
-    holders: StoreHolders<'_>,
+    mut holders: StoreHolders<'_>,
     fresh: std::sync::Arc<dereth_dat::RetailDatStore>,
 ) {
+    holders
+        .hud
+        .reload_tables(&fresh, &mut holders.objects.world);
+    *holders.taboo_table = super::startup::read_taboo_table(&fresh);
+    holders.interaction.chat_pose_table = super::startup::read_chat_pose_table(&fresh);
+    *holders.nav_spells = None;
+    *holders.nav_academies = None;
+    adopt_files(&mut holders, fresh);
+}
+
+/// The handles on the data files alone: what is left to do when no table of theirs has changed.
+fn adopt_files(holders: &mut StoreHolders<'_>, fresh: std::sync::Arc<dereth_dat::RetailDatStore>) {
     *holders.anim_assets = std::sync::Arc::new(dereth_world_data::anim_assets::DatAnimAssets::new(
         std::sync::Arc::clone(&fresh),
     ));
@@ -2198,8 +2224,6 @@ pub(super) fn adopt_store_into(
     holders.ddd.set_bases(&fresh);
     holders.hud.era.own_places = crate::hud::tables::own_places(&fresh);
     holders.hud.era.own_map_picture = crate::hud::tables::own_map_picture(&fresh);
-    holders.hud.reload_names(&fresh);
-    holders.hud.reload_contract_table(&fresh);
     *holders.store = fresh;
     *holders.generation += 1;
 }

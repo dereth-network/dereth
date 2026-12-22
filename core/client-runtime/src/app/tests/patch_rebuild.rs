@@ -1,7 +1,7 @@
 //! A world built while its patch was still arriving is built again from the patched files once the
 //! patch ends: what it read of the patched records before is let go, the journal's contract table
-//! among them. An update exchange that changed nothing, as a retail world's does, leaves the world
-//! standing as it was.
+//! and the spell table among them. An update exchange that changed nothing, as a retail world's
+//! does, leaves the world standing as it was.
 
 use std::sync::Arc;
 
@@ -260,4 +260,56 @@ fn a_contract_table_patched_in_at_login_is_the_one_the_journal_reads() {
         [(first, files_name), (2701, "The Arwic Obelisks".to_owned())],
         "the patched table is read again"
     );
+}
+
+/// A world's own spells, which its server patches in as the player logs in, are the ones the
+/// spellbook and casting read from then on, and a table it changes nothing in stays as it was.
+/// Behaviour: net.dat-patch.every-view-reads-the-patched-records
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_spell_table_patched_in_at_login_is_the_one_the_client_plays_by() {
+    use dereth_assets::Decode as _;
+    const SPELLS: DataId = DataId(0x0E00_000E);
+    let overlay = dereth_dat::testing::ScratchDir::new("patch-spells").expect("a scratch folder");
+    let mut app = in_the_world(overlay.path());
+    let store = Arc::clone(&app.store);
+    app.hud.load_tables(&store, &app.objects.world);
+    app.hud.install_magic_tables(&mut app.objects.world);
+    let skills = app.hud.skill_table.clone().expect("the skill table");
+    let files = store.portal().read(SPELLS).expect("the spell table");
+    let mut served = dereth_assets::tables::SpellTable::decode_payload(SPELLS, &files)
+        .expect("the spell table reads");
+    let mut spell = served.spells[&1].clone();
+    spell.name = "Strength of February".to_owned();
+    spell.bitfield ^= 4;
+    let beneficial = spell.bitfield & 4 != 0;
+    served.spells.insert(1, spell);
+    served.spells.remove(&2);
+    let magic = |app: &App<NullShell>| {
+        let magic = &app.objects.world.magic;
+        let table = magic.spell_table.as_ref().expect("the world's spell table");
+        (
+            app.hud.spell_entry(1).expect("spell 1").name,
+            table.spells[&1].name.clone(),
+            magic.spell_beneficial[&1],
+            (
+                app.hud.spell_entry(2).is_some(),
+                table.spells.contains_key(&2),
+            ),
+        )
+    };
+    let own = magic(&app);
+    assert_eq!((own.2, own.3), (!beneficial, (true, true)));
+
+    patch_portal(&mut app, SPELLS, &served.encode());
+    let name = "Strength of February".to_owned();
+    assert_eq!(
+        magic(&app),
+        (name.clone(), name, beneficial, (false, false))
+    );
+    assert_eq!(app.hud.skill_table.as_ref(), Some(&skills));
+    assert!(!app.hud.component_catalogue.is_empty());
 }

@@ -60,7 +60,7 @@ impl Hud {
         // three positions. A miss empties the tab and is reported rather than fatal, like the
         // three above.
         if self.contract_table.is_none() {
-            self.reload_contract_table(store);
+            self.load_contract_table(store);
         }
         // The component tracker's two dat hops.
         // The enum lookup is `(3, 0x10000001, 0x28)` — a mapping whose forward direction is
@@ -208,6 +208,103 @@ impl Hud {
         self.rebuild_panel_tables(world);
     }
 
+    /// Give `world` the tables of these its own rules read.
+    pub fn install_tables(&self, world: &mut dereth_client_model::World) {
+        // The same table computes the maximum a received current vital is clamped to, which the
+        // world's quality-update paths apply before storing.
+        if let Some(t) = self.vitals_table {
+            world.install_vital_formulas(t);
+        }
+        // The maximum is enchanted only as far as the quality filter allows.
+        if let Some(f) = self.quality_filter.clone() {
+            world.install_quality_filter(f);
+        }
+        // Inventory refusal text is built by `World`, but its material names are
+        // process-owned DAT content loaded here with the rest of the HUD's enum mappers. Resolve
+        // them through the one material-type-to-string transcription and give the model strings,
+        // not a second table decoder or material-name formatter.
+        let material_names =
+            self.material_names
+                .as_ref()
+                .map_or_else(std::collections::BTreeMap::new, |names| {
+                    names
+                        .enum_to_name
+                        .iter()
+                        .filter_map(|(id, _)| {
+                            crate::hud::material_name_of(Some(names), *id).map(|name| (*id, name))
+                        })
+                        .collect()
+                });
+        world.install_material_names(material_names);
+    }
+
+    /// Every table read again from a reopened `store`, and `world`'s copies of them with it: a
+    /// world's server patches in its own files as the player logs in, after the tables were first
+    /// read. What the store no longer has is gone, as it is at the next start.
+    pub fn reload_tables(
+        &mut self,
+        store: &dereth_dat::RetailDatStore,
+        world: &mut dereth_client_model::World,
+    ) {
+        self.vitals_table = None;
+        self.skill_table = None;
+        self.spell_table = None;
+        self.contract_table = None;
+        self.component_catalogue = Default::default();
+        self.trade_note_values.clear();
+        self.school_pack_wcid.clear();
+        self.quality_filter = None;
+        self.xp_table = None;
+        self.gender_names = None;
+        self.heritage_names = None;
+        self.title_tokens = None;
+        self.creature_type_names = None;
+        self.material_names = None;
+        self.title_strings = None;
+        self.load_tables(store, world);
+        self.install_tables(world);
+        // The world took its magic tables as the character came in, or takes them then.
+        let taken = world.magic.spell_table.take().is_some();
+        world.magic.spell_beneficial.clear();
+        world.magic.school_pack_wcid.clear();
+        world.magic.catalogue = Default::default();
+        if taken {
+            self.install_magic_tables(world);
+        }
+    }
+
+    /// Give `world` the magic tables it does not have yet: the schools' component packs, the spell
+    /// table, and which spells are beneficial.
+    pub(crate) fn install_magic_tables(&self, world: &mut dereth_client_model::World) {
+        world.install_component_catalogue(&self.component_catalogue);
+        // `school_of_magic_to_wcid`'s mapper, the other half of
+        // `get_appropriate_spell_formula`'s foci test. Without it
+        // `magic_pack_is_owned` is asked about WCID 0 and always refuses.
+        if world.magic.school_pack_wcid.is_empty() && !self.school_pack_wcid.is_empty() {
+            world.magic.school_pack_wcid = self.school_pack_wcid.iter().copied().collect();
+        }
+        // The same lazy spell-table load
+        // `(6, 2, 0x10000005)` that casting does on its
+        // first call, hoisted to the point the table is already in hand. Without it
+        // `cast_spell` takes its "no table" arm and every cast is a silent no-op.
+        if world.magic.spell_table.is_none() {
+            if let Some(t) = self.spell_table.as_ref() {
+                world.magic.spell_table = Some(std::sync::Arc::new(t.clone()));
+            }
+        }
+        if world.magic.spell_beneficial.is_empty() {
+            if let Some(t) = self.spell_table.as_ref() {
+                // The spell-totals count's one table read: `_bitfield & 4`,
+                // the spell's beneficial flag.
+                world.magic.spell_beneficial = t
+                    .spells
+                    .iter()
+                    .map(|(id, b)| (*id, b.bitfield & 4 != 0))
+                    .collect();
+            }
+        }
+    }
+
     /// The names tables the header's heritage line and the creature pane read (gender,
     /// heritage, title and creature type), each read from `store` when not read yet. A miss
     /// leaves that one empty and is reported.
@@ -248,10 +345,8 @@ impl Hud {
         }
     }
 
-    /// The contract table read again from a reopened `store`: a world's server patches in its own
-    /// contracts as the player logs in, after the table was first read. Kept as it was when the
-    /// store's will not read.
-    pub fn reload_contract_table(&mut self, store: &dereth_dat::RetailDatStore) {
+    /// The contract table, read from `store`. A miss is reported and leaves it as it was.
+    fn load_contract_table(&mut self, store: &dereth_dat::RetailDatStore) {
         use dereth_assets::Decode;
         use dereth_primitives::AssetSource as _;
         match store
@@ -264,16 +359,6 @@ impl Hud {
             Ok(t) => self.contract_table = Some(t),
             Err(e) => tracing::warn!("ContractTable {CONTRACT_TABLE:?}: {e}"),
         }
-    }
-
-    /// The names tables of [`Self::load_names`] read again from a reopened `store`: a world's own
-    /// files may name more (New Dereth's creature families are creature types of their own).
-    pub fn reload_names(&mut self, store: &dereth_dat::RetailDatStore) {
-        self.gender_names = None;
-        self.heritage_names = None;
-        self.title_tokens = None;
-        self.creature_type_names = None;
-        self.load_names(store);
     }
 
     /// The qualities from the local player description, which exists for the player's

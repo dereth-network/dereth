@@ -282,35 +282,7 @@ impl Hud {
 
                     // Player initialization's component drain and the
                     // catalogue it needs.
-                    world.install_component_catalogue(&self.component_catalogue);
-                    // `school_of_magic_to_wcid`'s mapper, the other half of
-                    // `get_appropriate_spell_formula`'s foci test. Without it
-                    // `magic_pack_is_owned` is asked about WCID 0 and always refuses.
-                    if world.magic.school_pack_wcid.is_empty() && !self.school_pack_wcid.is_empty()
-                    {
-                        world.magic.school_pack_wcid =
-                            self.school_pack_wcid.iter().copied().collect();
-                    }
-                    // The same lazy spell-table load
-                    // `(6, 2, 0x10000005)` that casting does on its
-                    // first call, hoisted to the point the table is already in hand. Without it
-                    // `cast_spell` takes its "no table" arm and every cast is a silent no-op.
-                    if world.magic.spell_table.is_none() {
-                        if let Some(t) = self.spell_table.as_ref() {
-                            world.magic.spell_table = Some(std::sync::Arc::new(t.clone()));
-                        }
-                    }
-                    if world.magic.spell_beneficial.is_empty() {
-                        if let Some(t) = self.spell_table.as_ref() {
-                            // The spell-totals count's one table read: `_bitfield & 4`,
-                            // the spell's beneficial flag.
-                            world.magic.spell_beneficial = t
-                                .spells
-                                .iter()
-                                .map(|(id, b)| (*id, b.bitfield & 4 != 0))
-                                .collect();
-                        }
-                    }
+                    self.install_magic_tables(world);
                     let (offered, changed) = world.initialize_spell_components();
                     self.stats.components_offered += u64::try_from(offered).unwrap_or(0);
                     self.stats.components_changed += u64::try_from(changed).unwrap_or(0);
