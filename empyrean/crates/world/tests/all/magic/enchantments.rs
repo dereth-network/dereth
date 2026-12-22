@@ -16,6 +16,7 @@ use empyrean_common::dotnet::datetime::DotNetDateTime;
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
 use empyrean_content::models::world::Spell as DbSpell;
 use empyrean_content::MemContent;
+use empyrean_dat::fake::sample;
 use empyrean_dat::FakeDats;
 use empyrean_entity::enums::properties::{
     PropertyAttribute, PropertyAttribute2nd, PropertyFloat, PropertyInt,
@@ -282,8 +283,17 @@ fn world_with(defs: &[Def], extra_db: Vec<DbSpell>, spellsets: BTreeMap<u32, Spe
         spellsets,
         spellset_order: Vec::new(),
     };
+    // Three skills that add nothing for attributes.
+    let mut skill_table = sample::skill_table();
+    let mut record = skill_table.skills[&6].clone();
+    record.formula.x = 0;
+    for skill in [Skill::MeleeDefense, Skill::Shield, Skill::DirtyFighting] {
+        let id = skill.0.cast_unsigned();
+        skill_table.skills.insert(id, record.clone());
+    }
     let dats = FakeDats::new()
         .with_spell_table(table)
+        .with_skill_table(skill_table)
         .build()
         .expect("fake dats");
     let now = ClockSnapshot {
@@ -850,6 +860,41 @@ fn aggregated_modifiers() {
         12
     ); // 15 and 16 share a category
     assert!(em::get_enchantments_school(&w, PLAYER, MagicSchool::WarMagic).is_empty());
+}
+
+/// Dirty Fighting Ineptitude Other I and Shield Ineptitude Other I (their own ids and skill
+/// changes) each lower the one skill they name on the creature they are cast on, by 10.
+#[test]
+fn the_new_skills_ineptitudes_lower_their_own_skill_on_a_creature() {
+    const DIRTY_FIGHTING: u32 = 5763;
+    const SHIELD: u32 = 5835;
+    let lowers = |id, skill: Skill| {
+        let key = skill.0.cast_unsigned();
+        d(id, id, 1, 1800.0, false, ADD_SKILL, key, -10.0)
+    };
+    let defs = [
+        lowers(DIRTY_FIGHTING, Skill::DirtyFighting),
+        lowers(SHIELD, Skill::Shield),
+    ];
+    let mut w = world_with(&defs, Vec::new(), BTreeMap::new());
+    let skills = [Skill::DirtyFighting, Skill::Shield, Skill::MeleeDefense];
+    for skill in skills {
+        let o = w.objects.get_mut(MONSTER).unwrap();
+        let s = o.get_creature_skill(skill, true).unwrap();
+        s.set_init_level(o, 100);
+    }
+    let now = |w: &mut World| {
+        skills.map(|skill| {
+            let o = w.objects.get_mut(MONSTER).unwrap();
+            let s = o.get_creature_skill(skill, false).unwrap();
+            s.current(w, MONSTER)
+        })
+    };
+    assert_eq!(now(&mut w), [100, 100, 100]);
+    cast(&mut w, MONSTER, DIRTY_FIGHTING, PLAYER);
+    assert_eq!(now(&mut w), [90, 100, 100]);
+    cast(&mut w, MONSTER, SHIELD, PLAYER);
+    assert_eq!(now(&mut w), [90, 90, 100]);
 }
 
 // ------------------------------------------------------------------ the cache
