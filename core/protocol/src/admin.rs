@@ -1007,6 +1007,10 @@ pub struct OverlayFileManifest {
     /// [`DddInterrogationResponse::FLAG_RECORDS`], and only for an overlay that names them; it
     /// follows the flags dword, whose bit 1 says it is there.
     pub base_records: Option<[u8; 32]>,
+    /// How many iterations the base carries. A relay to a server that sends only what is newer than
+    /// the client says it holds names the iteration the client said here: past the base's own, with
+    /// [`Self::exact_iterations`] and no [`Self::base_records`], [`Self::records`] is what is new
+    /// since that iteration rather than all the overlay holds.
     pub base_iterations: u32,
     /// The overlay's iteration list is the world's whole list, reported as it is, rather than
     /// revisions over the base's (a world that numbers its iterations its own way).

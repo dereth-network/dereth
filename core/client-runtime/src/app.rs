@@ -54,6 +54,7 @@ pub use motion::{
 };
 #[cfg(any(test, feature = "test-support"))]
 mod testing;
+pub(crate) use session::iteration_set;
 pub use session::{
     character_set_from_login, chargen_result_to_wire, ddd_interrogation_response, PRODUCT_HIGHRES,
 };

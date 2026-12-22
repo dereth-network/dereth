@@ -140,7 +140,11 @@ server's patch logic works unchanged. A server that knows the extension can do m
   named, the records), when the world is on its blocklist, or when its overlay folder holds another
   world's overlay. Otherwise it refuses any record whose inflated bytes do not have the manifest's
   SHA-256, which ends the game as a record it will not store does (5.1), and applies the
-  single-record deletions only the manifest can say (a cell purge takes a whole landblock).
+  single-record deletions only the manifest can say (a cell purge takes a whole landblock). The
+  records and deletions it kept from an earlier patch and the manifest does not name go. They stay
+  when the list is only what is new: the world's own iteration list, no records digest, and an
+  iteration count that is not the base's but the newest iteration the client's answer named, as a
+  relay to a server that sends only what the client lacks fills it in.
 - **What the server does.** It refuses, with the reason, a client holding another base: one whose
   fingerprint is neither the one the overlay was written over nor the server's own file's, unless
   the client checks records and the overlay names them, when the client checks for itself. The

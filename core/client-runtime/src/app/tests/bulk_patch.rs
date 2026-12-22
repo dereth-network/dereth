@@ -33,7 +33,7 @@ const GUARD: Duration = Duration::from_secs(60);
 /// The first of the pictures the tests' world adds; each test's records follow it.
 const FIRST: u32 = 0x0600_E000;
 
-fn retail_store() -> Arc<RetailDatStore> {
+pub(super) fn retail_store() -> Arc<RetailDatStore> {
     Arc::new(dereth_dat::testing::open_store().unwrap_or_else(|| {
         panic!(
             "the retail dats are this test's oracle and they are not under {}",
@@ -44,7 +44,7 @@ fn retail_store() -> Arc<RetailDatStore> {
 
 /// A scripted run with no interface, keeping the world's records in an overlay at `folder`,
 /// asking for the stream unless `bulk` is off (`--no-bulk-patch`).
-fn app(
+pub(super) fn app(
     store: &Arc<RetailDatStore>,
     settings: &Path,
     folder: PathBuf,
@@ -95,14 +95,14 @@ fn incoming(blob: &[u8]) -> IncomingMessage {
     }
 }
 
-fn blob<M: Message>(m: &M) -> Vec<u8> {
+pub(super) fn blob<M: Message>(m: &M) -> Vec<u8> {
     dereth_protocol::write_blob(m).unwrap()
 }
 
 /// The client in one frame of `blobs` from the server: each goes through the queue-5 dispatcher,
 /// whose own `0xF7EA` the session would send, and the events go to the frame loop; then every
 /// `0xF7E2` record waiting is applied, over as many frames' shares as it takes.
-fn frame(app: &mut App<NullShell>, state: &mut DddState, blobs: &[Vec<u8>]) {
+pub(super) fn frame(app: &mut App<NullShell>, state: &mut DddState, blobs: &[Vec<u8>]) {
     let mut events = Vec::new();
     for b in blobs {
         let DddDispatch { event, send_end } = dispatch(state, &incoming(b));
@@ -119,7 +119,7 @@ fn frame(app: &mut App<NullShell>, state: &mut DddState, blobs: &[Vec<u8>]) {
 }
 
 /// What the client sent, as `[opcode][body]` blobs.
-fn sent(app: &mut App<NullShell>) -> Vec<Vec<u8>> {
+pub(super) fn sent(app: &mut App<NullShell>) -> Vec<Vec<u8>> {
     app.link.as_mut().unwrap().net.session.take_sent()
 }
 
@@ -136,7 +136,7 @@ fn declines(sent: &[Vec<u8>]) -> Vec<DddBulkDecline> {
 }
 
 /// The answer among `sent`.
-fn answer(sent: &[Vec<u8>]) -> DddInterrogationResponse {
+pub(super) fn answer(sent: &[Vec<u8>]) -> DddInterrogationResponse {
     let b = sent
         .iter()
         .find(|b| opcode(b) == DddInterrogationResponse::OPCODE.0)

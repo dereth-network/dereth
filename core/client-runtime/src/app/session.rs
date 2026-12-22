@@ -786,6 +786,11 @@ impl<S: Shell> App<S> {
                         self.ddd.keeps_overlay(),
                         world.as_deref(),
                     );
+                    crate::world_overlay::restart_short_copies(
+                        &self.cfg,
+                        &self.store,
+                        &mut response,
+                    );
                     // This client's own (CD-bulk-patch): it asks for the patch as a TCP stream,
                     // in a flag the overlay extension already carries, which a server that knows
                     // no stream ignores. The browser's client asks for it over the server's
@@ -2025,6 +2030,36 @@ fn on_bulk_offer(
     }
 }
 
+/// The file's `0xFFFF0001` payload as `(count, the run-length dwords that follow)`.
+///
+/// A file from before Throne of Destiny has no such record; its iteration is in its header,
+/// and it answers as one run of that many (`count n`, then `-n, 1`), the shape a file patched
+/// from its first iteration to its last has.
+pub(crate) fn iteration_set(
+    f: &dereth_dat::DatFile,
+) -> Option<dereth_protocol::admin::MostlyConsecutiveIntSet> {
+    use dereth_protocol::admin::MostlyConsecutiveIntSet;
+
+    if let Some(n) = f.header_iteration() {
+        let n = i32::try_from(n).ok()?;
+        return Some(MostlyConsecutiveIntSet {
+            iterations: n,
+            ints: vec![-n, 1],
+        });
+    }
+    let raw = f.read(dereth_dat::divine::ITERATION_LIST).ok()?;
+    let (head, rest) = raw.split_at_checked(4)?;
+    let iterations = i32::from_le_bytes([head[0], head[1], head[2], head[3]]);
+    let ints = rest
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(i32::from_le_bytes)
+        .collect();
+    Some(MostlyConsecutiveIntSet { iterations, ints })
+}
+
 ///
 /// `keeps_overlay` is whether the client keeps the world's records in an overlay this run
 /// ([`crate::ddd::DddPatcher::keeps_overlay`]): only then does the answer carry the overlay
@@ -2037,42 +2072,14 @@ pub fn ddd_interrogation_response(
     keeps_overlay: bool,
     world: Option<&str>,
 ) -> dereth_protocol::admin::DddInterrogationResponse {
-    use dereth_protocol::admin::{
-        DddInterrogationResponse, MostlyConsecutiveIntSet, TaggedIterationList,
-    };
+    use dereth_protocol::admin::{DddInterrogationResponse, TaggedIterationList};
 
     /// `"HiFi"` as a little-endian int, which is `DDDManager.HiFi_String_As_Int`.
     const HIFI: u32 = u32::from_le_bytes(*b"HiFi");
 
-    /// The file's `0xFFFF0001` payload as `(count, the run-length dwords that follow)`.
-    ///
-    /// A file from before Throne of Destiny has no such record; its iteration is in its header,
-    /// and it answers as one run of that many (`count n`, then `-n, 1`), the shape a file patched
-    /// from its first iteration to its last has.
-    fn set_of(f: &dereth_dat::DatFile) -> Option<MostlyConsecutiveIntSet> {
-        if let Some(n) = f.header_iteration() {
-            let n = i32::try_from(n).ok()?;
-            return Some(MostlyConsecutiveIntSet {
-                iterations: n,
-                ints: vec![-n, 1],
-            });
-        }
-        let raw = f.read(dereth_dat::divine::ITERATION_LIST).ok()?;
-        let (head, rest) = raw.split_at_checked(4)?;
-        let iterations = i32::from_le_bytes([head[0], head[1], head[2], head[3]]);
-        let ints = rest
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .copied()
-            .map(i32::from_le_bytes)
-            .collect();
-        Some(MostlyConsecutiveIntSet { iterations, ints })
-    }
-
     let mut iters_with_keys = Vec::new();
     let mut push = |ty: u32, id: u32, f: &dereth_dat::DatFile| {
-        if let Some(iterations) = set_of(f) {
+        if let Some(iterations) = iteration_set(f) {
             iters_with_keys.push(TaggedIterationList {
                 dat_file_type: ty,
                 dat_file_id: id,

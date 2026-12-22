@@ -104,6 +104,7 @@ use dereth_dat::{DatError, DatFile, DatKind, RetailDatStore};
 use dereth_primitives::DataId;
 use dereth_protocol::admin::{
     DddBeginDdd, DddData, DddDataPart, DddError, DddOverlayManifest, DddRequestData,
+    OverlayFileManifest,
 };
 
 use crate::world_overlay::Refusal;
@@ -584,6 +585,9 @@ pub struct DddPatcher {
     /// The files whose overlay carries the world's own iteration list, by the manifest: their
     /// records are the world's whatever iteration the base has of them.
     exact: BTreeSet<DatTarget>,
+    /// Of those, the files whose manifest lists only what is new since the iterations the client
+    /// said it holds: what it does not name is kept.
+    additions: BTreeSet<DatTarget>,
     phase: DddPhase,
     writers: BTreeMap<DatTarget, OverlayWriter>,
     /// The missing iterations.
@@ -718,6 +722,19 @@ fn join_manifest(parts: BTreeMap<u32, DddOverlayManifest>) -> DddOverlayManifest
     joined
 }
 
+/// Whether a file's part of a manifest lists only what is new since the iterations the client said
+/// it holds, as a relay to a server that patches that way sends it, rather than all the world's
+/// overlay holds. Such a list starts past the base's own iterations; one that starts at them is the
+/// whole list. A manifest that names its base's records is always whole.
+fn lists_additions(f: &OverlayFileManifest, base: &DatFile) -> bool {
+    if !f.exact_iterations || f.base_records.is_some() {
+        return false;
+    }
+    let own = dereth_dat::overlay::base_iterations(base);
+    let count = u32::try_from(own.len()).unwrap_or(u32::MAX);
+    f.base_iterations != count && own.iter().max() != Some(&f.base_iterations)
+}
+
 impl DddPatcher {
     /// A patcher writing into `target`, the world's overlay; with none, every record is refused.
     #[must_use]
@@ -743,6 +760,7 @@ impl DddPatcher {
             switched: false,
             asked_again: false,
             exact: BTreeSet::new(),
+            additions: BTreeSet::new(),
             phase: DddPhase::Idle,
             writers: BTreeMap::new(),
             revisions: Vec::new(),
@@ -1187,6 +1205,11 @@ impl DddPatcher {
             }
             if f.exact_iterations {
                 self.exact.insert(t);
+            }
+            if lists_additions(f, base) {
+                self.additions.insert(t);
+            } else {
+                self.additions.remove(&t);
             }
             for r in &f.records {
                 self.expected.insert((t, r.id), r.sha256);
@@ -2056,13 +2079,14 @@ impl DddPatcher {
     /// client kept from an older one, in a file the manifest names, that it no longer names is
     /// taken out of the client's copy, so the base's record (where there is one) is read again;
     /// and each deletion it no longer makes is lifted, so the base's records it hid are read
-    /// again.
+    /// again. A file whose list is only what is new ([`lists_additions`]) keeps everything.
     fn forget_dropped(&mut self, m: &DddOverlayManifest) {
         let named: Vec<(DatTarget, Vec<(u32, u32)>)> = m
             .files
             .iter()
             .filter_map(|f| {
-                let t = target_from_wire(f.dat_file_type, f.dat_file_id)?;
+                let t = target_from_wire(f.dat_file_type, f.dat_file_id)
+                    .filter(|t| !self.additions.contains(t))?;
                 Some((t, f.tombstones.iter().map(|x| (x.id, x.mask)).collect()))
             })
             .collect();
@@ -2200,6 +2224,23 @@ impl DddPatcher {
         true
     }
 
+    /// Once every revision of a file that lists its world's own iterations is in, and its list was
+    /// the whole one, the client's copy holds all the world sent, and says so: the lists of what
+    /// is new that follow only add to it.
+    fn note_whole(&mut self, target: DatTarget) {
+        let listed =
+            self.manifest_seen && self.exact.contains(&target) && !self.additions.contains(&target);
+        let all_in = self
+            .revisions
+            .iter()
+            .all(|r| r.target != target || r.recorded);
+        if listed && all_in {
+            if let Ok(w) = self.writer(target) {
+                w.set_whole();
+            }
+        }
+    }
+
     /// Save the iteration list for one completed revision.
     fn record_iteration(&mut self, index: usize) {
         let Some(rev) = self.revisions.get(index) else {
@@ -2221,6 +2262,7 @@ impl DddPatcher {
                     rev.recorded = true;
                 }
                 self.changed.insert(target);
+                self.note_whole(target);
             }
             Err(e) => self.note(format!(
                 "iteration {iteration} could not be recorded in {}: {e}",
@@ -3165,6 +3207,155 @@ mod tests {
             b"older",
             "the newer overlay's record stays"
         );
+        drop(scratch);
+    }
+
+    /// One login to a world behind a relay whose server sends only what is new since iteration
+    /// `held`: `records` (each its id's bytes), reaching `iteration`. The records promised come only
+    /// when `whole`; a download cut short brings none.
+    fn relay_push(
+        overlay: &OverlayDir,
+        base: &DatFile,
+        held: u32,
+        iteration: u32,
+        records: &[u32],
+        whole: bool,
+    ) {
+        let hash = |id: u32| dereth_dat::overlay::record_hash(&id.to_le_bytes());
+        let mut p = DddPatcher::new(Some(OverlayTarget::with_bases(
+            overlay.clone(),
+            [(DatTarget::Local, base.clone())],
+            "a world",
+        )));
+        p.on_interrogation();
+        p.on_manifest(&DddOverlayManifest {
+            world_key: "a world".into(),
+            total_bytes: 4,
+            files: vec![OverlayFileManifest {
+                dat_file_type: 1,
+                dat_file_id: 3,
+                base_name: "client_local_English.dat".into(),
+                base_fingerprint: dereth_dat::overlay::fingerprint(base),
+                base_records: None,
+                base_iterations: held,
+                exact_iterations: true,
+                revisions: vec![iteration],
+                records: records
+                    .iter()
+                    .map(|&id| dereth_protocol::admin::OverlayRecord {
+                        id,
+                        iteration,
+                        size: 4,
+                        sha256: hash(id),
+                    })
+                    .collect(),
+                tombstones: Vec::new(),
+            }],
+            part: None,
+        });
+        assert_eq!(p.refused(), None, "{:?}", p.notices());
+        p.on_begin(&DddBeginDdd {
+            data_expected: 4,
+            revisions: vec![dereth_protocol::admin::PatchRevision {
+                dat_file_type: 1,
+                dat_file_id: 3,
+                iteration,
+                ids_to_download: records.to_vec(),
+                ids_to_purge: Vec::new(),
+            }],
+        });
+        for &id in records.iter().filter(|_| whole) {
+            let (outcome, _) = p.on_data(&DddData {
+                dat_file_type: 1,
+                dat_file_id: 3,
+                resource_type: 0,
+                resource_id: id,
+                iteration,
+                compressed: 0,
+                version: 1,
+                data_size: 8,
+                data: id.to_le_bytes().to_vec(),
+            });
+            assert!(outcome.wrote(), "{outcome:?}");
+        }
+        p.on_end();
+    }
+
+    /// What the overlay holds, its newest iteration, and whether it says it is whole.
+    fn kept_copy(overlay: &OverlayDir, base: &DatFile) -> (Vec<u32>, u32, bool) {
+        let layer = overlay
+            .layer_over(DatTarget::Local, base, Some("a world"))
+            .expect("the layer opens")
+            .expect("a layer");
+        let ids = layer.records().map(|(id, _)| id.raw()).collect();
+        let newest = *layer.own_iterations().iter().max().expect("an iteration");
+        (ids, newest, layer.manifest().whole)
+    }
+
+    /// Behaviour: none (a relayed world that sends only what is new)
+    /// A world that sends only what is new since the client's iterations adds to what the client
+    /// kept: a later push drops nothing of an earlier one, and the copy stays whole.
+    #[test]
+    fn a_push_of_only_what_is_new_keeps_what_the_client_holds() {
+        const OLD: [u32; 2] = [0x2100_0002, 0x2100_0010];
+        const NEW: u32 = 0x2100_0011;
+        let scratch = dereth_dat::testing::ScratchDir::new("ddd-relay-adds").expect("scratch");
+        let base = language_file(&scratch.path().join("base"), [0x2100_0001, OLD[0]], 1);
+        let overlay = OverlayDir::new(&scratch.path().join("overlay")).expect("a folder");
+        // The file's own iteration is 1: the first push starts there, and is everything.
+        relay_push(&overlay, &base, 1, 10_007, &OLD, true);
+        assert_eq!(kept_copy(&overlay, &base), (OLD.to_vec(), 10_007, true));
+        relay_push(&overlay, &base, 10_007, 10_018, &[NEW], true);
+        assert_eq!(
+            kept_copy(&overlay, &base),
+            (vec![OLD[0], OLD[1], NEW], 10_018, true)
+        );
+        // A push that brings nothing new but its number, and one cut short, drop nothing either.
+        relay_push(&overlay, &base, 10_018, 10_019, &[], true);
+        relay_push(&overlay, &base, 10_019, 10_020, &[0x2100_0012], false);
+        assert_eq!(
+            kept_copy(&overlay, &base),
+            (vec![OLD[0], OLD[1], NEW], 10_019, true)
+        );
+        drop(scratch);
+    }
+
+    /// Behaviour: none (a relayed world that sends only what is new)
+    /// A copy an earlier client left short, answered for as the file alone, is sent everything: the
+    /// list starts at the file's own iteration, so it is the whole one, and what it does not name
+    /// goes. The copy says it is whole once all of it is in, and not when the download is cut short.
+    #[test]
+    fn a_push_from_the_files_own_iteration_is_the_whole_list_and_the_copy_says_so_once_it_is_in() {
+        const STALE: u32 = 0x2100_0020;
+        const WORLD: [u32; 2] = [0x2100_0002, 0x2100_0010];
+        let scratch = dereth_dat::testing::ScratchDir::new("ddd-relay-whole").expect("scratch");
+        let base = language_file(&scratch.path().join("base"), [0x2100_0001, WORLD[0]], 1);
+        let overlay = OverlayDir::new(&scratch.path().join("overlay")).expect("a folder");
+        {
+            let mut w = overlay
+                .writer(
+                    DatTarget::Local,
+                    &base,
+                    "client_local_English.dat",
+                    "a world",
+                    1,
+                )
+                .expect("an earlier client's copy");
+            w.set_exact_iterations(&[1, 10_007, 10_018], 1)
+                .expect("numbered as the world does");
+            w.put(DataId(STALE), b"old", 1, 10_018, 1)
+                .expect("a record");
+        }
+        relay_push(&overlay, &base, 10_018, 10_018, &[], true);
+        assert_eq!(
+            kept_copy(&overlay, &base),
+            (vec![STALE], 10_018, false),
+            "nothing said it is whole"
+        );
+        relay_push(&overlay, &base, 1, 10_018, &WORLD, false);
+        assert!(!kept_copy(&overlay, &base).2, "cut short: asked for again");
+        relay_push(&overlay, &base, 1, 10_018, &WORLD, true);
+        assert_eq!(kept_copy(&overlay, &base), (WORLD.to_vec(), 10_018, true));
         drop(scratch);
     }
 

@@ -146,6 +146,7 @@ pub fn write(
         base_records: None,
         base_iterations: 0,
         exact_iterations: false,
+        whole: false,
         hashes: records
             .iter()
             .map(|(id, b)| (id.raw(), record_hash(b)))

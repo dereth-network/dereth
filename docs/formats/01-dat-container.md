@@ -340,7 +340,7 @@ Three records of each container are its own, never a world record:
 |---|---|
 | `0xFFFF0001` | The overlay's iterations, in the iteration file's encoding. |
 | `0xFFFF0002` | The deletions: a count, then `(id, mask, iteration)` per deletion. A mask of 0 deletes the one id; otherwise every id whose bits under the mask are the id's (`0xFFFF0000` is a landblock with its cells). |
-| `0xFFFF0003` | The manifest: `DOVL`, a format dword (1 or 2), the world's name and the base file's name (each a 16-bit length and UTF-8 bytes), the base file's 32-byte fingerprint, its iteration count, a flags dword (bit 0: the iterations are the world's own list; bit 1, format 2 only: the base's records digest follows), the base file's 32-byte records digest when bit 1 says so, then a count and `(id, SHA-256)` per record the overlay holds. |
+| `0xFFFF0003` | The manifest: `DOVL`, a format dword (1 or 2), the world's name and the base file's name (each a 16-bit length and UTF-8 bytes), the base file's 32-byte fingerprint, its iteration count, a flags dword (bit 0: the iterations are the world's own list; bit 1, format 2 only: the base's records digest follows; bit 2: the overlay holds everything the world sent up to its newest iteration), the base file's 32-byte records digest when bit 1 says so, then a count and `(id, SHA-256)` per record the overlay holds. |
 
 An overlay names its base file two ways.
 

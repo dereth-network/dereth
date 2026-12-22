@@ -5,6 +5,10 @@
 //!
 //! The server's iterations stay the overlay's own: they may be numbers of the server's own (10007),
 //! which say nothing about the files beneath, so the manifest marks them as the world's whole list.
+//!
+//! The server sends only what is newer than the iteration the login reported, and the manifest names
+//! that iteration as the one its list starts from: a client past its own files' iteration keeps what
+//! it holds and adds this to it.
 
 use dereth_dat::overlay::record_hash;
 use dereth_protocol::admin::{

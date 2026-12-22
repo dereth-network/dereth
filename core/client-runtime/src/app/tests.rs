@@ -660,6 +660,7 @@ mod patch_rebuild;
 mod places_learned;
 mod position_hold;
 mod refused_records;
+mod relayed_patch;
 mod rooms_held;
 mod teleport_arrival;
 mod travel_feed;

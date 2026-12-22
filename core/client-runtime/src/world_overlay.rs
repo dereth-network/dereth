@@ -470,6 +470,42 @@ pub fn laid_world(store: &RetailDatStore) -> Option<String> {
     store.overlay_world()
 }
 
+/// Answer for the files alone, without the overlay over them, wherever that overlay may lack records
+/// its world sent, so the world sends everything over the files again.
+///
+/// A relay (`--overlay-address`) plays worlds that send only what is newer than the answer says, and
+/// a client once took such a list for the whole overlay and dropped the rest, then answered with the
+/// newest iteration, so what it dropped never came back. A copy that does not say it is whole
+/// ([`dereth_dat::overlay::ContainerManifest::whole`]) may be one of those. It says so once
+/// everything is in, so this happens once. Any other server names all its overlay holds each time.
+pub(crate) fn restart_short_copies(
+    cfg: &Config,
+    store: &RetailDatStore,
+    response: &mut dereth_protocol::admin::DddInterrogationResponse,
+) {
+    if cfg.overlay_address.is_none() {
+        return;
+    }
+    for (ty, id, f) in [(0, 1, store.portal()), (1, 2, store.cell())] {
+        let short = f
+            .layer()
+            .is_some_and(|l| l.manifest().exact_iterations && !l.manifest().whole);
+        let list = response
+            .iters_with_keys
+            .iter_mut()
+            .find(|l| (l.dat_file_type, l.dat_file_id) == (ty, id));
+        if let (true, Some(list), Some(own)) =
+            (short, list, crate::app::iteration_set(&f.without_overlay()))
+        {
+            tracing::info!(
+                "DDD the world's copy of {} may be short; it is asked for whole",
+                f.path().display()
+            );
+            list.iterations = own;
+        }
+    }
+}
+
 /// The world whose overlay a run lays at the start, when its folder holds one: for a launcher to
 /// tell, before it starts the client, that the client would refuse the world.
 #[must_use]
@@ -1009,6 +1045,52 @@ mod tests {
                 .unwrap(),
             b"base"
         );
+    }
+
+    /// Behaviour: none (tooling: a copy an earlier client may have left short is asked for again)
+    /// Through a relay, a copy that numbers its iterations as its world does and does not say it is
+    /// whole is answered for as the file without it, so the world sends everything again. One that
+    /// says so is answered for as it is, as is any copy of a world reached directly, and one the
+    /// client numbered itself.
+    #[test]
+    fn a_copy_that_may_be_short_is_answered_for_as_the_file_alone_through_a_relay() {
+        let store = memory_store();
+        let direct = Config::default();
+        let relayed = Config {
+            overlay_address: Some(("world.example".to_owned(), 9110)),
+            ..Config::default()
+        };
+        let answered = |cfg: &Config, exact: bool, whole: bool| {
+            let folder = dereth_dat::MemoryFolder::new(Path::new("overlay"));
+            let dir = OverlayDir::in_folder(Arc::new(folder)).unwrap();
+            let mut w = dir
+                .writer(ModernDat::Portal, store.portal(), "portal", "a world", 1)
+                .unwrap();
+            if exact {
+                w.set_exact_iterations(&[1, 2, 9], 1).unwrap();
+            } else {
+                w.add_iteration(9, 1).unwrap();
+            }
+            if whole {
+                w.set_whole();
+            }
+            w.flush(1).unwrap();
+            drop(w);
+            let laid = store.clone().with_overlay(&dir, Some("a world")).unwrap();
+            let mut answer = crate::app::ddd_interrogation_response(&laid, 0, true, None);
+            restart_short_copies(cfg, &laid, &mut answer);
+            let own = crate::app::ddd_interrogation_response(&store, 0, true, None);
+            assert_eq!(
+                answer.iters_with_keys[1..],
+                own.iters_with_keys[1..],
+                "the files with no overlay are answered for as ever"
+            );
+            answer.iters_with_keys[0].iterations == own.iters_with_keys[0].iterations
+        };
+        assert!(answered(&relayed, true, false), "asked for again");
+        assert!(!answered(&relayed, true, true), "whole: only what is new");
+        assert!(!answered(&relayed, false, false), "numbered by the client");
+        assert!(!answered(&direct, true, false), "not through a relay");
     }
 
     /// Behaviour: none (tooling: which of several overlays a world on a land built here starts

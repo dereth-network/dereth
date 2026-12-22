@@ -147,6 +147,26 @@ fn a_push_becomes_a_manifest_a_begin_and_each_record_for_the_right_file() {
 }
 
 #[test]
+fn a_push_to_a_client_that_holds_an_earlier_one_says_where_its_list_starts() {
+    let held = ClientFiles {
+        portal: 10_007,
+        ..client()
+    };
+    let mut push = Push::default();
+    push.begin(begin(10_018, 67));
+    push.record(&record(PORTAL_ID, 0x27, b"new"));
+    let serve = push.serve("World", &held);
+    let f = &serve.manifest.files[0];
+    assert_eq!(
+        f.base_iterations, 10_007,
+        "the list is what is new since then"
+    );
+    assert_eq!(f.revisions, [10_018]);
+    assert_eq!(f.records.len(), 1);
+    assert!(f.base_records.is_none(), "which a whole list may name");
+}
+
+#[test]
 fn a_file_the_push_leaves_alone_is_not_mentioned() {
     let mut push = Push::default();
     push.begin(begin(105, 67));

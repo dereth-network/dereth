@@ -33,6 +33,12 @@ later download messages, and Dereth keeps it in its overlay for the world. The n
 overlay's newest iteration, so the server sends only what is newer. A download cut short adopts
 nothing, and the server sends it again.
 
+The manifest names the iteration the login reported as the start of its list. A list that starts at
+the player's own files' iteration is everything the server has over them; one that starts later is
+only what is new, and Dereth keeps the rest of its copy. A copy that does not say it holds everything
+may have been kept by a Dereth that dropped the rest: Dereth then reports its own files' iterations,
+once, and the server sends everything again.
+
 ## World stream
 
 The world-object messages of this wire that have the later client's layout are read by the

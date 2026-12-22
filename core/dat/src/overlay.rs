@@ -146,6 +146,8 @@ const MANIFEST_VERSION_RECORDS: u32 = 2;
 const FLAG_EXACT_ITERATIONS: u32 = 1;
 /// The manifest's flag: the base's [`records_digest`] follows the flags.
 const FLAG_BASE_RECORDS: u32 = 2;
+/// The manifest's flag: the overlay holds everything the world sent ([`ContainerManifest::whole`]).
+const FLAG_WHOLE: u32 = 4;
 
 /// What an overlay container says about itself.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -164,6 +166,11 @@ pub struct ContainerManifest {
     /// Whether the overlay's iteration list is the world's whole list, reported as it is, rather
     /// than revisions over the base's.
     pub exact_iterations: bool,
+    /// Whether the overlay is known to hold everything the world sent over its base, up to its
+    /// newest iteration: set once a list that starts at the base's own iterations is all in, by a
+    /// client that then keeps what a later list, of only what is new, does not name. A client from
+    /// before it dropped those records, and writes the manifest without it.
+    pub whole: bool,
     /// The SHA-256 of every record the overlay holds, by id.
     pub hashes: BTreeMap<u32, [u8; 32]>,
 }
@@ -210,6 +217,9 @@ impl ContainerManifest {
         }
         if self.base_records.is_some() {
             flags |= FLAG_BASE_RECORDS;
+        }
+        if self.whole {
+            flags |= FLAG_WHOLE;
         }
         out.extend_from_slice(&flags.to_le_bytes());
         if let Some(records) = &self.base_records {
@@ -282,6 +292,7 @@ impl ContainerManifest {
             base_records,
             base_iterations,
             exact_iterations,
+            whole: flags & FLAG_WHOLE != 0,
             hashes,
         })
     }
@@ -1247,6 +1258,7 @@ impl OverlayWriter {
             base_records: records_digest(&base).ok(),
             base_iterations: base_iterations(&base).len() as u32,
             exact_iterations: false,
+            whole: false,
             hashes: BTreeMap::new(),
         };
         let mut me = Self {
@@ -1425,6 +1437,12 @@ impl OverlayWriter {
         self.manifest.exact_iterations = true;
         self.dirty = true;
         Ok(())
+    }
+
+    /// Say the overlay holds everything the world sent over its base ([`ContainerManifest::whole`]).
+    pub fn set_whole(&mut self) {
+        self.dirty |= !self.manifest.whole;
+        self.manifest.whole = true;
     }
 
     /// The ids of the records the overlay holds.
@@ -1655,6 +1673,7 @@ mod tests {
             base_records: Some([9; 32]),
             base_iterations: 2072,
             exact_iterations: true,
+            whole: true,
             hashes: BTreeMap::new(),
         };
         m.hashes.insert(0x0600_0001, record_hash(b"x"));
