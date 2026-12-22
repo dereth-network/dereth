@@ -10,9 +10,10 @@ use dereth_client_runtime::character::CharacterInput;
 use dereth_client_runtime::render_prefs::FidelityPreferences;
 use dereth_client_runtime::scene::SceneConfig;
 use dereth_dat::RetailDatStore;
-use dereth_primitives::{CellId, LandblockId, LocalTime, Position};
+use dereth_primitives::{CellId, DataId, LandblockId, LocalTime, Position};
 use dereth_render::device::{DeviceConfig, Gpu};
 use dereth_scene::world_scene::WorldScene;
+use dereth_world_data::land_source::{LAND_RECORD, ROOMS_BY_SIGHT_REVISION};
 use {dereth_scene::world_scene::SceneReads as _, dereth_scene::world_scene::SceneWrites as _};
 
 use super::{
@@ -134,6 +135,15 @@ pub(super) fn remaster_frame(
     rgba
 }
 
+/// A converted land's record: its mark, the record's version, its land format and its converter's
+/// `revision`, then no recipe, number, world or content.
+fn land_record(revision: u32) -> Vec<u8> {
+    [u32::from_le_bytes(*b"LAND"), 1, 1, revision, 0, 0, 0, 0, 0]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect()
+}
+
 /// A frame's bytes folded to one number (FNV-1a), to set beside another build's.
 fn fingerprint(rgba: &[u8]) -> u64 {
     rgba.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, &b| {
@@ -173,8 +183,11 @@ fn apart(a: &[u8], b: &[u8]) -> (f64, f64) {
 /// entrance room and the Holtburg yard's buildings, with the environment detail on, drawn by the
 /// remaster with retail's light alone and with every box, draw byte for byte the same with no
 /// converted world's records and with records naming only another block's dungeon and rooms and
-/// surfaces no retail place has. Two plain runs of each first, so "the same" is a measurement.
-/// Each frame's fingerprint is printed, to set beside another build's.
+/// surfaces no retail place has. That world's land record is of the converter revision from which
+/// a converted land's rooms are held as the game's own are: an older land holds every room of the
+/// blocks near the eye, and the bounced light then meets the walls of rooms out of sight, another
+/// dungeon's that lies across this one among them. Two plain runs of each first, so "the same" is
+/// a measurement. Each frame's fingerprint is printed, to set beside another build's.
 ///
 /// Oracle: the retail dats; a GPU device.
 #[test]
@@ -187,6 +200,7 @@ fn the_games_own_places_draw_in_the_remaster_as_they_always_have_whatever_a_conv
         &scratch,
         "elsewhere",
         &[
+            (DataId(LAND_RECORD), land_record(ROOMS_BY_SIGHT_REVISION)),
             (
                 dereth_assets::ac2_content::DUNGEON_LIGHT,
                 light_of(0x0123_0100, 0x0123_01FF).encode(),
