@@ -2,7 +2,8 @@
 //!
 //! The order is the later client's, because the 1999 login needs what only it can say: Dereth is
 //! accepted and asked what it holds; the relay logs in upstream reporting those iterations, collects
-//! the server's push up to the character list, serves the push through the later download messages,
+//! the server's push up to the character list, telling Dereth how much of it has still to come,
+//! serves the push through the later download messages,
 //! and only when Dereth has ended the download passes it the character list.
 
 use std::collections::VecDeque;
@@ -84,6 +85,10 @@ pub struct Bridge {
     connection: Option<connection::Connection>,
     last_ack: Option<LocalTime>,
     client: ClientFiles,
+    /// Whether Dereth shows a patch coming in while the relay is still receiving it.
+    follows_push: bool,
+    /// How much of the push Dereth last heard has still to come.
+    told_coming: Option<u64>,
     push: Push,
     roster: Option<Roster>,
     news: Option<News>,
@@ -142,6 +147,8 @@ impl Bridge {
             connection: None,
             last_ack: None,
             client: ClientFiles::default(),
+            follows_push: false,
+            told_coming: None,
             push: Push::default(),
             roster: None,
             news: None,
@@ -359,6 +366,7 @@ impl Bridge {
             return;
         }
         self.client = ClientFiles::of(&answer);
+        self.follows_push = answer.flags & DddInterrogationResponse::FLAG_STILL_COMING != 0;
         log::info!(
             "Dereth holds portal {} and cell {}; logging in upstream",
             self.client.portal,
@@ -386,6 +394,30 @@ impl Bridge {
                 self.end(" because this world's login could not carry your account".to_owned());
             }
         }
+    }
+
+    /// Tell Dereth how much of the push has still to come: when the begin says how large it is, and
+    /// again for each hundredth of it that arrives.
+    fn tell_coming(&mut self) {
+        if !self.follows_push || self.phase != Phase::Collecting {
+            return;
+        }
+        let Some((all, left)) = self.push.coming().filter(|(_, left)| *left != 0) else {
+            return;
+        };
+        let news = self
+            .told_coming
+            .is_none_or(|told| left < told && told - left >= all / 100);
+        if !news {
+            return;
+        }
+        self.told_coming = Some(left);
+        self.say_encoded(&DddOverlayManifest {
+            world_key: self.world_key.clone(),
+            total_bytes: u32::try_from(left).unwrap_or(u32::MAX),
+            files: Vec::new(),
+            part: None,
+        });
     }
 
     /// The push is whole: serve it, or nothing when there is nothing to serve.
@@ -588,8 +620,14 @@ impl Bridge {
                     self.news = Some(news);
                 }
             }
-            Out::Begin(begin) => self.push.begin(begin),
-            Out::Record(record) => self.push.record(&record),
+            Out::Begin(begin) => {
+                self.push.begin(begin);
+                self.tell_coming();
+            }
+            Out::Record(record) => {
+                self.push.record(&record);
+                self.tell_coming();
+            }
             Out::Touch(_) => {}
             Out::CellRecord(record) => {
                 let asked = self.cell_requests.pop_front();

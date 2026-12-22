@@ -1032,6 +1032,9 @@ pub struct App<S: Shell> {
     pub host_state: HostState,
     /// DDD events seen since the last `build_host_state`, waiting for the screen.
     pub pending_ddd: Vec<dereth_client_contract::pregame::DddEvent>,
+    /// While a relay serves a patch, the bytes of it the relay had still to receive when it last
+    /// said: the patch screen follows those, and hears nothing of the relay handing it over.
+    pub relay_patch_left: Option<u64>,
     /// The patch stream being read, when the server offered one (CD-bulk-patch).
     #[cfg(not(target_arch = "wasm32"))]
     pub bulk: Option<crate::bulk_patch::BulkDownload>,

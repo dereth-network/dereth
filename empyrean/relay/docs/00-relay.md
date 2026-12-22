@@ -19,6 +19,9 @@ unspecified address only when the server is not on the loopback address.
 2. The relay asks what Dereth holds (`0xF7E5`), and only then logs in upstream with those iterations.
 3. The server pushes what the client lacks, then the character list. The later begin names every
    record, so the relay holds the push and serves it whole: `0xF7EC`, `0xF7E7`, each `0xF7E2`.
+   Meanwhile it tells a Dereth that asks how many of the push's bytes have still to come (a
+   `0xF7EC` with no files), at the start and at each hundredth, so the update bar fills as the push
+   arrives and not only once it is whole.
 4. When Dereth ends the download (`0xF7EA`), it gets the character list and the world's name.
 5. From there each message is translated as it comes.
 

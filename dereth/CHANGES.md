@@ -17,6 +17,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - AC1999: fixed attributes, health, stamina and mana showing too high.
 - AC1999: fixed snow and other patched art disappearing; the patch downloads once more.
 - AC1999: newly bought items can be used and counted.
+- AC1999: the update bar now fills while the patch downloads.
 - Fixed corpses sometimes standing up as if alive.
 - Selecting a stack shows its plural name, and your total for coins.
 

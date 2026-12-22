@@ -80,6 +80,8 @@ pub struct Standin {
     pub goodbye: bool,
     /// The lines typed in the chat, in order.
     pub said: Vec<String>,
+    /// How many portal records of 1,000 bytes the push holds, instead of the usual two.
+    pub thousands: u32,
     switched: bool,
     characters: Vec<CharacterIdentity>,
     assembling: Vec<u8>,
@@ -98,10 +100,16 @@ impl Standin {
             received: Vec::new(),
             goodbye: false,
             said: Vec::new(),
+            thousands: 0,
             switched: false,
             characters: Vec::new(),
             assembling: Vec::new(),
         }
+    }
+
+    /// How many datagrams it has still to send.
+    pub fn unsent(&self) -> usize {
+        self.out.len()
     }
 
     /// The next datagram to send.
@@ -164,23 +172,36 @@ impl Standin {
     }
 
     fn push_and_list(&mut self) {
+        let records: Vec<(u32, Vec<u8>)> = if self.thousands == 0 {
+            [PORTAL_RECORD, HELD_BACK_RECORD]
+                .map(|id| (id, b"made up data".to_vec()))
+                .into()
+        } else {
+            (0..self.thousands)
+                .map(|n| (PORTAL_RECORD + n, vec![7; 1000]))
+                .collect()
+        };
         let begin = write_blob(&DatBegin {
             portal_iteration: 105,
-            portal_records: 2,
+            portal_records: u32::try_from(records.len()).unwrap(),
             cell_iteration: 67,
             cell_records: 0,
-            portal_bytes: 10,
+            portal_bytes: if self.thousands == 0 {
+                10
+            } else {
+                self.thousands * 1000
+            },
             cell_bytes: 0,
         })
         .unwrap();
         for _ in 0..3 {
             self.message(7, &begin);
         }
-        for id in [PORTAL_RECORD, HELD_BACK_RECORD] {
+        for (id, data) in records {
             let record = write_blob(&DatRecord {
                 id,
                 cache: 0x27,
-                data: stored(b"made up data"),
+                data: stored(&data),
             })
             .unwrap();
             self.message(7, &record);

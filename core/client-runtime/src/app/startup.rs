@@ -387,6 +387,7 @@ impl<S: Shell> App<S> {
             audio: None,
             host_state: HostState::default(),
             pending_ddd: Vec::new(),
+            relay_patch_left: None,
             #[cfg(not(target_arch = "wasm32"))]
             bulk: None,
             bulk_feed: None,

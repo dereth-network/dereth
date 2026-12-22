@@ -628,6 +628,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "net.dat-patch.a-relays-patch-fills-the-bar-once-as-it-comes",
+        says: "When a relay says how much of a patch it has still to receive, the update bar \
+               starts at that size, fills as the rest comes in and never goes back; the relay \
+               handing the patch over afterwards does not start it again. A patch nobody \
+               announced fills the bar as its records are saved.",
+        since: THIS_CLIENT,
+        divergence: "CD-031",
+        evidence: Evidence::Private("AC-EVID-RELAY-PATCH-PROGRESS"),
+        station: "dereth-client-runtime::lib::app::tests::relayed_patch::a_patch_a_relay_is_still_receiving_fills_the_bar_as_it_comes_and_only_once",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "net.dat-patch.a-server-that-never-offers-a-stream-sees-only-the-flag",
         says: "A server that never offers a patch stream (ACE as recorded, GDLE, an Empyrean with the \
                stream off or from before it) patches a client that asks for one exactly as it \

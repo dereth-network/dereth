@@ -664,6 +664,9 @@ impl DddInterrogationResponse {
     /// over a second connection to that endpoint ([`DddBulkOffer`], whose port it ignores); a
     /// server that serves no such stream patches it as before.
     pub const FLAG_BULK_WEB: u32 = 0x0000_0100;
+    /// The client shows a patch coming in while whoever serves it is still receiving it
+    /// ([`DddOverlayManifest::still_coming`]); any other client hears of it once it can be served.
+    pub const FLAG_STILL_COMING: u32 = 0x0000_0200;
 
     /// The world the iteration lists are of, by [`OverlayBase::world`]'s hash, when the client
     /// names one.
@@ -1033,12 +1036,13 @@ const MANIFEST_BASE_RECORDS: u32 = 2;
 /// client can refuse an overlay made against another base and check every record it is sent. It
 /// also goes ahead of a second `0xF7E5` to a client whose answer named another world
 /// ([`DddInterrogationResponse::FLAG_WORLD`]); from a world that keeps no overlay it is then empty:
-/// no name and no files.
+/// no name and no files. And a relay that collects a world's patch before it can name it says so
+/// far ahead of the manifest itself ([`Self::still_coming`]).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DddOverlayManifest {
     /// The world the overlay belongs to, as the world names itself.
     pub world_key: String,
-    /// The bytes the patch will send.
+    /// The bytes the patch will send, or, with no files, those a relay has still to receive.
     pub total_bytes: u32,
     pub files: Vec<OverlayFileManifest>,
     /// Which part this is of a manifest too long for one message, sent in parts only to a client
@@ -1056,6 +1060,19 @@ pub struct DddOverlayManifest {
 pub struct ManifestPart {
     pub index: u32,
     pub count: u32,
+}
+
+impl DddOverlayManifest {
+    /// The bytes of a patch that a relay has still to receive before it can serve it, when that is
+    /// what this says: it names the world and no file. The first says how large the patch is and
+    /// each later one less; the manifest itself follows once nothing is left. Sent only to a client
+    /// that set [`DddInterrogationResponse::FLAG_STILL_COMING`].
+    #[must_use]
+    pub fn still_coming(&self) -> Option<u32> {
+        (!self.world_key.is_empty() && self.files.is_empty() && self.part.is_none())
+            .then_some(self.total_bytes)
+            .filter(|left| *left != 0)
+    }
 }
 
 impl Message for DddOverlayManifest {
@@ -1475,6 +1492,38 @@ empty_message!(
 mod tests {
     use super::*;
     use crate::{round_trip, write_body};
+
+    /// A manifest that names a world, no file and a number of bytes says a relay is still receiving
+    /// the patch, and reads back so. The empty one of a world that keeps no overlay, the one that
+    /// only names a world, one with a file and a part of one say nothing of the kind.
+    #[test]
+    fn a_manifest_of_no_files_says_how_much_of_a_patch_is_still_coming() {
+        let named = DddOverlayManifest {
+            world_key: "a world".into(),
+            total_bytes: 700,
+            files: Vec::new(),
+            part: None,
+        };
+        let back: DddOverlayManifest = round_trip(&write_body(&named).unwrap());
+        assert_eq!(back.still_coming(), Some(700));
+        for other in [
+            DddOverlayManifest::default(),
+            DddOverlayManifest {
+                total_bytes: 0,
+                ..named.clone()
+            },
+            DddOverlayManifest {
+                files: vec![OverlayFileManifest::default()],
+                ..named.clone()
+            },
+            DddOverlayManifest {
+                part: Some(ManifestPart { index: 0, count: 2 }),
+                ..named
+            },
+        ] {
+            assert_eq!(other.still_coming(), None, "{other:?}");
+        }
+    }
 
     /// A row in
     /// `docs/CORRECTIONS.md`: all three `Admin_QueryPlugin*` messages

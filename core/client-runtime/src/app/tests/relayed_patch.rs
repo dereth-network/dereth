@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use dereth_client_contract::pregame::DddEvent as UiDdd;
 use dereth_client_net::client_session::DddState;
 use dereth_dat::overlay::{base_iterations, fingerprint, record_hash, OverlayDir};
 use dereth_dat::{ModernDat, RetailDatStore};
@@ -153,4 +154,104 @@ fn a_copy_left_short_is_fetched_whole_once() {
     let mut state = DddState::default();
     frame(&mut app, &mut state, &[ask]);
     assert_eq!(portal_iteration(&answer(&sent(&mut app))), ITERATION);
+}
+
+/// What the patch screen heard since the last look.
+fn heard(app: &mut App<NullShell>) -> Vec<UiDdd> {
+    std::mem::take(&mut app.pending_ddd)
+}
+
+/// The relay's word that `left` bytes of the patch have still to come.
+fn coming(left: u32) -> Vec<u8> {
+    blob(&DddOverlayManifest {
+        world_key: WORLD.into(),
+        total_bytes: left,
+        ..DddOverlayManifest::default()
+    })
+}
+
+/// Behaviour: net.dat-patch.a-relays-patch-fills-the-bar-once-as-it-comes
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_patch_a_relay_is_still_receiving_fills_the_bar_as_it_comes_and_only_once() {
+    let store = retail_store();
+    let scratch = dereth_dat::testing::ScratchDir::new("relayed-coming").expect("scratch");
+    let mut app = relayed(&store, scratch.path());
+    let mut state = DddState::default();
+    frame(&mut app, &mut state, &[blob(&DddInterrogation::default())]);
+    let asked = answer(&sent(&mut app));
+    assert_ne!(asked.flags & DddInterrogationResponse::FLAG_STILL_COMING, 0);
+    assert_eq!(heard(&mut app), [UiDdd::PatchtimeInterrogation]);
+
+    // The relay's own download: one start, then what each word of it brought. A word that says
+    // more is left than the last one did takes nothing back.
+    frame(&mut app, &mut state, &[coming(1000)]);
+    assert_eq!(heard(&mut app), [UiDdd::PatchtimeBegin { expected: 1000 }]);
+    frame(
+        &mut app,
+        &mut state,
+        &[coming(700), coming(700), coming(800), coming(100)],
+    );
+    assert_eq!(
+        heard(&mut app),
+        [
+            UiDdd::DataDownloaded { bytes: 300 },
+            UiDdd::DataDownloaded { bytes: 600 }
+        ]
+    );
+    assert_eq!(app.world_refused(), None);
+
+    // The patch itself: the bar is full, and the hand-over does not start it again.
+    let own = *base_iterations(store.portal()).iter().max().unwrap();
+    let (manifest, begin) = push(&store, own, &PICTURES);
+    let mut all = vec![blob(&manifest), blob(&begin)];
+    all.extend(PICTURES.map(|id| blob(&picture(id))));
+    frame(&mut app, &mut state, &all);
+    assert_eq!(
+        heard(&mut app),
+        [UiDdd::DataDownloaded { bytes: 100 }],
+        "the rest of the thousand, and no more"
+    );
+    frame(&mut app, &mut state, &[blob(&DddEndDdd)]);
+    assert_eq!(heard(&mut app), [UiDdd::PatchtimeEnd]);
+    for id in PICTURES {
+        let read = app.store.read_portal(DataId(id)).unwrap();
+        assert_eq!(read, picture(id).data, "{id:#010X}");
+    }
+}
+
+/// Behaviour: net.dat-patch.a-relays-patch-fills-the-bar-once-as-it-comes
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_patch_nobody_announced_fills_the_bar_as_its_records_are_applied() {
+    let store = retail_store();
+    let scratch = dereth_dat::testing::ScratchDir::new("relayed-silent").expect("scratch");
+    let mut app = relayed(&store, scratch.path());
+    let mut state = DddState::default();
+    frame(&mut app, &mut state, &[blob(&DddInterrogation::default())]);
+    let _ = heard(&mut app);
+    let own = *base_iterations(store.portal()).iter().max().unwrap();
+    let (manifest, begin) = push(&store, own, &PICTURES);
+    // Word of the relay's own download that arrives after the manifest, or after the start, is
+    // old: it starts nothing.
+    let mut all = vec![blob(&manifest), coming(200), blob(&begin), coming(100)];
+    all.extend(PICTURES.map(|id| blob(&picture(id))));
+    all.push(blob(&DddEndDdd));
+    frame(&mut app, &mut state, &all);
+    assert_eq!(
+        heard(&mut app),
+        [
+            UiDdd::PatchtimeBegin { expected: 300 },
+            UiDdd::DataDownloaded { bytes: 100 },
+            UiDdd::DataDownloaded { bytes: 100 },
+            UiDdd::DataDownloaded { bytes: 100 },
+            UiDdd::PatchtimeEnd
+        ]
+    );
 }

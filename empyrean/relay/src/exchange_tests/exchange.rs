@@ -58,6 +58,8 @@ struct Exchange {
     seen_by_server: usize,
     /// Each count of players the relay took from the world.
     counts: Vec<u32>,
+    /// The most datagrams the server's link brings in one step.
+    link: usize,
 }
 
 fn config() -> Config {
@@ -82,6 +84,7 @@ impl Exchange {
             transcript: String::new(),
             seen_by_server: 0,
             counts: Vec::new(),
+            link: usize::MAX,
         }
     }
 
@@ -112,11 +115,14 @@ impl Exchange {
         for out in self.relay.take_for_servers() {
             assert_eq!(out.to, upstream());
             self.server.datagram(&out.bytes);
-            let answering: Vec<_> = self.relay.sessions().collect();
-            while let Some(answer) = self.server.take() {
-                self.relay
-                    .on_server_datagram(answering[0], upstream(), &answer, self.now);
-            }
+        }
+        let answering: Vec<_> = self.relay.sessions().collect();
+        for _ in 0..self.link {
+            let Some(answer) = self.server.take() else {
+                break;
+            };
+            self.relay
+                .on_server_datagram(answering[0], upstream(), &answer, self.now);
         }
         for message in &self.server.received[self.seen_by_server..] {
             let opcode = u32::from_le_bytes(message[..4].try_into().unwrap());
@@ -611,6 +617,60 @@ fn a_client_asking_for_the_patch_as_a_stream_is_served_as_before() {
         x.received.iter().all(|m| m.opcode != 0xF7ED),
         "no stream is offered"
     );
+}
+
+/// The manifests Dereth has received, in order.
+fn manifests(x: &Exchange) -> Vec<DddOverlayManifest> {
+    x.received
+        .iter()
+        .filter(|m| m.opcode == 0xF7EC)
+        .map(|m| read_body(&m.body).unwrap())
+        .collect()
+}
+
+/// A push of 300 records of 1,000 bytes over a slow link, up to the start of its download, and what
+/// Dereth had heard before the last of it was sent.
+fn slow_push(flags: u32) -> (Vec<DddOverlayManifest>, Vec<DddOverlayManifest>) {
+    ANSWER_FLAGS.set(flags);
+    let mut x = Exchange::new("Probe", "Secret");
+    x.server.thousands = 300;
+    x.link = 2;
+    x.until(0xF7E5);
+    x.answer_interrogation();
+    x.until_server(|s| s.unsent() > 0);
+    let mut early = Vec::new();
+    while x.server.unsent() > 0 {
+        early = manifests(&x);
+        x.step();
+    }
+    x.until(0xF7E7);
+    (early, manifests(&x))
+}
+
+/// Dereth hears how much of the server's push has still to come while it comes in: all of it
+/// first, then less each time, about a hundredth at a time, and then the manifest itself.
+#[test]
+fn dereth_hears_how_much_of_the_push_has_still_to_come_as_it_comes() {
+    let (early, all) = slow_push(
+        DddInterrogationResponse::FLAG_OVERLAY | DddInterrogationResponse::FLAG_STILL_COMING,
+    );
+    let (last, coming) = all.split_last().unwrap();
+    assert_eq!(last.files[0].records.len(), 300);
+    assert_eq!(last.still_coming(), None);
+    let left: Vec<u32> = coming.iter().map(|m| m.still_coming().unwrap()).collect();
+    assert_eq!(left[..3], [300_000, 297_000, 294_000]);
+    assert!(left.windows(2).all(|w| w[1] < w[0]), "{left:?}");
+    assert_eq!(left.len(), 100);
+    assert!(early.len() > 90, "{} were heard as it came", early.len());
+}
+
+/// A Dereth client that does not say it follows a push hears of it once, when it can be served.
+#[test]
+fn a_client_that_does_not_follow_the_push_hears_only_the_manifest() {
+    let (early, all) = slow_push(DddInterrogationResponse::FLAG_OVERLAY);
+    assert!(early.is_empty());
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].files[0].records.len(), 300);
 }
 
 #[test]

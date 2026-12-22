@@ -135,6 +135,11 @@ server's patch logic works unchanged. A server that knows the extension can do m
   [the container page](../../formats/01-dat-container.md#12-world-overlays)), the revisions (a
   packed list of dwords), the records (a packed list of id, iteration, inflated size and SHA-256)
   and the deletions (a packed list of id, mask and iteration; a mask of 0 is the one record).
+- **A patch still on its way.** A relay that has to receive a world's whole patch before it can name
+  the records says how much is left, to a client that set bit 9 of its flag word: a manifest with
+  the world's name, no files, and the bytes still to come (never 0) where the patch's size goes.
+  The first starts the client's update bar and each later one moves it; the real manifest means
+  nothing is left, and the bar stays full while the relay hands the records over.
 - **What the client does with it.** It refuses the world's overlay, writes nothing and ends the
   patch at once when a file's base is not the one it holds (neither the fingerprint named nor, when
   named, the records), when the world is on its blocklist, or when its overlay folder holds another

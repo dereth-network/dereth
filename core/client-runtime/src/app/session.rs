@@ -644,6 +644,7 @@ impl<S: Shell> App<S> {
                     &mut self.ddd,
                     &mut self.waiting_records,
                     &mut self.pending_ddd,
+                    self.relay_patch_left.is_some(),
                     || link.net.session.send_ddd_end(),
                     || true,
                 );
@@ -827,6 +828,7 @@ impl<S: Shell> App<S> {
                     // that arrive from here until `0xF7E7` are early saves, which the begin handler
                     // subtracts from the byte count it shows the player.
                     self.ddd.on_interrogation();
+                    self.relay_patch_left = None;
                     self.ddd.answered_for(world.as_deref());
                     self.pending_ddd
                         .push(dereth_client_contract::pregame::DddEvent::PatchtimeInterrogation);
@@ -857,7 +859,8 @@ impl<S: Shell> App<S> {
                                 // the DDD state becomes end-sent and `0xF7EA` goes out now.
                                 link.net.session.send_ddd_end();
                             }
-                            (expected != 0).then_some(UiDdd::PatchtimeBegin { expected })
+                            (expected != 0 && self.relay_patch_left.is_none())
+                                .then_some(UiDdd::PatchtimeBegin { expected })
                         }
                         // Queued above, and applied a frame's share at a time.
                         dereth_client_net::client_session::DddEvent::Data(_) => None,
@@ -878,19 +881,34 @@ impl<S: Shell> App<S> {
                                     joined: true,
                                 });
                             }
-                            Some(UiDdd::DataDownloaded {
-                                bytes: p.bytes.len() as u64,
-                            })
+                            self.relay_patch_left
+                                .is_none()
+                                .then_some(UiDdd::DataDownloaded {
+                                    bytes: p.bytes.len() as u64,
+                                })
                         }
                         dereth_client_net::client_session::DddEvent::End => {
                             // End-of-DDD closes the books; the application's cache flush runs
                             // below, after the `link`
                             // borrow ends.
                             self.ddd_invalidation = Some(self.ddd.on_end());
+                            self.relay_patch_left = None;
                             Some(UiDdd::PatchtimeEnd)
                         }
                         dereth_client_net::client_session::DddEvent::PatchtimePending => {
                             Some(UiDdd::PatchtimePending { total: 0 })
+                        }
+                        // A relay is still receiving the patch: nothing of it is here to check,
+                        // and the screen follows it in. Word of it that the manifest or the
+                        // patch's start overtook says nothing new.
+                        dereth_client_net::client_session::DddEvent::OverlayManifest(m)
+                            if m.still_coming().is_some() =>
+                        {
+                            let left = m.still_coming().map_or(0, u64::from);
+                            (self.ddd.phase() == crate::ddd::DddPhase::InterrogationReceved
+                                && !self.ddd.manifest_seen())
+                            .then(|| relay_patch_event(&mut self.relay_patch_left, left))
+                            .flatten()
                         }
                         // The overlay extension's manifest, ahead of the patch: the patcher
                         // checks it names this client's bases and a world it takes. A world kept
@@ -942,7 +960,11 @@ impl<S: Shell> App<S> {
                                     ),
                                 }
                             }
-                            None
+                            // A relay's patch is all in once it can be named.
+                            self.relay_patch_left
+                                .is_some()
+                                .then(|| relay_patch_event(&mut self.relay_patch_left, 0))
+                                .flatten()
                         }
                         dereth_client_net::client_session::DddEvent::Error(e) => {
                             // The per-frame step's `0xF7E4` arm only marks the asynchronous get
@@ -1160,6 +1182,7 @@ impl<S: Shell> App<S> {
             &mut self.ddd,
             &mut self.waiting_records,
             &mut self.pending_ddd,
+            self.relay_patch_left.is_some(),
             || {
                 if let Some(link) = link.as_mut() {
                     link.net.session.send_ddd_end();
@@ -2120,14 +2143,16 @@ pub fn ddd_interrogation_response(
         }
     }
     // A client that keeps the world's records takes the world's own places document too, which
-    // names the world's towns and landmarks on its maps and is not among its records, and joins a
-    // manifest, or a record, too long for one message sent in parts.
+    // names the world's towns and landmarks on its maps and is not among its records, joins a
+    // manifest, or a record, too long for one message sent in parts, and shows a patch a relay is
+    // still receiving.
     let mut flags = if keeps_overlay {
         DddInterrogationResponse::FLAG_OVERLAY
             | DddInterrogationResponse::FLAG_RECORDS
             | DddInterrogationResponse::FLAG_PLACES
             | DddInterrogationResponse::FLAG_MANIFEST_PARTS
             | DddInterrogationResponse::FLAG_RECORD_PARTS
+            | DddInterrogationResponse::FLAG_STILL_COMING
     } else {
         0
     };
@@ -2190,17 +2215,35 @@ fn players_said(connections: i32, max_connections: i32) -> Option<u32> {
     (connections <= max_connections).then_some(players)
 }
 
+/// What the patch screen hears when a relay has `left` bytes of a patch still to receive, `known`
+/// being what it had when it last said: the patch begins at the first word of it, and what has come
+/// in since is downloaded.
+fn relay_patch_event(
+    known: &mut Option<u64>,
+    left: u64,
+) -> Option<dereth_client_contract::pregame::DddEvent> {
+    use dereth_client_contract::pregame::DddEvent as UiDdd;
+    let Some(before) = known else {
+        *known = Some(left);
+        return Some(UiDdd::PatchtimeBegin { expected: left });
+    };
+    let bytes = before.saturating_sub(left);
+    *before -= bytes;
+    (bytes != 0).then_some(UiDdd::DataDownloaded { bytes })
+}
+
 /// Apply the `0xF7E2` records `waiting`, oldest first, while `more` says there is time, and at
 /// least one: each as the record it is ([`crate::ddd::DddPatcher::on_data`]), the end request sent
 /// (`send_end`) when it was the last download pending, and its bytes told to the patch screen
 /// (`screen`), so the count the player watches is of bytes that reached the files, unless its
-/// parts told them as they came. The reported size is the payload's, whether or not it was
-/// compressed. None is applied once a record has ended the game
-/// ([`crate::ddd::DddPatcher::ending`]).
+/// parts told them as they came, or a relay did while it received them (`told`). The reported size
+/// is the payload's, whether or not it was compressed. None is applied once a record has ended the
+/// game ([`crate::ddd::DddPatcher::ending`]).
 fn apply_waiting(
     ddd: &mut crate::ddd::DddPatcher,
     waiting: &mut std::collections::VecDeque<WaitingRecord>,
     screen: &mut Vec<dereth_client_contract::pregame::DddEvent>,
+    told: bool,
     mut send_end: impl FnMut(),
     mut more: impl FnMut() -> bool,
 ) {
@@ -2226,9 +2269,11 @@ fn apply_waiting(
             );
         } else {
             tracing::debug!("DDD applied {outcome:?}");
-            screen.push(dereth_client_contract::pregame::DddEvent::DataDownloaded {
-                bytes: m.data.len() as u64,
-            });
+            if !told {
+                screen.push(dereth_client_contract::pregame::DddEvent::DataDownloaded {
+                    bytes: m.data.len() as u64,
+                });
+            }
         }
         if !more() {
             return;

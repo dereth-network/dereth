@@ -2,6 +2,8 @@
 //! begin names only counts, while the later begin names every record, so the relay holds the whole
 //! push and then serves it through the later download messages: the overlay manifest, the begin, each
 //! record and the end. What Dereth receives lands in its overlay for this world, never its files.
+//! While the push comes in, Dereth is told how much of it has still to come, by the byte counts the
+//! 1999 begin does carry, so its patch screen moves with the download and not only at its end.
 //!
 //! The server's iterations stay the overlay's own: they may be numbers of the server's own (10007),
 //! which say nothing about the files beneath, so the manifest marks them as the world's whole list.
@@ -103,6 +105,8 @@ struct Held {
 #[derive(Debug, Default)]
 pub struct Push {
     begin: Option<DatBegin>,
+    /// The bytes of every record that has arrived, inflated, as the begin counts them.
+    arrived: u64,
     records: Vec<Held>,
     /// Records that did not inflate to their stated length.
     pub refused: u32,
@@ -140,8 +144,18 @@ impl Push {
         self.begin.get_or_insert(begin);
     }
 
+    /// How many bytes the begin says the push holds, and how many of them have still to arrive;
+    /// `None` before the begin.
+    #[must_use]
+    pub fn coming(&self) -> Option<(u64, u64)> {
+        let begin = self.begin.as_ref()?;
+        let all = u64::from(begin.portal_bytes) + u64::from(begin.cell_bytes);
+        Some((all, all.saturating_sub(self.arrived)))
+    }
+
     /// One pushed record.
     pub fn record(&mut self, record: &DatRecord) {
+        self.arrived += u64::from(record.data.inflated_len);
         self.keep(record.file(), record.id, &record.data);
     }
 
