@@ -378,7 +378,8 @@ pub fn the_panels_poll_rather_than_wait() {
         objdesc: new_clothes.clone(),
         timestamps: dereth_protocol::types::PhysicsEventStamp::default(),
     }));
-    let re_offered = dressed.objects_mut().take_created() == vec![PLAYER]
+    let re_offered = dressed.objects_mut().take_redressed() == vec![PLAYER]
+        && dressed.objects_mut().take_created().is_empty()
         && dressed
             .view()
             .objects()

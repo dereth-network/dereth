@@ -517,10 +517,11 @@ pub struct Presence {
     /// kept once applied, so a reader learns of a stop when the movement arrives rather than from
     /// its position going still.
     pub moving: Option<bool>,
-    /// The object description — part swaps, texture-map swaps, and the shift palette.
+    /// What the object wears: part swaps, texture-map swaps, and the shift palette.
     ///
-    /// Object-description unpacking opens by clearing the description, so this always *replaces* rather than
-    /// merges, whether it arrived on a `0xF745` or on a `0xF625`.
+    /// A create's description as it came. A later one (`0xF625`) is put on the body that already
+    /// wears this, so what it does not name stays on ([`worn_after`]): this is always the whole
+    /// recipe of how the body looks now, and a body built from it afresh looks the same.
     pub objdesc: dereth_protocol::types::ObjDesc,
 }
 
@@ -631,6 +632,8 @@ pub struct ObjectStream {
     presences: BTreeMap<ObjectId, Presence>,
     /// Objects created since the renderer last synchronised, in arrival order.
     created: Vec<ObjectId>,
+    /// Objects given a new appearance since then, in arrival order.
+    redressed: Vec<ObjectId>,
     /// Objects removed since then.
     removed: Vec<ObjectId>,
     /// Broadcasts for the owning interaction/UI subscribers, drained even without a connection.
@@ -734,6 +737,38 @@ impl Default for ObjectStream {
     }
 }
 
+/// What a body wears once `new` is put on it over `worn`, as the client dresses a body that already
+/// stands there: the palette starts again from the body's own, a part `new` swaps loses the pictures
+/// `worn` had put on it, and a part or a picture `new` does not name stays as it is.
+fn worn_after(
+    worn: &dereth_protocol::types::ObjDesc,
+    new: &dereth_protocol::types::ObjDesc,
+) -> dereth_protocol::types::ObjDesc {
+    let swapped = |part: u8| new.anim_part_changes.iter().any(|c| c.part_index == part);
+    let mut out = new.clone();
+    out.anim_part_changes = worn
+        .anim_part_changes
+        .iter()
+        .filter(|c| !swapped(c.part_index))
+        .chain(&new.anim_part_changes)
+        .cloned()
+        .collect();
+    out.texture_changes = worn
+        .texture_changes
+        .iter()
+        .filter(|c| {
+            !swapped(c.part_index)
+                && !new
+                    .texture_changes
+                    .iter()
+                    .any(|n| (n.part_index, n.old_tex_id) == (c.part_index, c.old_tex_id))
+        })
+        .chain(&new.texture_changes)
+        .cloned()
+        .collect();
+    out
+}
+
 impl ObjectStream {
     /// An **assetless** stream: model objects arrive, but no parent link can ever be accepted.
     ///
@@ -750,6 +785,7 @@ impl ObjectStream {
             store: None,
             presences: BTreeMap::new(),
             created: Vec::new(),
+            redressed: Vec::new(),
             removed: Vec::new(),
             notices: Vec::new(),
             pending_requests: Vec::new(),
@@ -1307,16 +1343,17 @@ impl ObjectStream {
     /// Everything this stream is holding for a consumer that has not drained it yet, summed.
     /// Instrumentation.
     ///
-    /// The ten queues are `created`, `removed`, `notices`, `pending_requests`,
+    /// The eleven queues are `created`, `redressed`, `removed`, `notices`, `pending_requests`,
     /// `session_deleted`, `session_physics_deleted`, `sound_events`, `script_events`,
     /// `player_motion_dispatches` and `player_states`. Every one of them is drained by some phase
     /// of `App::frame`, so a settled frame must read zero; a number that climbs cycle over cycle is
     /// a drain that stopped running, which is a leak *and* a dropped edge. Summed rather than
-    /// reported ten ways because the station's question is "did anything stay behind", and the failure
+    /// reported eleven ways because the station's question is "did anything stay behind", and the failure
     /// message prints the total beside its baseline.
     #[must_use]
     pub fn queued_edge_count(&self) -> usize {
         self.created.len()
+            + self.redressed.len()
             + self.removed.len()
             + self.notices.len()
             + self.pending_requests.len()
@@ -1334,9 +1371,27 @@ impl ObjectStream {
         self.world.player
     }
 
+    /// Put the appearance `new` on the object `id`, which keeps its body: its motion, its place and
+    /// its physics are its own. A body still to be built is built wearing it.
+    fn redress(&mut self, id: ObjectId, new: &dereth_protocol::types::ObjDesc) {
+        let Some(e) = self.presences.get_mut(&id) else {
+            return;
+        };
+        e.objdesc = worn_after(&e.objdesc, new);
+        if !self.redressed.contains(&id) {
+            self.redressed.push(id);
+        }
+    }
+
     /// Take the objects created since the last call. The renderer builds geometry for these.
     pub fn take_created(&mut self) -> Vec<ObjectId> {
         std::mem::take(&mut self.created)
+    }
+
+    /// Take the objects given a new appearance since the last call, each once: the body that stands
+    /// there is dressed again as [`Presence::objdesc`] says, and goes on as it was.
+    pub fn take_redressed(&mut self) -> Vec<ObjectId> {
+        std::mem::take(&mut self.redressed)
     }
 
     /// Take the objects removed since the last call.
@@ -1374,6 +1429,7 @@ impl ObjectStream {
                 self.presences.remove(&id);
                 self.position_entries.remove(&id);
                 self.created.retain(|created| *created != id);
+                self.redressed.retain(|redressed| *redressed != id);
                 self.physics.retire(id);
                 self.removed.push(id);
                 self.session_deleted.push(id);
@@ -1900,15 +1956,11 @@ impl ObjectStream {
                     self.stats.unhandled += 1;
                     return;
                 };
-                match self.presences.get_mut(&m.id) {
-                    Some(e) => {
-                        e.objdesc = m.objdesc;
-                        self.stats.objdesc_events += 1;
-                        // The renderer keys geometry on the appearance, so a changed one is a
-                        // rebuild: offer the object again exactly as a recreate does.
-                        self.created.push(m.id);
-                    }
-                    None => self.stats.objdesc_events_unknown += 1,
+                if self.presences.contains_key(&m.id) {
+                    self.stats.objdesc_events += 1;
+                    self.redress(m.id, &m.objdesc);
+                } else {
+                    self.stats.objdesc_events_unknown += 1;
                 }
             }
             Opcode::ITEM_DELETE_OBJECT => {
@@ -2264,9 +2316,11 @@ impl ObjectStream {
             // rather than use move-or-teleport, which belongs to received-position handling.
             e.position_from_create = true;
         }
-        // Object creation applies the whole descriptor, including the object description;
-        // the equal-instance merge path re-applies it too, which is why this is unconditional.
-        e.objdesc = p.objdesc.clone();
+        // Object creation applies the whole descriptor, including the object description. The
+        // equal-instance merge path dresses the body it holds, below.
+        if !merged {
+            e.objdesc = p.objdesc.clone();
+        }
         // The three position stamps are the received-position handler's on the merge, which
         // advances each one only past its own gate.
         if !merged {
@@ -2469,10 +2523,15 @@ impl ObjectStream {
             self.project_parent(id);
         }
 
-        // A recreate deletes and rebuilds, so its geometry is rebuilt too; a merge changes nothing
-        // the renderer has to be told about.
-        if !existed || recreate {
+        // A recreate deletes and rebuilds, so its geometry is rebuilt too; all a merge has to tell
+        // the renderer about is a new appearance.
+        if !merged {
             self.created.push(id);
+        } else if self
+            .presence(id)
+            .is_some_and(|held| held.objdesc != p.objdesc)
+        {
+            self.redress(id, &p.objdesc);
         }
 
         // The seam: the object exists now, so replay whatever was parked on it.
@@ -2974,8 +3033,8 @@ impl ObjectStream {
     /// There is **no active-animation guard here**, unlike received-position handling: a parent event
     /// installs the placement whatever the item is doing.
     ///
-    /// The renderer is offered the item again exactly as a `0xF625` offers it — the attachment
-    /// changes where the object is drawn from, which is what the create path decides.
+    /// The renderer is offered the item again as a create offers it — the attachment changes where
+    /// the object is drawn from, which is what the create path decides.
     fn parent_event(&mut self, m: &ItemParentEvent, now: LocalTime) {
         if !self.presences.contains_key(&m.creature) {
             self.stats.parent_events_unknown_creature += 1;
@@ -3164,6 +3223,7 @@ impl ObjectStream {
         }
         self.presences.clear();
         self.created.clear();
+        self.redressed.clear();
         self.notices.clear();
         self.session_deleted.clear();
         self.session_physics_deleted.clear();

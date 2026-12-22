@@ -16,6 +16,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 - AC1999: fixed attributes, health, stamina and mana showing too high.
 - AC1999: fixed snow and other patched art disappearing; the patch downloads once more.
+- Fixed corpses sometimes standing up as if alive.
 
 ## 0.5.9 (2026-12-21)
 

@@ -918,7 +918,7 @@ impl dereth_client_model::NoticeSink for Notices {
             // constructor, the player's visual-description setter,
             // has no caller anywhere in the workspace. The appearance change it names
             // arrives as `0xF625 Item_ObjDescEvent`, whose object-stream handler
-            // re-offers the id on the same `created` queue a create uses, which is where
+            // offers the id for dressing again (`ObjectStream::take_redressed`), which is where
             // `WorldScene::apply_player_objdesc` runs.
             Notice::PlayerObjDescChanged => {}
             // **The three vendor notices** are covered by polling.

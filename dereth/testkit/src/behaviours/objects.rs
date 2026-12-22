@@ -98,6 +98,26 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "objects.appearance.a-new-look-changes-only-the-parts-it-names",
+        says: "An appearance change is put on the body as it stands: a part it names is swapped and \
+               loses the pictures put on the old one, a part it does not name keeps what it wore, \
+               and the palette starts again from the body's own.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-APPEARANCE-REDRESS-PARTS"),
+        station: "dereth-client-runtime::lib::world_objects::redress_tests::a_new_look_changes_only_the_parts_it_names",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "objects.appearance.a-new-look-leaves-the-body-doing-what-it-did",
+        says: "An appearance change dresses the creature or corpse that is there and leaves the \
+               rest of it alone: a dead body stays lying where it fell, and a walking one goes on \
+               from the same step.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-APPEARANCE-REDRESS"),
+        station: "dereth-client-runtime::lib::world_objects::redress_tests::a_new_look_leaves_a_body_doing_what_it_did",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "objects.appearance.a-palette-recolors-only-the-parts-painted-against-it",
         says: "The skin, hair and eye colors an appearance description lays over a body's palette \
                recolor only the parts painted against that palette: a costume's limbs, painted \

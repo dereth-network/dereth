@@ -99,8 +99,8 @@ pub trait ObjectAppearance {
     /// The body's drawing could not be rebuilt.
     fn body_parts_changed(&mut self, ws: &WorldState) -> Result<(), Self::Error>;
     /// Server object `id` has just been built from `setup` and its wire description, and is about
-    /// to join the world; `driver` holds its parts. `is_player` when it is the local player's own
-    /// object (only reached with no local body).
+    /// to join the world, or has just been dressed again where it stands; `driver` holds its parts.
+    /// `is_player` when it is the local player's own object (only reached with no local body).
     ///
     /// # Errors
     /// The object's drawing could not be built; the dispatch stops there.
@@ -218,10 +218,15 @@ pub fn prepare_object_dispatch<H: ObjectAppearance>(
     // Latched for held-object placement, which runs without the stream.
     ws.player_object = stream.player();
     let created = stream.take_created();
-    // The creates below that build a server object, told to the drawing half first: read from
-    // the stream, which nothing below changes before the create it describes.
+    // An object made in this dispatch is made wearing its newest description.
+    let mut redressed = stream.take_redressed();
+    redressed.retain(|id| !created.contains(id));
+    // The creates below that build a server object, and the ones dressed again, told to the
+    // drawing half first: read from the stream, which nothing below changes before the create it
+    // describes.
     let creates: Vec<(DataId, &dereth_protocol::types::ObjDesc)> = created
         .iter()
+        .chain(redressed.iter().filter(|id| ws.objects.contains_key(id)))
         .filter(|&&id| !(local_body && stream.player() == Some(id)))
         .filter_map(|&id| stream.presence(id))
         .filter(|p| p.position.is_some() || p.parent.is_some())
@@ -236,24 +241,7 @@ pub fn prepare_object_dispatch<H: ObjectAppearance>(
         // drives: the client has one physics body for the player, not two. His description still
         // has to reach that one part array.
         if local_body && stream.player() == Some(id) {
-            let (setup, mtable, phs, scale, od) = match stream.presence(id) {
-                Some(p) => (
-                    p.setup_id,
-                    p.mtable_id,
-                    p.phs_table,
-                    p.scale,
-                    p.objdesc.clone(),
-                ),
-                None => continue,
-            };
-            apply_player_objdesc(ws, counters, hooks, setup, mtable, scale, &od)?;
-            // After the setup swap, because installing a setup installs its default script table
-            // and would otherwise stamp over the server's.
-            if let Some(t) = phs {
-                if let Some(c) = ws.character.as_ref() {
-                    c.driver_mut().script_table = Some(t);
-                }
-            }
+            describe_player(ws, stream, counters, hooks, id)?;
             continue;
         }
         let Some(p) = stream.presence(id) else {
@@ -380,6 +368,13 @@ pub fn prepare_object_dispatch<H: ObjectAppearance>(
             ws.entering_world.push(id);
         }
     }
+    for id in redressed {
+        if local_body && stream.player() == Some(id) {
+            describe_player(ws, stream, counters, hooks, id)?;
+        } else {
+            redress_object(ws, stream, counters, hooks, id)?;
+        }
+    }
     // A merged description can change scale without queuing a geometry rebuild.
     if let Some(scale) = stream
         .player()
@@ -399,6 +394,60 @@ pub fn prepare_object_dispatch<H: ObjectAppearance>(
     }
     hooks.creates_done(ws);
     Ok(())
+}
+
+/// The stream's setup, script table and description of the player's own object `id`, on the body.
+fn describe_player<H: ObjectAppearance>(
+    ws: &mut WorldState,
+    stream: &ObjectStream,
+    counters: &mut ObjectCounters,
+    hooks: &mut H,
+    id: ObjectId,
+) -> Result<(), H::Error> {
+    let Some(p) = stream.presence(id) else {
+        return Ok(());
+    };
+    apply_player_objdesc(
+        ws,
+        counters,
+        hooks,
+        p.setup_id,
+        p.mtable_id,
+        p.scale,
+        &p.objdesc,
+    )?;
+    // After the setup swap, because installing a setup installs its default script table
+    // and would otherwise stamp over the server's.
+    if let (Some(t), Some(c)) = (p.phs_table, ws.character.as_ref()) {
+        c.driver_mut().script_table = Some(t);
+    }
+    Ok(())
+}
+
+/// Put server object `id`'s newest description on the body it has, and draw it so. The body goes on
+/// with what it was doing: a dead one lies where it fell and a walking one keeps walking. One with
+/// no body yet is made wearing the description.
+fn redress_object<H: ObjectAppearance>(
+    ws: &mut WorldState,
+    stream: &ObjectStream,
+    counters: &mut ObjectCounters,
+    hooks: &mut H,
+    id: ObjectId,
+) -> Result<(), H::Error> {
+    let (Some(p), Some(o)) = (stream.presence(id), ws.objects.get(&id)) else {
+        return Ok(());
+    };
+    let Some(setup) = p.setup_id else {
+        return Ok(());
+    };
+    let is_player = o.is_player;
+    let driver = Rc::clone(&o.sim.driver);
+    let mut driver = driver.borrow_mut();
+    if !driver.do_obj_desc_changes_from_default(&to_anim_objdesc(&p.objdesc)) {
+        counters.objdesc_failures += 1;
+    }
+    counters.objdescs_applied += 1;
+    hooks.object_built(ws, id, setup, &p.objdesc, &driver, is_player)
 }
 
 /// The server objects `messages` create that will stand in the world (each its setup and
@@ -1133,6 +1182,353 @@ mod tests {
         sync(&store, &cfg, &mut ws, &mut stream);
         assert!(!ws.objects.contains_key(&bow), "the bow is gone");
         assert_eq!(marked(&ws), [true, true, false, false, false]);
+    }
+}
+
+#[cfg(test)]
+mod redress_tests {
+    use super::*;
+    use dereth_primitives::{LocalTime, Position};
+    use dereth_protocol::movement::{InterpretedMotionState, MovementBody};
+    use dereth_protocol::objects::{ItemCreateObject, ItemObjDescEvent, ObjectCreatePayload};
+    use dereth_protocol::types::{
+        physicsdesc::flags, AnimPartChange, ObjDesc, PhysicsDesc, PositionWire, TextureMapChange,
+    };
+    use dereth_protocol::{Message, Opcode, Writer};
+
+    /// A man of 34 parts, and how he moves.
+    const MAN: DataId = DataId(0x0200_0001);
+    const MOTIONS: u32 = 0x0900_0001;
+    /// Two other parts the data files hold.
+    const SLEEVE: u32 = 0x0100_0001;
+    const GLOVE: u32 = 0x0100_001C;
+    /// The wire's numbers for standing out of combat, walking forward and lying dead.
+    const PEACE: u16 = 0x3D;
+    const WALKING: u16 = 0x05;
+    const DEAD: u16 = 0x11;
+    const BODY: ObjectId = ObjectId(0x8300_0901);
+
+    /// What a presentation is told to draw: each body it builds or draws anew, and its look.
+    #[derive(Default)]
+    struct Drawn(Vec<(ObjectId, ObjDesc)>);
+
+    impl ObjectAppearance for Drawn {
+        type Error = std::convert::Infallible;
+        fn removed(&mut self, _: &WorldState, _: ObjectId) {}
+        fn removals_done(&mut self, _: &WorldState) {}
+        fn body_parts_changed(&mut self, _: &WorldState) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn object_built(
+            &mut self,
+            _: &WorldState,
+            id: ObjectId,
+            setup: DataId,
+            objdesc: &ObjDesc,
+            _: &MotionDriver,
+            _: bool,
+        ) -> Result<(), Self::Error> {
+            assert_eq!(setup, MAN);
+            self.0.push((id, objdesc.clone()));
+            Ok(())
+        }
+        fn creates_done(&mut self, _: &WorldState) {}
+    }
+
+    fn swaps(parts: &[(u8, u32)]) -> ObjDesc {
+        ObjDesc {
+            anim_part_changes: parts
+                .iter()
+                .map(|&(part_index, part_id)| AnimPartChange {
+                    part_index,
+                    part_id,
+                })
+                .collect(),
+            ..ObjDesc::default()
+        }
+    }
+
+    fn pictures(mut look: ObjDesc, maps: &[(u8, u32, u32)]) -> ObjDesc {
+        look.texture_changes = maps
+            .iter()
+            .map(|&(part_index, old_tex_id, new_tex_id)| TextureMapChange {
+                part_index,
+                old_tex_id,
+                new_tex_id,
+            })
+            .collect();
+        look
+    }
+
+    fn apply<M: Message>(stream: &mut ObjectStream, opcode: Opcode, m: &M) {
+        stream.apply_event(
+            &dereth_client_net::client_session::SessionEvent::WorldObject {
+                opcode,
+                body: dereth_protocol::write_body(m).expect("encodes"),
+            },
+            LocalTime(1.0),
+        );
+        stream.world.update_visible_object_list();
+    }
+
+    /// The server making a man at `at` doing `command`, or carried by nobody and nowhere.
+    fn create(stream: &mut ObjectStream, at: Option<Position>, command: u16, objdesc: ObjDesc) {
+        let mut w = Writer::new();
+        MovementBody {
+            current_style: PEACE,
+            interpreted: Some(InterpretedMotionState {
+                current_style: Some(PEACE),
+                forward_command: Some(command),
+                ..InterpretedMotionState::default()
+            }),
+            ..MovementBody::default()
+        }
+        .write(&mut w)
+        .expect("encodes");
+        let mut physicsdesc = PhysicsDesc {
+            bitfield: flags::SETUP | flags::MTABLE | flags::MOVEMENT,
+            setup_id: Some(MAN.0),
+            mtable_id: Some(MOTIONS),
+            movement: Some((w.into_inner(), 0)),
+            ..PhysicsDesc::default()
+        };
+        physicsdesc.timestamps.instance = 1;
+        if let Some(at) = at {
+            physicsdesc.bitfield |= flags::POSITION;
+            physicsdesc.position = Some(PositionWire {
+                objcell_id: at.cell.0,
+                frame: dereth_protocol::types::Frame {
+                    origin: at.frame.origin.into(),
+                    orientation: at.frame.rotation.into(),
+                },
+            });
+        }
+        let payload = ObjectCreatePayload {
+            id: BODY,
+            objdesc,
+            physicsdesc,
+            ..ObjectCreatePayload::default()
+        };
+        apply(
+            stream,
+            Opcode::ITEM_CREATE_OBJECT,
+            &ItemCreateObject(payload),
+        );
+    }
+
+    /// The server giving it the look `objdesc`.
+    fn dress(stream: &mut ObjectStream, objdesc: ObjDesc) {
+        let m = ItemObjDescEvent {
+            id: BODY,
+            objdesc,
+            timestamps: dereth_protocol::types::PhysicsEventStamp {
+                instance: 1,
+                event: 1,
+            },
+        };
+        apply(stream, Opcode::ITEM_OBJ_DESC_EVENT, &m);
+    }
+
+    struct Scene {
+        store: Arc<RetailDatStore>,
+        cfg: SceneConfig,
+        ws: WorldState,
+        stream: ObjectStream,
+        at: Position,
+    }
+
+    impl Scene {
+        /// Holtburg with the player's body standing in it.
+        fn new() -> Self {
+            let store = Arc::new(dereth_dat::testing::open_store().unwrap_or_else(|| {
+                panic!(
+                    "the retail dats are this test's oracle and they are not under {}",
+                    dereth_dat::testing::dat_dir().display()
+                )
+            }));
+            let cfg = SceneConfig {
+                landblock: 0xA9B4,
+                character: true,
+                ..SceneConfig::default()
+            };
+            let (ws, _) = crate::world_build::load(&store, &cfg).expect("the world loads");
+            let at = ws.character.as_ref().expect("a body").position();
+            Self {
+                store,
+                cfg,
+                ws,
+                stream: ObjectStream::new(),
+                at,
+            }
+        }
+
+        fn sync(&mut self) -> Vec<(ObjectId, ObjDesc)> {
+            let mut drawn = Drawn::default();
+            let mut counters = ObjectCounters::default();
+            sync_objects(
+                &mut self.ws,
+                &self.store,
+                &self.cfg,
+                &mut self.stream,
+                &mut counters,
+                &mut drawn,
+            )
+            .expect("the objects are made");
+            assert_eq!(counters.objdesc_failures, 0);
+            drawn.0
+        }
+
+        fn driver(&self) -> Rc<RefCell<MotionDriver>> {
+            Rc::clone(&self.ws.objects[&BODY].sim.driver)
+        }
+
+        /// The part and the pictures swapped on it, for each of the body's first three parts.
+        fn look(&self) -> Vec<(u32, Vec<(u32, u32)>)> {
+            look_of(&self.driver().borrow().part_array.parts)
+        }
+    }
+
+    fn look_of(parts: &[dereth_animation::parts::PhysicsPart]) -> Vec<(u32, Vec<(u32, u32)>)> {
+        parts[..3]
+            .iter()
+            .map(|p| {
+                let maps = p.surface_overrides.as_ref().map(|s| {
+                    s.texture_maps
+                        .iter()
+                        .map(|(old, new)| (old.0, new.0))
+                        .collect()
+                });
+                (p.gfxobj_id.0, maps.unwrap_or_default())
+            })
+            .collect()
+    }
+
+    /// What a body is playing: every animation queued, and the frame it is on.
+    fn playing(driver: &MotionDriver) -> (Vec<(u32, i32, i32)>, i32) {
+        let nodes = driver.sequence.nodes().iter();
+        (
+            nodes
+                .map(|n| (n.anim_id.0, n.low_frame, n.high_frame))
+                .collect(),
+            driver.sequence.curr_frame_number(),
+        )
+    }
+
+    /// Behaviour: objects.appearance.a-new-look-leaves-the-body-doing-what-it-did
+    /// A corpse given a look the moment after it is made goes on lying dead, and a man walking
+    /// goes on from the frame he was on: the same body, where it was, wearing the new parts.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_new_look_leaves_a_body_doing_what_it_did() {
+        let standing = {
+            let mut s = Scene::new();
+            create(&mut s.stream, Some(s.at), 0x03, ObjDesc::default());
+            s.sync();
+            let driver = s.driver();
+            let p = playing(&driver.borrow());
+            p
+        };
+        for command in [DEAD, WALKING] {
+            let mut s = Scene::new();
+            create(&mut s.stream, Some(s.at), command, ObjDesc::default());
+            s.sync();
+            let body = s.driver();
+            body.borrow_mut()
+                .sequence
+                .update(0.4, None, &mut Vec::new());
+            let before = playing(&body.borrow());
+            assert_ne!(before.0, standing.0, "{command:#x}: it is not standing");
+            if command == WALKING {
+                assert_ne!(before.1, 0, "part way through a step");
+            }
+            let place = s.ws.objects[&BODY].sim.position;
+
+            dress(&mut s.stream, swaps(&[(1, SLEEVE)]));
+            let drawn = s.sync();
+            assert_eq!(drawn, [(BODY, swaps(&[(1, SLEEVE)]))], "drawn once more");
+            assert!(Rc::ptr_eq(&body, &s.driver()), "the same body");
+            assert_eq!(playing(&body.borrow()), before, "{command:#x}");
+            assert_eq!(s.ws.objects[&BODY].sim.position, place);
+            assert_eq!(s.look()[1].0, SLEEVE);
+        }
+    }
+
+    /// Behaviour: objects.appearance.a-new-look-changes-only-the-parts-it-names
+    /// A garment put on and taken off: the look that takes it off names the body's own part, which
+    /// also takes the garment's pictures off it. A part a look does not name keeps what it wore,
+    /// and the look kept for the body, given to a new one, dresses it the same.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_new_look_changes_only_the_parts_it_names() {
+        let [cloth, red, blue] = [0x0500_0001u32, 0x0500_0002, 0x0500_0003];
+        let mut s = Scene::new();
+        create(&mut s.stream, Some(s.at), DEAD, ObjDesc::default());
+        s.sync();
+        let bare = s.look();
+        let on = pictures(
+            swaps(&[(1, SLEEVE), (2, GLOVE)]),
+            &[(1, cloth, red), (2, cloth, red)],
+        );
+        dress(&mut s.stream, on);
+        s.sync();
+        let dyed = vec![(cloth, red)];
+        assert_eq!(
+            s.look(),
+            [
+                bare[0].clone(),
+                (SLEEVE, dyed.clone()),
+                (GLOVE, dyed.clone())
+            ]
+        );
+        // The sleeve comes off by naming the arm; the glove is not named, and is only dyed.
+        let off = pictures(swaps(&[(1, bare[1].0)]), &[(2, cloth, blue)]);
+        dress(&mut s.stream, off);
+        let drawn = s.sync();
+        let look = s.look();
+        assert_eq!(
+            look,
+            [
+                bare[0].clone(),
+                bare[1].clone(),
+                (GLOVE, vec![(cloth, blue)])
+            ]
+        );
+        let assets = anim_assets(&mut s.ws, &s.store);
+        let afresh = parts_of_create(&assets, MAN, &drawn[0].1).expect("a man");
+        assert_eq!(look_of(&afresh), look, "what is drawn is what it wears");
+    }
+
+    /// Behaviour: none (an object the client has not built yet)
+    /// A look given to an object that is nowhere, or in the same batch as its create, is the one
+    /// it is built wearing, once.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn an_object_not_built_yet_is_built_wearing_its_newest_look() {
+        let mut s = Scene::new();
+        create(&mut s.stream, None, DEAD, ObjDesc::default());
+        assert!(s.sync().is_empty(), "it is nowhere");
+        dress(&mut s.stream, swaps(&[(1, SLEEVE)]));
+        assert!(s.sync().is_empty(), "still nowhere");
+        assert_eq!(
+            s.stream.presence(BODY).expect("known").objdesc,
+            swaps(&[(1, SLEEVE)])
+        );
+
+        let mut s = Scene::new();
+        create(&mut s.stream, Some(s.at), DEAD, ObjDesc::default());
+        dress(&mut s.stream, swaps(&[(1, SLEEVE)]));
+        assert_eq!(s.sync(), [(BODY, swaps(&[(1, SLEEVE)]))]);
+        assert_eq!(s.look()[1].0, SLEEVE);
+        assert!(s.sync().is_empty(), "and not again");
     }
 }
 
