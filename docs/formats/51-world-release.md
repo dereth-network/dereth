@@ -151,7 +151,7 @@ A release's version moves by one rule from the release before (the first is `0.1
 
 | what changed | number |
 |---|---|
-| the world's `format_version` grew | major (`1.4.2` to `2.0.0`) |
+| the world's `format_version` grew | major (`1.4.2` to `2.0.0`); before 1.0, minor (`0.4.2` to `0.5.0`) |
 | a layer added, taken away, renamed or moved, or newly written or unwritten | minor (`1.4.2` to `1.5.0`) |
 | any other layer's digest, or the land's; or a written layer's pack comes to carry other table rows (`table_rows`); or the packs' world SQL is zipped for the first time (`world_sql`) | patch (`1.4.2` to `1.4.3`) |
 | nothing | no release |

@@ -60,8 +60,8 @@
 //! is built without the world's repository. `SHA256SUMS` lists every file written.
 //!
 //! **The version** moves by one rule, from the release before (`--previous`; none: `0.1.0`):
-//! the world's `format_version` grew, the major number; a layer added, taken away, renamed, moved
-//! or newly written or unwritten, the minor; any other layer's digest or the land's changed, or a
+//! the world's `format_version` grew, the major number (before 1.0, the minor); a layer added, taken
+//! away, renamed, moved or newly written or unwritten, the minor; any other layer's digest or the land's changed, or a
 //! pack's world SQL newly zipped, the patch (a pack zipped anew moves no layer's version). When
 //! nothing did there is nothing to release, and `--version next` says so. A release
 //! whose version isn't the rule's, or with a layer whose pack or digest changed but whose version
@@ -430,13 +430,13 @@ fn with_table_rows(digest: &str, table_rows: Option<&str>) -> String {
     }
 }
 
-/// Which number of the version a release moves, and why.
+/// What a release changes, which says which number of the version moves, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     /// The first release.
     First,
     /// The world's format grew.
-    Major(String),
+    Format(String),
     /// Its layers changed: one added, taken away, renamed, moved, or written or unwritten.
     Minor(String),
     /// A layer's files, or the land's, changed, or the packs' world SQL was newly zipped.
@@ -459,7 +459,7 @@ pub fn change(previous: Option<&Shape>, now: &Shape) -> Result<Option<Change>, S
         ));
     }
     if now.format_version > p.format_version {
-        return Ok(Some(Change::Major(format!(
+        return Ok(Some(Change::Format(format!(
             "format_version {} to {}",
             p.format_version, now.format_version
         ))));
@@ -535,7 +535,8 @@ fn short_list(ids: &[&String]) -> String {
     format!("{} and {} more", join(&ids[..SHOWN]), ids.len() - SHOWN)
 }
 
-/// The version after `previous`'s for `change`.
+/// The version after `previous`'s for `change`. A world below 1.0 stays there when its format
+/// grows: the minor number moves, as it does for its layers.
 ///
 /// # Errors
 /// A previous release whose version isn't `<major>.<minor>.<patch>`.
@@ -547,8 +548,8 @@ pub fn next_version(previous: Option<&Manifest>, change: &Change) -> Result<Stri
     };
     Ok(match change {
         Change::First => "0.1.0".to_owned(),
-        Change::Major(_) => format!("{}.0.0", a + 1),
-        Change::Minor(_) => format!("{a}.{}.0", b + 1),
+        Change::Format(_) if a > 0 => format!("{}.0.0", a + 1),
+        Change::Format(_) | Change::Minor(_) => format!("{a}.{}.0", b + 1),
         Change::Patch(_) => format!("{a}.{b}.{}", c + 1),
     })
 }
@@ -573,7 +574,7 @@ impl std::fmt::Display for Change {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::First => f.write_str("the first release"),
-            Self::Major(w) => write!(f, "major: {w}"),
+            Self::Format(w) => write!(f, "a new format: {w}"),
             Self::Minor(w) => write!(f, "minor: {w}"),
             Self::Patch(w) => write!(f, "patch: {w}"),
         }

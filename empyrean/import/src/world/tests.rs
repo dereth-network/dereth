@@ -4021,7 +4021,7 @@ fn shape(format: u64, layers: &[(&str, bool, &str)], land: Option<&str>) -> supe
 }
 
 /// The version moves by one rule: the first release is 0.1.0; a grown format moves the major
-/// number; a layer added, taken away, moved, or newly written or unwritten moves the minor; any
+/// number, or before 1.0 the minor; a layer added, taken away, moved, or newly written or unwritten moves the minor; any
 /// other change of a layer's digest or the land's, or the packs' world SQL newly zipped, moves the
 /// patch; nothing changed is nothing to release; a format that went back is refused.
 #[test]
@@ -4054,6 +4054,23 @@ fn the_version_moves_by_one_rule() {
         .as_deref(),
         Some("2.0.0")
     );
+    let grown = change(
+        Some(&was),
+        &shape(2, &[("base", true, "a"), ("2000-01-x", false, "b")], None),
+    )
+    .expect("a change")
+    .expect("a grown format");
+    for (before, after) in [
+        ("v0.1.2", "0.2.0"),
+        ("v0.9.1", "0.10.0"),
+        ("v1.0.0", "2.0.0"),
+    ] {
+        assert_eq!(
+            next_version(Some(&m(before)), &grown).expect("numbered"),
+            after,
+            "a grown format after {before}"
+        );
+    }
     for (layers, why) in [
         (
             vec![
