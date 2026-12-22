@@ -22,13 +22,13 @@ use empyrean_content::MemContent;
 use empyrean_dat::file_types::spell_table::compute_hash;
 use empyrean_dat::FakeDats;
 use empyrean_entity::enums::properties::{
-    PropertyAttribute2nd, PropertyFloat, PropertyInt, PropertyString,
+    PropertyAttribute, PropertyAttribute2nd, PropertyFloat, PropertyInt, PropertyString,
 };
 use empyrean_entity::enums::{
     DamageType, EquipMask, ImbuedEffectType, MagicSchool, MotionCommand, ResistanceType, Skill,
     SpellFlags, SpellType, TransferFlags,
 };
-use empyrean_entity::models::{PropertiesAttribute2nd, PropertiesSkill};
+use empyrean_entity::models::{PropertiesAttribute, PropertiesAttribute2nd, PropertiesSkill};
 use empyrean_entity::ObjectGuid;
 use empyrean_net::SessionId;
 use empyrean_world::dispatch::Class;
@@ -2181,5 +2181,229 @@ mod launch_transfers {
                 assert_eq!(chats().len(), 1);
             }
         }
+    }
+}
+
+mod drain_resistance {
+    //! Divergence: V-drain-resistance-after-cap
+    //! Drains with the end-of-retail numbers, on targets whose pools reach the spell's cap. The
+    //! amounts are those seen on retail.
+
+    use super::*;
+    use empyrean_common::era::{EraExt as _, EraId, EraRules};
+    use empyrean_common::world_rules::{Setting, WorldRules};
+
+    const VITALS: [PropertyAttribute2nd; 3] = [
+        PropertyAttribute2nd::MaxHealth,
+        PropertyAttribute2nd::MaxStamina,
+        PropertyAttribute2nd::MaxMana,
+    ];
+
+    /// A drain level: the share, the loss (negative: more is given back than taken) and the cap.
+    type Level = (f32, f32, i32);
+    const I: Level = (0.25, -1.0, 60);
+    const II: Level = (0.25, -0.6, 80);
+    const IV: Level = (0.25, 0.0, 100);
+    const LEVELS: [Level; 7] = [
+        I,
+        II,
+        (0.25, -0.33, 100),
+        IV,
+        (0.30, 0.0, 120),
+        (0.40, 0.25, 150),
+        (0.60, 0.0, 200),
+    ];
+
+    /// The end of retail's rules with a world's own setting for the order.
+    fn after_cap(on: bool) -> &'static EraRules {
+        WorldRules {
+            formulas: std::collections::BTreeMap::from([(
+                "drain_resistance_after_cap".to_owned(),
+                Setting::Switch(on),
+            )]),
+            ..Default::default()
+        }
+        .apply(EraId::Eor.rules())
+        .expect("the rules apply")
+    }
+
+    /// One drain: the caster has `room` left in its pool and the target holds `pool`. Returns what
+    /// the target lost and the caster gained.
+    fn drained(
+        w: &mut World,
+        (caster, target): (ObjectGuid, ObjectGuid),
+        vital: PropertyAttribute2nd,
+        (share, loss, cap): Level,
+        pool: u32,
+        room: u32,
+    ) -> (u32, u32) {
+        set_vital(w, target, vital, 20_000, pool);
+        set_vital(w, caster, vital, 1_000, 1_000 - room);
+        let (before, had) = (current(w, target, vital), current(w, caster, vital));
+        let mut drain = spell(w, 5);
+        let data = Arc::make_mut(drain.spell.as_mut().unwrap());
+        let kind = match vital {
+            PropertyAttribute2nd::MaxHealth => PropertyAttribute2nd::Health,
+            PropertyAttribute2nd::MaxStamina => PropertyAttribute2nd::Stamina,
+            _ => PropertyAttribute2nd::Mana,
+        };
+        data.source = Some(i32::from(kind.0));
+        data.destination = Some(i32::from(kind.0));
+        data.proportion = Some(share);
+        data.loss_percent = Some(loss);
+        data.transfer_cap = Some(cap);
+        magic::handle_cast_spell_transfer(w, caster, &drain, Some(target));
+        (
+            before - current(w, target, vital),
+            current(w, caster, vital) - had,
+        )
+    }
+
+    fn eor() -> World {
+        let mut w = world();
+        w.era = EraId::Eor.rules();
+        w
+    }
+
+    fn resist(w: &mut World, vital: PropertyAttribute2nd, resistance: f64) {
+        let property = match vital {
+            PropertyAttribute2nd::MaxHealth => PropertyFloat::ResistHealthDrain,
+            PropertyAttribute2nd::MaxStamina => PropertyFloat::ResistStaminaDrain,
+            _ => PropertyFloat::ResistManaDrain,
+        };
+        w.objects
+            .get_mut(MONSTER)
+            .unwrap()
+            .set_property(property, resistance);
+    }
+
+    fn strength_and_endurance(w: &mut World, strength: u32, endurance: u32) {
+        use empyrean_world::world_objects::entity::creature_attribute::CreatureAttribute;
+        let player = w.objects.get_mut(PLAYER).unwrap();
+        for (attribute, level) in [
+            (PropertyAttribute::Strength, strength),
+            (PropertyAttribute::Endurance, endurance),
+        ] {
+            player
+                .biota
+                .properties_attribute
+                .get_or_insert_with(DotNetDict::new)
+                .insert(
+                    attribute,
+                    PropertiesAttribute {
+                        init_level: level,
+                        ..PropertiesAttribute::default()
+                    },
+                );
+            let live = CreatureAttribute::new(player, attribute);
+            player.attributes_mut().insert(attribute, live);
+        }
+    }
+
+    /// A player with Strength 290 and Endurance 200 loses 51 to Drain Mana IV from every pool that
+    /// reaches its cap of 100.
+    #[test]
+    fn a_players_loss_past_the_cap_does_not_follow_the_pool() {
+        let mut w = eor();
+        strength_and_endurance(&mut w, 290, 200);
+        for pool in [451, 433, 414] {
+            let (lost, _) = drained(
+                &mut w,
+                (MONSTER, PLAYER),
+                PropertyAttribute2nd::MaxMana,
+                IV,
+                pool,
+                900,
+            );
+            assert_eq!(lost, 51, "{pool}");
+        }
+    }
+
+    /// A player whose resistance is two thirds loses exactly 80 to a cap of 120, and one whose
+    /// resistance leaves 23 parts in 30 exactly 115 to a cap of 150.
+    #[test]
+    fn a_players_whole_share_is_not_cut_short_by_rounding() {
+        let mut w = eor();
+        let health = PropertyAttribute2nd::MaxHealth;
+        for (strength, endurance, level, lost) in
+            [(200, 200, LEVELS[4], 80), (170, 170, LEVELS[5], 115)]
+        {
+            strength_and_endurance(&mut w, strength, endurance);
+            let seen = drained(&mut w, (MONSTER, PLAYER), health, level, 401, 900);
+            assert_eq!(seen.0, lost, "{strength} and {endurance}");
+        }
+    }
+
+    /// A creature that resists stamina and mana drains at 0.95 and health drains not at all gives
+    /// 56 of a cap of 60 and 75 of 80, and the whole cap of its health.
+    #[test]
+    fn a_creature_that_resists_a_little_gives_a_little_under_the_cap() {
+        let mut w = eor();
+        let [health, stamina, mana] = VITALS;
+        resist(&mut w, stamina, 0.95);
+        resist(&mut w, mana, 0.95);
+        let mut gain =
+            |vital, level| drained(&mut w, (PLAYER, MONSTER), vital, level, 18_000, 900).1;
+        assert_eq!((gain(stamina, I), gain(mana, I)), (56, 56));
+        assert_eq!(gain(stamina, II), 75);
+        assert_eq!((gain(health, I), gain(health, II)), (60, 80));
+    }
+
+    /// A creature that lets a quarter through gives 15 of a cap of 60 at 465 health and at 187, and
+    /// a quarter of the room when the caster has less room than the cap.
+    #[test]
+    fn a_creature_that_resists_a_lot_gives_a_quarter_of_the_cap_or_of_the_casters_room() {
+        let mut w = eor();
+        let health = PropertyAttribute2nd::MaxHealth;
+        resist(&mut w, health, 0.25);
+        for pool in [465, 187] {
+            let seen = drained(&mut w, (PLAYER, MONSTER), health, I, pool, 900);
+            assert_eq!(seen, (7, 15), "{pool}");
+        }
+        for (room, gain) in [(57, 14), (55, 13), (44, 11), (43, 10), (21, 5)] {
+            let seen = drained(&mut w, (PLAYER, MONSTER), health, I, 465, room);
+            assert_eq!(seen.1, gain, "room {room}");
+        }
+    }
+
+    /// A target with no resistance loses and gives the same in either order, at every level, from
+    /// any pool and into any room.
+    #[test]
+    fn a_target_without_resistance_is_drained_alike_in_either_order() {
+        for vital in VITALS {
+            for level in LEVELS {
+                for pool in [0, 1, 27, 50, 119, 187, 250, 465, 18_000] {
+                    for room in [0, 1, 24, 55, 900] {
+                        let [after, before] = [true, false].map(|on| {
+                            let mut w = world();
+                            w.era = after_cap(on);
+                            drained(&mut w, (PLAYER, MONSTER), vital, level, pool, room)
+                        });
+                        assert_eq!(after, before, "{vital:?} {level:?} {pool} into {room}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The earlier eras, and a world that turns the rule off, lower the share before the cap. New
+    /// Dereth counts the resistance after it, as the end of retail does.
+    #[test]
+    fn earlier_eras_and_a_worlds_own_rule_keep_the_resistance_before_the_cap() {
+        let health = PropertyAttribute2nd::MaxHealth;
+        let seen = |era| {
+            let mut w = world();
+            w.era = era;
+            resist(&mut w, health, 0.25);
+            drained(&mut w, (PLAYER, MONSTER), health, I, 465, 900).1
+        };
+        for era in [EraId::Launch, EraId::Infiltration] {
+            assert_eq!(seen(era.rules()), 58, "{era:?}");
+        }
+        for era in [EraId::Eor, EraId::NewDereth] {
+            assert_eq!(seen(era.rules()), 15, "{era:?}");
+        }
+        assert_eq!(seen(after_cap(false)), 58);
+        assert_eq!(seen(after_cap(true)), 15);
     }
 }

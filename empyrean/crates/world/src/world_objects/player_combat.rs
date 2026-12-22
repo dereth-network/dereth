@@ -1591,6 +1591,18 @@ pub fn get_natural_resistance(w: &World, this: ObjectGuid, damage_type: DamageTy
     natural_resistance
 }
 
+/// [`get_natural_resistance`] against a drain as the exact ratio it stands for, for an amount
+/// that is cut down to whole points: in single precision two thirds of 120 falls just short of 80.
+#[must_use]
+pub fn natural_drain_resistance(w: &World, this: ObjectGuid) -> f64 {
+    if !w.era.features.endurance_benefits {
+        return 1.0;
+    }
+    let str_and_end = attribute_base(w, this, PropertyAttribute::Strength)
+        .wrapping_add(attribute_base(w, this, PropertyAttribute::Endurance));
+    (1.0 - f64::from(str_and_end.max(200) - 200) / 600.0).max(0.5)
+}
+
 /// The Character Information Panel's natural resistance category.
 // ACE: Player.GetNaturalResistanceString
 #[must_use]

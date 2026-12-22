@@ -1228,6 +1228,28 @@ fn creature_vital_key(vital: PropertyAttribute2nd) -> PropertyAttribute2nd {
     }
 }
 
+/// A drain's resistance to multiply whole points by. `drain_mod` is `GetResistanceMod`'s; when it
+/// is a player's natural resistance and nothing else, this is that resistance's exact ratio.
+fn drain_resistance(w: &World, source: ObjectGuid, drain_mod: f32) -> f64 {
+    use crate::world_objects::player_combat::{get_natural_resistance, natural_drain_resistance};
+    match as_player(w, Some(source)) {
+        Some(p)
+            if get_natural_resistance(w, p, DamageType::Health).to_bits()
+                == drain_mod.to_bits() =>
+        {
+            natural_drain_resistance(w, p)
+        }
+        _ => f64::from(drain_mod),
+    }
+}
+
+/// `amount` after a resistance, cut down to whole points. A creature's resistance is a
+/// single-precision number, so 0.95 of 60 falls just short of 57 and leaves 56, as on retail; the
+/// allowance is for the last digit of a player's exact ratio and is far too small to change that.
+fn resisted(amount: u32, resistance: f64) -> u32 {
+    round_to_u32((f64::from(amount) * resistance + 1e-9).floor())
+}
+
 /// Handles casting SpellType.Transfer spells, usually for Life Magic, ie. Stamina to Mana, Drain.
 ///
 /// # Panics
@@ -1289,9 +1311,13 @@ pub fn handle_cast_spell_transfer(
         1.0
     };
 
+    // DIVERGE: V-drain-resistance-after-cap, the resistance waits for the caps below.
+    let resist_after_cap = is_drain && w.era.formulas.drain_resistance_after_cap;
+    let share_mod = if resist_after_cap { 1.0 } else { drain_mod };
+
     let source_current = vital_current(w, transfer_source, creature_vital_key(spell.source()));
     let mut src_vital_change = round_to_u32(f64::from(
-        f32_of(source_current) * spell.proportion() * drain_mod,
+        f32_of(source_current) * spell.proportion() * share_mod,
     ));
     // DIVERGE: V502, the cast's worth, which takes no more than the spell's own amount.
     if let Some(p) = w.cast_potency {
@@ -1342,6 +1368,14 @@ pub fn handle_cast_spell_transfer(
             src_vital_change = round_to_u32(f64::from(f32_of(src_vital_change) * scalar));
         }
         dest_vital_change = max_dest_vital_change;
+    }
+
+    // DIVERGE: V-drain-resistance-after-cap, what is left once the spell's cap and the room in the
+    // caster's pool are counted is resisted, what is taken and what is given back alike.
+    if resist_after_cap {
+        let resistance = drain_resistance(w, transfer_source, drain_mod);
+        src_vital_change = resisted(src_vital_change, resistance);
+        dest_vital_change = resisted(dest_vital_change, resistance);
     }
 
     // handle cloak damage procs for drain health other

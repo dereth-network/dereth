@@ -5404,6 +5404,17 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::physics::hub_doors::real_content::a_facility_hub_door_opened_and_closed_again_stops_a_body_alike_from_both_faces`",
     },
     Divergence {
+        id: "V-drain-resistance-after-cap",
+        kind: "retail",
+        headline: "At the end of retail and on New Dereth a target's drain resistance counts after \
+                   the spell's cap and the room in the caster's pool, on what is taken and on what \
+                   is given back, each cut down to whole points. ACE lowers the share first, so a \
+                   resistant target with a large pool still gives the whole cap; the earlier eras \
+                   keep that.",
+        tests: "`empyrean-world::all::magic::spell_effects::drain_resistance::*`, \
+                `empyrean-common::lib::era::tests::the_end_of_retail_and_new_dereth_count_drain_resistance_after_the_cap`",
+    },
+    Divergence {
         id: "V-layer-migrations",
         kind: "dereth",
         headline: "A world of layers says what becomes of a thing characters hold that a layer \

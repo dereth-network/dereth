@@ -170,6 +170,7 @@ pub const FORMULAS: &[&str] = &[
     "missile_stamina_by_weapon",
     "missile_scatter",
     "early_2000_spell_fixes",
+    "drain_resistance_after_cap",
 ];
 
 fn leak<T>(v: Vec<T>) -> &'static [T] {
@@ -221,6 +222,7 @@ pub fn formula(f: &EraFormulas, name: &str) -> Option<Setting> {
         "missile_stamina_by_weapon" => Setting::Switch(f.missile_stamina_by_weapon),
         "missile_scatter" => Setting::Switch(f.missile_scatter),
         "early_2000_spell_fixes" => Setting::Switch(f.early_2000_spell_fixes),
+        "drain_resistance_after_cap" => Setting::Switch(f.drain_resistance_after_cap),
         _ => return None,
     })
 }
@@ -294,6 +296,7 @@ fn set_formula(f: &mut EraFormulas, name: &str, v: &Setting) -> Result<(), Strin
         "missile_stamina_by_weapon" => f.missile_stamina_by_weapon = switch(v)?,
         "missile_scatter" => f.missile_scatter = switch(v)?,
         "early_2000_spell_fixes" => f.early_2000_spell_fixes = switch(v)?,
+        "drain_resistance_after_cap" => f.drain_resistance_after_cap = switch(v)?,
         _ => {
             return Err(format!(
                 "{name:?} is not a formula setting; they are {FORMULAS:?}"

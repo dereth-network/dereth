@@ -240,8 +240,8 @@ pub enum StarterGearSet {
     Infiltration,
 }
 
-/// Formulas that changed during retail's life. [`EOR`]'s are ACE's. The rules a world may switch
-/// on or off are [`EraFeatures`].
+/// Formulas that changed during retail's life. [`EOR`]'s are ACE's, but for one. The
+/// rules a world may switch on or off are [`EraFeatures`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct EraFormulas {
@@ -312,6 +312,10 @@ pub struct EraFormulas {
     /// The spell fixes shipped by February 2000, over the 1999 spell table: longer enchantments by
     /// level, shorter drains and harms, costlier portal spells and a resistable Imperil.
     pub early_2000_spell_fixes: bool,
+    /// A target's resistance to a drain counts after the spell's cap, on what is taken and on what
+    /// is given back, both cut down to whole points. Without it the resistance lowers the share
+    /// first, as in ACE, so a resistant target with a large pool still gives the whole cap.
+    pub drain_resistance_after_cap: bool,
 }
 
 impl EraFormulas {
@@ -330,7 +334,7 @@ impl EraFormulas {
         xp
     }
 
-    /// ACE's.
+    /// ACE's, but for [`Self::drain_resistance_after_cap`].
     pub const END_OF_RETAIL: Self = Self {
         vitae: EraId::Eor.vitae_recovery(),
         multiplicative_weapon_speed: false,
@@ -353,6 +357,8 @@ impl EraFormulas {
         missile_stamina_by_weapon: false,
         missile_scatter: false,
         early_2000_spell_fixes: false,
+        // DIVERGE: V-drain-resistance-after-cap, as the end of retail's sessions show.
+        drain_resistance_after_cap: true,
     };
 
     /// February 2005, as ClassicACE plays it.
@@ -379,6 +385,7 @@ impl EraFormulas {
         missile_stamina_by_weapon: false,
         missile_scatter: false,
         early_2000_spell_fixes: false,
+        drain_resistance_after_cap: false,
     };
 
     /// November 1999. Every rule is named here, none taken from a later table. Where no period
@@ -416,6 +423,7 @@ impl EraFormulas {
         missile_scatter: true,
         // ac1999's dat migrations, as rules.
         early_2000_spell_fixes: true,
+        drain_resistance_after_cap: false,
     };
 }
 
@@ -973,6 +981,20 @@ mod tests {
         for rules in [&EOR, &INFILTRATION] {
             assert!(!rules.formulas.long_range_missile_penalty);
             assert!(!rules.formulas.early_2000_spell_fixes);
+        }
+    }
+
+    /// Divergence: V-drain-resistance-after-cap
+    /// The end of retail and New Dereth count a drain's resistance after its cap; the earlier
+    /// eras before it.
+    #[test]
+    fn the_end_of_retail_and_new_dereth_count_drain_resistance_after_the_cap() {
+        for era in EraId::ALL {
+            assert_eq!(
+                era.rules().formulas.drain_resistance_after_cap,
+                matches!(era, EraId::Eor | EraId::NewDereth),
+                "{era:?}"
+            );
         }
     }
 

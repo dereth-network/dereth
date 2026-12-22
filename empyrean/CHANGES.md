@@ -15,6 +15,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ## Unreleased
 
 - Stamina and Mana Drain I to III take 25%, as on retail.
+- A target's drain resistance now counts after the spell's cap, as on retail.
 
 ## 0.6.2 (2026-12-21)
 

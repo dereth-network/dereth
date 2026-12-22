@@ -1406,7 +1406,8 @@
       "missile_flight_by_distance",
       "missile_stamina_by_weapon",
       "missile_scatter",
-      "early_2000_spell_fixes"
+      "early_2000_spell_fixes",
+      "drain_resistance_after_cap"
     ],
     "profiles": {
       "eor": {
@@ -1502,6 +1503,7 @@
           "daggers_use_coordination": true,
           "death_items_level_divisor": 20,
           "death_loss_exemptions": true,
+          "drain_resistance_after_cap": true,
           "early_2000_spell_fixes": false,
           "empty_corpses_rot_early": true,
           "kill_xp_from_level": false,
@@ -1658,6 +1660,7 @@
           "daggers_use_coordination": true,
           "death_items_level_divisor": 10,
           "death_loss_exemptions": true,
+          "drain_resistance_after_cap": false,
           "early_2000_spell_fixes": false,
           "empty_corpses_rot_early": true,
           "kill_xp_from_level": false,
@@ -1824,6 +1827,7 @@
           "daggers_use_coordination": false,
           "death_items_level_divisor": 10,
           "death_loss_exemptions": false,
+          "drain_resistance_after_cap": false,
           "early_2000_spell_fixes": true,
           "empty_corpses_rot_early": false,
           "kill_xp_from_level": true,
@@ -1989,6 +1993,7 @@
           "daggers_use_coordination": true,
           "death_items_level_divisor": 20,
           "death_loss_exemptions": true,
+          "drain_resistance_after_cap": true,
           "early_2000_spell_fixes": false,
           "empty_corpses_rot_early": true,
           "kill_xp_from_level": false,
