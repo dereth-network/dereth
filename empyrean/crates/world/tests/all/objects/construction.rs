@@ -710,6 +710,14 @@ fn leaf_defaults_follow_ace() {
         build(&w, weenie(12, WeenieType::HotSpot)).cycle_time(),
         Some(1.0)
     );
+    // a cycle time under a second is raised to one, but 0 (hit once, on entering) is kept
+    for (row, built) in [(0.5, 1.0), (0.0, 0.0)] {
+        let mut spot = weenie(12, WeenieType::HotSpot);
+        spot.properties_float
+            .get_or_insert_with(Default::default)
+            .insert(PropertyFloat::HotspotCycleTime, row);
+        assert_eq!(build(&w, spot).cycle_time(), Some(built), "{row}");
+    }
     assert_eq!(
         build(&w, weenie(13, WeenieType::SlumLord)).item_capacity(),
         Some(120)

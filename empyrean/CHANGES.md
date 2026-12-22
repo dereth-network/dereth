@@ -17,6 +17,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Stamina and Mana Drain I to III take 25%, as on retail.
 - A target's drain resistance now counts after the spell's cap, as on retail.
 - Destroyer Grievvers resist drains more, and Crystal Golems can be drained of health, as on retail.
+- Frore's cold blasts and palisade stakes hurt you once as you step in, not every second.
 
 ## 0.6.2 (2026-12-21)
 

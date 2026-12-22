@@ -474,7 +474,7 @@ impl H {
     }
 
     /// Advances virtual time by `secs`, then one pass: the delay manager, then the landblocks.
-    fn run(&mut self, secs: f64) {
+    pub(crate) fn run(&mut self, secs: f64) {
         let d = Duration::from_secs_f64(secs);
         self.clock.advance(d);
         empyrean_world::entity::timers::advance_portal_year_ticks(

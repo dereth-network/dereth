@@ -1473,6 +1473,104 @@ fn healing_another_pk_type_is_refused() {
 
 mod hotspot_cycle {
     use crate::support::content_interactions::*;
+    use empyrean_entity::enums::{DamageType, PropertyBool};
+    use empyrean_world::physics::phys_ext;
+    use empyrean_world::world_objects::{creature_vitals, world_object_tick};
+
+    const SPOT: u32 = 0x8000_0400;
+
+    /// A hotspot three times its setup's size that takes 8 stamina, with the tester
+    /// inside it, 1.5 m from its middle: touching the body, but not the setup's own small sphere.
+    fn spot_and_player(cycle: f64) -> (H, ObjectGuid) {
+        let mut h = H::new();
+        let spot = object(&mut h.w, Class::Hotspot, SPOT);
+        let s = o(&mut h.w, spot);
+        s.set_property(PropertyFloat::HotspotCycleTime, cycle);
+        s.set_property(PropertyFloat::DefaultScale, 3.0);
+        s.set_property(PropertyInt::Damage, 8);
+        s.set_property(PropertyInt::DamageType, DamageType::Stamina.0);
+        s.set_property(PropertyBool::IsHot, true);
+        // nothing solid, so the tester can stand inside it
+        s.set_property(PropertyBool::Ethereal, true);
+        s.set_property(PropertyBool::Visibility, true);
+        for g in [spot, P1] {
+            // the landblock's lists are sorted by these times, which a made-up body has at 0
+            world_object_tick::reinitialize_heartbeats(&mut h.w, g);
+        }
+        assert!(lm::add_object(&mut h.w, spot, false), "the spot is placed");
+        assert!(lm::add_object(&mut h.w, P1, false), "the tester is placed");
+        stand(&mut h, 25.5);
+        (h, spot)
+    }
+
+    /// Puts the tester at `x`, level with the spot's middle at 24.
+    fn stand(h: &mut H, x: f32) {
+        let body = phys_ext::physics_obj(&h.w, P1).expect("a body");
+        let at = Position::from_components(LB | 0x0001, x, 24.0, 0.0, 0.0, 0.0, 0.0, 1.0, false);
+        let at = phys_ext::to_physics_position(&at);
+        assert!(phys_ext::set_position(&mut h.w, body, &at), "moved to {x}");
+    }
+
+    /// How often the tester was hit since the last call, by the stamina gone since then.
+    fn hits(h: &mut H) -> u32 {
+        let tester = o(&mut h.w, P1);
+        let stamina = tester.stamina();
+        let lost = 100 - stamina.current(tester);
+        if lost > 0 {
+            creature_vitals::update_vital_delta(&mut h.w, P1, stamina, lost.cast_signed());
+        }
+        assert_eq!(lost % 8, 0, "each hit takes 8");
+        lost / 8
+    }
+
+    /// A blast of cold in a doorway: one hit on the way in, none for standing there or for moving
+    /// about inside, and another only after leaving.
+    #[test]
+    fn a_hotspot_without_a_cycle_time_hits_once_for_each_step_in() {
+        let (mut h, spot) = spot_and_player(0.0);
+        hotspot::hotspot_on_collide_object(&mut h.w, spot, P1);
+        h.run(0.1);
+        assert_eq!(hits(&mut h), 1, "stepping in");
+
+        for _ in 0..5 {
+            // a body that stands still ends its contact, and the next step inside starts one
+            hotspot::hotspot_on_collide_object_end(&mut h.w, spot, P1);
+            h.run(1.0);
+            hotspot::hotspot_on_collide_object(&mut h.w, spot, P1);
+            h.run(0.1);
+        }
+        assert_eq!(hits(&mut h), 0, "still inside");
+
+        stand(&mut h, 40.0);
+        hotspot::hotspot_on_collide_object_end(&mut h.w, spot, P1);
+        stand(&mut h, 25.5);
+        hotspot::hotspot_on_collide_object(&mut h.w, spot, P1);
+        h.run(0.1);
+        assert_eq!(hits(&mut h), 1, "straight back in");
+
+        // out, with no end of the contact reported
+        stand(&mut h, 40.0);
+        h.run(1.1);
+        stand(&mut h, 25.5);
+        hotspot::hotspot_on_collide_object(&mut h.w, spot, P1);
+        h.run(0.1);
+        assert_eq!(hits(&mut h), 1, "in again later");
+    }
+
+    /// A hotspot with a cycle time goes on hitting whoever stays inside.
+    #[test]
+    fn a_hotspot_with_a_cycle_time_hits_again_each_cycle() {
+        let (mut h, spot) = spot_and_player(2.0);
+        // near enough to the middle for ACE's own test, which leaves the size out
+        stand(&mut h, 24.5);
+        hotspot::hotspot_on_collide_object(&mut h.w, spot, P1);
+        h.run(0.1);
+        assert_eq!(hits(&mut h), 0, "the first cycle is waited out");
+        for _ in 0..3 {
+            h.run(2.0);
+            assert_eq!(hits(&mut h), 1);
+        }
+    }
 
     /// A creature touching a hotspot starts one loop, which draws its cycle time once. ACE built a
     /// loop, kept it, and enqueued a second one: two draws, the first discarded.

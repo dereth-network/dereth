@@ -76,6 +76,17 @@ pub fn hotspot_on_collide_object(
     if !fields(w, this).creatures.contains(&target) {
         //Console.WriteLine($"{Name} ({Guid}).OnCollideObject({creature.Name})");
         fields_mut(w, this).creatures.insert(target);
+
+        // DIVERGE: V-hotspot-without-a-cycle-hits-once, one hit on the way in.
+        if hits_on_entering(object(w, this)) {
+            let mut hit = ActionChain::new();
+            hit.add_action(Actor::Object(this), move |w: &mut World| {
+                if w.objects.get(this).is_some() && w.objects.get(target).is_some() {
+                    activate_creature(w, this, target);
+                }
+            });
+            hit.enqueue_chain(w);
+        }
     }
 
     if !fields(w, this).action_loop {
@@ -87,13 +98,21 @@ pub fn hotspot_on_collide_object(
 }
 
 // ACE: Hotspot.OnCollideObjectEnd
-/// Empty in ACE (the leaving creature is dropped by the next activation's touching check).
-#[allow(unused_variables)]
+/// Empty in ACE (the leaving creature is dropped by the next activation's touching check). A
+/// hotspot that hits on entering lets go of the creature here, so that stepping straight back in
+/// hits again. A creature standing still inside ends its contact too, and stays in the set.
 pub fn hotspot_on_collide_object_end(
     w: &mut crate::World,
     this: empyrean_entity::ObjectGuid,
     target: empyrean_entity::ObjectGuid,
 ) {
+    if hits_on_entering(object(w, this))
+        && fields(w, this).creatures.contains(&target)
+        && still_touching(w, this, target).is_none()
+    {
+        fields_mut(w, this).creatures.remove(&target);
+    }
+
     /*if (!(wo is Player player))
         return;
 
@@ -103,11 +122,15 @@ pub fn hotspot_on_collide_object_end(
 
 // ACE: Hotspot.NextActionLoop
 /// A new loop: wait `CycleTimeNext`, then activate on every creature and loop again while any are
-/// left.
+/// left. A hotspot that hits on entering looks once a second for the creatures that have left.
 fn next_action_loop(w: &mut World, this: ObjectGuid) -> ActionChain {
     fields_mut(w, this).action_loop = true;
     let mut action_loop = ActionChain::new();
-    let delay = cycle_time_next(w, this);
+    let delay = if hits_on_entering(object(w, this)) {
+        1.0
+    } else {
+        cycle_time_next(w, this)
+    };
     action_loop.add_delay_seconds(w, delay);
     action_loop.add_action(Actor::Object(this), move |w: &mut World| {
         if w.objects.get(this).is_none() {
@@ -123,11 +146,17 @@ fn next_action_loop(w: &mut World, this: ObjectGuid) -> ActionChain {
     action_loop
 }
 
+/// Whether the hotspot hits a creature once, as it steps in, instead of again and again: its cycle
+/// time is 0 (a blast of cold in a doorway, a palisade's stakes).
+fn hits_on_entering(o: &WorldObject) -> bool {
+    o.cycle_time().is_some_and(|t| t <= 0.0)
+}
+
 // ACE: Hotspot.CycleTimeNext
 /// A random time between `CycleTime * (1 - CycleTimeVariance)` and `CycleTime`.
 ///
 /// # Panics
-/// With a null `CycleTime` (ACE: `InvalidOperationException`; the constructor sets it to at least 1).
+/// With a null `CycleTime` (ACE: `InvalidOperationException`; the constructor sets one).
 fn cycle_time_next(w: &World, this: ObjectGuid) -> f64 {
     let o = object(w, this);
     let max = o.cycle_time();
@@ -168,8 +197,9 @@ pub fn damage_type(o: &WorldObject) -> DamageType {
 
 /// `PhysicsObj.is_touching(obj)` (ACE's custom helper for hotspots in `Physics/PhysicsObj.cs`):
 /// on the same landblock, one of this body's spheres meets one of `obj`'s spheres or
-/// cylinder-spheres, in landblock coordinates.
-fn is_touching(w: &World, this: PhysHandle, obj: PhysHandle) -> bool {
+/// cylinder-spheres, in landblock coordinates. ACE measures both at their setups' own size; `scaled`
+/// measures them at the bodies' sizes, as the contact that reports a collision does.
+fn is_touching(w: &World, this: PhysHandle, obj: PhysHandle, scaled: bool) -> bool {
     // ensure same landblock
     // no cross-landblock collision detection here,
     // although it could be added if needed
@@ -189,8 +219,14 @@ fn is_touching(w: &World, this: PhysHandle, obj: PhysHandle) -> bool {
         return false;
     }
 
+    let (a_scale, b_scale) = if scaled {
+        (a.scale, b.scale)
+    } else {
+        (1.0, 1.0)
+    };
+
     let local_to_global =
-        |frame: &dereth_primitives::Frame, p: dereth_primitives::Vec3| -> Vector3 {
+        |frame: &dereth_primitives::Frame, p: dereth_primitives::Vec3, scale: f32| -> Vector3 {
             let q = Quaternion::new(
                 frame.rotation.x,
                 frame.rotation.y,
@@ -198,18 +234,19 @@ fn is_touching(w: &World, this: PhysHandle, obj: PhysHandle) -> bool {
                 frame.rotation.w,
             );
             let o = Vector3::new(frame.origin.x, frame.origin.y, frame.origin.z);
-            o + Vector3::transform(Vector3::new(p.x, p.y, p.z), q)
+            o + Vector3::transform(Vector3::new(p.x * scale, p.y * scale, p.z * scale), q)
         };
 
     for p_sphere in p_spheres {
+        let p_radius = p_sphere.radius * a_scale;
         for sphere in spheres {
             // convert to landblock coordinates
-            let player_center = local_to_global(&a.position.frame, p_sphere.center);
-            let glob_center = local_to_global(&b.position.frame, sphere.center);
+            let player_center = local_to_global(&a.position.frame, p_sphere.center, a_scale);
+            let glob_center = local_to_global(&b.position.frame, sphere.center, b_scale);
 
             // `Sphere.Intersects`
             let delta = glob_center - player_center;
-            let rad_sum = p_sphere.radius + sphere.radius;
+            let rad_sum = p_radius + sphere.radius * b_scale;
             if delta.length_squared() < rad_sum * rad_sum {
                 return true;
             }
@@ -217,16 +254,17 @@ fn is_touching(w: &World, this: PhysHandle, obj: PhysHandle) -> bool {
 
         for cylsphere in cylspheres {
             // convert to landblock coordinates
-            let center = local_to_global(&a.position.frame, p_sphere.center);
-            let lowpoint = local_to_global(&b.position.frame, cylsphere.low_pt);
+            let center = local_to_global(&a.position.frame, p_sphere.center, a_scale);
+            let lowpoint = local_to_global(&b.position.frame, cylsphere.low_pt, b_scale);
+            let half_height = cylsphere.height * b_scale * 0.5;
 
             let disp = center - lowpoint;
-            let radsum = p_sphere.radius + cylsphere.radius - dereth_physics::globals::EPSILON;
+            let radsum = p_radius + cylsphere.radius * b_scale - dereth_physics::globals::EPSILON;
 
             // `CylSphere.CollidesWithSphere(pSphere, disp, radsum)`
             if disp.x * disp.x + disp.y * disp.y <= radsum * radsum
-                && p_sphere.radius - dereth_physics::globals::EPSILON + cylsphere.height * 0.5
-                    >= (cylsphere.height * 0.5 - disp.z).abs()
+                && p_radius - dereth_physics::globals::EPSILON + half_height
+                    >= (half_height - disp.z).abs()
             {
                 return true;
             }
@@ -235,32 +273,39 @@ fn is_touching(w: &World, this: PhysHandle, obj: PhysHandle) -> bool {
     false
 }
 
+/// The creature, if it is on the hotspot's landblock and touches the hotspot now.
+fn still_touching(w: &World, this: ObjectGuid, creature: ObjectGuid) -> Option<ObjectGuid> {
+    // `CurrentLandblock.GetObject(creatureGuid) as Creature`
+    let landblock = object(w, this)
+        .current_landblock
+        .expect("ACE: CurrentLandblock is null (NullReferenceException)");
+    let creature = crate::entity::landblock::get_object(w, landblock, creature, true)
+        .filter(|&g| w.objects.get(g).is_some_and(WorldObject::is_creature))?;
+
+    let (Some(ch), Some(h)) = (
+        phys_ext::physics_obj(w, creature),
+        phys_ext::physics_obj(w, this),
+    ) else {
+        panic!("ACE: PhysicsObj is null (NullReferenceException)")
+    };
+    is_touching(w, ch, h, hits_on_entering(object(w, this))).then_some(creature)
+}
+
 // ACE: Hotspot.Activate
-/// Every creature still touching the hotspot is affected; the others leave the set.
+/// Every creature still touching the hotspot is affected, unless it was as it stepped in; the
+/// others leave the set.
 fn activate(w: &mut World, this: ObjectGuid) {
     let creatures: Vec<ObjectGuid> = fields(w, this).creatures.iter().copied().collect();
     for creature_guid in creatures {
-        // `CurrentLandblock.GetObject(creatureGuid) as Creature`
-        let landblock = object(w, this)
-            .current_landblock
-            .expect("ACE: CurrentLandblock is null (NullReferenceException)");
-        let creature = crate::entity::landblock::get_object(w, landblock, creature_guid, true)
-            .filter(|&g| w.objects.get(g).is_some_and(WorldObject::is_creature));
-
         // verify current state of collision here
-        let touching = creature.is_some_and(|c| {
-            let (Some(ch), Some(h)) = (phys_ext::physics_obj(w, c), phys_ext::physics_obj(w, this))
-            else {
-                panic!("ACE: PhysicsObj is null (NullReferenceException)")
-            };
-            is_touching(w, ch, h)
-        });
-        let Some(creature) = creature.filter(|_| touching) else {
+        let Some(creature) = still_touching(w, this, creature_guid) else {
             //Console.WriteLine($"{Name} ({Guid}).OnCollideObjectEnd({creature?.Name})");
             fields_mut(w, this).creatures.remove(&creature_guid);
             continue;
         };
-        activate_creature(w, this, creature);
+        if !hits_on_entering(object(w, this)) {
+            activate_creature(w, this, creature);
+        }
     }
 }
 
@@ -422,7 +467,8 @@ fn hotspot_set_ephemeral_values(
     _env: &crate::world_objects::world_object::CtorEnv<'_>,
 ) {
     // If CycleTime is less than 1, player has a very bad time.
-    if o.cycle_time().unwrap_or(0.0) < 1.0 {
+    // DIVERGE: V-hotspot-without-a-cycle-hits-once, a cycle time of 0 stays 0.
+    if o.cycle_time().unwrap_or(0.0) < 1.0 && !hits_on_entering(o) {
         o.set_cycle_time(Some(1.0));
     }
 }

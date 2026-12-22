@@ -5427,6 +5427,15 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-common::lib::era::tests::the_end_of_retail_and_new_dereth_count_drain_resistance_after_the_cap`",
     },
     Divergence {
+        id: "V-hotspot-without-a-cycle-hits-once",
+        kind: "retail",
+        headline: "A hotspot whose cycle time is 0, such as Frore's blast of cold or a palisade's \
+                   stakes, hits a creature once as it steps in, as retail's did, and again only \
+                   after it has left. ACE raises the time to a second and hits every second.",
+        tests: "`empyrean-world::all::content::object_use::hotspot_cycle::a_hotspot_without_a_cycle_time_hits_once_for_each_step_in`, \
+                `empyrean-world::all::content::object_use::hotspot_cycle::a_hotspot_with_a_cycle_time_hits_again_each_cycle`",
+    },
+    Divergence {
         id: "V-layer-migrations",
         kind: "dereth",
         headline: "A world of layers says what becomes of a thing characters hold that a layer \
