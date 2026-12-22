@@ -3189,6 +3189,7 @@ mod launch_projectiles {
     //! The production damage path runs for players and monsters without physics or live traffic.
     use super::*;
     use empyrean_common::era::EraId;
+    use empyrean_content::WorldDatabase as _;
     use empyrean_world::world_objects::world_object::ProjectileLinks;
 
     const PROJECTILE: ObjectGuid = ObjectGuid::new(0x7000_0040);
@@ -3272,6 +3273,34 @@ mod launch_projectiles {
                 .get_creature_skill_school(school)
                 .unwrap();
         skill.current(&mut h.w, PLAYER)
+    }
+
+    /// Divergence: V-creature-drain-resistances
+    /// Martyr's Hecatomb works against the target's health drain resistance: a Crystal Golem read
+    /// from end-of-retail content takes what a target without resistance does, and with ACE's
+    /// stored number it would take nothing.
+    #[test]
+    fn a_life_projectile_hurts_a_crystal_golem() {
+        let resistance = PropertyFloat::ResistHealthDrain;
+        let stored = ContentWeenie::new(14800, "golemcrystal", WeenieType::Creature)
+            .with_float(resistance, 0.0);
+        let read = MemContent::new().weenie(stored).get_cached_weenie(14800);
+        let floats = read.unwrap().properties_float.clone().unwrap();
+        let corrected = floats.get(&resistance).copied().unwrap();
+        for (value, damage) in [(Some(0.0), 0.0), (Some(corrected), 140.0), (None, 140.0)] {
+            let mut h = fixture(MagicSchool::LifeMagic, false);
+            let fields = spell_projectile::fields_mut(&mut h.w, PROJECTILE);
+            fields.life_projectile_damage = 80;
+            let spell = Arc::make_mut(fields.spell.as_mut().unwrap().spell.as_mut().unwrap());
+            spell.e_type = Some(DamageType::Health.0.cast_unsigned());
+            spell.damage_ratio = Some(1.75);
+            if let Some(value) = value {
+                let golem = h.w.objects.get_mut(MONSTER).unwrap();
+                golem.set_property(resistance, value);
+            }
+            let seen = hit(&mut h, EraId::Eor, true);
+            assert_eq!(seen, (damage, false, false), "{value:?}");
+        }
     }
 
     #[test]

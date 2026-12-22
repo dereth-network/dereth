@@ -5404,6 +5404,18 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::physics::hub_doors::real_content::a_facility_hub_door_opened_and_closed_again_stops_a_body_alike_from_both_faces`",
     },
     Divergence {
+        id: "V-creature-drain-resistances",
+        kind: "retail",
+        headline: "A Destroyer Grievver lets a quarter of a health or mana drain through, as \
+                   retail's did, where ACE's data has 70%, and a Crystal Golem all of a health \
+                   drain, where ACE's has none, so Martyr's Hecatomb and Curse of Raven Fury hurt \
+                   it too. The content is corrected as it is read, on end-of-retail worlds only.",
+        tests: "`empyrean-content::lib::corrections::tests::two_creatures_read_with_retails_drain_resistances`, \
+                `empyrean-content::lib::corrections::tests::a_world_that_stores_another_drain_resistance_keeps_it`, \
+                `empyrean-world::all::magic::spell_effects::drain_resistance::a_destroyer_grievver_gives_little_and_a_crystal_golem_all_of_its_health_drain`, \
+                `empyrean-world::all::magic::spellcasting::launch_projectiles::a_life_projectile_hurts_a_crystal_golem`",
+    },
+    Divergence {
         id: "V-drain-resistance-after-cap",
         kind: "retail",
         headline: "At the end of retail and on New Dereth a target's drain resistance counts after \

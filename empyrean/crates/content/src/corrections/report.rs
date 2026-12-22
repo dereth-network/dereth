@@ -48,7 +48,7 @@ impl EntryState {
 }
 
 /// One weenie entry and its state.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WeenieEntry {
     pub correction: &'static WeenieCorrection,
     pub state: EntryState,
@@ -392,6 +392,7 @@ pub fn property_text(v: Value) -> String {
     }
     match v {
         Value::Int(p, _) => named("PropertyInt", p.name(), p.0),
+        Value::Float(p, _) => named("PropertyFloat", p.name(), p.0),
         Value::Bool(p, _) => named("PropertyBool", p.name(), p.0),
         Value::DataId(p, _) => named("PropertyDataId", p.name(), p.0),
         Value::EmoteScript(a, _) => format!("emote set {} action {} script", a.emote_set, a.order),
@@ -409,6 +410,7 @@ pub fn property_text(v: Value) -> String {
 pub fn value_text(v: Value) -> String {
     match v {
         Value::Int(_, Some(x)) => format!("{x} (0x{x:X})"),
+        Value::Float(_, Some(x)) => x.to_string(),
         Value::Bool(_, Some(x)) => x.to_string(),
         Value::DataId(_, Some(x)) => format!("0x{x:08X}"),
         #[allow(clippy::cast_sign_loss)]
@@ -420,6 +422,7 @@ pub fn value_text(v: Value) -> String {
             .collect::<Vec<_>>()
             .join(","),
         Value::Int(_, None)
+        | Value::Float(_, None)
         | Value::Bool(_, None)
         | Value::DataId(_, None)
         | Value::EmoteScript(_, None)

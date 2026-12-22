@@ -41,13 +41,13 @@
 
 use empyrean_common::era::EraId;
 use empyrean_entity::enums::{
-    MotionCommand, PlayScript, PropertyBool, PropertyDataId, PropertyInt, Skill,
+    MotionCommand, PlayScript, PropertyBool, PropertyDataId, PropertyFloat, PropertyInt, Skill,
     SkillAdvancementClass, WeenieType,
 };
 
 use crate::models::world::{
     Spell, Weenie, WeeniePropertiesBool, WeeniePropertiesDID, WeeniePropertiesEmoteAction,
-    WeeniePropertiesInt, WeeniePropertiesSkill,
+    WeeniePropertiesFloat, WeeniePropertiesInt, WeeniePropertiesSkill,
 };
 use crate::pack::TableId;
 use crate::world_database::WorldDatabaseBase;
@@ -58,9 +58,10 @@ pub mod deception;
 pub mod report;
 
 /// A property value in a correction. `None` is "no row".
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Value {
     Int(PropertyInt, Option<i32>),
+    Float(PropertyFloat, Option<f64>),
     Bool(PropertyBool, Option<bool>),
     DataId(PropertyDataId, Option<u32>),
     /// The script (`PScript`) of one emote action; `None` is an action with no script.
@@ -105,7 +106,7 @@ pub struct EmoteAction {
 }
 
 /// One corrected weenie property.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WeenieCorrection {
     pub weenie_class_id: u32,
     /// The property and the value the dump stores.
@@ -128,6 +129,24 @@ const AFTER_IMPACT: i32 = 0x0012_0034;
 const PROJECTILE_STATE: &str = "retail captures: projectile-physics-state";
 
 const DRAIN_SHARE: &str = "retail captures: drain-share";
+
+const CREATURE_DRAIN_RESISTANCES: &str = "retail captures: creature-drain-resistances";
+
+/// The part of a drain a creature lets through, where retail's differed from the dump's.
+const fn drain_resistance(
+    weenie_class_id: u32,
+    p: PropertyFloat,
+    stored: f64,
+    corrected: f64,
+) -> WeenieCorrection {
+    WeenieCorrection {
+        weenie_class_id,
+        stored: Value::Float(p, Some(stored)),
+        corrected: Value::Float(p, Some(corrected)),
+        divergence: "V-creature-drain-resistances",
+        evidence: CREATURE_DRAIN_RESISTANCES,
+    }
+}
 
 const fn in_flight(weenie_class_id: u32) -> WeenieCorrection {
     WeenieCorrection {
@@ -201,6 +220,13 @@ const fn taunt_script(weenie_class_id: u32, emote_set: u32) -> WeenieCorrection 
 /// Every individually written correction, in class id order. [`weenie_corrections`] adds the
 /// data tables' entries.
 pub const WEENIE_CORRECTIONS: &[WeenieCorrection] = &[
+    // Destroyer Grievver: Drain Health I gave 15 of its 60 in three sessions, and one Drain Mana I
+    // gave 15. Its stamina was never seen drained and stays.
+    drain_resistance(7982, PropertyFloat::ResistHealthDrain, 0.7, 0.25),
+    drain_resistance(7982, PropertyFloat::ResistManaDrain, 0.7, 0.25),
+    // Crystal Golem: Drain Health II gave its whole 80, and Martyr's Hecatomb did it full damage, 28
+    // hits of 28. Its stamina and mana were never seen drained and stay.
+    drain_resistance(14800, PropertyFloat::ResistHealthDrain, 0.0, 1.0),
     // Items the dump types wrongly: retail created each of these with one ItemType throughout
     // the captures (a census of every CreateObject). The Brewmaster's Bible pieces carry a bit
     // no client ItemType names, and no object retail created carried it.
@@ -431,6 +457,13 @@ fn int_row(w: &Weenie, p: PropertyInt) -> Option<i32> {
         .map(|r| r.value)
 }
 
+fn float_row(w: &Weenie, p: PropertyFloat) -> Option<f64> {
+    w.weenie_properties_float
+        .iter()
+        .find(|r| r.r#type == p.0)
+        .map(|r| r.value)
+}
+
 fn bool_row(w: &Weenie, p: PropertyBool) -> Option<bool> {
     w.weenie_properties_bool
         .iter()
@@ -485,6 +518,7 @@ fn emote_action_mut(w: &mut Weenie, a: EmoteAction) -> Option<&mut WeeniePropert
 fn holds(w: &Weenie, v: Value) -> bool {
     match v {
         Value::Int(p, want) => int_row(w, p) == want,
+        Value::Float(p, want) => float_row(w, p) == want,
         Value::Bool(p, want) => bool_row(w, p) == want,
         Value::DataId(p, want) => did_row(w, p) == want,
         Value::EmoteScript(a, want) => emote_action(w, a).is_some_and(|r| r.p_script == want),
@@ -501,6 +535,20 @@ fn set(w: &mut Weenie, v: Value) {
             match (rows.iter_mut().find(|r| r.r#type == p.0), value) {
                 (Some(r), Some(value)) => r.value = value,
                 (None, Some(value)) => rows.push(WeeniePropertiesInt {
+                    id: 0,
+                    object_id,
+                    r#type: p.0,
+                    value,
+                }),
+                (_, None) => rows.retain(|r| r.r#type != p.0),
+            }
+            rows.sort_by_key(|r| r.r#type);
+        }
+        Value::Float(p, value) => {
+            let rows = &mut w.weenie_properties_float;
+            match (rows.iter_mut().find(|r| r.r#type == p.0), value) {
+                (Some(r), Some(value)) => r.value = value,
+                (None, Some(value)) => rows.push(WeeniePropertiesFloat {
                     id: 0,
                     object_id,
                     r#type: p.0,
@@ -887,6 +935,7 @@ pub fn stale_corrections(w: &Weenie) -> Vec<&'static WeenieCorrection> {
 pub fn current(w: &Weenie, v: Value) -> Option<Value> {
     Some(match v {
         Value::Int(p, _) => Value::Int(p, int_row(w, p)),
+        Value::Float(p, _) => Value::Float(p, float_row(w, p)),
         Value::Bool(p, _) => Value::Bool(p, bool_row(w, p)),
         Value::DataId(p, _) => Value::DataId(p, did_row(w, p)),
         Value::EmoteScript(a, _) => Value::EmoteScript(a, emote_action(w, a)?.p_script),
@@ -906,6 +955,7 @@ fn opt_text<T: std::fmt::Display>(v: Option<T>) -> String {
 fn canonical_value(v: Value) -> String {
     match v {
         Value::Int(p, x) => format!("int {} {}", p.0, opt_text(x)),
+        Value::Float(p, x) => format!("float {} {}", p.0, opt_text(x)),
         Value::Bool(p, x) => format!("bool {} {}", p.0, opt_text(x)),
         Value::DataId(p, x) => format!("did {} {}", p.0, opt_text(x)),
         Value::EmoteScript(a, x) => {
@@ -1154,6 +1204,59 @@ mod tests {
         assert!(SPELL_CORRECTIONS
             .windows(2)
             .all(|p| p[0].spell_id < p[1].spell_id));
+    }
+
+    /// A creature with the three drain resistances (health, stamina, mana) stored as given.
+    fn resisting(class: u32, stored: [f64; 3]) -> Weenie {
+        DRAINS.into_iter().zip(stored).fold(
+            Weenie::new(class, "creature", WeenieType::Creature),
+            |w, (p, value)| w.with_float(p, value),
+        )
+    }
+
+    const DRAINS: [PropertyFloat; 3] = [
+        PropertyFloat::ResistHealthDrain,
+        PropertyFloat::ResistStaminaDrain,
+        PropertyFloat::ResistManaDrain,
+    ];
+
+    fn drains(w: &Weenie) -> [Option<f64>; 3] {
+        DRAINS.map(|p| float_row(w, p))
+    }
+
+    /// Divergence: V-creature-drain-resistances
+    /// On end-of-retail content a Destroyer Grievver lets a quarter of a health or mana drain
+    /// through, and a Crystal Golem all of a health drain. What retail was not seen draining stays
+    /// as stored, and so does another class with the same numbers.
+    #[test]
+    fn two_creatures_read_with_retails_drain_resistances() {
+        for (class, stored, read) in [
+            (7982, [0.7; 3], [0.25, 0.7, 0.25]),
+            (14800, [0.0; 3], [1.0, 0.0, 0.0]),
+            (7981, [0.7; 3], [0.7; 3]),
+            (14801, [0.0; 3], [0.0; 3]),
+        ] {
+            let db = crate::MemContent::new().weenie(resisting(class, stored));
+            let w = crate::WorldDatabase::get_weenie(&db, class).expect("the creature");
+            assert_eq!(drains(&w), read.map(Some), "{class}");
+        }
+    }
+
+    /// Divergence: V-creature-drain-resistances
+    /// A world of another era keeps the resistances it stores, and an end-of-retail world keeps any
+    /// but the one the correction names.
+    #[test]
+    fn a_world_that_stores_another_drain_resistance_keeps_it() {
+        for (class, stored) in [(7982, [0.7; 3]), (14800, [0.0; 3])] {
+            for era in [EraId::Launch, EraId::Infiltration, EraId::NewDereth] {
+                let mut w = resisting(class, stored);
+                assert_eq!(apply_for(&mut w, era), 0, "{class} in {era:?}");
+                assert_eq!(drains(&w), stored.map(Some), "{class} in {era:?}");
+            }
+            let mut own = resisting(class, [0.5; 3]);
+            assert_eq!(apply_for(&mut own, EraId::Eor), 0, "{class}");
+            assert_eq!(drains(&own), [Some(0.5); 3], "{class}");
+        }
     }
 
     /// Divergence: V-stamina-and-mana-drain-share
@@ -1976,6 +2079,7 @@ mod tests {
             assert!(c.divergence.starts_with('V') && !c.evidence.is_empty());
             let same_property = match (c.stored, c.corrected) {
                 (Value::Int(a, _), Value::Int(b, _)) => a == b,
+                (Value::Float(a, _), Value::Float(b, _)) => a == b,
                 (Value::Bool(a, _), Value::Bool(b, _)) => a == b,
                 (Value::DataId(a, _), Value::DataId(b, _)) => a == b,
                 (Value::EmoteScript(a, _), Value::EmoteScript(b, _)) => a == b,

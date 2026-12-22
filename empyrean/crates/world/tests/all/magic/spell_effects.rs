@@ -2192,6 +2192,9 @@ mod drain_resistance {
     use super::*;
     use empyrean_common::era::{EraExt as _, EraId, EraRules};
     use empyrean_common::world_rules::{Setting, WorldRules};
+    use empyrean_content::models::world::Weenie;
+    use empyrean_content::WorldDatabase as _;
+    use empyrean_entity::enums::WeenieType;
 
     const VITALS: [PropertyAttribute2nd; 3] = [
         PropertyAttribute2nd::MaxHealth,
@@ -2363,6 +2366,35 @@ mod drain_resistance {
         for (room, gain) in [(57, 14), (55, 13), (44, 11), (43, 10), (21, 5)] {
             let seen = drained(&mut w, (PLAYER, MONSTER), health, I, 465, room);
             assert_eq!(seen.1, gain, "room {room}");
+        }
+    }
+
+    /// Divergence: V-creature-drain-resistances
+    /// Read from end-of-retail content, a Destroyer Grievver gives 15 to Drain Health I and to
+    /// Drain Mana I, and a Crystal Golem the whole 80 of Drain Health II.
+    #[test]
+    fn a_destroyer_grievver_gives_little_and_a_crystal_golem_all_of_its_health_drain() {
+        let health = (
+            PropertyAttribute2nd::MaxHealth,
+            PropertyFloat::ResistHealthDrain,
+        );
+        let mana = (
+            PropertyAttribute2nd::MaxMana,
+            PropertyFloat::ResistManaDrain,
+        );
+        for (class, stored, (vital, resistance), level, gain) in [
+            (7982, 0.7, health, I, 15),
+            (7982, 0.7, mana, I, 15),
+            (14800, 0.0, health, II, 80),
+        ] {
+            let row =
+                Weenie::new(class, "creature", WeenieType::Creature).with_float(resistance, stored);
+            let read = MemContent::new().weenie(row).get_cached_weenie(class);
+            let floats = read.unwrap().properties_float.clone().unwrap();
+            let mut w = eor();
+            resist(&mut w, vital, floats.get(&resistance).copied().unwrap());
+            let seen = drained(&mut w, (PLAYER, MONSTER), vital, level, 18_000, 900);
+            assert_eq!(seen.1, gain, "{class} {vital:?}");
         }
     }
 
