@@ -37,6 +37,11 @@ pub trait GameView: std::fmt::Debug {
     fn name(&self, _id: ObjectId) -> Option<&str> {
         None
     }
+    /// The line that names `id` while it is selected: a stack counted and in the plural, the
+    /// player's own coins with how many there are in all, anything else as [`Self::name`] has it.
+    fn selected_name(&self, id: ObjectId) -> Option<String> {
+        self.name(id).map(str::to_owned)
+    }
     fn icon(&self, _id: ObjectId) -> Option<DataId> {
         None
     }
@@ -650,8 +655,8 @@ pub trait GameView: std::fmt::Debug {
 
     /// The object's plural name, which item lists request for a stack.
     ///
-    /// The client falls back to the object's name when the plural buffer is empty (length 1, i.e.
-    /// the terminator alone), so `None` here means "use [`Self::name`]" and not "no name".
+    /// A stack whose description names no plural has one made from its name (`Pyreal`, `Pyreals`),
+    /// so `None` here means "use [`Self::name`]" and not "no name".
     fn plural_name(&self, _id: ObjectId) -> Option<&str> {
         None
     }

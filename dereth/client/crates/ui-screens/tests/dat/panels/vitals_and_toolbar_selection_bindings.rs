@@ -206,6 +206,51 @@ impl GameView for Selected {
     }
 }
 
+/// One selected stack of arrows, of as many as `count` says.
+#[derive(Debug)]
+struct Stack {
+    count: std::cell::Cell<u32>,
+}
+
+impl GameView for Stack {
+    fn selection(&self) -> Option<ObjectId> {
+        Some(TARGET)
+    }
+    fn name(&self, _: ObjectId) -> Option<&str> {
+        Some("Arrow")
+    }
+    fn selected_name(&self, id: ObjectId) -> Option<String> {
+        (id == TARGET).then(|| format!("{} Arrows", self.count.get()))
+    }
+}
+
+/// Behaviour: toolbar.selection.a-stack-is-counted-and-the-players-coins-are-totaled
+/// The line is what the view says of the selection, and it follows the stack while the selection
+/// stays: arrows shot are arrows gone from it.
+#[test]
+fn the_selected_line_follows_the_stack_while_it_stays_selected() {
+    let (mut ui, mut s) = gameplay();
+    let name = s.toolbar_children.get("sel_object_name").expect("bound");
+    let view = Stack {
+        count: std::cell::Cell::new(25),
+    };
+    s.update_toolbar_selection(&mut ui, &view);
+    assert_eq!(text_of(&mut ui, name), "25 Arrows");
+    view.count.set(24);
+    s.update_toolbar_selection(&mut ui, &view);
+    assert_eq!(text_of(&mut ui, name), "24 Arrows");
+    let nothing = Selected {
+        selection: None,
+        meters: (None, None),
+    };
+    s.update_toolbar_selection(&mut ui, &nothing);
+    assert_eq!(
+        text_of(&mut ui, name),
+        "",
+        "nothing selected, nothing named"
+    );
+}
+
 /// Behaviour: toolbar.selection.the-four-selection-children-are-bound-and-driven
 /// **Group 2, this build's half — the station the `LAYOUT` entries cite.**
 ///

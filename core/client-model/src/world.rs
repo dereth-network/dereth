@@ -1765,6 +1765,34 @@ impl World {
         false
     }
 
+    /// What the selected-object line calls `item`: a stack is counted and named in the plural
+    /// (`25 Arrows`), and coins the player carries, a single one too, are followed by how many the
+    /// player has in all (`250 Pyreals (of 1200)`). Anything else is its name alone.
+    ///
+    /// `material_name` is the word of the item's material, as [`Weenie::display_name`] takes it.
+    /// `None` for an object the client does not know, or one with no name.
+    ///
+    /// [`Weenie::display_name`]: crate::weenie::Weenie::display_name
+    #[must_use]
+    pub fn selected_name(&self, item: ObjectId, material_name: Option<&str>) -> Option<String> {
+        let w = self.weenie(item)?;
+        let name = w.display_name(crate::weenie::NameType::Appropriate, material_name);
+        if name.is_empty() {
+            return None;
+        }
+        let stack = w.pwd.stack_size.unwrap_or(0);
+        if w.pwd.wcid == crate::housing::COINSTACK_WCID && self.is_owned_by_player(item) {
+            let total = self
+                .player_qualities()
+                .map_or(0, |q| q.inq_int(crate::vendor::COIN_VALUE));
+            Some(format!("{stack} {name} (of {total})"))
+        } else if stack > 1 {
+            Some(format!("{stack} {name}"))
+        } else {
+            Some(name)
+        }
+    }
+
     /// Test whether an object belongs to the local player.
     #[must_use]
     pub fn is_owned_by_player(&self, item: ObjectId) -> bool {
@@ -2439,6 +2467,47 @@ mod tests {
                 ..PublicWeenieDesc::default()
             },
         }
+    }
+
+    /// Behaviour: toolbar.selection.a-stack-is-counted-and-the-players-coins-are-totaled
+    #[test]
+    fn the_selected_line_counts_a_stack_and_totals_the_coins_the_player_carries() {
+        const PLAYER: ObjectId = ObjectId(0x5000_0001);
+        const PACK: ObjectId = ObjectId(0x8000_0010);
+        const ITEM: ObjectId = ObjectId(0x8000_0011);
+        let line = |wcid: u32, stack: Option<u16>, plural: Option<&str>, holder: ObjectId| {
+            let mut w = World::new();
+            w.set_player(PLAYER);
+            let mut player = Weenie::new(PLAYER);
+            let mut qualities = Qualities::new();
+            qualities.ints = Some([(crate::vendor::COIN_VALUE, 1200)].into());
+            player.qualities = Some(qualities);
+            w.tables.weenies.insert(PLAYER, player);
+            let mut pack = Weenie::new(PACK);
+            pack.pwd.container_id = Some(PLAYER);
+            w.tables.weenies.insert(PACK, pack);
+            let mut item = Weenie::new(ITEM);
+            item.pwd.wcid = wcid;
+            item.pwd.name = if wcid == 273 { "Pyreal" } else { "Arrow" }.into();
+            item.pwd.plural_name = plural.map(str::to_owned);
+            item.pwd.stack_size = stack;
+            item.pwd.container_id = Some(holder);
+            w.tables.weenies.insert(ITEM, item);
+            w.selected_name(ITEM, None).expect("it has a name")
+        };
+        let chest = ObjectId(0x7000_0001);
+        // Coins: the player's, a single one and one stack of several among them, and a chest's.
+        let coins = |stack, holder| line(273, Some(stack), Some("Pyreals"), holder);
+        assert_eq!(coins(250, PLAYER), "250 Pyreals (of 1200)");
+        assert_eq!(coins(250, PACK), "250 Pyreals (of 1200)", "in a side pack");
+        assert_eq!(coins(1, PLAYER), "1 Pyreal (of 1200)");
+        assert_eq!(coins(250, chest), "250 Pyreals");
+        assert_eq!(coins(1, chest), "Pyreal");
+        // Anything else is counted when there is more than one of it.
+        assert_eq!(line(300, Some(25), None, PLAYER), "25 Arrows");
+        assert_eq!(line(300, Some(1), None, PLAYER), "Arrow");
+        assert_eq!(line(300, None, None, PLAYER), "Arrow");
+        assert_eq!(World::new().selected_name(ITEM, None), None);
     }
 
     /// Both quality-update paths clamp a received current vital to the object's own computed

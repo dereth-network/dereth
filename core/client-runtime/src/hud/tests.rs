@@ -697,6 +697,51 @@ fn where_an_item_can_be_worn_reaches_the_interface_live_and_in_a_snapshot() {
     assert_eq!(captured.equip_locations(sword), 0x0010_0000);
 }
 
+/// Behaviour: toolbar.selection.a-stack-is-counted-and-the-players-coins-are-totaled
+/// An interface reads the line live and in a snapshot, with the item's material in it, and a stack
+/// the server gave no plural has one in the item lists too.
+#[test]
+fn a_selected_stack_reads_counted_and_in_the_plural_live_and_in_a_snapshot() {
+    use dereth_client_contract::snapshot::GameSnapshot;
+    use dereth_client_model::{Weenie, World};
+    let (arrows, bars, sword) = (ObjectId(7), ObjectId(8), ObjectId(9));
+    let mut world = World::new();
+    let mut put = |id, name: &str, stack, material| {
+        let mut w = Weenie::new(id);
+        w.pwd.name = name.into();
+        w.pwd.stack_size = stack;
+        w.pwd.material_type = material;
+        world.tables.weenies.insert(id, w);
+    };
+    put(arrows, "Arrow", Some(25), None);
+    put(bars, "Bar", Some(3), Some(57));
+    put(sword, "Sword", None, None);
+    world.selected = Some(arrows);
+    let mut hud = Hud::new();
+    hud.material_names = Some(dereth_assets::DidMapper {
+        id: dereth_primitives::DataId(0x2200_0001),
+        enum_to_id: Vec::new(),
+        enum_to_name: vec![(57, "Bronze".to_owned())],
+        enum_to_id_internal: Vec::new(),
+        enum_to_name_internal: Vec::new(),
+    });
+    hud.refresh_display_names(&world);
+    let view = HudView {
+        hud: &hud,
+        world: &world,
+    };
+    let line = |id| view.selected_name(id);
+    assert_eq!(line(arrows).as_deref(), Some("25 Arrows"));
+    assert_eq!(line(bars).as_deref(), Some("3 Bronze Bars"));
+    assert_eq!(line(sword).as_deref(), Some("Sword"));
+    assert_eq!(line(ObjectId(99)), None);
+    assert_eq!(view.name(arrows), Some("Arrow"), "the name alone");
+    assert_eq!(view.plural_name(arrows), Some("Arrows"));
+    assert_eq!(view.plural_name(sword), None);
+    let captured = GameSnapshot::from_view(&view);
+    assert_eq!(captured.selected_name(arrows).as_deref(), Some("25 Arrows"));
+}
+
 /// Behaviour: none (what an interface reads to leave dropping and giving out for an attuned item).
 #[test]
 fn an_appraised_attuned_item_reads_as_attuned_live_and_in_a_snapshot() {

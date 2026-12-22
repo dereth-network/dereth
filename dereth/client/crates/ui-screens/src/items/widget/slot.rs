@@ -779,8 +779,9 @@ impl ItemSlot {
     ///
     /// The format is `"%d %s"` — *count then name*, no brackets.
     ///
-    /// `NAME_PLURAL` takes the plural name and falls back to the name when that buffer is empty
-    /// in the object-name read, which is what `plural` being `None` means.
+    /// `NAME_PLURAL` takes the plural name, or one made from the name when that buffer is empty;
+    /// the view hands over either ([`crate::view::GameView::plural_name`]), and the name stands in
+    /// where it has none.
     ///
     /// # This is the line that makes a slot hit-testable, and it must not be the only one
     ///
@@ -1109,8 +1110,7 @@ pub struct SlotInfo {
 
 /// The client's empty-buffer convention, as **one expression for the whole crate**.
 ///
-/// The client answers `NAME_PLURAL` from the plural name and falls
-/// back to the name when that buffer holds only its terminator, so an empty plural means *use the
+/// A name's buffer that holds only its terminator is no name, so an empty plural means *use the
 /// singular* — never *the plural is the empty string*.
 ///
 /// **Three call sites in this crate have to agree, and two of them are the two halves of one

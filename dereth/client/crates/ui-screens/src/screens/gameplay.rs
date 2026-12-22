@@ -768,6 +768,8 @@ pub struct GamePlayScreen {
     /// copy on `dereth_client_shell::hud::Hud`, so the client's one selection edge is one edge and the
     /// two halves cannot disagree.
     last_selection: Option<Option<ObjectId>>,
+    /// What the selected object's name line says ([`GameView::selected_name`]).
+    selection_label: String,
     /// The current selection **as the input-dispatch boundary last supplied it** — a
     /// different client value from [`Self::last_selection`], which is the toolbar's stored
     /// selected-object id.
@@ -2491,6 +2493,21 @@ impl GamePlayScreen {
         // This screen's own "has never been asked" state, which the client does not have because
         // its member starts at 0 rather than at "unset".
         let readout = self.last_selection != Some(sel);
+        // The name line counts a stack and the player's coins, so it is written again whenever
+        // what it says changes, not only with the selection.
+        let label = sel
+            .and_then(|id| view.selected_name(id))
+            .unwrap_or_default();
+        if readout || label != self.selection_label {
+            if let Some(t) = self
+                .toolbar_children
+                .get("sel_object_name")
+                .and_then(|h| ui.text_element_mut(h))
+            {
+                t.set_text(&label);
+            }
+            self.selection_label = label;
+        }
         if !readout && !reseed {
             return ToolbarSelection {
                 wrote: false,
@@ -2523,25 +2540,12 @@ impl GamePlayScreen {
                 // `set_visible(false)`. State zero supplies the empty field's authored background.
                 ui.set_state(h, dereth_ui::StateId(0));
             }
-            if let Some(h) = self.toolbar_children.get("sel_object_name") {
-                if let Some(t) = ui.text_element_mut(h) {
-                    t.set_text("");
-                }
-            }
-            if let Some(id) = sel {
-                if let Some(h) = self.toolbar_children.get("sel_object_name") {
-                    let name = view.name(id).unwrap_or_default().to_string();
-                    if let Some(t) = ui.text_element_mut(h) {
-                        t.set_text(&name);
-                    }
-                }
-                // **No meter write here.** The selection-changed handler never writes either meter:
-                // on the edge it *hides* them (below), and the only writers in the whole client are
-                // the update-object-health and update-item-mana notices, which are
-                // [`Self::update_selected_meters`]. Filling both meters here from
-                // `GameView::vital(selected)` — the object table's qualities — would write **0.0**
-                // on every selection of a remote creature, because the shard never sends those.
-            }
+            // **No meter write here.** The selection-changed handler never writes either meter:
+            // on the edge it *hides* them (below), and the only writers in the whole client are
+            // the update-object-health and update-item-mana notices, which are
+            // [`Self::update_selected_meters`]. Filling both meters here from
+            // `GameView::vital(selected)` — the object table's qualities — would write **0.0**
+            // on every selection of a remote creature, because the shard never sends those.
         }
 
         // **The edge block's clear, which is the selection-changed handler's first act.** If the

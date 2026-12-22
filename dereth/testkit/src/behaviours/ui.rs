@@ -864,6 +864,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "toolbar.selection.a-stack-is-counted-and-the-players-coins-are-totaled",
+        says: "The selected object's line counts a stack and names it in the plural (\"25 \
+               Arrows\"), and coins the player carries, even a single one, are followed by all the \
+               player has (\"250 Pyreals (of 1200)\"). Anything else is its name alone.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-TOOLBAR-SELECTED-NAME"),
+        station: "dereth-client-model::lib::world::tests::the_selected_line_counts_a_stack_and_totals_the_coins_the_player_carries",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "toolbar.selection.the-four-selection-children-are-bound-and-driven",
         says: "Selecting a creature writes its name into the toolbar's selected-object field, and \
                reports of its health and mana show the two small meters under the name and fill \

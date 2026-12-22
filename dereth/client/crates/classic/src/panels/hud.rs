@@ -313,7 +313,8 @@ fn selected_object(f: &mut PanelFrame, c: &Context<'_>, x: i32, y: i32, draft: O
         name_rect,
         c.game
             .selected_object()
-            .and_then(|o| c.game.name(o))
+            .and_then(|o| c.game.selected_name(o))
+            .as_deref()
             .unwrap_or(""),
         "14-6",
         INK,
@@ -2230,6 +2231,39 @@ mod tests {
                 Vital::Mana => (0, 100),
             })
         }
+    }
+    /// The selection's line is what the game calls the selected object: a stack with its count.
+    #[test]
+    fn the_selected_object_is_named_with_its_count() {
+        #[derive(Debug)]
+        struct Arrows;
+        impl GameView for Arrows {
+            fn selected_object(&self) -> Option<ObjectId> {
+                Some(ObjectId(7))
+            }
+            fn name(&self, _: ObjectId) -> Option<&str> {
+                Some("Arrow")
+            }
+            fn selected_name(&self, id: ObjectId) -> Option<String> {
+                (id == ObjectId(7)).then(|| "25 Arrows".to_owned())
+            }
+        }
+        let resources = crate::resources::Resources::default();
+        let state = ClassicState::default();
+        let (p, k, s) = Default::default();
+        let c = context(&resources, &Arrows, &state, &p, &k, &s);
+        let mut f = PanelFrame::new(320, 100);
+        selected_object(&mut f, &c, 0, 0, None);
+        let texts: Vec<&str> = f
+            .screen
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                Command::TextBox { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, ["25 Arrows"]);
     }
     fn context<'a>(
         resources: &'a crate::resources::Resources,

@@ -232,10 +232,8 @@ pub struct DisplayName {
     raw_plural: Option<String>,
     /// The object-name query's singular form.
     pub singular: String,
-    /// The object-name query's plural form, and `None` when the object has no `_plural_name` --
-    /// which is the condition `GameView::plural_name` has always answered `None` for, kept exactly
-    /// so the widget's stack-name fallback does not move.
-    pub plural: Option<String>,
+    /// The object-name query's plural form: `_plural_name`, or one made from the name.
+    pub plural: String,
 }
 
 impl DisplayName {
@@ -253,20 +251,17 @@ impl DisplayName {
             raw: w.pwd.name.clone(),
             raw_plural: w.pwd.plural_name.clone(),
             singular: w.display_name(NameType::Singular, name),
-            plural: w
-                .pwd
-                .plural_name
-                .as_deref()
-                .filter(|p| !p.is_empty())
-                .map(|_| w.display_name(NameType::Plural, name)),
+            plural: w.display_name(NameType::Plural, name),
         }
     }
 
-    /// Whether an object needs an entry at all -- the two arms of the object-name query that can
-    /// change the string. Everything else reads `pwd._name` straight off the weenie and allocates
-    /// nothing.
+    /// Whether an object needs an entry at all -- the arms of the object-name query that can
+    /// change the string, and a stack whose plural has to be made. Everything else reads
+    /// `pwd._name` straight off the weenie and allocates nothing.
     fn wanted(w: &dereth_client_model::weenie::Weenie) -> bool {
         w.pwd.material_type.unwrap_or(0) as i32 > 0
+            || (w.pwd.stack_size.unwrap_or(0) > 1
+                && w.pwd.plural_name.as_deref().is_none_or(str::is_empty))
             || (w.pwd.bitfield & dereth_rules::weenie::bitfield::HIDDEN_ADMIN != 0
                 && w.pwd.name.starts_with('+'))
     }

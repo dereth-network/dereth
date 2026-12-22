@@ -18,6 +18,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - AC1999: fixed snow and other patched art disappearing; the patch downloads once more.
 - AC1999: newly bought items can be used and counted.
 - Fixed corpses sometimes standing up as if alive.
+- Selecting a stack shows its plural name, and your total for coins.
 
 ## 0.5.9 (2026-12-21)
 

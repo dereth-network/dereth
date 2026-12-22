@@ -1024,7 +1024,7 @@ pub fn target_of(
     Target {
         look: Some(item_of(view, id)),
         id,
-        name: view.name(id).unwrap_or_default().to_owned(),
+        name: view.selected_name(id).unwrap_or_default(),
         relation,
         health: None,
         level: view
@@ -1148,6 +1148,26 @@ mod tests {
             )
         );
         assert_eq!(t.health, None, "the selection's health is not its own");
+    }
+
+    /// The target bar counts a stack; its picture and its menu, which show the count themselves,
+    /// go by the item's name.
+    #[test]
+    fn a_stack_on_the_target_bar_is_counted_and_its_tile_is_named_plainly() {
+        use dereth_primitives::ObjectId;
+        #[derive(Debug)]
+        struct View;
+        impl GameView for View {
+            fn name(&self, _: ObjectId) -> Option<&str> {
+                Some("Arrow")
+            }
+            fn selected_name(&self, _: ObjectId) -> Option<String> {
+                Some("25 Arrows".to_owned())
+            }
+        }
+        let t = target_of(&View, ObjectId(0x8000_0077));
+        assert_eq!(t.name, "25 Arrows");
+        assert_eq!(t.look.expect("a tile").name, "Arrow");
     }
 
     #[test]

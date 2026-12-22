@@ -365,9 +365,11 @@ impl Windows {
     /// Open the item menu on the selection in the world, hanging from `at` (where it stands on
     /// screen), or a little right of the middle of the screen where that is not known.
     pub fn open_world_menu(&mut self, target: &crate::ui::game::Target, at: Option<(f32, f32)>) {
-        let mut item = target.look.clone().unwrap_or_default();
+        let mut item = target.look.clone().unwrap_or_else(|| Item {
+            name: target.name.clone(),
+            ..Item::default()
+        });
         item.id = target.id;
-        item.name.clone_from(&target.name);
         self.item_menu = Some(ItemMenu {
             item,
             at: at.map_or_else(Rect::default, |(x, y)| {

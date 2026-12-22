@@ -76,14 +76,20 @@ impl GameView for HudView<'_> {
     /// retail draws. See [`Hud::refresh_display_names`] for why the answer is cached.
     ///
     /// The `NAME_APPROPRIATE` fork is not here: this seam hands out the singular and the plural
-    /// separately ([`Self::plural_name`]) and the widget picks by stack size, moving that test one
-    /// level out.
+    /// separately ([`Self::plural_name`]) and an item list's widget picks by stack size, moving
+    /// that test one level out. The selected object's line is [`Self::selected_name`], whole.
     fn name(&self, id: ObjectId) -> Option<&str> {
         if let Some(d) = self.hud.display_names.get(&id) {
             return (!d.singular.is_empty()).then_some(d.singular.as_str());
         }
         let n = self.world.weenie(id)?.pwd.name.as_str();
         (!n.is_empty()).then_some(n)
+    }
+
+    fn selected_name(&self, id: ObjectId) -> Option<String> {
+        let material = self.world.weenie(id)?.pwd.material_type.unwrap_or(0);
+        let material = material_name_of(self.hud.material_names.as_ref(), material);
+        self.world.selected_name(id, material.as_deref())
     }
 
     /// The Book panel's whole model, and the title the open-book handler's tail composes.
@@ -726,14 +732,14 @@ impl GameView for HudView<'_> {
             .cooldown_held(cooldown_id + 0x8000, dereth_primitives::LocalTime(now))
     }
 
-    /// The plural-name query with flag 0 returns the stored `_plural_name`,
-    /// with the material prefix, applied to singular and plural names alike.
+    /// The plural-name query with flag 0: the stored `_plural_name`, or one made from the name
+    /// where there is none, with the material prefix, applied to singular and plural names alike.
     ///
-    /// `None` still means "no `_plural_name`", which is the condition the widget's fallback keys
-    /// on; the cached row carries `None` in exactly that case, so a cache hit cannot invent one.
+    /// Only a stack is asked for its plural, so only a stack with no `_plural_name` has a cached
+    /// row to make one in; for a single object with none this is `None`.
     fn plural_name(&self, id: ObjectId) -> Option<&str> {
         if let Some(d) = self.hud.display_names.get(&id) {
-            return d.plural.as_deref();
+            return (!d.plural.is_empty()).then_some(d.plural.as_str());
         }
         let n = self.world.weenie(id)?.pwd.plural_name.as_deref()?;
         (!n.is_empty()).then_some(n)
