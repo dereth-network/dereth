@@ -34,6 +34,9 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 [dev-dependencies]
 # The whole exchange through the later protocol's real client transport.
 empyrean-net = { workspace = true, features = ["testing"] }
+# What the client makes of the messages: its own objects and inventory.
+dereth-client-net.workspace = true
+dereth-client-runtime.workspace = true
 
 [lints.rust]
 unsafe_code = "forbid"

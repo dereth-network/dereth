@@ -41,6 +41,7 @@ use dereth_protocol::{
         MiscPortalStorm, MiscPortalStormBrewing, MiscPortalStormImminent, MiscPortalStormSubsided,
     },
     types::qualities::{Attribute, Enchantment, SecondaryAttribute, Skill},
+    types::weeniedesc::header,
     write_blob, Opcode, OrderedEventHeader, Reader, Writer,
 };
 use empyrean_net::{GameMessageGroup, OutboundMessage};
@@ -64,6 +65,11 @@ const LINE_TELL: u32 = 3;
 const STACK_SIZE_INT: u32 = 12;
 /// `ITEM_TYPE` of a spell component.
 const SPELL_COMPONENT_TYPE: u32 = 0x1000;
+/// An item goes into a container; an item is worn or wielded; an item is dropped. The item's id
+/// comes first in each, and the container's second in the first.
+const ITEM_PUT_IN_CONTAINER: u32 = 0x0022;
+const ITEM_WORN: u32 = 0x0023;
+const ITEM_DROPPED: u32 = 0x019A;
 /// Chat type of a system line.
 pub const SYSTEM_TEXT: u32 = 0;
 
@@ -127,6 +133,8 @@ pub struct Down {
     stamps: HashMap<ObjectId, u32>,
     sequences: HashMap<(u32, u32), u8>,
     created: HashSet<ObjectId>,
+    /// The container each item was put in before the server had made it known.
+    placed: HashMap<ObjectId, ObjectId>,
     /// The last event stamp taken from the server, per object.
     upstream_stamps: BTreeMap<ObjectId, u32>,
     /// Who is squelched, by id, as the server has told it one at a time.
@@ -241,7 +249,26 @@ impl Down {
         self.stamps.clear();
         self.sequences.clear();
         self.created.clear();
+        self.placed.clear();
         self.upstream_stamps.clear();
+    }
+
+    /// Keep where the server puts an item it has not made known yet, until its create comes.
+    fn note_place(&mut self, opcode: u32, body: &[u8]) {
+        let Some(item) = word(body, 0).map(ObjectId) else {
+            return;
+        };
+        match (opcode, word(body, 4)) {
+            (ITEM_PUT_IN_CONTAINER, Some(container))
+                if container != 0 && !self.created.contains(&item) =>
+            {
+                self.placed.insert(item, ObjectId(container));
+            }
+            (ITEM_PUT_IN_CONTAINER | ITEM_WORN | ITEM_DROPPED, _) => {
+                self.placed.remove(&item);
+            }
+            _ => {}
+        }
     }
 
     /// The next event stamp of the events ordered against `object`.
@@ -395,6 +422,7 @@ impl Down {
             return Ok(Translated::Dropped);
         }
         if PASS.contains(&opcode) {
+            self.note_place(opcode, body);
             let mut data = opcode.to_le_bytes().to_vec();
             data.extend_from_slice(body);
             return done(Out::Later(self.later(data)));
@@ -435,7 +463,21 @@ impl Down {
                 done(Out::Later(plain(write_blob(&p)?)))
             }
             0xF745 => {
-                let c = read_body::<CreateObject>(body)?;
+                let mut c = read_body::<CreateObject>(body)?;
+                // The server puts a new item (bought, made or given) in a pack first, and then
+                // makes it known with no container, as if it lay nowhere.
+                if let Some(container) = self.placed.remove(&c.object.id) {
+                    let in_the_world = c
+                        .object
+                        .physicsdesc
+                        .position
+                        .is_some_and(|p| p.objcell_id != 0);
+                    let d = &mut c.object.wdesc;
+                    if d.container_id.is_none() && d.wielder_id.is_none() && !in_the_world {
+                        d.container_id = Some(container);
+                        d.header |= header::CONTAINER_ID;
+                    }
+                }
                 // Dereth counts a spell component when its stack changes, and a create is not a
                 // change. One that comes straight into a pack in play says its stack as well.
                 let stack = (self.player.is_some()
@@ -464,6 +506,7 @@ impl Down {
             0xF747 => {
                 let d = read_body_padded::<ItemDeleteObject>(body)?;
                 self.created.remove(&d.id);
+                self.placed.remove(&d.id);
                 done(Out::Later(plain(write_blob(&d)?)))
             }
             0xF625 => {

@@ -662,6 +662,165 @@ fn create_component(id: u32, container: Option<ObjectId>) -> Vec<u8> {
 /// The public description's bit for a container.
 const CONTAINER_HEADER: u32 = dereth_protocol::types::weeniedesc::header::CONTAINER_ID;
 
+/// An inventory message: its opcode and its words.
+fn inventory(opcode: u32, words: &[u32]) -> Vec<u8> {
+    std::iter::once(&opcode)
+        .chain(words)
+        .flat_map(|w| w.to_le_bytes())
+        .collect()
+}
+
+/// The container the create `m` names, checked as Dereth reads it.
+fn container_of(m: &OutboundMessage) -> Option<ObjectId> {
+    read_checked::<ItemCreateObject>(&m.data)
+        .unwrap()
+        .0
+        .wdesc
+        .container_id
+}
+
+const PACK: u32 = 0x8000_0077;
+
+/// ac1999 puts a bought, crafted or given item in the pack first and makes it known after, saying
+/// nothing of the pack: the create Dereth reads names it, and a component says its stack with it.
+#[test]
+fn an_item_put_in_a_pack_before_it_is_known_is_created_in_that_pack() {
+    let mut d = entered();
+    let put = inventory(0x0022, &[OTHER, PACK, 3, 0]);
+    let sent = later(d.message(&put));
+    assert_eq!(unwrapped(&sent[0]).1, put, "the move passes as it came");
+    let out = later(d.message(&create_component(OTHER, None)));
+    assert_eq!(container_of(&out[0]), Some(ObjectId(PACK)));
+    assert_eq!(out.len(), 2, "a component says its stack");
+    let m = read_checked::<ItemUpdateStackSize>(&unwrapped(&out[1]).1).unwrap();
+    assert_eq!((m.item, m.amount, m.new_value), (ObjectId(OTHER), 20, 100));
+
+    let mut d = entered();
+    d.message(&inventory(0x0022, &[OTHER, PLAYER, 0, 0]));
+    let out = later(d.message(&create(OTHER)));
+    assert_eq!(container_of(&out[0]), Some(ObjectId(PLAYER)));
+    assert_eq!(out.len(), 1, "nothing else does");
+}
+
+/// Only the item's last place before its create counts, and a create that says where the item is
+/// is believed.
+#[test]
+fn a_create_is_given_no_place_the_item_has_left() {
+    let put = inventory(0x0022, &[OTHER, PACK, 0, 0]);
+    let after = |messages: &[Vec<u8>], create: &[u8]| {
+        let mut d = entered();
+        for m in messages {
+            d.message(m);
+        }
+        container_of(&later(d.message(create))[0])
+    };
+    let bare = create(OTHER);
+    assert_eq!(after(&[], &bare), None, "never put anywhere");
+    let moved = inventory(0x0022, &[OTHER, PLAYER, 0, 0]);
+    let twice = [put.clone(), moved];
+    assert_eq!(after(&twice, &bare), Some(ObjectId(PLAYER)));
+    for left in [
+        inventory(0x0023, &[OTHER, 2]),
+        inventory(0x019A, &[OTHER]),
+        inventory(0x0022, &[OTHER, 0, 0, 0]),
+        inventory(0xF747, &[OTHER, 1]),
+    ] {
+        assert_eq!(after(&[put.clone(), left.clone()], &bare), None, "{left:?}");
+    }
+    let named = create_component(OTHER, Some(ObjectId(PLAYER)));
+    let put = [put];
+    assert_eq!(after(&put, &named), Some(ObjectId(PLAYER)), "its own word");
+    assert_eq!(after(&put, &create(OTHER + 1)), None, "another item");
+
+    // One that is worn, or lies on the ground, is in no pack.
+    let elsewhere = |change: &dyn Fn(&mut ObjectCreatePayload)| {
+        let mut object = read_checked::<CreateObject>(&bare).unwrap().object;
+        change(&mut object);
+        let create = CreateObject {
+            object,
+            vendor_class: None,
+        };
+        after(&put, &write_blob(&create).unwrap())
+    };
+    assert_eq!(elsewhere(&|_| ()), Some(ObjectId(PACK)));
+    let worn = elsewhere(&|o| {
+        o.wdesc.header |= header::WIELDER_ID;
+        o.wdesc.wielder_id = Some(ObjectId(PLAYER));
+    });
+    assert_eq!(worn, None);
+    let lying = |cell: u32| {
+        elsewhere(&|o| {
+            o.physicsdesc.bitfield |= dereth_protocol::types::physicsdesc::flags::POSITION;
+            o.physicsdesc.position = Some(dereth_protocol::types::PositionWire {
+                objcell_id: cell,
+                ..Default::default()
+            });
+        })
+    };
+    assert_eq!(lying(0xA9B4_0001), None);
+    assert_eq!(lying(0), Some(ObjectId(PACK)), "no cell is no place");
+}
+
+/// The next character's items are not placed by what the last one's session said, and once an item
+/// is known its later creates speak for themselves.
+#[test]
+fn a_place_is_used_once_and_forgotten_with_the_character() {
+    let put = inventory(0x0022, &[OTHER, PACK, 0, 0]);
+    let mut d = entered();
+    d.message(&put);
+    d.character_entering();
+    assert_eq!(container_of(&later(d.message(&create(OTHER)))[0]), None);
+
+    let mut d = entered();
+    d.message(&put);
+    d.message(&create(OTHER));
+    d.message(&put);
+    let again = later(d.message(&create(OTHER)));
+    let update = read_checked::<ItemUpdateObject>(&again[0].data).unwrap();
+    assert_eq!(update.0.wdesc.container_id, None);
+}
+
+/// Dereth's own inventory after a purchase: the item is the player's, so it can be used, and a
+/// component is counted.
+#[test]
+fn a_bought_item_is_the_players_own_and_a_component_is_counted() {
+    use dereth_client_net::client_session::SessionEvent;
+    let mut stream = dereth_client_runtime::objects::ObjectStream::new();
+    let mut d = Down::default();
+    let messages = [
+        write_blob(&LoginCreatePlayer {
+            player_id: ObjectId(PLAYER),
+        })
+        .unwrap(),
+        create(PLAYER),
+        inventory(0x0022, &[OTHER, PLAYER, 0, 0]),
+        create(OTHER),
+        inventory(0x0022, &[OTHER + 1, PLAYER, 0, 0]),
+        create_component(OTHER + 1, None),
+    ];
+    for m in later(messages.iter().flat_map(|m| d.message(m)).collect()) {
+        let event = match m.opcode() {
+            0xF746 => SessionEvent::PlayerCreated(ObjectId(PLAYER)),
+            0xF7B0 => {
+                let blob = unwrapped(&m).1;
+                SessionEvent::UiEvent {
+                    opcode: Opcode(word(&blob, 0).unwrap()),
+                    blob,
+                }
+            }
+            opcode => SessionEvent::WorldObject {
+                opcode: Opcode(opcode),
+                body: m.data[4..].to_vec(),
+            },
+        };
+        stream.apply_event(&event, dereth_primitives::LocalTime(1.0));
+    }
+    let world = &stream.world;
+    assert!(world.is_owned_by_player(ObjectId(OTHER)));
+    assert!(world.is_owned_by_player(ObjectId(OTHER + 1)));
+    assert!(world.magic.components.component_is_owned(691));
+}
+
 #[test]
 fn a_component_created_in_a_pack_says_its_stack_and_nothing_else_does() {
     let mut d = entered();

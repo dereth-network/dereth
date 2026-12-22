@@ -27,6 +27,8 @@ unspecified address only when the server is not on the loopback address.
 - A game-event stamp sequence per object: the client holds back a stamp that leaves a gap.
 - A sequence byte per property of each object, which the 1999 wire does not have.
 - The objects already created, so a repeated `F745` becomes `F7DB`.
+- The container an item not yet created was put in (`0022`). The server announces a bought, crafted
+  or given item that way and then creates it with no container; the later create names it.
 - The account field the character list carried.
 - The character's option word: the later client changes one option at a time, the 1999 client sends
   the word.
