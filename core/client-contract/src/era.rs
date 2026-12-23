@@ -66,12 +66,16 @@ impl EraUiFacts {
         }
     }
     /// The facts for a world of `profile` playing `features`: a world without the spellcasting
-    /// panel's tabs (before May 2000) has one bar of favorites.
+    /// panel's tabs (before May 2000) has one bar of favorites, and one without Void Magic
+    /// (before November 2010) has no filter for its spells.
     #[must_use]
     pub const fn for_world(profile: EraId, features: EraFeatures) -> Self {
         let mut facts = Self::for_profile(profile);
         if !features.spell_tabs {
             facts.spell_favorite_tabs = 1;
+        }
+        if !features.void_magic {
+            facts.void_magic = false;
         }
         facts
     }
@@ -363,6 +367,19 @@ mod tests {
         let mut late = world(EraId::Eor);
         late.era.announced_features.set("spell_tabs", false);
         assert_eq!(late.era_ui().spell_favorite_tabs, 1);
+    }
+
+    /// Behaviour: presentation.era.shared-facts-follow-the-world-profile
+    #[test]
+    fn a_world_without_void_magic_has_no_filter_for_its_spells() {
+        const VOID: u32 = 0x2000;
+        let mut w = world(EraId::Eor);
+        assert!(w.era_ui().spell_filter(VOID));
+        w.era.announced_features.set("void_magic", false);
+        assert!(!w.era_ui().spell_filter(VOID));
+        assert!(!GameSnapshot::from_view(&w).era_ui().spell_filter(VOID));
+        // The other filters stay.
+        assert!(w.era_ui().spell_filter(0x800) && w.era_ui().spell_filter(0x1000));
     }
 
     /// Behaviour: presentation.era.shared-facts-follow-the-world-profile
