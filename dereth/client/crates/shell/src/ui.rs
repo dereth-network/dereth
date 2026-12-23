@@ -768,6 +768,8 @@ impl UiShell {
         world: &Arc<dereth_dat::RetailDatStore>,
     ) -> Result<(), UiShellError> {
         let files = read_files(&mut self.ui, world, &world.interface_files())?;
+        // The layouts loaded so far are the old files'; what is on the screen keeps its own.
+        self.ui.lib = dereth_ui::DescLibrary::new();
         if files.chargen_tables.is_none() {
             self.stats.chargen_table_failures += 1;
         }

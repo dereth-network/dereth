@@ -74,7 +74,7 @@ impl CreationTexts {
 }
 
 /// A text record: its own id, then the text, a 16-bit length (`0xFFFF` and a 32-bit one for a
-/// long text) and that many Windows-1252 bytes.
+/// long text) and that many Windows-1252 bytes, which end at a zero byte when they hold one.
 #[must_use]
 pub fn decode(id: DataId, bytes: &[u8]) -> Option<String> {
     let word = |at: usize| -> Option<u32> {
@@ -90,6 +90,7 @@ pub fn decode(id: DataId, bytes: &[u8]) -> Option<String> {
         (usize::from(short), 6)
     };
     let text = bytes.get(start..start.checked_add(len)?)?;
+    let text = text.split(|b| *b == 0).next()?;
     Some(dereth_primitives::text::cp1252::decode(text))
 }
 
@@ -117,5 +118,16 @@ mod tests {
             Some("A\u{e9}B")
         );
         assert_eq!(decode(DataId(0x3100_0003), &long[..9]), None);
+    }
+
+    #[test]
+    fn a_text_whose_length_counts_its_ending_zero_ends_before_it() {
+        let mut record = 0x3100_0004u32.to_le_bytes().to_vec();
+        record.extend_from_slice(&6u16.to_le_bytes());
+        record.extend_from_slice(b"Hello\0\0\0");
+        assert_eq!(
+            decode(DataId(0x3100_0004), &record).as_deref(),
+            Some("Hello")
+        );
     }
 }

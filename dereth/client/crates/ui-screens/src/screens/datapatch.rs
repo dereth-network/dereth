@@ -104,6 +104,9 @@ pub struct DataPatchScreen {
     pub expected: u64,
     /// The running total from `DDD_DataDownloaded`.
     pub received: u64,
+    /// The patch `DDD_PatchtimeBegin` started has not ended. Its last byte fills the meter before
+    /// that, while the files still read as they were.
+    pub patching: bool,
     /// The framework's persistent "received set" flag, mirrored so the per-frame step can test it.
     pub received_set: bool,
     /// Whether a packet controller exists; [`Self::use_time`] proceeds when there is none.
@@ -161,6 +164,7 @@ impl DataPatchScreen {
             DddEvent::PatchtimeBegin { expected } => {
                 self.expected = expected;
                 self.received = 0;
+                self.patching = true;
                 PatchStatus {
                     string_id: "ID_DataPatch_Patching",
                     token_total: Some(expected),
@@ -184,6 +188,7 @@ impl DataPatchScreen {
                 }
             }
             DddEvent::PatchtimeEnd => {
+                self.patching = false;
                 self.set_patch_level(ui, 1.0);
                 PatchStatus {
                     string_id: "ID_DataPatch_PatchingDone",
@@ -201,6 +206,10 @@ impl DataPatchScreen {
     /// **both** levels are ≥ 1.0 and either there is no packet controller or the persistent
     /// "received set" is true,
     /// it queues mode `0x10000001` (intro)."
+    ///
+    /// The client read each record from the files as it arrived. Here the files read as patched
+    /// once the exchange ends, so a patch under way holds the screen until then: the intro is
+    /// built from the patched layouts.
     pub fn use_time(&mut self, ui: &mut UiSystem, now: f64) -> Option<UiMode> {
         if self.connected && self.connect_level < 1.0 {
             self.set_connect_level(ui, 1.0);
@@ -210,6 +219,7 @@ impl DataPatchScreen {
         }
         if self.connect_level >= 1.0
             && self.patch_level >= 1.0
+            && !self.patching
             && (!self.has_packet_controller || self.received_set)
         {
             return Some(dereth_ui::framework::mode::INTRO);
@@ -280,7 +290,7 @@ impl Screen for DataPatchScreen {
         // `DDD.EnableDATPatching` is normally off, so the whole phase is interrogation →
         // `DDD_EndDDD` and this is the event that ends it; `patch_finished` is the same
         // statement for a run with no network at all.
-        if host.patch_finished && self.patch_level < 1.0 {
+        if host.patch_finished && (self.patching || self.patch_level < 1.0) {
             status = Some(self.on_ddd_event(cx.ui, DddEvent::PatchtimeEnd));
         }
         // The data-patch screen's first update step, read here rather than a frame later:
@@ -428,6 +438,28 @@ mod tests {
         s2.patch_level = 1.0;
         assert_eq!(
             s2.use_time(&mut ui, 0.0),
+            Some(dereth_ui::framework::mode::INTRO)
+        );
+    }
+
+    /// The meter is full with a patch's last byte, but the files are read again only once the
+    /// exchange ends: an intro built before that would show the pictures the files had.
+    #[test]
+    fn a_patch_whose_data_has_all_come_holds_the_screen_until_the_exchange_ends() {
+        let mut ui = UiSystem::new((800, 600));
+        let mut s = DataPatchScreen {
+            has_packet_controller: true,
+            connected: true,
+            received_set: true,
+            ..Default::default()
+        };
+        s.on_ddd_event(&mut ui, DddEvent::PatchtimeBegin { expected: 100 });
+        s.on_ddd_event(&mut ui, DddEvent::DataDownloaded { bytes: 100 });
+        assert_eq!(s.patch_level, 1.0, "the meter is full");
+        assert_eq!(s.use_time(&mut ui, 0.0), None, "the exchange goes on");
+        s.on_ddd_event(&mut ui, DddEvent::PatchtimeEnd);
+        assert_eq!(
+            s.use_time(&mut ui, 0.0),
             Some(dereth_ui::framework::mode::INTRO)
         );
     }

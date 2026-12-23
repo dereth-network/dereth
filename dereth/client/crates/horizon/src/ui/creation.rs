@@ -621,7 +621,8 @@ impl Creation {
         r.y + 34.0 * k
     }
 
-    fn paragraph(p: &mut Painter<'_>, ctx: &Ctx<'_>, x: f32, y: f32, w: f32, text: &str) {
+    /// `text` wrapped to `w`; returns where it ends.
+    fn paragraph(p: &mut Painter<'_>, ctx: &Ctx<'_>, x: f32, y: f32, w: f32, text: &str) -> f32 {
         let style = TextStyle::new(Family::Body, 13.0, ctx.colours.text()).edge(ctx.colours.edge());
         let lh = p.line_height(&style);
         let mut ly = y;
@@ -630,6 +631,7 @@ impl Creation {
             p.text(&style, x, ly, &line);
             ly += lh;
         }
+        ly
     }
 
     /// A list of choices; the index clicked.
@@ -1203,8 +1205,9 @@ impl Creation {
         let style = TextStyle::new(Family::Body, 14.0, ctx.colours.text()).edge(ctx.colours.edge());
         if let Some(help) = self.sex().and_then(|s| self.texts.get(s.naming_help)) {
             let help = help.to_owned();
-            Self::paragraph(p, ctx, r.x, y, r.w, &help);
-            y += 90.0 * k;
+            // The rest of the page keeps its place under a short text and gives way to a long one.
+            let end = Self::paragraph(p, ctx, r.x, y, r.w, &help);
+            y = (y + 90.0 * k).max(end + 12.0 * k);
         }
         // The box a little taller than the name's face needs.
         p.text(&style, r.x, y + 7.0 * k, "Name");
@@ -1520,6 +1523,54 @@ pub(crate) mod tests {
                 );
                 assert!(window.x >= 0.0 && window.y >= 0.0, "{what}: {window:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_long_naming_help_text_stands_above_the_name_box() {
+        let pieces = crate::pieces::Pieces::built_in().expect("the built-in art");
+        let art = std::sync::Arc::new(crate::art::Art::new(std::sync::Arc::new(pieces)));
+        // The Name page's drawing, with a help text of so many lines.
+        let drawn = |lines: usize| {
+            let help = DataId(0x3100_0001);
+            let mut tables = tables();
+            for h in tables.chargen.heritage_groups.values_mut() {
+                for s in h.sexes.values_mut() {
+                    s.naming_help = (lines > 0).then_some(help);
+                }
+            }
+            let texts = dereth_chargen::CreationTexts::from_records([(help, "x\n".repeat(lines))]);
+            let mut c = Creation::new(Rc::new(tables), Rc::new(texts), false, 0);
+            c.state.choose_gender(&c.tables, 2);
+            c.step = Step::Name;
+            let mut ui = crate::ui::HorizonUi::new(
+                std::sync::Arc::clone(&art),
+                crate::options::HorizonOptions::default(),
+            );
+            ui.screen = crate::ui::Screen::Creation;
+            ui.pregame.creation = Some(c);
+            let mut list = crate::draw::DrawList::default();
+            let mut input = crate::ui::input::InputFrame::default();
+            let _ = ui.frame(&mut list, (1920.0, 1080.0), 0.0, &lobby(), &mut input);
+            list.quads
+        };
+        let without = drawn(0);
+        for lines in [2, 12] {
+            let with = drawn(lines);
+            // The help's letters come first on the page, before the box's own label.
+            let first = without
+                .iter()
+                .zip(&with)
+                .position(|(a, b)| a.tex != b.tex || a.dst != b.dst)
+                .expect("the help is drawn");
+            let (help, rest) = with[first..].split_at(with.len() - without.len());
+            let end = help.iter().map(|q| q.dst.bottom()).fold(0.0, f32::max);
+            assert!(!help.is_empty());
+            assert!(
+                rest[0].dst.y >= end,
+                "{lines} lines end at {end}, and the label is at {:?}",
+                rest[0].dst
+            );
         }
     }
 

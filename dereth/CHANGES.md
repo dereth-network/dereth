@@ -24,6 +24,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed the remaster drawing New Dereth's far land as haze when seen from high up.
 - Fixed some dungeon creatures staying invisible while they attack.
 - Fixed old chat showing after switching to the modern interface.
+- Fixed the login picture and classic character creation on the first visit to a world with its own game files.
 
 ## 0.5.9 (2026-12-21)
 

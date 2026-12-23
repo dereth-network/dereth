@@ -1495,6 +1495,9 @@ impl<H: Host> ClientShell<H> {
                 cx,
                 &mut self.shared,
             );
+            if let Some(modern) = &self.modern.ui {
+                ui.set_creation_data(modern.classic_creation_data());
+            }
         }
         if let Some(ui) = self.horizon.ui.as_mut() {
             <dereth_horizon::runtime::HorizonFrontEnd as FrontEnd<H>>::reread_files(

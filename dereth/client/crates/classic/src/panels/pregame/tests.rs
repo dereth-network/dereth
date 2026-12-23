@@ -1057,8 +1057,12 @@ fn creation_shows_only_the_heritages_the_world_offers() {
         let keyboard = KeyboardState::default();
         let settings = ClassicSettings::default();
         let classic = ClassicState::default();
+        let resources = crate::resources::Resources {
+            creation: Ok(std::rc::Rc::clone(&data)),
+            ..Default::default()
+        };
         let c = Context {
-            resources: &crate::resources::Resources::default(),
+            resources: &resources,
             layout: crate::panels::Layout::default(),
             now: dereth_primitives::LocalTime(0.0),
             game: &game,
@@ -1070,7 +1074,8 @@ fn creation_shows_only_the_heritages_the_world_offers() {
         };
         let mut p = Pregame::new(
             "login",
-            Ok(std::rc::Rc::clone(&data)),
+            // Made before the world's files were patched: creation reads them as they are now.
+            Err("not read yet".into()),
             dereth_primitives::LocalTime(0.0),
         );
         p.event(ControlEvent::Activate("create".into()), &c);

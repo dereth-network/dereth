@@ -168,10 +168,73 @@ fn the_classic_interface_draws_a_portal_record_patched_after_it_was_built() {
     );
 }
 
+/// **A screen built after a patch is built from the layouts patched in**, one the interface had
+/// loaded before included: the intro's layout is patched to show another picture, and an intro
+/// built then names that picture.
+///
+/// Behaviour: net.dat-patch.every-view-reads-the-patched-records
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn a_layout_loaded_before_the_patch_is_read_again() {
+    const INTRO: DataId = DataId(0x2100_0001);
+    const HELD: u32 = 0x0600_6EBC;
+    const SENT: u32 = 0x0600_610F;
+    let state =
+        dereth_dat::testing::ScratchDir::new("patch-layout-state").expect("a scratch directory");
+    let overlay = dereth_dat::testing::ScratchDir::new("patch-layout").expect("a scratch folder");
+    let overlay = overlay.path().join("overlay");
+    OverlayDir::new(&overlay).expect("an overlay folder");
+    let mut c = Client::new(state.path(), &overlay);
+    // The intro's layout, as a screen built from it now loads it.
+    let names = |c: &mut Client, picture: u32| {
+        let ui = &mut c.shell.modern.ui.as_mut().expect("the interface").ui;
+        let root = dereth_ui_screens::env::create_and_add_root_element(
+            ui,
+            dereth_ui::framework::LayoutEnum(0x1000_0002),
+            dereth_ui::ElementId(0x1000_0419),
+        )
+        .expect("the intro's root");
+        ui.remove_and_delete_root(root);
+        let layout = ui.lib.get(INTRO).expect("the layout is loaded");
+        format!("{layout:?}").contains(&format!("{:?}", DataId(picture)))
+    };
+    assert!(names(&mut c, HELD), "the files' own picture");
+
+    let entry = c.app.store.local().entry(INTRO).expect("the layout");
+    let mut payload = c.app.store.local().read(INTRO).expect("the record");
+    let at = payload
+        .windows(4)
+        .position(|w| w == HELD.to_le_bytes())
+        .expect("the layout names its picture");
+    payload[at..at + 4].copy_from_slice(&SENT.to_le_bytes());
+    let m = DddData {
+        dat_file_type: 1,
+        dat_file_id: 3,
+        resource_type: 0x23,
+        resource_id: INTRO.0,
+        iteration: entry.iteration + 1,
+        compressed: 0,
+        version: 1,
+        data_size: u32::try_from(payload.len()).expect("small") + 4,
+        data: payload,
+    };
+    let (outcome, _) = c.app.ddd.on_data(&m);
+    assert!(outcome.wrote(), "the patch is written: {outcome:?}");
+    c.app.ddd_invalidation = Some(c.app.ddd.on_end());
+    c.app.invalidate_after_ddd();
+    c.frame();
+    assert!(!names(&mut c, HELD), "the patched layout's picture alone");
+}
+
 /// **Creation reads the creation table the world patched in**: a client over the end of retail's
 /// files, sent the world's own creation table (its starting areas, `Arwic` and `Kehan`) through the
 /// data-patch path before it makes a character, reads its files again, and the creation tables it
 /// shows are the patched one's, not the one its files held.
+///
+/// So does the classic interface's creation, though the interface was built before the patch.
 ///
 /// Behaviour: net.dat-patch.every-view-reads-the-patched-records
 #[test]
@@ -208,6 +271,19 @@ fn creation_reads_the_creation_table_the_world_patched_in() {
     let mut shell = ClientShell::with_window_events(app.window.raw_handle(), Default::default());
     app.start_shell(&mut shell).expect("real input and UI");
     assert!(app.frame(&mut shell));
+    // The classic interface, built with the creation tables as they are before the patch.
+    let before = shell.modern.ui.as_ref().expect("the shell's interface");
+    shell.classic.ui = Some(dereth_classic_ui::runtime::ClassicUi::new(
+        dereth_classic_ui::resources::Resources {
+            creation: before.classic_creation_data(),
+            ..Default::default()
+        },
+        dereth_classic_ui::art::ClassicPaths {
+            state: state.path().join("classic"),
+        },
+        dereth_classic_ui::panels::factory,
+        (800, 600),
+    ));
 
     let id = DataId(0x0E00_0002);
     let held = dereth_assets::tables::CharGen::decode_payload(
@@ -261,6 +337,10 @@ fn creation_reads_the_creation_table_the_world_patched_in() {
         ["Arwic", "Kehan"],
         "creation offers the world's starting areas"
     );
+    let classic = shell.classic.ui.as_ref().expect("the classic interface");
+    let creation = classic.creation_data().expect("the creation tables");
+    let names: Vec<&str> = creation.areas.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["Arwic", "Kehan"], "so does the classic interface's");
     assert!(tables
         .world
         .chargen

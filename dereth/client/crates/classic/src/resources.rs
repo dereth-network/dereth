@@ -34,4 +34,10 @@ impl Resources {
             fonts: FontMetrics::default(),
         }
     }
+    /// Read what the creation pages show of the interface's own files into the creation data.
+    pub fn read_creation_chrome(&mut self) {
+        if let (Ok(data), Some(art)) = (&mut self.creation, &self.art) {
+            Rc::make_mut(data).read_chrome(art, &self.fonts);
+        }
+    }
 }

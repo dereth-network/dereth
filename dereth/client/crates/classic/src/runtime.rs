@@ -1539,6 +1539,23 @@ impl ClassicUi {
         }
         self.previews.forget_built();
     }
+    /// What the next new character is made from.
+    ///
+    /// # Errors
+    /// The world's creation tables could not be loaded.
+    pub fn creation_data(
+        &self,
+    ) -> Result<std::rc::Rc<crate::panels::pregame::data::CreationData>, String> {
+        self.resources.creation.clone()
+    }
+    /// The world's creation data as its files now are, which the next new character is made from.
+    pub fn set_creation_data(
+        &mut self,
+        creation: Result<std::rc::Rc<crate::panels::pregame::data::CreationData>, String>,
+    ) {
+        self.resources.creation = creation;
+        self.resources.read_creation_chrome();
+    }
     pub fn start<S: Host>(&mut self, cx: &mut Cx<'_, S>) -> Result<(), String> {
         let migration = crate::settings_host::Migration::new(&self.paths.state);
         migration.before_defaults();
@@ -1560,9 +1577,7 @@ impl ClassicUi {
         );
         self.resources.fonts = self.canvas.as_ref().expect("canvas created").font_metrics();
         self.desktop.set_fonts(self.resources.fonts.clone());
-        if let (Ok(data), Some(art)) = (&mut self.resources.creation, &self.resources.art) {
-            std::rc::Rc::make_mut(data).read_chrome(art, &self.resources.fonts);
-        }
+        self.resources.read_creation_chrome();
         self.settings.hardware_acceleration = true;
         // The detail-texture boxes are live wherever the page can be opened: the scene draws
         // all three classes of detail texture.
