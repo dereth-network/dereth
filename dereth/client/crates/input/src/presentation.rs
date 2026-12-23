@@ -8,9 +8,8 @@
 //!
 //! The rows are the user-bindable entries of the shipped action map (an action and the input map
 //! it is allowed in), this client's own actions, and Disable Most Weather Effects, which the
-//! shipped action map has but does not let a player bind. Two kinds of shipped row are not
-//! listed: the quickslots 10 to 18, which no shortcut bar shows, and the quest detail panel's
-//! toggle, which opens no window.
+//! shipped action map has but does not let a player bind. One shipped row is not listed: the
+//! quest detail panel's toggle, which opens no window.
 
 use crate::{ActionId, InputMapId};
 use dereth_client_contract::options::sheet::{self, Needs};
@@ -71,6 +70,7 @@ pub mod why {
     pub const ALTERNATE_CAMERA: &str = "The classic interface has no alternate camera mode: its \
         camera keys are always the camera keys.";
     pub const FLOATING_CHAT: &str = "The classic interface has no floating chat windows.";
+    pub const NINE_SHORTCUTS: &str = "The classic interface's shortcut bar has nine slots.";
     pub const PLUGIN_MANAGER: &str = "The classic interface has no plugin manager window.";
     pub const COMPASS: &str = "The classic interface's radar is always shown.";
     pub const SIDE_BY_SIDE_VITALS: &str = "The classic interface's vitals have no side-by-side \
@@ -90,7 +90,8 @@ pub mod why {
 /// The actions with no place in the Horizon interface, which its key page leaves out: the camera
 /// views and the alternate camera its own camera has no use for, the windows and panels it does
 /// not have or opens from elsewhere, the other interfaces' own switches, and the keys it does
-/// without (holding a sidestep, switching the chat line, making a shortcut, ending the session).
+/// without (holding a sidestep, switching the chat line, making a shortcut, ending the session,
+/// and the thirteenth to eighteenth shortcuts, as its bar has twelve slots).
 /// The alternate camera's own map and the character options are left out whole.
 pub const HORIZON_HIDDEN: &[&str] = &[
     "MovementHoldSidestep",
@@ -139,6 +140,12 @@ pub const HORIZON_HIDDEN: &[&str] = &[
     "PlayerOption_AutoCreateShortcuts",
     "Cancel",
     "RepeatLastMessage",
+    "UseQuickSlot_13",
+    "UseQuickSlot_14",
+    "UseQuickSlot_15",
+    "UseQuickSlot_16",
+    "UseQuickSlot_17",
+    "UseQuickSlot_18",
 ];
 
 /// One row of both key pages.
@@ -251,27 +258,9 @@ impl Row {
     }
 }
 
-/// The rows only the Horizon interface's page lists: its shortcut bar's tenth to twelfth slots, which
-/// the game binds to 0, `-` and `=` and its own pages do not list.
-#[rustfmt::skip]
-pub const HORIZON_ROWS: &[Row] = &[
-    row(M::QUICKSLOTS, "UseQuickSlot_10", G::Shortcuts, C::PERMANENT, "Use Shortcut 10"),
-    row(M::QUICKSLOTS, "UseQuickSlot_11", G::Shortcuts, C::PERMANENT, "Use Shortcut 11"),
-    row(M::QUICKSLOTS, "UseQuickSlot_12", G::Shortcuts, C::PERMANENT, "Use Shortcut 12"),
-];
-
-/// The Horizon interface's page, in order: the rows it shows, with its own after the ninth shortcut.
+/// The Horizon interface's page, in order.
 pub fn horizon_page_rows() -> impl Iterator<Item = &'static Row> {
-    ROWS.iter()
-        .filter(|r| r.shown(Interface::Horizon))
-        .flat_map(|r| {
-            let after: &'static [Row] = if r.action_name == "UseQuickSlot_9" {
-                HORIZON_ROWS
-            } else {
-                &[]
-            };
-            std::iter::once(r).chain(after)
-        })
+    ROWS.iter().filter(|r| r.shown(Interface::Horizon))
 }
 
 /// The row of `action` in `map`, when both pages list it.
@@ -501,6 +490,15 @@ pub const ROWS: &[Row] = &[
     row(M::QUICKSLOTS, "UseQuickSlot_7", G::Shortcuts, C::PERMANENT, "Use Shortcut 7"),
     row(M::QUICKSLOTS, "UseQuickSlot_8", G::Shortcuts, C::PERMANENT, "Use Shortcut 8"),
     row(M::QUICKSLOTS, "UseQuickSlot_9", G::Shortcuts, C::PERMANENT, "Use Shortcut 9"),
+    row_not_used(M::QUICKSLOTS, "UseQuickSlot_10", G::Shortcuts, C::PERMANENT, "Use Shortcut 10", None, Some(Why::NINE_SHORTCUTS)),
+    row_not_used(M::QUICKSLOTS, "UseQuickSlot_11", G::Shortcuts, C::PERMANENT, "Use Shortcut 11", None, Some(Why::NINE_SHORTCUTS)),
+    row_not_used(M::QUICKSLOTS, "UseQuickSlot_12", G::Shortcuts, C::PERMANENT, "Use Shortcut 12", None, Some(Why::NINE_SHORTCUTS)),
+    row_not_used(M::QUICKSLOTS, "UseQuickSlot_13", G::Shortcuts, C::PERMANENT, "Use Shortcut 13", None, Some(Why::NINE_SHORTCUTS)),
+    row_not_used(M::QUICKSLOTS, "UseQuickSlot_14", G::Shortcuts, C::PERMANENT, "Use Shortcut 14", None, Some(Why::NINE_SHORTCUTS)),
+    row_not_used(M::QUICKSLOTS, "UseQuickSlot_15", G::Shortcuts, C::PERMANENT, "Use Shortcut 15", None, Some(Why::NINE_SHORTCUTS)),
+    row_not_used(M::QUICKSLOTS, "UseQuickSlot_16", G::Shortcuts, C::PERMANENT, "Use Shortcut 16", None, Some(Why::NINE_SHORTCUTS)),
+    row_not_used(M::QUICKSLOTS, "UseQuickSlot_17", G::Shortcuts, C::PERMANENT, "Use Shortcut 17", None, Some(Why::NINE_SHORTCUTS)),
+    row_not_used(M::QUICKSLOTS, "UseQuickSlot_18", G::Shortcuts, C::PERMANENT, "Use Shortcut 18", None, Some(Why::NINE_SHORTCUTS)),
     row(M::QUICKSLOTS, "SelectQuickSlot_1", G::Shortcuts, C::MISCELLANEOUS, "Select Shortcut 1"),
     row(M::QUICKSLOTS, "SelectQuickSlot_2", G::Shortcuts, C::MISCELLANEOUS, "Select Shortcut 2"),
     row(M::QUICKSLOTS, "SelectQuickSlot_3", G::Shortcuts, C::MISCELLANEOUS, "Select Shortcut 3"),
@@ -669,7 +667,6 @@ mod era_tests {
 
     fn row_named(name: &str) -> &'static Row {
         ROWS.iter()
-            .chain(HORIZON_ROWS)
             .find(|r| r.action_name == name)
             .unwrap_or_else(|| panic!("no row {name}"))
     }
@@ -828,17 +825,6 @@ mod tests {
         }
         assert!(horizon.contains(&(map::CAMERA, "CameraMoveToward")));
         assert!(horizon.contains(&(map::CHAT, "EnterChatMode")));
-        // The shortcut bar's last three slots: on the Horizon page only, after the ninth.
-        let page: Vec<&str> = horizon_page_rows().map(|r| r.action_name).collect();
-        let ninth = page.iter().position(|n| *n == "UseQuickSlot_9").unwrap();
-        assert_eq!(
-            page[ninth + 1..ninth + 4],
-            ["UseQuickSlot_10", "UseQuickSlot_11", "UseQuickSlot_12"]
-        );
-        for r in HORIZON_ROWS {
-            let _ = r.action();
-            assert!(!ROWS.iter().any(|x| x.action_name == r.action_name));
-        }
         let walk = ROWS
             .iter()
             .find(|r| r.action_name == "MovementWalkMode")
@@ -860,7 +846,7 @@ mod tests {
             assert!(r.category < CATEGORIES.len(), "{}", r.action_name);
             assert!(!r.label.is_empty(), "{}", r.action_name);
         }
-        assert_eq!(ROWS.len(), 310);
+        assert_eq!(ROWS.len(), 319);
     }
 
     #[test]
@@ -885,8 +871,9 @@ mod tests {
             .filter(|r| r.not_used(Interface::Classic).is_some())
             .count();
         // The alternate camera mode and its ten keys, the four floating chat windows, the plugin
-        // manager, the compass and side-by-side vitals, and the Horizon interface's front view.
-        assert_eq!(classic, 19);
+        // manager, the compass and side-by-side vitals, the Horizon interface's front view, and
+        // the tenth to eighteenth shortcuts.
+        assert_eq!(classic, 28);
         assert!(ROWS
             .iter()
             .all(|r| r.not_used(Interface::Modern).is_none()
@@ -894,16 +881,29 @@ mod tests {
     }
 
     #[test]
-    fn the_hidden_quickslots_and_the_quest_detail_panel_are_not_rows() {
-        for name in [
-            "UseQuickSlot_10",
-            "UseQuickSlot_18",
-            "ToggleQuestManagementPanel",
-        ] {
-            assert!(ROWS.iter().all(|r| r.action_name != name), "{name}");
-        }
-        assert!(ROWS.iter().any(|r| r.action_name == "UseQuickSlot_9"));
+    fn the_quest_detail_panel_is_not_a_row() {
+        assert!(ROWS
+            .iter()
+            .all(|r| r.action_name != "ToggleQuestManagementPanel"));
     }
+
+    #[test]
+    fn each_page_lists_the_shortcuts_its_bar_has() {
+        for (interface, slots) in [
+            (Interface::Modern, 18),
+            (Interface::Horizon, 12),
+            (Interface::Classic, 9),
+        ] {
+            let listed: Vec<&str> = ROWS
+                .iter()
+                .filter(|r| r.shown(interface) && r.action_name.starts_with("UseQuickSlot_"))
+                .map(|r| r.action_name)
+                .collect();
+            let want: Vec<String> = (1..=slots).map(|n| format!("UseQuickSlot_{n}")).collect();
+            assert_eq!(listed, want, "{interface:?}");
+        }
+    }
+
     #[test]
     fn option_rows_agree_with_the_sheet_without_equating_visibility_and_support() {
         use dereth_client_contract::{options::sheet, view::PlayerOption};

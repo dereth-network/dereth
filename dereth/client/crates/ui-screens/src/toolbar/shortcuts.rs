@@ -3,8 +3,8 @@
 //! The eighteen shortcut slots are two banks of nine with **four** separate input-action ranges
 //! (primary and secondary for each bank). **Do not collapse them.**
 //!
-//! The shortcut store has 18 slots while retail shows one row: draw one row; the extra slots are
-//! a storage matter, not a drawing one. Nothing here decides how many rows are drawn.
+//! The toolbar opens tall enough for the first bank; pulling its bottom edge down shows the second.
+//! Nothing here decides how many rows are drawn: the window's height does.
 
 use dereth_primitives::{DataId, ObjectId};
 use dereth_ui::{ElemHandle, ElementId, UiSystem};
@@ -130,10 +130,9 @@ pub fn dispatch(action: u32, stack_box_has_focus: bool) -> Option<ShortcutAction
 /// eighteen lists, what goes in them, and the numeral overlay that goes *on top of an occupied*
 /// slot.
 ///
-/// Bank 2 shares one image because bank 2 is not on screen: the toolbar window `<TBAR>` is 100
-/// pixels tall, the strip inside it starts at y = 5, bank 1 sits at y = 58…89 and bank 2 at
-/// y = 90…121 — nine tiles below the bottom edge. That is why retail shows one row of nine while
-/// the shortcut manager holds eighteen.
+/// Bank 2's nine share one image, without a number. The toolbar window `<TBAR>` opens 100 pixels
+/// tall, the strip inside it starts at y = 5, bank 1 sits at y = 58…89 and bank 2 at y = 90…121,
+/// below the bottom edge until the player pulls that edge down to the window's full 132.
 #[derive(Debug, Default)]
 pub struct ShortcutBar {
     /// The eighteen shortcut lists, in slot order. Empty until [`Self::init_shortcut_array`] has

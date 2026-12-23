@@ -88,16 +88,10 @@ fn group_index(group: Group) -> usize {
 
 /// A row's caption, by its map and action.
 fn caption(map: InputMapId, action: ActionId) -> String {
-    presentation::find(map, action)
-        .or_else(|| {
-            presentation::HORIZON_ROWS
-                .iter()
-                .find(|r| r.map == map && r.action() == action)
-        })
-        .map_or_else(
-            || dereth_client_contract::actions::names::enum_name_for_action(action),
-            |r| r.label_in(Interface::Horizon).to_owned(),
-        )
+    presentation::find(map, action).map_or_else(
+        || dereth_client_contract::actions::names::enum_name_for_action(action),
+        |r| r.label_in(Interface::Horizon).to_owned(),
+    )
 }
 
 /// What a captured key does elsewhere, less the keys freed by an earlier rebinding: a freed key

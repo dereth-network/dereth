@@ -215,7 +215,7 @@ fn the_page_draws_a_row_per_bindable_action_with_the_keys_the_merged_map_reports
         m.action_map.entries().count()
     );
     // One row per row of the set both interfaces' pages list that this interface acts on: the
-    // bindable entries but the quickslots 10 to 18, the quest detail panel, the five rows only
+    // bindable entries but the quest detail panel, the five rows only
     // the classic interface answers and the Horizon interface's front view, with Disable Most
     // Weather Effects.
     assert_eq!(
@@ -223,14 +223,14 @@ fn the_page_draws_a_row_per_bindable_action_with_the_keys_the_merged_map_reports
         dereth_input::presentation::ROWS.len() - 12,
         "one row per listed (map, action)"
     );
-    // The bindable entries no page lists: those twelve, the quickslots 10 to 18 but one, and the
+    // The bindable entries this page does not list: those twelve, the quest detail panel, and the
     // keys the player gives plugins' commands, bindable in this client's own map so a key given to
     // one comes off whatever had it, and on no page.
     let plugin_command_keys =
         usize::try_from(dereth_client_contract::actions::dereth::PLUGIN_COMMANDS).unwrap_or(0);
     assert_eq!(
         bindable,
-        p.rows.len() + 10 - 1 + 12 + plugin_command_keys,
+        p.rows.len() + 1 - 1 + 12 + plugin_command_keys,
         "of the {bindable} bindable entries"
     );
     assert_eq!(
@@ -1494,9 +1494,9 @@ fn modern_omits_only_the_six_requested_rows_and_keeps_their_bindable_actions() {
             .unwrap()
             .shown(dereth_input::presentation::Interface::Classic));
     }
-    // 297 rows, and this client's Pick for Plugins key, the one row of its own map the page
+    // 306 rows, and this client's Pick for Plugins key, the one row of its own map the page
     // lists: plugins run under this interface too, and its key has no default.
-    assert_eq!(p.rows.len(), 298);
+    assert_eq!(p.rows.len(), 307);
     let pick = dereth_client_contract::actions::dereth::PICK_FOR_PLUGINS;
     assert!(p
         .rows
@@ -1507,8 +1507,9 @@ fn modern_omits_only_the_six_requested_rows_and_keeps_their_bindable_actions() {
 
 /// The page lists the rows of the shared set this interface acts on and no others: none of the
 /// five only the classic interface answers -- right-click mouse look, the stretched layout,
-/// automatic shortcuts, and the classic cancel and repeat-message keys -- and neither the hidden
-/// quickslots nor the quest detail panel; Disable Most Weather Effects is listed, among the
+/// automatic shortcuts, and the classic cancel and repeat-message keys -- nor the quest detail
+/// panel; the eighteen shortcuts are listed, each with its number and, past the ninth, Alt and
+/// the number less nine; Disable Most Weather Effects is listed, among the
 /// character options.
 ///
 /// Behaviour: keys.retail.the-key-page-lists-the-shared-rows-this-interface-acts-on
@@ -1538,8 +1539,6 @@ fn the_key_page_lists_the_shared_rows_this_interface_acts_on_and_no_others() {
         .map(|r| dereth_input::names::enum_name_for_action(r.action))
         .collect();
     for gone in [
-        "UseQuickSlot_10",
-        "UseQuickSlot_18",
         "ToggleQuestManagementPanel",
         "ToggleRightClickMouseLook",
         "ToggleStretchUI",
@@ -1548,6 +1547,18 @@ fn the_key_page_lists_the_shared_rows_this_interface_acts_on_and_no_others() {
         "RepeatLastMessage",
     ] {
         assert!(!names.iter().any(|n| n == gone), "{gone} is not listed");
+    }
+    for slot in 1..=18usize {
+        let row = names
+            .iter()
+            .position(|n| *n == format!("UseQuickSlot_{slot}"))
+            .unwrap_or_else(|| panic!("shortcut {slot} is listed"));
+        let key = if slot <= 9 {
+            slot.to_string()
+        } else {
+            format!("Alt+{}", slot - 9)
+        };
+        assert_eq!(p.rows[row].button_labels[0], key, "shortcut {slot}");
     }
     let weather = p
         .rows

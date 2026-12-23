@@ -343,6 +343,93 @@ fn refresh_and_same_mode_generation_keep_the_toolbar_in_the_current_parent() {
     assert_ne!(new, old);
 }
 
+/// The shortcut slots, from 1, that are drawn and lie whole inside the toolbar's window.
+fn slots_shown(ui: &UiSystem, toolbar: ElemHandle) -> Vec<u32> {
+    use dereth_ui_screens::toolbar::shortcuts::{slot_element, SLOT_COUNT};
+    let window = ui.screen_box(toolbar);
+    let trace = ui.draw_trace();
+    (0..SLOT_COUNT)
+        .filter(|slot| {
+            let slot = ui
+                .get_child_recursive(toolbar, slot_element(*slot).expect("a slot"))
+                .expect("DAT slot");
+            let b = ui.screen_box(slot);
+            b.x0 >= window.x0
+                && b.y0 >= window.y0
+                && b.x1 <= window.x1
+                && b.y1 <= window.y1
+                && trace.iter().any(|e| e.who == slot)
+        })
+        .map(|slot| slot + 1)
+        .collect()
+}
+
+/// Behaviour: toolbar.layout.pulling-the-bottom-edge-down-shows-the-second-row-of-slots
+#[test]
+fn pulling_the_toolbars_bottom_edge_down_shows_slots_ten_to_eighteen_and_it_stays_so() {
+    use dereth_primitives::LocalTime;
+    use dereth_ui::focus::action;
+    use dereth_ui_screens::view::UiRequest;
+    let first_row: Vec<u32> = (1..=9).collect();
+    let both_rows: Vec<u32> = (1..=18).collect();
+    for display in [(800, 600), (1920, 1080)] {
+        let (mut ui, s) = screen(display);
+        let h = find(&ui, &s, window::TOOLBAR);
+        // Clear of the screen's foot, with room below it.
+        ui.move_to(h, 40, 40);
+        let opened = ui.screen_box(h);
+        assert_eq!(slots_shown(&ui, h), first_row, "it opens with one row");
+
+        let edge = ui.screen_box(find(&ui, &s, ElementId(0x1000_0630)));
+        let (x, y) = (
+            i32::midpoint(edge.x0, edge.x1),
+            i32::midpoint(edge.y0, edge.y1),
+        );
+        ui.mouse_move(LocalTime(1.0), x, y);
+        ui.mouse_down(action::PRIMARY_CLICK, x, y);
+        ui.requests.clear();
+        ui.mouse_move(LocalTime(2.0), x, y + 200);
+        ui.mouse_up(action::PRIMARY_CLICK, x, y + 200, false);
+        let pulled = ui.screen_box(h);
+        assert_eq!((pulled.x0, pulled.y0), (opened.x0, opened.y0));
+        assert_eq!(pulled.height(), 132, "and no taller than both rows need");
+        assert_eq!(slots_shown(&ui, h), both_rows, "the edge pulled down");
+
+        // The height goes into the character's settings, and the next login opens it so.
+        let id = s.window_id_of(window::TOOLBAR);
+        let height = ui
+            .requests
+            .take_placement_updates()
+            .into_iter()
+            .rev()
+            .find_map(|r| match r {
+                UiRequest::SetChatWindowOption {
+                    window,
+                    property: 0x1000_0089,
+                    value,
+                } if window == id => Some(value),
+                _ => None,
+            });
+        assert_eq!(height, Some(132));
+        let (mut ui, mut s) = screen(display);
+        let mut settings = PlayerSettingsView::default();
+        settings.placements.set(
+            id,
+            WindowPlacement {
+                x: Some(pulled.x0),
+                y: Some(pulled.y0),
+                w: Some(pulled.width()),
+                h: height,
+                visible: Some(true),
+                ..WindowPlacement::default()
+            },
+        );
+        s.update_from_player_module(&mut ui, &settings);
+        let h = find(&ui, &s, window::TOOLBAR);
+        assert_eq!(slots_shown(&ui, h), both_rows, "at the next login");
+    }
+}
+
 mod persistence {
     //! The shipped toolbar writes equal calls and achieved values back in call order; the class caches
     //! only the post-init enum and zero stays guarded.

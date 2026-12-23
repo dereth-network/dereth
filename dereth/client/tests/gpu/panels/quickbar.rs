@@ -1,7 +1,7 @@
 //! The quickbar shows its nine numbered slots and the items in them: eighteen shortcut lists each
 //! build one item slot from their own `ItemSlot` root, bank 1's nine empty-state images are nine
 //! distinct numerals (the numbered tile is the empty-slot frame, layout data rather than a number
-//! renderer) while bank 2 falls below the toolbar window, a shortcut lands in its slot with its own
+//! renderer) while bank 2 starts below the toolbar window, a shortcut lands in its slot with its own
 //! icon, the numeral comes from the plain or ghosted array by stance (the shipped data has no
 //! empty-numeral array; an empty slot hides the numeral), use is Use and secondary use is Select,
 //! a drop anywhere inside a slot resolves to that slot, and the tiles and icons change pixels only
@@ -302,12 +302,13 @@ fn the_nine_bank_one_tiles_carry_nine_distinct_empty_state_numerals() {
     app.shutdown();
 }
 
-/// **Only nine are on screen**: eighteen slots, one visible row.
+/// **Only nine are on screen at first**: the second row shows once the toolbar's bottom edge is
+/// pulled down.
 ///
-/// Nothing hides bank 2 and nothing needs to: `<TBAR>` is 100 pixels tall and bank 2 starts 90
+/// Nothing hides bank 2 and nothing needs to: `<TBAR>` opens 100 pixels tall and bank 2 starts 90
 /// pixels down the strip inside it. The test is geometric and reads both rectangles off the tree.
 #[test]
-fn bank_two_falls_outside_the_toolbar_window_so_retail_shows_one_row_of_nine() {
+fn the_toolbar_opens_with_one_row_of_nine_and_the_second_below_its_edge() {
     have_dats();
     let mut app =
         app_in_gameplay(4).expect("an app in gameplay: retail dats and a software GPU device");

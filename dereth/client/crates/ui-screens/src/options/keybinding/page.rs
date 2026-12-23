@@ -535,8 +535,8 @@ impl KeyBindingPage {
         // appear in.
         //
         // The rows are the ones both interfaces' key pages list
-        // ([`dereth_input::presentation`]): the bindable entries but the hidden quickslots and
-        // the quest detail panel, with Disable Most Weather Effects among the character options.
+        // ([`dereth_input::presentation`]): the bindable entries but the quest detail
+        // panel, with Disable Most Weather Effects among the character options.
         // A row this interface does nothing with is not listed.
         #[allow(clippy::type_complexity)] // a one-off tuple, named where it is read
         let mut groups: Vec<(u32, Vec<(InputMapId, Vec<ActionId>)>)> = Vec::new();

@@ -437,9 +437,9 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "keys.retail.the-key-page-lists-the-shared-rows-this-interface-acts-on",
         says: "The retail key page lists the rows of the one set of bindings both pages list \
-               that this interface acts on: every bindable action but the quickslots 10 to 18 \
-               and the quest detail panel's toggle, this client's own it answers, and Disable \
-               Most Weather Effects among the character options. The rows only the classic \
+               that this interface acts on: every bindable action but the quest detail \
+               panel's toggle, the eighteen shortcuts among them, this client's own it answers, \
+               and Disable Most Weather Effects among the character options. The rows only the classic \
                interface answers are not listed.",
         since: THIS_CLIENT,
         divergence: "CD-022",
@@ -476,8 +476,7 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "keys.shared.every-bindable-action-does-something-in-the-retail-interface",
         says: "Every action the retail key page lists outside its not-used section -- every \
-               bindable entry of the shipped action map but the quickslots 10 to 18 and the \
-               quest detail panel, Disable Most Weather Effects, and this client's own -- is \
+               bindable entry of the shipped action map but the quest detail panel, Disable Most Weather Effects, and this client's own -- is \
                answered in the modern interface when its key is pressed in the place it belongs \
                (a combat key in its combat mode): by a window, the movement, the camera, the game \
                or this client's own handling. None goes unanswered.",
@@ -838,6 +837,17 @@ pub static ROWS: &[Behaviour] = &[
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-ASTRA-TOOLBAR-LAYOUT-LAYOUT"),
         station: "dereth-ui-screens::dat::panels::toolbar_layout::local_restore_clamps_the_real_toolbar_without_showing_or_moving_pans",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "toolbar.layout.pulling-the-bottom-edge-down-shows-the-second-row-of-slots",
+        says: "The toolbar opens with its first row of nine shortcut slots. Pulling its bottom \
+               edge down shows the second, slots 10 to 18, and it grows no taller than both rows \
+               need. The height goes into the character's settings, so it opens the same at the \
+               next login.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-TOOLBAR-SECOND-ROW"),
+        station: "dereth-ui-screens::dat::panels::toolbar_layout::pulling_the_toolbars_bottom_edge_down_shows_slots_ten_to_eighteen_and_it_stays_so",
         tier: Tier::Dat,
     },
     behaviour! {
