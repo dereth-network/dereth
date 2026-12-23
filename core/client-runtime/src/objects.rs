@@ -39,7 +39,7 @@ mod physics_setup;
 use dereth_client_model::World;
 use dereth_client_net::client_session::{SessionEvent, SessionState};
 use dereth_dat::RetailDatStore;
-use dereth_primitives::{DataId, LandblockId, LocalTime, ObjectId, Position, ServerTime};
+use dereth_primitives::{CellId, DataId, LandblockId, LocalTime, ObjectId, Position, ServerTime};
 use dereth_protocol::movement::{
     MovementBody, MovementBuffer, MovementPositionAndMovementEvent, MovementPositionEvent,
     MovementSetObjectMovement, MovementVectorUpdate,
@@ -622,6 +622,14 @@ impl Default for Presence {
     }
 }
 
+/// Whether `cell` is a room the client holds with its static objects in, so that the objects lost
+/// in it can be put back.
+fn room_is_in(world: &dereth_physics::PhysicsWorld, cell: CellId) -> bool {
+    !cell.is_outdoor()
+        && world.land().env_cell(cell).is_some()
+        && !world.land().cell_loaded_ahead(cell)
+}
+
 /// [`dereth_client_model::World`] plus the render facts, driven by the session's event stream.
 #[derive(Debug)]
 pub struct ObjectStream {
@@ -649,6 +657,14 @@ pub struct ObjectStream {
     /// share that slot. Per-message production sync consumes the marker once on the actual
     /// surviving body; coarse snapshot callers retain their existing batching limitation.
     position_entries: BTreeSet<ObjectId>,
+    /// The rooms whose lost objects have had their try since the player last changed cell, though
+    /// the client holds the room: an object that fell out of a room it still holds, over a floor
+    /// it does not. A room's lost objects are tried when the room is taken in, and those of the
+    /// rooms already held again only as the player's cell changes. Tried on every frame, each
+    /// failure would begin the object's 25 s again and it would never be destroyed.
+    rooms_tried: BTreeSet<CellId>,
+    /// The cell the player's body was in when [`Self::rooms_tried`] was begun.
+    rooms_tried_from: Option<CellId>,
     /// `0xF750 Effects_SoundEvent`s decoded since the frame loop last drained them, in arrival
     /// order.
     ///
@@ -792,6 +808,8 @@ impl ObjectStream {
             session_deleted: Vec::new(),
             session_physics_deleted: Vec::new(),
             position_entries: BTreeSet::new(),
+            rooms_tried: BTreeSet::new(),
+            rooms_tried_from: None,
             sound_events: Vec::new(),
             lock_answers: Vec::new(),
             hook_lock_answers: Vec::new(),
@@ -878,16 +896,14 @@ impl ObjectStream {
         // Initializing a loaded interior consumes its lost-object list before each
         // visibility reentry. Do not infer availability from a saved wire position. A cell the
         // local body's arrival loaded ahead of its block's static objects is not initialized yet.
+        self.forget_rooms_tried(world);
         let loaded: Vec<_> = self
             .world
             .tables
             .lost_cells
             .iter()
             .filter_map(|(cell, _)| {
-                (!cell.is_outdoor()
-                    && world.land().env_cell(cell).is_some()
-                    && !world.land().cell_loaded_ahead(cell))
-                .then_some(cell)
+                (room_is_in(world, cell) && !self.rooms_tried.contains(&cell)).then_some(cell)
             })
             .collect();
         let mut reentering = Vec::new();
@@ -965,6 +981,7 @@ impl ObjectStream {
             physics,
             presences,
             world: game,
+            rooms_tried,
             ..
         } = self;
         physics.sync(store, world, presences, game, game.player);
@@ -1024,6 +1041,9 @@ impl ObjectStream {
                         .unwrap_or(body.position);
                     physics.leave_visibility(id, world);
                     game.failed_physics_reentry(id, saved.cell, ServerTime(now.0));
+                    if room_is_in(world, saved.cell) {
+                        rooms_tried.insert(saved.cell);
+                    }
                 }
             }
         }
@@ -1094,10 +1114,66 @@ impl ObjectStream {
         #[cfg(debug_assertions)]
         self.assert_none_stands_where_statics_are_missing(world, &cells);
         for (id, cell, position) in cells {
+            if cell.is_none() && self.left_every_cell(id) {
+                self.lose(id, position, world);
+                continue;
+            }
             self.world.publish_physics_cell(id, cell);
             if let Some(p) = self.presences.get_mut(&id) {
                 p.position = Some(position);
             }
+        }
+    }
+
+    /// Whether `id`, whose body is in no cell now, was in one when it was last published and has
+    /// left it by its own move: an object the sync found no cell for is lost there already.
+    fn left_every_cell(&self, id: ObjectId) -> bool {
+        self.world.physics(id).is_some_and(|p| p.cell.is_some())
+            && (self.world.player == Some(id) || self.physics.is_placed(id))
+    }
+
+    /// `id`'s own move took it out of all the cells the client holds, at `position`: it is lost
+    /// there, as one whose cell is let go is. A creature over a floor that is a room of its own
+    /// and not loaded falls through the open room above it and out of the world so. It and what
+    /// it holds are destroyed 25 s later unless something puts it back first: a position from the
+    /// server, or its room's lost objects being tried again ([`Self::rooms_tried`]).
+    ///
+    /// The player's own body leaves the world the same way, but his object is kept
+    /// (CD-lost-player-is-kept): with it destroyed, the teleport that would bring him back would
+    /// find nobody to move.
+    fn lose(&mut self, id: ObjectId, position: Position, world: &mut dereth_physics::PhysicsWorld) {
+        if let Some(p) = self.presences.get_mut(&id) {
+            p.set_wire_position(Some(position));
+        }
+        self.physics.leave_visibility(id, world);
+        if self.world.player == Some(id) {
+            self.world.publish_physics_cell(id, None);
+            self.world.goto_lost_cell(id, position.cell);
+        } else {
+            // The step that moved it out read this same clock.
+            let now = ServerTime(world.last_physics_time());
+            self.world.failed_physics_reentry(id, position.cell, now);
+        }
+        if room_is_in(world, position.cell) {
+            self.rooms_tried.insert(position.cell);
+        }
+        self.stats.objects_left_visibility += 1;
+    }
+
+    /// Forgets the rooms tried ([`Self::rooms_tried`]) that are held no longer, and every one of
+    /// them once the player's body is in another cell.
+    fn forget_rooms_tried(&mut self, world: &dereth_physics::PhysicsWorld) {
+        let from = self
+            .world
+            .player
+            .and_then(|id| world.by_object_id(id))
+            .and_then(|h| world.get(h))
+            .map(|body| body.position.cell);
+        if from == self.rooms_tried_from {
+            self.rooms_tried.retain(|room| room_is_in(world, *room));
+        } else {
+            self.rooms_tried_from = from;
+            self.rooms_tried.clear();
         }
     }
 
@@ -3228,6 +3304,8 @@ impl ObjectStream {
         self.session_deleted.clear();
         self.session_physics_deleted.clear();
         self.position_entries.clear();
+        self.rooms_tried.clear();
+        self.rooms_tried_from = None;
         // A sound event for an object the session just tore down has nothing to play
         // on and nothing to play it at, so it goes with the tables it named.
         self.sound_events.clear();

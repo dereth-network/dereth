@@ -1359,10 +1359,12 @@ impl PhysicsWorld {
         }
     }
 
-    /// The no-cell arm of position setting:
-    /// the destination resolved to no cell at all, so the object leaves the world and keeps the
-    /// position it was asked for. The object-maintenance lost-cell operation has no counterpart here.
+    /// The no-cell arm of position setting, and of a move that ended in no cell:
+    /// the destination resolved to no cell at all, so the object leaves the world, solid to
+    /// nothing, and keeps the position it was asked for. It stands still there until something
+    /// puts it back. The object-maintenance lost-cell operation has no counterpart here.
     fn goto_lost_cell(&mut self, h: PhysHandle, pos: &Position) {
+        self.remove_shadows_from_cells(h);
         self.leave_cell(h);
         if let Some(o) = self.objects.get_mut(h) {
             o.store_position(pos);
@@ -1624,12 +1626,9 @@ impl PhysicsWorld {
     /// Commit a completed transition.
     fn set_position_internal(&mut self, h: PhysHandle, t: &Transition) {
         let Some(curr_cell) = t.sphere_path.curr_cell else {
-            // The object left every known cell.
-            if let Some(o) = self.objects.get_mut(h) {
-                let pos = t.sphere_path.curr_pos;
-                o.store_position(&pos);
-                o.transient_state.set_active_bit(false);
-            }
+            // The object left every known cell. It must leave the one it was in too: kept there,
+            // the next update would find it a cell to step in and it would fall for ever.
+            self.goto_lost_cell(h, &t.sphere_path.curr_pos);
             return;
         };
         let old_transient = self

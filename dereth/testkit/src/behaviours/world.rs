@@ -2139,6 +2139,41 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "world.rooms.a-creature-over-a-floor-that-is-not-loaded-is-lost",
+        says: "A creature on a bridge or a tunnel floor that is a room of its own falls when the \
+               player is somewhere that has the open room round it loaded and not that floor: out \
+               of the bottom of the open room, and then it is nowhere, not drawn, and destroyed 25 \
+               seconds later with what it holds. A position from the server puts it back at the \
+               server's place; a movement doesn't. The player entering another room begins the 25 \
+               seconds again, and puts it back in the room below once that is loaded. A creature \
+               standing still on its floor stays when the player walks to such a place.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-LOST-CREATURE"),
+        station: "dereth-client-runtime::lib::app::tests::rooms_lost::a_creature_over_a_floor_that_is_not_loaded_is_lost_and_destroyed_25_s_later",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "world.rooms.a-destroyed-creature-is-asked-for-when-the-server-speaks-of-it",
+        says: "A creature the client destroyed because it fell out of the world is not asked for \
+               until the server sends something about it; 20 seconds after that the client asks \
+               the server for it, and the server's answer brings it back.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-LOST-CREATURE-ASKED-FOR"),
+        station: "dereth-client-runtime::lib::app::tests::rooms_lost::a_destroyed_creature_is_asked_for_20_s_after_the_next_message_about_it",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "world.rooms.a-player-who-falls-out-of-the-world-is-kept",
+        says: "The player's own body, fallen out of every room that is loaded, stays where it left \
+               the last one and is not destroyed, and a teleport from the server stands him where \
+               it sends him.",
+        since: THIS_CLIENT,
+        divergence: "CD-lost-player-is-kept",
+        evidence: Evidence::Private("AC-EVID-LOST-PLAYER"),
+        station: "dereth-client-runtime::lib::app::tests::rooms_lost::a_player_who_falls_out_of_the_world_is_kept_until_a_teleport_brings_him_back",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "world.rules.a-world-profile-sets-its-clients-rules-over-the-end-of-retails",
         says: "Given --world-profile, the client plays by the rules that world's own client \
                played by, and by the end of retail's for every rule the profile leaves alone: \

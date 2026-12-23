@@ -71,8 +71,8 @@ fn a_held_body_steps_and_walks_freely_until_it_has_traveled_fifty_meters_then_st
 
     // Held where it stands: the same step and the same walk, to the millimetre, inside 10 m.
     let (mut held, mut now) = standing();
-    let here = held.position();
-    held.world.constrain_to(held.handle, &here);
+    let start = held.position();
+    held.world.constrain_to(held.handle, &start);
     let held_step = moves(&mut held, &mut now, MAGIC, READY, 1.0, 1.0);
     assert!(
         (held_step - step).abs() < 1e-4,
@@ -101,7 +101,11 @@ fn a_held_body_steps_and_walks_freely_until_it_has_traveled_fifty_meters_then_st
     let back = moves(&mut held, &mut now, NON_COMBAT, READY, 1.0, 1.0);
     assert!(back > 0.15, "the step back once freed: {back} m");
 
-    // Run out again, then a teleport: the body is somewhere new, and walks freely.
+    // Run out again, from where it first stood, for the block it runs toward is not loaded; then a
+    // teleport: the body is somewhere new, and walks freely.
+    held.teleport(start);
+    now = run(&mut held, now, 1.0);
+    held.world.constrain_to(held.handle, &start);
     moves(&mut held, &mut now, NON_COMBAT, RUN_FORWARD, 2.0, 40.0);
     assert!(moves(&mut held, &mut now, NON_COMBAT, RUN_FORWARD, 2.0, 1.0) < 0.02);
     let here = held.position();

@@ -662,6 +662,7 @@ mod position_hold;
 mod refused_records;
 mod relayed_patch;
 mod rooms_held;
+mod rooms_lost;
 mod teleport_arrival;
 mod travel_feed;
 mod travel_rounds;

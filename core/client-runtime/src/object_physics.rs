@@ -464,6 +464,11 @@ impl ObjectPhysics {
         self.handles.get(&id).copied()
     }
 
+    /// Whether the last sync left the object standing in a cell.
+    pub(crate) fn is_placed(&self, id: ObjectId) -> bool {
+        self.placed.contains_key(&id)
+    }
+
     /// How many objects currently have a body.
     #[must_use]
     pub fn len(&self) -> usize {

@@ -687,6 +687,16 @@ pub static DIVERGENCES: &[Divergence] = &[
               buffer, so a large update fell back to its slowest form.",
     },
     Divergence {
+        id: "CD-lost-player-is-kept",
+        title: "A player who falls out of the world can still be brought back",
+        change: "When the player's own body falls out of every room that is loaded, it stays \
+                 where it left the last one and the client keeps the player's object until the \
+                 server moves him. The final client destroyed it after 25 seconds, as it does any \
+                 object outside the world.",
+        why: "A recall or an administrator's teleport brings the player back without logging in \
+              again.",
+    },
+    Divergence {
         id: "CD-mac-command-key",
         title: "On a Mac, Command works as Control",
         change: "On a Mac either Command key reaches the client as Control, and the key pages name \

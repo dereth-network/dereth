@@ -3,7 +3,7 @@
 //! Fixture: the retail dats' Holtburg (landblock 0xA9B4), a body built with no device, frames
 //! stepped by a fixed clock.
 
-use super::teleport_arrival::logged_in;
+use super::teleport_arrival::{logged_in, PLAYER};
 
 /// Behaviour: none (a diagnostic: what the log says when the world is not drawn whole).
 #[test]
@@ -31,6 +31,9 @@ fn a_body_out_of_every_cell_is_reported_once_for_the_stretch() {
         c.wait_for_cells_at(pos);
         c.position()
     };
+    // Gone from the client's record of him too: a body that has only just left its cell is put
+    // back in it, for the cell is loaded.
+    app.objects.world.publish_physics_cell(PLAYER, None);
     for _ in 0..30 {
         assert!(app.frame(&mut shell));
     }
