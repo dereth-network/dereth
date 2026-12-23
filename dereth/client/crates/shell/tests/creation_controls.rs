@@ -763,6 +763,47 @@ fn a_world_with_its_own_map_picture_has_it_on_the_town_page_and_its_starts_where
         .is_none());
 }
 
+/// Behaviour: chargen.town.a-worlds-own-starts-are-pinned-by-name-where-they-lie
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn on_a_worlds_own_map_picture_a_town_whose_newcomers_start_underground_is_pinned_at_the_town() {
+    // The shipped table's own four towns, whose newcomers start in training halls.
+    let (mut shell, mut screen) = own_table_fixture(true, None, |_| {});
+    screen.set_progress_state(&mut shell.ui, EcgProgress::Town);
+    let root = screen.roots()[0];
+    let map = shell
+        .ui
+        .get_child_recursive(root, chargen::town_page::MAP_PICTURE)
+        .expect("the map's picture");
+    let map = shell.ui.screen_box(map);
+    // Each town as the game's maps name its place: 42.1N 33.6E, 33.6S 73.1E, 21.5S 1.8W and
+    // 72.0N 60.7W.
+    for (index, at) in [(33.6, 42.1), (73.1, -33.6), (-1.8, -21.5), (-60.7, 72.0)]
+        .into_iter()
+        .enumerate()
+    {
+        let name = chargen::TOWN_NAMES[index];
+        let id = dereth_ui::ElementId(0x7f01_0000 + u32::try_from(index).unwrap());
+        let pin = shell
+            .ui
+            .get_child_recursive(root, id)
+            .unwrap_or_else(|| panic!("{name}'s pin"));
+        let want = marked_on_picture(map, None, at);
+        let dot = shell.ui.screen_box(pin);
+        let centre = (
+            f64::from(dot.x0 + dot.x1) / 2.0,
+            f64::from(dot.y0 + dot.y1) / 2.0,
+        );
+        assert!(
+            (centre.0 - want.0).abs() <= 1.5 && (centre.1 - want.1).abs() <= 1.5,
+            "{name}: its dot at {centre:?}, the town at {want:?}"
+        );
+    }
+}
+
 /// A world's own map picture is cropped to the square Horizon's map frames about its land: every
 /// pixel of the marker box not the open sea's color is land, a grid line over the sea is not (also
 /// in a picture made several times larger, where a line and a crossing of two darken the sea

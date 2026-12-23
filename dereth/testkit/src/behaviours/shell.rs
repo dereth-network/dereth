@@ -1028,7 +1028,8 @@ pub static ROWS: &[Behaviour] = &[
                area's name over it. A dot chooses its area, the title and the pane name it, and \
                the page's Random draws among the world's own areas. A world that brings its own \
                map picture has that picture on the page in place of the map of the four towns, \
-               each area's dot where the map pages would mark its first position on it; a world \
+               each area's dot where the map pages would mark its first position on it, or at \
+               the town when it is named for one of the four and starts underground; a world \
                without one keeps the four towns' map.",
         since: THIS_CLIENT,
         divergence: "CD-world-starting-areas",

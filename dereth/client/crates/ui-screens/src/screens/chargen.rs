@@ -554,6 +554,23 @@ pub mod town_page {
         Some((-1.8, -21.5)),
         None,
     ];
+    /// Where Sanamar lies, as [`TOWN_CENTRES`] gives the others.
+    const SANAMAR: (f64, f64) = (-60.7, 72.0);
+    /// Where an area named for the shipped map's town `town`, if it is, stands on a world's map:
+    /// where its first position `start` lies, or at the town when that is underground, on no map
+    /// (the training halls new characters of the four towns start in).
+    #[must_use]
+    pub fn area_place(town: Option<usize>, start: &dereth_primitives::Position) -> (f64, f64) {
+        /// The first number of a room in a landblock; the land's own cells are below it.
+        const FIRST_ROOM: u32 = 0x100;
+        match town.and_then(|t| TOWN_CENTRES.get(t)) {
+            Some(town) if start.cell.0 & 0xFFFF >= FIRST_ROOM => town.unwrap_or(SANAMAR),
+            _ => {
+                let at = start.frame.origin;
+                map_coordinates(start.cell.0, at.x, at.y)
+            }
+        }
+    }
     /// The least distance from a town's dot to one of its starts' dots.
     pub const DOT_DISTANCE: f64 = 28.0;
     /// The picture the map pages draw, which a world may bring its own of: the town page draws a
@@ -2488,8 +2505,7 @@ impl CharGenScreen {
             };
             let Some(town) = town_of(&area.name) else {
                 if let (Some(pin), Some(at), Some(map)) = (template, area.locations.first(), map) {
-                    let at =
-                        town_page::map_coordinates(at.cell.0, at.frame.origin.x, at.frame.origin.y);
+                    let at = town_page::area_place(Self::town_map_index(&area.name), at);
                     let at = match own_picture {
                         Some(picture) => town_page::on_own_map(picture, tables.own_map_crop, at),
                         None => town_page::on_town_map(map, at),
