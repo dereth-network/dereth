@@ -15,15 +15,17 @@ use empyrean_content::models::world::{
 };
 use empyrean_content::MemContent;
 use empyrean_dat::FakeDats;
-use empyrean_entity::enums::{PropertyDataId, WeenieType};
+use empyrean_entity::enums::{PropertyDataId, PropertyInstanceId, WeenieType};
 use empyrean_entity::{Biota, LandblockId, ObjectGuid, Position};
 use empyrean_testkit::land;
 use empyrean_world::entity::timers::TimersState;
 use empyrean_world::factories::world_object_factory as factory;
+use empyrean_world::managers::dat_overlay;
 use empyrean_world::managers::guid_manager::{self as gm, ShardGuidQueries};
 use empyrean_world::managers::landblock_manager as lm;
 use empyrean_world::managers::server_manager::{self as sm, ShutdownStage};
-use empyrean_world::managers::world_manager::NoWire;
+use empyrean_world::managers::world_manager::{self as wm, NoWire};
+use empyrean_world::world_objects::container;
 use empyrean_world::world_objects::kinds::KindData;
 use empyrean_world::world_objects::world_object::{self as wo, CtorEnv, WorldObject};
 use empyrean_world::World;
@@ -400,6 +402,160 @@ fn unload_after_dormancy_destroys_new_objects_and_detaches_shard_objects() {
         "Saved and detached, it leaves World.objects"
     );
     assert_eq!(h.w.objects.len(), 0, "nothing of the landblock is left");
+}
+
+/// A corpse in the shard with a shirt and a pack in it, and an apple in the pack, as a player's
+/// death leaves them.
+fn save_a_corpse_with_a_pack(w: &World) {
+    let save = |id: u32, weenie_type: WeenieType, container: Option<u32>| {
+        let mut biota = Biota {
+            id,
+            weenie_class_id: 22,
+            weenie_type,
+            ..Default::default()
+        };
+        biota.properties_did = Some([(PropertyDataId::Setup, SETUP)].into_iter().collect());
+        let mut o = WorldObject {
+            biota,
+            ..WorldObject::default()
+        };
+        if let Some(container) = container {
+            o.set_property(PropertyInstanceId::Container, container);
+        } else {
+            o.set_time_to_rot(Some(6.0 * 60.0 * 60.0));
+            o.set_location(Some(Position::from_components(
+                LB | 0x0004,
+                10.0,
+                10.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                false,
+            )));
+        }
+        assert!(w.shard.base_database().save_biota(&mut o.biota, false));
+    };
+    save(CORPSE, WeenieType::Corpse, None);
+    save(SHIRT, WeenieType::Clothing, Some(CORPSE));
+    save(PACK, WeenieType::Container, Some(CORPSE));
+    save(APPLE, WeenieType::Food, Some(PACK));
+}
+
+/// Ticks until the shard's answers are in: a container asks for what it holds once it is made.
+fn load_with_what_is_held(h: &mut H) {
+    lm::get_landblock(&mut h.w, id(), false, false);
+    for _ in 0..4 {
+        h.world_tick();
+        h.lm_tick();
+        wm::run_shard_callbacks(&mut h.w);
+    }
+}
+
+const CORPSE: u32 = 0x8000_1000;
+const SHIRT: u32 = 0x8000_1001;
+const PACK: u32 = 0x8000_1002;
+const APPLE: u32 = 0x8000_1003;
+
+fn assert_the_corpse_is_whole(h: &H, when: &str) {
+    assert!(
+        h.objects_of().contains(&CORPSE),
+        "the corpse lies there {when}"
+    );
+    let holds = |container: u32| {
+        let mut held: Vec<u32> = container::inventory_values(&h.w, ObjectGuid::new(container))
+            .iter()
+            .map(|g| g.full())
+            .collect();
+        held.sort_unstable();
+        held
+    };
+    assert_eq!(holds(CORPSE), [SHIRT, PACK], "{when}");
+    assert_eq!(holds(PACK), [APPLE], "{when}");
+}
+
+/// A player who dies somewhere quiet finds the corpse and all it holds, however often the
+/// landblock has unloaded since.
+#[test]
+fn a_corpse_and_what_it_holds_come_back_after_its_landblock_unloads() {
+    let mut h = H::new(MemContent::new());
+    save_a_corpse_with_a_pack(&h.w);
+    for when in ["first", "after an unload", "after another"] {
+        load_with_what_is_held(&mut h);
+        assert_the_corpse_is_whole(&h, when);
+
+        h.advance(65.0);
+        h.lm_tick();
+        h.advance(240.0);
+        h.lm_tick();
+        assert!(!lm::is_loaded(&h.w, id()));
+        assert_eq!(h.w.objects.len(), 0, "nothing of the landblock is left");
+    }
+}
+
+/// A house's storage keeps what is put in it, however often its landblock has unloaded since.
+#[test]
+fn a_houses_storage_and_what_it_holds_come_back_after_its_landblock_unloads() {
+    const STORAGE: u32 = 0x7A9B_4200;
+    let mut h = H::new(
+        MemContent::new()
+            .weenie(weenie(40, "storage", WeenieType::Storage))
+            .landblock_instance(LandblockInstance::new(
+                STORAGE,
+                40,
+                LB | 0x0001,
+                [10.0, 10.0, 0.0],
+            )),
+    );
+    for (id, weenie_class_id, weenie_type) in [
+        (STORAGE, 40, WeenieType::Storage),
+        (SHIRT, 22, WeenieType::Clothing),
+    ] {
+        let mut o = WorldObject {
+            biota: Biota {
+                id,
+                weenie_class_id,
+                weenie_type,
+                ..Default::default()
+            },
+            ..WorldObject::default()
+        };
+        o.set_property(PropertyDataId::Setup, SETUP);
+        if id == SHIRT {
+            o.set_property(PropertyInstanceId::Container, STORAGE);
+        }
+        assert!(h.w.shard.base_database().save_biota(&mut o.biota, false));
+    }
+    for when in ["first", "after an unload"] {
+        load_with_what_is_held(&mut h);
+        let held = container::inventory_values(&h.w, ObjectGuid::new(STORAGE));
+        assert_eq!(held, [ObjectGuid::new(SHIRT)], "{when}");
+        h.advance(65.0);
+        h.lm_tick();
+        h.advance(240.0);
+        h.lm_tick();
+        assert!(!lm::is_loaded(&h.w, id()));
+    }
+}
+
+/// `reload-landblock` makes a corpse again too, with what it holds.
+#[test]
+fn a_corpse_and_what_it_holds_come_back_when_its_landblock_is_built_again() {
+    let mut h = H::new(MemContent::new());
+    save_a_corpse_with_a_pack(&h.w);
+    load_with_what_is_held(&mut h);
+    assert_the_corpse_is_whole(&h, "first");
+    let before = h.w.objects.incarnation(ObjectGuid::new(CORPSE));
+
+    assert!(dat_overlay::reload_landblock(&mut h.w, 0xA9B4));
+    load_with_what_is_held(&mut h);
+    assert_the_corpse_is_whole(&h, "built again");
+    assert_ne!(
+        h.w.objects.incarnation(ObjectGuid::new(CORPSE)),
+        before,
+        "made anew from the shard"
+    );
 }
 
 #[test]

@@ -1849,8 +1849,6 @@ pub fn unload(w: &mut World, id: LandblockId) {
         } else {
             remove_world_object_internal(w, id, wo, false, false, true);
 
-            // Not ACE (its GC reclaims the unreferenced object): saved by SaveDB above and
-            // now detached, the object leaves the store. A player is left to the PlayerManager.
             // ACE never unloads a landblock holding a player (players keep it awake), so a
             // player here is a porting bug.
             let is_player = w.objects.get(wo).is_some_and(WorldObject::is_player);
@@ -1859,8 +1857,8 @@ pub fn unload(w: &mut World, id: LandblockId) {
                 "landblock {:04X} unloaded while holding player {wo}",
                 id.landblock()
             );
-            if w.objects.get(wo).is_some() && !is_player {
-                w.objects.remove(wo);
+            if !is_player {
+                release_detached_object(w, wo);
             }
         }
     }
@@ -1875,6 +1873,27 @@ pub fn unload(w: &mut World, id: LandblockId) {
     phys_ext::unload_landblock(w, id.landblock());
 
     physics_landblock_release_shadow_objs(w, id);
+}
+
+/// Not ACE (its GC reclaims the unreferenced objects): an object saved by `SaveDB` and taken off
+/// its landblock leaves the store, with everything it holds or wears. What a corpse or a storage
+/// chest holds is read from the shard again when its landblock next loads, and one of its things
+/// still in the store then would stop the whole of it from loading.
+fn release_detached_object(w: &mut World, this: ObjectGuid) {
+    let Some(o) = w.objects.get(this) else {
+        return;
+    };
+    let mut held = Vec::new();
+    if o.is_container() {
+        held.extend(crate::world_objects::container::inventory_values(w, this));
+    }
+    if o.is_creature() {
+        held.extend(crate::world_objects::creature_equipment::equipped_objects_values(w, this));
+    }
+    w.objects.remove(this);
+    for item in held {
+        release_detached_object(w, item);
+    }
 }
 
 // ACE: Landblock.DestroyAllNonPlayerObjects
@@ -1895,6 +1914,7 @@ pub fn destroy_all_non_player_objects(w: &mut World, id: LandblockId) {
             world_object_destroy_ex(w, wo, false, false);
         } else {
             remove_world_object_internal(w, id, wo, false, false, true);
+            release_detached_object(w, wo);
         }
     }
 
