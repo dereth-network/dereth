@@ -1,4 +1,4 @@
-//! Divergence: V335, V337, V338, V559
+//! Divergence: V335, V337, V338, V559, V-weapon-attack-skills
 //! Tests of world pack corrections.
 //! Fixture: isolated world state and the shared area fixtures.
 
@@ -274,6 +274,79 @@ mod recorded_content_real {
             let text = r.render();
             assert!(text.contains("\nevery entry applies\n"), "{text}");
             assert!(text.contains("  301 axebattle (Battle Axe): PhysicsScript 87 (BreatheLightning) -> 88 (Create)\n"), "{text}");
+        }
+
+        /// Divergence: V-weapon-attack-skills
+        /// Each weapon ACE has on a retired melee skill and retail was seen attacking with is made
+        /// with retail's skill, and with the kind its old skill stood for; its other numbers are
+        /// ACE's, and the pack keeps what it stores. The Obsidian Dagger is not one of them and
+        /// stays on Light Weapons.
+        #[test]
+        fn eighteen_weapons_are_made_with_retails_attack_skill() {
+            use empyrean_entity::enums::{PropertyInt, Skill, WeaponType};
+
+            let heavy = [23908, 4982, 6294, 528, 6174, 11997, 1427];
+            let light = [22216, 8134];
+            let finesse = [9026, 12029, 527, 10765, 1951, 8526, 6877, 535, 538];
+            let weapons = [
+                (Skill::HeavyWeapons, &heavy[..]),
+                (Skill::LightWeapons, &light[..]),
+                (Skill::FinesseWeapons, &finesse[..]),
+            ];
+            let retired = [
+                (Skill::Axe, WeaponType::Axe),
+                (Skill::Dagger, WeaponType::Dagger),
+                (Skill::Mace, WeaponType::Mace),
+                (Skill::Spear, WeaponType::Spear),
+                (Skill::Staff, WeaponType::Staff),
+                (Skill::Sword, WeaponType::Sword),
+                (Skill::UnarmedCombat, WeaponType::Unarmed),
+            ];
+            let h = world();
+            let db = pack();
+            let made = |wcid: u32| {
+                CtorEnv::with_world(&h.w, |env| {
+                    let g = ObjectGuid::new(0x8000_0000 | wcid);
+                    factory::create_new_world_object_by_wcid(env, wcid, g)
+                })
+                .expect("the weenie")
+                .weapon_skill()
+            };
+            let ints = |w: &empyrean_content::models::world::Weenie| -> Vec<(u16, i32)> {
+                w.weenie_properties_int
+                    .iter()
+                    .map(|r| (r.r#type, r.value))
+                    .collect()
+            };
+            let mut seen = 0;
+            for (skill, wcids) in weapons {
+                for &wcid in wcids {
+                    assert_eq!(made(wcid), skill, "{wcid}");
+                    let stored = db.base().get_stored_weenie(wcid).expect("in the pack");
+                    let mut want = ints(&stored);
+                    let row = want
+                        .iter_mut()
+                        .find(|r| r.0 == PropertyInt::WeaponSkill.0)
+                        .expect("a stored skill");
+                    let old = retired.iter().find(|r| r.0 .0 == row.1);
+                    let kind = old.expect("a retired skill").1;
+                    row.1 = skill.0;
+                    let stored_kind = want.iter().find(|r| r.0 == PropertyInt::WeaponType.0);
+                    if wcid == 23908 {
+                        assert_eq!(stored_kind.map(|r| r.1), Some(kind.0), "the Assault Axe");
+                    } else {
+                        assert_eq!(stored_kind, None, "{wcid}");
+                        want.push((PropertyInt::WeaponType.0, kind.0));
+                    }
+                    let mut read = ints(&db.get_weenie(wcid).expect("in the pack"));
+                    want.sort_unstable();
+                    read.sort_unstable();
+                    assert_eq!(read, want, "{wcid}: only the skill and kind change");
+                    seen += 1;
+                }
+            }
+            assert_eq!(seen, 18);
+            assert_eq!(made(8788), Skill::LightWeapons, "the Obsidian Dagger");
         }
 
         /// Divergence: V559

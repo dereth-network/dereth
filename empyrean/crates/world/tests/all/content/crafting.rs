@@ -1253,6 +1253,73 @@ fn tailoring_moves_a_look_from_one_armor_to_another() {
     );
 }
 
+/// Divergence: V-weapon-attack-skills
+/// A weapon with no kind is refused a Weapon Tailoring Kit and stays whole, as another weapon on a
+/// retired skill does. The Starter Knife reads with its kind, so its look can be taken, and given
+/// to another dagger of its damage type.
+#[test]
+fn a_weapon_that_reads_with_its_kind_can_be_tailored() {
+    use empyrean_entity::enums::DamageType;
+    const STARTER_KNIFE: u32 = 527;
+    const GERTARHS_DAGGER: u32 = 1951;
+    const OTHER_KNIFE: u32 = 14;
+    let mut content = flow_content();
+    for (wcid, name) in [
+        (tailoring::WEAPON_TAILORING_KIT, "Weapon Tailoring Kit"),
+        (tailoring::DARK_HEART, "Dark Heart"),
+    ] {
+        content = content.weenie(
+            ContentWeenie::new(wcid, name, WeenieType::Generic)
+                .with_string(PropertyString::Name, name)
+                .with_int(PropertyInt::ItemType, 0x10),
+        );
+    }
+    for (wcid, name) in [
+        (STARTER_KNIFE, "Starter Knife"),
+        (GERTARHS_DAGGER, "Gertarh's Dagger"),
+        (OTHER_KNIFE, "Knife"),
+    ] {
+        content = content.weenie(
+            ContentWeenie::new(wcid, name, WeenieType::MeleeWeapon)
+                .with_string(PropertyString::Name, name)
+                .with_int(
+                    PropertyInt::ItemType,
+                    i32::try_from(ItemType::MeleeWeapon.0).unwrap(),
+                )
+                .with_int(PropertyInt::DamageType, DamageType::Slash.0)
+                .with_int(PropertyInt::WeaponSkill, Skill::Dagger.0),
+        );
+    }
+    let (mut w, p) = flow_world_on(content);
+    let name = |w: &World, g| {
+        let o = w.objects.get(g).expect("still there");
+        o.get_property(PropertyString::Name).expect("a name")
+    };
+
+    let kit = give(&mut w, p, tailoring::WEAPON_TAILORING_KIT);
+    let other = give(&mut w, p, OTHER_KNIFE);
+    tailoring::do_tailoring(&mut w, p, kit, other);
+    assert_eq!(name(&w, other), "Knife");
+    assert_eq!(name(&w, kit), "Weapon Tailoring Kit");
+
+    let knife = give(&mut w, p, STARTER_KNIFE);
+    tailoring::do_tailoring(&mut w, p, kit, knife);
+    assert!(
+        w.objects.get(kit).is_none() && w.objects.get(knife).is_none(),
+        "the kit and the knife are consumed"
+    );
+    let look = container::inventory_values(&w, p)
+        .into_iter()
+        .find(|&g| w.objects.get(g).unwrap().biota.weenie_class_id == tailoring::DARK_HEART)
+        .expect("the intermediate");
+    let dagger = give(&mut w, p, GERTARHS_DAGGER);
+    tailoring::do_tailoring(&mut w, p, look, other);
+    assert_eq!(name(&w, other), "Knife", "of no kind");
+    tailoring::do_tailoring(&mut w, p, look, dagger);
+    assert_eq!(name(&w, dagger), "Starter Knife");
+    assert!(w.objects.get(look).is_none(), "the look is used up");
+}
+
 /// `Tailoring.TailorReduceArmor` (main tool: a chest-and-arms piece becomes chest only,
 /// OuterwearChest) and `TailorLayerArmor` (top: TopLayerPriority true); each consumes its tool.
 #[test]

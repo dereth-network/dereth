@@ -42,7 +42,7 @@
 use empyrean_common::era::EraId;
 use empyrean_entity::enums::{
     MotionCommand, PlayScript, PropertyBool, PropertyDataId, PropertyFloat, PropertyInt, Skill,
-    SkillAdvancementClass, WeenieType,
+    SkillAdvancementClass, WeaponType, WeenieType,
 };
 
 use crate::models::world::{
@@ -148,6 +148,34 @@ const fn drain_resistance(
     }
 }
 
+const WEAPON_SKILLS: &str = "retail captures: recorded-weapons";
+
+/// A weapon the dump has on a melee skill retired in February 2012, and the skill retail attacked
+/// with. The new skill does not follow from the old one (staves went to all three, and so did
+/// swords), so only the weapons retail was seen with are here. The dump's others on a retired skill
+/// keep it, and a player uses their best melee skill with them.
+const fn weapon_skill(weenie_class_id: u32, retired: Skill, skill: Skill) -> WeenieCorrection {
+    WeenieCorrection {
+        weenie_class_id,
+        stored: Value::Int(PropertyInt::WeaponSkill, Some(retired.0)),
+        corrected: Value::Int(PropertyInt::WeaponSkill, Some(skill.0)),
+        divergence: "V-weapon-attack-skills",
+        evidence: WEAPON_SKILLS,
+    }
+}
+
+/// The kind of one of those weapons, which retail showed with the skill. The dump has none, and a
+/// player's mastery bonus went by the retired skill instead, which [`weapon_skill`] replaces.
+const fn weapon_kind(weenie_class_id: u32, kind: WeaponType) -> WeenieCorrection {
+    WeenieCorrection {
+        weenie_class_id,
+        stored: Value::Int(PropertyInt::WeaponType, None),
+        corrected: Value::Int(PropertyInt::WeaponType, Some(kind.0)),
+        divergence: "V-weapon-attack-skills",
+        evidence: WEAPON_SKILLS,
+    }
+}
+
 const fn in_flight(weenie_class_id: u32) -> WeenieCorrection {
     WeenieCorrection {
         weenie_class_id,
@@ -220,13 +248,53 @@ const fn taunt_script(weenie_class_id: u32, emote_set: u32) -> WeenieCorrection 
 /// Every individually written correction, in class id order. [`weenie_corrections`] adds the
 /// data tables' entries.
 pub const WEENIE_CORRECTIONS: &[WeenieCorrection] = &[
+    // Weapons on a retired melee skill, each assessed on three or more separate items (the number
+    // of items), all of them on the one skill and of the one kind. The dump has a kind only for
+    // the Assault Axe.
+    weapon_skill(527, Skill::Dagger, Skill::FinesseWeapons), // Starter Knife (10)
+    weapon_kind(527, WeaponType::Dagger),
+    weapon_skill(528, Skill::Staff, Skill::HeavyWeapons), // Starter Nabut (5)
+    weapon_kind(528, WeaponType::Staff),
+    weapon_skill(535, Skill::Sword, Skill::FinesseWeapons), // Starter Shortsword (3)
+    weapon_kind(535, WeaponType::Sword),
+    weapon_skill(538, Skill::Sword, Skill::FinesseWeapons), // Starter Yaoji (3)
+    weapon_kind(538, WeaponType::Sword),
+    weapon_skill(1427, Skill::Sword, Skill::HeavyWeapons), // Sword of Lost Light (3)
+    weapon_kind(1427, WeaponType::Sword),
+    weapon_skill(1951, Skill::Dagger, Skill::FinesseWeapons), // Gertarh's Dagger (6)
+    weapon_kind(1951, WeaponType::Dagger),
+    weapon_skill(4982, Skill::Axe, Skill::HeavyWeapons), // Hammer of Frore (5)
+    weapon_kind(4982, WeaponType::Axe),
+    weapon_skill(6174, Skill::UnarmedCombat, Skill::HeavyWeapons), // Peerless Smoldering Atlan Claw (4)
+    weapon_kind(6174, WeaponType::Unarmed),
+    weapon_skill(6294, Skill::Sword, Skill::HeavyWeapons), // Peerless Smoldering Atlan Sword (5)
+    weapon_kind(6294, WeaponType::Sword),
+    weapon_skill(6877, Skill::Dagger, Skill::FinesseWeapons), // Oswald's Dagger (4)
+    weapon_kind(6877, WeaponType::Dagger),
     // Destroyer Grievver: Drain Health I gave 15 of its 60 in three sessions, and one Drain Mana I
     // gave 15. Its stamina was never seen drained and stays.
     drain_resistance(7982, PropertyFloat::ResistHealthDrain, 0.7, 0.25),
     drain_resistance(7982, PropertyFloat::ResistManaDrain, 0.7, 0.25),
+    // (The weapons continue.)
+    weapon_skill(8134, Skill::Sword, Skill::LightWeapons), // Ashbane (3)
+    weapon_kind(8134, WeaponType::Sword),
+    weapon_skill(8526, Skill::Staff, Skill::FinesseWeapons), // Staff of the Nomads (6)
+    weapon_kind(8526, WeaponType::Staff),
+    weapon_skill(9026, Skill::Dagger, Skill::FinesseWeapons), // Peculiar Old Dagger (37)
+    weapon_kind(9026, WeaponType::Dagger),
+    weapon_skill(10765, Skill::Axe, Skill::FinesseWeapons), // Quintessence Sickle (7)
+    weapon_kind(10765, WeaponType::Axe),
+    weapon_skill(11997, Skill::Mace, Skill::HeavyWeapons), // Osseous Mace (3)
+    weapon_kind(11997, WeaponType::Mace),
+    weapon_skill(12029, Skill::Staff, Skill::FinesseWeapons), // Soul Staff (12)
+    weapon_kind(12029, WeaponType::Staff),
     // Crystal Golem: Drain Health II gave its whole 80, and Martyr's Hecatomb did it full damage, 28
     // hits of 28. Its stamina and mana were never seen drained and stay.
     drain_resistance(14800, PropertyFloat::ResistHealthDrain, 0.0, 1.0),
+    // (The weapons continue.)
+    weapon_skill(22216, Skill::Staff, Skill::LightWeapons), // Staff of Nullification (9)
+    weapon_kind(22216, WeaponType::Staff),
+    weapon_skill(23908, Skill::Axe, Skill::HeavyWeapons), // Assault Axe (6)
     // Items the dump types wrongly: retail created each of these with one ItemType throughout
     // the captures (a census of every CreateObject). The Brewmaster's Bible pieces carry a bit
     // no client ItemType names, and no object retail created carried it.
@@ -1256,6 +1324,140 @@ mod tests {
             let mut own = resisting(class, [0.5; 3]);
             assert_eq!(apply_for(&mut own, EraId::Eor), 0, "{class}");
             assert_eq!(drains(&own), [Some(0.5); 3], "{class}");
+        }
+    }
+
+    /// The weapons on a retired melee skill that retail was seen with: class, the skill the dump
+    /// stores, retail's, and the kind retail showed.
+    const RETIRED_SKILL_WEAPONS: [(u32, Skill, Skill, WeaponType); 18] = [
+        (23908, Skill::Axe, Skill::HeavyWeapons, WeaponType::Axe),
+        (4982, Skill::Axe, Skill::HeavyWeapons, WeaponType::Axe),
+        (6294, Skill::Sword, Skill::HeavyWeapons, WeaponType::Sword),
+        (528, Skill::Staff, Skill::HeavyWeapons, WeaponType::Staff),
+        (
+            6174,
+            Skill::UnarmedCombat,
+            Skill::HeavyWeapons,
+            WeaponType::Unarmed,
+        ),
+        (11997, Skill::Mace, Skill::HeavyWeapons, WeaponType::Mace),
+        (1427, Skill::Sword, Skill::HeavyWeapons, WeaponType::Sword),
+        (22216, Skill::Staff, Skill::LightWeapons, WeaponType::Staff),
+        (8134, Skill::Sword, Skill::LightWeapons, WeaponType::Sword),
+        (
+            9026,
+            Skill::Dagger,
+            Skill::FinesseWeapons,
+            WeaponType::Dagger,
+        ),
+        (
+            12029,
+            Skill::Staff,
+            Skill::FinesseWeapons,
+            WeaponType::Staff,
+        ),
+        (
+            527,
+            Skill::Dagger,
+            Skill::FinesseWeapons,
+            WeaponType::Dagger,
+        ),
+        (10765, Skill::Axe, Skill::FinesseWeapons, WeaponType::Axe),
+        (
+            1951,
+            Skill::Dagger,
+            Skill::FinesseWeapons,
+            WeaponType::Dagger,
+        ),
+        (8526, Skill::Staff, Skill::FinesseWeapons, WeaponType::Staff),
+        (
+            6877,
+            Skill::Dagger,
+            Skill::FinesseWeapons,
+            WeaponType::Dagger,
+        ),
+        (535, Skill::Sword, Skill::FinesseWeapons, WeaponType::Sword),
+        (538, Skill::Sword, Skill::FinesseWeapons, WeaponType::Sword),
+    ];
+
+    /// The kind the dump stores for one of them: the Assault Axe's only.
+    fn stored_kind(class: u32) -> Option<WeaponType> {
+        (class == 23908).then_some(WeaponType::Axe)
+    }
+
+    /// A weapon on `skill` and of `kind`, with a damage and a requirement to wield it.
+    fn weapon_on(class: u32, skill: Skill, kind: Option<WeaponType>) -> Weenie {
+        let w = Weenie::new(class, "weapon", WeenieType::MeleeWeapon)
+            .with_int(PropertyInt::Damage, 20)
+            .with_int(PropertyInt::WeaponSkill, skill.0)
+            .with_int(PropertyInt::WieldSkillType, Skill::Sword.0);
+        match kind {
+            Some(kind) => w.with_int(PropertyInt::WeaponType, kind.0),
+            None => w,
+        }
+    }
+
+    /// Every int a weapon has, by property.
+    fn ints(w: &Weenie) -> Vec<(u16, i32)> {
+        let rows = w.weenie_properties_int.iter();
+        rows.map(|r| (r.r#type, r.value)).collect()
+    }
+
+    /// Divergence: V-weapon-attack-skills
+    /// On end-of-retail content each weapon retail was seen with reads with retail's attack skill
+    /// and kind, and is otherwise as stored. Another weapon on a retired skill keeps it and has no
+    /// kind, and the Obsidian Dagger stays on Light Weapons.
+    #[test]
+    fn eighteen_weapons_read_with_retails_attack_skill() {
+        let read = |class, skill, kind| {
+            let db = crate::MemContent::new().weenie(weapon_on(class, skill, kind));
+            crate::WorldDatabase::get_weenie(&db, class).expect("the weapon")
+        };
+        for (class, stored, skill, kind) in RETIRED_SKILL_WEAPONS {
+            assert_eq!(
+                ints(&read(class, stored, stored_kind(class))),
+                ints(&weapon_on(class, skill, Some(kind))),
+                "{class}"
+            );
+        }
+        for (class, skill, kind) in [
+            (8788, Skill::LightWeapons, Some(WeaponType::Dagger)),
+            (6291, Skill::Sword, None),
+        ] {
+            let kept = weapon_on(class, skill, kind);
+            assert_eq!(read(class, skill, kind), kept, "{class}");
+        }
+        let entries = |p| {
+            WEENIE_CORRECTIONS
+                .iter()
+                .filter(|c| matches!(c.stored, Value::Int(q, _) if q == p))
+                .count()
+        };
+        assert_eq!(entries(PropertyInt::WeaponSkill), 18);
+        assert_eq!(entries(PropertyInt::WeaponType), 17);
+    }
+
+    /// Divergence: V-weapon-attack-skills
+    /// A world of another era keeps the skills it stores, the old ones being players' own before
+    /// 2012, and gives the weapons no kind; an end-of-retail world keeps any skill but the one the
+    /// correction names, and any kind it stores.
+    #[test]
+    fn a_world_that_stores_another_weapon_skill_keeps_it() {
+        for (class, stored, ..) in RETIRED_SKILL_WEAPONS {
+            for era in [EraId::Launch, EraId::Infiltration, EraId::NewDereth] {
+                let as_stored = weapon_on(class, stored, stored_kind(class));
+                let mut w = as_stored.clone();
+                assert_eq!(apply_for(&mut w, era), 0, "{class} in {era:?}");
+                assert_eq!(w, as_stored, "{class} in {era:?}");
+            }
+            let kind = Some(WeaponType::TwoHanded);
+            let mut own = weapon_on(class, Skill::TwoHandedCombat, kind);
+            assert_eq!(apply_for(&mut own, EraId::Eor), 0, "{class}");
+            assert_eq!(
+                own,
+                weapon_on(class, Skill::TwoHandedCombat, kind),
+                "{class}"
+            );
         }
     }
 

@@ -5470,6 +5470,24 @@ pub static DIVERGENCES: &[Divergence] = &[
         tests: "`empyrean-content::lib::corrections::tests::the_low_stamina_and_mana_drains_take_a_quarter_of_the_pool`, \
                 `empyrean-content::lib::corrections::tests::a_world_that_stores_another_drain_share_keeps_it`",
     },
+    Divergence {
+        id: "V-weapon-attack-skills",
+        kind: "retail",
+        headline: "Eighteen weapons attack with the skill retail's did, seven with Heavy, two with \
+                   Light and nine with Finesse Weapons, where ACE's data still has a melee skill \
+                   retired in 2012 and so uses the player's best one. Seventeen of them also have \
+                   the kind of weapon retail showed, such as sword or dagger, which ACE's data \
+                   leaves out: assessing one shows it, a heritage's mastery goes by it as it did \
+                   by the old skill, and Weapon Tailoring Kits, which refused these weapons, now \
+                   take them. The content is corrected as it is read, on end-of-retail worlds \
+                   only; a weapon made before keeps its old skill and gets no kind.",
+        tests: "`empyrean-content::lib::corrections::tests::eighteen_weapons_read_with_retails_attack_skill`, \
+                `empyrean-content::lib::corrections::tests::a_world_that_stores_another_weapon_skill_keeps_it`, \
+                `empyrean-world::all::combat::player_combat::a_starter_knife_is_fought_with_at_finesse_weapons`, \
+                `empyrean-world::all::combat::player_combat::a_starter_knife_is_still_a_dagger_to_a_heritages_mastery`, \
+                `empyrean-world::all::content::crafting::a_weapon_that_reads_with_its_kind_can_be_tailored`, \
+                `empyrean-world::all::content::world_pack_corrections::recorded_content_real::real_content::eighteen_weapons_are_made_with_retails_attack_skill`",
+    },
 ];
 
 #[cfg(test)]

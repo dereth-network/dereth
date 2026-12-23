@@ -690,6 +690,84 @@ fn an_era_before_the_consolidation_uses_the_older_melee_damage() {
     assert_eq!(kick.base_damage.max_damage, 1, "a bare kick");
 }
 
+/// Divergence: V-weapon-attack-skills
+/// A Starter Knife read from end-of-retail content is fought with at Finesse Weapons and scales
+/// with Coordination, though the player is better with another skill; as ACE stores it, it took the
+/// player's best melee skill, and Strength.
+#[test]
+fn a_starter_knife_is_fought_with_at_finesse_weapons() {
+    use empyrean_content::models::world::Weenie;
+    use empyrean_content::WorldDatabase as _;
+    use empyrean_world::world_objects::skill_formula;
+
+    let stored = Weenie::new(527, "newbieknife", WeenieType::MeleeWeapon)
+        .with_int(PropertyInt::WeaponSkill, Skill::Dagger.0);
+    let read = MemContent::new().weenie(stored).get_cached_weenie(527);
+    let ints = read.unwrap().properties_int.clone().unwrap();
+    let read = Skill(ints.get(&PropertyInt::WeaponSkill).copied().unwrap());
+    let mut best = None;
+    for (weapon_skill, finesse, attribute) in [(Skill::Dagger, false, 100), (read, true, 150)] {
+        let mut w = world();
+        let mut knife = None;
+        let g = era_player(&mut w, |s| {
+            for p in s["equipped"][0]["ints"].as_array_mut().expect("ints") {
+                if p[0] == 48 {
+                    p[1] = serde_json::json!(weapon_skill.0);
+                }
+            }
+            knife = Some(wielded(s));
+        });
+        let best = *best.get_or_insert(player_combat::get_highest_melee_skill(&mut w, g));
+        assert_ne!(best, Skill::FinesseWeapons, "better with another skill");
+        assert_eq!(
+            player_combat::get_current_weapon_skill(&mut w, g),
+            if finesse { Skill::FinesseWeapons } else { best }
+        );
+        assert_eq!(
+            creature_combat::get_attribute_mod(&mut w, g, knife),
+            skill_formula::get_attribute_mod(attribute, false)
+        );
+    }
+}
+
+/// Divergence: V-weapon-attack-skills
+/// Without universal masteries an Aluvian has the mastery bonus with a Starter Knife read from
+/// end-of-retail content and a Sho does not, as with the knife ACE stores: its kind is a dagger,
+/// where the retired skill it stood on said so before.
+#[test]
+fn a_starter_knife_is_still_a_dagger_to_a_heritages_mastery() {
+    use empyrean_content::models::world::Weenie;
+    use empyrean_content::WorldDatabase as _;
+    use empyrean_entity::enums::HeritageGroup;
+    use empyrean_world::managers::property_manager as pm;
+    use empyrean_world::world_objects::player_skills;
+
+    let stored = Weenie::new(527, "newbieknife", WeenieType::MeleeWeapon)
+        .with_int(PropertyInt::WeaponSkill, Skill::Dagger.0);
+    let read = MemContent::new().weenie(stored).get_cached_weenie(527);
+    let read = read.unwrap().properties_int.clone().unwrap();
+    let as_stored = DotNetDict::from_iter([(PropertyInt::WeaponSkill, Skill::Dagger.0)]);
+    for (knife, ints) in [("as stored", as_stored), ("as read", read)] {
+        for (heritage, mastery) in [(HeritageGroup::Aluvian, true), (HeritageGroup::Sho, false)] {
+            let mut w = world();
+            pm::modify_bool(&w, "universal_masteries", false);
+            let mut weapon = None;
+            let g = era_player(&mut w, |s| {
+                s["ints"] = serde_json::json!([[PropertyInt::HeritageGroup.0, heritage.0]]);
+                let own = s["equipped"][0]["ints"].as_array_mut().expect("ints");
+                own.retain(|p| p[0] != 48);
+                own.extend(ints.iter().map(|(p, v)| serde_json::json!([p.0, v])));
+                weapon = Some(wielded(s));
+            });
+            assert_eq!(
+                player_skills::player_get_heritage_bonus(&w, g, weapon.expect("a weapon")),
+                mastery,
+                "{heritage:?} with the knife {knife}"
+            );
+        }
+    }
+}
+
 /// Divergence: V473
 /// At launch a dagger's damage scales with Strength, as every melee weapon's does; from March 2000
 /// (Infiltration here) with Coordination. A sword takes Strength in both, and the unarmed rules

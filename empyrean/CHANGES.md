@@ -18,6 +18,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - A target's drain resistance now counts after the spell's cap, as on retail.
 - Destroyer Grievvers resist drains more, and Crystal Golems can be drained of health, as on retail.
 - Frore's cold blasts and palisade stakes hurt you once as you step in, not every second.
+- Eighteen older weapons, Ashbane among them, now use their retail attack skill.
 
 ## 0.6.2 (2026-12-21)
 
