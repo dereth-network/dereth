@@ -338,6 +338,9 @@ fn content() -> MemContent {
                     empyrean_entity::enums::PropertyDataId::CombatTable,
                     0x3000_0000,
                 )
+                // Not the creation table's, so a test sees whose a character has.
+                .with_did(PropertyDataId::MotionTable, 0x0900_0002)
+                .with_did(PropertyDataId::PhysicsEffectTable, 0x3400_0005)
                 .with_string(PropertyString::Name, "Human")
                 .with_int(PropertyInt::ItemsCapacity, 102)
                 .with_int(PropertyInt::ContainersCapacity, 7),
@@ -654,6 +657,34 @@ fn a_valid_create_succeeds_and_the_character_is_listed() {
         ),
         (FIRST_PLAYER, "Aldric")
     );
+}
+
+/// A creation table from before 2010 names no motion, effect or combat table and no scale. Its
+/// characters keep the ones every player has: without a motion table a character that raised its
+/// weapon could never lower it again.
+#[test]
+fn a_creation_table_that_names_no_tables_leaves_a_character_its_own() {
+    let mut cg = char_gen();
+    for heritage in cg.heritage_groups.values_mut() {
+        for sex in heritage.sexes.values_mut() {
+            sex.scale = 0;
+            sex.motion_table = DataId(0);
+            sex.physics_table = DataId(0);
+            sex.combat_table = DataId(0);
+        }
+    }
+    let mut w = world_with(dats_builder().with_char_gen(cg).build().expect("fake dats"));
+    let sent = send(&mut w, &request("Aldric", 1, ABILITIES, standard_sacs()));
+    assert_eq!(sent.codes(), [Cgvr::Ok]);
+
+    let b = saved_biota(&w, FIRST_PLAYER);
+    assert_eq!(did(&b, PropertyDataId::MotionTable), Some(0x0900_0002));
+    assert_eq!(
+        did(&b, PropertyDataId::PhysicsEffectTable),
+        Some(0x3400_0005)
+    );
+    assert_eq!(did(&b, PropertyDataId::CombatTable), Some(0x3000_0000));
+    assert_eq!(float(&b, PropertyFloat::DefaultScale), None, "full size");
 }
 
 #[test]

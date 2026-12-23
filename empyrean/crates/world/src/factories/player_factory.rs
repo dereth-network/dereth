@@ -22,8 +22,6 @@ mod launch_starters;
 
 use std::sync::Arc;
 
-use dereth_primitives::ContainerEra;
-
 use empyrean_common::dotnet::CsCast;
 use empyrean_common::era::{StartPositions, TownStart};
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
@@ -296,11 +294,10 @@ pub fn create(
     };
     let appearance = &character_create_info.appearance;
 
-    // DIVERGE: the character-generation table from before Throne of Destiny names no motion,
-    // physics-effect or combat table and no scale for a sex (they read as zero); the player keeps
-    // its weenie's own tables and its full size.
-    let older_table = dats.portal_dat().container_era() == ContainerEra::Classic;
-    let named = |id: u32| !(older_table && id == 0);
+    // DIVERGE: a character-generation table from before 2010 names no motion, physics-effect or
+    // combat table and no scale for a sex (they read as zero); the player keeps its weenie's own
+    // tables and its full size.
+    let named = |id: u32| id != 0;
     if named(sex.motion_table.0) {
         p.player
             .set_property(PropertyDataId::MotionTable, sex.motion_table.0);
