@@ -985,8 +985,11 @@ fn a_named_dungeon_hunt_buffs_before_leaving_then_returns_to_patrol_after_a_refr
 /// Behaviour: plugins.samples.the-tank-maps-a-patrol-of-connected-dungeon-rooms
 #[test]
 fn a_mapped_hunt_returns_after_a_death_only_when_recovery_is_enabled() {
-    use dereth_testkit::plugins::{START_EW, START_NS};
+    use dereth_rules::weenie::{bitfield, item_type};
+    use dereth_testkit::plugins::{ScriptedObject, SCRIPTED_PLAYER, START_EW, START_NS};
     const ID: &str = "network.dereth.tank";
+    const CORPSE: u32 = 0x8000_0911;
+    const BOOTS: u32 = 0x8000_0912;
     for (stop, recover) in [(false, false), (false, true), (true, true)] {
         let (mut run, _) = mite_hole();
         for line in [
@@ -999,9 +1002,33 @@ fn a_mapped_hunt_returns_after_a_death_only_when_recovery_is_enabled() {
         }
         run.advance(30.0);
         assert_patrolling(&mut run);
+        let fell = run.player_position().expect("in the dungeon");
         run.die();
         run.teleport(START_NS, START_EW);
+        run.spawn(vec![
+            ScriptedObject {
+                id: CORPSE,
+                name: "Corpse of Tester".into(),
+                obj_type: item_type::CONTAINER,
+                bitfield: bitfield::CORPSE | bitfield::OPENABLE | bitfield::STUCK,
+                ..Default::default()
+            },
+            ScriptedObject {
+                id: BOOTS,
+                name: "Boots".into(),
+                obj_type: item_type::ARMOR,
+                container: Some(CORPSE),
+                ..Default::default()
+            },
+        ]);
+        run.place_object_at(CORPSE, fell);
         run.advance(60.0);
+        assert_eq!(
+            run.container_of(BOOTS) == Some(SCRIPTED_PLAYER),
+            recover && !stop,
+            "{:?}",
+            run.console(ID)
+        );
         let lines = run.console(ID);
         if stop {
             assert!(run.player_place().is_some(), "{lines:?}");

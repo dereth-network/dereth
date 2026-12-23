@@ -3446,6 +3446,12 @@ impl PluginRun {
         Some((ns, ew, dereth_plugin_host::places::heading(p)))
     }
 
+    /// Where the scripted character stands, indoors or out.
+    #[must_use]
+    pub fn player_position(&self) -> Option<dereth_primitives::Position> {
+        self.places.player
+    }
+
     /// Move the scripted character to `at`, indoors or out, as a teleport would.
     pub fn place_player_at(&mut self, at: dereth_primitives::Position) {
         self.places.player = Some(at);
