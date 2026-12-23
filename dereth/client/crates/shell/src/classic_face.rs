@@ -29,8 +29,8 @@ pub(crate) struct ClassicFace {
     seen: Option<Interface>,
     /// The chat lines the game delivered lately, kept for the interface switched to.
     history: VecDeque<dereth_client_contract::chat::interface::ChatMessage>,
-    /// The lines delivered while another interface was shown, which the modern one missed.
-    missed: Vec<dereth_client_contract::chat::interface::ChatMessage>,
+    /// The latest lines delivered while another interface was shown, which the modern one missed.
+    missed: VecDeque<dereth_client_contract::chat::interface::ChatMessage>,
 }
 
 /// Why an interface could not be shown.
@@ -93,8 +93,11 @@ impl ClassicFace {
                 self.history.pop_front();
             }
             self.history.push_back(line.clone());
-            if !modern_shown && self.missed.len() < HISTORY {
-                self.missed.push(line.clone());
+            if !modern_shown {
+                if self.missed.len() == HISTORY {
+                    self.missed.pop_front();
+                }
+                self.missed.push_back(line.clone());
             }
         }
     }
@@ -108,7 +111,9 @@ impl ClassicFace {
     }
 
     /// The lines the modern interface missed while another was shown.
-    pub fn take_missed(&mut self) -> Vec<dereth_client_contract::chat::interface::ChatMessage> {
+    pub fn take_missed(
+        &mut self,
+    ) -> VecDeque<dereth_client_contract::chat::interface::ChatMessage> {
         std::mem::take(&mut self.missed)
     }
 
@@ -204,6 +209,26 @@ mod tests {
             ["line 1"]
         );
         assert_eq!(face.history().count(), 2);
+    }
+
+    /// Behaviour: presentation.interface.a-switch-follows-the-choice-and-a-refused-one-goes-back
+    #[test]
+    fn the_modern_interface_is_handed_the_latest_of_many_lines_it_missed() {
+        let mut face = ClassicFace::default();
+        let lines: Vec<_> = (0..HISTORY + 5)
+            .map(|n| dereth_client_contract::chat::interface::ChatMessage {
+                body: format!("line {n}"),
+                ..Default::default()
+            })
+            .collect();
+        face.remember(&lines, false);
+        let missed = face.take_missed();
+        assert_eq!(missed.len(), HISTORY);
+        assert_eq!(
+            missed.back().map(|m| m.body.clone()),
+            Some(format!("line {}", HISTORY + 4))
+        );
+        assert!(face.take_missed().is_empty());
     }
 
     /// Behaviour: presentation.interface.a-switch-follows-the-choice-and-a-refused-one-goes-back

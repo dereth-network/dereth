@@ -1887,7 +1887,7 @@ impl<H: Host> ClientShell<H> {
             }
         }
         // This interface's chat takes the lines it missed.
-        let missed: Vec<_> = self.classic.take_missed();
+        let missed = self.classic.take_missed();
         cx.hud_mut().replayed_chat.extend(missed);
         tracing::info!("the modern interface is shown");
     }
