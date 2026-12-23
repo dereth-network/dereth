@@ -40,7 +40,8 @@ pub enum SourcePixels<'a> {
     },
     /// `PFID_CUSTOM_RAW_JPEG`.
     Jpeg(&'a [u8]),
-    /// `PFID_CUSTOM_LSCAPE_R8G8B8` — 24-bit BGR-ordered landscape texture.
+    /// `PFID_CUSTOM_LSCAPE_R8G8B8` — 24-bit landscape texture, given here blue, green, red. The
+    /// data files store it red first, so a reader of theirs turns each pixel round.
     LandscapeRgb(&'a [u8]),
     /// `PFID_CUSTOM_LSCAPE_ALPHA` — 8-bit alpha-only landscape mask.
     LandscapeAlpha(&'a [u8]),
@@ -466,8 +467,7 @@ pub fn decode_surface(
             (TextureFormat::Bgra8, out)
         }
         SourcePixels::LandscapeRgb(bits) => {
-            // PFID_CUSTOM_LSCAPE_R8G8B8 shares R8G8B8's descriptor: 24 bits, R = 0x00FF0000, so the
-            // bytes are B, G, R. The loader expands it to X8R8G8B8.
+            // Taken in R8G8B8's order: 24 bits, R = 0x00FF0000, so the bytes are B, G, R.
             let expected = n * 3;
             if bits.len() < expected {
                 return Err(RenderError::ShortSourceData {
@@ -1045,7 +1045,7 @@ mod tests {
         assert_eq!(alphas, vec![1, 2, 3, 4]);
     }
 
-    // The observed landscape RGB format is 24-bit BGR (red bit mask = 0x00FF0000), expanded
+    // The landscape RGB format is taken as 24-bit BGR (red bit mask = 0x00FF0000), expanded
     // to X8R8G8B8. The landscape alpha format is an 8-bit alpha-only mask with the same
     // flags and bit depth as PFID_A8.
     #[test]

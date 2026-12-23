@@ -77,6 +77,14 @@ pub fn interleave_rgb_planes(planes: &[u8], width: u32, height: u32) -> Option<V
     Some(out)
 }
 
+/// An image of `width` by `height` pixels stored red, green, blue, as one stored blue, green, red.
+/// `None` when the image is short.
+fn red_first_as_blue_first(pixels: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    let pixels = pixels.get(..width as usize * height as usize * 3)?;
+    let (rgb, _) = pixels.as_chunks::<3>();
+    Some(rgb.iter().flat_map(|&[r, g, b]| [b, g, r]).collect())
+}
+
 impl<'a> TextureStore<'a> {
     /// A store at the `Render.EnvironmentTextureDetail` the world's pictures are read at
     /// ([`RetailDatStore::picture_detail`]), or at the registered default before a world sets
@@ -311,14 +319,16 @@ impl<'a> TextureStore<'a> {
             return decode_surface(src, rs.width, rs.height)
                 .map_err(|e| TextureError::Decode(rsid, e));
         }
-        // A 24-bit landscape image of the dat set before Throne of Destiny stores its colour as
-        // three planes one after another, red, green, then blue; the later files interleave each
-        // pixel's blue, green and red. The planes are interleaved here into the later order.
-        if format == PixelFormatId::CustomLscapeR8G8B8
-            && self.lookup.era_of(rsid) == dereth_dat::ContainerEra::Classic
-        {
-            let bgr = interleave_rgb_planes(payload, rs.width, rs.height)
-                .ok_or(TextureError::NotATexture(rsid))?;
+        // A 24-bit landscape image of the dat set before Throne of Destiny stores its color as
+        // three planes one after another, red, green, then blue; the later files store each
+        // pixel's red, green and blue together. Both are put into the decoder's order here.
+        if format == PixelFormatId::CustomLscapeR8G8B8 {
+            let bgr = if self.lookup.era_of(rsid) == dereth_dat::ContainerEra::Classic {
+                interleave_rgb_planes(payload, rs.width, rs.height)
+            } else {
+                red_first_as_blue_first(payload, rs.width, rs.height)
+            }
+            .ok_or(TextureError::NotATexture(rsid))?;
             return decode_surface(SourcePixels::LandscapeRgb(&bgr), rs.width, rs.height)
                 .map_err(|e| TextureError::Decode(rsid, e));
         }
@@ -390,7 +400,6 @@ impl<'a> TextureStore<'a> {
                 blocks: payload,
             },
             PixelFormatId::CustomRawJpeg => SourcePixels::Jpeg(payload),
-            PixelFormatId::CustomLscapeR8G8B8 => SourcePixels::LandscapeRgb(payload),
             PixelFormatId::CustomLscapeAlpha => SourcePixels::LandscapeAlpha(payload),
             PixelFormatId::P8 => {
                 let palette = palette.ok_or(TextureError::NotATexture(DataId(0)))?;
@@ -423,6 +432,18 @@ mod tests {
             Some(vec![100, 10, 1, 200, 20, 2])
         );
         assert_eq!(interleave_rgb_planes(&planes[..5], 2, 1), None);
+    }
+
+    /// An image stored red first becomes one stored blue first, pixel by pixel; a short one is
+    /// refused.
+    #[test]
+    fn red_first_pixels_become_blue_first_pixels() {
+        let image = [1, 10, 100, 2, 20, 200];
+        assert_eq!(
+            red_first_as_blue_first(&image, 2, 1),
+            Some(vec![100, 10, 1, 200, 20, 2])
+        );
+        assert_eq!(red_first_as_blue_first(&image[..5], 2, 1), None);
     }
 
     /// **A reader that names no detail, as the interface's previews do, reads a picture at the
@@ -487,6 +508,36 @@ mod tests {
         assert!(g > r && r > b, "grassland {r} {g} {b}");
         let (r, g, b) = mean(0x0500_145C);
         assert!(r > g && g > b, "barren rock {r} {g} {b}");
+    }
+
+    /// **A ground picture keeps its colors across the change of file format.** The files after
+    /// Throne of Destiny still hold two of February 2005's ground pictures, stored pixel by pixel
+    /// instead of in planes. Both decode to the same pixels, so grass is not drawn teal.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the February 2005 and end-of-retail dats: --features retail-dats"
+    )]
+    fn a_later_landscape_image_has_the_colors_of_its_february_2005_copy() {
+        let old = dereth_dat::testing::classic_dat_dir().unwrap_or_else(|| {
+            panic!(
+                "{}",
+                dereth_dat::testing::classic_shortfall().unwrap_or_default()
+            )
+        });
+        let later =
+            RetailDatStore::open_dir(&dereth_dat::testing::dat_dir()).expect("the retail dats");
+        let hybrid =
+            RetailDatStore::open_classic_with_modern(&old, &dereth_dat::testing::dat_dir())
+                .expect("the February 2005 dats beside the end-of-retail ones");
+        for id in [DataId(0x0500_1B1B), DataId(0x0500_1B1C)] {
+            let read = |store: &RetailDatStore| {
+                let img = TextureStore::new(store).bgra8(id).expect("decodes");
+                assert_eq!((img.width, img.height), (128, 128));
+                img.pixels
+            };
+            assert!(read(&later) == read(&hybrid), "{id:?} differs");
+        }
     }
 
     /// A February 2005 icon image carries no alpha, and its pure black is its transparent colour:

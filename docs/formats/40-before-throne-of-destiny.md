@@ -59,7 +59,7 @@ bad-data list, landblocks and landblock information all read with the later layo
   | 3 | 2 | `A1R5G5B5` (25) |
   | 4 | 2 | `A4R4G4B4` (26) |
   | 7 | 2 | `R5G6B5` (23) |
-  | 10 | 3 | the landscape three-byte format (243) |
+  | 10 | 3 | the landscape three-byte format (243), stored as three planes: all the red, then the green, then the blue |
   | 11 | 1 | the landscape alpha format (244) |
 
 - **Image (`0x06`)**: id, width, height, then three bytes per pixel in **red, green, blue** order

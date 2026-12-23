@@ -123,9 +123,10 @@ and silently fails those six — which is exactly the kind of bug that shows up 
 nobody can place. The six ids are pinned as a constant in the reader.
 
 The two **landscape** formats — 24-bit RGB and 8-bit alpha — are inputs to the terrain compositor, not
-textures. They are flagged as not uploadable, and terrain tiles are composited on the CPU (a base tile
-blended with an alpha mask under a rotation) before the finished 32-bit buffer is uploaded as a
-separate, container-less texture. Do not upload them directly.
+textures. The 24-bit one stores each pixel **red first**, then green and blue, unlike `R8G8B8`. They
+are flagged as not uploadable, and terrain tiles are composited on the CPU (a base tile blended with
+an alpha mask under a rotation) before the finished 32-bit buffer is uploaded as a separate,
+container-less texture. Do not upload them directly.
 
 ## 6. Format substitution at upload
 
