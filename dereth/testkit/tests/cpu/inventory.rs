@@ -4485,3 +4485,95 @@ fn something_taken_off_no_longer_reads_as_wielded() {
         "dropped from the hand, it no longer reads as wielded"
     );
 }
+
+/// Behaviour: container.ground.a-second-one-closes-the-first-and-tells-the-shard
+/// A house's hook is sent again while the player looks at what hangs on it. The window closes,
+/// the shard is told, and the hook still holds its thing, which stays. Taken away, it closes the
+/// same way.
+#[test]
+fn an_open_hook_sent_again_closes_and_keeps_what_hangs_on_it() {
+    use dereth_client_net::client_session::SessionEvent;
+    use dereth_client_runtime::interaction::Interaction;
+    use dereth_client_runtime::objects::ObjectStream;
+    use dereth_primitives::LocalTime;
+    use dereth_protocol::objects::{
+        ItemCreateObject, ItemDeleteObject, ItemUpdateObject, ObjectCreatePayload,
+    };
+    use dereth_protocol::types::{ObjDesc, PhysicsDesc};
+    use dereth_protocol::{write_body, Opcode};
+
+    let create = ObjectCreatePayload {
+        id: CORPSE_A,
+        objdesc: ObjDesc::default(),
+        physicsdesc: PhysicsDesc::default(),
+        wdesc: PublicWeenieDesc {
+            header: pwd_header::ITEMS_CAPACITY,
+            name: "Wall Hook".into(),
+            obj_type: item_type::MISC,
+            bitfield: bitfield::OPENABLE,
+            items_capacity: Some(1),
+            ..PublicWeenieDesc::default()
+        },
+    };
+    let gone = ItemDeleteObject {
+        id: CORPSE_A,
+        instance_sequence: 0,
+    };
+    let sent = |opcode, body: Result<Vec<u8>, _>| SessionEvent::WorldObject {
+        opcode,
+        body: body.unwrap(),
+    };
+    let first = ItemCreateObject(create.clone());
+    let first = sent(Opcode::ITEM_CREATE_OBJECT, write_body(&first));
+    for sent_again in [true, false] {
+        let mut stream = ObjectStream::new();
+        let mut inter = Interaction::new();
+        stream.apply_event(&first, LocalTime(0.0));
+        let w = &mut stream.world;
+        item_in(w, LOOT_A, "Trophy", CORPSE_A);
+        let mut out = RecordingSink::default();
+        w.set_ground_object(
+            &mut RecordingRequests::default(),
+            &mut out,
+            Some(CORPSE_A),
+            true,
+            ServerTime(1.0),
+        );
+        let listed = [ContentProfile {
+            iid: LOOT_A,
+            container_properties: 0,
+        }];
+        w.on_view_contents(CORPSE_A, &listed, &mut out, ServerTime(1.0));
+        assert_eq!(w.ground_object, Some(CORPSE_A));
+
+        let event = if sent_again {
+            let again = ItemUpdateObject(create.clone());
+            sent(Opcode::ITEM_UPDATE_OBJECT, write_body(&again))
+        } else {
+            sent(Opcode::ITEM_DELETE_OBJECT, write_body(&gone))
+        };
+        stream.apply_event_with_dispatch(&event, LocalTime(2.0), &mut |world, notice| {
+            inter.apply_object_notices(world, vec![notice]);
+        });
+        let w = &stream.world;
+        assert_eq!(w.ground_object, None, "sent again: {sent_again}");
+        assert_eq!(w.weenie(CORPSE_A).is_some(), sent_again);
+        let told: Vec<_> = inter
+            .take_pending_requests()
+            .iter()
+            .filter_map(|r| match r {
+                Request::NoLongerViewingContents(m) => Some(m.container),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, [CORPSE_A], "sent again: {sent_again}");
+        if sent_again {
+            let held = w.tables.inventories.get(CORPSE_A).map(|i| i.items.clone());
+            assert_eq!(held.as_deref(), Some(&[LOOT_A][..]));
+            assert!(
+                !w.tables.doomed.contains_key(LOOT_A),
+                "and it is not let go"
+            );
+        }
+    }
+}

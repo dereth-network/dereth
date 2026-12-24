@@ -125,7 +125,10 @@ pub static ROWS: &[Behaviour] = &[
         says: "Opening a second container lying in the world closes the first one's panel and \
                tells the shard the player has stopped viewing it, naming the container being \
                left and not the one being opened. When the shard is the one that ends the view \
-               the panel closes just the same and nothing at all is sent back to it.",
+               the panel closes just the same and nothing at all is sent back to it. The view \
+               also ends, and the shard is told, when the open container is itself moved, taken \
+               away or sent again, as a house's hook is whenever what hangs on it changes; what \
+               was in it is still known to be.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-O130-CLOSE"),
         station: "dereth-testkit::cpu::inventory::scenario_a_second_ground_container_closes_the_first",

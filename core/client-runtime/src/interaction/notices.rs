@@ -89,7 +89,7 @@ impl Interaction {
 
     /// Complete the three client subscribers to item-move notices: the
     /// toolbar's ownership sweep first, then secure trade's partner-row lifetime, then the
-    /// player's blocked inventory retry.
+    /// player's open container and blocked inventory retry.
     pub(super) fn on_item_moved(
         &mut self,
         game: &mut dereth_client_model::World,
@@ -126,6 +126,11 @@ impl Interaction {
         }
         if game.trade_item_moved_to_partner(object, container) {
             self.stats.trade_rows_changed += 1;
+        }
+        // The open chest, corpse or hook has itself been moved, taken away or sent again: the view of
+        // it ends, and the server is told so.
+        if game.ground_object == Some(object) {
+            game.set_ground_object(req, out, None, true, ServerTime(self.last_use_time.0));
         }
         if game.unblock.unblock_attempt_num == 0 {
             return;
