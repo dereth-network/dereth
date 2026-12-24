@@ -53,15 +53,19 @@ pub fn blockid_to_lcoord(id: CellId) -> Option<(i32, i32)> {
     if id.0 == 0 {
         return None;
     }
-    #[allow(clippy::cast_possible_wrap)]
-    let x = ((id.0 >> 21) & 0x7F8) as i32;
-    #[allow(clippy::cast_possible_wrap)]
-    let y = (((id.0 >> 16) & 0xFF) * 8) as i32;
-    if (0..LCOORD_LIMIT).contains(&x) && y < LCOORD_LIMIT {
+    let (x, y) = block_corner(id);
+    if in_bounds(x, y) {
         Some((x, y))
     } else {
         None
     }
+}
+
+/// The global cell coordinates of a landblock's south-west corner, the edge row and column
+/// `0xFF` included, which lie one block past the last one there is.
+#[allow(clippy::cast_possible_wrap)] // at most 0x7F8
+const fn block_corner(id: CellId) -> (i32, i32) {
+    (((id.0 >> 21) & 0x7F8) as i32, ((id.0 >> 13) & 0x7F8) as i32)
 }
 
 /// The global cell coordinates of an **outdoor** cell id.
@@ -108,7 +112,8 @@ pub fn get_block_offset(from: CellId, to: CellId) -> Vec3 {
 }
 
 /// The global cell coordinates a landblock-relative
-/// origin lands in, which may be outside the block the id names.
+/// origin lands in, which may be outside the block the id names. A place in the edge row or column
+/// `0xFF` is off the world and refused, unless the origin reaches back into the last block.
 ///
 /// The division is by the **double** literal `24.0`, so the float origin is promoted first; that
 /// is reproduced here rather than done in `f32`.
@@ -117,7 +122,7 @@ pub fn get_outside_lcoord(id: CellId, origin: Vec3) -> Option<(i32, i32)> {
     if !valid_cell_index(id) {
         return None;
     }
-    let (bx, by) = blockid_to_lcoord(id).unwrap_or((0, 0));
+    let (bx, by) = block_corner(id);
     let x = bx + to_i32_f64((f64::from(origin.x) / 24.0).floor());
     let y = by + to_i32_f64((f64::from(origin.y) / 24.0).floor());
     if in_bounds(x, y) {
@@ -406,6 +411,24 @@ mod tests {
         assert_eq!(id.landblock().y(), 0xB4);
         assert_eq!(o.x, 0.0);
         assert_eq!(o.y, 0.0);
+    }
+
+    #[test]
+    fn a_place_in_the_edge_row_or_column_is_off_the_world() {
+        for id in [0xFF10_0001, 0x10FF_0001, 0xFFFF_0001] {
+            assert_eq!(
+                get_outside_lcoord(CellId(id), Vec3::new(30.0, 30.0, 0.0)),
+                None
+            );
+            let (mut id, mut o) = (CellId(id), Vec3::new(30.0, 30.0, 0.0));
+            assert!(!adjust_to_outside(&mut id, &mut o));
+            assert_eq!(id, CellId(0));
+        }
+        // An origin that reaches back into the last column is in it.
+        let (mut id, mut o) = (CellId(0xFF10_0001), Vec3::new(-10.0, 30.0, 0.0));
+        assert!(adjust_to_outside(&mut id, &mut o));
+        assert_eq!(id, lcoord_to_gid(0x7F7, 0x81));
+        assert_eq!((o.x, o.y), (182.0, 30.0));
     }
 
     #[test]
