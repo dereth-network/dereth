@@ -1442,7 +1442,8 @@ pub static ROWS: &[Behaviour] = &[
         id: "inventory.lock.an-inventory-request-wedges-until-answered",
         says: "An inventory request holds the inventory lock with no time limit: a second request \
                for the same item is still refused a second, a minute or a whole day later, and \
-               nothing more is sent.",
+               nothing more is sent. An item that is already gone is asked for nothing and takes \
+               no lock, so a request the server would never answer holds up no other.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-INTERACTION-LOCK"),
         station: "dereth-client::gpu::inventory::inventory_request_lock::the_inventory_lock_wedges_and_no_amount_of_time_clears_it",

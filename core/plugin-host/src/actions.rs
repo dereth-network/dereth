@@ -237,6 +237,19 @@ impl Kind {
         )
     }
 
+    /// The item it moves, for one that takes the client's item lock for an item.
+    const fn item(&self) -> Option<ObjectId> {
+        match self {
+            Self::Move { item, .. }
+            | Self::Split { item, .. }
+            | Self::Merge { item, .. }
+            | Self::Drop(item)
+            | Self::Give { item, .. }
+            | Self::Wield { item, .. } => Some(*item),
+            _ => None,
+        }
+    }
+
     /// Whether it waits for the client's use acknowledgement to be free (no use or cast
     /// outstanding).
     fn waits_for_use(&self) -> bool {
@@ -1868,6 +1881,10 @@ impl ActionQueue {
         }
         if q.plan.kind.uses_item_lock() && !w.request_lock.is_idle() {
             return Ready::Wait;
+        }
+        // An item gone since the plugin asked is asked for nothing.
+        if q.plan.kind.item().is_some_and(|i| w.weenie(i).is_none()) {
+            return Ready::Fail(CLIENT_REFUSED);
         }
         if q.plan.kind.waits_for_use() && w.magic.busy_count > 0 {
             return Ready::Wait;

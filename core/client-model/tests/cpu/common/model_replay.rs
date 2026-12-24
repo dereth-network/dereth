@@ -328,15 +328,23 @@ pub(crate) fn reproduce(sub: u32, body: Reader<'_>) -> Option<Request> {
     let mut req = RecordingRequests::default();
     let mut out = RecordingSink::default();
     let t = ServerTime(0.0);
+    // The player asks for things the client holds.
+    let hold = |w: &mut World, item| {
+        w.tables
+            .weenies
+            .insert(item, dereth_client_model::Weenie::new(item));
+    };
 
     match sub {
         AC_PUT_ITEM_IN_CONTAINER => {
             let m = body_of::<dereth_protocol::items::InventoryPutItemInContainer>(body).ok()?;
+            hold(&mut w, m.item);
             w.attempt_put_in_container(&mut req, &mut out, m.item, m.container, m.slot, t, true)
                 .ok()?;
         }
         AC_GET_AND_WIELD_ITEM => {
             let m = body_of::<dereth_protocol::items::InventoryGetAndWieldItem>(body).ok()?;
+            hold(&mut w, m.item);
             w.attempt_wield(
                 &mut req,
                 &mut out,
@@ -350,6 +358,7 @@ pub(crate) fn reproduce(sub: u32, body: Reader<'_>) -> Option<Request> {
         }
         AC_GIVE_OBJECT_REQUEST => {
             let m = body_of::<dereth_protocol::items::InventoryGiveObjectRequest>(body).ok()?;
+            hold(&mut w, m.item);
             w.attempt_give(&mut req, &mut out, m.item, m.target, m.amount, t, true)
                 .ok()?;
         }

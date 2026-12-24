@@ -79,6 +79,26 @@ impl World {
         ready_for_inventory_request(&self.request_lock, self.attack_in_progress)
     }
 
+    /// Whether a request for `item` may go out now. The refusal is shown unless `quiet`.
+    ///
+    /// An item that is gone is asked for nothing: the server has no answer to give about it, and
+    /// the lock taken for it would never open again.
+    fn ready_to_ask_for(
+        &self,
+        item: ObjectId,
+        out: &mut dyn NoticeSink,
+        quiet: bool,
+    ) -> Result<(), &'static str> {
+        if let Err(e) = self.ready_for_inventory_request() {
+            self.refuse(out, quiet, e);
+            return Err(e);
+        }
+        if self.weenie(item).is_none() {
+            return Err("the item is gone");
+        }
+        Ok(())
+    }
+
     fn refuse(&self, out: &mut dyn NoticeSink, quiet: bool, msg: &str) {
         if !quiet {
             out.emit(Notice::DisplayString {
@@ -111,10 +131,7 @@ impl World {
         now: ServerTime,
         quiet: bool,
     ) -> Result<(), &'static str> {
-        if let Err(e) = self.ready_for_inventory_request() {
-            self.refuse(out, quiet, e);
-            return Err(e);
-        }
+        self.ready_to_ask_for(item, out, quiet)?;
         let stack_size = self
             .weenie(item)
             .and_then(|w| w.pwd.stack_size)
@@ -155,10 +172,7 @@ impl World {
         now: ServerTime,
         quiet: bool,
     ) -> Result<(), &'static str> {
-        if let Err(e) = self.ready_for_inventory_request() {
-            self.refuse(out, quiet, e);
-            return Err(e);
-        }
+        self.ready_to_ask_for(item, out, quiet)?;
         self.plugin_questions.last_act = Some((crate::questions::Act::Give, target));
         req.send(Request::GiveObjectRequest(InventoryGiveObjectRequest {
             target,
@@ -188,10 +202,7 @@ impl World {
         now: ServerTime,
         quiet: bool,
     ) -> Result<(), &'static str> {
-        if let Err(e) = self.ready_for_inventory_request() {
-            self.refuse(out, quiet, e);
-            return Err(e);
-        }
+        self.ready_to_ask_for(item, out, quiet)?;
         let in_3d = self.is_in_3d_world(item);
         req.send(Request::PutItemInContainer(InventoryPutItemInContainer {
             item,
@@ -226,10 +237,7 @@ impl World {
         now: ServerTime,
         quiet: bool,
     ) -> Result<(), &'static str> {
-        if let Err(e) = self.ready_for_inventory_request() {
-            self.refuse(out, quiet, e);
-            return Err(e);
-        }
+        self.ready_to_ask_for(item, out, quiet)?;
         let in_3d = self.is_in_3d_world(item);
         req.send(Request::DropItem(InventoryDropItem { item }));
         self.set_waiting(item, true);
@@ -261,10 +269,7 @@ impl World {
         now: ServerTime,
         quiet: bool,
     ) -> Result<(), &'static str> {
-        if let Err(e) = self.ready_for_inventory_request() {
-            self.refuse(out, quiet, e);
-            return Err(e);
-        }
+        self.ready_to_ask_for(item, out, quiet)?;
         req.send(Request::StackableMerge(InventoryStackableMerge {
             merge_from: item,
             merge_to: target,
@@ -294,10 +299,7 @@ impl World {
         now: ServerTime,
         quiet: bool,
     ) -> Result<(), &'static str> {
-        if let Err(e) = self.ready_for_inventory_request() {
-            self.refuse(out, quiet, e);
-            return Err(e);
-        }
+        self.ready_to_ask_for(item, out, quiet)?;
         req.send(Request::StackableSplitToContainer(
             InventoryStackableSplitToContainer {
                 stack: item,
@@ -326,10 +328,7 @@ impl World {
         now: ServerTime,
         quiet: bool,
     ) -> Result<(), &'static str> {
-        if let Err(e) = self.ready_for_inventory_request() {
-            self.refuse(out, quiet, e);
-            return Err(e);
-        }
+        self.ready_to_ask_for(item, out, quiet)?;
         req.send(Request::StackableSplitTo3d(InventoryStackableSplitTo3d {
             stack: item,
             amount: i32::try_from(amount).unwrap_or(i32::MAX),

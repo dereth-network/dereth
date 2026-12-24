@@ -1005,3 +1005,76 @@ fn a_sale_waiting_on_an_inventory_request_cannot_switch_merchants() {
         "{lines:?}"
     );
 }
+
+/// A plugin asks to drop, move, split, merge, give and wield an item that went a moment before.
+/// Each fails and nothing is sent, so the client's one-item-at-a-time lock is not left waiting for
+/// an answer that never comes: the next item is dropped as usual.
+///
+/// Behaviour: inventory.lock.an-inventory-request-wedges-until-answered
+#[test]
+fn an_item_that_is_gone_is_asked_for_nothing_and_leaves_the_next_request_free() {
+    const TOKEN: u32 = 0x8000_0F21;
+    const OTHER: u32 = 0x8000_0F22;
+    let main = format!(
+        r#"
+local function act_on(name, p)
+	task.spawn(function()
+		print(name, pawait(p))
+	end)
+end
+commands.add("drop", "", function() act_on("drop", items.drop({TOKEN})) end)
+commands.add("move", "", function() act_on("move", items.move({TOKEN})) end)
+commands.add("merge", "", function() act_on("merge", items.merge({TOKEN}, {OTHER}, 1)) end)
+commands.add("give", "", function() act_on("give", items.give({TOKEN}, {DRUDGE})) end)
+commands.add("wield", "", function() act_on("wield", items.wield({TOKEN})) end)
+commands.add("other", "", function() act_on("other", items.drop({OTHER})) end)
+"#
+    );
+    let mut package = package();
+    package
+        .files
+        .insert("main.lua".to_owned(), main.into_bytes());
+    let mut run = PluginRun::new();
+    run.load(package);
+    let held = |id: u32, name: &str| ScriptedObject {
+        id,
+        name: name.into(),
+        obj_type: item_type::MISC,
+        container: Some(SCRIPTED_PLAYER),
+        ..ScriptedObject::default()
+    };
+    run.scripted_world(
+        "Tester",
+        vec![
+            held(TOKEN, "Token"),
+            held(OTHER, "Other"),
+            ScriptedObject {
+                id: DRUDGE,
+                name: "Drudge".into(),
+                obj_type: item_type::CREATURE,
+                bitfield: bitfield::ATTACKABLE,
+                place: Some((42.21, 33.81)),
+                ..ScriptedObject::default()
+            },
+        ],
+    );
+    run.advance(0.5);
+    run.remove(TOKEN);
+    let sent = run.requests().len();
+    for verb in ["drop", "move", "merge", "give", "wield"] {
+        run.type_line(&format!("/{verb}"));
+        run.advance(1.0);
+        assert_eq!(
+            run.console("test.pace").last().map(String::as_str),
+            Some(format!("{verb}\tfalse\trefused by the client").as_str()),
+        );
+        assert!(run.world_mut().request_lock.is_idle(), "{verb}");
+    }
+    assert_eq!(run.requests().len(), sent, "nothing was sent");
+    run.type_line("/other");
+    run.advance(1.0);
+    assert!(
+        matches!(run.requests().last(), Some(dereth_client_model::Request::DropItem(m)) if m.item.0 == OTHER),
+        "an item still held is asked for"
+    );
+}
