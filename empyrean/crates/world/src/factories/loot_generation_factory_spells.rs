@@ -229,7 +229,7 @@ fn roll_spell_levels(
 const HELMET_SPELLS: u8 = 10;
 
 /// Whether `roll` is head armor too light for the later cutoff that its own selection code still
-/// puts with helmets, in a world that rolls loot by the rules of February 2005.
+/// puts with helmets, in a world that rolls loot from its own records.
 // DIVERGE: V387, the early leather cowl has only 20 armor.
 fn early_light_helmet(
     era: &EraRules,
@@ -238,7 +238,6 @@ fn early_light_helmet(
     selection_code: Option<u8>,
 ) -> bool {
     era.loot == LootTables::PackOnly
-        && era.loot_rules == LootRules::Infiltration
         && roll.is_armor()
         && roll.base_armor_level <= 20
         && covers == Some(CoverageMask::Head)
@@ -836,23 +835,29 @@ mod tests {
     use empyrean_common::era::{EraExt, EraId};
 
     #[test]
-    fn only_early_worlds_give_a_20_armor_cowl_helmet_spells() {
+    fn a_20_armor_cowl_has_helmet_spells_wherever_loot_comes_from_the_worlds_own_records() {
         let cowl = |armor| TreasureRoll {
             armor_type: TreasureArmorType::Leather,
             base_armor_level: armor,
             ..TreasureRoll::new()
         };
-        let helmet = |era: EraId, armor| {
+        let helmet = |era: &EraRules, armor| {
             early_light_helmet(
-                era.rules(),
+                era,
                 &cowl(armor),
                 Some(CoverageMask::Head),
                 Some(HELMET_SPELLS),
             )
         };
-        assert!(helmet(EraId::Infiltration, 20));
-        assert!(!helmet(EraId::Infiltration, 21), "the later rule covers it");
-        assert!(!helmet(EraId::NewDereth, 20));
-        assert!(!helmet(EraId::Eor, 20));
+        let infiltration = EraId::Infiltration.rules();
+        // A month after September 2005: the later loot rules, over a cowl that is still light.
+        let later_month = EraRules {
+            loot_rules: LootRules::EndOfRetail,
+            ..*infiltration
+        };
+        assert!(helmet(infiltration, 20));
+        assert!(helmet(&later_month, 20));
+        assert!(!helmet(infiltration, 21), "the later rule covers it");
+        assert!(!helmet(EraId::Eor.rules(), 20), "ACE's own tables");
     }
 }
