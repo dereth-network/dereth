@@ -80,7 +80,7 @@ fn gathered(files: BTreeMap<String, String>) -> BTreeMap<String, String> {
 /// A world, pin or dump that doesn't read, and a folder that can't be written.
 pub fn write(world: &Path, layer: &str, dumps: Option<&Path>, dir: &Path) -> Result<bool, String> {
     let said = said(world, layer, dumps)?.ok_or_else(|| format!("{layer} is no checkpoint"))?;
-    if std::fs::read_to_string(dir.join(SAID)).is_ok_and(|t| t == said) {
+    if stands(dir, &said) {
         return Ok(false);
     }
     // Only a folder this wrote is written over.
@@ -93,23 +93,41 @@ pub fn write(world: &Path, layer: &str, dumps: Option<&Path>, dir: &Path) -> Res
     }
     let files = empyrean_world_db::world::known_files(world, layer, dumps)?
         .ok_or_else(|| format!("{layer} is no checkpoint"))?;
-    // Made beside the folder and moved into place, so a folder is never half a world.
-    let part = dir.with_extension("part");
+    placed(dir, &gathered(files), &said)?;
+    Ok(true)
+}
+
+/// Whether the known world in `dir` is the one `said` describes.
+fn stands(dir: &Path, said: &str) -> bool {
+    std::fs::read_to_string(dir.join(SAID)).is_ok_and(|t| t == said)
+}
+
+/// Writes `files` beside `dir`, then moves them into place, so `dir` never holds half a world.
+/// Several programs may make the same world at once: each writes a folder of its own, and the
+/// first to finish is kept.
+fn placed(dir: &Path, files: &BTreeMap<String, String>, said: &str) -> Result<(), String> {
+    let part = dir.with_extension(format!("part-{}", std::process::id()));
     let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     if part.exists() {
         std::fs::remove_dir_all(&part).map_err(|e| io(&part, e))?;
     }
     std::fs::create_dir_all(&part).map_err(|e| io(&part, e))?;
-    for (name, text) in gathered(files) {
+    for (name, text) in files {
         let path = part.join(name);
         std::fs::write(&path, text).map_err(|e| io(&path, e))?;
     }
     std::fs::write(part.join(SAID), said).map_err(|e| io(&part, e))?;
-    if dir.exists() {
+    if dir.exists() && !stands(dir, said) {
         std::fs::remove_dir_all(dir).map_err(|e| io(dir, e))?;
     }
-    std::fs::rename(&part, dir).map_err(|e| io(dir, e))?;
-    Ok(true)
+    if !stands(dir, said) {
+        match std::fs::rename(&part, dir) {
+            Ok(()) => return Ok(()),
+            Err(_) if stands(dir, said) => {}
+            Err(e) => return Err(io(dir, e)),
+        }
+    }
+    std::fs::remove_dir_all(&part).map_err(|e| io(&part, e))
 }
 
 /// `empyrean-import world known`.
@@ -170,6 +188,38 @@ pub fn run(args: &[String]) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Another program's half-written copy isn't built on, and a copy that is already there and
+    /// whole is kept.
+    #[test]
+    fn two_programs_that_make_one_known_world_leave_a_whole_one() {
+        let root = std::env::temp_dir().join(format!("known-worlds-{}", std::process::id()));
+        let dir = root.join("2005-02-first");
+        let other = root.join("2005-02-first.part");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("quest-000.toml"), "half").unwrap();
+        let files = |text: &str| BTreeMap::from([("weenie-000.toml".to_owned(), text.to_owned())]);
+        let names = |d: &Path| -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(d)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+
+        placed(&dir, &files("old"), "old").unwrap();
+        placed(&dir, &files("new"), "new").unwrap();
+        placed(&dir, &files("late"), "new").unwrap();
+
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+        assert_eq!(read("weenie-000.toml"), "new");
+        assert_eq!(read(SAID), "new");
+        assert_eq!(names(&dir).len(), 2);
+        assert_eq!(names(&other), ["quest-000.toml"]);
+        assert_eq!(names(&root), ["2005-02-first", "2005-02-first.part"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn rows_files_of_a_kind_are_put_together_a_few_megabytes_to_a_file() {
