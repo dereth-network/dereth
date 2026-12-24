@@ -191,9 +191,8 @@ pub struct ObjectStats {
     /// A `0xF749` refused by the parent-event gate: the item's `POSITION_TS` is
     /// not older than the pack's second `u16`.
     pub parent_events_stale: u64,
-    /// A `0xF749` naming an item the tables do not hold. Parent-event handling queues the
-    /// blob on the **item** id in that case, and the session's gate parks only on the
-    /// leading guid, which is the creature — so this is the arm the session cannot cover.
+    /// A `0xF749` naming an item the tables do not hold. The session's gate keeps one until the
+    /// item is here, so a non-zero count means the world tables refused the item.
     pub parent_events_unknown_item: u64,
     /// A `0xF749` naming a creature the tables do not hold. Normally the session's gate catches
     /// this first, so a non-zero count means the world tables refused the creature.
@@ -3127,8 +3126,8 @@ impl ObjectStream {
             return;
         }
         let Some(item) = self.presences.get_mut(&m.item) else {
-            // the blob is re-queued on the **item's** id, which the session's gate —
-            // keyed on the leading guid — cannot do. Counted rather than silently dropped.
+            // The session keeps the message until the item is here, so this is a stream fed past
+            // it. Counted rather than silently dropped.
             self.stats.parent_events_unknown_item += 1;
             return;
         };

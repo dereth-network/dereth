@@ -714,7 +714,8 @@ pub static ROWS: &[Behaviour] = &[
         id: "objects.parent.an-old-or-incomplete-parent-event-changes-nothing",
         says: "A parent event at an equal or older position stamp does not change the child's holder or pose, \
                and an event naming a child or holder the client does not have is counted on the missing side \
-               without becoming an applied parent event.",
+               without becoming an applied parent event. It waits for the missing one and is \
+               applied when that arrives.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-O61-PARENT-GATES"),
         station: "dereth-testkit::dat::objects::scenario_old_and_incomplete_parent_events_change_nothing",

@@ -229,13 +229,24 @@ pub fn dispatch(
                 outcome: ObjectDispatchOutcome::OldInstance,
                 event: None,
             },
-            _ => ObjectDispatch {
-                outcome: ObjectDispatchOutcome::ProcessedOk,
-                event: Some(SessionEvent::WorldObject {
-                    opcode: op,
-                    body: m.body.clone(),
-                }),
-            },
+            _ => {
+                // The holder is here; the thing it is given may not be, and the message waits
+                // for that one in its turn.
+                if let Some(child) = parented_object_id(op, &m.body).filter(|c| !table.knows(*c)) {
+                    parked.park(child, blob_of(m));
+                    return ObjectDispatch {
+                        outcome: ObjectDispatchOutcome::Queued,
+                        event: None,
+                    };
+                }
+                ObjectDispatch {
+                    outcome: ObjectDispatchOutcome::ProcessedOk,
+                    event: Some(SessionEvent::WorldObject {
+                        opcode: op,
+                        body: m.body.clone(),
+                    }),
+                }
+            }
         },
     }
 }
@@ -331,6 +342,17 @@ fn blob_of(m: &IncomingMessage) -> Vec<u8> {
 /// Every WorldObjects message except `0xF746` and `0xF751` opens with the object id.
 fn leading_object_id(body: &[u8]) -> Option<ObjectId> {
     Reader::body(body).u32().ok().map(ObjectId)
+}
+
+/// The second object `0xF749 Item_ParentEvent` names, the one put into the first one's hand; `None`
+/// for every other message, which names one object only.
+fn parented_object_id(op: Opcode, body: &[u8]) -> Option<ObjectId> {
+    if op != Opcode::ITEM_PARENT_EVENT {
+        return None;
+    }
+    let mut r = Reader::body(body);
+    r.u32().ok()?;
+    r.u32().ok().map(ObjectId)
 }
 
 /// Where each message keeps its instance sequence, or `None` when it has none.
@@ -446,6 +468,57 @@ mod tests {
         t.set(ObjectId(7), 3);
         let d = dispatch(&mut t, &mut p, None, &blob);
         assert_eq!(d.outcome, ObjectDispatchOutcome::ProcessedOk);
+    }
+
+    /// Behaviour: objects.parent.an-old-or-incomplete-parent-event-changes-nothing
+    /// A message that puts a thing in someone's hand waits for whichever of the two is missing:
+    /// first the holder, then the thing. When the thing arrives the message is replayed whole.
+    #[test]
+    fn a_parent_event_waits_for_its_holder_and_then_for_the_thing_held() {
+        use dereth_protocol::objects::ItemParentEvent;
+        let mut t = InstanceTable::new();
+        let mut p = ParkedBlobs::new();
+        let (holder, held) = (ObjectId(0x5000_0002), ObjectId(0x5000_0003));
+        let body = write_body(&ItemParentEvent {
+            creature: holder,
+            item: held,
+            location: 1,
+            placement_frame: 1,
+            timestamps: PhysicsEventStamp {
+                instance: 3,
+                event: 1,
+            },
+        })
+        .unwrap();
+        let event = msg(Opcode::ITEM_PARENT_EVENT.0, body.clone());
+
+        let d = dispatch(&mut t, &mut p, None, &event);
+        assert_eq!(d.outcome, ObjectDispatchOutcome::Queued);
+        assert_eq!((p.parked_on(holder), p.parked_on(held)), (1, 0));
+
+        t.set(holder, 3);
+        p.release(holder);
+        let d = dispatch(&mut t, &mut p, None, &event);
+        assert_eq!(d.outcome, ObjectDispatchOutcome::Queued);
+        assert_eq!(d.event, None, "nothing is told of a thing not here yet");
+        assert_eq!((p.parked_on(holder), p.parked_on(held)), (0, 1));
+
+        t.set(held, 9);
+        let blob = p.release(held).remove(0);
+        let again = msg(
+            u32::from_le_bytes(blob[..4].try_into().unwrap()),
+            blob[4..].to_vec(),
+        );
+        let d = dispatch(&mut t, &mut p, None, &again);
+        assert_eq!(d.outcome, ObjectDispatchOutcome::ProcessedOk);
+        assert_eq!(
+            d.event,
+            Some(SessionEvent::WorldObject {
+                opcode: Opcode::ITEM_PARENT_EVENT,
+                body
+            })
+        );
+        assert_eq!(p.total(), 0);
     }
 
     /// A stale instance sequence is dropped outright, with nothing parked.
