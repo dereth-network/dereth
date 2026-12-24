@@ -1974,6 +1974,34 @@ fn world_check_refuses_a_broken_script_and_a_melee_weapon_with_no_script() {
     );
 }
 
+/// How often a kind of a world's loot is for one heritage is a file by the kind, and reads back as
+/// it was.
+#[test]
+fn whose_a_kind_of_loot_may_be_is_a_file_by_its_kind() {
+    use empyrean_content::loot_pools::{HeritageDraw, LootHeritage};
+    let c = WorldContent {
+        loot_heritages: vec![LootHeritage {
+            kind: "Weapon".into(),
+            chance: 33,
+            draws: ["Aluvian", "Sho"]
+                .map(|heritage| HeritageDraw {
+                    heritage: heritage.into(),
+                    weight: 1,
+                })
+                .into(),
+        }],
+        ..WorldContent::default()
+    };
+    let files = write(&c, default_stamp()).expect("writes");
+    assert!(
+        files.contains_key("loot_heritage/weapon.toml"),
+        "{:?}",
+        files.keys()
+    );
+    let back = crate::files::read(&files).expect("reads");
+    assert_eq!(back.loot_heritages, c.loot_heritages);
+}
+
 /// A world's own mutation script is a file by its name, and reads back as it was.
 #[test]
 fn a_worlds_own_mutation_script_is_a_file_by_its_name() {

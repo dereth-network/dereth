@@ -568,6 +568,11 @@ impl WorldDatabaseBase {
     pub fn get_loot_mutations(&self) -> Vec<crate::loot_pools::LootMutation> {
         self.all(TableId::LOOT_MUTATION)
     }
+    /// Not ACE: how often the world's magic loot is for one heritage, by kind of item; none for a
+    /// world that doesn't say.
+    pub fn get_loot_heritages(&self) -> Vec<crate::loot_pools::LootHeritage> {
+        self.all(TableId::LOOT_HERITAGE)
+    }
     /// Versioned source policy, read through the overlay.
     pub fn get_source_loot_policy(&self) -> Option<SourceLootPolicy> {
         self.get(TableId::LOOT_POLICY, 1)

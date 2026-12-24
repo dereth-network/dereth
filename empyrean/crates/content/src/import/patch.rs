@@ -417,6 +417,7 @@ fn single_table(table: &str) -> Option<TableId> {
         "empyrean_loot_spells" => TableId::LOOT_SPELLS,
         "empyrean_loot_cantrips" => TableId::LOOT_CANTRIPS,
         "empyrean_loot_mutation" => TableId::LOOT_MUTATION,
+        "empyrean_loot_heritage" => TableId::LOOT_HERITAGE,
         "event" => TableId::EVENT,
         "house_portal" => TableId::HOUSE_PORTAL,
         "points_of_interest" => TableId::POINTS_OF_INTEREST,
@@ -499,6 +500,7 @@ fn record_of(
         "empyrean_loot_spells" => with(store, TableId::LOOT_SPELLS, "id")?,
         "empyrean_loot_cantrips" => with(store, TableId::LOOT_CANTRIPS, "id")?,
         "empyrean_loot_mutation" => with(store, TableId::LOOT_MUTATION, "id")?,
+        "empyrean_loot_heritage" => with(store, TableId::LOOT_HERITAGE, "id")?,
         "recipe_mod" => with(store, TableId::RECIPE, "recipe_Id")?,
         t if t.starts_with("recipe_requirements_") => with(store, TableId::RECIPE, "recipe_Id")?,
         t if t.starts_with("recipe_mods_") => {
@@ -592,6 +594,7 @@ const TABLE_OF: &[(TableId, &str)] = &[
     (TableId::LOOT_SPELLS, "empyrean_loot_spells"),
     (TableId::LOOT_CANTRIPS, "empyrean_loot_cantrips"),
     (TableId::LOOT_MUTATION, "empyrean_loot_mutation"),
+    (TableId::LOOT_HERITAGE, "empyrean_loot_heritage"),
     (TableId::EVENT, "event"),
     (TableId::HOUSE_PORTAL, "house_portal"),
     (TableId::POINTS_OF_INTEREST, "points_of_interest"),

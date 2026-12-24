@@ -2,7 +2,7 @@
 //! Port of `Source/ACE.Server/Factories/Entity/TreasureRoll.cs`.
 
 use empyrean_tables::enums::{
-    TreasureArmorType, TreasureItemType, TreasureWeaponType, WeenieClassName,
+    TreasureArmorType, TreasureHeritageGroup, TreasureItemType, TreasureWeaponType, WeenieClassName,
 };
 
 use crate::world_objects::world_object::WorldObject;
@@ -36,9 +36,33 @@ pub struct TreasureRoll {
     /// ([`empyrean_content::loot_pools::MixEntry::tier`]), whose column of its mutation scripts a
     /// weapon is made by; `None` for the treasure type's.
     pub script_tier: Option<i32>,
+
+    /// Not ACE: the heritage the item was drawn for, where its table is one heritage's or its entry
+    /// in a world's own pool names one; armor's kind says it too ([`Self::drawn_for`]).
+    pub heritage: Option<TreasureHeritageGroup>,
 }
 
 impl TreasureRoll {
+    /// Not ACE: the heritage whose item it is: the one it was drawn for, or whose style its armor
+    /// is; `None` for a kind every heritage has.
+    #[must_use]
+    pub fn drawn_for(&self) -> Option<TreasureHeritageGroup> {
+        use TreasureArmorType as A;
+        self.heritage.or(match self.armor_type {
+            A::Platemail | A::Celdon | A::Lorica | A::OlthoiCeldon => {
+                Some(TreasureHeritageGroup::Aluvian)
+            }
+            A::Scalemail | A::Amuli | A::Nariyid | A::OlthoiAmuli => {
+                Some(TreasureHeritageGroup::Gharundim)
+            }
+            A::Yoroi | A::Koujia | A::Chiran | A::OlthoiKoujia => Some(TreasureHeritageGroup::Sho),
+            A::Diforsa | A::Tenassa | A::Alduressa | A::OlthoiAlduressa => {
+                Some(TreasureHeritageGroup::Viamontian)
+            }
+            _ => None,
+        })
+    }
+
     /// Not ACE: the tier a weapon's mutation scripts are for, its treasure type's tier being
     /// `tier`.
     #[must_use]

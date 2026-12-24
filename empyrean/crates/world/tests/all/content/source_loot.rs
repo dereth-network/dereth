@@ -62,9 +62,14 @@ fn harness(p: &SourceLootPolicy) -> H {
 
 /// [`harness`], the synthetic sword (8001) given a defense modifier of its own, `defense`.
 fn harness_with(p: &SourceLootPolicy, defense: Option<f64>) -> H {
+    harness_of(p, defense, content())
+}
+
+/// [`harness_with`], over rows of the world's own.
+fn harness_of(p: &SourceLootPolicy, defense: Option<f64>, rows: MemContent) -> H {
     let mut h = H::new();
     h.w.era = EraId::Launch.rules();
-    let mut content = content()
+    let mut content = rows
         .era(EraId::Launch)
         .source_loot_policy(p.clone())
         .grouped_treasure(row());
@@ -270,6 +275,64 @@ fn gems_are_single_cast_and_clothing_is_single_spell() {
         clothing.get_property(PropertyInt::ItemAllegianceRankLimit),
         Some(2)
     );
+}
+/// The least of every roll, counted.
+#[derive(Debug, Default)]
+struct Counted(usize);
+impl LootRng for Counted {
+    fn unit(&mut self) -> f64 {
+        self.0 += 1;
+        0.0
+    }
+}
+/// Launch's magic loot of every kind but gems may be for a heritage, by the same rolls whether or
+/// not the world has rows for it. In a world whose rules ask for its rows, a kind without one never
+/// is, and one with a row draws its heritage from it; an entry with a heritage of its own keeps it.
+/// Divergence: V-loot-heritage
+#[test]
+fn a_world_can_say_which_of_launchs_loot_is_for_a_heritage() {
+    use empyrean_common::era::LootHeritage as Rule;
+    use empyrean_content::loot_pools::{HeritageDraw, LootHeritage};
+    const KINDS: [&str; 5] = [
+        "melee-weapons",
+        "missile-weapons",
+        "armor",
+        "clothing",
+        "jewelry",
+    ];
+    let mut p = policy();
+    p.tiers.get_mut(&1).unwrap().chance_of_spells = 1.0;
+    p.pools.get_mut("armor").unwrap()[0].entries[0].heritage = Some("Gharu'ndim".into());
+    let rows = ["Weapon", "Armor", "Clothing"]
+        .into_iter()
+        .fold(content(), |c, kind| {
+            c.loot_heritage(LootHeritage {
+                kind: kind.into(),
+                chance: 25,
+                draws: vec![HeritageDraw {
+                    heritage: "Sho".into(),
+                    weight: 1,
+                }],
+            })
+        });
+    let whose = |h: &mut H, kind: &str| {
+        let mut r = Counted::default();
+        let o = source_loot::generate_kind(&mut h.w, &p, &p.tiers[&1], kind, 0.0, &mut r).unwrap();
+        (o.get_property(PropertyInt::HeritageGroup), r.0)
+    };
+    let mut with = harness_of(&p, None, rows);
+    let mut without = harness(&p);
+    for kind in KINDS {
+        let launch = whose(&mut with, kind);
+        assert_eq!(launch, whose(&mut without, kind), "{kind}");
+        let its = if kind == "armor" { 2 } else { 1 };
+        assert_eq!(launch.0, Some(its), "{kind}");
+    }
+    let mut rules = *EraId::Launch.rules();
+    rules.loot_heritage = Rule::Requirement;
+    with.w.era = Box::leak(Box::new(rules));
+    let got = KINDS.map(|kind| whose(&mut with, kind).0);
+    assert_eq!(got, [Some(3), Some(3), Some(2), Some(3), None]);
 }
 #[test]
 fn caster_use_spell_is_separate_and_has_source_spellcraft_floor() {

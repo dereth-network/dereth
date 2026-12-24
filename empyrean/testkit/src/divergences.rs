@@ -5618,6 +5618,25 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-content::all::content::world_migrations::a_worlds_migrations_ride_in_its_pack_in_lineage_order`",
     },
     Divergence {
+        id: "V-loot-heritage",
+        kind: "era",
+        headline: "A world can say how much of its magic loot is for one heritage: until April 2010 \
+                   only that heritage can use it, for less Arcane Lore, and from then on anyone can.",
+        tests: "`empyrean-world::all::content::loot_heritage::a_world_without_the_rule_rolls_nothing_for_a_heritage`, \
+                `empyrean-world::all::content::loot_heritage::a_kind_of_loot_is_for_a_heritage_as_often_as_its_row_says`, \
+                `empyrean-world::all::content::loot_heritage::an_item_drawn_for_a_heritage_is_for_that_one_and_others_draw`, \
+                `empyrean-world::all::content::loot_heritage::aces_tables_say_whose_item_they_gave`, \
+                `empyrean-world::all::content::loot_heritage::an_item_for_a_heritage_asks_for_a_quarter_of_its_spellcraft_less`, \
+                `empyrean-world::all::content::loot_heritage::exceptional_loot_asks_for_less_and_for_no_heritage`, \
+                `empyrean-world::all::content::loot_heritage::the_roll_takes_its_chance_and_weights_to_the_last_number`, \
+                `empyrean-world::all::content::loot_heritage::an_assessment_names_the_heritage_as_the_first_clients_and_the_later_ones_read_it`, \
+                `empyrean-world::all::content::source_loot::a_world_can_say_which_of_launchs_loot_is_for_a_heritage`, \
+                `empyrean-common::lib::world_rules::tests::loot_for_one_heritage_is_a_worlds_choice`, \
+                `empyrean-content::lib::loot_pools::tests::a_kind_of_loot_is_for_a_heritage_at_a_chance_and_draws_from_some`, \
+                `empyrean-world-db::lib::tests::whose_a_kind_of_loot_may_be_is_a_file_by_its_kind`, \
+                `empyrean-import::bin::world::tests::a_worlds_spell_selections_and_cantrips_are_carried_in_its_pack_and_sql`",
+    },
+    Divergence {
         id: "V-magic-criticals-by-month",
         kind: "era",
         headline: "Until July 2004 a projectile spell's critical hit adds half the spell's least \

@@ -4,7 +4,9 @@
 use empyrean_common::dotnet::DotNetDateTime;
 use empyrean_common::world_rules::WorldRules;
 use empyrean_content::loot::{GroupedTreasureDeath, SourceLootPolicy};
-use empyrean_content::loot_pools::{LootCantrips, LootMix, LootMutation, LootPool, LootSpells};
+use empyrean_content::loot_pools::{
+    LootCantrips, LootHeritage, LootMix, LootMutation, LootPool, LootSpells,
+};
 use empyrean_content::models::world::{
     CookBook, Encounter, Event, HousePortal, LandblockInstance, LandblockInstanceLink,
     PointsOfInterest, Quest, Recipe, RecipeMod, RecipeModsBool, RecipeModsDID, RecipeModsFloat,
@@ -1497,6 +1499,15 @@ pub fn loot_mutation_of(t: &Table) -> R<LootMutation> {
         serde_json::from_value(toml_json(&Value::Table(t.clone()))).map_err(|e| e.to_string())?;
     m.validate()?;
     Ok(m)
+}
+
+/// Not ACE: how often a kind of magic loot is for one heritage read back from its row (the kind,
+/// the chance and the heritages it draws from, each a `[[loot_heritage.draw]]`), and checked.
+pub fn loot_heritage_of(t: &Table) -> R<LootHeritage> {
+    let h: LootHeritage =
+        serde_json::from_value(toml_json(&Value::Table(t.clone()))).map_err(|e| e.to_string())?;
+    h.validate()?;
+    Ok(h)
 }
 
 /// Not ACE: a world's own cantrips for a kind of item read back from their row (the kind and its

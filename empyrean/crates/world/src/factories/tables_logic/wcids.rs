@@ -192,15 +192,24 @@ pub mod clothing_wcids {
     // ACE: ClothingWcids.Roll
     #[must_use]
     pub fn roll(treasure_death: &TreasureDeath) -> WeenieClassName {
+        roll_with_heritage(treasure_death).0
+    }
+
+    /// Not ACE: what [`roll`] gives, and the heritage it was rolled for.
+    #[must_use]
+    pub fn roll_with_heritage(
+        treasure_death: &TreasureDeath,
+    ) -> (WeenieClassName, TreasureHeritageGroup) {
         let heritage = heritage_chance::roll(treasure_death.unknown_chances, true);
 
-        match heritage {
+        let wcid = match heritage {
             TreasureHeritageGroup::Aluvian => CLOTHING_WCIDS_ALUVIAN.roll(0.0),
             TreasureHeritageGroup::Gharundim => CLOTHING_WCIDS_GHARUNDIM.roll(0.0),
             TreasureHeritageGroup::Sho => CLOTHING_WCIDS_SHO.roll(0.0),
             TreasureHeritageGroup::Viamontian => CLOTHING_WCIDS_VIAMONTIAN.roll(0.0),
             _ => WeenieClassName::undef,
-        }
+        };
+        (wcid, heritage)
     }
 }
 
@@ -521,14 +530,23 @@ pub mod weapon_wcids {
     // ACE: WeaponWcids.RollBowWcid
     #[must_use]
     pub fn roll_bow_wcid(treasure_death: &TreasureDeath) -> WeenieClassName {
+        roll_bow_with_heritage(treasure_death).0
+    }
+
+    /// Not ACE: what [`roll_bow_wcid`] gives, and the heritage it was rolled for.
+    #[must_use]
+    pub fn roll_bow_with_heritage(
+        treasure_death: &TreasureDeath,
+    ) -> (WeenieClassName, TreasureHeritageGroup) {
         let heritage = roll_heritage(treasure_death);
 
-        match heritage {
+        let wcid = match heritage {
             TreasureHeritageGroup::Aluvian => bow_wcids_aluvian::roll(treasure_death.tier),
             TreasureHeritageGroup::Gharundim => bow_wcids_gharundim::roll(treasure_death.tier),
             TreasureHeritageGroup::Sho => bow_wcids_sho::roll(treasure_death.tier),
             _ => WeenieClassName::undef,
-        }
+        };
+        (wcid, heritage)
     }
 
     // ACE: WeaponWcids.RollCrossbowWcid

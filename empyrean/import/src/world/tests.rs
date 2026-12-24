@@ -4747,7 +4747,7 @@ fn a_format_2_worlds_land_digest_is_its_format_and_recipe() {
     assert_ne!(land(&path).digest, first.digest, "a recipe file moves it");
 }
 
-/// A world's own spell selections, cantrips and mutation scripts are carried in its pack and through
+/// A world's own spell selections, cantrips, mutation scripts and heritages are carried in its pack and through
 /// its SQL, which builds the same pack back; a world without them has no table nor SQL for them.
 #[test]
 fn a_worlds_spell_selections_and_cantrips_are_carried_in_its_pack_and_sql() {
@@ -4759,9 +4759,10 @@ fn a_worlds_spell_selections_and_cantrips_are_carried_in_its_pack_and_sql() {
     assert_eq!(
         (
             plain.count(TableId::LOOT_SPELLS),
-            plain.count(TableId::LOOT_CANTRIPS)
+            plain.count(TableId::LOOT_CANTRIPS),
+            plain.count(TableId::LOOT_HERITAGE)
         ),
-        (0, 0)
+        (0, 0, 0)
     );
     assert!(!crate::world_sql::write(&c)
         .expect("the SQL")
@@ -4783,6 +4784,20 @@ fn a_worlds_spell_selections_and_cantrips_are_carried_in_its_pack_and_sql() {
         script: "Casters.caster.txt".into(),
         text: "Caster Mutation #1:\nTier chances: 1, 0, 0, 0, 0, 0, 0, 0\n".into(),
     }];
+    c.loot_heritages = vec![empyrean_content::loot_pools::LootHeritage {
+        kind: "Weapon".into(),
+        chance: 33,
+        draws: vec![
+            empyrean_content::loot_pools::HeritageDraw {
+                heritage: "Aluvian".into(),
+                weight: 1,
+            },
+            empyrean_content::loot_pools::HeritageDraw {
+                heritage: "Sho".into(),
+                weight: 2,
+            },
+        ],
+    }];
     let original = Pack::from_bytes(pack_of(&c).expect("a pack")).expect("reads");
     let spells: Vec<LootSpells> = original
         .all(TableId::LOOT_SPELLS)
@@ -4793,6 +4808,7 @@ fn a_worlds_spell_selections_and_cantrips_are_carried_in_its_pack_and_sql() {
     assert_eq!(spells, c.loot_spells);
     assert_eq!(original.count(TableId::LOOT_CANTRIPS), 1);
     assert_eq!(original.count(TableId::LOOT_MUTATION), 1);
+    assert_eq!(original.count(TableId::LOOT_HERITAGE), 1);
     let found = differences(&original, &pack_from_sql(&c)).expect("compared");
     assert!(found.is_empty(), "{found:?}");
 }

@@ -18,6 +18,7 @@
 //! | `[[rules]]`, the world's own rules (`empyrean_common::world_rules`) | `rules` |
 //! | `[[loot_mutation]]`, a world's own mutation script (`empyrean_content::loot_pools`) | `loot-mutation <name>` (`loot-mutation casters.caster.txt`); its text one field |
 //! | `[[loot_spells]]`, `[[loot_cantrips]]`, a world's own spell selections and cantrips (`empyrean_content::loot_pools`) | `loot-spells <code>` (`loot-spells 6`), `loot-cantrips <kind>` (`loot-cantrips melee`); its families one list |
+//! | `[[loot_heritage]]`, how often a kind of magic loot is for one heritage (`empyrean_content::loot_pools`) | `loot-heritage <kind>` (`loot-heritage weapon`); the heritages it draws from one list, the classes with one of their own another |
 //! | `[[loot_pool]]`, `[[loot_mix]]`, a world's own loot pools and kind mixes (`empyrean_content::loot_pools`) | `loot-pool <tier> <kind>` (`loot-pool 3 weapon`), `loot-mix <number> <group>` (`loot-mix 2601 magicitem`), the name in lower case; its entries one list |
 //!
 //! A weenie's property tables (`int`, `did`, `skill`, ..., `spell_book`, `book`) merge by key, so a
@@ -151,7 +152,7 @@ pub fn item_form(text: &str) -> Option<String> {
             [name] => Some(format!("{head} {}", name.to_lowercase())),
             _ => None,
         },
-        "loot-cantrips" => match words.as_slice() {
+        "loot-cantrips" | "loot-heritage" => match words.as_slice() {
             [kind] => Some(format!("{head} {}", kind.to_lowercase())),
             _ => None,
         },
@@ -279,6 +280,7 @@ impl RowKinds for Ac1Rows {
             "loot_spells" => Item::new(format!("loot-spells {}", n("code")?)),
             "loot_cantrips" => Item::new(format!("loot-cantrips {}", text_of(t, "kind")?)),
             "loot_mutation" => Item::new(format!("loot-mutation {}", text_of(t, "script")?)),
+            "loot_heritage" => Item::new(format!("loot-heritage {}", text_of(t, "kind")?)),
             "rules" => Item::new("rules"),
             "version" => Item::new("version"),
             other => return Err(format!("no kind of row is called {other}")),
@@ -542,6 +544,9 @@ pub(crate) fn row_into(
         "loot_mutation" => c
             .loot_mutations
             .push(kinds::loot_mutation_of(table).map_err(err)?),
+        "loot_heritage" => c
+            .loot_heritages
+            .push(kinds::loot_heritage_of(table).map_err(err)?),
         "rules" => c.rules = Some(kinds::rules_of(table).map_err(err)?),
         // The world builder's: checked, and not served.
         "name_table" => kinds::name_table_of(table).map_err(err)?,
@@ -663,7 +668,7 @@ pub fn key_fields(kind: &str) -> &'static [&'static str] {
         "loot_pool" => &["kind", "tier"],
         "loot_mix" => &["group", "selection"],
         "loot_spells" => &["code"],
-        "loot_cantrips" => &["kind"],
+        "loot_cantrips" | "loot_heritage" => &["kind"],
         "loot_mutation" => &["script"],
         _ => &[],
     }

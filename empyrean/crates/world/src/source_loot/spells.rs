@@ -7,14 +7,20 @@ use super::{
     int,
     rng::{self, Favor, LootRng},
 };
-use crate::{entity::spell::Spell, world_objects::world_object::WorldObject, World};
+use crate::{
+    entity::spell::Spell,
+    loot_pools::{ForHeritage, WorldHeritages},
+    world_objects::world_object::WorldObject,
+    World,
+};
 use empyrean_content::loot::{
     self, Category, Entry, SourceLootPolicy, SpellCategory, SpellFamily, Tier,
 };
 use empyrean_entity::enums::{
     EquipMask, ItemType, MagicSchool, PropertyDataId as D, PropertyFloat as F, PropertyInt as I,
-    PropertyString as S, Skill, Usable,
+    Skill, Usable,
 };
+use empyrean_tables::enums::{TreasureHeritageGroup, TreasureItemType, WeenieClassName};
 
 #[derive(Debug, Default)]
 struct Magic {
@@ -229,6 +235,21 @@ fn cast_spell(
     );
     m.add(p, level);
 }
+/// The kind of loot an item of type `ty` and class `class` is, of those a world's rows can say are
+/// for a heritage. A crown is jewelry, as ACE's tables draw it, whatever it is worn as.
+fn heritage_kind(ty: ItemType, class: u32) -> Option<TreasureItemType> {
+    if class == WeenieClassName::crown.0.cast_unsigned() {
+        return Some(TreasureItemType::Jewelry);
+    }
+    Some(match ty {
+        ItemType::MeleeWeapon | ItemType::MissileWeapon => TreasureItemType::Weapon,
+        ItemType::Caster => TreasureItemType::Caster,
+        ItemType::Armor => TreasureItemType::Armor,
+        ItemType::Clothing => TreasureItemType::Clothing,
+        ItemType::Jewelry => TreasureItemType::Jewelry,
+        _ => return None,
+    })
+}
 fn finish(
     w: &World,
     o: &mut WorldObject,
@@ -292,18 +313,22 @@ fn finish(
         o.set_property(I::ItemSkillLevelLimit, limit);
         difficulty -= f64::from(limit) / 2.0;
     }
-    if ty != ItemType::Gem && r.unit() < 0.25 {
-        let heritage = e
-            .heritage
-            .as_deref()
-            .and_then(loot::heritage_id)
-            .unwrap_or_else(|| r.integer(1, 3));
-        o.set_property(I::HeritageGroup, heritage);
-        o.set_property(
-            S::ItemHeritageGroupRestriction,
-            ["Aluvian", "Gharu'ndim", "Sho"][(heritage - 1) as usize].to_string(),
-        );
-        difficulty -= f64::from(craft) / 4.0;
+    let own = e
+        .heritage
+        .as_deref()
+        .and_then(loot::heritage_id)
+        .map(TreasureHeritageGroup);
+    let for_heritage = match WorldHeritages::of(w) {
+        // DIVERGE: V-loot-heritage the world's own rows say how often, for each kind of item.
+        Some(h) => heritage_kind(ty, e.wcid)
+            .and_then(|kind| h.roll(w.era.loot_heritage, kind, own, |lo, hi| r.integer(lo, hi))),
+        None => (ty != ItemType::Gem && r.unit() < 0.25).then(|| {
+            ForHeritage::One(own.unwrap_or_else(|| TreasureHeritageGroup(r.integer(1, 3))))
+        }),
+    };
+    if let Some(whom) = for_heritage {
+        whom.mark(o);
+        difficulty -= ForHeritage::arcane_lore_saved(craft);
     }
     let chance = if e.allegiance_rank_chance >= 0.0 {
         e.allegiance_rank_chance

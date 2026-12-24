@@ -53,7 +53,9 @@ pub(crate) fn create_armor(
         treasure_roll.armor_type = armor_type_chance::roll(profile.tier);
         treasure_roll.wcid = armor_wcids::roll(profile, &mut treasure_roll.armor_type);
     } else {
-        treasure_roll.wcid = clothing_wcids::roll(profile);
+        let (wcid, heritage) = clothing_wcids::roll_with_heritage(profile);
+        treasure_roll.wcid = wcid;
+        treasure_roll.heritage = Some(heritage);
     }
 
     let mut wo =

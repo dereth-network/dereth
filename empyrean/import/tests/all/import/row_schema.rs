@@ -195,6 +195,22 @@ fn fixture_world() -> empyrean_content::WorldContent {
             tier: Some(8),
         }],
     });
+    // And whose its weapons may be.
+    let whose = empyrean_content::loot_pools::LootHeritage {
+        kind: "Weapon".into(),
+        chance: 33,
+        draws: vec![
+            empyrean_content::loot_pools::HeritageDraw {
+                heritage: "Aluvian".into(),
+                weight: 1,
+            },
+            empyrean_content::loot_pools::HeritageDraw {
+                heritage: "Sho".into(),
+                weight: 2,
+            },
+        ],
+    };
+    c.loot_heritages.push(whose);
     // And its own mutation script.
     c.loot_mutations
         .push(empyrean_content::loot_pools::LootMutation {

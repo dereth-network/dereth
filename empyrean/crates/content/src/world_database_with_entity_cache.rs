@@ -546,6 +546,11 @@ impl WorldDatabaseWithEntityCache {
     pub fn get_loot_mutations(&self) -> Vec<crate::loot_pools::LootMutation> {
         self.base.get_loot_mutations()
     }
+    /// Not ACE: how often the world's magic loot is for one heritage, by kind of item; none for a
+    /// world that doesn't say.
+    pub fn get_loot_heritages(&self) -> Vec<crate::loot_pools::LootHeritage> {
+        self.base.get_loot_heritages()
+    }
     /// Not ACE: the world's own rules, when its pack carries them.
     pub fn get_world_rules(&self) -> Option<Arc<empyrean_common::world_rules::WorldRules>> {
         self.base.get_world_rules().map(Arc::new)

@@ -335,6 +335,9 @@ world_database_api! {
     fn get_loot_cantrips(&self) -> Vec<crate::loot_pools::LootCantrips>;
     /// Not ACE: the world's own mutation scripts, by name ([`crate::loot_pools`]).
     fn get_loot_mutations(&self) -> Vec<crate::loot_pools::LootMutation>;
+    /// Not ACE: how often the world's magic loot is for one heritage, by kind of item
+    /// ([`crate::loot_pools`]).
+    fn get_loot_heritages(&self) -> Vec<crate::loot_pools::LootHeritage>;
     fn get_death_loot_profile(&self, data_id: u32) -> Option<DeathLootProfile>;
     fn cache_all_treasures_death(&self);
     fn get_death_treasure_cache_count(&self) -> i32;
@@ -423,6 +426,9 @@ adders! {
     loot_cantrips: crate::loot_pools::LootCantrips => loot_cantrips;
     /// Not ACE: a world's own mutation script ([`crate::loot_pools::LootMutation`]).
     loot_mutation: crate::loot_pools::LootMutation => loot_mutations;
+    /// Not ACE: how often a kind of a world's magic loot is for one heritage
+    /// ([`crate::loot_pools::LootHeritage`]).
+    loot_heritage: crate::loot_pools::LootHeritage => loot_heritages;
 }
 
 impl MemContent {

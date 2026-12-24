@@ -590,11 +590,19 @@ fn roll_wcid_of(
             treasure_roll.weapon_type = weapon.map_or(weapon_type, |w| w.weapon_type);
             treasure_roll.wcid = weapon.map_or(WeenieClassName::undef, |w| w.wcid);
             treasure_roll.era_script = weapon.map(|w| w.script);
+            treasure_roll.heritage = weapon.and_then(|w| w.heritage);
         }
 
         TreasureItemType::Weapon => {
             treasure_roll.weapon_type = weapon_type_chance::roll(treasure_death.tier);
-            treasure_roll.wcid = weapon_wcids::roll(treasure_death, &mut treasure_roll.weapon_type);
+            if treasure_roll.weapon_type == TreasureWeaponType::Bow {
+                let (wcid, heritage) = weapon_wcids::roll_bow_with_heritage(treasure_death);
+                treasure_roll.wcid = wcid;
+                treasure_roll.heritage = Some(heritage);
+            } else {
+                treasure_roll.wcid =
+                    weapon_wcids::roll(treasure_death, &mut treasure_roll.weapon_type);
+            }
         }
 
         TreasureItemType::Armor if rules == LootRules::Infiltration => {
@@ -610,11 +618,15 @@ fn roll_wcid_of(
         }
 
         TreasureItemType::Clothing if rules == LootRules::Infiltration => {
-            treasure_roll.wcid = era_loot::roll_clothing(treasure_death.unknown_chances);
+            let (wcid, heritage) = era_loot::roll_clothing(treasure_death.unknown_chances);
+            treasure_roll.wcid = wcid;
+            treasure_roll.heritage = Some(heritage);
         }
 
         TreasureItemType::Clothing => {
-            treasure_roll.wcid = clothing_wcids::roll(treasure_death);
+            let (wcid, heritage) = clothing_wcids::roll_with_heritage(treasure_death);
+            treasure_roll.wcid = wcid;
+            treasure_roll.heritage = Some(heritage);
         }
 
         TreasureItemType::Scroll => {

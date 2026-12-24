@@ -1051,6 +1051,11 @@ many items creatures and chests give, how many pyreals, and what armor is worth.
 world has the amounts of its `loot_rules`. Coalesced mana and aetheria drop as often either way.
 A world with `loot_rules = "ac1999"` has its own generator's amounts, whatever this says.
 
+`loot_heritage = "requirement"` is for a world before April 2010: some of its magic loot can be used
+by a character of one heritage only, and asks for less Arcane Lore. With `"exceptional"`, for a
+world from then on, the same loot asks for no heritage. Either way the world's `loot_heritage` rows
+say how much of its loot, as below. Without the rule no loot is rolled for it.
+
 ## A world's own loot pools
 
 A world built from a world repository may also carry loot of its own. A creature's or chest's
@@ -1142,6 +1147,31 @@ levels = [2000, 2001, 2002, 2003]
   four levels.
 - A pool's entry may give `spell_code = <n>`: what drops from it takes that spell selection code in
   place of the one ACE works out from the item.
+
+In a world whose rules ask for it (`loot_heritage`, above), magic loot may be for one heritage:
+
+```toml
+# loot_heritage/weapon.toml: a third of the magic weapons
+[[loot_heritage]]
+kind = "Weapon"
+chance = 33
+[[loot_heritage.draw]]
+heritage = "Aluvian"
+[[loot_heritage.draw]]
+heritage = "Sho"
+weight = 2
+```
+
+- **A row** is a kind of item, one of `Weapon`, `Caster` (every weapon that casts), `Armor`,
+  `Clothing`, `Jewelry` (crowns too) and `ArtObject`, with the chance out of a hundred. A kind
+  without a row is never for a heritage, nor is a gem.
+- **Whose** it is: the heritage it was drawn for, when its pool's entry names one or ACE's table is
+  one heritage's, as a yumi's or an Amuli coat's. Anything else is one of the `draw`s', by weight
+  (1 when left out).
+- Such an item asks for a quarter of its spellcraft less Arcane Lore. ACE's formula is otherwise
+  unchanged.
+- With `loot_rules = "ac1999"` and no `loot_heritage` rule, a quarter of all magic loot but gems is
+  for a heritage, as that generator has it.
 
 Loot is made with mutation scripts (a weapon's damage, an armor's level, a caster's mana, ...), in
 ACE's script language. A world may hold its own, by the name loot asks for, read in place of ACE's

@@ -221,6 +221,9 @@
         "loot_amounts": {
           "name": "LootAmounts"
         },
+        "loot_heritage": {
+          "name": "LootHeritage"
+        },
         "loot_rules": {
           "name": "LootTables"
         },
@@ -1441,6 +1444,11 @@
         "eor",
         "infiltration"
       ],
+      "loot_heritage": [
+        "none",
+        "requirement",
+        "exceptional"
+      ],
       "loot_rules": [
         "eor",
         "infiltration",
@@ -2004,6 +2012,7 @@
         },
         "heritages": "all",
         "loot": "tables",
+        "loot_heritage": "none",
         "loot_rules": "eor",
         "placements_on_own_land": false,
         "start": "chargen",
@@ -2197,6 +2206,7 @@
           "Sho"
         ],
         "loot": "pack-only",
+        "loot_heritage": "none",
         "loot_rules": "infiltration",
         "max_level": 126,
         "placements_on_own_land": false,
@@ -2396,6 +2406,7 @@
           "Sho"
         ],
         "loot": "tables",
+        "loot_heritage": "none",
         "loot_rules": "ac1999",
         "max_level": 126,
         "placements_on_own_land": false,
@@ -2595,6 +2606,7 @@
           "Empyrean"
         ],
         "loot": "pack-only",
+        "loot_heritage": "none",
         "loot_rules": "eor",
         "placements_on_own_land": true,
         "properties": {

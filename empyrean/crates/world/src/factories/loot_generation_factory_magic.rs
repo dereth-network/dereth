@@ -11,6 +11,7 @@ use crate::entity::spell::Spell;
 use crate::factories::entity::treasure_roll::TreasureRoll;
 use crate::factories::loot_generation_factory::wo_name;
 use crate::factories::loot_generation_factory_spells::assign_spells;
+use crate::loot_pools::{heritage_kind, ForHeritage, WorldHeritages};
 use crate::world_objects::world_object::WorldObject;
 use crate::World;
 
@@ -49,7 +50,7 @@ pub(crate) fn assign_magic(
 
     wo.set_item_spellcraft(Some(roll_spellcraft(w, wo, roll)));
 
-    add_activation_requirements(wo, roll);
+    add_activation_requirements(w, wo, roll);
 }
 
 /// Returns the maximum BaseMana from the spells in item's spellbook
@@ -175,12 +176,29 @@ fn get_max_spell_power(w: &World, wo: &WorldObject) -> i32 {
 }
 
 // ACE: LootGenerationFactory.AddActivationRequirements
-fn add_activation_requirements(wo: &mut WorldObject, roll: &TreasureRoll) {
+fn add_activation_requirements(w: &World, wo: &mut WorldObject, roll: &TreasureRoll) {
     // ItemSkill/LevelLimit
     try_mutate_item_skill_limit(wo, roll);
 
+    // DIVERGE: V-loot-heritage a world may say how often its magic loot is for one heritage.
+    let for_heritage = WorldHeritages::of(w).and_then(|h| {
+        h.roll(
+            w.era.loot_heritage,
+            heritage_kind(roll),
+            roll.drawn_for(),
+            ThreadSafeRandom::next,
+        )
+    });
+    if let Some(whom) = for_heritage {
+        whom.mark(wo);
+    }
+
     // Arcane Lore / ItemDifficulty
-    wo.set_item_difficulty(Some(calculate_arcane_lore(wo, roll)));
+    wo.set_item_difficulty(Some(calculate_arcane_lore(
+        wo,
+        roll,
+        for_heritage.is_some(),
+    )));
 }
 
 // ACE: LootGenerationFactory.TryMutate_ItemSkillLimit
@@ -235,11 +253,12 @@ fn roll_item_skill_limit(roll: &TreasureRoll) -> bool {
 
 /// Calculates the Arcane Lore requirement / ItemDifficulty:
 /// `spellcraft - (itemSkillLevelLimit / 2.0f) + creatureLifeEnchantments + cantrips`.
+/// Not ACE: a quarter of the spellcraft less for an item that is `for_heritage`.
 ///
 /// # Panics
 /// As ACE throws `InvalidOperationException`, when the item has no spellcraft.
 // ACE: LootGenerationFactory.CalculateArcaneLore
-fn calculate_arcane_lore(wo: &WorldObject, roll: &TreasureRoll) -> i32 {
+fn calculate_arcane_lore(wo: &WorldObject, roll: &TreasureRoll, for_heritage: bool) -> i32 {
     // spellcraft - (itemSkillLevelLimit / 2.0f) + creatureLifeEnchantments + cantrips
 
     let spellcraft = wo
@@ -260,6 +279,10 @@ fn calculate_arcane_lore(wo: &WorldObject, roll: &TreasureRoll) -> i32 {
 
     #[allow(clippy::cast_precision_loss)]
     let mut f_arcane = spellcraft as f32 - item_skill_level_factor;
+
+    if for_heritage {
+        f_arcane -= CsCast::<f32>::cs_cast(ForHeritage::arcane_lore_saved(spellcraft));
+    }
 
     if f_arcane < 0.0 {
         f_arcane = 0.0;

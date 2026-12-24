@@ -32,6 +32,7 @@
 //! | `rules.toml` | the world's own rules (`empyrean_common::world_rules`), skills and heritages by name | |
 //! | `loot_mutation/` | the script's name (`casters.caster.txt.toml`) | a world's own mutation script (`empyrean_content::loot_pools`): `[[loot_mutation]]` its name as loot asks for it and its text |
 //! | `loot_spells/`, `loot_cantrips/` | code (`6.toml`), kind of item (`melee.toml`) | a world's own spell selections and cantrips (`empyrean_content::loot_pools`): `[[loot_spells]]` its code and families (`[[loot_spells.entry]]` levels, eight spells, weight); `[[loot_cantrips]]` its kind and families (four cantrips each) |
+//! | `loot_heritage/` | kind of item (`weapon.toml`) | how often a world's magic loot is for one heritage (`empyrean_content::loot_pools`): `[[loot_heritage]]` its kind and chance, and the heritages it draws from (`[[loot_heritage.draw]]` heritage, weight) |
 //! | `loot_pool/`, `loot_mix/` | tier and kind (`3-weapon.toml`), number and group (`2601-magicitem.toml`) | a world's own loot pools and kind mixes (`empyrean_content::loot_pools`): `[[loot_pool]]` its kind, tier and classes (`[[loot_pool.entry]]` class, weight, heritage, weapon or armor type); `[[loot_mix]]` its group, number and kinds (`[[loot_mix.entry]]` kind, weight) |
 //!
 //! A field at its default is left out, and so is `last_modified` when it's the world's stamp

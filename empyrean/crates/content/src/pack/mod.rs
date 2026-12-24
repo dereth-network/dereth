@@ -126,4 +126,7 @@ tables! {
     /// pack's own, with its lines or none, keyed from 1 in lineage order; declared only by a world
     /// of layers.
     MIGRATIONS = 31, "migrations";
+    /// How often a world's magic loot is for one heritage ([`crate::loot_pools::LootHeritage`]),
+    /// keyed by kind of item; declared only by a world that says it.
+    LOOT_HERITAGE = 32, "loot_heritage";
 }

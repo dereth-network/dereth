@@ -314,6 +314,14 @@ impl Pack {
                 )));
             }
         }
+        for (key, h) in result.all::<crate::loot_pools::LootHeritage>(TableId::LOOT_HERITAGE)? {
+            if key != h.key() {
+                return Err(PackError::InvalidLootPools(format!(
+                    "{} under key {key:#x}",
+                    h.item()
+                )));
+            }
+        }
         for (key, c) in result.all::<crate::loot_pools::LootCantrips>(TableId::LOOT_CANTRIPS)? {
             if key != c.key() {
                 return Err(PackError::InvalidLootPools(format!(

@@ -146,6 +146,7 @@ pub(crate) fn join(all: &mut WorldContent, more: WorldContent) {
         loot_spells,
         loot_cantrips,
         loot_mutations,
+        loot_heritages,
         rules,
         era: _,
     } = more;
@@ -176,5 +177,6 @@ pub(crate) fn join(all: &mut WorldContent, more: WorldContent) {
     all.loot_spells.extend(loot_spells);
     all.loot_cantrips.extend(loot_cantrips);
     all.loot_mutations.extend(loot_mutations);
+    all.loot_heritages.extend(loot_heritages);
     all.rules = rules.or(all.rules.take());
 }

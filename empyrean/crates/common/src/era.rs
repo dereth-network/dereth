@@ -195,6 +195,8 @@ pub struct EraRules {
     pub loot_rules: LootRules,
     /// Whose amounts of loot drop, when not those of `loot_rules` ([`Self::drop_amounts`]).
     pub loot_amounts: Option<LootAmounts>,
+    /// What becomes of the magic loot a world's rows say is for one heritage.
+    pub loot_heritage: LootHeritage,
     /// Whether random weapons can have missile and magic defense bonuses, and casters melee
     /// defense, as they can from April 2004.
     pub weapon_defense_bonuses: bool,
@@ -235,6 +237,18 @@ pub enum LootRules {
 pub enum LootAmounts {
     EndOfRetail,
     Infiltration,
+}
+
+/// What becomes of the magic loot a world's rows say is for one heritage: until April 2010 only a
+/// character of the heritage could use its magic, and it asked for less Arcane Lore; from then on
+/// it asked for as much less, and for no heritage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LootHeritage {
+    /// Nothing: the rows aren't read, and no loot rolls for it. Launch's own generator asks for
+    /// heritages by its own numbers.
+    None,
+    Requirement,
+    Exceptional,
 }
 
 impl LootRules {
@@ -763,6 +777,7 @@ pub static EOR: EraRules = EraRules {
     starter_components: 1,
     loot_rules: LootRules::EndOfRetail,
     loot_amounts: None,
+    loot_heritage: LootHeritage::None,
     weapon_defense_bonuses: true,
     calendar: Calendar::SinceRetailClosed,
 };
@@ -859,6 +874,7 @@ pub static INFILTRATION: EraRules = EraRules {
     starter_components: 1,
     loot_rules: LootRules::Infiltration,
     loot_amounts: None,
+    loot_heritage: LootHeritage::None,
     weapon_defense_bonuses: true,
     calendar: Calendar::SinceRetailClosed,
 };
@@ -895,6 +911,7 @@ pub static LAUNCH: EraRules = EraRules {
     starter_components: 1,
     loot_rules: LootRules::Ac1999,
     loot_amounts: None,
+    loot_heritage: LootHeritage::None,
     weapon_defense_bonuses: true,
     calendar: Calendar::SinceRetailClosed,
 };
@@ -932,6 +949,7 @@ pub static NEW_DERETH: EraRules = EraRules {
     starter_components: 1,
     loot_rules: LootRules::EndOfRetail,
     loot_amounts: None,
+    loot_heritage: LootHeritage::None,
     weapon_defense_bonuses: true,
     // DIVERGE: V568 the world's launch is the first day of Leafcull, 498 P.Y.
     calendar: Calendar::FromLaunch {

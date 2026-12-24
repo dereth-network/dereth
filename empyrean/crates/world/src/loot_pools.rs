@@ -15,6 +15,13 @@
 //! spell at a level is the world's family's. A pool's entry may give its items their spell
 //! selection code.
 //!
+//! Where a world's rules ask for it, a magic item may be for one heritage ([`WorldHeritages`]): the
+//! world's rows say how often for its kind; whose it is comes from the draw, where its table or its
+//! pool's entry is one heritage's, and from the rows elsewhere. Such an item asks for a quarter of its
+//! spellcraft less Arcane Lore, and only a character of the heritage can use its magic; or, under
+//! the rule from April 2010, it asks for as much less and anyone can. A world without the rule rolls
+//! nothing for it.
+//!
 //! A world's pools are read once, on its first drop. An entry the world can't make is left out,
 //! and said so in the log: a class the world has no weenie for, or a melee weapon whose weapon
 //! skill and type name none of the mutations ACE makes melee weapons with. An entry that names a
@@ -24,12 +31,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use empyrean_common::era::LootHeritage as HeritageRule;
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
 use empyrean_content::loot_pools::{
-    self, LootCantrips, LootMix, LootPool, LootSpells, PoolEntry, SpellFamily,
+    self, LootCantrips, LootHeritage, LootMix, LootPool, LootSpells, PoolEntry, SpellFamily,
 };
 use empyrean_content::models::world::TreasureDeath;
-use empyrean_entity::enums::{PropertyInt, SpellId};
+use empyrean_entity::enums::{HeritageGroup, PropertyInt, PropertyString, SpellId};
 use empyrean_tables::enums::{
     TreasureArmorType, TreasureHeritageGroup, TreasureItemCategory, TreasureItemType,
     TreasureWeaponType, WeenieClassName,
@@ -41,6 +49,7 @@ use crate::factories::entity::treasure_roll::TreasureRoll;
 use crate::factories::loot_generation_factory_caster::era_caster_script;
 use crate::factories::loot_generation_factory_melee::{era_melee_scripts, has_melee_mutations};
 use crate::factories::loot_generation_factory_missile::era_missile_script;
+use crate::world_objects::world_object::WorldObject;
 use crate::World;
 
 /// One class of a world's pool, as it is drawn.
@@ -209,6 +218,7 @@ impl WorldPools {
         roll.armor_type = e.armor_type;
         roll.spell_code = e.spell_code;
         roll.era_script = e.script;
+        roll.heritage = e.heritage;
         if kind == TreasureItemType::Caster {
             roll.weapon_type = TreasureWeaponType::Caster;
         }
@@ -410,5 +420,125 @@ impl WorldSpells {
     #[must_use]
     pub fn levels(&self, spell: SpellId) -> Option<&[SpellId]> {
         self.levels.get(&spell).map(Vec::as_slice)
+    }
+}
+
+/// Whom a magic item is for, when it is one the world's rows and rules say something of. Either
+/// way it asks for a quarter of its spellcraft less Arcane Lore ([`ForHeritage::arcane_lore_saved`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForHeritage {
+    /// A character of one heritage alone can use its magic.
+    One(TreasureHeritageGroup),
+    /// Anyone can.
+    Anyone,
+}
+
+impl ForHeritage {
+    /// How much less Arcane Lore an item of `spellcraft` asks for.
+    #[must_use]
+    pub fn arcane_lore_saved(spellcraft: i32) -> f64 {
+        f64::from(spellcraft) / 4.0
+    }
+
+    /// Writes on `item` whom it is for: the heritage as the number later clients read, and as the
+    /// text the first ones do.
+    pub fn mark(self, item: &mut WorldObject) {
+        let Self::One(heritage) = self else {
+            return;
+        };
+        item.set_property(PropertyInt::HeritageGroup, heritage.0);
+        item.set_property(
+            PropertyString::ItemHeritageGroupRestriction,
+            HeritageGroup(heritage.0).to_sentence(),
+        );
+    }
+}
+
+/// How often a kind of a world's magic loot is for one heritage, as it is rolled.
+#[derive(Debug, Clone, PartialEq)]
+struct Heritages {
+    chance: i32,
+    draws: Vec<(TreasureHeritageGroup, i32)>,
+}
+
+/// How often a world's magic loot is for one heritage, by kind of item.
+#[derive(Debug, Default)]
+pub struct WorldHeritages {
+    kinds: HashMap<TreasureItemType, Heritages>,
+}
+
+impl WorldHeritages {
+    /// The world's own rows, read on first use; `None` for a world whose rules ask for nothing of
+    /// them. A world whose rules do and that has no rows has no loot for one heritage.
+    #[must_use]
+    pub fn of(w: &World) -> Option<Arc<Self>> {
+        if w.era.loot_heritage == HeritageRule::None {
+            return None;
+        }
+        let read = || Arc::new(Self::of_rows(&w.content.get_loot_heritages()));
+        Some(w.loot_tables.world_heritages.get_or_init(read).clone())
+    }
+
+    /// `rows` as a world holding them rolls by them.
+    #[must_use]
+    pub fn of_rows(rows: &[LootHeritage]) -> Self {
+        let kinds = rows
+            .iter()
+            .filter_map(|r| {
+                let draws = r
+                    .draws
+                    .iter()
+                    .filter_map(|d| Some((loot_pools::heritage_of(&d.heritage)?, weight(d.weight))))
+                    .collect();
+                let of = Heritages {
+                    chance: weight(r.chance),
+                    draws,
+                };
+                Some((r.kind()?, of))
+            })
+            .collect();
+        Self { kinds }
+    }
+
+    /// Whom a magic item of `kind` is for under `rule`; `None` for one like any other. Its heritage
+    /// is `own`, else one drawn. `random` gives a whole number from the first to the second.
+    #[must_use]
+    pub fn roll(
+        &self,
+        rule: HeritageRule,
+        kind: TreasureItemType,
+        own: Option<TreasureHeritageGroup>,
+        mut random: impl FnMut(i32, i32) -> i32,
+    ) -> Option<ForHeritage> {
+        let of = self.kinds.get(&kind)?;
+        if rule == HeritageRule::None || random(1, 100) > of.chance {
+            return None;
+        }
+        if rule == HeritageRule::Exceptional {
+            return Some(ForHeritage::Anyone);
+        }
+        if let Some(heritage) = own {
+            return Some(ForHeritage::One(heritage));
+        }
+        let mut left = random(1, of.draws.iter().map(|d| d.1).sum());
+        of.draws
+            .iter()
+            .find(|d| {
+                left -= d.1;
+                left <= 0
+            })
+            .map(|d| ForHeritage::One(d.0))
+    }
+}
+
+/// The kind a rolled item is, of those a world's rows can say are for a heritage: a weapon that
+/// casts is a caster, whichever pool it came from.
+#[must_use]
+pub fn heritage_kind(roll: &TreasureRoll) -> TreasureItemType {
+    if roll.item_type == TreasureItemType::Weapon && roll.weapon_type == TreasureWeaponType::Caster
+    {
+        TreasureItemType::Caster
+    } else {
+        roll.item_type
     }
 }

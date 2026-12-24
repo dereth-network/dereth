@@ -78,6 +78,22 @@
 //! And the mutation scripts its loot is made with: a [`LootMutation`] replaces ACE's script of the
 //! same name.
 //!
+//! A world whose rules say so (`loot_heritage`) may hold how often its magic loot is for one
+//! heritage: a [`LootHeritage`] for each kind of item it happens to, with the chance in percent, the
+//! heritages it draws from. An item drawn from an entry or a table of one heritage's is for that one
+//! instead. A kind without a row is never for a heritage.
+//!
+//! ```toml
+//! [[loot_heritage]]
+//! kind = "Weapon"
+//! chance = 33
+//! [[loot_heritage.draw]]
+//! heritage = "Aluvian"
+//! [[loot_heritage.draw]]
+//! heritage = "Sho"
+//! weight = 2
+//! ```
+//!
 //! A weight left out is 1. An entry with a heritage is drawn only when the item's heritage, rolled
 //! from the treasure type's heritage chances as ACE rolls it for its own heritage tables, is that
 //! one; an entry without one is drawn whatever the heritage; and when no entry fits the heritage
@@ -468,6 +484,101 @@ impl LootCantrips {
     }
 }
 
+/// The kinds of magic item a world can say are for one heritage ([`LootHeritage`]). A weapon that
+/// casts is a `Caster`, whichever pool it is drawn from; crowns are `Jewelry`, as ACE draws them.
+pub const HERITAGE_KINDS: &[TreasureItemType] = &[
+    TreasureItemType::Weapon,
+    TreasureItemType::Caster,
+    TreasureItemType::Armor,
+    TreasureItemType::Clothing,
+    TreasureItemType::Jewelry,
+    TreasureItemType::ArtObject,
+];
+
+/// How often a kind of a world's magic loot is for one heritage, and whose. The world's rules say
+/// what that does to an item (`loot_heritage`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LootHeritage {
+    /// The kind of item, one of [`HERITAGE_KINDS`].
+    pub kind: String,
+    /// How many of a hundred magic items of the kind are, 1 to 100.
+    pub chance: u32,
+    /// The heritages an item that is no one heritage's draws from.
+    #[serde(rename = "draw")]
+    pub draws: Vec<HeritageDraw>,
+}
+
+/// One heritage a kind of loot draws from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeritageDraw {
+    /// The heritage, one of [`HERITAGES`].
+    pub heritage: String,
+    /// How likely it is beside the others.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub weight: u32,
+}
+
+impl LootHeritage {
+    /// The kind; `None` when its name names none of [`HERITAGE_KINDS`].
+    #[must_use]
+    pub fn kind(&self) -> Option<TreasureItemType> {
+        kind_of(&self.kind).filter(|k| HERITAGE_KINDS.contains(k))
+    }
+
+    /// The item it sets, as a world's rows name it (`loot-heritage weapon`).
+    #[must_use]
+    pub fn item(&self) -> String {
+        format!("loot-heritage {}", self.kind.trim().to_lowercase())
+    }
+
+    /// Its key in a pack: its kind.
+    #[must_use]
+    pub fn key(&self) -> u64 {
+        self.kind().map_or(0, |k| u64::from(k.0.cast_unsigned()))
+    }
+
+    /// Whether the row is one a world may hold: a kind of [`HERITAGE_KINDS`], a chance from 1 to
+    /// 100, and at least one heritage to draw, each once.
+    ///
+    /// # Errors
+    /// The first thing wrong with it, as a sentence.
+    pub fn validate(&self) -> Result<(), String> {
+        let me = self.item();
+        if self.kind().is_none() {
+            let kinds: Vec<String> = HERITAGE_KINDS.iter().map(ToString::to_string).collect();
+            return Err(format!(
+                "{me}: {:?} is no kind of item that is for a heritage; one is {}",
+                self.kind,
+                kinds.join(", ")
+            ));
+        }
+        if !(1..=100).contains(&self.chance) {
+            return Err(format!("{me}: a chance is 1 to 100, not {}", self.chance));
+        }
+        let known = |at: &str, name: &str| {
+            heritage_of(name).ok_or_else(|| {
+                format!(
+                    "{at}: {name:?} is no heritage; one is Aluvian, Gharundim, Sho or Viamontian"
+                )
+            })
+        };
+        if self.draws.is_empty() {
+            return Err(format!("{me}: draws from no heritage"));
+        }
+        let mut seen = BTreeSet::new();
+        for (i, d) in self.draws.iter().enumerate() {
+            let at = format!("{me} draw[{i}]");
+            weight(&at, d.weight)?;
+            if !seen.insert(known(&at, &d.heritage)?) {
+                return Err(format!("{at}: {} is there twice", d.heritage));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A world's own mix: the kinds a group of a treasure type draws from, when the type names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -735,6 +846,7 @@ json_record!(LootMix, "empyrean_loot_mix");
 json_record!(LootSpells, "empyrean_loot_spells");
 json_record!(LootCantrips, "empyrean_loot_cantrips");
 json_record!(LootMutation, "empyrean_loot_mutation");
+json_record!(LootHeritage, "empyrean_loot_heritage");
 
 #[cfg(test)]
 mod tests {
@@ -960,6 +1072,34 @@ mod tests {
         let mut entry = sword(7);
         entry.spell_code = Some(0);
         assert!(weapons(vec![entry]).validate().is_err());
+    }
+
+    /// How often a kind of loot is for one heritage is a chance in percent, of a kind that can be,
+    /// with at least one heritage to draw, each once.
+    #[test]
+    fn a_kind_of_loot_is_for_a_heritage_at_a_chance_and_draws_from_some() {
+        let draw = |h: &str| HeritageDraw {
+            heritage: h.into(),
+            weight: 1,
+        };
+        let of = |kind: &str, chance, draws: Vec<_>| LootHeritage {
+            kind: kind.into(),
+            chance,
+            draws,
+        };
+        let good = of("Weapon", 33, vec![draw("Aluvian"), draw("Sho")]);
+        assert_eq!(good.validate(), Ok(()));
+        assert_eq!(good.item(), "loot-heritage weapon");
+        for wrong in [
+            of("Gem", 33, vec![draw("Sho")]),
+            of("Weapon", 0, vec![draw("Sho")]),
+            of("Weapon", 101, vec![draw("Sho")]),
+            of("Weapon", 33, vec![]),
+            of("Weapon", 33, vec![draw("Sho"), draw("sho")]),
+            of("Weapon", 33, vec![draw("Lugian")]),
+        ] {
+            assert!(wrong.validate().is_err(), "{wrong:?}");
+        }
     }
 
     /// A mutation script is named as loot asks for one, a `.txt` with no folder, by any case, and

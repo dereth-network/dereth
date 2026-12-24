@@ -421,6 +421,15 @@ pub(crate) const CHOICES: &[Choice] = &[
         names: &[("eor", "End of retail"), ("infiltration", "Infiltration")],
     },
     Choice {
+        field: "loot_heritage",
+        of: "LootHeritage",
+        names: &[
+            ("none", "None"),
+            ("requirement", "Only their heritage can use them"),
+            ("exceptional", "Less Arcane Lore, for anyone"),
+        ],
+    },
+    Choice {
         field: "starter_gear",
         of: "StarterGear",
         names: &[
@@ -801,6 +810,21 @@ pub fn rows() -> Value {
         }),
     );
     kinds.insert(
+        "loot_heritage".into(),
+        json!({
+            "file": "loot_heritage/{kind:lower}.toml",
+            "item": "loot-heritage {kind:lower}",
+            "key": ["kind"],
+            "fields": { "kind": { "name": "TreasureItemType" }, "chance": "int" },
+            "lists": {
+                "draw": { "fields": {
+                    "heritage": { "name": "TreasureHeritageGroup" },
+                    "weight": "int",
+                } },
+            },
+        }),
+    );
+    kinds.insert(
         "loot_mix".into(),
         json!({
             "file": "loot_mix/{selection}-{group:lower}.toml",
@@ -861,6 +885,7 @@ pub fn rows() -> Value {
                 "loot": rule_type("loot"),
                 "loot_rules": rule_type("loot_rules"),
                 "loot_amounts": rule_type("loot_amounts"),
+                "loot_heritage": rule_type("loot_heritage"),
                 "weapon_defense_bonuses": "bool",
                 "starter_gear": rule_type("starter_gear"),
                 "starter_components": "int",

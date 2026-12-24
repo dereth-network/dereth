@@ -86,7 +86,7 @@ impl Dialect for Ac1World {
          material-base <code> <tier> <material>, material-color <material> <color> <palette>, \
          material-group <group> <tier>, loot-policy, loot-pool <tier> <kind>, \
          loot-mix <number> <group>, loot-spells <code>, loot-cantrips <kind>, loot-mutation <name>, \
-         skills <training>, rooms <range>, version, or \
+         loot-heritage <kind>, skills <training>, rooms <range>, version, or \
          landblock <XXYY>";
     const NAMES_LINEAGE: bool = true;
     type Kind = Kind;

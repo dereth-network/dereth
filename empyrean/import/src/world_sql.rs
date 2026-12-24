@@ -382,6 +382,17 @@ pub fn write(c: &WorldContent) -> Result<WorldSql, String> {
             ));
         }
     }
+    if !c.loot_heritages.is_empty() {
+        e.push_str("-- How often the world's magic loot is for one heritage. Requires Empyrean.\nCREATE TABLE `empyrean_loot_heritage` (`id` bigint unsigned NOT NULL, `profile` mediumtext NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB;\n");
+        for h in &c.loot_heritages {
+            let json = serde_json::to_string(h).map_err(|e| e.to_string())?;
+            e.push_str(&format!(
+                "INSERT INTO `empyrean_loot_heritage` (`id`,`profile`) VALUES ({},{});\n",
+                h.key(),
+                text(&json)
+            ));
+        }
+    }
     if let Some(r) = &c.rules {
         let json = serde_json::to_string(r).map_err(|e| e.to_string())?;
         e.push_str("-- The world's own rules over its era's. Requires Empyrean.\nCREATE TABLE `empyrean_rules` (`id` int unsigned NOT NULL, `profile` mediumtext NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB;\n");

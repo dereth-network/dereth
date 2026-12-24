@@ -14,6 +14,7 @@
 )] // C# casts
 
 use empyrean_common::dotnet::{DotNetDict, DotNetHashSet};
+use empyrean_common::era::LootHeritage;
 use empyrean_entity::enums::ext::assessment_properties;
 use empyrean_entity::enums::{
     AppraisalLongDescDecorations, CharacterOption, FactionBits, Gender, HeritageGroup, HouseStatus,
@@ -663,6 +664,14 @@ impl AppraiseInfo {
             o.get_all_property_float_where(&set(assessment_properties::PROPERTIES_DOUBLE, |p| p.0));
         self.properties_string = o
             .get_all_property_string_where(&set(assessment_properties::PROPERTIES_STRING, |p| p.0));
+        // DIVERGE: V-loot-heritage the first clients read whose an item is as text, the later ones as
+        // a number. ACE sends the number alone, and so does a world without the rule.
+        if w.era.loot_heritage == LootHeritage::Requirement {
+            let key = PropertyString::ItemHeritageGroupRestriction;
+            if let Some(whose) = o.get_property(key) {
+                self.properties_string.insert(key, whose);
+            }
+        }
         self.properties_did = o
             .get_all_property_data_id_where(&set(assessment_properties::PROPERTIES_DATA_ID, |p| {
                 p.0

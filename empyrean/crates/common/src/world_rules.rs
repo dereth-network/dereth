@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::era::{
     with_features, EraFeatureOverrides, EraFeatures, EraFormulas, EraRules, LongRangePenalty,
-    LootAmounts, LootRules, LootTables, MagicCriticals, MonsterCorpses, PkBattleRecalls, PkLogoff,
-    StartPositions, StarterGearSet, VitaeRecovery,
+    LootAmounts, LootHeritage, LootRules, LootTables, MagicCriticals, MonsterCorpses,
+    PkBattleRecalls, PkLogoff, StartPositions, StarterGearSet, VitaeRecovery,
 };
 
 /// What a world's rules say, each field the era's when left out.
@@ -42,6 +42,9 @@ pub struct WorldRules {
     /// Those of `loot_rules` where it isn't said.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loot_amounts: Option<LootAmountSet>,
+    /// What becomes of the magic loot the world's `loot_heritage` rows say is for one heritage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loot_heritage: Option<LootHeritageSet>,
     /// Whether random weapons can have missile and magic defense bonuses, and casters melee
     /// defense.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -145,6 +148,20 @@ pub enum LootAmountSet {
     EndOfRetail,
     #[serde(rename = "infiltration")]
     Infiltration,
+}
+
+/// What becomes of the magic loot a world's rows say is for one heritage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LootHeritageSet {
+    /// Nothing: no loot rolls for it.
+    #[serde(rename = "none")]
+    None,
+    /// Only a character of the heritage can use its magic, for less Arcane Lore.
+    #[serde(rename = "requirement")]
+    Requirement,
+    /// It asks for as much less Arcane Lore, and for no heritage.
+    #[serde(rename = "exceptional")]
+    Exceptional,
 }
 
 /// The starter gear new characters are given.
@@ -575,6 +592,11 @@ impl WorldRules {
                 LootAmounts::EndOfRetail => LootAmountSet::EndOfRetail,
                 LootAmounts::Infiltration => LootAmountSet::Infiltration,
             }),
+            loot_heritage: Some(match era.loot_heritage {
+                LootHeritage::None => LootHeritageSet::None,
+                LootHeritage::Requirement => LootHeritageSet::Requirement,
+                LootHeritage::Exceptional => LootHeritageSet::Exceptional,
+            }),
             weapon_defense_bonuses: Some(era.weapon_defense_bonuses),
             starter_gear: Some(match era.starter_gear {
                 StarterGearSet::EndOfRetail => GearSet::EndOfRetail,
@@ -730,6 +752,13 @@ impl WorldRules {
                 LootAmountSet::EndOfRetail => LootAmounts::EndOfRetail,
                 LootAmountSet::Infiltration => LootAmounts::Infiltration,
             });
+        }
+        if let Some(v) = self.loot_heritage {
+            r.loot_heritage = match v {
+                LootHeritageSet::None => LootHeritage::None,
+                LootHeritageSet::Requirement => LootHeritage::Requirement,
+                LootHeritageSet::Exceptional => LootHeritage::Exceptional,
+            };
         }
         if let Some(v) = self.weapon_defense_bonuses {
             r.weapon_defense_bonuses = v;
@@ -978,6 +1007,24 @@ mod tests {
                 assert_eq!(r.apply(era).unwrap().drop_amounts(), amounts);
             }
             assert_eq!(r.apply(&LAUNCH).unwrap().drop_amounts(), LootRules::Ac1999);
+        }
+    }
+
+    /// No era has loot for one heritage of its own accord; a world says so, or that it has none.
+    #[test]
+    fn loot_for_one_heritage_is_a_worlds_choice() {
+        use crate::era::{EOR, INFILTRATION, LAUNCH, NEW_DERETH};
+        for era in [&EOR, &INFILTRATION, &LAUNCH, &NEW_DERETH] {
+            assert_eq!(era.loot_heritage, LootHeritage::None);
+            for (name, set) in [
+                ("requirement", LootHeritage::Requirement),
+                ("exceptional", LootHeritage::Exceptional),
+                ("none", LootHeritage::None),
+            ] {
+                let r: WorldRules =
+                    serde_json::from_value(serde_json::json!({ "loot_heritage": name })).unwrap();
+                assert_eq!(r.apply(era).unwrap().loot_heritage, set);
+            }
         }
     }
 
