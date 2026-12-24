@@ -20,6 +20,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Players on linked worlds can now see and hear each other where they stand, when the world turns phasing on.
 - Fixed players sometimes freezing on another player's screen after a portal.
 - Armor, shields and weapons from loot now weigh what they did on retail.
+- Fixed holiday Presents and stamped Silveran Ingots vanishing without giving anything.
 
 ## 0.6.3 (2026-12-24)
 

@@ -1,5 +1,5 @@
 //! Vectors: fixtures/vectors/use/
-//! Divergence: V538
+//! Divergence: V538, V560
 //! Using doors, chests, locks, keys, food, healers, gems; lockpick and heal checks replay ACE use
 //! vectors.
 //! Fixture: ACE vectors and explicit expected values, synthetic dats, isolated world state.
@@ -16,15 +16,17 @@ use empyrean_content::models::world::Weenie as ContentWeenie;
 use empyrean_content::MemContent;
 use empyrean_dat::FakeDats;
 use empyrean_entity::enums::{
-    HeritageGroup, ItemType, MotionCommand, PlayerKillerStatus, PropertyAttribute,
-    PropertyAttribute2nd, PropertyBool, PropertyDataId, PropertyFloat, PropertyInt, PropertyString,
-    Skill, SkillAdvancementClass, Sound, Usable, WeenieError, WeenieType,
+    EmoteCategory, EmoteType, HeritageGroup, ItemType, MotionCommand, PlayerKillerStatus,
+    PropertyAttribute, PropertyAttribute2nd, PropertyBool, PropertyDataId, PropertyFloat,
+    PropertyInt, PropertyString, Skill, SkillAdvancementClass, Sound, Usable, WeenieError,
+    WeenieType,
 };
 use empyrean_entity::{LandblockId, ObjectGuid, Position};
 use empyrean_net::SessionId;
 use empyrean_testkit::land;
 use empyrean_world::dispatch::{self, Class};
-use empyrean_world::entity::actions::delay_manager;
+use empyrean_world::entity::actions::i_actor::Actor;
+use empyrean_world::entity::actions::{action_queue, delay_manager};
 use empyrean_world::entity::timers::TimersState;
 use empyrean_world::factories::world_object_factory as factory;
 use empyrean_world::managers::guid_manager as gm;
@@ -633,6 +635,38 @@ fn use_item_activates_then_use_done() {
         use_dones(&sent_to_s()),
         [we(WeenieError::YouHaveBeenInPKBattleTooRecently)]
     );
+}
+
+/// An item that gives and then deletes itself on use, all without a delay: the gift still arrives,
+/// and the use is still done.
+#[test]
+fn an_item_that_gives_and_deletes_itself_still_gives_its_gift() {
+    use crate::content::emotes::{act, set};
+    let mut h = H::new();
+    let present = h.give(APPLE);
+    let mut give = act(EmoteType::Give, 0.0, "");
+    give.weenie_class_id = Some(TORCH);
+    give.stack_size = Some(1);
+    let o = h.o_mut(present);
+    o.set_property(PropertyInt::ActivationResponse, 2);
+    o.biota.properties_emote = Some(Arc::new(vec![set(
+        EmoteCategory::Use,
+        1.0,
+        None,
+        vec![give, act(EmoteType::DeleteSelf, 0.0, "")],
+    )]));
+    start_capture();
+    player_use::handle_action_use_item(&mut h.w, P, present.full());
+    assert!(!h.w.objects.contains(present));
+    action_queue::run_actions(&mut h.w, Actor::World);
+    h.run(0.1);
+    assert_eq!(
+        container::get_num_inventory_items_of_wcid(&h.w, P, TORCH),
+        1
+    );
+    let m = sent_to_s();
+    assert_eq!(chats(&m), ["Apple gives you Torch."]);
+    assert_eq!(use_dones(&m), [0]);
 }
 
 /// `Player.HandleActionUseItem` on a landblock object out of reach while busy: YoureTooBusy; not

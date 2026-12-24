@@ -487,10 +487,11 @@ pub fn add_perks(w: &mut World, npc: ObjectGuid, p: ObjectGuid) {
         crate::world_objects::player_character::add_title(w, p, title.0, false);
     }
 
+    let giver = crate::world_objects::player_inventory::Giver::of(w, npc);
     crate::world_objects::player_inventory::give_from_emote(
         w,
         p,
-        Some(npc),
+        Some(&giver),
         ATTRIBUTE_RESET_CERTIFICATE,
         1,
         0,

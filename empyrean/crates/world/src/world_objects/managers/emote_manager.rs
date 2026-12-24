@@ -647,15 +647,16 @@ pub fn execute_emote(
                 let weenie_class_id = emote.weenie_class_id.unwrap_or(0);
                 let palette = emote.palette.unwrap_or(0);
                 let shade = emote.shade.unwrap_or(0.0);
+                let giver = player_inventory::Giver::of(w, wo);
+                // An item may delete itself before its gift, already on its way, is given.
                 motion_chain.add_action(Actor::Object(wo), move |w| {
-                    if !w.objects.contains(this) || !w.objects.contains(player) {
+                    if !w.objects.contains(player) {
                         return;
                     }
-                    let wo = world_object(w, this);
                     player_inventory::give_from_emote(
                         w,
                         player,
-                        Some(wo),
+                        Some(&giver),
                         weenie_class_id,
                         if stack_size > 0 { stack_size } else { 1 },
                         palette,
@@ -1937,7 +1938,8 @@ fn create_treasure(
             panic!("a new loot object 0x{:08X} is already live", guid.full());
         }
         // an item that could not be given is dropped (ACE leaves it to the GC)
-        if !player_inventory::try_create_for_give(w, player, wo, guid) {
+        let giver = player_inventory::Giver::of(w, wo);
+        if !player_inventory::try_create_for_give(w, player, &giver, guid) {
             w.objects.remove(guid);
         }
     }

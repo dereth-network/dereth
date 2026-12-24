@@ -5585,12 +5585,36 @@ fn on_put_item_in_container(
     ));
 }
 
+/// Who gives, as a gift needs it. ACE's gift holds the object itself, so it still arrives from an
+/// item that gave it and then deleted itself; here that item is gone from the store by then.
+#[derive(Debug, Clone)]
+pub struct Giver {
+    guid: ObjectGuid,
+    name: String,
+    weenie_class_id: u32,
+    silent: bool,
+}
+
+impl Giver {
+    pub fn of(w: &World, giver: ObjectGuid) -> Self {
+        let o = obj(w, giver);
+        Self {
+            guid: giver,
+            name: name(w, giver).to_string(),
+            weenie_class_id: o.biota.weenie_class_id,
+            silent: o
+                .get_property(PropertyBool::NpcInteractsSilently)
+                .unwrap_or(false),
+        }
+    }
+}
+
 /// ACE's defaults: `amount = 1`, `palette = 0`, `shade = 0`. `emoter` is `None` for ACE's null.
 // ACE: Player.GiveFromEmote
 pub fn give_from_emote(
     w: &mut World,
     this: ObjectGuid,
-    emoter: Option<ObjectGuid>,
+    emoter: Option<&Giver>,
     weenie_class_id: u32,
     amount: i32,
     palette: i32,
@@ -5606,9 +5630,9 @@ pub fn give_from_emote(
         if let Some(emoter) = emoter {
             log::warn!(
                 "Player.GiveFromEmote: Emoter is {} (0x{}) | WCID: {}",
-                name(w, emoter),
-                emoter,
-                obj(w, emoter).biota.weenie_class_id
+                emoter.name,
+                emoter.guid,
+                emoter.weenie_class_id
             );
         }
 
@@ -5643,7 +5667,7 @@ pub fn give_from_emote(
         } else {
             item_being_given.get_name().unwrap_or_default()
         };
-        let message = format!("{} tries to give you {count}{item_name}.", name(w, emoter));
+        let message = format!("{} tries to give you {count}{item_name}.", emoter.name);
         system_chat(w, this, &message, ChatMessageType::Broadcast);
 
         return;
@@ -5656,9 +5680,9 @@ pub fn give_from_emote(
             let Some(item) = create_new_world_object(w, weenie_class_id) else {
                 log::warn!(
                     "Player.GiveFromEmote: Emoter is {} (0x{}) | WCID: {} is not able to be created.",
-                    name(w, emoter),
-                    emoter,
-                    obj(w, emoter).biota.weenie_class_id
+                    emoter.name,
+                    emoter.guid,
+                    emoter.weenie_class_id
                 );
                 return;
             };
@@ -5686,9 +5710,9 @@ pub fn give_from_emote(
     } else {
         log::warn!(
             "Player.GiveFromEmote: itemStacks <= 0: emoter: {} (0x{}) - {} | weenieClassId: {weenie_class_id} | amount: {amount}",
-            name(w, emoter),
-            emoter,
-            obj(w, emoter).biota.weenie_class_id
+            emoter.name,
+            emoter.guid,
+            emoter.weenie_class_id
         );
 
         if shims::property_manager_get_bool(w, "iou_trades") {
@@ -5709,7 +5733,7 @@ pub fn give_from_emote(
 pub fn try_create_for_give(
     w: &mut World,
     this: ObjectGuid,
-    giver: ObjectGuid,
+    giver: &Giver,
     item_being_given: ObjectGuid,
 ) -> bool {
     let gives_message = |w: &World, verb: &str| {
@@ -5721,13 +5745,13 @@ pub fn try_create_for_give(
         };
         format!(
             "{} {verb} {count}{}.",
-            name(w, giver),
+            giver.name,
             shims::get_name_with_material(w, item_being_given, stack_size)
         )
     };
 
     if dispatch::is_unique_or_contains_unique::is_unique_or_contains_unique(w, item_being_given)
-        && !check_uniques(w, this, &[item_being_given], Some(giver))
+        && !check_uniques(w, this, &[item_being_given], Some(giver.guid))
     {
         return false;
     }
@@ -5738,10 +5762,7 @@ pub fn try_create_for_give(
         return false;
     }
 
-    if !obj(w, giver)
-        .get_property(PropertyBool::NpcInteractsSilently)
-        .unwrap_or(false)
-    {
+    if !giver.silent {
         let message = gives_message(w, "gives you");
         system_chat(w, this, &message, ChatMessageType::Broadcast);
 
@@ -5781,7 +5802,9 @@ pub fn check_uniques(
         let current = container::get_num_inventory_items_of_wcid(w, this, wcid);
 
         if current.wrapping_add(entry.count) > entry.max {
-            let msg_target = giver.filter(|&g| obj(w, g).is_player()).unwrap_or(this);
+            let msg_target = giver
+                .filter(|&g| w.objects.get(g).is_some_and(WorldObject::is_player))
+                .unwrap_or(this);
 
             weenie_error(w, msg_target, WeenieError::TooManyUniqueItems);
 

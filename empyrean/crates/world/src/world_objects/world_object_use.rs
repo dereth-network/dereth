@@ -210,6 +210,12 @@ pub fn world_object_on_activate(
             emote_manager::on_use(w, this, activator);
         }
 
+        // DIVERGE (V560): an item whose use emotes deleted it has no use of its own left to run;
+        // ACE's would run on the detached object.
+        if !w.objects.contains(this) {
+            return;
+        }
+
         dispatch::act_on_use::act_on_use(w, this, activator);
     }
 

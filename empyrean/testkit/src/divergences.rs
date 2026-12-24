@@ -4980,7 +4980,8 @@ pub static DIVERGENCES: &[Divergence] = &[
         id: "V560",
         kind: "arch",
         headline: "Fixed a quest stamp being lost when the object giving it deletes itself first.",
-        tests: "`empyrean-world::all::content::emotes::a_set_that_deletes_its_object_still_stamps_the_quest_after_it`",
+        tests: "`empyrean-world::all::content::emotes::a_set_that_deletes_its_object_still_stamps_the_quest_after_it`, \
+                `empyrean-world::all::content::object_use::an_item_that_gives_and_deletes_itself_still_gives_its_gift`",
     },
     Divergence {
         id: "V561",
