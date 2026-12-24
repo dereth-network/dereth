@@ -707,7 +707,8 @@ steps its host's frames on a virtual clock up to each time it is given. The test
 each
 entry into a plugin's VM ten seconds, far past what any case's plugin takes, and counts no time
 against a plugin's share of a frame; only a case whose header says `budget = "host"`
-(`core/budget`, about the time budget itself) runs at the host's own budget of 4 ms an entry.
+(`core/budget`, about the time budget itself) runs at the host's own budget of 4 ms an entry, and
+lasts long enough for the plugin to wait out the most frames a host may take from it for each entry.
 Another host's fixture should do the same.
 
 ## Dereth's hosts

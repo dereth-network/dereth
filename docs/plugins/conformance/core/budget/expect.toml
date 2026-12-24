@@ -6,7 +6,9 @@ game = "dereth"
 budget = "host"
 needs = ["input.say"]
 [[step]]
-after = 1
+# A host makes the plugin wait out the time of its load and of each stopped entry, 64 frames at most
+# for each: at 30 frames a second, ten seconds are enough for three stops on any machine.
+after = 10
 say = "/nothing"
 [expect]
 status = "suspended"

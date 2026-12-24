@@ -65,6 +65,10 @@ pub const LIVE_NEEDS: &[&str] = &["world.live", "outcome.moves"];
 /// client's clock, which the server sets as the client connects.
 pub const ENTRY_WAIT: Duration = Duration::from_secs(300);
 
+/// The frames a case has at the least: its plugins are loaded in the first, whose end tells their
+/// host the screen, and hear of it in the second.
+const STARTING_FRAMES: u32 = 2;
+
 /// How long the runner is waited for once the client listens: a guard against a client left
 /// running with no runner, not a limit a run meets.
 pub const RUNNER_WAIT: Duration = Duration::from_secs(3600);
@@ -122,7 +126,7 @@ pub trait Client {
 /// What an answer waits for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Wait {
-    /// The case's time, seconds after its host was made, once the host has run a frame.
+    /// The case's time, seconds after its host was made, once the host has run [`STARTING_FRAMES`].
     Until(f64),
     /// So many more frames: a step's taken in them.
     Frames(u32),
@@ -272,7 +276,9 @@ impl Conformance {
         if let Some((wait, reply)) = self.waiting.take() {
             let started = self.case.as_ref().and_then(|c| c.started);
             let done = match wait {
-                Wait::Until(to) => started.is_some_and(|(t, frames)| frames >= 1 && now - t >= to),
+                Wait::Until(to) => {
+                    started.is_some_and(|(t, frames)| frames >= STARTING_FRAMES && now - t >= to)
+                }
                 Wait::Frames(0) => true,
                 Wait::Frames(n) => {
                     self.waiting = Some((Wait::Frames(n - 1), reply));

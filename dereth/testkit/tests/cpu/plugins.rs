@@ -4021,6 +4021,51 @@ fn a_budget_case_stops_its_runaway_plugin_at_the_hosts_own_budget() {
     }
 }
 
+/// Behaviour: plugins.faults.a-failing-or-runaway-plugin-is-suspended-and-the-client-carries-on
+/// A host takes an entry's time from the plugin's share of the frames after it, 64 of them at most,
+/// and the plugin waits them out. `core/budget` gives a host the frames to stop its plugin three
+/// times all the same, here on a machine that takes an hour over every entry.
+#[test]
+fn the_budget_case_leaves_the_slowest_machine_the_frames_to_suspend_its_plugin() {
+    use dereth_plugin_api::engine::{Limits, VmClock};
+    use dereth_plugin_host::{MemoryStorage, PluginHost, StaticSource};
+    use std::time::Duration;
+
+    /// An hour passes from each reading to the next.
+    #[derive(Debug, Default)]
+    struct AnHourAReading(std::cell::Cell<u32>);
+    impl VmClock for AnHourAReading {
+        fn now(&self) -> Duration {
+            self.0.set(self.0.get() + 1);
+            Duration::from_secs(3600) * self.0.get()
+        }
+    }
+
+    let case = dereth_testkit::conformance::case("core", "budget");
+    let mut config = dereth_testkit::plugins::conformance_config();
+    config.limits.call_budget_ms = Limits::default().call_budget_ms;
+    let mut run = PluginRun::on_host(
+        PluginHost::new(
+            config,
+            Box::new(dereth_plugin_lua::LuauEngine::dereth()),
+            Box::new(StaticSource::default()),
+            Box::new(MemoryStorage::default()),
+        )
+        .with_vm_clock(Box::new(AnHourAReading::default())),
+    );
+    run.load(read_package(&case.dir));
+    run.advance_to(case.seconds);
+    let plugins = run.host().plugins();
+    assert_eq!(plugins.len(), 1);
+    assert_eq!(
+        plugins[0].status,
+        "suspended",
+        "within the case's {} seconds: {:?}",
+        case.seconds,
+        run.host().console("conformance.budget")
+    );
+}
+
 /// Behaviour: plugins.conformance.this-clients-driver-passes-every-profile-it-claims-through-the-runner
 /// The whole suite through the conformance runner, with the driver as its fixture in the runner's
 /// own process: every profile the driver claims passes, none incomplete, and its report backs its
