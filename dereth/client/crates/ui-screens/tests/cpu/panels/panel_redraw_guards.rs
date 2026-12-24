@@ -80,6 +80,7 @@ fn shop_with(icon: Option<DataId>, price: i32) -> Shop {
             contained_items: 0,
             contained_containers: 0,
             price,
+            unit_value: price,
             refusal: None,
         }],
         ..ShopView::default()

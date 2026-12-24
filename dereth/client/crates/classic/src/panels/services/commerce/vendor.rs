@@ -152,7 +152,7 @@ impl Panel for Vendor {
                 centered(
                     &mut f,
                     rect(125, 36, width - 183, 16),
-                    dereth_presentation::vendor::item_cost_line(r.price, &s, split),
+                    dereth_presentation::vendor::item_cost_line(r, &s, split),
                     "14-6",
                 );
             }

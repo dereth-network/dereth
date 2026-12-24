@@ -402,11 +402,7 @@ impl Windows {
                     &dim,
                     left.x,
                     info_y + 18.0 * k,
-                    &retail::item_cost_line(
-                        r.price.saturating_mul(i32::try_from(q).unwrap_or(1)),
-                        shop,
-                        q,
-                    ),
+                    &retail::item_cost_line(r, shop, q),
                 );
                 if max > 1 {
                     let minus = Rect::new(left.right() - 120.0 * k, info_y, 26.0 * k, 22.0 * k);

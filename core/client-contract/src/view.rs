@@ -1506,7 +1506,11 @@ pub struct ShopRow {
     /// so it is a separate field: a pack holding only sub-packs is skipped by this one alone.
     pub contained_containers: u32,
     /// The vendor's sell price for a stock or buy-basket row; its buy price for a sell-basket row.
+    /// A stock row's is for one.
     pub price: i32,
+    /// What one of a stock row's things is worth, before the vendor's rate ([`ShopView::sell_rate`]):
+    /// several are priced together, not at so many times the price of one.
+    pub unit_value: i32,
     /// The client's refusal message, or `None` when the vendor takes it. Only ever set on a row
     /// the player could try to sell.
     pub refusal: Option<&'static str>,
@@ -1558,7 +1562,7 @@ pub struct ShopRow {
 /// why a `trade_id != 0` shop shows the sell side in pyreals regardless. Both recorded vendors are
 /// pyreal shops (`trade_id == 0`), so the corpus cannot witness either currency fork. Which arm a
 /// shop takes is [`Self::currency`].
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ShopView {
     /// Selected category position, retained between shops by the client.
     pub filter: usize,
@@ -1601,6 +1605,10 @@ pub struct ShopView {
     /// What the vendor sells for when it is not pyreals. Its prices and what the player has to
     /// spend are then in it; what the vendor pays for the player's own items is still pyreals.
     pub currency: Option<ShopCurrency>,
+    /// What the vendor asks for a thing, as a multiple of its value.
+    pub sell_rate: f32,
+    /// Whether this world's trade notes cash at any vendor, which sets what they sell for.
+    pub notes_cash_anywhere: bool,
     /// The client's type-filter menu (`0x100000BF`), in its own order:
     /// the subset of `dereth_client_model::vendor::TYPE_FILTERS` whose masks match an item type in the
     /// displayed stock. The host resolves each live object's type before filtering.

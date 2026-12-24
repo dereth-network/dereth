@@ -1042,22 +1042,20 @@ impl VendorPanel {
         info: &dyn Fn(dereth_primitives::ObjectId) -> Option<SlotInfo>,
         split_size: i32,
     ) -> usize {
+        let n = u32::try_from(split_size).unwrap_or(1).max(1);
         let hit = selected.and_then(|sel| {
             let row = self.rows[Tab::Items as usize]
                 .iter()
                 .find(|r| r.item == sel)?;
             let i = info(sel)?;
-            Some((row.price, i))
+            Some((item_cost_line(row, s, n), i))
         });
         let (name, cost, state) = match hit {
-            Some((price, i)) => {
-                let n = u32::try_from(split_size).unwrap_or(1).max(1);
-                (
-                    item_name_line(&i.name, i.plural_name.as_deref(), n),
-                    item_cost_line(price, s, n),
-                    dereth_ui::StateId(1),
-                )
-            }
+            Some((cost, i)) => (
+                item_name_line(&i.name, i.plural_name.as_deref(), n),
+                cost,
+                dereth_ui::StateId(1),
+            ),
             // The text clear and state `0x0D`, the tail.
             None => (String::new(), String::new(), dereth_ui::StateId(0x0D)),
         };

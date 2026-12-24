@@ -4016,7 +4016,8 @@ pub static ROWS: &[Behaviour] = &[
         says: "The shop shows four lines of money and each is written from its own number: what \
                the buying basket comes to, what the selling basket comes to, and the player's \
                purse twice over. Moving one of the three moves exactly the lines that read it and \
-               leaves the others exactly as they were. At a vendor with a currency of its own the \
+               leaves the others exactly as they were. The picked item's cost is for as many of it \
+               as the player has chosen, priced together. At a vendor with a currency of its own the \
                lines about buying -- the basket, the picked item's cost and the purse beside \
                them -- are in that currency, by its name, with what the player has left of it; the \
                lines about selling stay in pyreals and say the player's coin.",
