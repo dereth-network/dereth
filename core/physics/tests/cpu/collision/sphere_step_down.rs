@@ -149,16 +149,16 @@ fn the_contact_plane_flag_matches_the_client_at_every_site_that_records_one() {
         "step_sphere_down passes 1, so a body standing on another object's sphere carries the flag"
     );
 
-    // (b) the sphere's object-versus-object walkable branch: also 1.
-    let (r, t) = walkable_branch_probe();
+    // (b) the sphere's re-test of a landing: also 1.
+    let (r, t) = sphere_collide_probe();
     assert_eq!(
         r,
         TransitionState::Adjusted,
-        "the walkable branch must have run"
+        "the landing's re-test must have run"
     );
     assert!(
         t.collision_info.contact_plane_is_water,
-        "the sphere's check_walkable branch passes 1 too"
+        "the sphere's collide branch passes 1 too"
     );
 
     let (r, t) = cyl_step_down_probe();
@@ -243,9 +243,9 @@ fn cyl_collide_probe() -> (TransitionState, Transition) {
     (r, t)
 }
 
-/// 's `check_walkable` branch, driven directly: the mover
-/// is coming down from `curr` onto the dome and the branch solves for the moment of contact.
-fn walkable_branch_probe() -> (TransitionState, Transition) {
+/// The sphere's re-test after a landing, driven directly: the mover is coming down from `curr` onto
+/// the dome and the branch solves for the moment of contact.
+fn sphere_collide_probe() -> (TransitionState, Transition) {
     let mut w = flat_world();
     register(&mut w, DOME_AT, dome_geometry());
     let curr = Vec3::new(100.4, 100.0, 26.3);
@@ -259,7 +259,7 @@ fn walkable_branch_probe() -> (TransitionState, Transition) {
     t.sphere_path.init_path(Some(from.cell), Some(from), &to);
     t.sphere_path.set_check_pos(&to, Some(to.cell));
     t.object_info.object = Some(mover);
-    t.sphere_path.check_walkable = true;
+    t.sphere_path.collide = true;
     t.sphere_path.walk_interp = 1.0;
     t.sphere_path.walkable_allowance = globals::FLOOR_Z;
     let obstacle = Sphere::new(dome_centre(), DOME_R);

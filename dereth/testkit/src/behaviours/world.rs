@@ -1112,6 +1112,15 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "physics.collision.every-sphere-of-a-round-object-stops-a-body",
+        says: "An object whose solid shape is a set of round lumps, such as a long boulder, is \
+               solid in every one of them, however many it has.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SPHERE-LANDING-EVERY-SPHERE"),
+        station: "dereth-physics::cpu::collision::sphere_landing::a_rock_of_three_spheres_is_solid_in_all_three",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "physics.constraint.a-body-held-by-the-servers-position-stops-after-fifty-meters",
         says: "Each position of the player's own the server sends holds the body near it: from \
                there the body moves freely for 10 m of travel (5 m indoors), more and more slowly \
@@ -1199,6 +1208,17 @@ pub static ROWS: &[Behaviour] = &[
         since: TOOLING,
         evidence: Evidence::Private("AC-EVID-PHYS-HOST-CELLS"),
         station: "dereth-physics::cpu::transition::rules::a_world_with_its_own_cells_walks_a_body_across_them",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "physics.landing.a-body-landing-on-the-side-of-a-round-object-slides-off-it",
+        says: "A body that comes down on a round object, such as a boulder or a bush, lands where \
+               it touches it: on the very top it stands, and on the side it slides off to the \
+               ground. Two round objects close together do not hold it by their sides, and it \
+               slides off a creature the same way.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SPHERE-LANDING"),
+        station: "dereth-physics::cpu::collision::sphere_landing::a_body_landing_on_the_side_of_a_round_rock_slides_off_it",
         tier: Tier::Cpu,
     },
     behaviour! {

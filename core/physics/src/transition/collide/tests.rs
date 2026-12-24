@@ -359,6 +359,127 @@ fn land_on_sphere_refuses_a_degenerate_normal() {
     assert_eq!(land_on_sphere(&mut t, c), TransitionState::Collided);
 }
 
+/// Two spheres 1 m apart level with each other, moving 0.4 m along +y.
+fn a_pair_moving_across() -> Transition {
+    let (mut t, _) = transition_on_flat_ground(21.0);
+    let feet = Vec3::new(0.0, 0.0, 0.5);
+    t.sphere_path.init_sphere(
+        &[
+            Sphere::new(feet, 0.5),
+            Sphere::new(feet.add(Vec3::new(1.0, 0.0, 0.0)), 0.5),
+        ],
+        1.0,
+    );
+    t.sphere_path.cache_global_curr_center();
+    t.sphere_path.cache_global_sphere(None);
+    t.sphere_path
+        .add_offset_to_check_pos(Vec3::new(0.0, 0.4, 0.0));
+    t
+}
+
+/// An obstacle that touches only the second sphere of [`a_pair_moving_across`], off the first
+/// sphere's path and beside the line straight down from it.
+fn beside_the_second(t: &Transition) -> Sphere {
+    let second = t.sphere_path.global_sphere[1].center;
+    Sphere::new(second.add(Vec3::new(0.9, 0.0, 0.0)), 0.5)
+}
+
+#[test]
+fn looking_for_ground_on_a_sphere_only_asks_whether_it_is_touched() {
+    let (mut t, _) = transition_on_flat_ground(21.0);
+    bare_ctx!(ctx);
+    // Coming down onto the side of the obstacle, far too steep to walk on.
+    let at = t.sphere_path.global_sphere[0].center;
+    t.sphere_path
+        .add_offset_to_check_pos(Vec3::new(0.0, 0.0, -0.4));
+    t.sphere_path.check_walkable = true;
+    t.sphere_path.walkable_allowance = 0.9;
+    let before = t.sphere_path.check_pos.frame.origin;
+    let touched = Sphere::new(at.add(Vec3::new(0.9, 0.0, -0.4)), 0.5);
+    assert_eq!(
+        sphere_intersects_sphere(&ctx, &mut t, &touched, false),
+        TransitionState::Collided
+    );
+    let clear = Sphere::new(at.add(Vec3::new(1.1, 0.0, -0.4)), 0.5);
+    assert_eq!(
+        sphere_intersects_sphere(&ctx, &mut t, &clear, false),
+        TransitionState::Ok
+    );
+    // The second sphere counts as much as the first.
+    let mut pair = a_pair_moving_across();
+    pair.sphere_path.check_walkable = true;
+    let touched = beside_the_second(&pair);
+    assert_eq!(
+        sphere_intersects_sphere(&ctx, &mut pair, &touched, false),
+        TransitionState::Collided
+    );
+    assert!(!t.collision_info.contact_plane_valid, "it finds no footing");
+    assert_eq!(
+        t.sphere_path.check_pos.frame.origin, before,
+        "and moves nothing"
+    );
+}
+
+#[test]
+fn a_landing_is_not_settled_on_what_only_the_second_sphere_touches() {
+    bare_ctx!(ctx);
+    let mut t = a_pair_moving_across();
+    let obstacle = beside_the_second(&t);
+    let before = t.sphere_path.check_pos.frame.origin;
+    t.sphere_path.collide = true;
+    assert_eq!(
+        sphere_intersects_sphere(&ctx, &mut t, &obstacle, false),
+        TransitionState::Ok,
+        "the first sphere's path misses the obstacle"
+    );
+    t.sphere_path.collide = false;
+    // Nor is it something to come down onto.
+    t.sphere_path.step_down = true;
+    t.sphere_path.step_down_amt = 0.3;
+    assert_eq!(
+        sphere_intersects_sphere(&ctx, &mut t, &obstacle, false),
+        TransitionState::Ok,
+        "straight down from the first sphere is clear"
+    );
+    assert!(!t.collision_info.contact_plane_valid);
+    assert_eq!(t.sphere_path.check_pos.frame.origin, before);
+}
+
+#[test]
+fn a_landing_deep_into_a_long_step_collides_instead_of_settling() {
+    bare_ctx!(ctx);
+    // Coming straight down by `step` onto an obstacle it touches halfway.
+    let halfway = |step: f32| {
+        let (mut t, _) = transition_on_flat_ground(21.0);
+        t.sphere_path
+            .add_offset_to_check_pos(Vec3::new(0.0, 0.0, -step));
+        let under = t.sphere_path.global_curr_center[0].sub(Vec3::new(0.0, 0.0, 2.5 + 0.5 * step));
+        t.sphere_path.collide = true;
+        t.sphere_path.walkable_allowance = LANDING_Z;
+        sphere_intersects_sphere(&ctx, &mut t, &Sphere::new(under, 2.0), false)
+    };
+    assert_eq!(halfway(1.0), TransitionState::Adjusted);
+    assert_eq!(halfway(1.4), TransitionState::Adjusted);
+    assert_eq!(halfway(1.5), TransitionState::Collided);
+}
+
+#[test]
+fn a_landing_is_never_settled_on_a_creature_or_a_missile() {
+    bare_ctx!(ctx);
+    let settle = |creature: bool| {
+        let (mut t, _) = transition_on_flat_ground(21.0);
+        t.sphere_path
+            .add_offset_to_check_pos(Vec3::new(0.0, 0.0, -0.4));
+        let under = t.sphere_path.global_curr_center[0].sub(Vec3::new(0.0, 0.0, 1.2));
+        t.sphere_path.collide = true;
+        t.sphere_path.walkable_allowance = LANDING_Z;
+        let r = sphere_intersects_sphere(&ctx, &mut t, &Sphere::new(under, 0.5), creature);
+        (r, t.collision_info.contact_plane_valid)
+    };
+    assert_eq!(settle(false), (TransitionState::Adjusted, true));
+    assert_eq!(settle(true), (TransitionState::Ok, false));
+}
+
 #[test]
 fn find_obj_collisions_routes_a_static_hit_to_the_environment() {
     let (land, mut objects, cells) = flat_world();

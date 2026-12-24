@@ -120,7 +120,8 @@ impl SetupGeometry {
         }
     }
 
-    /// The client stores at most two spheres, so this is what the transition system actually sees.
+    /// The spheres a body of this geometry *moves* with: the client keeps at most two of them. As an
+    /// obstacle it is met with all of [`Self::spheres`].
     #[must_use]
     pub fn path_spheres(&self) -> &[Sphere] {
         let n = self.spheres.len().min(2);

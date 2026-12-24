@@ -208,6 +208,70 @@ pub fn land_on_sphere(t: &mut Transition, obstacle_center: Vec3) -> TransitionSt
     TransitionState::Adjusted
 }
 
+/// The re-test of a landing on a sphere ([`land_on_sphere`]): the mover goes back along its step to
+/// where its first sphere first touches the obstacle and stands on the tangent plane there, if
+/// that is not too steep to land on.
+///
+/// `delta` is from the obstacle's center to the mover's first sphere at the check position, and
+/// `sum` the two radii less the epsilon. The plane may well be too steep to *walk* on: the mover
+/// then slides down it. Where it is too steep even to land on, and where the first sphere's path
+/// misses the obstacle (only the second sphere touches it), the mover is left where it is with no
+/// contact plane, which is what makes the landing fail.
+///
+/// The sums are in double precision with a float kept only where noted, as in [`adjust_offset`].
+///
+/// [`adjust_offset`]: super::insert::adjust_offset
+#[allow(clippy::cast_possible_truncation)]
+fn settle_on_sphere(t: &mut Transition, delta: Vec3, sum: f32) -> TransitionState {
+    let wide = |a: Vec3| (f64::from(a.x), f64::from(a.y), f64::from(a.z));
+    let sphere = t.sphere_path.global_sphere[0];
+    let back = t.sphere_path.global_curr_center[0]
+        .sub(sphere.center)
+        .sub(t.sphere_path.curr_to_check_block_offset());
+    // Kept as a float.
+    let reach = sum + EPSILON;
+    let (mx, my, mz) = wide(back);
+    let (dx, dy, dz) = wide(delta);
+    let r = f64::from(reach);
+    let m2 = (mz * mz + my * my) + mx * mx;
+    if m2 < f64::from(EPSILON) {
+        return TransitionState::Collided;
+    }
+    let b = -((my * dy + mx * dx) + mz * dz);
+    let disc = b * b - (((dy * dy + dx * dx) + dz * dz) - r * r) * m2;
+    if disc < 0.0 {
+        return TransitionState::Ok;
+    }
+    // The client compares the root with 1 before it divides by the step's length squared, so a big
+    // body, whose steps can be longer than a meter, may collide here instead of settling.
+    let mut root = b + disc.sqrt();
+    if root > 1.0 {
+        root = (b + b) - root;
+    }
+    let time = root / m2;
+    let before = f64::from(t.sphere_path.walk_interp);
+    let interp = (1.0 - time) * before;
+    // The floor is the double nearest -0.1, not the float.
+    if interp >= before || interp < -0.1 {
+        return TransitionState::Collided;
+    }
+    // Kept as floats: the way back and the normal.
+    let offset = Vec3::new((mx * time) as f32, (my * time) as f32, (mz * time) as f32);
+    let touching = delta.add(offset);
+    let (tx, ty, tz) = wide(touching);
+    let inv = 1.0 / r;
+    let n = Vec3::new((tx * inv) as f32, (ty * inv) as f32, (tz * inv) as f32);
+    if !t.sphere_path.is_walkable_allowable(n.z) {
+        return TransitionState::Ok;
+    }
+    let contact = Plane::from_normal_and_point(n, sphere.center.sub(n.mul(sphere.radius)));
+    t.collision_info.set_contact_plane(contact, true);
+    t.collision_info.contact_plane_cell_id = t.sphere_path.check_pos.cell;
+    t.sphere_path.walk_interp = interp as f32;
+    t.sphere_path.add_offset_to_check_pos(offset);
+    TransitionState::Adjusted
+}
+
 /// Stepping a sphere up.
 pub fn step_sphere_up(
     ctx: &TransitionCtx<'_>,
@@ -273,7 +337,9 @@ pub fn step_sphere_down(
     let r = sum + EPSILON;
     let horiz = r * r - (delta.x * delta.x + delta.y * delta.y);
     if horiz < 0.0 {
-        return TransitionState::Collided;
+        // The mover's line down misses the obstacle, which only its second sphere touches: there
+        // is nothing here to come down onto.
+        return TransitionState::Ok;
     }
     let f = (horiz.sqrt() - delta.z) / dz;
     let interp = (1.0 - f) * t.sphere_path.walk_interp;
@@ -388,42 +454,21 @@ pub fn sphere_intersects_sphere(
     }
 
     if t.sphere_path.check_walkable {
-        if !Sphere::collides_with_sphere(delta, sum) && !second_hits() {
+        return if Sphere::collides_with_sphere(delta, sum) || second_hits() {
+            TransitionState::Collided
+        } else {
+            TransitionState::Ok
+        };
+    }
+
+    if t.sphere_path.collide {
+        // The re-test after a landing. Nothing comes to stand on a creature or a missile.
+        if candidate_is_missile_or_creature
+            || (!Sphere::collides_with_sphere(delta, sum) && !second_hits())
+        {
             return TransitionState::Ok;
         }
-        let m = t.sphere_path.global_curr_center[0]
-            .sub(t.sphere_path.global_sphere[0].center)
-            .sub(t.sphere_path.curr_to_check_block_offset());
-        let m2 = m.mag2();
-        if m2 < EPSILON {
-            return TransitionState::Collided;
-        }
-        let b = -m.dot(delta);
-        let r = sum + EPSILON;
-        let disc = b * b - (delta.mag2() - r * r) * m2;
-        if disc < 0.0 {
-            return TransitionState::Collided;
-        }
-        let time = (b + disc.sqrt()) / m2;
-        let interp = (1.0 - time) * t.sphere_path.walk_interp;
-        if interp >= t.sphere_path.walk_interp || interp < WALK_INTERP_FLOOR_STEP {
-            return TransitionState::Collided;
-        }
-        let n = delta.add(m.mul(time)).mul(1.0 / r);
-        if !t.sphere_path.is_walkable_allowable(n.z) {
-            return TransitionState::Ok;
-        }
-        let contact = Plane::from_normal_and_point(
-            n,
-            t.sphere_path.global_sphere[0]
-                .center
-                .sub(n.mul(t.sphere_path.global_sphere[0].radius)),
-        );
-        t.collision_info.set_contact_plane(contact, true);
-        t.collision_info.contact_plane_cell_id = t.sphere_path.check_pos.cell;
-        t.sphere_path.walk_interp = interp;
-        t.sphere_path.add_offset_to_check_pos(m.mul(time));
-        return TransitionState::Adjusted;
+        return settle_on_sphere(t, delta, sum);
     }
 
     if t.object_info.state & (ObjectInfoState::CONTACT | ObjectInfoState::ON_WALKABLE) != 0 {
@@ -1853,7 +1898,8 @@ fn object_geometry_with(
         // scaled and transformed into the same space.
         let spheres: &[Sphere] = match other_geom {
             ObjGeometry::Spheres(s) => s,
-            ObjGeometry::Setup(g, _) => g.path_spheres(),
+            // Every sphere of the obstacle: only a mover is held to two.
+            ObjGeometry::Setup(g, _) => &g.spheres,
         };
         let off = t
             .rules
