@@ -354,12 +354,20 @@ fn rolls(path: &str, then: &[&str]) -> Vec<Meaning> {
         .filter(|(id, to)| id != to)
         .map(|(id, to)| (id.to_string(), to.into()))
         .collect();
-    vec![
+    let another = || {
         names_a(path, &death)
             .gives()
-            .and("as", moved)
-            .when(json!({ "rule": "loot_rules", "is": ["infiltration"] }))
-            .when(json!({ "row": "type", "not": named(&ROLL_THEIR_OWN) })),
+            .and("as", moved.clone())
+            .when(json!({ "row": "type", "not": named(&ROLL_THEIR_OWN) }))
+    };
+    vec![
+        another()
+            .when(json!({ "rule": "loot_amounts", "is": ["infiltration"] }))
+            .when(json!({ "rule": "loot_rules", "not": ["ac1999"] })),
+        // A world that says nothing of the amounts has those of its loot rules.
+        another()
+            .when(json!({ "rule": "loot_amounts", "not": ["eor", "infiltration"] }))
+            .when(json!({ "rule": "loot_rules", "is": ["infiltration"] })),
         names_a(path, &[&death[..], then].concat()).gives(),
     ]
 }
@@ -985,6 +993,7 @@ const CALLED: &[(&str, &str)] = &[
     ("start", "where characters start"),
     ("loot", "random loot"),
     ("loot_rules", "loot tables"),
+    ("loot_amounts", "amounts of loot"),
     ("weapon_defense_bonuses", "defense bonuses on weapons"),
     ("starter_components", "starting spell components"),
     ("account_has_tod", "accounts have Throne of Destiny"),
@@ -1069,6 +1078,7 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     ("account_has_tod", "Whether accounts own Throne of Destiny, as the character list tells the client."),
     ("loot", "What random loot does about an item its tables name and the world lacks."),
     ("loot_rules", "Which tables random loot is made with."),
+    ("loot_amounts", "Whose amounts of random loot drop: items, pyreals and the value of armor. Those of the loot tables' era where it isn't said."),
     ("weapon_defense_bonuses", "Whether random weapons can have missile and magic defense bonuses, and casters melee defense."),
     ("starter_gear", "The items and spells new characters are given."),
     ("starter_components", "How many of each component its first spells need a new character is given, where the starter gear is Launch's."),
@@ -1447,8 +1457,13 @@ mod tests {
                     assert!(at(k, &f).is_some(), "{kind} {path} asks of {f}");
                 }
                 for t in said(m, "when").filter(|t| t.get("rule").is_some()) {
+                    // Every era says it, or a world may choose it where no era does.
                     let rule = t["rule"].as_str().unwrap();
-                    assert!(rules["profiles"]["eor"].get(rule).is_some(), "{rule}");
+                    let known = |of: &Value| of.get(rule).is_some();
+                    assert!(
+                        known(&rules["profiles"]["eor"]) || known(&rules["choices"]),
+                        "{rule}"
+                    );
                 }
             }
         }
@@ -1540,8 +1555,12 @@ mod tests {
             .filter(|m| m["path"] == "generator[].weenie_class_id")
             .collect();
         assert_eq!(made[0]["when"][0]["lacks"], RegenLocationType::Treasure.0);
-        assert_eq!(made[1]["as"]["463"], 465);
-        assert_eq!(made[1]["when"][0]["rule"], "loot_rules");
+        // Another's under February 2005's amounts, said or those of the loot rules.
+        for (of, rule) in [(1, "loot_amounts"), (2, "loot_rules")] {
+            assert_eq!(made[of]["as"]["463"], 465);
+            assert!(said(made[of], "when")
+                .any(|w| w["rule"] == rule && w["is"] == json!(["infiltration"])));
+        }
     }
 
     #[test]

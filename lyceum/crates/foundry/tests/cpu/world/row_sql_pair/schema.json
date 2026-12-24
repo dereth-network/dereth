@@ -218,6 +218,9 @@
         "loot": {
           "name": "RandomLoot"
         },
+        "loot_amounts": {
+          "name": "LootAmounts"
+        },
         "loot_rules": {
           "name": "LootTables"
         },
@@ -1433,6 +1436,10 @@
       "loot": [
         "tables",
         "pack-only"
+      ],
+      "loot_amounts": [
+        "eor",
+        "infiltration"
       ],
       "loot_rules": [
         "eor",

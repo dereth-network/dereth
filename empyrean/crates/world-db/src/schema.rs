@@ -416,6 +416,11 @@ pub(crate) const CHOICES: &[Choice] = &[
         ],
     },
     Choice {
+        field: "loot_amounts",
+        of: "LootAmounts",
+        names: &[("eor", "End of retail"), ("infiltration", "Infiltration")],
+    },
+    Choice {
         field: "starter_gear",
         of: "StarterGear",
         names: &[
@@ -854,6 +859,7 @@ pub fn rows() -> Value {
                 "account_has_tod": "bool",
                 "loot": rule_type("loot"),
                 "loot_rules": rule_type("loot_rules"),
+                "loot_amounts": rule_type("loot_amounts"),
                 "weapon_defense_bonuses": "bool",
                 "starter_gear": rule_type("starter_gear"),
                 "starter_components": "int",

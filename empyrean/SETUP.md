@@ -1046,6 +1046,11 @@ random weapons have no missile or magic defense bonus, and its casters no melee 
 `starter_components = 5` is for a world with Launch's starter gear from October 2001 on: a new
 character with a magic skill gets five of each component its first spells need, not one.
 
+`loot_amounts = "infiltration"` keeps February 2005's amounts of loot with other `loot_rules`: how
+many items creatures and chests give, how many pyreals, and what armor is worth. Without it a
+world has the amounts of its `loot_rules`. Coalesced mana and aetheria drop as often either way.
+A world with `loot_rules = "ac1999"` has its own generator's amounts, whatever this says.
+
 ## A world's own loot pools
 
 A world built from a world repository may also carry loot of its own. A creature's or chest's

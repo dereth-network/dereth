@@ -75,21 +75,23 @@ impl GroupedTreasureDeath {
 /// Both profiles retain their own semantics and record layout.
 #[derive(Debug, Clone)]
 pub enum DeathLootProfile {
-    Ace(Arc<TreasureDeath>),
+    /// What drops it rolls the first; the second is the world's own, which an era may have
+    /// scaled or moved to make the first.
+    Ace(Arc<TreasureDeath>, Arc<TreasureDeath>),
     Ac1999(Arc<GroupedTreasureDeath>, Arc<SourceLootPolicy>),
 }
 impl DeathLootProfile {
     #[must_use]
     pub fn tier(&self) -> i32 {
         match self {
-            Self::Ace(r) => r.tier,
+            Self::Ace(r, _) => r.tier,
             Self::Ac1999(r, _) => r.tier as i32,
         }
     }
     #[must_use]
     pub fn id(&self) -> u32 {
         match self {
-            Self::Ace(r) => r.id,
+            Self::Ace(r, _) => r.id,
             Self::Ac1999(r, _) => r.id,
         }
     }

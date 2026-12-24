@@ -3420,6 +3420,8 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::content::loot::the_infiltration_loot_scripts_compile_over_six_tiers`, \
                 `empyrean-world::all::content::loot::an_infiltration_weapon_roll_names_its_eras_script_and_is_never_two_handed`, \
                 `empyrean-world::all::content::loot_pools::a_world_says_whether_its_weapons_have_missile_and_magic_defense`, \
+                `empyrean-world::all::content::loot_pools::a_world_can_keep_an_earlier_eras_amounts_of_loot_with_the_end_of_retails_tables`, \
+                `empyrean-world::all::content::loot_pools::an_earlier_eras_amounts_of_loot_leave_coalesced_mana_and_aetheria_as_common`, \
                 `empyrean-world::all::content::loot::an_infiltration_armor_roll_is_one_of_its_eras_kinds`, \
                 `empyrean-world::all::content::loot::an_infiltration_pyreal_drop_is_its_eras_tier_range`, \
                 real-content \

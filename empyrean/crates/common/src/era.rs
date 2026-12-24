@@ -193,11 +193,27 @@ pub struct EraRules {
     pub starter_components: u32,
     /// Which loot tables and mutation scripts random loot is made with.
     pub loot_rules: LootRules,
+    /// Whose amounts of loot drop, when not those of `loot_rules` ([`Self::drop_amounts`]).
+    pub loot_amounts: Option<LootAmounts>,
     /// Whether random weapons can have missile and magic defense bonuses, and casters melee
     /// defense, as they can from April 2004.
     pub weapon_defense_bonuses: bool,
     /// How the era's game time starts.
     pub calendar: Calendar,
+}
+
+impl EraRules {
+    /// Whose amounts of loot drop: how many items a treasure profile gives to what drops it, how
+    /// many pyreals, and what armor is worth. They are those of `loot_rules` unless `loot_amounts`
+    /// says otherwise. Launch's generator has amounts of its own, whatever that says.
+    #[must_use]
+    pub fn drop_amounts(&self) -> LootRules {
+        match (self.loot_rules, self.loot_amounts) {
+            (LootRules::Ac1999, _) | (_, None) => self.loot_rules,
+            (_, Some(LootAmounts::EndOfRetail)) => LootRules::EndOfRetail,
+            (_, Some(LootAmounts::Infiltration)) => LootRules::Infiltration,
+        }
+    }
 }
 
 /// The loot tables and mutation scripts random loot is made with.
@@ -211,6 +227,13 @@ pub enum LootRules {
     /// ClassicACE's for its Infiltration ruleset: weapons from the pre-2013 weapon tables by skill,
     /// heritage and tier (no two-handed weapons) with that era's damage, speed and defense
     /// scripts; that era's pyreal amounts and item values; no aetheria or coalesced mana.
+    Infiltration,
+}
+
+/// Whose amounts of random loot a world can choose to have ([`EraRules::drop_amounts`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LootAmounts {
+    EndOfRetail,
     Infiltration,
 }
 
@@ -739,6 +762,7 @@ pub static EOR: EraRules = EraRules {
     starter_items: &[],
     starter_components: 1,
     loot_rules: LootRules::EndOfRetail,
+    loot_amounts: None,
     weapon_defense_bonuses: true,
     calendar: Calendar::SinceRetailClosed,
 };
@@ -834,6 +858,7 @@ pub static INFILTRATION: EraRules = EraRules {
     starter_items: &[],
     starter_components: 1,
     loot_rules: LootRules::Infiltration,
+    loot_amounts: None,
     weapon_defense_bonuses: true,
     calendar: Calendar::SinceRetailClosed,
 };
@@ -869,6 +894,7 @@ pub static LAUNCH: EraRules = EraRules {
     starter_items: &[],
     starter_components: 1,
     loot_rules: LootRules::Ac1999,
+    loot_amounts: None,
     weapon_defense_bonuses: true,
     calendar: Calendar::SinceRetailClosed,
 };
@@ -905,6 +931,7 @@ pub static NEW_DERETH: EraRules = EraRules {
     starter_items: &[],
     starter_components: 1,
     loot_rules: LootRules::EndOfRetail,
+    loot_amounts: None,
     weapon_defense_bonuses: true,
     // DIVERGE: V568 the world's launch is the first day of Leafcull, 498 P.Y.
     calendar: Calendar::FromLaunch {

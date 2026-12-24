@@ -8,7 +8,7 @@
 //!
 //! A generator row with the Treasure flag (`where_create` 64) names no class: its id is a treasure
 //! type, which the server looks up as death treasure and then as wielded treasure. Under the
-//! Infiltration era's loot rules a chest, a container or a ground generator rolls a few death
+//! Infiltration era's amounts of loot a chest, a container or a ground generator rolls a few death
 //! treasure profiles as another ([`LootRules::moved_profile`]): the profile it rolls is the one
 //! the world must have, since the one it names is never looked up as death treasure.
 
@@ -19,14 +19,14 @@ use empyrean_content::models::world::Weenie;
 use empyrean_content::WorldContent;
 use empyrean_entity::enums::{PropertyDataId, RegenLocationType, WeenieType};
 
-/// The loot rules `c`'s treasure is rolled under: its era's, or its own rules' over them.
-fn loot_rules(c: &WorldContent) -> LootRules {
+/// The rules `c`'s treasure drops its amounts by: its era's, or its own rules' over them.
+fn drop_amounts(c: &WorldContent) -> LootRules {
     let era = c.era.rules();
     c.rules
         .as_ref()
         .and_then(|r| r.apply(era).ok())
         .unwrap_or(era)
-        .loot_rules
+        .drop_amounts()
 }
 
 /// The types of weenie whose death treasure is always the profile they name, whatever the loot
@@ -197,7 +197,7 @@ pub(crate) fn for_layer(c: &WorldContent) -> (Vec<String>, Vec<String>) {
         .chain(c.grouped_treasure.iter().map(|t| t.treasure_type))
         .collect();
     let wielded: BTreeSet<u32> = c.treasure_wielded.iter().map(|t| t.treasure_type).collect();
-    let rules = loot_rules(c);
+    let rules = drop_amounts(c);
     // `id` as `w` names it, and as the era's loot rules roll it when they move it.
     let named = |w: &Weenie, id: u32| match rolled(rules, w, id) {
         r if r == id => format!("treasure type {id}"),

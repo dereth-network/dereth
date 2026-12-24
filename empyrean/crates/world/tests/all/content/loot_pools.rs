@@ -453,6 +453,231 @@ fn a_world_says_whether_its_weapons_have_missile_and_magic_defense() {
     assert!(melee.0 > 0, "a caster's melee defense");
 }
 
+/// A world made with the end of retail's loot tables can keep February 2005's amounts: a creature's
+/// and a chest's profiles, the pyreals in a drop and the value of armor are then that era's, and a
+/// group that drops may give fewer than its most. A world that says nothing of the amounts has its tables' own.
+/// Divergence: V412
+#[test]
+fn a_world_can_keep_an_earlier_eras_amounts_of_loot_with_the_end_of_retails_tables() {
+    use empyrean_common::era::{EraExt as _, EraId, EraRules, LootAmounts, LootRules};
+    use empyrean_entity::enums::ItemType;
+    use empyrean_entity::ObjectGuid;
+    use empyrean_world::dispatch::Class;
+    use empyrean_world::world_objects::world_object::WorldObject;
+
+    const ARMOR: u32 = 1_000_050;
+    const COINS: u32 = 273;
+    const GEMS: i32 = 2601;
+    let row = |treasure_type: u32| TreasureDeath {
+        id: treasure_type,
+        treasure_type,
+        item_chance: 100,
+        item_min_amount: 1,
+        item_max_amount: 1,
+        mundane_item_chance: 100,
+        mundane_item_min_amount: 1,
+        mundane_item_max_amount: 1,
+        item_treasure_type_selection_chances: GEMS,
+        mundane_item_type_selection_chances: GEMS,
+        ..profile(1)
+    };
+    let mix = |group: &str| LootMix {
+        group: group.into(),
+        selection: GEMS.cast_unsigned(),
+        entries: vec![MixEntry {
+            kind: "Gem".into(),
+            weight: 1,
+        }],
+    };
+    let made = |rules: LootRules, amounts: Option<LootAmounts>| {
+        let content = gems()
+            .weenie(
+                thing(ARMOR, WeenieType::Clothing, "Starlit Vest")
+                    .with_int(PropertyInt::ItemType, ItemType::Armor.0.cast_signed())
+                    .with_int(PropertyInt::ArmorLevel, 400),
+            )
+            .weenie(
+                thing(COINS, WeenieType::Coin, "Pyreal")
+                    .with_int(PropertyInt::StackUnitValue, 1)
+                    .with_int(PropertyInt::MaxStackSize, 25000),
+            )
+            .loot_pool(pool(
+                "Armor",
+                1,
+                vec![PoolEntry {
+                    armor_type: Some("Leather".into()),
+                    ..entry(ARMOR, 1)
+                }],
+            ))
+            .loot_mix(mix("Item"))
+            .loot_mix(mix("MundaneItem"))
+            .treasure_death(row(4))
+            .treasure_death(row(6));
+        let mut w = world(content);
+        w.era = Box::leak(Box::new(EraRules {
+            loot_rules: rules,
+            loot_amounts: amounts,
+            ..*EraId::Eor.rules()
+        }));
+        w
+    };
+    let place = |w: &mut World, class: Class, id: u32| {
+        let mut o = WorldObject::allocate(class);
+        o.guid = ObjectGuid::new(id);
+        o.biota.id = id;
+        w.objects.insert(o).expect("fresh");
+        ObjectGuid::new(id)
+    };
+    let one = |w: &mut World, kind| {
+        ThreadSafeRandom::seed(7);
+        lgf::create_random_loot_objects_of_category(
+            w,
+            &profile(1),
+            TreasureItemCategory::Item,
+            kind,
+        )
+        .expect("an item")
+    };
+    // A creature's and a chest's profile, a pile of pyreals, and how many gems a group of four and
+    // one of up to four give.
+    let amounts = |w: &mut World| {
+        let creature = place(w, Class::Creature, 0x8000_0001);
+        let chest = place(w, Class::Chest, 0x8000_0002);
+        let profiles = [creature, chest].map(|by| {
+            let p = lgf::era_death_treasure(w, 4, by).expect("a profile");
+            (
+                p.treasure_type,
+                p.item_chance,
+                p.item_max_amount,
+                p.mundane_item_chance,
+            )
+        });
+        let pile = one(w, TreasureItemType::Pyreal);
+        let coins = pile.stack_size();
+        // As does a pile that is made first and given its amount after, as `/lootgen` does.
+        let mut later = WorldObject::allocate(Class::Coin);
+        later.biota = pile.biota.clone();
+        lgf::mutate_item(w, &mut later, &profile(1), false);
+        let coins = [coins, later.stack_size()];
+        let group = TreasureDeath {
+            item_chance: 60,
+            item_min_amount: 4,
+            item_max_amount: 4,
+            item_treasure_type_selection_chances: GEMS,
+            ..profile(1)
+        };
+        let few = TreasureDeath {
+            item_min_amount: 1,
+            ..group.clone()
+        };
+        let counts = [group, few].map(|p| {
+            (0..200)
+                .map(|seed| {
+                    ThreadSafeRandom::seed(seed);
+                    lgf::create_random_loot_objects(w, &p).len()
+                })
+                .collect::<Vec<_>>()
+        });
+        (profiles, coins, counts)
+    };
+    // A vest's armor level, which its table's script gives it, and its value.
+    let vest = |w: &mut World| {
+        let o = one(w, TreasureItemType::Armor);
+        (o.armor_level().expect("armor"), o.value().expect("a value"))
+    };
+
+    let (eor, older) = (LootRules::EndOfRetail, LootRules::Infiltration);
+    let [later, earlier] = [eor, older].map(|r| amounts(&mut made(r, None)));
+    assert_eq!(later.0, [(4, 100, 1, 100); 2], "the table's own");
+    assert_eq!(earlier.0, [(4, 30, 1, 90), (6, 100, 5, 0)]);
+    let all = |piles: [Option<i32>; 2], of: std::ops::RangeInclusive<i32>| {
+        piles.iter().all(|n| n.is_some_and(|n| of.contains(&n)))
+    };
+    assert!(all(later.1, 5..=50), "{:?}", later.1);
+    assert!(all(earlier.1, 50..=100), "{:?}", earlier.1);
+    assert_ne!(earlier.2, later.2);
+
+    let kept = &mut made(eor, Some(LootAmounts::Infiltration));
+    assert_eq!(amounts(kept), earlier, "February 2005's amounts");
+    let ((level, value), (same, more)) = (vest(kept), vest(&mut made(eor, None)));
+    assert_eq!(level, same, "the later tables' armor");
+    assert!(value * 5 < more, "{value} {more}");
+    assert_eq!(
+        amounts(&mut made(older, Some(LootAmounts::EndOfRetail))),
+        later
+    );
+}
+
+/// Coalesced mana and aetheria drop as often in a world that keeps February 2005's amounts as in
+/// one with the end of retail's, from the profile the world names: from a chest, though its
+/// mundane items don't drop and its profile is rolled as another, and from a creature whose
+/// mundane items are fewer. February 2005's own tables have neither.
+/// Divergence: V412
+#[test]
+fn an_earlier_eras_amounts_of_loot_leave_coalesced_mana_and_aetheria_as_common() {
+    use empyrean_common::era::{EraExt as _, EraId, EraRules, LootAmounts, LootRules};
+    use empyrean_entity::ObjectGuid;
+    use empyrean_world::dispatch::Class;
+    use empyrean_world::managers::property_manager as pm;
+    use empyrean_world::world_objects::world_object::WorldObject;
+
+    const COALESCED_MANA: std::ops::RangeInclusive<u32> = 42516..=42518;
+    const COALESCED_AETHERIA: std::ops::RangeInclusive<u32> = 42635..=42637;
+    const ROLLS: u64 = 4000;
+    // How often each drops from a chest of the lowest tier, whose profile (4) is rolled as a rich
+    // one (6), and from a creature of tier 6.
+    let addons = |rules: LootRules, amounts: Option<LootAmounts>| {
+        let mut content = gems();
+        for id in COALESCED_MANA.chain(COALESCED_AETHERIA) {
+            content = content.weenie(thing(id, WeenieType::Generic, "Coalesced"));
+        }
+        for (treasure_type, tier) in [(4, 1), (6, 6)] {
+            content = content.treasure_death(TreasureDeath {
+                id: treasure_type,
+                treasure_type,
+                mundane_item_chance: 80,
+                ..profile(tier)
+            });
+        }
+        let mut w = world(content);
+        w.era = Box::leak(Box::new(EraRules {
+            loot_rules: rules,
+            loot_amounts: amounts,
+            ..*EraId::Eor.rules()
+        }));
+        // Aetheria's own chance is 2%; at fifty times that it follows the profile's alone.
+        assert!(pm::modify_double(&w, "aetheria_drop_rate", 50.0, false));
+        [(Class::Chest, 4), (Class::Creature, 6)].map(|(class, treasure)| {
+            let mut o = WorldObject::allocate(class);
+            o.guid = ObjectGuid::new(0x8000_0000 + treasure);
+            o.biota.id = o.guid.full();
+            let by = o.guid;
+            w.objects.insert(o).expect("fresh");
+            let p = lgf::death_loot_profile(&w, treasure, Some(by)).expect("a profile");
+            let mut out = (0, 0);
+            for seed in 0..ROLLS {
+                ThreadSafeRandom::seed(seed);
+                for o in lgf::create_container_loot(&mut w, &p) {
+                    out.0 += i32::from(COALESCED_MANA.contains(&o.weenie_class_id()));
+                    out.1 += i32::from(COALESCED_AETHERIA.contains(&o.weenie_class_id()));
+                }
+            }
+            out
+        })
+    };
+    let (eor, older) = (LootRules::EndOfRetail, LootRules::Infiltration);
+    for amounts in [None, Some(LootAmounts::Infiltration)] {
+        let [(mana, none), (no_mana, aetheria)] = addons(eor, amounts);
+        assert_eq!((none, no_mana), (0, 0), "{amounts:?}");
+        // 2% of 80% of the rolls, and 80% of them.
+        assert!((40..=90).contains(&mana), "{amounts:?} {mana}");
+        assert!((3100..=3300).contains(&aetheria), "{amounts:?} {aetheria}");
+    }
+    for amounts in [None, Some(LootAmounts::EndOfRetail)] {
+        assert_eq!(addons(older, amounts), [(0, 0); 2], "{amounts:?}");
+    }
+}
+
 /// An entry for a heritage drops only when the item's heritage, rolled from the treasure type's
 /// heritage chances, is that one; an entry for none drops whatever the heritage.
 #[test]

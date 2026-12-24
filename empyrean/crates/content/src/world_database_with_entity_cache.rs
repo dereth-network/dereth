@@ -597,7 +597,7 @@ impl WorldDatabaseWithEntityCache {
             Some(DeathLootProfile::Ac1999(Arc::new(row), policy))
         } else {
             self.get_cached_death_treasure(data_id)
-                .map(DeathLootProfile::Ace)
+                .map(|p| DeathLootProfile::Ace(p.clone(), p))
         }
     }
     /// Optional current-vital preconditions; kept live across content edits.

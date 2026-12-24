@@ -307,10 +307,7 @@ fn try_mutate_armor_mod_vs_type(
 
 /// Adds `AL^2 / 10 * rng(min(bulk, size), max(bulk, size))`.
 // ACE: LootGenerationFactory.MutateValue_Armor
-pub(crate) fn mutate_value_armor(
-    wo: &mut WorldObject,
-    loot_rules: empyrean_common::era::LootRules,
-) {
+pub(crate) fn mutate_value_armor(wo: &mut WorldObject, amounts: empyrean_common::era::LootRules) {
     let bulk_mod = wo.bulk_mod().unwrap_or(1.0);
     let size_mod = wo.size_mod().unwrap_or(1.0);
 
@@ -319,7 +316,7 @@ pub(crate) fn mutate_value_armor(
     // DIVERGE: the Infiltration era's armour adds its armour level times its bulk and size to its
     // value, with no draw (ClassicACE's `MutateValue_Armor` outside its end-of-retail ruleset).
     // Rules ported from ClassicACE (bDekaru), AGPL-3.0: Source/ACE.Server/Factories/LootGenerationFactory_Clothing.cs
-    if loot_rules == empyrean_common::era::LootRules::Infiltration {
+    if amounts == empyrean_common::era::LootRules::Infiltration {
         let add: i32 = (f64::from(armor_level) * bulk_mod * size_mod).cs_cast();
         let value = wo.value().map(|v| v.wrapping_add(add));
         wo.set_value(value);

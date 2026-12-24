@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::era::{
     with_features, EraFeatureOverrides, EraFeatures, EraFormulas, EraRules, LongRangePenalty,
-    LootRules, LootTables, MagicCriticals, MonsterCorpses, PkBattleRecalls, PkLogoff,
+    LootAmounts, LootRules, LootTables, MagicCriticals, MonsterCorpses, PkBattleRecalls, PkLogoff,
     StartPositions, StarterGearSet, VitaeRecovery,
 };
 
@@ -38,6 +38,10 @@ pub struct WorldRules {
     /// Which loot tables and mutation scripts random loot is made with.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loot_rules: Option<LootSet>,
+    /// Whose amounts of random loot drop: how many items and pyreals, and what armor is worth.
+    /// Those of `loot_rules` where it isn't said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loot_amounts: Option<LootAmountSet>,
     /// Whether random weapons can have missile and magic defense bonuses, and casters melee
     /// defense.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -132,6 +136,15 @@ pub enum LootSet {
     Infiltration,
     #[serde(rename = "ac1999")]
     Ac1999,
+}
+
+/// Whose amounts of random loot drop. Launch's are its own generator's alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LootAmountSet {
+    #[serde(rename = "eor")]
+    EndOfRetail,
+    #[serde(rename = "infiltration")]
+    Infiltration,
 }
 
 /// The starter gear new characters are given.
@@ -558,6 +571,10 @@ impl WorldRules {
                 LootRules::Infiltration => LootSet::Infiltration,
                 LootRules::Ac1999 => LootSet::Ac1999,
             }),
+            loot_amounts: era.loot_amounts.map(|a| match a {
+                LootAmounts::EndOfRetail => LootAmountSet::EndOfRetail,
+                LootAmounts::Infiltration => LootAmountSet::Infiltration,
+            }),
             weapon_defense_bonuses: Some(era.weapon_defense_bonuses),
             starter_gear: Some(match era.starter_gear {
                 StarterGearSet::EndOfRetail => GearSet::EndOfRetail,
@@ -707,6 +724,12 @@ impl WorldRules {
                 LootSet::Infiltration => LootRules::Infiltration,
                 LootSet::Ac1999 => LootRules::Ac1999,
             };
+        }
+        if let Some(v) = self.loot_amounts {
+            r.loot_amounts = Some(match v {
+                LootAmountSet::EndOfRetail => LootAmounts::EndOfRetail,
+                LootAmountSet::Infiltration => LootAmounts::Infiltration,
+            });
         }
         if let Some(v) = self.weapon_defense_bonuses {
             r.weapon_defense_bonuses = v;
@@ -935,6 +958,27 @@ mod tests {
         r.formulas
             .insert("vitae".into(), Setting::Name("gentle".into()));
         assert!(r.check().unwrap_err().contains("vitae"));
+    }
+
+    /// Launch's amounts of loot are its own generator's, so no other world can ask for them; a
+    /// world with that generator has them whatever another of its layers says.
+    #[test]
+    fn launchs_amounts_of_loot_go_with_its_loot_tables_alone() {
+        use crate::era::{EOR, INFILTRATION, LAUNCH};
+        let of = |amounts: &str| {
+            serde_json::from_value::<WorldRules>(serde_json::json!({ "loot_amounts": amounts }))
+        };
+        assert!(of("ac1999").unwrap_err().to_string().contains("ac1999"));
+        for (name, amounts) in [
+            ("eor", LootRules::EndOfRetail),
+            ("infiltration", LootRules::Infiltration),
+        ] {
+            let r = of(name).unwrap();
+            for era in [&EOR, &INFILTRATION] {
+                assert_eq!(r.apply(era).unwrap().drop_amounts(), amounts);
+            }
+            assert_eq!(r.apply(&LAUNCH).unwrap().drop_amounts(), LootRules::Ac1999);
+        }
     }
 
     #[test]

@@ -108,25 +108,26 @@ pub fn death_loot_profile(
     if w.era.loot_rules == LootRules::Ac1999 {
         return match w.content.get_death_loot_profile(id) {
             Some(p @ DeathLootProfile::Ac1999(..)) => Some(p),
-            Some(DeathLootProfile::Ace(_)) => {
+            Some(DeathLootProfile::Ace(..)) => {
                 log::error!("ac1999 loot {id} requires a six-group profile");
                 None
             }
             None => None,
         };
     }
-    match source {
-        Some(source) => era_death_treasure(w, id, source).map(DeathLootProfile::Ace),
-        None => w
-            .content
-            .get_cached_death_treasure(id)
-            .map(DeathLootProfile::Ace),
-    }
+    let own = w.content.get_cached_death_treasure(id);
+    let rolled = match source {
+        Some(source) => era_death_treasure(w, id, source)?,
+        None => own.clone()?,
+    };
+    // A world needn't have a profile that its era rolls as another.
+    let own = own.unwrap_or_else(|| rolled.clone());
+    Some(DeathLootProfile::Ace(rolled, own))
 }
 /// Generate uninserted objects using the descriptor's explicit algorithm.
 pub fn create_death_loot(w: &mut World, profile: &DeathLootProfile) -> Vec<WorldObject> {
     match profile {
-        DeathLootProfile::Ace(p) => create_random_loot_objects(w, p),
+        DeathLootProfile::Ace(rolled, own) => roll_groups(w, rolled, own),
         DeathLootProfile::Ac1999(row, p) if w.era.loot_rules == LootRules::Ac1999 => {
             crate::source_loot::generate(w, row, p)
         }
@@ -152,6 +153,11 @@ pub fn create_container_loot(w: &mut World, profile: &DeathLootProfile) -> Vec<W
 /// then a count), plus the mundane add-on (coalesced mana or aetheria).
 // ACE: LootGenerationFactory.CreateRandomLootObjects
 pub fn create_random_loot_objects(w: &mut World, profile: &TreasureDeath) -> Vec<WorldObject> {
+    roll_groups(w, profile, profile)
+}
+
+/// [`create_random_loot_objects`] of `profile`, which the era may have made of the world's `own`.
+fn roll_groups(w: &mut World, profile: &TreasureDeath, own: &TreasureDeath) -> Vec<WorldObject> {
     // DIVERGE: an ac1999 world base rolls its death treasure from its own profiles
     // (`LootRules::Ac1999`, V466); ACE's tables make nothing.
     if w.era.loot_rules == LootRules::Ac1999 {
@@ -159,9 +165,9 @@ pub fn create_random_loot_objects(w: &mut World, profile: &TreasureDeath) -> Vec
     }
     //stopwatch.Value.Restart();
 
-    // DIVERGE: the Infiltration era rolls each group's items its own way (`LootRules`).
-    if w.era.loot_rules == LootRules::Infiltration {
-        return create_random_loot_objects_infiltration(w, profile);
+    // DIVERGE: the Infiltration era rolls each group's items its own way (`drop_amounts`).
+    if w.era.drop_amounts() == LootRules::Infiltration {
+        return create_random_loot_objects_infiltration(w, profile, own);
     }
 
     let mut loot = Vec::new();
@@ -242,11 +248,13 @@ pub fn create_random_loot_objects(w: &mut World, profile: &TreasureDeath) -> Vec
 /// mundane items), a chance of 100 drops the count ACE's does; any other chance is one roll of
 /// `NextInterval(LootQualityMod)` under it, which drops the group's minimum and then rolls again
 /// for each item up to its maximum (ClassicACE's `CreateRandomLootObjects` outside its
-/// end-of-retail ruleset). The era has no mundane add-on.
+/// end-of-retail ruleset). Loot rules with a mundane add-on roll it as often as ACE does, on the
+/// chance of mundane items in the world's `own` profile, whatever the era made of that.
 // Rules ported from ClassicACE (bDekaru), AGPL-3.0: Source/ACE.Server/Factories/LootGenerationFactory.cs
 fn create_random_loot_objects_infiltration(
     w: &mut World,
     profile: &TreasureDeath,
+    own: &TreasureDeath,
 ) -> Vec<WorldObject> {
     let mut loot = Vec::new();
     let groups = [
@@ -300,6 +308,11 @@ fn create_random_loot_objects_infiltration(
             }
         }
     }
+    if w.era.loot_rules != LootRules::Infiltration
+        && ThreadSafeRandom::next(1, 100) <= own.mundane_item_chance
+    {
+        loot.extend(try_roll_mundane_addon(w, own));
+    }
     loot
 }
 
@@ -320,7 +333,7 @@ pub fn era_death_treasure(
     dropped_by: empyrean_entity::ObjectGuid,
 ) -> Option<std::sync::Arc<TreasureDeath>> {
     use crate::dispatch::{class_of, Class};
-    if w.era.loot_rules != LootRules::Infiltration || death_treasure_id == 338 {
+    if w.era.drop_amounts() != LootRules::Infiltration || death_treasure_id == 338 {
         return w.content.get_cached_death_treasure(death_treasure_id);
     }
     let class = class_of(w, dropped_by);
@@ -347,7 +360,7 @@ pub fn era_death_treasure(
     }
 
     // mismatched high-tier chests and generators in low-level places
-    let death_treasure_id = w.era.loot_rules.moved_profile(death_treasure_id);
+    let death_treasure_id = w.era.drop_amounts().moved_profile(death_treasure_id);
     let profile = w.content.get_cached_death_treasure(death_treasure_id)?;
     if profile.treasure_type >= 1000 {
         return Some(profile);
@@ -734,7 +747,7 @@ fn create_and_mutate_wcid(
 
     match treasure_roll.item_type {
         TreasureItemType::Pyreal => {
-            mutate_coins(expect_wo(&mut wo), treasure_death, w.era.loot_rules);
+            mutate_coins(expect_wo(&mut wo), treasure_death, w.era.drop_amounts());
         }
         TreasureItemType::Gem => mutate_gem(
             w,
@@ -1231,7 +1244,7 @@ pub(crate) fn mutate_value(
         if wo.has_armor_level() {
             crate::factories::loot_generation_factory_clothing::mutate_value_armor(
                 wo,
-                w.era.loot_rules,
+                w.era.drop_amounts(),
             );
         }
 
@@ -1352,10 +1365,10 @@ const COIN_RANGES: [(i32, i32); 8] = [
 ];
 
 // ACE: LootGenerationFactory.MutateCoins
-fn mutate_coins(wo: &mut WorldObject, profile: &TreasureDeath, loot_rules: LootRules) {
-    // DIVERGE: the era's pyreal amounts (`LootRules`; ClassicACE's `coinRanges` at its
+fn mutate_coins(wo: &mut WorldObject, profile: &TreasureDeath, amounts: LootRules) {
+    // DIVERGE: the era's pyreal amounts (`drop_amounts`; ClassicACE's `coinRanges` at its
     // Infiltration ruleset).
-    let ranges = if loot_rules == LootRules::Infiltration {
+    let ranges = if amounts == LootRules::Infiltration {
         &INFILTRATION_COIN_RANGES
     } else {
         &COIN_RANGES
@@ -1553,7 +1566,7 @@ pub fn mutate_item(
 
     if roll.wcid == WeenieClassName::coinstack {
         roll.item_type = TreasureItemType::Pyreal;
-        mutate_coins(item, profile, w.era.loot_rules);
+        mutate_coins(item, profile, w.era.drop_amounts());
     } else if gem_material_chance::contains(roll.wcid) {
         roll.item_type = TreasureItemType::Gem;
         mutate_gem(w, item, profile, is_magical, &mut roll);

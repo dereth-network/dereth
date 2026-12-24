@@ -1106,7 +1106,7 @@ fn generate_treasure_olthoi(
         return;
     };
 
-    let empyrean_content::loot::DeathLootProfile::Ace(death_treasure) = death_treasure else {
+    let empyrean_content::loot::DeathLootProfile::Ace(death_treasure, _) = death_treasure else {
         return;
     };
     let Some(slag) = loot_generation_factory_roll_slag(w, &death_treasure) else {
