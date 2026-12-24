@@ -640,15 +640,19 @@ pub fn create_corpse(
 
         let location = obj(w, this).location();
         for item in loot {
+            let mut at = location.expect("NullReferenceException: new Position(Location)");
+            // DIVERGE: A creature without a corpse can drop a vessel below the floor (V-ground-loot).
+            if let Some(height) =
+                crate::world_objects::world_object_decay::monster_loot_clearance(w, obj(w, item))
+            {
+                at.position_z += height;
+            }
             let o = obj_mut(w, item);
             if !o.quest().unwrap_or_default().is_empty() {
                 // if the item has a Quest string, make the creature a "generator" of the item so that the pickup action applies the quest.
                 o.set_generator_id(Some(this.full()));
             }
-            // `item.Location = new Position(Location);` (a null Location throws in ACE)
-            o.set_location(Some(
-                location.expect("NullReferenceException: new Position(Location)"),
-            ));
+            o.set_location(Some(at));
             landblock_manager_add_object(w, item);
         }
         return;

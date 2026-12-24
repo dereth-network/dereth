@@ -314,7 +314,7 @@ pub fn distance_2d_squared(a: &PPosition, p: &PPosition) -> f32 {
 }
 
 /// Collision geometry for a setup id: a test's synthetic setup, else the dat's.
-fn setup_geometry(w: &World, data_did: u32) -> Option<Arc<SetupGeometry>> {
+pub(crate) fn setup_geometry(w: &World, data_did: u32) -> Option<Arc<SetupGeometry>> {
     if let Some(g) = w.phys_ext.synthetic_setups.get(&data_did) {
         return Some(Arc::clone(g));
     }

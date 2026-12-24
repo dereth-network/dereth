@@ -2591,6 +2591,80 @@ mod launch_death_rules {
         }
     }
 
+    /// Divergence: V-ground-loot
+    /// A creature can drop loot straight to the floor without leaving a corpse.
+    #[test]
+    fn a_low_centered_item_dropped_directly_clears_the_floor() {
+        use empyrean_entity::enums::DestinationType;
+
+        for era in [EraId::Launch, EraId::Eor] {
+            for offset in [-0.5, 0.0] {
+                let mut h = H::new();
+                h.w.era = era.rules();
+                h.creature(Class::Creature, MONSTER, "Elemental", 100);
+                h.o_mut(MONSTER).set_level(Some(1));
+                h.o_mut(MONSTER).set_no_corpse(true);
+                h.o_mut(MONSTER).set_property(PropertyInt::ItemsCapacity, 1);
+                h.place(MONSTER);
+                let floor = h.o(MONSTER).location().unwrap().position_z;
+                let setup = land::TEST_SETUP + 1;
+                let mut geometry = land::test_setup_geometry();
+                geometry.spheres[0].center.z = offset;
+                empyrean_world::physics::phys_ext::register_setup(&mut h.w, setup, geometry);
+                let loot = h.item(0x8000_0200, "Cup", ItemType::Gem, 10);
+                let item = h.o_mut(loot);
+                item.set_property(PropertyDataId::Setup, setup);
+                item.set_obj_scale(Some(0.33));
+                item.wo.world_object.destination_type = DestinationType::Treasure;
+                assert!(creature_death::container_try_add_to_inventory(
+                    &mut h.w, MONSTER, loot
+                ));
+
+                creature_death::create_corpse(&mut h.w, MONSTER, None, false);
+                assert!(h.find_corpse().is_none());
+                assert!(h.o(loot).current_landblock.is_some());
+                let height = h.o(loot).location().unwrap().position_z - floor;
+                if offset < 0.0 {
+                    assert!(height >= -offset, "center below the floor at {height}");
+                } else {
+                    // The flat ground raises the scaled sphere to its resting height.
+                    assert!((height - 0.33 * (0.5 - offset)).abs() < 0.001, "{height}");
+                }
+            }
+        }
+    }
+
+    /// Loot whose first collision sphere hangs below its origin still starts above the floor.
+    #[test]
+    fn a_launch_monster_leaves_even_low_centered_loot_on_the_ground() {
+        let mut h = H::new();
+        h.w.era = EraId::Launch.rules();
+        h.creature(Class::Creature, MONSTER, "Drudge", 100);
+        h.o_mut(MONSTER).set_level(Some(1));
+        h.place(MONSTER);
+        creature_death::create_corpse(&mut h.w, MONSTER, None, false);
+        let corpse = h.find_corpse().unwrap();
+        let floor = h.o(corpse).location().unwrap().position_z;
+
+        let setup = land::TEST_SETUP + 1;
+        let mut geometry = land::test_setup_geometry();
+        geometry.spheres[0].center.z = -0.125;
+        empyrean_world::physics::phys_ext::register_setup(&mut h.w, setup, geometry);
+        let loot = h.item(0x8000_0200, "Jug", ItemType::Gem, 10);
+        h.o_mut(loot).set_property(PropertyDataId::Setup, setup);
+        h.o_mut(loot).set_obj_scale(Some(0.1));
+        assert!(creature_death::container_try_add_to_inventory(
+            &mut h.w, corpse, loot
+        ));
+        world_object_decay::decay(&mut h.w, corpse, TimeSpan::from_seconds(90.0));
+        assert!(h.o(loot).current_landblock.is_some());
+        let height = h.o(loot).location().unwrap().position_z - floor;
+        assert!(
+            height >= 0.125,
+            "unscaled center below the floor at {height}"
+        );
+    }
+
     /// Before June 2000 a monster's corpse was its killer's for its first 15 seconds, then
     /// anyone's; at the end of retail it is the killer's until half its time is left.
     #[test]

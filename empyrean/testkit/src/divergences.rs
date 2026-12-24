@@ -4230,6 +4230,7 @@ pub static DIVERGENCES: &[Divergence] = &[
         headline: "In Launch, monster corpses lie 90 seconds, locked 15, and leave their loot \
                    behind; empty corpses last their full time.",
         tests: "`empyrean-world::all::players::death_xp::launch_death_rules::launch_monster_corpses_lie_ninety_seconds_and_leave_their_loot`; \
+                `empyrean-world::all::players::death_xp::launch_death_rules::a_launch_monster_leaves_even_low_centered_loot_on_the_ground`; \
                 `empyrean-world::all::players::death_xp::launch_death_rules::a_launch_monster_corpse_is_its_killers_for_fifteen_seconds`; \
                 `empyrean-world::all::players::death_xp::launch_death_rules::launch_empty_corpses_last_their_full_time`",
     },
@@ -5425,6 +5426,13 @@ pub static DIVERGENCES: &[Divergence] = &[
                    keep that.",
         tests: "`empyrean-world::all::magic::spell_effects::drain_resistance::*`, \
                 `empyrean-common::lib::era::tests::the_end_of_retail_and_new_dereth_count_drain_resistance_after_the_cap`",
+    },
+    Divergence {
+        id: "V-ground-loot",
+        kind: "fix",
+        headline: "When a monster leaves no corpse, its loot clears the floor even if the center \
+                   of its collision sphere lies below its origin.",
+        tests: "`empyrean-world::all::players::death_xp::launch_death_rules::a_low_centered_item_dropped_directly_clears_the_floor`",
     },
     Divergence {
         id: "V-hotspot-without-a-cycle-hits-once",

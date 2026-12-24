@@ -209,10 +209,8 @@ pub fn decay(w: &mut World, this: ObjectGuid, elapsed: TimeSpan) {
     // If this is a player corpse, puke out the corpses contents onto the landblock
     // DIVERGE: and a monster corpse's too before its loot decayed with it
     // (`EraFormulas::monster_corpses`, V476).
-    if is_corpse
-        && (!corpse::fields(w, this).is_monster
-            || w.era.formulas.monster_corpses.loot_left_behind())
-    {
+    let monster = is_corpse && corpse::fields(w, this).is_monster;
+    if is_corpse && (!monster || w.era.formulas.monster_corpses.loot_left_behind()) {
         let inventory_guids: Vec<ObjectGuid> =
             container::inventory(obj(w, this)).keys().copied().collect();
 
@@ -226,8 +224,7 @@ pub fn decay(w: &mut World, this: ObjectGuid, elapsed: TimeSpan) {
                         .location()
                         .expect("ACE: corpse.Location is null (NullReferenceException)"),
                 );
-                let obj_scale = obj(w, item).obj_scale().unwrap_or(1.0);
-                location.position_z += 0.05 * obj_scale;
+                location.position_z += drop_height(w, obj(w, item), monster);
                 let item_obj = obj_mut(w, item);
                 item_obj.set_location(Some(location));
                 item_obj.set_placement(Some(Placement::Resting)); // This is needed to make items lay flat on the ground.
@@ -275,6 +272,27 @@ pub fn decay(w: &mut World, this: ObjectGuid, elapsed: TimeSpan) {
     } else {
         destroy(w, this);
     }
+}
+
+fn drop_height(w: &World, item: &WorldObject, monster: bool) -> f32 {
+    if monster {
+        if let Some(height) = monster_loot_clearance(w, item) {
+            return height;
+        }
+    }
+    0.05 * item.obj_scale().unwrap_or(1.0)
+}
+
+/// A jug's first sphere hangs below its origin. Room selection uses the unscaled
+/// center, then placement checks the scaled sphere. Start both above the floor.
+pub(super) fn monster_loot_clearance(w: &World, item: &WorldObject) -> Option<f32> {
+    let geometry = crate::physics::phys_ext::setup_geometry(w, item.setup_table_id())?;
+    let sphere = geometry
+        .path_spheres()
+        .first()
+        .filter(|s| s.center.z < 0.0)?;
+    let scale = item.obj_scale().unwrap_or(1.0);
+    Some((0.05 * scale - sphere.center.z).max((sphere.radius - sphere.center.z) * scale))
 }
 
 /// `Destroy()` (`WorldObject.cs`; defaults `raiseNotifyOfDestructionEvent = true`,
