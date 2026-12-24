@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use dereth_primitives::LocalTime;
 
 use crate::blob::{BlobState, NetBlob, NetBlobId};
-use crate::wire::Fragment;
+use crate::wire::{Fragment, MAX_FRAG_DATA};
 
 /// An entry is stale after 5 seconds.
 pub const EPH_INFO_TIMEOUT: f64 = 5.0;
@@ -26,7 +26,8 @@ pub const EPH_INFO_TIMEOUT: f64 = 5.0;
 pub const EPH_FLUSH_INTERVAL: f64 = 5.0;
 
 /// The most messages one connection reassembles at once. A fragment that would begin a further
-/// one past this is dropped; a message already under way still finishes. Set far above the most
+/// one past this is dropped; a message already under way still finishes, and one that is whole in
+/// one fragment still arrives. Set far above the most
 /// any recorded session reassembled at once, so ordinary play never meets it.
 pub const MAX_WAITING_BLOBS: usize = 1024;
 
@@ -225,13 +226,14 @@ impl Indicator {
 
         // Keep one connection's reassembly bounded. A fragment that would begin a further message
         // past [`MAX_WAITING_BLOBS`], or grow the held bytes past [`MAX_WAITING_BYTES`], is dropped
-        // -- unless it is the fragment that finishes a message already under way, which always goes
-        // on, so that ordinary multi-fragment messages still complete.
+        // -- unless it is the fragment that finishes its message, which always goes on: the last of
+        // one already under way, or a message whole in this one fragment, which never waits at all.
         let adds = frag.payload.len();
-        let finishes = self
-            .waiting_blobs
-            .get(&key)
-            .is_some_and(|b| b.c_max_fragments != 0 && b.num_fragments + 1 == b.c_max_fragments);
+        let h = &frag.header;
+        let finishes = self.waiting_blobs.get(&key).map_or(
+            h.num_frags == 1 && h.blob_num == 0 && adds <= MAX_FRAG_DATA,
+            |b| b.c_max_fragments != 0 && b.num_fragments + 1 == b.c_max_fragments,
+        );
         if !finishes {
             if !self.waiting_blobs.contains_key(&key)
                 && self.waiting_blobs.len() >= MAX_WAITING_BLOBS
@@ -556,8 +558,9 @@ mod tests {
     }
 
     /// However many messages a connection half-receives and never finishes, the number it keeps and
-    /// the bytes it holds for them stay within the limits; and a message already under way still
-    /// finishes once its last fragment arrives, even with the reassembler full.
+    /// the bytes it holds for them stay within the limits; and with the reassembler full a message
+    /// already under way still finishes once its last fragment arrives, and a message whole in one
+    /// fragment still arrives.
     #[test]
     fn half_received_messages_stay_within_the_limits_and_those_under_way_still_finish() {
         let mut ind = Indicator::new();
@@ -585,6 +588,19 @@ mod tests {
         }
         // Each kept message holds exactly its one fragment's bytes: nothing is reserved for offsets.
         assert_eq!(ind.half_received_bytes(), ind.waiting_blob_count() * 448);
+
+        // A message whole in one fragment arrives with the reassembler full, and takes no place.
+        assert_eq!(ind.waiting_blob_count(), MAX_WAITING_BLOBS);
+        let whole = NetBlobId(0x0300_0000_2000_0000);
+        let done = ind.check_in_packet(&[frag(whole, 1, 0, vec![7; 12])], 1, t);
+        assert_eq!(done.len(), 1, "a message in one piece arrives");
+        assert_eq!((done[0].id, done[0].payload.len()), (whole, 12));
+        // One that says it is, but whose piece is past its end, is no message and takes none either.
+        let broken = NetBlobId(0x0300_0000_2000_0001);
+        assert!(ind
+            .check_in_packet(&[frag(broken, 1, 3, vec![7; 12])], 1, t)
+            .is_empty());
+        assert_eq!(ind.waiting_blob_count(), MAX_WAITING_BLOBS);
 
         // The message under way finishes past the limits.
         let done = ind.check_in_packet(&[frag(keep, 2, 1, vec![6; 8])], 1, t);
