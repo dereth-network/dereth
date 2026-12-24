@@ -1571,8 +1571,8 @@ fn offset_between(from: &Position, to: &Position) -> Vector3 {
 }
 
 /// Not ACE's (retail captures, V550): sweeps the server's body (just stepped) to the player's
-/// report through the world's collision (a body in the air takes it unswept), as the body steps:
-/// in pieces of at most [`SWEEP_PIECE`] across, each lifted onto the ground the last one stood on
+/// report through the world's collision (a body in the air or in no cell takes it unswept), as the
+/// body steps: in pieces of at most [`SWEEP_PIECE`] across, each lifted onto the ground the last one stood on
 /// (its contact plane, where walkable), the transition finding the ground on the way. A sweep aimed straight across at
 /// a report's height runs into a sloped or raised surface it would step along. Answers nothing when
 /// the sweep reaches the report, else where it stopped (where the body is when it cannot be made:
@@ -1590,10 +1590,11 @@ fn sweep_to(w: &mut World, h: PhysHandle, report: &Position) -> Option<PPosition
         return None;
     }
     // a body in the air (jumping, falling) takes the report: the sweep follows the ground, and the
-    // client's arc and the server's part by more than its reach up or down
+    // client's arc and the server's part by more than its reach up or down. So does one that has
+    // left every cell: no sweep starts from there, and the report is what puts it back, as in ACE
     if w.physics
         .get(h)
-        .is_some_and(|o| !o.transient_state.in_contact())
+        .is_some_and(|o| o.cell.is_none() || !o.transient_state.in_contact())
     {
         return None;
     }

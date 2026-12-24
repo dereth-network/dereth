@@ -679,6 +679,38 @@ fn with_server_movement_a_report_floating_high_above_the_ground_is_snapped_back(
     assert!(sent_opcodes().contains(&UPDATE_POSITION));
 }
 
+/// With the server's own movement (V550) a player whose body has left every cell is kept, and its
+/// next report puts it back in the world, as in ACE, whether it fell out or walked out with the
+/// ground still under it.
+#[test]
+fn a_player_whose_body_is_in_no_cell_is_put_back_by_the_next_report() {
+    for on_the_ground in [false, true] {
+        let mut w = world();
+        let h = body(&w);
+        w.physics.remove_shadows_from_cells(h);
+        w.physics.leave_cell(h);
+        phys_ext::sync_cell(&mut w, h);
+        assert_eq!(phys_ext::cur_cell(&w, h), None);
+        let own = w.physics.get_mut(h).expect("the body");
+        own.transient_state.set_contact(on_the_ground);
+        own.set_on_walkable(on_the_ground);
+        w.now.portal_year_ticks += 0.2;
+        player_tick::player_update_object_physics(&mut w, g());
+        assert!(!obj(&w).wo.world_object.is_destroyed, "it is kept");
+
+        w.now.portal_year_ticks += 0.2;
+        let report = outdoor(HOME, 101.0, 100.0, 20.0);
+        player_tick::update_player_position(&mut w, g(), report, false);
+        let own = w.physics.get(h).expect("the body");
+        assert!(
+            own.cell.is_some(),
+            "on the ground {on_the_ground}: in no cell yet"
+        );
+        assert_eq!(phys_ext::cur_cell(&w, h), own.cell);
+        assert!((own.position.frame.origin.x - 101.0).abs() < 0.05);
+    }
+}
+
 /// `SyncLocationWithPhysics` copies the body's position; its landblock test shifts the wrong way
 /// (ACE-BUG), so it answers true for a player that has not changed landblock.
 #[test]

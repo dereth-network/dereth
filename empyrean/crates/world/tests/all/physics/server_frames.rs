@@ -8,13 +8,15 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use dereth_assets::geometry::AnimFrame;
 use dereth_assets::motion::{AnimData, MotionData};
 use dereth_assets::{Animation, MotionTable};
-use dereth_physics::geom::Sphere;
-use dereth_physics::{PhysHandle, SetupGeometry};
-use dereth_primitives::{DataId, Frame, LocalTime, Quat, Vec3};
+use dereth_physics::geom::bsp::{BspNode, BspNodeKind, BspTree};
+use dereth_physics::geom::{Plane, Sphere};
+use dereth_physics::{EnvCellGeometry, PhysHandle, SetupGeometry, StaticLandSource};
+use dereth_primitives::{CellId, DataId, Frame, LocalTime, Quat, Vec3};
 use empyrean_common::clock::{ClockSnapshot, VirtualClock};
 use empyrean_common::dotnet::DotNetDict;
 use empyrean_common::not_ported::take_local;
@@ -56,6 +58,9 @@ const MIN_QUANTUM: f64 = 1.0 / 30.0;
 /// The run cycle's speed and the turn's rate (about 200 degrees a second).
 const RUN_VELOCITY: f32 = 4.0;
 const TURN_OMEGA: f32 = -3.49;
+
+/// The room with no floor, in the monster's landblock.
+const ROOM: CellId = CellId(0xA9B4_0100);
 
 fn anim() -> AnimData {
     AnimData {
@@ -471,5 +476,65 @@ fn the_tyrants_move_to_arrives_sooner_stepped_in_frames_than_once_a_tick() {
         gained / 5.0 >= 0.3,
         "{:.3} s sooner on average",
         gained / 5.0
+    );
+}
+
+/// Land with, in the monster's landblock, one closed room that has no floor: it holds every point
+/// over 100 m up, and there is no room under it.
+fn land_with_a_room_with_no_floor() -> StaticLandSource {
+    let mut land = StaticLandSource::linear();
+    land.add_flat_block(dereth_primitives::LandblockId(0xA9B4), 10);
+    let inside = BspTree {
+        nodes: vec![BspNode {
+            sphere: Sphere::new(Vec3::new(80.0, 80.0, 100.0), 200.0),
+            splitting_plane: Plane {
+                normal: Vec3::new(0.0, 0.0, 1.0),
+                d: -100.0,
+            },
+            pos_child: None,
+            neg_child: None,
+            kind: BspNodeKind::Node,
+            in_polys: Vec::new(),
+        }],
+        polygons: Vec::new().into(),
+    };
+    land.add_cell(EnvCellGeometry {
+        id: ROOM,
+        cell_bsp: Some(Arc::new(inside)),
+        holds_without_portals: true,
+        ..EnvCellGeometry::default()
+    });
+    land
+}
+
+/// ACE: WorldObject.UpdateObjectPhysics
+///
+/// A monster whose step takes it out of every room is destroyed by that update, as ACE does with
+/// whatever that update steps (`if (PhysicsObj.CurCell == null) Destroy()`), and doesn't hang
+/// under the room for good.
+#[test]
+fn a_monster_that_falls_out_of_every_room_is_destroyed() {
+    let mut w = world();
+    phys_ext::use_land_source(&mut w, Arc::new(land_with_a_room_with_no_floor()));
+    phys_ext::register_setup(&mut w, SETUP, tyrant());
+    phys_ext::load_landblock(&mut w, 0xA9B4);
+    let h = monster_at(&mut w, 80.0, 80.0);
+    let inside = dereth_primitives::Position::new(
+        ROOM,
+        Frame::new(Vec3::new(80.0, 80.0, 105.0), Quat::IDENTITY),
+    );
+    assert!(phys_ext::set_position(&mut w, h, &inside));
+    assert_eq!(phys_ext::cur_cell(&w, h), Some(ROOM));
+
+    for _ in 0..60 {
+        w.now.portal_year_ticks += 0.05;
+        lm::tick_bodies(&mut w);
+    }
+    assert!(
+        w.objects
+            .get(MONSTER)
+            .is_none_or(|o| o.wo.world_object.is_destroyed),
+        "still there 3 s later, at {:?}",
+        phys_ext::position(&w, h).map(|p| p.frame.origin)
     );
 }

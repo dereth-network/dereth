@@ -4837,7 +4837,8 @@ pub static DIVERGENCES: &[Divergence] = &[
                    whose report it cannot reach (options turn each of these off); movement \
                    reports that are not numbers are ignored. Running stops through a teleport \
                    even if more movement arrives before the player materializes.",
-        tests: "`empyrean-testkit::all::combat::player_combat::a_report_during_the_run_to_an_attacked_creature_is_not_swept_against_it`, \
+        tests: "`empyrean-world::all::movement::player_movement::a_player_whose_body_is_in_no_cell_is_put_back_by_the_next_report`, \
+                `empyrean-testkit::all::combat::player_combat::a_report_during_the_run_to_an_attacked_creature_is_not_swept_against_it`, \
                 `empyrean-world::all::movement::player_movement::with_server_movement_a_climb_up_a_steep_hillside_is_not_snapped_back`, \
                 `empyrean-world::all::movement::player_movement::with_server_movement_a_report_floating_high_above_the_ground_is_snapped_back`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::others_get_where_the_server_has_moved_a_running_player_each_second`, \
@@ -5307,8 +5308,11 @@ pub static DIVERGENCES: &[Divergence] = &[
         id: "V594",
         kind: "retail",
         headline: "Monsters' bodies move in frames of about 47 ms, as the client steps its own \
-                   physics, not once per 0.2 s tick.",
-        tests: "`empyrean-world::all::physics::server_frames::a_creature_on_a_1_64_s_wake_steps_every_third_wake_by_the_time_that_passed`, \
+                   physics, not once per 0.2 s tick. A monster that falls out of every room is \
+                   destroyed in that update; ACE steps an awake one elsewhere without looking, \
+                   and it stays out of reach.",
+        tests: "`empyrean-world::all::physics::server_frames::a_monster_that_falls_out_of_every_room_is_destroyed`, \
+                `empyrean-world::all::physics::server_frames::a_creature_on_a_1_64_s_wake_steps_every_third_wake_by_the_time_that_passed`, \
                 `empyrean-world::all::physics::server_frames::a_late_second_wake_past_1_30_s_steps_the_body_by_the_time_that_passed`, \
                 `empyrean-world::all::physics::server_frames::a_world_loop_running_every_millisecond_lands_frames_about_47_ms_apart`, \
                 `empyrean-world::all::physics::server_frames::a_long_gap_between_frames_is_cut_into_0_2_s_steps`, \
