@@ -15,6 +15,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ## Unreleased
 
 - Fixed loot falling through the floor from monsters that leave no corpse.
+- Fixed `verify-skill-credits` miscounting on worlds that aren't at the end of retail.
 
 ## 0.6.3 (2026-12-24)
 

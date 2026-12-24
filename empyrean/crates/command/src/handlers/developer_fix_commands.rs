@@ -758,7 +758,10 @@ pub fn handle_verify_skill_credits(
 
         let start_credits: i32 = heritage_group.skill_credits.cs_cast();
 
-        let level_credits = get_additional_credits(offline(w, player).level().unwrap_or(1));
+        let level_credits = get_additional_credits(
+            &w.dats.portal_dat().xp_table().level_credits,
+            offline(w, player).level().unwrap_or(1),
+        );
 
         let mut quest_credits = 0;
 
@@ -919,67 +922,16 @@ pub fn handle_verify_skill_credits(
 }
 
 // ACE: DeveloperFixCommands.GetAdditionalCredits
-/// The skill credits earned by reaching `level` (the last `AdditionalCredits` entry at or below it).
+/// The skill credits a character has earned by reaching `level`, by a table that says what each
+/// level gives.
+///
+/// Not ACE's (V-skill-credits-by-the-world): ACE counts by a list of its own, the end of retail's.
 #[must_use]
-pub fn get_additional_credits(level: i32) -> i32 {
-    for &(key, value) in ADDITIONAL_CREDITS.iter().rev() {
-        if level >= key {
-            return value;
-        }
-    }
-
-    0
+pub fn get_additional_credits(level_credits: &[u32], level: i32) -> i32 {
+    let level = usize::try_from(level).unwrap_or(0);
+    let earned: u32 = level_credits.iter().take(level + 1).sum();
+    earned.cs_cast()
 }
-
-/// `AdditionalCredits`: level => total additional credits (a static `SortedDictionary`).
-pub const ADDITIONAL_CREDITS: [(i32, i32); 46] = [
-    (2, 1),
-    (3, 2),
-    (4, 3),
-    (5, 4),
-    (6, 5),
-    (7, 6),
-    (8, 7),
-    (9, 8),
-    (10, 9),
-    (12, 10),
-    (14, 11),
-    (16, 12),
-    (18, 13),
-    (20, 14),
-    (23, 15),
-    (26, 16),
-    (29, 17),
-    (32, 18),
-    (35, 19),
-    (40, 20),
-    (45, 21),
-    (50, 22),
-    (55, 23),
-    (60, 24),
-    (65, 25),
-    (70, 26),
-    (75, 27),
-    (80, 28),
-    (85, 29),
-    (90, 30),
-    (95, 31),
-    (100, 32),
-    (105, 33),
-    (110, 34),
-    (115, 35),
-    (120, 36),
-    (125, 37),
-    (130, 38),
-    (140, 39),
-    (150, 40),
-    (160, 41),
-    (180, 42),
-    (200, 43),
-    (225, 44),
-    (250, 45),
-    (275, 46),
-];
 
 // ACE: DeveloperFixCommands.UntrainSkills
 /// This method is only required in the rare situation when the amount of available skill credits

@@ -5470,6 +5470,14 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-command::all::commands::empyrean_commands::resetproperty_puts_a_changed_property_back_to_its_default_at_once`",
     },
     Divergence {
+        id: "V-skill-credits-by-the-world",
+        kind: "fix",
+        headline: "The skill credit check counts what each level gives by the world's own table, \
+                   where ACE always counts by the end of retail's.",
+        tests: "`empyrean-command::all::commands::fix_and_account_commands::verify_skill_credits_counts_by_the_worlds_own_levels`, \
+                `empyrean-command::all::commands::playtest_character::real::the_end_of_retails_levels_give_the_credits_ace_lists`",
+    },
+    Divergence {
         id: "V-stamina-and-mana-drain-share",
         kind: "retail",
         headline: "Drain Stamina and Drain Mana Other I to III take 25% of the target's pool, as \

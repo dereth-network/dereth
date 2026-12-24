@@ -307,11 +307,20 @@ fn contains_ordinal_ignore_case_as_net() {
 
 #[test]
 fn additional_credits_match_ace() {
+    // What each level gives at the end of retail.
+    let gives = (2..=10)
+        .chain([12, 14, 16, 18, 20, 23, 26, 29, 32, 35])
+        .chain((40..=130).step_by(5))
+        .chain([140, 150, 160, 180, 200, 225, 250, 275]);
+    let mut table = vec![0; 276];
+    for level in gives {
+        table[level] = 1;
+    }
     let file = vectors::load_named("commands", "fix_additional_credits");
     for case in &file.cases {
         let level = i32::try_from(i64_of(&case.input["level"]).unwrap()).unwrap();
         assert_eq!(
-            i64::from(dfc::get_additional_credits(level)),
+            i64::from(dfc::get_additional_credits(&table, level)),
             i64_of(&case.output).unwrap(),
             "{level}"
         );

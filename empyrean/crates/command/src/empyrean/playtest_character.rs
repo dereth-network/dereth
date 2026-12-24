@@ -7,7 +7,8 @@
 //! budget for the level (`dereth_progression`), so its experience and credits are those a player
 //! of that level earned and every rank is one that experience bought. Before anything is written
 //! the character is checked as the `verify-xp` and `verify-skill-credits` console commands check
-//! a player, without skipping administrators, and refused if anything fails. Its gear is loot of
+//! a player (its credits by the world's own table of levels), without skipping administrators, and
+//! refused if anything fails. Its gear is loot of
 //! the tier it would hunt at (or the tier where it plays, when that is higher), each slot rolled
 //! on its own until it can wear and wield it, or filled with a chosen item. An item of its kit
 //! the world lacks is left out, and what the server says it made names it. What it carries must
@@ -45,9 +46,7 @@ use crate::command_handler_attribute::CommandHandlerAttribute;
 use crate::command_handler_flag::CommandHandlerFlag;
 use crate::command_handler_info::CommandHandlerInfo;
 use crate::handlers::command_handler_helper::{write_output_error, write_output_info};
-use crate::handlers::developer_fix_commands::{
-    get_additional_credits, get_heritage_aug, AUGMENTATION_DEVICES,
-};
+use crate::handlers::developer_fix_commands::{get_heritage_aug, AUGMENTATION_DEVICES};
 use empyrean_entity::enums::{AccessLevel, ChatMessageType, HeritageGroup, PropertyInstanceId};
 use empyrean_net::SessionId;
 use empyrean_store::adapter::BiotaConverter;
@@ -280,9 +279,9 @@ pub fn sheet_of(w: &World, player: &Biota) -> Sheet {
     }
 }
 
-/// Check `player` as a legitimate character: everything [`dereth_progression::check()`] finds,
-/// and the skill credits `verify-skill-credits` expects of its level, with what its character
-/// record's quests add (as the database holds the record).
+/// Check `player` as a legitimate character: everything [`dereth_progression::check()`] finds, by
+/// the world's own tables (the levels of an early month give other skill credits than those of the
+/// end of retail), with what its character record's quests add (as the database holds the record).
 ///
 /// # Errors
 /// What was found.
@@ -329,25 +328,11 @@ pub fn sheet_with(w: &World, player: &Biota, record: Option<&Character>) -> Shee
 }
 
 fn verify_sheet(w: &World, sheet: Sheet) -> Result<(), String> {
-    let mut found: Vec<String> = with_tables(w, |t| check(&t, &sheet))
+    let found: Vec<String> = with_tables(w, |t| check(&t, &sheet))
         .into_iter()
         .filter(|f| !f.warning)
         .map(|f| f.text)
         .collect();
-    let creation = with_tables(w, |t| {
-        t.chargen
-            .heritage_groups
-            .get(&sheet.heritage)
-            .map_or(0, |h| i32::try_from(h.skill_credits).unwrap_or(0))
-    });
-    let level = i32::try_from(sheet.level).unwrap_or(0);
-    let expected = creation + get_additional_credits(level) + sheet.quest_credits;
-    if sheet.total_credits != expected {
-        found.push(format!(
-            "It should have {expected} total skill credits, but has {}.",
-            sheet.total_credits
-        ));
-    }
     if found.is_empty() {
         Ok(())
     } else {
