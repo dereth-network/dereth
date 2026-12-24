@@ -5556,6 +5556,13 @@ pub static DIVERGENCES: &[Divergence] = &[
         tests: "`empyrean-world::all::content::crafting::a_world_can_give_tinkering_its_first_smaller_effects`",
     },
     Divergence {
+        id: "V-gearcraft-augmentation",
+        kind: "era",
+        headline: "An augmentation gem can specialize Gearcraft, once, as one of 2010 did. ACE has no \
+                   such kind of gem, and no item of its data is one.",
+        tests: "`empyrean-testkit::all::interactions::heritage_skills::the_gearcraft_gem_specializes_a_trained_gearcraft_once`",
+    },
+    Divergence {
         id: "V-ground-loot",
         kind: "fix",
         headline: "When a monster leaves no corpse, its loot clears the floor even if the center \
@@ -5648,6 +5655,20 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::world::server_properties::an_operators_change_is_one_row_and_reset_deletes_it`, \
                 `empyrean-world::all::world::server_properties::the_first_start_deletes_stored_defaults_and_lists_the_rest`, \
                 `empyrean-command::all::commands::empyrean_commands::resetproperty_puts_a_changed_property_back_to_its_default_at_once`",
+    },
+    Divergence {
+        id: "V-second-heritage-skills",
+        kind: "era",
+        headline: "A world's rows can give a heritage a second set of free skills, which an NPC swaps \
+                   a character to and back, with what it spent on them returned. ACE has the NPC's \
+                   action and does nothing on it; without such rows neither does Empyrean.",
+        tests: "`empyrean-testkit::all::interactions::heritage_skills::a_swap_gives_the_second_set_and_a_swap_back_leaves_everything_as_it_was`, \
+                `empyrean-testkit::all::interactions::heritage_skills::a_swap_returns_what_was_spent_on_the_skills_of_either_set_and_on_no_other`, \
+                `empyrean-testkit::all::interactions::heritage_skills::a_reset_after_a_swap_keeps_the_second_sets_skills_and_lowers_the_first_sets`, \
+                `empyrean-testkit::all::interactions::heritage_skills::a_world_without_second_sets_or_with_consolidated_weapon_skills_swaps_nothing`, \
+                `empyrean-command::all::commands::fix_and_account_commands::verify_skill_credits_takes_the_second_heritage_sets_skills_as_free`, \
+                `empyrean-world::all::inventory::world_migrations::a_character_on_the_second_set_has_that_sets_skills_taken_back_and_the_first_sets_refunded`, \
+                `empyrean-world::all::world::served_layer::a_heritages_second_set_is_no_part_of_the_creation_table_served`",
     },
     Divergence {
         id: "V-skill-bonus-of-damage-rolled",

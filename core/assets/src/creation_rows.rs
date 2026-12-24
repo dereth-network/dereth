@@ -19,6 +19,8 @@
 //! skill = "Dagger"                 # a skill the heritage starts with, and its costs
 //! trained_cost = 2
 //! specialized_cost = 6             # a skill new to the heritage gives both; remove = true
+//! second = true                    # of the heritage's second set, which a server swaps for the
+//!                                  # skills it starts with; no table a client reads holds it
 //!
 //! [[heritage-template]]
 //! heritage = "Aluvian"
@@ -71,15 +73,36 @@ pub struct HeritageRow {
     pub remove: bool,
 }
 
-/// `[[heritage-skill]]`: a skill a heritage starts with, and its costs.
+/// `[[heritage-skill]]`: a skill a heritage starts with, and its costs; or one of its second set.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HeritageSkillRow {
     pub heritage: String,
     pub skill: String,
     pub trained_cost: Option<i32>,
     pub specialized_cost: Option<i32>,
+    /// Whether the skill is of the heritage's second set ([`CharGen::second_skills`]).
+    pub second: bool,
     pub remove: bool,
 }
+
+/// The heritages' second sets: by a heritage's key, its skills with their costs to train and to
+/// specialize.
+pub type SecondSkills = BTreeMap<u32, Vec<(u32, i32, i32)>>;
+
+/// The skills Heavy, Light, Finesse and Missile Weapons replaced, by their keys ([`key_of`]). A
+/// later skill table doesn't name them, and a second set still does.
+const FORMER_WEAPON_SKILLS: [(&str, u32); 10] = [
+    ("axe", 1),
+    ("bow", 2),
+    ("crossbow", 3),
+    ("dagger", 4),
+    ("mace", 5),
+    ("spear", 9),
+    ("staff", 10),
+    ("sword", 11),
+    ("thrownweapons", 12),
+    ("unarmedcombat", 13),
+];
 
 /// `[[heritage-template]]`: one of a heritage's templates.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -157,7 +180,13 @@ impl CreationRow {
         let keys: &[&str] = match kind {
             "starter-area" => &["name", "heritages", "at"],
             "heritage" => &["heritage", "attribute_credits", "skill_credits"],
-            "heritage-skill" => &["heritage", "skill", "trained_cost", "specialized_cost"],
+            "heritage-skill" => &[
+                "heritage",
+                "skill",
+                "trained_cost",
+                "specialized_cost",
+                "second",
+            ],
             "heritage-template" => &[
                 "heritage",
                 "name",
@@ -206,6 +235,11 @@ impl CreationRow {
                 skill: need("skill")?,
                 trained_cost: cost("trained_cost")?,
                 specialized_cost: cost("specialized_cost")?,
+                second: match get("second") {
+                    None => false,
+                    Some(toml::Value::Boolean(true)) => true,
+                    Some(_) => return Err(format!("a {kind}'s second is true, or left out")),
+                },
                 remove,
             }),
             _ => {
@@ -256,8 +290,9 @@ impl CreationRow {
 
     /// Each field the row sets, as the item two rows can both set and its value: the item names
     /// what it is of (`starter-area <name>`, `heritage <heritage>`, `heritage-skill <heritage>
-    /// <skill number>`, `heritage-template <heritage> <name>`, the names as [`key_of`] keys them)
-    /// and ends in the field.
+    /// <skill number>`, with `second` before the number for one of the second set,
+    /// `heritage-template <heritage> <name>`, the names as [`key_of`] keys them) and ends in the
+    /// field.
     ///
     /// # Errors
     /// A heritage `cg` lacks, or a skill `skill` does not know.
@@ -290,21 +325,22 @@ impl CreationRow {
             }
             Self::HeritageSkill(s) => {
                 let k = key_of(&cg.heritage_name(&s.heritage)?);
-                let sk = skill_named(skill, &s.skill)?;
+                let k = if s.second {
+                    format!(
+                        "heritage-skill {k} second {}",
+                        second_named(skill, &s.skill)?
+                    )
+                } else {
+                    format!("heritage-skill {k} {}", skill_named(skill, &s.skill)?)
+                };
                 if s.remove {
-                    out.push((format!("heritage-skill {k} {sk} remove"), "true".into()));
+                    out.push((format!("{k} remove"), "true".into()));
                 }
                 if let Some(v) = s.trained_cost {
-                    out.push((
-                        format!("heritage-skill {k} {sk} trained-cost"),
-                        v.to_string(),
-                    ));
+                    out.push((format!("{k} trained-cost"), v.to_string()));
                 }
                 if let Some(v) = s.specialized_cost {
-                    out.push((
-                        format!("heritage-skill {k} {sk} specialized-cost"),
-                        v.to_string(),
-                    ));
+                    out.push((format!("{k} specialized-cost"), v.to_string()));
                 }
             }
             Self::Template(t) => {
@@ -342,7 +378,81 @@ fn skill_named(skill: SkillOf<'_>, name: &str) -> Result<u32, String> {
     skill(name).ok_or_else(|| format!("the skill table has no skill {name:?}"))
 }
 
+/// A second set's skill: one the skill table names, or a weapon skill it no longer does.
+fn second_named(skill: SkillOf<'_>, name: &str) -> Result<u32, String> {
+    skill_named(skill, name).or_else(|e| {
+        let key = key_of(name);
+        FORMER_WEAPON_SKILLS
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, id)| *id)
+            .ok_or(e)
+    })
+}
+
 impl CharGen {
+    /// The second sets `rows` give the heritages, each field a row sets standing over an earlier
+    /// row's. Applying the rows to the table ([`Self::apply_creation_rows`]) leaves them out.
+    ///
+    /// # Errors
+    /// The place in `rows` of the first row that doesn't apply, and why: a heritage or a skill the
+    /// tables lack, or a skill new to a second set without both its costs.
+    pub fn second_skills(
+        &self,
+        rows: &[CreationRow],
+        skill: SkillOf<'_>,
+    ) -> Result<SecondSkills, (usize, String)> {
+        let mut out = SecondSkills::new();
+        for (n, row) in rows.iter().enumerate() {
+            let CreationRow::HeritageSkill(s) = row else {
+                continue;
+            };
+            if !s.second {
+                continue;
+            }
+            let heritage = self.heritage_named(&s.heritage).map_err(|e| (n, e))?;
+            let id = second_named(skill, &s.skill).map_err(|e| (n, e))?;
+            let set = out.entry(heritage).or_default();
+            let was = set.iter().position(|(k, _, _)| *k == id);
+            if s.remove {
+                if let Some(i) = was {
+                    set.remove(i);
+                }
+                continue;
+            }
+            match (was, s.trained_cost, s.specialized_cost) {
+                (Some(i), t, sp) => {
+                    set[i].1 = t.unwrap_or(set[i].1);
+                    set[i].2 = sp.unwrap_or(set[i].2);
+                }
+                (None, Some(t), Some(sp)) => set.push((id, t, sp)),
+                _ => {
+                    return Err((
+                        n,
+                        format!("{} is new to the second set: it has both costs", s.skill),
+                    ));
+                }
+            }
+        }
+        out.retain(|_, set| !set.is_empty());
+        Ok(out)
+    }
+
+    /// The table a character on its heritage's second set follows: each heritage of `second` has
+    /// that set in place of the skills it trains for nothing.
+    #[must_use]
+    pub fn with_second_skills(&self, second: &SecondSkills) -> Self {
+        let mut made = self.clone();
+        for (heritage, set) in second {
+            if let Some(g) = made.heritage_groups.get_mut(heritage) {
+                g.skills
+                    .retain(|(id, trained, _)| *trained != 0 && !set.iter().any(|s| s.0 == *id));
+                g.skills.extend(set);
+            }
+        }
+        made
+    }
+
     /// The heritage named `name` (spaces and case aside), by its key.
     ///
     /// # Errors
@@ -507,6 +617,8 @@ impl CharGen {
                         _ => {}
                     }
                 }
+                // The table a client reads has no second sets.
+                CreationRow::HeritageSkill(s) if s.second => {}
                 CreationRow::HeritageSkill(s) => {
                     let hk = self.heritage_named(&s.heritage).map_err(at(n))?;
                     let sk = skill_named(skill, &s.skill).map_err(at(n))?;
@@ -764,6 +876,68 @@ mod tests {
             .expect("they apply");
         assert_eq!(cg.heritage_order, [1]);
         assert_eq!(cg.heritage_groups[&1].skill_credits, 46);
+    }
+
+    #[test]
+    fn a_second_set_stands_apart_from_the_table_and_takes_the_free_skills_place() {
+        let mut cg = table();
+        cg.heritage_groups.get_mut(&1).unwrap().skills = vec![(2, 0, 4), (6, 5, 9)];
+        let before = cg.clone();
+        let rows = CreationRow::read_file(
+            "[[heritage-skill]]\nheritage = \"Aluvian\"\nskill = \"Melee Defense\"\n\
+             trained_cost = 0\nspecialized_cost = 3\nsecond = true\n\n\
+             [[heritage-skill]]\nheritage = \"Aluvian\"\nskill = \"Thrown Weapons\"\n\
+             trained_cost = 0\nspecialized_cost = 6\nsecond = true\n\n\
+             [[heritage-skill]]\nheritage = \"Aluvian\"\nskill = \"Melee Defense\"\n\
+             specialized_cost = 0\nsecond = true\n\n\
+             [[heritage-skill]]\nheritage = \"Sho\"\nskill = \"Dagger\"\n\
+             trained_cost = 0\nspecialized_cost = 4\nsecond = true\n\n\
+             [[heritage-skill]]\nheritage = \"Sho\"\nskill = \"Dagger\"\n\
+             second = true\nremove = true\n",
+        )
+        .expect("rows");
+        cg.apply_creation_rows(&rows, &skill, &ground)
+            .expect("they apply");
+        assert_eq!(cg, before, "the table a client reads is as it was");
+        let second = cg.second_skills(&rows, &skill).expect("sets");
+        assert_eq!(
+            second,
+            SecondSkills::from([(1, vec![(6, 0, 0), (12, 0, 6)])]),
+            "a later row's field stands, a skill the table no longer names keeps its number, and \
+             a set with nothing left is none"
+        );
+        let made = cg.with_second_skills(&second);
+        assert_eq!(made.heritage_groups[&1].skills, [(6, 0, 0), (12, 0, 6)]);
+        assert_eq!(made.heritage_groups[&2], before.heritage_groups[&2]);
+    }
+
+    #[test]
+    fn a_second_set_row_that_does_not_apply_is_refused_and_says_why() {
+        for (text, said) in [
+            (
+                "heritage = \"Gharu\"\nskill = \"Dagger\"\ntrained_cost = 0\nspecialized_cost = 0",
+                "\"Gharu\" is not a heritage",
+            ),
+            (
+                "heritage = \"Sho\"\nskill = \"Juggling\"\ntrained_cost = 0\nspecialized_cost = 0",
+                "no skill \"Juggling\"",
+            ),
+            (
+                "heritage = \"Sho\"\nskill = \"Dagger\"\ntrained_cost = 0",
+                "new to the second set: it has both costs",
+            ),
+        ] {
+            let rows =
+                CreationRow::read_file(&format!("[[heritage-skill]]\n{text}\nsecond = true\n"))
+                    .expect(text);
+            let e = table().second_skills(&rows, &skill).expect_err(text).1;
+            assert!(e.contains(said), "{text}: {e}");
+        }
+        let e = CreationRow::read_file(
+            "[[heritage-skill]]\nheritage = \"Sho\"\nskill = \"Dagger\"\nsecond = false\n",
+        )
+        .expect_err("second is true or left out");
+        assert!(e.contains("second is true"), "{e}");
     }
 
     #[test]

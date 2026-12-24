@@ -128,6 +128,10 @@ pub struct World {
     /// creation table, the AC1 dungeons it places things in), which a reload of the overlay lays
     /// again; `None` for a world that lays none. The server sets it as it lays the layer at start.
     pub served_layer: Option<crate::managers::world_starts::ServedLayer>,
+    /// Not ACE (V-second-heritage-skills): the heritages' second sets, read when first asked for
+    /// and again after a reload of the overlay.
+    pub second_heritage_skills:
+        std::sync::OnceLock<Option<Box<crate::world_objects::heritage_skills::SecondSets>>>,
 }
 
 /// `DatabaseManager.Authentication` and `DatabaseManager.AutoPromoteNextAccountToAdmin`.
@@ -231,6 +235,7 @@ impl World {
             federation: crate::federation::FederationState::default(),
             dungeons_by_cells: false,
             served_layer: None,
+            second_heritage_skills: std::sync::OnceLock::new(),
         }
     }
 }

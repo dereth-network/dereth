@@ -27,6 +27,7 @@ use crate::network::game_messages::messages::game_message_private_update_skill::
 use crate::network::game_messages::messages::game_message_sound::game_message_sound;
 use crate::network::game_messages::messages::game_message_system_chat::game_message_system_chat;
 use crate::world_objects::entity::creature_skill::CreatureSkill;
+use crate::world_objects::heritage_skills::{creation_table, Origin};
 use crate::world_objects::world_object::{play_particle_effect, WorldObject};
 use crate::World;
 
@@ -555,7 +556,7 @@ pub fn untrain_skill(w: &mut World, this: ObjectGuid, skill: Skill, credits_spen
 
         // temple untraining 'always trained' skills:
         // cannot be untrained, but skill XP can be recovered
-        if can_untrain(w, obj(w, this).heritage(), skill) {
+        if can_untrain(w, obj(w, this).into(), skill) {
             let o = obj_mut(w, this);
             cs.set_advancement_class(o, SkillAdvancementClass::Untrained);
             cs.set_init_level(o, 0);
@@ -596,7 +597,7 @@ pub fn unspecialize_skill(
     let (is_aug_spec, player_has_augmentation) =
         is_skill_specialized_via_augmentation(w, obj(w, this), skill);
     if !(is_aug_spec && player_has_augmentation)
-        && !free_specialization(w, obj(w, this).heritage(), skill)
+        && !free_specialization(w, obj(w, this).into(), skill)
     {
         let o = obj_mut(w, this);
         cs.set_advancement_class(o, SkillAdvancementClass::Trained);
@@ -1041,21 +1042,18 @@ pub fn is_skill_untrainable(skill: Skill) -> bool {
 }
 
 // DIVERGE: V-heritage-training. Before weapon consolidation, the minimum
-// training for a heritage comes from the same table used at creation.
-fn original_training(
-    w: &World,
-    heritage: Option<i32>,
-    skill: Skill,
-) -> Option<SkillAdvancementClass> {
+// training for a heritage comes from the same table used at creation, with
+// its second set of skills for a character on it.
+fn original_training(w: &World, who: Origin, skill: Skill) -> Option<SkillAdvancementClass> {
     use dereth_rules::chargen::{default_skill_class, SkillAdvancementClass as Start};
     if w.era.features.consolidated_weapon_skills {
         return None;
     }
     let portal = w.dats.portal_dat();
     match default_skill_class(
-        portal.try_char_gen()?,
+        creation_table(w, who)?,
         portal.try_skill_table()?,
-        heritage?.cs_cast(),
+        who.heritage?.cs_cast(),
         skill.0.cs_cast(),
     ) {
         Start::Specialized => Some(SkillAdvancementClass::Specialized),
@@ -1067,8 +1065,8 @@ fn original_training(
 
 /// A free skill stays trained even after the player recovers its experience.
 #[must_use]
-pub fn can_untrain(w: &World, heritage: Option<i32>, skill: Skill) -> bool {
-    original_training(w, heritage, skill).map_or_else(
+pub fn can_untrain(w: &World, who: Origin, skill: Skill) -> bool {
+    original_training(w, who, skill).map_or_else(
         || is_skill_untrainable(skill),
         |minimum| minimum < SkillAdvancementClass::Trained,
     )
@@ -1076,8 +1074,8 @@ pub fn can_untrain(w: &World, heritage: Option<i32>, skill: Skill) -> bool {
 
 /// A free specialization cannot be exchanged for skill credits.
 #[must_use]
-pub fn free_specialization(w: &World, heritage: Option<i32>, skill: Skill) -> bool {
-    original_training(w, heritage, skill) == Some(SkillAdvancementClass::Specialized)
+pub fn free_specialization(w: &World, who: Origin, skill: Skill) -> bool {
+    original_training(w, who, skill) == Some(SkillAdvancementClass::Specialized)
 }
 
 /// Gearcraft also used an augmentation until it left the skill list.
@@ -1397,10 +1395,10 @@ pub fn reset_skill(w: &mut World, this: ObjectGuid, skill: Skill, refund: bool) 
 
     let advancement_class = cs.advancement_class(obj(w, this));
     let type_of_skill = advancement_class.to_dotnet_string().to_lowercase() + " ";
-    let heritage = obj(w, this).heritage();
-    let untrainable = can_untrain(w, heritage, skill);
+    let who = Origin::from(obj(w, this));
+    let untrainable = can_untrain(w, who, skill);
     let lower = advancement_class == SkillAdvancementClass::Specialized
-        && !free_specialization(w, heritage, skill)
+        && !free_specialization(w, who, skill)
         && (!skill_is_specialized_via_augmentation || untrainable);
     let credit_refund = lower || untrainable;
 

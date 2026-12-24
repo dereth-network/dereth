@@ -11,7 +11,8 @@ use empyrean_entity::ObjectGuid;
 
 use super::{character, obj, obj_mut, Done, World, WorldObject};
 use crate::factories::player_factory::get_masteries;
-use crate::world_objects::player_skills::{calc_skill_rank, has_augmentation_for};
+use crate::world_objects::heritage_skills::{second_set, Origin};
+use crate::world_objects::player_skills::{calc_skill_rank, has_augmentation_for, AUG_SPEC_SKILLS};
 
 /// Whether the consolidation of the weapon skills retires `skill`: each weapon skill before it, and
 /// Gearcraft.
@@ -144,7 +145,35 @@ pub fn replacement(skill: Skill) -> Skill {
     }
 }
 
-fn weapons(o: &mut WorldObject, refund: &mut Refund) {
+/// The free skills of a character on its heritage's second set, each with what a paid
+/// specialization of it had cost. `None` for one on its first set, whose free skills are named here.
+type Second = Option<Vec<(Skill, i32)>>;
+
+// DIVERGE: V-second-heritage-skills. The world's rows still say what the second set gave.
+fn second_free(w: &World, this: ObjectGuid) -> Second {
+    let who = Origin::from(obj(w, this));
+    if !who.second {
+        return None;
+    }
+    let set = second_set(w, who.heritage)?;
+    Some(
+        set.iter()
+            .filter(|(_, trained, _)| *trained < 1)
+            .map(|&(id, _, specialized)| {
+                let skill = Skill(i32::try_from(id).expect("a skill's number"));
+                // The tables price a specialization only an augmentation gives out of reach.
+                let upgrade = if AUG_SPEC_SKILLS.contains(&skill) {
+                    2
+                } else {
+                    specialized
+                };
+                (skill, upgrade)
+            })
+            .collect(),
+    )
+}
+
+fn weapons(o: &mut WorldObject, second: &Second, refund: &mut Refund) {
     // One melee skill in Heavy, Finesse, Light order, plus Missile. Within a
     // group keep the higher advancement class, then the larger XP investment.
     let mut choices = Vec::new();
@@ -161,7 +190,11 @@ fn weapons(o: &mut WorldObject, refund: &mut Refund) {
         if old.sac == Sac::Specialized {
             refund.credits += price;
         }
-        if price > 0 && !free_weapon(o.heritage_group(), id) {
+        let free = match second {
+            Some(set) => set.iter().any(|(skill, _)| *skill == id),
+            None => free_weapon(o.heritage_group(), id),
+        };
+        if price > 0 && !free {
             refund.credits += price;
             choices.push((replacement(id), old));
         }
@@ -195,7 +228,7 @@ fn weapons(o: &mut WorldObject, refund: &mut Refund) {
     }
 }
 
-fn other_skills(o: &mut WorldObject, refund: &mut Refund) {
+fn other_skills(o: &mut WorldObject, second: &Second, refund: &mut Refund) {
     let heritage = o.heritage_group();
     // Gearcraft specialization came from an augmentation. Its cost was
     // separate from skill XP and survives resetting the skill.
@@ -215,7 +248,7 @@ fn other_skills(o: &mut WorldObject, refund: &mut Refund) {
 
     // The other free heritage skills leave too. Only a paid specialization
     // returns credits. Loyalty stays trained for everyone.
-    for &(id, upgrade) in match heritage {
+    let first = match heritage {
         HeritageGroup::Aluvian => &[(Skill::AssessPerson, 2)][..],
         HeritageGroup::Gharundim => &[(Skill::ItemTinkering, 2)],
         HeritageGroup::Viamontian => &[(Skill::ArmorTinkering, 2), (Skill::Loyalty, 0)],
@@ -224,7 +257,12 @@ fn other_skills(o: &mut WorldObject, refund: &mut Refund) {
         HeritageGroup::Tumerok => &[(Skill::AssessCreature, 0)],
         HeritageGroup::Undead => &[(Skill::Alchemy, 6)],
         _ => &[],
-    } {
+    };
+    for &(id, upgrade) in second.as_deref().unwrap_or(first) {
+        // The weapons are done, and Arcane Lore is next.
+        if RETIRED_WEAPONS.contains(&id) || id == Skill::ArcaneLore {
+            continue;
+        }
         if let Some(old) = o.biota.get_skill(id).filter(|s| s.sac >= Sac::Trained) {
             if old.sac == Sac::Specialized && !has_augmentation_for(o, id) {
                 refund.credits += upgrade;
@@ -244,12 +282,16 @@ fn other_skills(o: &mut WorldObject, refund: &mut Refund) {
 
     // Trained Arcane Lore is now free. A paid specialization keeps its
     // remaining two credits invested. The Empyrean specialization was free.
+    let free_lore = match second {
+        Some(set) => set.iter().any(|(skill, _)| *skill == Skill::ArcaneLore),
+        None => heritage == HeritageGroup::Empyrean,
+    };
     match o
         .biota
         .get_skill(Skill::ArcaneLore)
         .filter(|s| s.sac >= Sac::Trained)
     {
-        Some(old) if heritage == HeritageGroup::Empyrean => {
+        Some(old) if free_lore => {
             refund.xp += i64::from(old.pp);
             reset(o, Skill::ArcaneLore, Sac::Trained);
         }
@@ -264,6 +306,7 @@ pub(super) fn apply(w: &mut World, this: ObjectGuid, m: &Migration) -> Option<Do
     if character(w, this).total_logins <= 1 {
         return None;
     }
+    let second = second_free(w, this);
     let o = obj_mut(w, this);
     if o.melee_mastery() != 0
         || o.ranged_mastery() != 0
@@ -301,15 +344,16 @@ pub(super) fn apply(w: &mut World, this: ObjectGuid, m: &Migration) -> Option<Do
                 refund: 0,
             })
         }
-        Held::IndividualSkills => Some(consolidate(o, &m.reason)),
+        Held::IndividualSkills => Some(consolidate(o, &second, &m.reason)),
         _ => unreachable!("checked change of skills"),
     }
 }
 
-fn consolidate(o: &mut WorldObject, reason: &str) -> Done {
+fn consolidate(o: &mut WorldObject, second: &Second, reason: &str) -> Done {
     let mut refund = Refund::default();
-    weapons(o, &mut refund);
-    other_skills(o, &mut refund);
+    weapons(o, second, &mut refund);
+    other_skills(o, second, &mut refund);
+    o.remove_property(PropertyInt::AlternateRacialSkills);
     let (melee, ranged) = get_masteries(o.heritage_group());
     o.set_melee_mastery(melee.0);
     o.set_ranged_mastery(ranged.0);

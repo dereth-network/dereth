@@ -515,6 +515,189 @@ fn free_heritage_training_returns_only_the_paid_upgrade_and_grants_arcane_lore()
     }
 }
 
+/// A character on its heritage's second set, whose world's rows still give it: `set`'s skills, each
+/// with what specializing it costs.
+fn on_the_second_set(heritage: HeritageGroup, set: &[(&str, i32)]) -> (World, ObjectGuid) {
+    let (mut w, p) = training_world(heritage, 3);
+    let mut cg = empyrean_dat::fake::sample::char_gen();
+    let key = u32::try_from(heritage.0).unwrap();
+    let group = cg.heritage_groups.remove(&1).unwrap();
+    cg.heritage_groups.insert(key, group);
+    cg.heritage_order = vec![key];
+    let names = [
+        ("Assess Creature", Skill::AssessCreature),
+        ("Assess Person", Skill::AssessPerson),
+        ("Armor Tinkering", Skill::ArmorTinkering),
+        ("Loyalty", Skill::Loyalty),
+        ("Alchemy", Skill::Alchemy),
+        ("Arcane Lore", Skill::ArcaneLore),
+    ];
+    let mut table = empyrean_dat::fake::sample::skill_table();
+    for (name, skill) in names {
+        let mut row = table.skills[&6].clone();
+        row.name = name.into();
+        table.skills.insert(skill.0.cast_unsigned(), row);
+    }
+    w.dats = empyrean_testkit::dats::with_stat_tables(FakeDats::new())
+        .with_char_gen(cg)
+        .with_skill_table(table)
+        .with_xp_table(empyrean_dat::fake::sample::xp_table())
+        .build()
+        .unwrap();
+    let rows = set
+        .iter()
+        .map(|(name, specialized)| {
+            format!(
+                "[[heritage-skill]]\nheritage = \"Aluvian\"\nskill = \"{name}\"\ntrained_cost = 0\n\
+                 specialized_cost = {specialized}\nsecond = true\n"
+            )
+        })
+        .collect();
+    let may = LayerMigrations {
+        layer: "2014-05-may".into(),
+        migrations: vec![migrate(Held::Weenie(GEM), None, 0, "gems are gone")],
+    };
+    let february = w.content.get_world_migrations()[0].clone();
+    w.content = Arc::new(content(&[february, may]).table_rows(
+        empyrean_content::world_tables::TableRows {
+            layer: "2010-09-plans-within-plans".into(),
+            file: "heritages.toml".into(),
+            rows,
+        },
+    ));
+    w.objects
+        .get_mut(p)
+        .unwrap()
+        .set_property(PropertyInt::AlternateRacialSkills, 1);
+    (w, p)
+}
+
+/// Divergence: V-second-heritage-skills
+/// The later world's skill table no longer names the weapon skills, and its rows still do.
+#[test]
+fn a_character_on_the_second_set_has_that_sets_skills_taken_back_and_the_first_sets_refunded() {
+    type Row = (Skill, Sac);
+    type Given = &'static [(&'static str, i32)];
+    type Case = (HeritageGroup, Given, &'static [Row], i32, &'static [Row]);
+    // The skills it has; the credits it ends with beyond the 3 it had and the 2 all are given; and
+    // what it is left trained in, with Arcane Lore, which is free for everyone.
+    let cases: [Case; 7] = [
+        // Dagger was bought: its 4 credits pay for Finesse Weapons.
+        (
+            HeritageGroup::Aluvian,
+            &[("Assess Creature", 0)],
+            &[
+                (Skill::AssessCreature, Sac::Specialized),
+                (Skill::Dagger, Sac::Trained),
+                (Skill::AssessPerson, Sac::Specialized),
+            ],
+            0,
+            &[
+                (Skill::FinesseWeapons, Sac::Trained),
+                (Skill::AssessPerson, Sac::Specialized),
+                (Skill::AssessCreature, Sac::Untrained),
+            ],
+        ),
+        // Thrown Weapons was free: only its specialization returns credits.
+        (
+            HeritageGroup::Gharundim,
+            &[("Thrown Weapons", 6)],
+            &[(Skill::ThrownWeapon, Sac::Specialized)],
+            6,
+            &[],
+        ),
+        (
+            HeritageGroup::Viamontian,
+            &[("Mace", 6)],
+            &[
+                (Skill::Mace, Sac::Trained),
+                (Skill::ArmorTinkering, Sac::Trained),
+                (Skill::Loyalty, Sac::Specialized),
+            ],
+            0,
+            &[
+                (Skill::ArmorTinkering, Sac::Trained),
+                (Skill::Loyalty, Sac::Specialized),
+            ],
+        ),
+        (
+            HeritageGroup::Gearknight,
+            &[("Armor Tinkering", 999), ("Loyalty", 0)],
+            &[
+                (Skill::ArmorTinkering, Sac::Trained),
+                (Skill::Loyalty, Sac::Specialized),
+            ],
+            0,
+            &[
+                (Skill::ArmorTinkering, Sac::Untrained),
+                (Skill::Loyalty, Sac::Trained),
+            ],
+        ),
+        (
+            HeritageGroup::Tumerok,
+            &[("Spear", 4), ("Assess Person", 2)],
+            &[
+                (Skill::Spear, Sac::Specialized),
+                (Skill::AssessPerson, Sac::Specialized),
+            ],
+            6,
+            &[(Skill::AssessPerson, Sac::Untrained)],
+        ),
+        (
+            HeritageGroup::Undead,
+            &[("Arcane Lore", 0)],
+            &[(Skill::ArcaneLore, Sac::Specialized)],
+            0,
+            &[],
+        ),
+        // Arcane Lore was bought for 4, and is free now.
+        (
+            HeritageGroup::Empyrean,
+            &[("Alchemy", 6)],
+            &[
+                (Skill::Alchemy, Sac::Specialized),
+                (Skill::ArcaneLore, Sac::Trained),
+            ],
+            10,
+            &[(Skill::Alchemy, Sac::Untrained)],
+        ),
+    ];
+    for (heritage, set, had, credits, left) in cases {
+        let (mut w, p) = on_the_second_set(heritage, set);
+        for &(skill, class) in had {
+            investment(&mut w, p, skill, class, 10);
+        }
+        player_migrations::migrate_on_login(&mut w, p);
+        for _ in 0..2 {
+            let o = obj(&w, p);
+            assert_eq!(
+                o.available_skill_credits(),
+                Some(5 + credits),
+                "{heritage:?}"
+            );
+            for &(skill, class) in left {
+                assert_eq!(training(o, skill).0, class, "{heritage:?} {skill:?}");
+            }
+            assert_eq!(training(o, Skill::ArcaneLore).0, Sac::Trained);
+            // Nothing earned is lost: it is free to spend, or still in a skill.
+            let kept: u32 = Skill::ALL
+                .iter()
+                .filter_map(|s| o.biota.get_skill(*s))
+                .map(|s| s.pp)
+                .sum();
+            assert_eq!(
+                o.available_experience().unwrap() + i64::from(kept),
+                555 + 10 * i64::try_from(had.len()).unwrap(),
+                "{heritage:?}"
+            );
+            assert_eq!(o.get_property(PropertyInt::AlternateRacialSkills), None);
+            // On to May 2014, whose own line it has had too.
+            assert!(!classes(&w, p).contains(&GEM));
+            player_migrations::migrate_on_login(&mut w, p);
+        }
+    }
+}
+
 #[test]
 fn only_one_paid_melee_skill_survives_in_heavy_finesse_light_order_and_missiles_are_separate() {
     for (skills, chosen, cost) in [

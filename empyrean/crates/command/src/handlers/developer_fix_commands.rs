@@ -41,6 +41,7 @@ use empyrean_world::entity::verify_xp_result::VerifyXpResult;
 use empyrean_world::factories::loot_tables::CANTRIP_SETS;
 use empyrean_world::factories::world_object_factory;
 use empyrean_world::managers::player_manager;
+use empyrean_world::world_objects::heritage_skills::creation_table;
 use empyrean_world::world_objects::{player_attributes, player_skills, player_vitals};
 use empyrean_world::World;
 
@@ -743,10 +744,9 @@ pub fn handle_verify_skill_credits(
         };
 
         let heritage: u32 = heritage.cs_cast();
-        let heritage_group = w
-            .dats
-            .portal_dat()
-            .char_gen()
+        // DIVERGE: V-second-heritage-skills, the costs of the set the character has.
+        let heritage_group = creation_table(w, offline(w, player).into())
+            .expect("the creation table")
             .heritage_groups
             .get(&heritage)
             .cloned()
@@ -951,7 +951,7 @@ fn untrain_skills(w: &mut World, player: ObjectGuid, mut target_credits: i32) {
             continue;
         };
 
-        if !player_skills::can_untrain(w, offline(w, player).heritage(), skill) {
+        if !player_skills::can_untrain(w, offline(w, player).into(), skill) {
             continue;
         }
         let Some(value) = biota_mut(w, player)
@@ -1022,7 +1022,7 @@ fn unspecialize_skills(w: &mut World, player: ObjectGuid) {
         };
 
         if player_skills::augmentation_skill(w, skill)
-            || player_skills::free_specialization(w, offline(w, player).heritage(), skill)
+            || player_skills::free_specialization(w, offline(w, player).into(), skill)
         {
             continue;
         }

@@ -47,6 +47,7 @@ pub mod game_piece;
 pub mod gem;
 pub mod generic_object;
 pub mod healer;
+pub mod heritage_skills;
 pub mod hook;
 pub mod hooker;
 pub mod hotspot;

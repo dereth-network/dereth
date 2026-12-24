@@ -55,6 +55,8 @@
 //! skill = "Axe"
 //! trained_cost = 6
 //! specialized_cost = 10        # remove = true takes it off the heritage's list
+//!                              # second = true: of the heritage's second set, which a server
+//!                              # swaps for the skills it starts with; the client's table has none
 //!
 //! [[heritage-template]]        # a "class" on the creation screen
 //! heritage = "Aluvian"
@@ -313,6 +315,9 @@ pub struct HeritageSkillRow {
     pub skill: String,
     pub trained_cost: Option<i32>,
     pub specialized_cost: Option<i32>,
+    /// Whether the skill is of the heritage's second set, which only a server reads.
+    #[serde(default)]
+    pub second: bool,
     #[serde(default)]
     pub remove: bool,
     #[serde(default)]
@@ -1162,6 +1167,7 @@ fn creation_row(r: &TableRow) -> Option<Result<CreationRow, String>> {
             skill: s.skill.clone(),
             trained_cost: s.trained_cost,
             specialized_cost: s.specialized_cost,
+            second: s.second,
             remove: s.remove,
         })),
         TableRow::HeritageTemplate(t) => Ok(CreationRow::Template(SharedHeritageTemplateRow {
@@ -1226,6 +1232,9 @@ fn chargen<'r>(
             shared.push((*pack, *at, row.map_err(|e| Error::source(at, e))?));
         }
     }
+    let all: Vec<CreationRow> = shared.iter().map(|(_, _, row)| row.clone()).collect();
+    cg.second_skills(&all, &skill)
+        .map_err(|(n, e)| Error::source(shared[n].1, e))?;
     let mut sets = Vec::new();
     for (n, (pack, at, row)) in shared.iter().enumerate() {
         for (item, value) in row.items(&cg, &skill).map_err(|e| Error::source(at, e))? {
@@ -1247,6 +1256,13 @@ fn chargen<'r>(
         .collect();
     cg.apply_creation_fields(&fields, &skill, &ground)
         .map_err(|(n, e)| Error::source(won[n].2, e))?;
+    // Second sets alone change nothing the client reads.
+    if all
+        .iter()
+        .all(|r| matches!(r, CreationRow::HeritageSkill(s) if s.second))
+    {
+        return Ok(());
+    }
     out.push(Written {
         id: CHARGEN,
         bytes: cg.encode(),

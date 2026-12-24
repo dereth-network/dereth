@@ -55,6 +55,7 @@ pub fn reopen(w: &mut crate::World, overlay: Option<&Path>) -> Result<(), String
     };
     crate::physics::phys_ext::use_dats(w, &dats);
     w.dats = Arc::clone(&dats);
+    w.second_heritage_skills = std::sync::OnceLock::new();
     // The patches list the new files' revisions, when the overlay is patched into clients: by the
     // setting, or for a world on a built land, to the clients that hold the land.
     let patching = empyrean_common::config_manager::ConfigManager::try_config()

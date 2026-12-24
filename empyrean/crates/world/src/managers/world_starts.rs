@@ -204,6 +204,10 @@ pub fn served_creation(
         let skill = |name: &str| skills.and_then(|t| t.skill_named(name));
         made.apply_creation_rows(&all, &skill, ground)
             .map_err(|(n, e)| format!("{}: {e}", files[n]))?;
+        // The second sets are no part of the table, but a world with a wrong one doesn't start.
+        table
+            .second_skills(&all, &skill)
+            .map_err(|(n, e)| format!("{}: {e}", files[n]))?;
     }
     let made = made.with_world_starts(points).unwrap_or(made);
     Ok((made != *table).then(|| made.encode()))

@@ -953,6 +953,59 @@ fn verify_skill_credits_counts_heritage_level_and_quest_credits() {
     assert_eq!(b.get_property_int(PropertyInt::TotalSkillCredits), Some(51));
 }
 
+/// Divergence: V-second-heritage-skills
+/// The check prices a character's skills by the set of free skills it has.
+#[test]
+fn verify_skill_credits_takes_the_second_heritage_sets_skills_as_free() {
+    use empyrean_common::era::EraExt as _;
+    for (second, honest) in [(true, true), (false, false)] {
+        let mut ts = server(|w| {
+            w.content = std::sync::Arc::new(
+                empyrean_content::MemContent::new().table_rows(
+                    empyrean_content::world_tables::TableRows {
+                        layer: "2010-09-plans-within-plans".into(),
+                        file: "heritages.toml".into(),
+                        rows: "[[heritage-skill]]\nheritage = \"Aluvian\"\n\
+                               skill = \"Melee Defense\"\ntrained_cost = 0\n\
+                               specialized_cost = 0\nsecond = true\n"
+                            .into(),
+                    },
+                ),
+            );
+            w.era = empyrean_common::era::EraId::Infiltration.rules();
+            seed_player(
+                w,
+                "u64d",
+                AccessLevel::Player,
+                DELTA,
+                "Delta Tester",
+                |b| {
+                    b.set_property(PropertyInt::HeritageGroup, 1);
+                    b.set_property(PropertyInt::Level, 1);
+                    b.set_property(PropertyInt::AvailableSkillCredits, 50);
+                    b.set_property(PropertyInt::TotalSkillCredits, 50);
+                    b.set_property(PropertyInt::AlternateRacialSkills, i32::from(second));
+                    let s = b.properties_skill.get_or_insert_with(DotNetDict::new);
+                    s.insert(
+                        Skill::MeleeDefense,
+                        PropertiesSkill {
+                            sac: SkillAdvancementClass::Specialized,
+                            ..PropertiesSkill::default()
+                        },
+                    );
+                },
+                |_| {},
+            );
+        });
+        let said = console(&mut ts, dfc::handle_verify_skill_credits, &[]);
+        assert_eq!(
+            said == ["Verified skill credits for 1 players"],
+            honest,
+            "{said:?}"
+        );
+    }
+}
+
 /// Divergence: V-skill-credits-by-the-world
 /// Launch's levels give no credit at 32, so an honest level 50 character there has one less than at
 /// the end of retail, and the check finds nothing wrong with either.

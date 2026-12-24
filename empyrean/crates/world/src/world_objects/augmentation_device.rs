@@ -369,6 +369,7 @@ pub const MAX_AUGS: &[(AugmentationType, i32)] = &[
     (AugmentationType::ArmorTinkering, 1),
     (AugmentationType::MagicItemTinkering, 1),
     (AugmentationType::WeaponTinkering, 1),
+    (aug_type_helper::GEARCRAFT, 1),
     (AugmentationType::PackSlot, 1),
     (AugmentationType::BurdenLimit, 5),
     (AugmentationType::DeathItemLoss, 3),
@@ -444,6 +445,10 @@ pub const AUG_PROPS: &[(AugmentationType, PropertyInt)] = &[
     (
         AugmentationType::WeaponTinkering,
         PropertyInt::AugmentationSpecializeWeaponTinkering,
+    ),
+    (
+        aug_type_helper::GEARCRAFT,
+        PropertyInt::AugmentationSpecializeGearcraft,
     ),
     (
         AugmentationType::PackSlot,

@@ -96,7 +96,9 @@ fn heritage_specialized_cost(
         .heritage()
         .expect("ACE: Heritage is null (InvalidOperationException)")
         .cs_cast();
-    let char_gen = w.dats.portal_dat().char_gen();
+    let who = object(w, player).into();
+    let char_gen =
+        crate::world_objects::heritage_skills::creation_table(w, who).expect("the creation table");
     if let Some(heritage_group) = char_gen.heritage_groups.get(&heritage) {
         // check for adjusted costs of Specialization due to player's heritage (e.g. Arcane Lore)
         let skill_num: u32 = skill.0.cs_cast();
@@ -174,10 +176,10 @@ pub fn act_on_use(w: &mut World, this: ObjectGuid, activator: ObjectGuid, confir
                 let o = object(w, player);
                 let specialized = skill.advancement_class(o) == SkillAdvancementClass::Specialized;
                 let keep = if specialized {
-                    player_skills::free_specialization(w, o.heritage(), skill.skill)
+                    player_skills::free_specialization(w, o.into(), skill.skill)
                         || player_skills::is_skill_specialized_via_augmentation(w, o, skill.skill).1
                 } else {
-                    !player_skills::can_untrain(w, o.heritage(), skill.skill)
+                    !player_skills::can_untrain(w, o.into(), skill.skill)
                 };
                 if !w.era.features.consolidated_weapon_skills && keep {
                     let level = if specialized {
@@ -385,11 +387,8 @@ pub fn alter_skill(
                         skill.skill,
                     );
                 let specialized_via_augmentation = specialized && player_has_augmentation;
-                let free = player_skills::free_specialization(
-                    w,
-                    object(w, player).heritage(),
-                    skill.skill,
-                );
+                let free =
+                    player_skills::free_specialization(w, object(w, player).into(), skill.skill);
 
                 if player_skills::unspecialize_skill(
                     w,
@@ -412,7 +411,7 @@ pub fn alter_skill(
             // keep trained, but recover the xp spent
             else if advancement_class == SkillAdvancementClass::Trained {
                 let untrainable =
-                    player_skills::can_untrain(w, object(w, player).heritage(), skill.skill);
+                    player_skills::can_untrain(w, object(w, player).into(), skill.skill);
 
                 if player_skills::untrain_skill(w, player, skill.skill, skill_base.trained_cost) {
                     let msg = if untrainable {

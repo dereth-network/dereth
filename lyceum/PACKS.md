@@ -194,6 +194,13 @@ skill = "Axe"
 trained_cost = 6
 specialized_cost = 10
 
+[[heritage-skill]]           # a skill of a heritage's second set: only the server reads it
+heritage = "Aluvian"
+skill = "Assess Creature"
+trained_cost = 0
+specialized_cost = 0
+second = true
+
 [[heritage-template]]        # a class on the creation screen
 heritage = "Aluvian"
 name = "Axeman"

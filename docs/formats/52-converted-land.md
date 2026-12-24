@@ -209,7 +209,8 @@ spell tables, the creature types' names, the contract table and the creation tab
 `[[starter-area]]`, `[[heritage]]`, `[[heritage-skill]]` and `[[heritage-template]]` rows), the
 creation table then listing the world's own starting areas, and the AC1 dungeons the world places
 things in. These are the records `lyceum publish` writes for the same world, so a player is sent
-the same either way.
+the same either way. A `[[heritage-skill]]` row with `second = true` is of a heritage's second set of
+free skills: the server alone reads it, and the creation table it serves leaves it out.
 
 ## 6. Joining
 

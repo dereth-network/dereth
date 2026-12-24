@@ -1480,8 +1480,14 @@ pub fn execute_emote(
             );
         }
 
-        EmoteType::SetAltRacialSkills
-        | EmoteType::SetEyePalette
+        // DIVERGE: V-second-heritage-skills, ACE does nothing here.
+        EmoteType::SetAltRacialSkills => {
+            if let Some(player) = player {
+                crate::world_objects::heritage_skills::swap(w, player);
+            }
+        }
+
+        EmoteType::SetEyePalette
         | EmoteType::SetEyeTexture
         | EmoteType::SetHeadObject
         | EmoteType::SetHeadPalette

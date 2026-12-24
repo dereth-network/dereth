@@ -29,7 +29,9 @@ use empyrean_content::MemContent;
 use empyrean_dat::{DatDatabaseType, DatManager, RealDats};
 use empyrean_entity::enums::{PositionType, WeenieType};
 use empyrean_world::managers::dat_overlay;
-use empyrean_world::managers::world_starts::{served_overlay, ServedLayer, CREATION_TABLE};
+use empyrean_world::managers::world_starts::{
+    served_creation, served_overlay, ServedLayer, CREATION_TABLE,
+};
 use empyrean_world::World;
 
 const WORLD_KEY: &str = "a world over a land";
@@ -673,4 +675,43 @@ fn a_worlds_own_character_creation_is_served_under_its_starting_areas() {
     check(&w.dats);
     dat_overlay::reopen(&mut w, Some(&land_b)).expect("the overlay read again");
     check(&w.dats);
+}
+
+/// Divergence: V-second-heritage-skills
+/// The server alone reads a heritage's second set, so a client is served the table it would be
+/// without it, and a world whose second set is wrong doesn't start.
+#[test]
+fn a_heritages_second_set_is_no_part_of_the_creation_table_served() {
+    use empyrean_dat::fake::sample;
+    let (table, skills) = (sample::char_gen(), sample::skill_table());
+    let made = |rows: &str| {
+        served_creation(
+            &table,
+            &[TableRows {
+                layer: "2010-09-plans-within-plans".into(),
+                file: "heritages.toml".into(),
+                rows: rows.into(),
+            }],
+            Some(&skills),
+            &|_, _, _| None,
+            &[],
+        )
+    };
+    let second = "[[heritage-skill]]\nheritage = \"Aluvian\"\nskill = \"Mace\"\ntrained_cost = 0\n\
+                  specialized_cost = 6\nsecond = true\n";
+    assert_eq!(made(second), Ok(None), "the land's own table is served");
+    let credits = "[[heritage]]\nheritage = \"Aluvian\"\nskill_credits = 60\n";
+    let served = made(credits).expect("applies");
+    assert!(served.is_some());
+    assert_eq!(made(&format!("{credits}\n{second}")), Ok(served));
+    let e = made(&second.replace("Mace", "Juggling")).expect_err("no such skill");
+    assert!(
+        e.contains("heritages.toml") && e.contains("\"Juggling\""),
+        "{e}"
+    );
+    let e = made(&second.replace("specialized_cost = 6\n", "")).expect_err("a cost is missing");
+    assert!(
+        e.contains("heritages.toml") && e.contains("both costs"),
+        "{e}"
+    );
 }

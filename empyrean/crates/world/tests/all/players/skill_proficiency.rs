@@ -183,9 +183,11 @@ fn a_players_actions_wait_for_its_own_tick() {
 #[test]
 fn augmentation_tables_are_aces() {
     use empyrean_entity::enums::ext::aug_type_helper;
-    // every type but None has both entries; the families share the caps ACE lists
-    assert_eq!(augmentation_device::MAX_AUGS.len(), 41);
-    assert_eq!(augmentation_device::AUG_PROPS.len(), 41);
+    // every type but None has both entries, and so does Gearcraft's, which ACE lacks; the
+    // families share the caps ACE lists
+    assert_eq!(augmentation_device::MAX_AUGS.len(), 42);
+    assert_eq!(augmentation_device::AUG_PROPS.len(), 42);
+    assert!(!AugmentationType::ALL.contains(&aug_type_helper::GEARCRAFT));
     assert_eq!(
         augmentation_device::max_augs(AugmentationType::Strength),
         10

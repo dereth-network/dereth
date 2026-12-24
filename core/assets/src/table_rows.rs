@@ -60,7 +60,7 @@ pub fn row_fields(kind: &str, row: &toml::Table) -> (String, Vec<(String, String
         "creature-type" => &["id", "creature-type"],
         "starter-area" => &["name"],
         "heritage" => &["heritage"],
-        "heritage-skill" => &["heritage", "skill"],
+        "heritage-skill" => &["heritage", "skill", "second"],
         "heritage-template" => &["heritage", "name"],
         _ => &["id"],
     };
