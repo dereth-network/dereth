@@ -124,7 +124,9 @@
 //! fills a gap in the month's spell table without replacing its existing spells, and
 //! `{ take_sets = [84], from = "portal-2012-03-01" }` takes the named spell sets, whose spells the
 //! month must have. In any portal file, `{ take_spells = [47, 2644], from = "portal-2002-06-28" }`
-//! takes the named spells as the capture has them, new or changed. Each data file
+//! takes the named spells as the capture has them, new or changed. In a portal file from before
+//! Throne of Destiny, `{ take_templates = true, from = "portal-2002-01-03" }` takes the templates
+//! character creation offers, and leaves the rest of its table the month's. Each data file
 //! it restores is a table; a file it names none of is the one `patch.toml` names, as without a
 //! restore. Captures are named by their ids in the archive's list of captures.
 //!
@@ -261,6 +263,8 @@ pub enum RestoreStep {
     TakeSpells { ids: Vec<u32>, from: String },
     /// Named spell sets of a modern table, new or changed.
     TakeSets { ids: Vec<u32>, from: String },
+    /// The templates character creation offers, of a file from before Throne of Destiny.
+    TakeTemplates { from: String },
 }
 
 impl Restore {
@@ -295,6 +299,7 @@ impl Restore {
                     | RestoreStep::AddSpells { from, .. }
                     | RestoreStep::TakeSpells { from, .. }
                     | RestoreStep::TakeSets { from, .. }
+                    | RestoreStep::TakeTemplates { from }
                     | RestoreStep::TerrainPalettes { from, .. }
                     | RestoreStep::TerrainTextures { from, .. } => {
                         out.insert(from.as_str());
@@ -455,6 +460,7 @@ struct RestoreStepRow {
     add_spells: Option<Vec<u32>>,
     take_spells: Option<Vec<u32>>,
     take_sets: Option<Vec<u32>>,
+    take_templates: Option<bool>,
     from: Option<String>,
 }
 
@@ -989,12 +995,13 @@ fn read_restore<D: Dialect>(
                 s.add_spells.is_some(),
                 s.take_spells.is_some(),
                 s.take_sets.is_some(),
+                s.take_templates.is_some(),
             ];
             let n = k + 1;
             if one.iter().filter(|b| **b).count() != 1 {
                 return Err(Error::source(
                     &whole,
-                    format!("[{name}] step {n}: one of whole, partial, adds, up_to, records, landblocks, terrain_palettes, terrain_textures, layout, image, add_spells, take_spells or take_sets"),
+                    format!("[{name}] step {n}: one of whole, partial, adds, up_to, records, landblocks, terrain_palettes, terrain_textures, layout, image, add_spells, take_spells, take_sets or take_templates"),
                 ));
             }
             if let Some(blocks) = &s.landblocks {
@@ -1065,6 +1072,19 @@ fn read_restore<D: Dialect>(
                     return Err(Error::source(
                         &whole,
                         format!("[{name}] step {n}: {step} needs from and distinct nonzero ids"),
+                    ));
+                }
+            } else if let Some(taken) = s.take_templates {
+                if name != "portal" {
+                    return Err(Error::source(
+                        &whole,
+                        format!("[{name}] step {n}: take_templates goes only in portal"),
+                    ));
+                }
+                if !taken || s.from.is_none() {
+                    return Err(Error::source(
+                        &whole,
+                        format!("[{name}] step {n}: take_templates is true and needs from"),
                     ));
                 }
             } else if s.layout.is_some() {
@@ -1199,6 +1219,10 @@ fn read_restore<D: Dialect>(
                     ids,
                     from: id(from)?,
                 });
+                continue;
+            }
+            if let (Some(true), Some(from)) = (s.take_templates, &s.from) {
+                steps.push(RestoreStep::TakeTemplates { from: id(from)? });
                 continue;
             }
             if let (Some(ids), Some(from)) = (s.add_spells, &s.from) {

@@ -39,6 +39,8 @@
 //!   modern portal capture without changing the month's other spells or spell sets.
 //! - **Take spells** ([`Composer::take_spells`]) takes named spells, new or changed, from a classic
 //!   portal capture into the month's own table.
+//! - **Take templates** ([`Composer::take_templates`]) takes the templates character creation offers
+//!   from a classic portal capture into the month's own creation table.
 //! - **Terrain palettes** ([`Composer::terrain_palettes`]) takes the colors for selected
 //!   classic terrain types from a capture. Supply missing palette records first.
 //! - **Terrain textures** ([`Composer::terrain_textures`]) takes the textures of the same types in
@@ -97,6 +99,9 @@ pub enum RestoreError {
     /// An incompatible spell table or a spell that cannot be added.
     #[error("spell table: {0}")]
     Spells(String),
+    /// An incompatible creation table, or templates that cannot be taken.
+    #[error("creation table: {0}")]
+    Creation(String),
 }
 
 /// What one step did.
@@ -534,7 +539,11 @@ impl<'a> Composer<'a> {
 
     /// Put `bytes` in the month as its spell table.
     fn make_spells(&mut self, bytes: Vec<u8>) -> Result<Step, RestoreError> {
-        let id = DataId(0x0E00_000E);
+        self.make_table(DataId(0x0E00_000E), bytes)
+    }
+
+    /// Put `bytes` in the month as its table `id`.
+    fn make_table(&mut self, id: DataId, bytes: Vec<u8>) -> Result<Step, RestoreError> {
         let entry = self.entry(id).ok_or(DatError::NotFound(id))?;
         let hash = record_hash(&bytes);
         self.note_version(id.raw(), hash);
@@ -625,6 +634,47 @@ impl<'a> Composer<'a> {
             }
         }
         self.make_spells(bytes)
+    }
+
+    /// Take every heritage's templates into the month's creation table as a classic capture has
+    /// them. The starter areas, the credits, the skills' costs and the looks stay the month's.
+    ///
+    /// # Errors
+    /// An incompatible table, one of other heritages, templates the month already has, or a missing
+    /// icon or description.
+    pub fn take_templates(&mut self, file: &DatFile) -> Result<Step, RestoreError> {
+        use dereth_assets::tables::CharGen;
+        use dereth_dat::ContainerEra;
+        use RestoreError::Creation;
+
+        let id = DataId(0x0E00_0002);
+        let era = ContainerEra::Classic;
+        if self.cell || self.base.era() != era || file.era() != era {
+            return Err(Creation("requires classic portal files".into()));
+        }
+        let current = self.current(id.raw())?.ok_or(DatError::NotFound(id))?;
+        let bytes = CharGen::with_classic_templates(&current, &file.read(id)?)
+            .map_err(|e| Creation(e.to_string()))?;
+        if bytes == current {
+            return Err(Creation("the month has the capture's templates".into()));
+        }
+        let made =
+            CharGen::decode_payload_in(era, id, &bytes).map_err(|e| Creation(e.to_string()))?;
+        for template in made
+            .heritage_groups
+            .values()
+            .flat_map(|h| h.template_presentations.values().flatten())
+        {
+            let needs = [Some(template.icon), template.description.map(|d| d.raw())];
+            if let Some(lacked) = needs
+                .into_iter()
+                .flatten()
+                .find(|r| *r != 0 && !self.holds(*r))
+            {
+                return Err(Creation(format!("a template needs {lacked:#010X}")));
+            }
+        }
+        self.make_table(id, bytes)
     }
 
     /// Take the named terrain types' palettes from another classic region by texture id.

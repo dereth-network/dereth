@@ -11,6 +11,7 @@
 //! `{ "add_spells": [<spell id>, ...], "from": <capture> }`,
 //! `{ "take_spells": [<spell id>, ...], "from": <capture> }`,
 //! `{ "take_sets": [<spell set id>, ...], "from": <capture> }`,
+//! `{ "take_templates": true, "from": <capture> }`,
 //! `{ "terrain_palettes": [<type>, ...], "from": <capture> }` or
 //! `{ "terrain_textures": [<type>, ...], "from": <capture> }`, each capture by its id in the archive's
 //! list of captures. A step of the language file may also be
@@ -103,6 +104,10 @@ pub enum Step {
         ids: Vec<u32>,
         from: String,
     },
+    /// The templates character creation offers.
+    TakeTemplates {
+        from: String,
+    },
 }
 
 impl Step {
@@ -121,7 +126,8 @@ impl Step {
             | Self::TerrainTextures { from, .. }
             | Self::AddSpells { from, .. }
             | Self::TakeSpells { from, .. }
-            | Self::TakeSets { from, .. } => vec![from.as_str()],
+            | Self::TakeSets { from, .. }
+            | Self::TakeTemplates { from } => vec![from.as_str()],
         }
     }
 }
@@ -202,6 +208,18 @@ impl Recipe {
                     Step::Image(image(record, s).ok_or_else(|| {
                         format!("{name}: image takes url, sha256, or and maybe cut")
                     })?)
+                } else if let Some(taken) = s.get("take_templates") {
+                    if name != "portal"
+                        || taken.as_bool() != Some(true)
+                        || s.as_object().is_none_or(|o| o.len() != 2)
+                    {
+                        return Err(format!(
+                            "{name}: take_templates is true and takes only from, in portal"
+                        ));
+                    }
+                    Step::TakeTemplates {
+                        from: id(&s["from"])?,
+                    }
                 } else if let Some(values) = s.get("landblocks") {
                     if name != "cell" || s.as_object().is_none_or(|o| o.len() != 2) {
                         return Err(format!("{name}: landblocks takes only from, in cell"));
@@ -453,6 +471,10 @@ pub fn build(
                     .map_err(|e| e.to_string()),
                 Step::TakeSets { ids, from } => month
                     .take_sets(&opened[from.as_str()], ids)
+                    .map(drop)
+                    .map_err(|e| e.to_string()),
+                Step::TakeTemplates { from } => month
+                    .take_templates(&opened[from.as_str()])
                     .map(drop)
                     .map_err(|e| e.to_string()),
                 Step::AddSpells { ids, from } => month

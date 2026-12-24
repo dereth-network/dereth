@@ -143,6 +143,9 @@ pub fn restore_of(r: &dereth_pack::lineage::Restore) -> RestoreRecipe {
                     json!({ "take_spells": ids, "from": from })
                 }
                 RestoreStep::TakeSets { ids, from } => json!({ "take_sets": ids, "from": from }),
+                RestoreStep::TakeTemplates { from } => {
+                    json!({ "take_templates": true, "from": from })
+                }
                 RestoreStep::TerrainPalettes { types, from } => {
                     json!({ "terrain_palettes": types, "from": from })
                 }

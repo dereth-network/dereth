@@ -768,6 +768,144 @@ fn a_month_takes_named_spells_and_sets_new_and_changed_from_a_later_modern_table
     assert!(make(&[set(60, "next")], "no-spell-of-set").is_err());
 }
 
+/// A creation table from before Throne of Destiny: `area` as its one starter area's name, and each
+/// heritage of `heritages` by its name, with a man and a woman who have `templates`, each a name, an
+/// icon, a description and a strength.
+fn classic_creation(
+    area: &str,
+    heritages: &[&str],
+    templates: &[(&str, u32, u32, u32)],
+) -> Vec<u8> {
+    fn words(out: &mut Vec<u8>, words: &[u32]) {
+        out.extend(words.iter().flat_map(|w| w.to_le_bytes()));
+    }
+    fn string(out: &mut Vec<u8>, s: &str) {
+        words(out, &[u32::try_from(s.len()).unwrap()]);
+        out.extend(s.as_bytes());
+        out.resize(out.len().next_multiple_of(4), 0);
+    }
+    let count = |n: usize| u32::try_from(n).unwrap();
+    let mut out = Vec::new();
+    words(&mut out, &[0x0E00_0002, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    string(&mut out, area);
+    words(&mut out, &[0, count(heritages.len())]);
+    for heritage in heritages {
+        string(&mut out, heritage);
+        // Its icon and records, no starting areas, and two sexes.
+        words(&mut out, &[0, 0, 0, 0, 0, 0, 2]);
+        for sex in ["Male", "Female"] {
+            string(&mut out, sex);
+            // Its records, an empty look, two words and two empty lists; then 330 attribute
+            // credits, 50 skill credits, an empty list and one skill's costs.
+            words(&mut out, &[0, 0, 0, 0, 0x11, 0, 0, 0, 0]);
+            words(&mut out, &[330, 0, 50, 0, 1, 6, 10, 20]);
+            words(&mut out, &[count(templates.len())]);
+            for (name, icon, description, strength) in templates {
+                string(&mut out, name);
+                words(&mut out, &[*icon, *description, 1]);
+                words(&mut out, &[*strength, 10, 10, 10, 10, 10, 1, 6, 0, 0]);
+            }
+            // The rest of its looks: twelve empty lists and two palettes, and no clothing colors.
+            words(&mut out, &[0; 15]);
+        }
+    }
+    out
+}
+
+#[test]
+fn a_month_takes_the_templates_alone_from_another_classic_creation_table() {
+    use super::recipe::{build, Recipe};
+
+    let scratch = ScratchDir::new("restore-templates").expect("scratch");
+    let d = scratch.path();
+    let table = 0x0E00_0002;
+    let (icon, text) = (0x0600_0030, 0x3100_0005);
+    let file = |name: &str, entries: &[(u32, Vec<u8>)]| {
+        std::fs::write(d.join(name), classic_container(0x400, 1, entries)).expect("written");
+    };
+    let people = ["Aluvian", "Sho"];
+    let old = [("Bow Hunter", icon, text, 60), ("Soldier", icon, 0, 100)];
+    // Another number of templates, with names of other lengths.
+    let new = [
+        ("Archer", icon, text, 40),
+        ("Soldier", 0, text, 100),
+        ("Wayfarer", icon, 0, 50),
+    ];
+    let month = classic_creation("Sawato", &people, &old);
+    file(
+        "portal.dat",
+        &[(table, classic_creation("Base", &people, &[]))],
+    );
+    file("month", &[(table, month), (icon, vec![1]), (text, vec![2])]);
+    let other = |name: &str, people: &[&str], templates: &[(&str, u32, u32, u32)]| {
+        file(
+            name,
+            &[(table, classic_creation("Holtburg", people, templates))],
+        );
+    };
+    other("next", &people, &new);
+    other("same", &people, &old);
+    other("others", &["Aluvian", "Viamontian"], &new);
+    other("fewer", &["Aluvian"], &new);
+    other("no-icon", &people, &[("Archer", icon + 1, text, 40)]);
+    other("no-text", &people, &[("Archer", icon, text + 1, 40)]);
+    let make = |from: &str| {
+        let recipe = Recipe::from_json(&serde_json::json!({
+            "portal": {"base": 1, "steps": [
+                {"whole": "month", "removes": true},
+                {"take_templates": true, "from": from}
+            ]}
+        }))
+        .expect("template step");
+        assert!(recipe.captures().contains(&from));
+        let out = d.join(format!("made-{from}"));
+        build(
+            &recipe,
+            &|_, _| Some(d.join("portal.dat")),
+            &|name| Some(d.join(name)),
+            &out,
+            "month",
+        )?;
+        let base = DatFile::open(&d.join("portal.dat")).unwrap();
+        let overlay = DatFile::open(&out.join("overlay_portal.dat")).unwrap();
+        let layer = Layer::over(&base, overlay, Some("month")).unwrap();
+        Ok::<_, super::recipe::BuildError>(read(&base.layered(Arc::new(layer)), table))
+    };
+    // The month's starter area, credits and costs stay: only the templates are the capture's.
+    assert_eq!(
+        make("next").expect("built"),
+        Some(classic_creation("Sawato", &people, &new))
+    );
+    let refused = |from: &str, why: &str| {
+        let said = format!("{:?}", make(from).expect_err(from));
+        assert!(said.contains(why), "{from}: {said}");
+    };
+    refused("same", "the month has the capture's templates");
+    refused("others", "other heritages");
+    refused("fewer", "other heritages");
+    refused("no-icon", "0x06000031");
+    refused("no-text", "0x31000006");
+}
+
+#[test]
+fn a_template_step_is_true_and_names_only_a_portal_capture() {
+    use super::recipe::Recipe;
+    let recipe = |file: &str, step: serde_json::Value| {
+        Recipe::from_json(&serde_json::json!({file: {"base": 6, "steps": [step]}}))
+    };
+    let step = serde_json::json!({"take_templates": true, "from": "a"});
+    assert!(recipe("portal", step.clone()).is_ok());
+    assert!(recipe("cell", step).is_err());
+    for step in [
+        serde_json::json!({"take_templates": true}),
+        serde_json::json!({"take_templates": false, "from": "a"}),
+        serde_json::json!({"take_templates": [1], "from": "a"}),
+        serde_json::json!({"take_templates": true, "from": "a", "adds": "b"}),
+    ] {
+        assert!(recipe("portal", step.clone()).is_err(), "{step}");
+    }
+}
+
 #[test]
 fn a_spell_step_takes_only_distinct_nonzero_ids_and_a_portal_capture() {
     use super::recipe::Recipe;

@@ -6003,23 +6003,26 @@ fn a_release_keeps_the_ids_a_step_names_and_checks_the_capture_kind() {
     let dir = Scratch::new("restore-spells");
     let path = restored_world(&dir.0, "portal-1999-10-09");
     let file = dir.0.join("patches/1999-12-sudden-season/restore.toml");
-    for (step, capture, valid) in [
-        ("add_spells", "portal-2010-02-22", true),
-        ("add_spells", "cell-2010-02-22", false),
-        ("take_spells", "portal-2010-02-22", true),
-        ("take_sets", "portal-2010-02-22", true),
-        ("terrain_textures", "portal-2002-01-03", true),
+    let ids = serde_json::json!([7, 9]);
+    for (step, value, capture, valid) in [
+        ("add_spells", &ids, "portal-2010-02-22", true),
+        ("add_spells", &ids, "cell-2010-02-22", false),
+        ("take_spells", &ids, "portal-2010-02-22", true),
+        ("take_sets", &ids, "portal-2010-02-22", true),
+        ("take_templates", &true.into(), "portal-2002-01-03", true),
+        ("take_templates", &true.into(), "cell-2002-01-15", false),
+        ("terrain_textures", &ids, "portal-2002-01-03", true),
     ] {
         std::fs::write(
             &file,
-            format!("[portal]\nbase = 5\nsteps = [{{ {step} = [7, 9], from = \"{capture}\" }}]\n"),
+            format!("[portal]\nbase = 5\nsteps = [{{ {step} = {value}, from = \"{capture}\" }}]\n"),
         )
         .unwrap();
         let inputs = super::digest::inputs_of(&path).expect("inputs");
         let r = inputs.layers[1].restore.as_ref().expect("restore");
         assert_eq!(
             r.recipe["portal"]["steps"][0],
-            serde_json::json!({step:[7,9], "from":capture})
+            serde_json::json!({step: value, "from": capture})
         );
         let checked = super::open(&path, None, &[]).expect("opened").check();
         let errors = checked[1].errors();

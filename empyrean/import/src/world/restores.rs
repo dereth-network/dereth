@@ -53,6 +53,7 @@ pub fn wrong(restore: &Restore, catalogue: &Catalogue) -> Vec<String> {
                 | RestoreStep::AddSpells { from, .. }
                 | RestoreStep::TakeSpells { from, .. }
                 | RestoreStep::TakeSets { from, .. }
+                | RestoreStep::TakeTemplates { from }
                 | RestoreStep::TerrainPalettes { from, .. }
                 | RestoreStep::TerrainTextures { from, .. } => {
                     vec![from]

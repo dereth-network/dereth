@@ -1133,6 +1133,7 @@ steps = [
   { add_spells = [21, 38], from = \"portal-2006-01-01\" },
   { take_spells = [47, 48], from = \"portal-2002-06-28\" },
   { take_sets = [84], from = \"portal-2012-03-01\" },
+  { take_templates = true, from = \"portal-2002-01-03\" },
   { image = 0x06006EBC, url = \"https://a.example/a.jpg\", sha256 = \"8171b799cadda13d9bace0819c97d7ada35855895fd6ff609ce2d672e4074d54\", cut = [80, 60, 640, 480], or = 0x0600610F },
 ]
 
@@ -1188,6 +1189,9 @@ steps = [{ layout = 0x21000001, picture = 0x06006EBC, becomes = 0x0600610E }]
             RestoreStep::TakeSets {
                 ids: vec![84],
                 from: "portal-2012-03-01".into()
+            },
+            RestoreStep::TakeTemplates {
+                from: "portal-2002-01-03".into()
             },
             RestoreStep::Image {
                 id: 0x0600_6EBC,
@@ -1359,6 +1363,24 @@ steps = [{ layout = 0x21000001, picture = 0x06006EBC, becomes = 0x0600610E }]
         bad(
             &format!("[portal]\nbase = 1\nsteps = [{{ {step} = [2, 2], from = \"a\" }}]\n"),
             &format!("{step} needs from and distinct"),
+        );
+    }
+    for (table, step, why) in [
+        (
+            "cell",
+            "true, from = \"a\"",
+            "take_templates goes only in portal",
+        ),
+        ("portal", "true", "take_templates is true and needs from"),
+        (
+            "portal",
+            "false, from = \"a\"",
+            "take_templates is true and needs from",
+        ),
+    ] {
+        bad(
+            &format!("[{table}]\nbase = 1\nsteps = [{{ take_templates = {step} }}]\n"),
+            why,
         );
     }
     for ids in ["", "1,1"] {

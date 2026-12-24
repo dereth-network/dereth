@@ -1232,6 +1232,20 @@ struct ClassicSexExtras {
     skills: Vec<(u32, i32, i32)>,
     templates: Vec<CharGenTemplate>,
     presentation: Vec<TemplatePresentation>,
+    /// Where the record has the templates, their count first.
+    templates_at: std::ops::Range<usize>,
+}
+
+/// A heritage of the older table, with its sexes.
+struct ClassicHeritage {
+    name: String,
+    icon: u32,
+    setup: DataId,
+    description: DataId,
+    environment_setup: DataId,
+    primary_start_areas: Vec<u32>,
+    secondary_start_areas: Vec<u32>,
+    sexes: Vec<(SexCg, ClassicSexExtras)>,
 }
 
 fn classic_template(
@@ -1310,7 +1324,9 @@ fn classic_sex(c: &mut Cursor<'_>) -> Result<(SexCg, ClassicSexExtras), AssetErr
     let skill_credits = c.u32()?;
     classic_list(c, classic_named_pair)?;
     let skills = classic_list(c, |c| Ok((c.u32()?, c.i32()?, c.i32()?)))?;
+    let start = c.position();
     let (templates, presentation) = classic_list(c, classic_template)?.into_iter().unzip();
+    let templates_at = start..c.position();
     classic_list(c, |c| Ok(c.skip(17 * 4)?))?;
     let base_palette = c.data_id()?;
     let skin_palset = c.data_id()?;
@@ -1380,6 +1396,7 @@ fn classic_sex(c: &mut Cursor<'_>) -> Result<(SexCg, ClassicSexExtras), AssetErr
             skills,
             templates,
             presentation,
+            templates_at,
         },
     ))
 }
@@ -1407,7 +1424,10 @@ fn same_skills(a: &[u32], b: &[u32]) -> bool {
     a == b
 }
 
-fn decode_classic_chargen(c: &mut Cursor<'_>) -> Result<CharGen, AssetError> {
+/// The older table: its id, its help strings, its starter areas and its heritages.
+type ClassicCharGen = (DataId, Vec<DataId>, Vec<StarterArea>, Vec<ClassicHeritage>);
+
+fn read_classic_chargen(c: &mut Cursor<'_>) -> Result<ClassicCharGen, AssetError> {
     let id = c.data_id()?;
     let help_strings = read_n(c, 8, Cursor::data_id)?;
     let starter_areas = classic_list(c, |c| {
@@ -1416,35 +1436,68 @@ fn decode_classic_chargen(c: &mut Cursor<'_>) -> Result<CharGen, AssetError> {
         Ok(StarterArea { name, locations })
     })?;
     let heritages = classic_list(c, |c| {
-        let name = classic_string(c)?;
-        let icon = c.u32()?;
-        let setup = c.data_id()?;
-        let description = c.data_id()?;
-        let environment_setup = c.data_id()?;
-        let primary_start_areas = classic_list(c, |c| Ok(c.u32()?))?;
-        let secondary_start_areas = classic_list(c, |c| Ok(c.u32()?))?;
-        let sexes = classic_list(c, classic_sex)?;
-        Ok((
-            name,
-            icon,
-            setup,
-            environment_setup,
-            description,
-            primary_start_areas,
-            secondary_start_areas,
-            sexes,
-        ))
+        Ok(ClassicHeritage {
+            name: classic_string(c)?,
+            icon: c.u32()?,
+            setup: c.data_id()?,
+            description: c.data_id()?,
+            environment_setup: c.data_id()?,
+            primary_start_areas: classic_list(c, |c| Ok(c.u32()?))?,
+            secondary_start_areas: classic_list(c, |c| Ok(c.u32()?))?,
+            sexes: classic_list(c, classic_sex)?,
+        })
     })?;
+    Ok((id, help_strings, starter_areas, heritages))
+}
+
+impl CharGen {
+    /// The record `table` with every heritage's templates as the record `source` has them: their
+    /// names, order, icons, descriptions, attributes and skills. Both are from before Throne of
+    /// Destiny. The rest of `table`, such as its starter areas and what a skill costs, keeps its
+    /// bytes.
+    ///
+    /// # Errors
+    /// A record that doesn't read, or two whose heritages or their sexes differ.
+    pub fn with_classic_templates(table: &[u8], source: &[u8]) -> Result<Vec<u8>, AssetError> {
+        let lists = |bytes: &[u8]| {
+            let (.., heritages) = read_classic_chargen(&mut Cursor::new(bytes))?;
+            let mut lists = Vec::new();
+            for h in heritages {
+                for (sex, extras) in h.sexes {
+                    lists.push(((h.name.clone(), sex.name), extras.templates_at));
+                }
+            }
+            Ok::<_, AssetError>(lists)
+        };
+        let (into, from) = (lists(table)?, lists(source)?);
+        if !into.iter().map(|l| &l.0).eq(from.iter().map(|l| &l.0)) {
+            return Err(AssetError::Unsupported {
+                what: "templates of other heritages than the table's",
+                value: u32::try_from(from.len()).unwrap_or(u32::MAX),
+            });
+        }
+        let mut out = Vec::with_capacity(table.len());
+        let mut kept = 0;
+        for ((_, old), (_, new)) in into.into_iter().zip(from) {
+            out.extend(&table[kept..old.start]);
+            out.extend(&source[new]);
+            kept = old.end;
+        }
+        out.extend(&table[kept..]);
+        Ok(out)
+    }
+}
+
+fn decode_classic_chargen(c: &mut Cursor<'_>) -> Result<CharGen, AssetError> {
+    let (id, help_strings, starter_areas, heritages) = read_classic_chargen(c)?;
     let mut heritage_groups = BTreeMap::new();
     let mut heritage_order = Vec::new();
-    for (i, (name, icon, setup, environment_setup, description, primary, secondary, sexes)) in
-        heritages.into_iter().enumerate()
-    {
+    for (i, h) in heritages.into_iter().enumerate() {
         let mut extras: Option<ClassicSexExtras> = None;
         let mut by_key = BTreeMap::new();
         let mut sex_order = Vec::new();
         let mut template_presentations = BTreeMap::new();
-        for (j, (sex, sex_extras)) in sexes.into_iter().enumerate() {
+        for (j, (sex, sex_extras)) in h.sexes.into_iter().enumerate() {
             let key = match sex.name.as_str() {
                 "Male" => 1,
                 "Female" => 2,
@@ -1469,21 +1522,22 @@ fn decode_classic_chargen(c: &mut Cursor<'_>) -> Result<CharGen, AssetError> {
             skills: Vec::new(),
             templates: Vec::new(),
             presentation: Vec::new(),
+            templates_at: 0..0,
         });
         let heritage_key = u32::try_from(i + 1).unwrap_or(u32::MAX);
         heritage_order.push(heritage_key);
         heritage_groups.insert(
             heritage_key,
             HeritageGroup {
-                description: (description.0 != 0).then_some(description),
-                name,
-                icon,
-                setup,
-                environment_setup,
+                description: (h.description.0 != 0).then_some(h.description),
+                name: h.name,
+                icon: h.icon,
+                setup: h.setup,
+                environment_setup: h.environment_setup,
                 attribute_credits: extras.attribute_credits,
                 skill_credits: extras.skill_credits,
-                primary_start_areas: primary,
-                secondary_start_areas: secondary,
+                primary_start_areas: h.primary_start_areas,
+                secondary_start_areas: h.secondary_start_areas,
                 skills: extras.skills,
                 templates: extras.templates,
                 sex_table_marker: 0,
