@@ -162,6 +162,13 @@ pub enum PadHints {
 }
 
 impl InputFrame {
+    /// Shift, control and Alt are held no more: the window lost the focus.
+    pub fn let_go_of_modifiers(&mut self) {
+        self.shift = false;
+        self.ctrl = false;
+        self.alt = false;
+    }
+
     /// Forget this frame's edges, keeping what is held.
     pub fn next_frame(&mut self) {
         self.pressed = [false; 3];

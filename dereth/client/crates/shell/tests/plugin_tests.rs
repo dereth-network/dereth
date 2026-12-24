@@ -806,6 +806,49 @@ fn a_plugins_hotkey_runs_its_command_and_its_mark_is_drawn_in_the_world_under_ev
     c.finish();
 }
 
+/// Behaviour: plugins.interfaces.a-plugins-hotkey-and-marks-work-under-every-interface
+/// Control and Shift held as the window loses the focus are held no more when it comes back, though
+/// their release went to another window: no interface follows them as held, and F5 alone is not a
+/// plugin's Ctrl+F5.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn keys_let_go_in_another_window_are_not_held_when_the_player_comes_back() {
+    const SHIFT: Key = Key::new(0x10, 0x2A);
+    let mut c = Client::new("focus-keys");
+    c.install(plugin_host(vec![package("test.keys", KEYS, "")]));
+    c.frames(3);
+    for interface in [Interface::Horizon, Interface::Classic, Interface::Modern] {
+        c.choose(interface);
+        for key in [SHIFT, CTRL] {
+            c.key(key, true);
+            c.frame();
+            c.event(HostEvent::Focused(false));
+            c.frame();
+            c.event(HostEvent::Focused(true));
+            c.frame();
+        }
+        c.press(F5);
+        assert_eq!(
+            c.console("test.keys"),
+            Vec::<String>::new(),
+            "{interface:?}: no Control is held with F5"
+        );
+        let layer = &c.shell.plugins.layer.input;
+        assert!(
+            !layer.ctrl && !layer.shift,
+            "{interface:?}: the plugins' windows"
+        );
+        if interface == Interface::Horizon {
+            let ui = c.shell.horizon.ui.as_ref().expect("shown");
+            assert!(!ui.frame_input.ctrl && !ui.frame_input.shift);
+        }
+    }
+    c.finish();
+}
+
 /// Beside the host's question a plugin's marks in the world are still drawn.
 #[test]
 #[cfg_attr(

@@ -2180,7 +2180,8 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "plugins.interfaces.a-plugins-hotkey-and-marks-work-under-every-interface",
         says: "A plugin's hotkey runs its command, and its markers and shapes are drawn in the \
-               world, under the modern, the classic and the Horizon interface alike.",
+               world, under the modern, the classic and the Horizon interface alike. Control, Shift \
+               and Alt are let go when the window loses the focus.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-EVERY-INTERFACE"),

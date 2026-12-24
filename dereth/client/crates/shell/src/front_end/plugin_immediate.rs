@@ -183,10 +183,6 @@ pub(super) fn route<H: crate::platform::host::Host>(
         return false;
     };
     if !shell.draws_interface() {
-        // The game's window losing the focus still lets go of what a window held.
-        if let HostEvent::Focused(false) = event {
-            host.immediate_unfocused();
-        }
         return false;
     }
     match event {
@@ -198,10 +194,6 @@ pub(super) fn route<H: crate::platform::host::Host>(
         }
         HostEvent::CursorLeft => {
             host.immediate_pointer_left();
-            false
-        }
-        HostEvent::Focused(false) => {
-            host.immediate_unfocused();
             false
         }
         // What the pointer carries is dropped as the left button comes up.

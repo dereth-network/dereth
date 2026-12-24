@@ -2046,6 +2046,9 @@ impl<H: Host> ClientShell<H> {
         event: &dereth_input::host::HostEvent,
         time_ms: u32,
     ) {
+        if let dereth_input::host::HostEvent::Focused(false) = event {
+            self.let_go_of_keys(cx);
+        }
         if cx.exploring() {
             self.route_explore_event(cx, event, time_ms);
         } else if self.horizon.active {
@@ -2054,6 +2057,20 @@ impl<H: Host> ClientShell<H> {
             self.route_classic_event(cx, event, time_ms);
         } else {
             route_host_event(cx, self, event, time_ms);
+        }
+    }
+
+    /// The window lost the focus: Shift, Control and Alt are let go everywhere they are followed,
+    /// and a plugin's own window lets go of what it held. Not every platform sends the release of
+    /// a key let go in another window.
+    fn let_go_of_keys(&mut self, cx: &mut Cx<'_, H>) {
+        self.plugins.modifiers = (false, false, false);
+        self.plugins.layer.input.let_go_of_modifiers();
+        if let Some(ui) = self.horizon.ui.as_mut() {
+            ui.frame_input.let_go_of_modifiers();
+        }
+        if let Some(host) = plugins::host_mut(cx) {
+            host.immediate_unfocused();
         }
     }
 
