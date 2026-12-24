@@ -396,6 +396,50 @@ fn a_creature_at_rest_stays_when_the_player_walks_to_where_its_floor_is_not_load
     assert_eq!(body(app), stood, "with its floor back");
 }
 
+/// Behaviour: world.placement.a-newer-position-is-applied-at-the-same-place
+///
+/// **A creature that has left the place the server gave it goes back when the server names that
+/// place again.** So it does each time, and a position already applied is not applied again.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_creature_away_from_its_place_goes_back_when_the_server_names_it_again() {
+    let place = &BRIDGE;
+    let (mut app, mut shell) = arrived_near(place);
+    let (app, shell) = (&mut app, &mut shell);
+    let stood = body(app).unwrap().1;
+    for stamp in [1, 2] {
+        // A step along the bridge that the server knows nothing of.
+        let world = &mut app
+            .world
+            .as_mut()
+            .unwrap()
+            .character
+            .as_mut()
+            .unwrap()
+            .world;
+        let creature = world.by_object_id(CREATURE).expect("a body");
+        let mut aside = world.get(creature).unwrap().position;
+        aside.frame.origin.y += 1.0;
+        assert!(world.set_position(creature, &aside));
+        let until = now(app) + 1.0;
+        run_until(app, shell, until);
+        let away = body(app).unwrap().1;
+        assert!((away.y - stood.y - 1.0).abs() < 0.05, "it stays: {away:?}");
+
+        object_step(app, shell, &position(place, stamp));
+        let until = now(app) + 3.0;
+        run_until(app, shell, until);
+        let back = body(app).unwrap().1;
+        assert!(
+            (back.y - stood.y).abs() < 0.1,
+            "at stamp {stamp} it is still at {back:?}, not {stood:?}"
+        );
+    }
+}
+
 /// Behaviour: world.rooms.a-player-who-falls-out-of-the-world-is-kept
 ///
 /// **The player's own body, fallen out of every room that is loaded, stays where it left the last

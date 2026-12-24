@@ -237,8 +237,9 @@ pub struct ObjectPhysics {
     /// server has since re-posed is destroyed and re-made rather than left at the old hull, which
     /// matches a placement-frame change's effect on the live part array.
     posed: BTreeMap<ObjectId, u32>,
-    /// What was last handed to `set_position`, so an unchanged position costs no `calc_cross_cells`.
-    placed: BTreeMap<ObjectId, Position>,
+    /// The last server position handed to physics and the position stamp it came with, so each one
+    /// is applied once. A newer stamp is applied even at the same place: the body may have left it.
+    placed: BTreeMap<ObjectId, (Position, u16)>,
     /// The `PhysicsState` word last written onto each body.
     ///
     /// The diff is kept here rather than read back off the body because `PhysicsObj::new` sets
@@ -699,7 +700,8 @@ impl ObjectPhysics {
                 self.restricted.insert(id, w);
                 self.stats.weenies_pushed += 1;
             }
-            if self.placed.get(&id) == Some(&pos) {
+            let named = (pos, p.position_ts);
+            if self.placed.get(&id) == Some(&named) {
                 continue;
             }
             // **The create and an ordinary position update are different calls.**
@@ -766,7 +768,7 @@ impl ObjectPhysics {
                 Self::place(world, h, pos)
             };
             if outcome {
-                self.placed.insert(id, pos);
+                self.placed.insert(id, named);
                 self.stats.moved += 1;
                 // Cancel the scheduled destruction — the object has a cell again, so it
                 // comes back off the queue. Only for an id **this** latch doomed: retail's

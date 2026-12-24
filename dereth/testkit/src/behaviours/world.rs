@@ -2112,6 +2112,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "world.placement.a-newer-position-is-applied-at-the-same-place",
+        says: "A position from the server with a newer stamp is applied even when it names the \
+               place the last one did, so a creature that has left that place by itself goes back \
+               to it.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SAME-PLACE-POSITION"),
+        station: "dereth-client-runtime::lib::app::tests::rooms_lost::a_creature_away_from_its_place_goes_back_when_the_server_names_it_again",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "world.placement.an-unplaceable-outdoor-object-is-destroyed-after-twenty-five-seconds",
         says: "An outdoor object the client cannot place in any cell is kept for a while, not \
                drawn, and then destroyed about twenty-five seconds after it was created: it is \
