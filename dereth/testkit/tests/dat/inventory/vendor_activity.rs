@@ -505,9 +505,22 @@ pub(super) fn each_money_line_follows_its_own_source() {
         && after[3] == "You have 12,345p"
         && [&after[0], &after[2]] == [&before[0], &before[2]];
 
+    // (d) a vendor with a currency of its own: the two lines about buying are in it, and the two
+    // about selling are what they were.
+    let mut v = base.clone();
+    v.0.currency = Some(dereth_client_contract::view::ShopCurrency {
+        name: "Colosseum Coins".into(),
+        held: 1_500,
+    });
+    assert!(p.update(ui, &v));
+    let after = money(ui, &p);
+    let own_currency = after[0] == "Buying 3 items worth 137 Colosseum Coins."
+        && after[1] == "You have 1500 Colosseum Coins."
+        && after[2..] == before[2..];
+
     c.assert_behaviour(
         "vendor.money.each-of-the-four-lines-is-written-by-its-own-source",
-        move |_| each_line && buy_alone && sell_alone && purse_alone,
+        move |_| each_line && buy_alone && sell_alone && purse_alone && own_currency,
     );
     c.shutdown();
 }

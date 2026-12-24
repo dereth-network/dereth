@@ -124,7 +124,7 @@ fn set_text(ui: &mut UiSystem, h: Option<ElemHandle>, text: &str) -> bool {
 }
 
 pub use dereth_presentation::vendor::{
-    item_cost_line, item_name_line, purse_line, transaction_line,
+    buying_line, buying_purse_line, item_cost_line, item_name_line, purse_line, transaction_line,
 };
 
 /// `VendorPanel`'s root in `classic_vendor` — declared, and **not instantiated** in the live
@@ -1054,7 +1054,7 @@ impl VendorPanel {
                 let n = u32::try_from(split_size).unwrap_or(1).max(1);
                 (
                     item_name_line(&i.name, i.plural_name.as_deref(), n),
-                    item_cost_line(price, s.total_value, n),
+                    item_cost_line(price, s, n),
                     dereth_ui::StateId(1),
                 )
             }
@@ -1080,17 +1080,17 @@ impl VendorPanel {
     }
 
     fn update_buy_transaction_value(&mut self, ui: &mut UiSystem, s: &ShopView) -> bool {
-        let text = transaction_line("Buying", s.buy_items, s.buy_transaction);
-        set_text(ui, self.buy_list_text, &text)
+        set_text(ui, self.buy_list_text, &buying_line(s))
     }
 
     /// The vendor buy panel's total value update.
     ///
-    /// It reads the *parent's* purse total and renders it. That is the whole
+    /// It reads the *parent's* purse total and renders it, or, at a vendor with a currency of its
+    /// own, how much of that the player has left. That is the whole
     /// totals-versus-transaction distinction, and it is why a station whose purse happens to equal
     /// its basket cannot tell this function from [`Self::update_buy_transaction_value`].
     fn update_buy_total_value(&mut self, ui: &mut UiSystem, s: &ShopView) -> bool {
-        set_text(ui, self.buy_purse_text, &purse_line(s.total_value))
+        set_text(ui, self.buy_purse_text, &buying_purse_line(s))
     }
 
     /// The vendor sell page's transaction value update.

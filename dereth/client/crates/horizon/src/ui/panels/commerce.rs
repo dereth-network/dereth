@@ -30,7 +30,9 @@ struct Row {
     right: String,
 }
 
-fn shop_row(r: &ShopRow) -> Row {
+/// A row of a shop's list, its price at the right: a bare number at a vendor with a currency of
+/// its own (`own_currency`), whose name the purse line at the top of the window says.
+fn shop_row(r: &ShopRow, own_currency: bool) -> Row {
     Row {
         item: r.item,
         icon: r.icon.map(|d| d.0),
@@ -39,7 +41,11 @@ fn shop_row(r: &ShopRow) -> Row {
         } else {
             r.name.clone()
         },
-        right: format!("{}p", retail_commas(r.price)),
+        right: if own_currency {
+            r.price.to_string()
+        } else {
+            format!("{}p", retail_commas(r.price))
+        },
     }
 }
 
@@ -237,7 +243,11 @@ impl Windows {
             &dim,
             Rect::new(body.x, body.y, body.w - 6.0 * k, 26.0 * k),
             Align::Right,
-            &retail::purse_line(shop.total_value),
+            &if self.vendor_tab == 0 {
+                retail::buying_purse_line(shop)
+            } else {
+                retail::purse_line(shop.total_value)
+            },
         );
         let top = body.y + 34.0 * k;
         let foot = body.bottom() - 34.0 * k;
@@ -250,6 +260,7 @@ impl Windows {
             foot - top - 90.0 * k,
         );
         if self.vendor_tab == 0 {
+            let own_currency = shop.currency.is_some();
             // The vendor's own type filters, as a row of tabs over the stock.
             let names: Vec<&str> = std::iter::once("All")
                 .chain(shop.type_filters.iter().map(|(n, _)| *n))
@@ -325,7 +336,7 @@ impl Windows {
                 }
                 self.vendor_sizes = sizes;
             }
-            let rows: Vec<Row> = stock.iter().map(|r| shop_row(r)).collect();
+            let rows: Vec<Row> = stock.iter().map(|r| shop_row(r, own_currency)).collect();
             let list_area = Rect::new(left.x, left.y + 30.0 * k, left.w, left.h - 30.0 * k);
             let Pressed {
                 clicked,
@@ -393,7 +404,7 @@ impl Windows {
                     info_y + 18.0 * k,
                     &retail::item_cost_line(
                         r.price.saturating_mul(i32::try_from(q).unwrap_or(1)),
-                        shop.total_value,
+                        shop,
                         q,
                     ),
                 );
@@ -442,7 +453,11 @@ impl Windows {
             }
             // The basket.
             p.text(&dim, right.x, right.y - 20.0 * k, "Shopping list");
-            let basket: Vec<Row> = shop.buy_list.iter().map(shop_row).collect();
+            let basket: Vec<Row> = shop
+                .buy_list
+                .iter()
+                .map(|r| shop_row(r, own_currency))
+                .collect();
             let pressed = list(
                 p,
                 ctx,
@@ -466,7 +481,7 @@ impl Windows {
                 &text,
                 right.x,
                 right.bottom() + 8.0 * k,
-                &retail::transaction_line("Buying", shop.buy_items, shop.buy_transaction),
+                &retail::buying_line(shop),
             );
             let rx = right.x;
             if kit::button(
@@ -515,7 +530,7 @@ impl Windows {
                 "Drag items here from your inventory to sell them.",
             );
             ctx.drops.push((area, Some(Drop::Sell)));
-            let rows: Vec<Row> = shop.sell_list.iter().map(shop_row).collect();
+            let rows: Vec<Row> = shop.sell_list.iter().map(|r| shop_row(r, false)).collect();
             let pressed = list(
                 p,
                 ctx,

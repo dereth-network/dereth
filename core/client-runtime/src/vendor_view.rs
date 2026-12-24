@@ -14,7 +14,7 @@
 //!   that function returns **0** for an item the shop refuses, because its first act is to
 //!   return 0 whenever `inq_acceptability(pwd)` is non-zero.
 
-use dereth_client_contract::view::{ShopRow, ShopView};
+use dereth_client_contract::view::{ShopCurrency, ShopRow, ShopView};
 
 /// The vendor panel's three lists and two totals, for one world.
 ///
@@ -119,6 +119,10 @@ pub fn shop(w: &dereth_client_model::World) -> ShopView {
             ))
         })),
         total_value: s.total_value,
+        currency: s.trade_currency().map(|_| ShopCurrency {
+            name: s.profile.trade_name.clone(),
+            held: s.trade_left(),
+        }),
         type_filters: type_filters(w),
     }
 }
@@ -267,6 +271,24 @@ mod tests {
         assert_eq!(shop(&world).buy_items, 15);
         world.shop.buy_list.push((ObjectId(3), 50));
         assert_eq!(shop(&world).buy_items, 15);
+    }
+    /// Behaviour: vendor.money.each-of-the-four-lines-is-written-by-its-own-source
+    #[test]
+    fn a_vendors_own_currency_is_named_with_what_is_left_of_it() {
+        let mut world = World::new();
+        world.shop.vendor_id = Some(ObjectId(1));
+        world.shop.profile.trade_num = 40;
+        world.shop.profile.trade_name = "Colosseum Coins".into();
+        assert_eq!(shop(&world).currency, None, "it sells for pyreals");
+        world.shop.profile.trade_id = dereth_primitives::DataId(36_518);
+        world.shop.last_sale = 15;
+        assert_eq!(
+            shop(&world).currency,
+            Some(ShopCurrency {
+                name: "Colosseum Coins".into(),
+                held: 25,
+            })
+        );
     }
     /// Behaviour: vendor.controls.selection-follows-basket-membership
     #[test]

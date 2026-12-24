@@ -1556,8 +1556,8 @@ pub struct ShopRow {
 /// `L"item"` / `L"items"` pair, chosen on `count == 1`. The **asymmetry
 /// is real and is transcribed**: only the buy sub-UI has an alternate-currency display, which is
 /// why a `trade_id != 0` shop shows the sell side in pyreals regardless. Both recorded vendors are
-/// pyreal shops (`trade_id == 0`), so the corpus cannot witness either currency fork, and this
-/// build implements the pyreal arm only.
+/// pyreal shops (`trade_id == 0`), so the corpus cannot witness either currency fork. Which arm a
+/// shop takes is [`Self::currency`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ShopView {
     /// Selected category position, retained between shops by the client.
@@ -1598,6 +1598,9 @@ pub struct ShopView {
     /// `CoinValue`, drawn into **both** `0x100000C8` and `0x100000D1` by the two
     /// total-value updates. See the type's own doc.
     pub total_value: i32,
+    /// What the vendor sells for when it is not pyreals. Its prices and what the player has to
+    /// spend are then in it; what the vendor pays for the player's own items is still pyreals.
+    pub currency: Option<ShopCurrency>,
     /// The client's type-filter menu (`0x100000BF`), in its own order:
     /// the subset of `dereth_client_model::vendor::TYPE_FILTERS` whose masks match an item type in the
     /// displayed stock. The host resolves each live object's type before filtering.
@@ -1612,6 +1615,15 @@ pub struct ShopView {
     /// may not depend on `dereth-client-model` — the same seam rule that puts the prices on the
     /// host's side.
     pub type_filters: Vec<(&'static str, u32)>,
+}
+
+/// The currency of a vendor that sells for something other than pyreals.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ShopCurrency {
+    /// Its name as the vendor gives it, a plural: "Colosseum Coins".
+    pub name: String,
+    /// How many the player has left to spend.
+    pub held: i32,
 }
 
 /// One row of either secure-trade item list.

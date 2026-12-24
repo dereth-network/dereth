@@ -11,6 +11,7 @@ use dereth_horizon::ui::game::GameState;
 use dereth_horizon::ui::panels::WindowId;
 use dereth_primitives::ObjectId;
 
+use crate::windows as window_tests;
 use crate::Harness;
 
 const BREAD: ObjectId = ObjectId(0x8000_0101);
@@ -190,4 +191,66 @@ fn a_right_click_on_a_row_of_the_vendors_stock_examines_its_item() {
         right_click(&mut h, &state, rows[1]),
         vec![UiRequest::Select(SWORD), UiRequest::Examine(SWORD)]
     );
+}
+
+/// What the vendor window says of money: a vendor with a currency of its own prices its stock and
+/// the shopping list in it and names it, with what the player has left of it; what it pays for
+/// the player's items is in pyreals, beside the player's coin.
+///
+/// Behaviour: vendor.money.each-of-the-four-lines-is-written-by-its-own-source
+#[test]
+fn a_vendor_with_its_own_currency_sells_in_it_and_buys_in_pyreals() {
+    let said = |sell_tab: bool| {
+        let mut h = Harness::with_built_in_art();
+        let mut state = shopping(
+            sell_tab,
+            vec![row(SWORD, "Sword")],
+            vec![row(ARROWS, "Arrows")],
+        );
+        let shop = state.shop.as_mut().unwrap();
+        shop.stock = vec![row(BREAD, "Bread"), row(SWORD, "Sword")];
+        (shop.buy_items, shop.buy_transaction) = (1, 10);
+        (shop.sell_items, shop.sell_transaction) = (1, 10);
+        shop.total_value = 1_234;
+        shop.currency = Some(dereth_client_contract::view::ShopCurrency {
+            name: "Colosseum Coins".into(),
+            held: 25,
+        });
+        h.frame(&state);
+        // Picking a row of the stock says what it costs.
+        let first = rows(&h)
+            .into_iter()
+            .min_by(|a, b| (a.x, a.y).partial_cmp(&(b.x, b.y)).unwrap())
+            .unwrap();
+        h.move_to(first.x + first.w / 2.0, first.y + first.h / 2.0);
+        h.press();
+        h.frame(&state);
+        h.release();
+        h.frame(&state);
+        h.frame(&state);
+        let whole = Rect::new(0.0, 0.0, 1920.0, 1080.0);
+        [12.0, 13.0]
+            .into_iter()
+            .flat_map(|points| window_tests::map_date_time::lines_in(&h, points, whole))
+            .map(|line| line.text)
+            .collect::<Vec<_>>()
+    };
+    let has = |said: &[String], want: &str| {
+        let want: String = want.chars().filter(|c| *c != ' ').collect();
+        said.contains(&want)
+    };
+    let buying = said(false);
+    for want in [
+        "You have 25 Colosseum Coins.",
+        "This item costs 10 Colosseum Coins. You have 25 Colosseum Coins.",
+        "Buying 1 item worth 10 Colosseum Coins.",
+        "10",
+    ] {
+        assert!(has(&buying, want), "{want:?} in {buying:?}");
+    }
+    assert!(!has(&buying, "10p"), "{buying:?}");
+    let selling = said(true);
+    for want in ["You have 1,234p", "Selling 1 item worth 10p", "10p"] {
+        assert!(has(&selling, want), "{want:?} in {selling:?}");
+    }
 }

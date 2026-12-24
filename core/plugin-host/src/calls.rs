@@ -2306,10 +2306,9 @@ impl HostCalls for Call<'_, '_> {
                 });
                 // What the client lets the player spend, by its own rule: the purse in pyreals, else the
                 // vendor's count of its currency less what was bought there since its list came.
-                #[allow(clippy::cast_possible_wrap)]
                 let money = match model.trade_currency() {
                     None => model.total_value,
-                    Some(_) => (profile.trade_num as i32).saturating_sub(model.last_sale),
+                    Some(_) => model.trade_left(),
                 };
                 let name = shop
                     .vendor

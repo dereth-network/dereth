@@ -49,7 +49,12 @@ impl Panel for Vendor {
             1 => "remove from buying list",
             _ => "remove from selling list",
         };
-        Hover::line(format!("Worth {}p - Double click to {action}", row.price))
+        // What the vendor asks is in its own currency, when it has one.
+        let worth = match c.game.shop().currency {
+            Some(own) if self.tab != 2 => format!("{} {}", row.price, own.name),
+            _ => format!("{}p", row.price),
+        };
+        Hover::line(format!("Worth {worth} - Double click to {action}"))
     }
     fn resize(&mut self, width: u32, _: u32) {
         self.width = width;
@@ -147,7 +152,7 @@ impl Panel for Vendor {
                 centered(
                     &mut f,
                     rect(125, 36, width - 183, 16),
-                    dereth_presentation::vendor::item_cost_line(r.price, s.total_value, split),
+                    dereth_presentation::vendor::item_cost_line(r.price, &s, split),
                     "14-6",
                 );
             }
@@ -178,27 +183,23 @@ impl Panel for Vendor {
             let sell = self.tab == 2;
             let controls =
                 dereth_client_contract::vendor::basket_controls(&s, sell, c.game.selected_object());
-            let (count, total) = if sell {
-                (s.sell_items, s.sell_transaction)
+            let (basket, purse) = if sell {
+                (
+                    dereth_presentation::vendor::transaction_line(
+                        "Selling",
+                        s.sell_items,
+                        s.sell_transaction,
+                    ),
+                    dereth_presentation::vendor::purse_line(s.total_value),
+                )
             } else {
-                (s.buy_items, s.buy_transaction)
+                (
+                    dereth_presentation::vendor::buying_line(&s),
+                    dereth_presentation::vendor::buying_purse_line(&s),
+                )
             };
-            label(
-                &mut f,
-                rect(75, 20, width - 155, 16),
-                dereth_presentation::vendor::transaction_line(
-                    if sell { "Selling" } else { "Buying" },
-                    count,
-                    total,
-                ),
-                "14-6",
-            );
-            label(
-                &mut f,
-                rect(75, 36, width - 155, 16),
-                dereth_presentation::vendor::purse_line(s.total_value),
-                "14-6",
-            );
+            label(&mut f, rect(75, 20, width - 155, 16), basket, "14-6");
+            label(&mut f, rect(75, 36, width - 155, 16), purse, "14-6");
             for (id, txt, y, art) in [
                 (
                     "clear-item",
@@ -532,6 +533,94 @@ mod shared_stock_tests {
                 assert_eq!(panel.hover(at(None), c), None, "an empty slot");
             });
         }
+    }
+
+    /// Behaviour: vendor.money.each-of-the-four-lines-is-written-by-its-own-source
+    #[test]
+    fn a_vendor_with_its_own_currency_sells_in_it_and_buys_in_pyreals() {
+        let row = ShopRow {
+            item: ObjectId(1),
+            name: "Gauntlet Token".into(),
+            obj_type: 0x20,
+            amount: 5,
+            max_stack_size: 1,
+            price: 3,
+            ..Default::default()
+        };
+        let game = Shop(ShopView {
+            open: true,
+            vendor: Some(ObjectId(99)),
+            type_filters: vec![("All", 0xffff_ffff)],
+            stock: vec![row.clone()],
+            buy_list: vec![row.clone()],
+            sell_list: vec![row],
+            buy_items: 1,
+            buy_transaction: 3,
+            sell_items: 1,
+            sell_transaction: 7,
+            total_value: 1_234,
+            currency: Some(dereth_client_contract::view::ShopCurrency {
+                name: "Colosseum Coins".into(),
+                held: 25,
+            }),
+            ..Default::default()
+        });
+        let shown = |tab| {
+            let panel = Vendor {
+                tab,
+                ..Default::default()
+            };
+            with(&game, |c| {
+                let hover = panel
+                    .hover(
+                        HoverPoint {
+                            id: "items",
+                            x: 0,
+                            y: 0,
+                            item: Some(ObjectId(1)),
+                            row: None,
+                        },
+                        c,
+                    )
+                    .unwrap()
+                    .name;
+                let mut lines: Vec<String> = panel
+                    .frame(c)
+                    .screen
+                    .commands
+                    .into_iter()
+                    .filter_map(|command| match command {
+                        Command::TextBox { text, .. } => Some(text),
+                        _ => None,
+                    })
+                    .filter(|t| t.contains("Colosseum") || t.contains("have"))
+                    .collect();
+                lines.push(hover);
+                lines
+            })
+        };
+        assert_eq!(
+            shown(0),
+            [
+                "This item costs 3 Colosseum Coins. You have 25 Colosseum Coins.",
+                "Worth 3 Colosseum Coins - Double click to buy",
+            ]
+        );
+        assert_eq!(
+            shown(1),
+            [
+                "Buying 1 item worth 3 Colosseum Coins.",
+                "You have 25 Colosseum Coins.",
+                "Worth 3 Colosseum Coins - Double click to remove from buying list",
+            ]
+        );
+        assert_eq!(
+            shown(2),
+            [
+                "You have 1,234p",
+                "Worth 3p - Double click to remove from selling list",
+            ]
+        );
     }
 
     /// Behaviour: vendor.stock.shared-projection-keeps-availability-and-order

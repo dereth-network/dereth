@@ -18,8 +18,8 @@ const BUTTON_ROOM: f32 = 8.0;
 /// A line of text as drawn: what it reads (spaces draw nothing, so they are not read) and the ink
 /// of each of its letters (the texels not wholly clear), left to right, in screen pixels.
 #[derive(Debug)]
-struct Line {
-    text: String,
+pub struct Line {
+    pub text: String,
     glyphs: Vec<Rect>,
 }
 
@@ -86,7 +86,7 @@ fn ink(h: &Harness, q: &Quad) -> Option<Rect> {
 
 /// The lines drawn in Horizon's body face at `points` inside `within`, top to bottom, each read
 /// left to right from its glyphs, one reading for each color drawn there.
-fn lines_in(h: &Harness, points: f32, within: Rect) -> Vec<Line> {
+pub fn lines_in(h: &Harness, points: f32, within: Rect) -> Vec<Line> {
     let face = h.ui.art.font(Family::Body, points).expect("the face");
     let letters: Vec<(Option<_>, Rect, char)> = (' '..='~')
         .filter_map(|ch| {

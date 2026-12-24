@@ -320,6 +320,14 @@ impl Shop {
         (self.profile.trade_id.0 != 0).then_some(self.profile.trade_id)
     }
 
+    /// How much of the shop's own currency the player has left to spend: the vendor's count of it
+    /// less what was bought there since that count came.
+    #[must_use]
+    pub fn trade_left(&self) -> i32 {
+        #[allow(clippy::cast_possible_wrap)]
+        (self.profile.trade_num as i32).saturating_sub(self.last_sale)
+    }
+
     /// Turn a basket into the item-profile list carried by a shop event.
     ///
     /// **It merges.** Its inner loop is
@@ -947,8 +955,7 @@ impl crate::world::World {
     fn can_afford(&self, price: i32) -> bool {
         match self.shop.trade_currency() {
             None => self.shop.total_value >= price,
-            #[allow(clippy::cast_possible_wrap)]
-            Some(_) => (self.shop.profile.trade_num as i32) - self.shop.last_sale >= price,
+            Some(_) => self.shop.trade_left() >= price,
         }
     }
 
