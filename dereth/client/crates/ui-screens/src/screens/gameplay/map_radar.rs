@@ -242,10 +242,32 @@ impl GamePlayScreen {
     }
 
     pub(super) fn radar_post_init(&mut self, ui: &mut UiSystem, root: ElemHandle) {
+        // The fixed panels have a second radar, at the head of the side panel.
+        if let Some(side) = self
+            .fixed
+            .and_then(|f| ui.get_child_recursive(f.side, crate::hud::fixed_panels::SIDE_RADAR))
+        {
+            self.bind_radar(ui, side);
+            self.other_radar = std::mem::take(&mut self.radar);
+        }
+        if let Some(radar) = ui.get_child_recursive(root, window::RADAR) {
+            self.bind_radar(ui, radar);
+        }
+    }
+
+    /// The radar on the screen: the one the fixed panels are showing, or the only one.
+    fn live_radar(&self, ui: &UiSystem) -> Option<ElemHandle> {
+        if self.fixed.is_some() {
+            return self.radar.element;
+        }
+        self.roots
+            .first()
+            .and_then(|r| ui.get_child_recursive(*r, window::RADAR))
+    }
+
+    fn bind_radar(&mut self, ui: &mut UiSystem, radar: ElemHandle) {
         use crate::mapradar::radar::{token_magnitude, Compass};
-        let Some(radar) = ui.get_child_recursive(root, window::RADAR) else {
-            return;
-        };
+        self.radar.element = Some(radar);
 
         // The radar radius, and the centre point.
         //
@@ -363,11 +385,7 @@ impl GamePlayScreen {
         // gate the cross would appear in a scene the retail client would have left blank, which is
         // a state retail cannot reach but ours can (an offline `App` sits in `GamePlayScreen` with
         // an empty object stream).
-        let live_radar = self
-            .roots
-            .first()
-            .filter(|_| view.player().is_some())
-            .and_then(|r| ui.get_child_recursive(*r, window::RADAR));
+        let live_radar = view.player().and_then(|_| self.live_radar(ui));
         if let Some(radar) = live_radar {
             let objects = view.radar_objects();
             // The object draw fetches the player's own weenie for the two PK-threat comparisons, so
@@ -411,10 +429,8 @@ impl GamePlayScreen {
 
         // The client's tail, which is the *other* half of the drag handle.
         // See [`RadarChildren::last_origin`] for why it is observed here rather than overridden.
-        let any_radar = self
-            .roots
-            .first()
-            .and_then(|r| ui.get_child_recursive(*r, window::RADAR));
+        // The fixed panels' radars stand where the frames put them, which is nothing to keep.
+        let any_radar = self.live_radar(ui).filter(|_| self.fixed.is_none());
         if let Some(b) = any_radar.and_then(|h| ui.node(h)).map(|n| n.region.box_) {
             let at = (b.x0, b.y0);
             let was = self.radar.last_origin.replace(at);

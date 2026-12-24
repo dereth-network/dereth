@@ -3109,6 +3109,13 @@ const INTERFACE_PICTURES = {
     + pane(46, 14, 17, 19, PIC.stone)
     + [17, 20, 23, 26, 29].map((y) => [48, 51, 54, 57].map((x) => px(x, y, 2, 2, PIC.dark)).join("")).join("")
     + pane(40, 34, 23, 5, PIC.stone) + Array.from({ length: 7 }, (_, i) => px(42 + i * 3, 36, 2, 1, PIC.bright)).join(""),
+  // Fixed: the world in what the panels leave: the vitals along the top, the radar over the open
+  // panel in the column at the right, and the chat and the toolbar along the foot.
+  Fixed: px(0, 0, 64, 3, PIC.stone) + px(1, 1, 11, 1, PIC.health) + px(13, 1, 11, 1, PIC.stamina) + px(25, 1, 11, 1, PIC.mana)
+    + px(44, 3, 20, 29, PIC.stone) + px(44, 3, 1, 29, PIC.dark) + dial(54, 9, "#1d4a25")
+    + [17, 20, 23, 26, 29].map((y) => [47, 50, 53, 56, 59].map((x) => px(x, y, 2, 2, PIC.dark)).join("")).join("")
+    + px(0, 32, 40, 8, PIC.parchment) + textLines(2, 34, [30, 22, 26], PIC.ink)
+    + px(40, 32, 24, 8, PIC.bronze) + Array.from({ length: 7 }, (_, i) => px(42 + i * 3, 34, 2, 2, PIC.gold)).join(""),
   // Classic: the world in a frame: the vitals along the top, the radar and the side panel in the
   // column at the right, the chat under the world and the toolbar under the column.
   Classic: px(0, 0, 64, 2, PIC.ink) + px(1, 0, 12, 2, PIC.health) + px(14, 0, 12, 2, PIC.stamina) + px(27, 0, 12, 2, PIC.mana)

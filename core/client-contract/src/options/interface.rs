@@ -1,5 +1,6 @@
-//! Which interface the client shows: the modern interface, the classic one the game had before its
-//! 2005 redesign, or Horizon, the client's own.
+//! Which interface the client shows: the modern interface, the same windows arranged as the fixed
+//! panels they were until 2013, the classic one the game had before its 2005 redesign, or Horizon,
+//! the client's own.
 //!
 //! This is this client's own option, not a retail one. [`INTERFACE`] holds a value of
 //! [`Interface`]. It is registered in the option value store beside the retail options
@@ -47,6 +48,9 @@ pub enum Interface {
     /// The modern interface.
     #[default]
     Modern,
+    /// The modern interface's windows as fixed panels round the view, as the game had them until
+    /// 2013.
+    Fixed,
     /// The interface before the 2005 redesign.
     Classic,
     /// Horizon, the client's own interface.
@@ -55,7 +59,17 @@ pub enum Interface {
 
 impl Interface {
     /// Every interface, in the order the options list them.
-    pub const ALL: [Self; 3] = [Self::Modern, Self::Classic, Self::Horizon];
+    pub const ALL: [Self; 4] = [Self::Modern, Self::Fixed, Self::Classic, Self::Horizon];
+
+    /// The interface whose windows, options, keys and chat this one has: the fixed panels are the
+    /// modern interface's own, in other places. Every other interface is its own.
+    #[must_use]
+    pub const fn windows_of(self) -> Self {
+        match self {
+            Self::Fixed => Self::Modern,
+            own => own,
+        }
+    }
 
     /// The preference value.
     #[must_use]
@@ -64,6 +78,7 @@ impl Interface {
             Self::Modern => 0,
             Self::Classic => 1,
             Self::Horizon => 2,
+            Self::Fixed => 3,
         }
     }
 
@@ -73,15 +88,18 @@ impl Interface {
         match v {
             1 => Self::Classic,
             2 => Self::Horizon,
+            3 => Self::Fixed,
             _ => Self::Modern,
         }
     }
 
-    /// Its name, as the options list it and the preferences file holds it.
+    /// Its name, as the options list it and the preferences file holds it: the only place it is
+    /// written, so a new name is one change here.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Modern => "Modern",
+            Self::Fixed => "Fixed",
             Self::Classic => "Classic",
             Self::Horizon => "Horizon",
         }
@@ -355,7 +373,16 @@ mod tests {
         for word in ["Retail", "retail", " RETAIL ", "unknown"] {
             assert_eq!(parse_value("UI.Interface", word), None);
         }
-        for (word, value) in [("1", 1), ("0", 0), ("2", 2), ("9", 0), ("-1", 0), ("+1", 1)] {
+        assert_eq!(parse_value("UI.Interface", "fixed"), Some(3));
+        for (word, value) in [
+            ("1", 1),
+            ("0", 0),
+            ("2", 2),
+            ("3", 3),
+            ("9", 0),
+            ("-1", 0),
+            ("+1", 1),
+        ] {
             assert_eq!(parse_value("UI.Interface", word), Some(value));
         }
         assert_eq!(parse_value("Render.Sky", "classic"), None);
@@ -368,7 +395,7 @@ mod tests {
             rows.iter()
                 .map(|r| (r.label.as_str(), r.value))
                 .collect::<Vec<_>>(),
-            [("Modern", 0), ("Classic", 1), ("Horizon", 2)]
+            [("Modern", 0), ("Fixed", 3), ("Classic", 1), ("Horizon", 2)]
         );
     }
 

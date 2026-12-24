@@ -27,6 +27,9 @@ pub struct DescLibrary {
     cache: BTreeMap<(DataId, ElementId), ElementDesc>,
     /// Whether the description cache is used at all.
     pub use_cache: bool,
+    /// Called on every layout as it is loaded, before anything is built from it: how an
+    /// interface that shares these layouts gives their windows other places.
+    pub arrange: Option<fn(&mut LayoutDesc)>,
     /// Cache hits, for the conformance test's report. Not in the original.
     pub hits: u64,
 }
@@ -40,7 +43,19 @@ impl DescLibrary {
         }
     }
 
-    pub fn insert(&mut self, l: LayoutDesc) {
+    /// An empty library that gives every layout it loads to `arrange`.
+    #[must_use]
+    pub fn arranged(arrange: Option<fn(&mut LayoutDesc)>) -> Self {
+        Self {
+            arrange,
+            ..Self::new()
+        }
+    }
+
+    pub fn insert(&mut self, mut l: LayoutDesc) {
+        if let Some(arrange) = self.arrange {
+            arrange(&mut l);
+        }
         self.layouts.insert(l.did, l);
     }
 

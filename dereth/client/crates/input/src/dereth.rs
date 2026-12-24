@@ -210,7 +210,7 @@ mod tests {
         let pick = dereth_client_contract::actions::dereth::PICK_FOR_PLUGINS;
         let row = rows_of(pick).next().expect("a row on the key pages");
         assert_eq!(row.map, INPUT_MAP);
-        for interface in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+        for interface in Interface::ALL {
             assert!(row.listed(interface, None), "{interface:?}");
         }
     }

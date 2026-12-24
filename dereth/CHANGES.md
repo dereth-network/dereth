@@ -14,6 +14,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- New interface, Fixed: the fixed panels the game had from 2005 to 2013.
 - Modern: the keys for hotbar slots 10 to 18 are on the key page.
 
 ## 0.5.10 (2026-12-24)

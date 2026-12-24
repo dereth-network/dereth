@@ -355,7 +355,9 @@ impl<H: Host> Ui<'_, '_, H> {
         // (and lifts the force) before this notice receiver. Defer only this screen-change frame;
         // the next frame sees the restored presentation and preserves ordinary in-game 0x0013
         // refresh behavior.
-        if self.cx.screen_layout_pending() && !screen_changed {
+        //
+        // The file holds the floating windows' places, so it waits while they are fixed panels.
+        if self.cx.screen_layout_pending() && !screen_changed && !shell.fixed_panels() {
             let prefs = self.cx.config().preferences_file.clone();
             let character = self
                 .cx

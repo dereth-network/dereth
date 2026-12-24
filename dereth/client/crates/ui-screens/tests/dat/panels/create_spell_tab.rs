@@ -80,8 +80,14 @@ fn world(research: bool) -> World {
 }
 
 fn screen() -> (UiSystem, GamePlayScreen) {
+    screen_as(false)
+}
+
+/// The game screen with its windows floating, or as fixed panels.
+fn screen_as(fixed: bool) -> (UiSystem, GamePlayScreen) {
     let (mut ui, _flow, _store) =
         crate::common::layout::load((800, 600), RegistrationOrder::BeforeResolver);
+    ui.lib.arrange = fixed.then_some(dereth_ui_screens::hud::fixed_panels::arrange);
     let mut s = GamePlayScreen::default();
     s.create(&mut dereth_ui::framework::ScreenCx::new(&mut ui))
         .expect("the gameplay screen builds from the shipped layout");
@@ -212,7 +218,13 @@ fn disabled(ui: &UiSystem, h: ElemHandle) -> bool {
 /// Behaviour: presentation.era.the-retail-magic-window-has-a-create-spell-tab-with-spell-research
 #[test]
 fn the_create_spell_tab_is_absent_without_spell_research_and_shares_the_strip_with_it() {
-    let (mut ui, mut s) = screen();
+    for fixed in [false, true] {
+        the_tab_shares_the_strip(fixed);
+    }
+}
+
+fn the_tab_shares_the_strip(fixed: bool) {
+    let (mut ui, mut s) = screen_as(fixed);
     let (window, mut page) = magic_window(&mut ui, &s);
     let tab = page.tab().expect("the tab");
     let [spells, components] = tabs(&ui, window);
@@ -246,6 +258,14 @@ fn the_create_spell_tab_is_absent_without_spell_research_and_shares_the_strip_wi
     assert!(shown(&ui, p), "the page opens with its tab");
     assert!(shown(&ui, window), "on the open magic window");
     assert_eq!(ui.screen_box(p).width(), 300);
+    if fixed {
+        // Inside the side panel's page, under the radar and over the chat's toolbar.
+        let w = ui.screen_box(window);
+        assert_eq!((w.x0, w.y0, w.width(), w.height()), (500, 148, 300, 362));
+        let inside = ui.screen_box(p);
+        assert_eq!((inside.x0, inside.y0), (500, 173));
+        assert!(inside.y1 <= w.y1, "{inside:?} in {w:?}");
+    }
     // Between the grid and the buttons the page's own backdrop takes the pointer, so nothing
     // behind the window shows or answers there.
     let b = ui.screen_box(p);
@@ -270,7 +290,13 @@ fn the_create_spell_tab_is_absent_without_spell_research_and_shares_the_strip_wi
 /// Behaviour: presentation.era.the-retail-magic-window-has-a-create-spell-tab-with-spell-research
 #[test]
 fn components_laid_on_the_create_spell_page_are_what_test_sends_and_clear_empties_it() {
-    let (mut ui, mut s) = screen();
+    for fixed in [false, true] {
+        test_sends_what_is_laid(fixed);
+    }
+}
+
+fn test_sends_what_is_laid(fixed: bool) {
+    let (mut ui, mut s) = screen_as(fixed);
     let (_window, mut page) = magic_window(&mut ui, &s);
     let view = world(true);
     page.update(&mut ui, &view);

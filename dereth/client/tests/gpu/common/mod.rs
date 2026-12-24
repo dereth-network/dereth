@@ -43,6 +43,14 @@ pub mod app;
 #[allow(dead_code)] // shared with the dat binary, which uses the rest
 pub mod chat;
 
+/// A client logged in to the world by a peer with no socket.
+#[path = "../../common/logged_in.rs"]
+pub mod logged_in;
+
+/// A played-in character's game screen in the fixed panels.
+#[path = "../../common/fixed_scene.rs"]
+pub mod fixed_scene;
+
 /// A loopback port no server answers on, for the stations that connect.
 #[path = "../../common/unanswered.rs"]
 pub mod unanswered;

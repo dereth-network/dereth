@@ -3,6 +3,7 @@
 
 pub mod combat_notice;
 pub mod combat_window;
+pub mod fixed_panels;
 pub mod floaty;
 pub mod indicators;
 pub mod powerbar;

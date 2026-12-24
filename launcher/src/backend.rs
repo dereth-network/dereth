@@ -7439,7 +7439,7 @@ mod tests {
         assert_eq!(view.chosen, None, "nothing chosen: the page asks");
         assert_eq!(
             view.offers.iter().map(|o| o.name).collect::<Vec<_>>(),
-            ["Horizon", "Modern", "Classic"]
+            ["Horizon", "Modern", "Fixed", "Classic"]
         );
         let json = serde_json::to_string(&b.snapshot()).unwrap();
         assert!(json.contains("\"interface\":{\"chosen\":null"), "{json}");

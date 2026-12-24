@@ -557,7 +557,8 @@ impl<H: Host> ClientShell<H> {
         if self.horizon.active {
             self.seat_plugins_in_horizon(cx);
         }
-        let modern = self.modern.ui.is_some() && self.shown_interface() == Interface::Modern;
+        let modern =
+            self.modern.ui.is_some() && self.shown_interface().windows_of() == Interface::Modern;
         let horizon = self.horizon.active;
         let windows = modern || horizon || self.classic.active;
         let layer_reply = self.plugins.layer.layer.take_reply();
@@ -1210,7 +1211,8 @@ fn modern_mark_glyphs(
             .map(|h| ui.screen_box(h))
     };
     let mut glyphs = Vec::new();
-    if let Some(b) = shown(dereth_ui_screens::screens::gameplay::window::RADAR) {
+    let radar = dereth_ui_screens::hud::fixed_panels::shown_radar(ui, root);
+    if let Some(b) = radar.map(|h| ui.screen_box(h)) {
         #[allow(clippy::cast_precision_loss)]
         let r = ((b.x1 - b.x0).min(b.y1 - b.y0) / 2 - 6) as f32;
         #[allow(clippy::cast_precision_loss)]

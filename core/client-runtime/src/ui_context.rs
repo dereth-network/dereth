@@ -695,6 +695,12 @@ impl<'a, S: Shell> UiContext<'a, S> {
         self.app.pending_auto_layout = false;
     }
 
+    /// The game screen's windows were built again: the player's saved layout goes on them as it
+    /// did when they entered the world.
+    pub fn load_screen_layout_again(&mut self) {
+        self.app.pending_auto_layout = true;
+    }
+
     /// The character screen's asks: log on, delete, restore.
     pub fn run_character_actions(
         &mut self,

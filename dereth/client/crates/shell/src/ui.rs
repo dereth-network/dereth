@@ -769,7 +769,7 @@ impl UiShell {
     ) -> Result<(), UiShellError> {
         let files = read_files(&mut self.ui, world, &world.interface_files())?;
         // The layouts loaded so far are the old files'; what is on the screen keeps its own.
-        self.ui.lib = dereth_ui::DescLibrary::new();
+        self.ui.lib = dereth_ui::DescLibrary::arranged(self.ui.lib.arrange);
         if files.chargen_tables.is_none() {
             self.stats.chargen_table_failures += 1;
         }
@@ -780,6 +780,30 @@ impl UiShell {
         self.offered_chargen_tables = None;
         self.classic_creation = files.classic_creation;
         Ok(())
+    }
+
+    /// Arrange the screens built from here on as fixed panels, or as floating windows. What is
+    /// on the screen keeps its arrangement until it is built again.
+    pub fn arrange_as_fixed_panels(&mut self, fixed: bool) {
+        self.ui.lib = dereth_ui::DescLibrary::arranged(
+            fixed.then_some(dereth_ui_screens::hud::fixed_panels::arrange as fn(&mut _)),
+        );
+    }
+
+    /// Build the game screen again, from the layouts as they are arranged now. False when it is
+    /// not up: the screens before it are the same however the game's windows are arranged.
+    pub fn build_game_screen_again(&mut self) -> bool {
+        let up = self.flow.current_mode() == Some(mode::GAME_PLAY);
+        if up && self.flow.queued_mode().is_none() {
+            self.queue(mode::GAME_PLAY);
+        }
+        up
+    }
+
+    /// Whether the screens are arranged as fixed panels.
+    #[must_use]
+    pub fn fixed_panels(&self) -> bool {
+        self.ui.lib.arrange.is_some()
     }
 
     /// Main-loop step 7: advance the UI element manager.

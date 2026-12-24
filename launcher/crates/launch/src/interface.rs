@@ -8,7 +8,7 @@
 //! default, whatever it becomes. A world kept in the classic interface starts in the default when
 //! there are no Classic data files.
 //!
-//! Until the player has chosen a default the launcher asks, offering the three ([`OFFERED`]) with
+//! Until the player has chosen a default the launcher asks, offering the four ([`OFFERED`]) with
 //! Horizon first and chosen to begin with ([`FIRST_CHOICE`]). A launcher from before the default
 //! was its own wrote the answer into the client's preferences file, as `Interface=` under `[UI]`;
 //! that answer becomes the default ([`adopt`]), so such a player is not asked again.
@@ -52,7 +52,12 @@ pub const PREFERENCES_FILE: &str = dereth_client_contract::persist::preferences:
 const CLIENT_DIR: &str = "client";
 
 /// The interfaces the launcher offers, in the order it lists them.
-pub const OFFERED: [Interface; 3] = [Interface::Horizon, Interface::Modern, Interface::Classic];
+pub const OFFERED: [Interface; 4] = [
+    Interface::Horizon,
+    Interface::Modern,
+    Interface::Fixed,
+    Interface::Classic,
+];
 
 /// The one chosen when the question opens: the one a client started without the launcher starts a
 /// new player in.
@@ -64,7 +69,10 @@ pub const fn description(interface: Interface) -> &'static str {
     match interface {
         Interface::Horizon => "Dereth's own interface, with hotbars, a minimap and nameplates.",
         Interface::Modern => {
-            "The interface the game had from its 2005 redesign to the end of retail."
+            "The interface the game had from 2013 to the end of retail, with windows you can move."
+        }
+        Interface::Fixed => {
+            "The interface the game had from its 2005 redesign until 2013, with panels in fixed places."
         }
         Interface::Classic => {
             "The interface the game had before its 2005 redesign; it needs Classic data files."
@@ -260,7 +268,7 @@ mod tests {
     fn horizon_is_offered_first_and_chosen_to_begin_with_as_a_new_player_starts_in_it() {
         assert_eq!(
             offers().iter().map(|o| o.name).collect::<Vec<_>>(),
-            ["Horizon", "Modern", "Classic"]
+            ["Horizon", "Modern", "Fixed", "Classic"]
         );
         assert_eq!(FIRST_CHOICE, Interface::Horizon);
         assert_eq!(FIRST_CHOICE, OFFERED[0]);

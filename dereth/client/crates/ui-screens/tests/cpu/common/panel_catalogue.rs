@@ -105,6 +105,8 @@ pub(crate) fn crates_dir() -> PathBuf {
 /// unwired. **If `rows.rs` gains a production caller, delete its line here, not before.**
 pub(crate) const NOT_EVIDENCE: &[&str] = &[
     "dereth/client/crates/ui-screens/src/panels/catalogue.rs",
+    // A table of where windows stand: naming one there does nothing with it.
+    "dereth/client/crates/ui-screens/src/hud/fixed_panels/rows.rs",
     "dereth/client/crates/ui-screens/src/element_types.rs",
     "dereth/client/crates/ui-screens/src/panels/rows.rs",
 ];

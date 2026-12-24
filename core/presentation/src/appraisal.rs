@@ -60,6 +60,15 @@ pub fn burden_line(burden: Option<i32>) -> String {
     }
 }
 
+/// The burden where an examination panel has a place of its own for it.
+#[must_use]
+pub fn burden_units_line(burden: Option<i32>) -> String {
+    match burden {
+        None => "Unknown Burden".to_string(),
+        Some(v) => format!("{} Burden Units", insert_commas(v)),
+    }
+}
+
 /// Append one block to the description text.
 ///
 /// When the description already holds more than one glyph a separator goes first — one newline
@@ -2894,6 +2903,14 @@ pub fn item_description_runs(p: &AppraisalView) -> Vec<ItemInfo> {
     item_description_runs_for(p, crate::DisplayVariant::Modern)
 }
 
+/// [`item_description_runs`] for a panel that shows the value and the burden in places of their
+/// own: the same blocks without those two.
+#[must_use]
+pub fn item_details_runs(p: &AppraisalView) -> Vec<ItemInfo> {
+    // The two always lead, one run each.
+    item_description_runs(p).split_off(2)
+}
+
 #[derive(Clone, Copy)]
 enum ItemBlock {
     Value,
@@ -4474,6 +4491,23 @@ mod tests {
         assert_eq!(value_line(Some(12_500)), "Value: 12,500");
         assert_eq!(burden_line(None), "Burden: Unknown");
         assert_eq!(burden_line(Some(1200)), "Burden: 1,200");
+        assert_eq!(burden_units_line(None), "Unknown Burden");
+        assert_eq!(burden_units_line(Some(1200)), "1,200 Burden Units");
+        // With places of their own the two leave the description, which keeps the rest.
+        for p in [
+            AppraisalView::default(),
+            AppraisalView {
+                value: Some(12_500),
+                burden: Some(1200),
+                use_text: Some("Use it.".to_owned()),
+                ..Default::default()
+            },
+        ] {
+            let mut whole = vec![value_line(p.value), burden_line(p.burden)];
+            whole.extend(item_details_runs(&p).into_iter().map(|r| r.text));
+            let runs = item_description_runs(&p);
+            assert_eq!(whole, runs.into_iter().map(|r| r.text).collect::<Vec<_>>());
+        }
     }
 
     /// Oracle: the client's `stackSize < 2` fork, and the client's

@@ -75,6 +75,7 @@ pub mod why {
     pub const COMPASS: &str = "The classic interface's radar is always shown.";
     pub const SIDE_BY_SIDE_VITALS: &str = "The classic interface's vitals have no side-by-side \
         layout.";
+    pub const FIXED_VITALS: &str = "The fixed vitals are always side by side.";
     pub const RIGHT_CLICK_MOUSE_LOOK: &str = "It turns the classic interface's right-click mouse \
         look on or off; this interface has no such mode.";
     pub const STRETCH_UI: &str = "It turns the classic interface's stretched layout on or off; \
@@ -191,7 +192,7 @@ impl Row {
                 && (HORIZON_HIDDEN.contains(&self.action_name)
                     || self.map == map::CAMERA_ALTERNATE
                     || self.group == Group::CharacterOptions))
-            && !(interface == Interface::Modern
+            && !(interface.windows_of() == Interface::Modern
                 && matches!(
                     self.action_name,
                     "ToggleInvertMouseLook"
@@ -250,9 +251,12 @@ impl Row {
 
     /// Why the row does nothing in `interface`, when it does nothing there.
     #[must_use]
-    pub const fn not_used(&self, interface: Interface) -> Option<&'static str> {
+    pub fn not_used(&self, interface: Interface) -> Option<&'static str> {
         match interface {
-            Interface::Modern | Interface::Horizon => self.modern_not_used,
+            Interface::Fixed if self.action_name == "PlayerOption_SideBySideVitals" => {
+                Some(Why::FIXED_VITALS)
+            }
+            Interface::Modern | Interface::Fixed | Interface::Horizon => self.modern_not_used,
             Interface::Classic => self.classic_not_used,
         }
     }
@@ -742,7 +746,7 @@ mod era_tests {
             assert!(!row.needs().met(Some(&off)), "{name}");
             assert!(row.needs().met(None), "{name}");
         }
-        for interface in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+        for interface in Interface::ALL {
             for row in ROWS {
                 assert_eq!(
                     row.listed(interface, None),
@@ -891,6 +895,8 @@ mod tests {
     fn each_page_lists_the_shortcuts_its_bar_has() {
         for (interface, slots) in [
             (Interface::Modern, 18),
+            // its second row is out of sight, but the keys use what it holds
+            (Interface::Fixed, 18),
             (Interface::Horizon, 12),
             (Interface::Classic, 9),
         ] {

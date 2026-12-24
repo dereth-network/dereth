@@ -58,6 +58,9 @@
 //! The same is true of the item's icon. The pane would draw the examined object's icon in
 //! `0x1000013A`, but only the docked examination panel the floating window replaced (`0x1000012C`
 //! in layout `0x2100001C`) has that element, so the item pane draws no icon of the item.
+//!
+//! The fixed panels show that docked panel, which has all three: the value, the burden (worded
+//! another way there) and the icon go in their own places.
 
 use dereth_ui::{ElemHandle, ElementId, StateId, UiSystem};
 
@@ -85,6 +88,10 @@ pub const DISPLAYED_NAME_TEXT: ElementId = ElementId(0x1000_012D);
 pub const ITEM_BASE: ElementId = ElementId(0x1000_012E);
 /// The item description text, the block every appraisal block appends to.
 pub const ITEM_DISPLAY_TEXT: ElementId = ElementId(0x1000_013C);
+/// The item's value, burden and picture, where the pane has places for them.
+pub const ITEM_VALUE_TEXT: ElementId = ElementId(0x1000_0138);
+pub const ITEM_BURDEN_TEXT: ElementId = ElementId(0x1000_0139);
+pub const ITEM_ICON: ElementId = ElementId(0x1000_013A);
 /// Shared by the creature
 /// and character sub-UIs, which differ only in the sub-panel each shows.
 pub const CREATURE_BASE: ElementId = ElementId(0x1000_0140);
@@ -319,6 +326,10 @@ pub struct ExaminationPanel {
     pub title_text: Option<String>,
     /// The item description text's content, likewise.
     pub item_text: Option<String>,
+    /// The value, the burden and the picture, where the pane has places for them.
+    pub item_value: Option<ElemHandle>,
+    pub item_burden: Option<ElemHandle>,
+    pub item_icon: Option<ElemHandle>,
     /// What the inscription write put in the edit box, or `None` for an object
     /// that is not inscribable at all -- in which case the client takes the box away.
     pub inscription: Option<String>,
@@ -513,6 +524,9 @@ impl Default for ExaminationPanel {
             active: None,
             sub_object: None,
             title_text: None,
+            item_value: None,
+            item_burden: None,
+            item_icon: None,
             item_text: None,
             inscription: None,
             inscription_signature_text: String::new(),
@@ -561,6 +575,9 @@ impl ExaminationPanel {
         self.item_display_text = self
             .item_base
             .and_then(|b| ui.get_child_recursive(b, ITEM_DISPLAY_TEXT));
+        [self.item_value, self.item_burden, self.item_icon] =
+            [ITEM_VALUE_TEXT, ITEM_BURDEN_TEXT, ITEM_ICON]
+                .map(|id| ui.get_child_recursive(self.item_base?, id));
         self.creature_base = ui.get_child_recursive(w, CREATURE_BASE);
         // The paper doll: off the window, recursively, exactly as the
         // client does -- the one binding in this constructor that does not start at the
@@ -1119,7 +1136,22 @@ impl ExaminationPanel {
                 // and the block's **colour** index; see the `HIGHLIGHTED_PROPERTIES` section. The
                 // glyph-count guard is the client's own and is why a fresh pane's first line starts
                 // at the top.
-                let runs = item_description_runs(p);
+                //
+                // The value and the burden go in their own places where the pane has them.
+                let own = [self.item_value, self.item_burden];
+                let runs = if let [Some(value), Some(burden)] = own {
+                    for (h, text) in [
+                        (value, value_line(p.value)),
+                        (burden, burden_units_line(p.burden)),
+                    ] {
+                        if let Some(t) = ui.text_element_mut(h) {
+                            t.set_text(&text);
+                        }
+                    }
+                    item_details_runs(p)
+                } else {
+                    item_description_runs(p)
+                };
                 // The description block ends with a direct text append of the augmentation
                 // cost, not an add-item-info line: the shipped row owns its leading/trailing
                 // newline. Its one variable is named "EXPERIENCE". Reuse the shared localized
@@ -1658,6 +1690,12 @@ impl ExaminationPanel {
         }
         let applied =
             self.set_appraise_info(ui, id, &p, weenie.as_ref().map(|(n, s)| (n.as_str(), *s)));
+        if let (Some(icon), Some(d)) = (self.item_icon, view.slot_decoration(id)) {
+            let recipe = crate::items::widget::object_recipe(ui, &d);
+            if let Some(n) = ui.node_mut(icon) {
+                n.region.image = crate::items::widget::icon_graphic(recipe);
+            }
+        }
         self.last_delivery = p.delivery;
         applied || changed
     }

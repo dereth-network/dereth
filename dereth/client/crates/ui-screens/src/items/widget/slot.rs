@@ -518,17 +518,7 @@ impl ItemSlot {
         recipe: Option<dereth_ui::region::IconRecipe>,
     ) -> bool {
         let Some(icon) = self.icon else { return false };
-        let want = recipe.and_then(|r| {
-            let base = r.base()?;
-            Some(dereth_ui::GraphicRef {
-                did: base,
-                source: dereth_ui::ImageSource::World,
-                width: 0,
-                height: 0,
-                opaque: None,
-                op: Some(dereth_ui::region::SurfaceOp::Icon(r)),
-            })
-        });
+        let want = recipe.and_then(super::ids::icon_graphic);
         let Some(n) = ui.node_mut(icon) else {
             return false;
         };

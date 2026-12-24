@@ -274,7 +274,7 @@ mod tests {
             store::inq_value(MAX_BACKGROUND_FRAME_RATE),
             Some(PrefValue::Int(10))
         );
-        for face in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+        for face in Interface::ALL {
             let page: Vec<&str> = sheet::rows_for(sheet::PageId::Client, face)
                 .filter_map(sheet::Row::preference)
                 .collect();

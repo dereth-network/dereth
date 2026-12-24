@@ -1677,6 +1677,142 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "panels.fixed.an-examined-item-shows-its-picture-value-and-burden",
+        says: "An item examined in the fixed panels shows its picture, its value and its burden \
+               at the top of the page, each in its own place, and the rest of what is known of it \
+               below them.",
+        since: THIS_CLIENT,
+        divergence: "CD-fixed-panels",
+        evidence: Evidence::Private("AC-EVID-1932-EXAMINED-ITEM"),
+        station: "dereth-ui-screens::dat::panels::fixed_panels::an_examined_item_shows_its_picture_and_its_value_and_burden_above_the_text",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "panels.fixed.an-examined-thing-opens-in-the-side-panel",
+        says: "In the fixed panels an examined thing opens as a page of the side panel, over the \
+               page that was open; closing it gives that page back.",
+        since: THIS_CLIENT,
+        divergence: "CD-fixed-panels",
+        evidence: Evidence::Private("AC-EVID-1932-EXAMINE"),
+        station: "dereth-ui-screens::dat::panels::fixed_panels::an_examined_thing_covers_the_open_page_of_the_side_panel_and_gives_it_back",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "panels.fixed.chosen-and-left-while-playing",
+        says: "The fixed panels are taken up and left while playing, from the Interface option, \
+               with the chat's lines and the places of the modern interface's windows kept; a \
+               player who starts with them enters the world in them.",
+        since: THIS_CLIENT,
+        divergence: "CD-fixed-panels",
+        evidence: Evidence::Private("AC-EVID-1932-SWITCH"),
+        station: "dereth-client-shell::lib::front_end::fixed_switch_tests::the_fixed_panels_are_shown_and_left_live_with_the_chat_and_the_windows_places_kept",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "panels.fixed.every-panel-opens-in-its-own-frame",
+        says: "In the fixed panels every panel of the game opens in the side panel or on the \
+               chat, those the game gained in later years among them, and none is cut off on a \
+               screen of 800 by 600.",
+        since: THIS_CLIENT,
+        divergence: "CD-fixed-panels",
+        evidence: Evidence::Private("AC-EVID-1932-EVERY-PANEL"),
+        station: "dereth-ui-screens::dat::panels::fixed_panels::every_panel_opens_in_the_side_panel_or_on_the_chat_whatever_year_it_is_from",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "panels.fixed.one-row-of-nine-slots-and-eighteen-keys",
+        says: "The fixed panels' hotbar is one row of nine slots; the other nine keep what is in \
+               them and still answer their keys.",
+        since: THIS_CLIENT,
+        divergence: "CD-fixed-panels",
+        evidence: Evidence::Private("AC-EVID-1932-HOTBAR"),
+        station: "dereth-ui-screens::dat::panels::fixed_panels::the_hotbar_shows_nine_slots_and_the_other_nine_still_answer_their_keys",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "panels.fixed.the-camera-moves-back-from-a-lower-or-wider-view",
+        says: "In the fixed panels the camera stands farther back as a taller chat leaves a lower \
+               view, and close behind the player while the side panel narrows it.",
+        since: THIS_CLIENT,
+        divergence: "CD-fixed-panels",
+        evidence: Evidence::Private("AC-EVID-1932-CAMERA"),
+        station: "dereth-ui-screens::dat::panels::fixed_panels::the_camera_stands_close_beside_the_side_panel_and_far_over_a_tall_chat",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "panels.fixed.the-chat-stands-on-the-foot-of-the-screen",
+        says: "The fixed panels' chat stands on the foot of the screen, whatever its height: its \
+               enlarge button grows it upward and puts it back, and the view gives up the room.",
+        since: THIS_CLIENT,
+        divergence: "CD-fixed-panels",
+        evidence: Evidence::Private("AC-EVID-1932-CHAT"),
+        station: "dereth-ui-screens::dat::panels::fixed_panels::the_chats_enlarge_button_grows_it_up_from_the_foot_of_the_screen_and_back",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "panels.fixed.the-close-button-puts-a-page-away",
+        says: "The close button on every page of the fixed panels' side panel puts the page away, \
+               and the view takes the room back.",
+        since: THIS_CLIENT,
+        divergence: "CD-fixed-panels",
+        evidence: Evidence::Private("AC-EVID-1932-CLOSE"),
+        station: "dereth-ui-screens::dat::panels::fixed_panels::the_close_button_of_every_page_of_the_side_panel_puts_it_away",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "panels.fixed.the-doll-has-the-slots-of-later-years",
+        says: "The fixed panels' paper doll has the cloak, trinket and unlocked aetheria slots \
+               where the modern interface has them, their empty pictures in the colors of the \
+               other slots.",
+        since: THIS_CLIENT,
+        divergence: "CD-fixed-panels",
+        evidence: Evidence::Private("AC-EVID-1932-LATER-SLOTS"),
+        station: "dereth-ui-screens::dat::panels::fixed_panels::the_doll_has_its_cloak_trinket_and_aetheria_slots_in_the_colors_of_the_rest",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "panels.fixed.the-lower-panel-stands-on-the-chat",
+        says: "In the fixed panels the combat bar and secure trade open across the screen on top \
+               of the chat, as wide as the side panel leaves; trade covers the combat bar and \
+               gives it back.",
+        since: THIS_CLIENT,
+        divergence: "CD-fixed-panels",
+        evidence: Evidence::Private("AC-EVID-1932-LOWER"),
+        station: "dereth-ui-screens::dat::panels::fixed_panels::trade_covers_the_combat_bar_on_top_of_the_chat_and_gives_it_back",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "panels.fixed.the-pictures-wear-the-fixed-panels-colors",
+        says: "The fixed panels draw the interface's own pictures through a table of colors, by \
+               how bright each part of a picture is, and leave what has a color of its own as it \
+               is.",
+        since: THIS_CLIENT,
+        divergence: "CD-fixed-panels",
+        evidence: Evidence::Private("AC-EVID-1932-COLORS"),
+        station: "dereth-ui::lib::region::tests::shades_color_the_blue_of_a_picture_by_its_brightness_and_leave_the_rest",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "panels.fixed.the-side-by-side-vitals-option-is-not-offered",
+        says: "The fixed panels always show the vitals in the bar along the top, so their options \
+               page leaves out the choice of side-by-side vitals.",
+        since: THIS_CLIENT,
+        divergence: "CD-fixed-panels",
+        evidence: Evidence::Private("AC-EVID-1932-VITALS-OPTION"),
+        station: "dereth-ui-screens::dat::panels::fixed_panels::the_character_options_leave_out_the_vitals_choice",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "panels.fixed.the-view-fills-what-the-frames-leave",
+        says: "In the fixed panels the world is drawn in the part of the screen the top bar, the \
+               chat and the open panels leave, and shrinks and grows as a panel opens and closes.",
+        since: THIS_CLIENT,
+        divergence: "CD-fixed-panels",
+        evidence: Evidence::Private("AC-EVID-1932-VIEW"),
+        station: "dereth-ui-screens::dat::panels::fixed_panels::the_view_fills_what_the_frames_leave_at_800_by_600",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "panels.house-purchase.an-apartment-buy-pays-on-the-click",
         says: "Buying an apartment pays on the first click of the buy button with no confirmation \
                question, since the thirty-day restriction the question warns about does not apply \

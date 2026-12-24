@@ -10,6 +10,7 @@
 
 #![cfg(gpu)]
 
+use crate::common::logged_in::{bare_player, log_in};
 use crate::common::{client_dir, gpu_lock};
 
 use dereth_client::app::App;
@@ -17,111 +18,12 @@ use dereth_client_contract::options::interface::{Interface, INTERFACE};
 use dereth_client_contract::options::{classic, remaster, store};
 use dereth_client_contract::PrefValue;
 use dereth_client_runtime::config::Config;
-use dereth_client_runtime::net::ClientNetwork;
 use dereth_client_runtime::scene::SceneConfig;
-use dereth_primitives::ObjectId;
-use dereth_protocol::login::LoginEnterGameServerReady;
-use dereth_protocol::objects::{ItemCreateObject, LoginCreatePlayer, ObjectCreatePayload};
-use dereth_protocol::types::physicsdesc::flags;
-use dereth_protocol::types::PositionWire;
-use dereth_ui::framework::mode;
+use dereth_protocol::login::LoginPlayerDescription;
 use dereth_ui_screens::screens::gameplay::GamePlayScreen;
 
 /// The input action that opens the Client Options page on either interface.
 const TOGGLE_CONFIG_OPTIONS_PANEL: u32 = 0x1000_001D;
-
-/// Holtburg, and the player put there.
-const CELL: u32 = 0xA9B4_001D;
-const POS: (f32, f32, f32) = (60.0, 80.0, 42.0);
-const PLAYER: ObjectId = ObjectId(0x5000_0001);
-const UI_QUEUE: u16 = 9;
-const SMARTBOX_QUEUE: u16 = 10;
-
-/// The socket-free peer, in the shape `panels/character_options.rs` logs in with.
-struct Peer {
-    crypto: dereth_transport::CryptoSystem,
-    sequence: u32,
-    blob: u32,
-}
-
-impl Peer {
-    fn new() -> (Self, ClientNetwork) {
-        let mut net = ClientNetwork::new("127.0.0.1:19000", 7304, "p165", "unused", 0)
-            .expect("a socket-free network client");
-        net.session.transport.add_connection(
-            0xB,
-            0,
-            1,
-            0xDEAD_BEEF,
-            0x1234_5678,
-            Some("127.0.0.1:19000".parse().expect("a literal address")),
-        );
-        (
-            Self {
-                crypto: dereth_transport::CryptoSystem::new(0xDEAD_BEEF),
-                sequence: 1,
-                blob: 0,
-            },
-            net,
-        )
-    }
-
-    fn send(&mut self, app: &mut App, queue: u16, bytes: Vec<u8>) {
-        self.sequence += 1;
-        self.blob += 1;
-        let mut packet = dereth_transport::OutPacket::new(dereth_transport::ProtoHeader {
-            seq_id: self.sequence,
-            rec_id: 0xB,
-            interval: 0x100,
-            iteration: 1,
-            ..Default::default()
-        });
-        packet
-            .add_fragment(dereth_transport::Fragment::new(
-                dereth_transport::FragmentHeader {
-                    blob_id_low: self.blob,
-                    blob_id_high: 0x8000_0000,
-                    num_frags: 1,
-                    blob_frag_size: 0,
-                    blob_num: 0,
-                    queue_id: queue,
-                },
-                bytes,
-            ))
-            .expect("one fragment fits");
-        let raw = packet
-            .serialize(Some(self.crypto.next()))
-            .expect("the envelope serialises");
-        app.replay_network_mut()
-            .expect("an explicitly socket-free endpoint")
-            .session
-            .transport
-            .feed(&raw, None, dereth_primitives::LocalTime(0.0))
-            .expect("the transport accepts its own envelope");
-    }
-}
-
-fn player_create() -> Vec<u8> {
-    let mut p = ObjectCreatePayload {
-        id: PLAYER,
-        ..Default::default()
-    };
-    p.physicsdesc.bitfield |= flags::SETUP | flags::POSITION;
-    p.physicsdesc.setup_id = Some(0x0200_0001);
-    p.physicsdesc.timestamps.instance = 1;
-    p.physicsdesc.position = Some(PositionWire {
-        objcell_id: CELL,
-        frame: dereth_protocol::types::Frame {
-            origin: dereth_protocol::types::Vec3 {
-                x: POS.0,
-                y: POS.1,
-                z: POS.2,
-            },
-            ..Default::default()
-        },
-    });
-    dereth_protocol::write_blob(&ItemCreateObject(p)).expect("the create encodes")
-}
 
 fn out_dir() -> std::path::PathBuf {
     std::env::var_os("DERETH_TEST_OPTIONS_SHOTS").map_or_else(
@@ -132,6 +34,11 @@ fn out_dir() -> std::path::PathBuf {
 
 /// The frame as the device drew it, written as `<name>.png`.
 fn shoot(app: &mut App, name: &str) {
+    shoot_into(app, &out_dir(), name);
+}
+
+/// [`shoot`], into `dir`.
+pub(super) fn shoot_into(app: &mut App, dir: &std::path::Path, name: &str) {
     let (w, h, bgra) = app
         .renderer_mut()
         .capture_bgra()
@@ -142,8 +49,7 @@ fn shoot(app: &mut App, name: &str) {
         .iter()
         .flat_map(|p| [p[2], p[1], p[0], 255])
         .collect();
-    let dir = out_dir();
-    std::fs::create_dir_all(&dir).expect("the output folder");
+    std::fs::create_dir_all(dir).expect("the output folder");
     let path = dir.join(format!("{name}.png"));
     let file = std::fs::File::create(&path).expect("png file");
     let mut png = png::Encoder::new(std::io::BufWriter::new(file), w, h);
@@ -159,7 +65,16 @@ fn shoot(app: &mut App, name: &str) {
 /// A headless `App` on the retail dats on a display `size` pixels across and down, in the world
 /// at Holtburg, whose client carries NVIDIA's DLSS library and no art pack; the older portal
 /// beside the dats when `classic`.
-fn in_the_world_at((width, height): (u32, u32), classic: bool) -> App {
+fn in_the_world_at(size: (u32, u32), classic: bool) -> App {
+    in_the_world_with(size, classic, |_| ())
+}
+
+/// [`in_the_world_at`], with `before` done to the client just before the game screen is built.
+pub(super) fn in_the_world_with(
+    (width, height): (u32, u32),
+    classic: bool,
+    before: impl FnOnce(&mut App),
+) -> App {
     let classic_dat_dir = classic.then(|| {
         if let Some(why) = dereth_dat::testing::classic_shortfall() {
             panic!("the classic interface's files are this instrument's fixture: {why}");
@@ -185,10 +100,7 @@ fn in_the_world_at((width, height): (u32, u32), classic: bool) -> App {
     });
     app.start_shell()
         .unwrap_or_else(|e| panic!("the UI shell starts: {e:?}"));
-    let (mut peer, net) = Peer::new();
-    app.attach_replay_network(net)
-        .expect("a headless App with no live link");
-    app.defer_static_scene(SceneConfig {
+    let scene = SceneConfig {
         character: true,
         land_radius: 1,
         scenery_radius: 0,
@@ -197,45 +109,18 @@ fn in_the_world_at((width, height): (u32, u32), classic: bool) -> App {
         particles: false,
         time_of_day: Some(0.5),
         ..SceneConfig::default()
-    });
-    app.replay_network_mut()
-        .expect("the endpoint")
-        .enter_world(PLAYER, "p165");
-    frames(&mut app, 1);
-    peer.send(
+    };
+    log_in(
         &mut app,
-        UI_QUEUE,
-        dereth_protocol::write_blob(&LoginEnterGameServerReady).expect("0xF7DF"),
+        bare_player(),
+        &LoginPlayerDescription::default(),
+        scene,
+        before,
     );
-    frames(&mut app, 2);
-    peer.send(
-        &mut app,
-        SMARTBOX_QUEUE,
-        dereth_protocol::write_blob(&LoginCreatePlayer { player_id: PLAYER }).expect("0xF746"),
-    );
-    peer.send(&mut app, SMARTBOX_QUEUE, player_create());
-    frames(&mut app, 2);
-    // The character's description, which puts the client in the world.
-    let mut event = 0xF7B0_u32.to_le_bytes().to_vec();
-    event.extend_from_slice(&PLAYER.0.to_le_bytes());
-    event.extend_from_slice(&1_u32.to_le_bytes());
-    event.extend_from_slice(
-        &dereth_protocol::Opcode::LOGIN_PLAYER_DESCRIPTION
-            .0
-            .to_le_bytes(),
-    );
-    event.extend_from_slice(
-        &dereth_protocol::write_body(&dereth_protocol::login::LoginPlayerDescription::default())
-            .expect("an empty description encodes"),
-    );
-    peer.send(&mut app, UI_QUEUE, event);
-    frames(&mut app, 5);
-    app.queue_ui_mode(mode::GAME_PLAY);
-    frames(&mut app, 8);
     app
 }
 
-fn frames(app: &mut App, n: usize) {
+pub(super) fn frames(app: &mut App, n: usize) {
     for _ in 0..n {
         app.frame();
     }

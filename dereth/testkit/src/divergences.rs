@@ -655,6 +655,16 @@ pub static DIVERGENCES: &[Divergence] = &[
               answer goes out for it after the server has dropped it.",
     },
     Divergence {
+        id: "CD-fixed-panels",
+        title: "An interface of fixed panels",
+        change: "The Interface option also offers the fixed panels the game had before its windows \
+                 could be moved: the vitals along the top, the chat and a nine-slot hotbar along \
+                 the bottom, a side panel for every other page, and the world drawn in what they \
+                 leave. The panels of later years open in the side panel or over the view. On any \
+                 world.",
+        why: "Many players knew the game with this interface.",
+    },
+    Divergence {
         id: "CD-horizon-status-bars",
         title: "Horizon's status bars in its own colors or the original game's",
         change: "Under the Horizon interface, the health, stamina and mana bars of its parameter \

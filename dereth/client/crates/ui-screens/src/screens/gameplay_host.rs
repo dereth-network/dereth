@@ -660,6 +660,7 @@ fn frame(
     // *The whole of* the toolbar's selection update — the name and the two
     // meters, and the stack splitter.
     out.toolbar = screen.update_toolbar_selection(ui, view);
+    screen.fit_fixed_panels(ui);
     out.radar = screen.update_radar(ui, view);
     out.indicators = screen.update_indicators(ui, view);
     screen.refresh_map_profile(ui, view);

@@ -178,6 +178,89 @@ pub enum SurfaceOp {
     /// One part of the picture stretched over another, the rest as it is: a map's picture of the
     /// whole world showing only the part a world's land takes. See [`Zoom`].
     Zoom(Zoom),
+    /// The picture in other colors, light for light. See [`Shades`].
+    Shades(Shades),
+}
+
+/// A picture's colors changed by how bright each texel is: [`SurfaceOp::Shades`].
+///
+/// Only a texel at least as blue as it is red is changed, so what a picture has of its own color
+/// (a gem, a red mark) stays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Shades {
+    /// The red, green and blue at nine brightnesses from black to white, evenly spaced; between
+    /// two of them, the color between.
+    pub table: &'static [[u8; 3]; 9],
+    /// The picture inside its frame, where that is not in [`Self::table`]'s colors.
+    pub middle: Option<Middle>,
+    /// How wide the frame is, in texels of a picture thirty-two across, where the picture inside
+    /// is drawn up to it: over the dark line between the two, one such texel wide.
+    pub filled: Option<u8>,
+}
+
+/// The part of a picture inside its frame: [`Shades::middle`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Middle {
+    /// How wide the frame is, in texels of a picture thirty-two across.
+    pub frame: u8,
+    /// The middle's own colors, or none to leave it as it is.
+    pub table: Option<&'static [[u8; 3]; 9]>,
+}
+
+impl Shades {
+    /// `texel` in the table's color for its brightness, as opaque as it was.
+    #[must_use]
+    pub fn texel(self, texel: u32) -> u32 {
+        let [b, g, r, a] = texel.to_le_bytes();
+        if b < r {
+            return texel;
+        }
+        // Nine colors 255 / 8 apart, in eighths of a step to stay in whole numbers.
+        let at = usize::from(b.max(g)) * 8;
+        let (i, part) = (at / 255, at % 255);
+        let (lo, hi) = (self.table[i], self.table[(i + 1).min(8)]);
+        let mix = |c: usize| {
+            let v = (usize::from(lo[c]) * (255 - part) + usize::from(hi[c]) * part + 127) / 255;
+            u8::try_from(v).unwrap_or(u8::MAX)
+        };
+        u32::from_le_bytes([mix(2), mix(1), mix(0), a])
+    }
+
+    /// `bgra`, a picture `width` texels across at four bytes a texel, changed in place.
+    pub fn apply(self, width: usize, bgra: &mut [u8]) {
+        let texels = bgra.as_chunks_mut::<4>().0;
+        let height = texels.len() / width.max(1);
+        let edge = self.middle.map(|m| usize::from(m.frame) * width / 32);
+        let middle = self.middle.and_then(|m| m.table).map(|table| Self {
+            table,
+            middle: None,
+            filled: None,
+        });
+        if let Some(frame) = self.filled {
+            // The line's texels each take the color of the nearest one past it.
+            let (line, inner) = (
+                usize::from(frame) * width / 32,
+                (usize::from(frame) + 1) * width / 32,
+            );
+            if width > 2 * inner && height > 2 * inner {
+                for y in line..height - line {
+                    for x in line..width - line {
+                        let from = y.clamp(inner, height - 1 - inner) * width
+                            + x.clamp(inner, width - 1 - inner);
+                        // The texels read are never on the line, so none was changed before.
+                        texels[y * width + x] = texels[from];
+                    }
+                }
+            }
+        }
+        for (i, t) in texels.iter_mut().enumerate() {
+            let (x, y) = (i % width, i / width);
+            let inside = edge.is_some_and(|e| x >= e && y >= e && x + e < width && y + e < height);
+            if let Some(shades) = if inside { middle } else { Some(self) } {
+                *t = shades.texel(u32::from_le_bytes(*t)).to_le_bytes();
+            }
+        }
+    }
 }
 
 /// A part of a picture stretched over another part of it: [`SurfaceOp::Zoom`].
@@ -503,6 +586,7 @@ impl SurfaceOp {
             // does not from corrupting the base image, which is what a `todo!()` here would not.
             // A zoom is a function of the whole picture too ([`Zoom::apply`]).
             Self::Icon(_) | Self::Zoom(_) => texel,
+            Self::Shades(s) => s.texel(texel),
         }
     }
 
@@ -1210,6 +1294,73 @@ pub fn composite(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Behaviour: panels.fixed.the-pictures-wear-the-fixed-panels-colors
+    #[test]
+    fn shades_color_the_blue_of_a_picture_by_its_brightness_and_leave_the_rest() {
+        static TABLE: [[u8; 3]; 9] = [
+            [0, 0, 0],
+            [10, 0, 0],
+            [20, 0, 0],
+            [30, 0, 0],
+            [40, 100, 0],
+            [50, 200, 0],
+            [60, 0, 0],
+            [70, 0, 0],
+            [200, 150, 100],
+        ];
+        let all = Shades {
+            table: &TABLE,
+            middle: None,
+            filled: None,
+        };
+        // White takes the last color, black the first, and the alpha stays.
+        assert_eq!(all.texel(0x80FF_FFFF), 0x80C8_9664);
+        assert_eq!(all.texel(0xFF00_0000), 0xFF00_0000);
+        // Half way between the fourth and the fifth step.
+        assert_eq!(all.texel(0xFF00_008F), 0xFF2D_9500);
+        // More red than blue: the picture's own color.
+        assert_eq!(all.texel(0xFF90_1020), 0xFF90_1020);
+
+        // A frame one texel in eight wide, round an eight by eight picture, its middle left as it
+        // is and then in colors of its own.
+        static INSIDE: [[u8; 3]; 9] = [[1, 2, 3]; 9];
+        for (table, inside) in [(None, [0xFF; 4]), (Some(&INSIDE), [3, 2, 1, 0xFF])] {
+            let mut picture = vec![0xFF; 8 * 8 * 4];
+            Shades {
+                middle: Some(Middle { frame: 4, table }),
+                ..all
+            }
+            .apply(8, &mut picture);
+            let count = |c: [u8; 4]| {
+                let texels = picture.as_chunks::<4>().0;
+                texels.iter().filter(|t| **t == c).count()
+            };
+            assert_eq!(count([0x64, 0x96, 0xC8, 0xFF]), 8 * 8 - 6 * 6);
+            assert_eq!(count(inside), 6 * 6);
+        }
+
+        // A white frame, a black line inside it and a gray middle: the gray reaches the frame.
+        let mut picture: Vec<u8> = (0..32 * 32usize)
+            .flat_map(|i| {
+                let (x, y) = (i % 32, i / 32);
+                match x.min(y).min(31 - x).min(31 - y) {
+                    0..4 => [0xFF; 4],
+                    4 => [0, 0, 0, 0xFF],
+                    _ => [0x8F, 0, 0, 0xFF],
+                }
+            })
+            .collect();
+        Shades {
+            filled: Some(4),
+            ..all
+        }
+        .apply(32, &mut picture);
+        let texels = picture.as_chunks::<4>().0;
+        let count = |c: [u8; 4]| texels.iter().filter(|t| **t == c).count();
+        assert_eq!(count([0x64, 0x96, 0xC8, 0xFF]), 32 * 32 - 24 * 24);
+        assert_eq!(count([0, 0x95, 0x2D, 0xFF]), 24 * 24);
+    }
 
     /// Oracle: the inclusive box convention and the region's own width and height accessors.
     #[test]

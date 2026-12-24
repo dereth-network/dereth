@@ -203,7 +203,11 @@ fn the_options_page_has_the_shared_buttons_and_the_interface_choice_is_a_client_
     let client = with_context(&v, |c| p.frame(c));
     let row = format!("row:{INTERFACE}");
     assert!(client.controls.iter().any(|c| c.id == row));
-    event(&mut *p, ControlEvent::Select { id: row, index: 1 }, &v);
+    let index = Interface::ALL
+        .iter()
+        .position(|i| *i == Interface::Classic)
+        .unwrap();
+    event(&mut *p, ControlEvent::Select { id: row, index }, &v);
     let applied = activate(&mut *p, "apply", &v);
     assert!(
         applied.contains(&PanelAction::Game(UiRequest::SetPreference(

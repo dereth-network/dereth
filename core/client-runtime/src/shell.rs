@@ -130,6 +130,11 @@ pub trait Shell: Sized {
     fn game_viewport(&self) -> Option<Viewport> {
         None
     }
+    /// How far back the camera stands while the player plays, as a scale of its own distance: an
+    /// interface whose panels change the view's shape moves the camera with it.
+    fn camera_distance(&self) -> f32 {
+        crate::camera::GAMEPLAY_CAMERA_SCALE
+    }
     /// Whether the pointer at `cursor` is over the 3D view rather than over a window drawn on top
     /// of it.
     fn pointer_over_game_view(&self, cursor: (i32, i32)) -> bool {

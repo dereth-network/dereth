@@ -179,7 +179,7 @@ fn the_eight_drop_downs_carry_thirty_two_entries_between_them() {
     }
     assert_eq!(
         p.menu_entries,
-        32 + 8 + 3 + 3 + 8 + 8 + remaster::menu_entries(),
+        32 + 8 + 3 + 4 + 8 + 8 + remaster::menu_entries(),
         "the page's own counter agrees with the fourteen list boxes, and the remaster's where \
          the build has them"
     );
@@ -528,11 +528,11 @@ fn with_no_preference_registry_no_drop_down_has_an_entry() {
     );
     // This client's three era rows, its interface row and its two frame rate rows ask the
     // option value store, not this registry, so they keep their literal entries (four, four,
-    // three, the three interfaces, and eight limits each).
+    // three, the four interfaces, and eight limits each).
     // So do the remaster's drop-downs, where the build has them.
     assert_eq!(
         p.menu_entries,
-        30 + remaster::menu_entries(),
+        31 + remaster::menu_entries(),
         "and not one retail drop-down has a row"
     );
     assert_eq!(

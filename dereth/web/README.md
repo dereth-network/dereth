@@ -12,7 +12,7 @@ module of its own, fetched only when a world of that game is played.
   and `cell.dat` for the classic interface and early-era worlds. The page reads them on your
   machine and can keep a copy in the browser's private storage. Nothing is uploaded. A player
   without them can have the Library download a set from the community's archive.
-- **All three interfaces:** Horizon, modern and classic.
+- **All four interfaces:** Horizon, modern, fixed and classic.
 - **World updates.** A world that patches its data files keeps its patch in the browser, one
   overlay per world, and never writes your files.
 - **The page is the screen.** Full screen is on at first and draws at the page's own pixels.

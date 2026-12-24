@@ -152,17 +152,19 @@ impl Toolbar {
                 continue;
             };
             let (first, last) = (row[0].slot, row[row.len() - 1].slot);
-            // The strip is the row's whose first place it starts in.
+            // The strip is the row's whose first place it starts in, or ends in.
             if ui.parent(back) != ui.parent(row[0].handle)
                 || own.y0 != first.y0
-                || !(first.x0..=first.x1).contains(&own.x0)
+                || own.x0 > first.x1
+                || own.x1 < first.x0
             {
                 continue;
             }
             let want = if whole {
                 own
             } else {
-                dereth_ui::Box2D::from_xywh(first.x0, own.y0, last.x1 + 1 - first.x0, own.height())
+                let x = own.x0.min(first.x0);
+                dereth_ui::Box2D::from_xywh(x, own.y0, last.x1 + 1 - x, own.height())
             };
             // Its layout caps its width at the end piece's own, so the box is set outright: it has
             // no children to re-anchor.

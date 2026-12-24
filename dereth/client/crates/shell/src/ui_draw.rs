@@ -361,6 +361,8 @@ pub fn image_key(id: DataId, op: Option<SurfaceOp>) -> dereth_render::TextureKey
         // Full-strength Colorize ignores the input alpha; all 24 hue/saturation RGB
         // bits remain in this key. Target sprites are distinct DAT images from icons.
         Some(SurfaceOp::Colorize(c)) => 0x8000_0001 | ((c & 0x00FF_FFFF) << 1),
+        // One picture has one table, so the picture's own id tells the rest.
+        Some(SurfaceOp::Shades(_)) => 0x5AAD_E001,
         // Both rectangles change the pixels, so both go into the key.
         Some(SurfaceOp::Zoom(z)) => {
             let mut h = 0x200D_0000_u64;
@@ -532,6 +534,12 @@ pub fn derive(
             let (width, height, level) = zoom.apply(data.width, data.height, first);
             (data.width, data.height) = (width, height);
             data.levels = vec![level];
+        }
+        return data;
+    }
+    if let SurfaceOp::Shades(shades) = op {
+        for (i, level) in data.levels.iter_mut().enumerate() {
+            shades.apply((data.width as usize >> i).max(1), level);
         }
         return data;
     }

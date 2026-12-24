@@ -264,6 +264,8 @@ impl<S: Shell> App<S> {
         self.interaction.note_game_viewport(v);
         let over = shell.pointer_over_game_view(self.interaction.cursor());
         self.interaction.note_pointer_over_game_view(over);
+        let distance = shell.camera_distance();
+        self.with_camera(|camera, _| camera.distance = distance);
     }
 
     pub(super) fn current_selection_geometry(

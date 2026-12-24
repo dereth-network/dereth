@@ -819,7 +819,7 @@ fn the_tanks_window_is_drawn_on_its_pages_under_each_interface_and_scrolls_on_a_
         ("activity", "activity", 0),
         ("trips", "activity", 0),
     ];
-    for interface in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+    for interface in Interface::ALL {
         for (screen, shown) in [((800, 600), &pages[..]), ((800, 360), &pages[..3])] {
             let mut app = gameplay_at(tank_host(), interface == Interface::Classic, screen);
             if interface != Interface::Modern {
@@ -989,7 +989,7 @@ fn the_tanks_window_is_drawn_on_its_pages_under_each_interface_and_scrolls_on_a_
 #[test]
 fn the_plugin_panel_is_drawn_as_a_window_of_each_interface() {
     let _gpu = gpu_lock();
-    for interface in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+    for interface in Interface::ALL {
         let mut app = gameplay_with(host_of(HUD), interface == Interface::Classic);
         if interface != Interface::Modern {
             choose(&mut app, interface);
@@ -1011,7 +1011,7 @@ fn the_plugin_panel_is_drawn_as_a_window_of_each_interface() {
             window.rect
         );
         match interface {
-            Interface::Modern => assert!(
+            Interface::Modern | Interface::Fixed => assert!(
                 edge_of(&frame, x, y + h / 2.0, &RETAIL_EDGE),
                 "the game's own frame is drawn where the panel is: {:?}",
                 px(&frame, x + 2.0, y + h / 2.0)
@@ -1274,7 +1274,7 @@ end)
 fn a_plugins_own_window_is_drawn_inside_its_rectangle_under_each_interface() {
     const PINK: (u8, u8, u8) = (0xE0, 0x20, 0xC0);
     let _gpu = gpu_lock();
-    for interface in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+    for interface in Interface::ALL {
         let mut app = gameplay_with(
             host_offering(OWN, &[HostCapability::UiImmediate]),
             interface == Interface::Classic,
@@ -1315,7 +1315,7 @@ fn a_plugins_own_window_is_drawn_inside_its_rectangle_under_each_interface() {
 #[test]
 fn a_press_and_typing_on_a_plugins_own_window_reach_it_under_each_interface() {
     let _gpu = gpu_lock();
-    for interface in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+    for interface in Interface::ALL {
         let mut app = gameplay_with(
             host_offering(
                 OWN,

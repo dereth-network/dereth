@@ -3,6 +3,7 @@ mod character_sheet_scroll;
 mod create_spell_tab;
 mod era_panels;
 mod examine_window;
+mod fixed_panels;
 mod lamp_panels;
 mod lamp_strip_hit_test;
 mod options_character_page;

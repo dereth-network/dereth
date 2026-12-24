@@ -175,7 +175,7 @@ struct Client {
 }
 
 impl Client {
-    /// The client at the gameplay screen with a body in the world, the three interfaces up and
+    /// The client at the gameplay screen with a body in the world, every interface up and
     /// the modern one shown.
     fn new(tag: &str) -> Self {
         Self::in_world(tag, true)
@@ -248,7 +248,7 @@ impl Client {
         c
     }
 
-    /// The client connected to a stand-in server that has said nothing yet, the three interfaces
+    /// The client connected to a stand-in server that has said nothing yet, every interface
     /// up (Horizon at its character list) and the modern one shown.
     fn connecting(tag: &str) -> (Self, Server) {
         let (mut c, server) = Self::connected(tag);
@@ -968,14 +968,14 @@ fn under_modern_and_classic_the_pad_moves_a_focus_on_the_plugins_layer_presses_a
     }
 }
 
-/// The game's panels a plugin hides or moves reach the classic interface (hidden there, its panels
-/// docked) and Horizon (hidden and moved there), as each has them.
+/// The game's panels a plugin hides or moves reach the fixed panels and the classic interface
+/// (hidden there, their panels docked) and Horizon (hidden and moved there), as each has them.
 #[test]
 #[cfg_attr(
     not(feature = "retail-dats"),
     ignore = "reads retail and classic interface data"
 )]
-fn a_plugins_hidden_and_moved_panels_reach_the_classic_interface_and_horizon() {
+fn a_plugins_hidden_and_moved_panels_reach_every_interface() {
     let mut c = Client::new("retail-ui");
     c.install(plugin_host(vec![package(
         "test.panels",
@@ -985,6 +985,21 @@ fn a_plugins_hidden_and_moved_panels_reach_the_classic_interface_and_horizon() {
 ",
     )]));
     c.frames(3);
+    c.choose(Interface::Fixed);
+    c.frames(2);
+    {
+        use dereth_ui_screens::screens::gameplay::window;
+        let shell = c.shell.modern.ui.as_ref().expect("UI");
+        let root = shell.flow.current().expect("a screen").roots()[0];
+        let find = |id| shell.ui.get_child_recursive(root, id).expect("a frame");
+        assert!(!shell.ui.is_visible(find(window::MAIN_CHAT)));
+        let radar = shell.ui.screen_box(find(window::RADAR));
+        assert_eq!(
+            (radar.x1 + 1, radar.y0),
+            (shell.ui.screen_box(root).x1 + 1, 28),
+            "the radar stays in the corner of the view"
+        );
+    }
     c.choose(Interface::Classic);
     c.frames(2);
     let classic = &c.shell.classic.ui.as_ref().expect("Classic").classic;
@@ -1177,7 +1192,7 @@ fn under_horizon_a_plugins_command_is_offered_to_the_cross_hotbars_and_one_run_f
     ignore = "reads retail and classic interface data"
 )]
 fn under_every_interface_a_plugins_file_is_asked_for_in_a_dialog_its_buttons_and_escape_answer() {
-    for interface in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+    for interface in Interface::ALL {
         let mut c = Client::new("ask");
         c.choose(interface);
         c.install(plugin_host(vec![
@@ -1838,10 +1853,10 @@ fn a_press_on_each_interfaces_map_reaches_the_plugins_with_the_place_under_the_p
     let mut c = Client::new("map");
     c.install(plugin_host(vec![package("test.map", MAPPED, "")]));
     c.frames(3);
-    for interface in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+    for interface in Interface::ALL {
         c.choose(interface);
         let placing = match interface {
-            Interface::Modern => {
+            Interface::Modern | Interface::Fixed => {
                 // The toolbar's map page brought up, as its button brings it.
                 let shell = c.shell.modern.ui.as_mut().expect("the modern interface");
                 let screen = crate::hud_drive::game_screen(&mut shell.flow).expect("gameplay");
@@ -2501,7 +2516,7 @@ fn phase(c: &Client) -> dereth_client_contract::pregame::GamePhase {
 fn under_every_interface_a_plugin_that_enters_the_world_takes_the_screen_into_it() {
     use dereth_client_contract::pregame::GamePhase;
     use dereth_ui::framework::mode;
-    for interface in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+    for interface in Interface::ALL {
         let (mut c, mut server) = Client::connecting("enters");
         c.install(session_host(vec![package(
             "test.enters",
@@ -2555,7 +2570,7 @@ fn under_every_interface_a_plugin_that_enters_the_world_takes_the_screen_into_it
 /// Horizon's Log In and then Yes.
 fn players_entry(c: &mut Client) {
     match c.shell.shown_interface() {
-        Interface::Modern => {
+        Interface::Modern | Interface::Fixed => {
             let ui = c.shell.modern.ui.as_ref().expect("the modern interface");
             let root = ui.flow.current().expect("the character list").roots()[0];
             let enter = ui
@@ -2613,14 +2628,14 @@ fn middle(r: dereth_ui_kit::draw::Rect) -> (f64, f64) {
 fn under_every_interface_the_players_own_entry_still_takes_the_screen_into_the_world() {
     use dereth_client_contract::pregame::GamePhase;
     use dereth_ui::framework::mode;
-    for interface in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+    for interface in Interface::ALL {
         let (mut c, mut server) = Client::connecting("own-entry");
         c.choose(interface);
         server.character_list(&mut c.app);
         frames_until(&mut c, |c| {
             phase(c) == GamePhase::CharacterSelect
                 && match interface {
-                    Interface::Modern => {
+                    Interface::Modern | Interface::Fixed => {
                         c.shell.modern.ui.as_ref().unwrap().flow.current_mode()
                             == Some(mode::CHARACTER_MANAGEMENT)
                     }
@@ -2812,7 +2827,7 @@ fn carrying_bread(interface: Interface) -> (Client, Server) {
     frames_until(&mut c, |c| {
         phase(c) == GamePhase::CharacterSelect
             && match interface {
-                Interface::Modern => {
+                Interface::Modern | Interface::Fixed => {
                     c.shell.modern.ui.as_ref().unwrap().flow.current_mode()
                         == Some(dereth_ui::framework::mode::CHARACTER_MANAGEMENT)
                 }
@@ -2850,7 +2865,7 @@ impl Client {
     /// Where `item`'s tile in the inventory is under the interface shown, in the screen's pixels.
     fn tile(&mut self, item: dereth_primitives::ObjectId) -> Option<(f64, f64)> {
         match self.shell.shown_interface() {
-            Interface::Modern => {
+            Interface::Modern | Interface::Fixed => {
                 let shell = self.shell.modern.ui.as_mut().expect("the modern interface");
                 let screen = crate::hud_drive::game_screen(&mut shell.flow)?;
                 let any: &mut dyn std::any::Any = screen;
@@ -4113,7 +4128,8 @@ fn under_every_interface_the_check_and_the_bind_agree_on_what_a_key_is_taken_fro
     c.install(plugin_host(vec![package_at_0_10("test.moves", MOVES)]));
     c.frames(3);
     let one = |k: &dereth_input::ControlChord| k.control.offset() == 0x02 && k.meta_mode == 0;
-    for interface in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+    // The fixed panels play with the modern interface's own keys.
+    for interface in Interface::ALL.into_iter().filter(|i| i.windows_of() == *i) {
         c.choose(interface);
         assert!(
             c.keys_on("UseQuickSlot_1").iter().any(one),

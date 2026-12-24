@@ -2073,7 +2073,7 @@ impl Config {
                 use dereth_client_contract::options::interface;
                 let value = interface::parse_value(interface::INTERFACE, v).ok_or_else(|| {
                     ConfigError::new(format!(
-                        "--interface takes Horizon, Modern or Classic, not {v:?}"
+                        "--interface takes Horizon, Modern, Fixed or Classic, not {v:?}"
                     ))
                 })?;
                 self.interface = Some(interface::Interface::from_value(value));

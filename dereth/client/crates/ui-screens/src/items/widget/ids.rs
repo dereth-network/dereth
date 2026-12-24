@@ -290,6 +290,18 @@ pub fn object_recipe(
     )
 }
 
+/// The picture an icon element draws for `recipe`; `None` when it resolves no base.
+pub(crate) fn icon_graphic(recipe: dereth_ui::region::IconRecipe) -> Option<dereth_ui::GraphicRef> {
+    Some(dereth_ui::GraphicRef {
+        did: recipe.base()?,
+        source: dereth_ui::ImageSource::World,
+        width: 0,
+        height: 0,
+        opaque: None,
+        op: Some(dereth_ui::region::SurfaceOp::Icon(recipe)),
+    })
+}
+
 /// [`object_recipe`] through any enum lookup `(group, value)`: the UI system's, or the game
 /// data's own for an interface without one.
 #[must_use]

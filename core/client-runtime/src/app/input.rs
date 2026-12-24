@@ -737,7 +737,7 @@ impl<S: Shell> App<S> {
     /// Without a body there is no `CameraState` at all — the free camera is a debug flycam with no
     /// zoom, no first person and no map mode — so the eight commands are consumed and do nothing,
     /// exactly as they would with a null body and the camera handler's own active guard failing.
-    fn with_camera(
+    pub(super) fn with_camera(
         &mut self,
         f: impl FnOnce(&mut crate::camera::CameraControl, dereth_primitives::ObjectId),
     ) -> bool {

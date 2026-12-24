@@ -159,7 +159,7 @@ mod tests {
         store::init();
         assert!(!offered());
         assert_eq!(percent(), ALL);
-        for face in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+        for face in Interface::ALL {
             assert!(!client_page(face).contains(&RENDER_SCALE), "{face:?}");
             assert!(sheet::defaults(sheet::PageId::Client, face)
                 .iter()
@@ -169,7 +169,7 @@ mod tests {
         assert_eq!(register(75), 1);
         assert!(offered());
         assert_eq!(percent(), 75);
-        for face in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+        for face in Interface::ALL {
             let page = client_page(face);
             let at = page.iter().position(|p| *p == RENDER_SCALE);
             let full_screen = page

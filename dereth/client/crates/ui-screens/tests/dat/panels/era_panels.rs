@@ -33,8 +33,14 @@ fn world(era: EraId) -> World {
 }
 
 fn screen() -> (UiSystem, GamePlayScreen) {
+    screen_as(false)
+}
+
+/// The game screen with its windows floating, or as fixed panels.
+fn screen_as(fixed: bool) -> (UiSystem, GamePlayScreen) {
     let (mut ui, _flow, _store) =
         crate::common::layout::load((800, 600), RegistrationOrder::BeforeResolver);
+    ui.lib.arrange = fixed.then_some(dereth_ui_screens::hud::fixed_panels::arrange);
     let mut s = GamePlayScreen::default();
     s.create(&mut dereth_ui::framework::ScreenCx::new(&mut ui))
         .expect("the gameplay screen builds from the shipped layout");
@@ -126,7 +132,13 @@ fn an_infiltration_character_sheet_has_no_luminance_section() {
 /// Behaviour: presentation.era.the-screens-leave-out-what-the-worlds-era-lacks
 #[test]
 fn an_infiltration_world_has_no_titles_tab_and_no_cloak_or_trinket_slot() {
-    let (mut ui, mut s) = screen();
+    for fixed in [false, true] {
+        titles_cloak_and_trinket_follow_the_world(fixed);
+    }
+}
+
+fn titles_cloak_and_trinket_follow_the_world(fixed: bool) {
+    let (mut ui, mut s) = screen_as(fixed);
     let root = s.roots()[0];
     let titles = ui
         .get_child_recursive(root, dereth_ui_screens::panels::titles::PANEL)
@@ -281,7 +293,13 @@ fn an_infiltration_world_has_no_journal_button_and_never_opens_the_quest_page() 
 /// Behaviour: presentation.era.the-panel-buttons-close-up-over-a-system-the-world-lacks
 #[test]
 fn on_an_infiltration_world_the_panel_buttons_close_up_over_the_missing_journal_button() {
-    let (mut ui, mut s) = screen();
+    for fixed in [false, true] {
+        the_buttons_close_up(fixed);
+    }
+}
+
+fn the_buttons_close_up(fixed: bool) {
+    let (mut ui, mut s) = screen_as(fixed);
     // The row of small panel buttons, as (handle, x) in the layout's own places, left to right.
     let row = |ui: &UiSystem, s: &GamePlayScreen| -> Vec<(ElemHandle, i32, bool)> {
         let first = s.toolbar.buttons[0].slot;
@@ -333,7 +351,7 @@ fn on_an_infiltration_world_the_panel_buttons_close_up_over_the_missing_journal_
     let b = ui.node(back).expect("alive").region.box_;
     assert_eq!(
         (b.x0, b.x1 + 1),
-        (places[0], end),
+        (places[0].min(own_back.x0), end),
         "the strip spans the row"
     );
 
@@ -509,8 +527,14 @@ fn available(ui: &UiSystem, root: ElemHandle, id: dereth_ui::ElementId) -> (bool
 /// Behaviour: presentation.era.aetheria-slots-follow-character-unlocks
 #[test]
 fn aetheria_quality_changes_refresh_visible_and_mouse_slots_without_an_era_change() {
+    for fixed in [false, true] {
+        aetheria_slots_follow_the_unlocks(fixed);
+    }
+}
+
+fn aetheria_slots_follow_the_unlocks(fixed: bool) {
     use dereth_ui_screens::panels::inventory::SIGIL_SLOTS;
-    let (mut ui, s) = screen();
+    let (mut ui, s) = screen_as(fixed);
     let root = s.roots()[0];
     let mut era = EraPanels::default();
     era.post_init(&ui, root);

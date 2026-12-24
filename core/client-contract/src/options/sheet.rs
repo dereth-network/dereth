@@ -78,6 +78,8 @@ pub struct Heading {
 pub enum Shown {
     Both,
     Only(Interface),
+    /// By the modern interface while its windows float, and not by its fixed panels.
+    Floating,
     /// By no interface: what the row sets draws nothing on this build's devices.
     Never,
 }
@@ -85,15 +87,17 @@ pub enum Shown {
 impl Shown {
     /// Whether the interface `face` shows the row. The Horizon interface shows the modern
     /// interface's own rows: it plays with the modern key map, mouse and chat. A row of Horizon's
-    /// alone shows on no other interface.
+    /// alone shows on no other interface. The fixed panels show the modern interface's, but for
+    /// what only a floating window has.
     #[must_use]
     pub const fn on(self, face: Interface) -> bool {
         matches!(
             (self, face),
             (Self::Both, _)
+                | (Self::Floating, Interface::Modern | Interface::Horizon)
                 | (
                     Self::Only(Interface::Modern),
-                    Interface::Modern | Interface::Horizon
+                    Interface::Modern | Interface::Fixed | Interface::Horizon
                 )
                 | (Self::Only(Interface::Classic), Interface::Classic)
                 | (Self::Only(Interface::Horizon), Interface::Horizon)
@@ -467,7 +471,7 @@ const CHARACTER: [Heading; 7] = [
                 ),
             ),
             only(
-                Shown::Only(Interface::Modern),
+                Shown::Floating,
                 opt("Side By Side Vitals", P::SideBySideVitals),
             ),
             needs(
@@ -1595,7 +1599,7 @@ mod tests {
                 "{name}"
             );
         }
-        for face in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+        for face in Interface::ALL {
             let shown: Vec<&str> = rows_for(PageId::Client, face)
                 .filter_map(Row::preference)
                 .collect();
@@ -1630,7 +1634,7 @@ mod tests {
     #[test]
     fn the_remasters_boxes_end_every_interfaces_client_page_its_own_box_off() {
         use crate::options::remaster;
-        for face in [Interface::Modern, Interface::Classic, Interface::Horizon] {
+        for face in Interface::ALL {
             let page: Vec<(&Heading, Vec<&Row>)> = headings_for(PageId::Client, face).collect();
             let shared: Vec<&Row> = CLIENT_SHARED
                 .iter()

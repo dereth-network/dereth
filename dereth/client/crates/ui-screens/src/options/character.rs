@@ -313,14 +313,14 @@ impl CharacterSettingsPage {
     ///
     /// Returns how many check-box rows were built.
     pub fn init_options(&mut self, ui: &mut UiSystem, view: &dyn GameView) -> usize {
-        use dereth_client_contract::options::interface::Interface;
         use dereth_client_contract::options::sheet::{self, PageId, Value};
         let last_row = |page: &Self| {
             page.option_box
                 .as_ref()
                 .and_then(|b| b.items.last().copied())
         };
-        for (heading, rows) in sheet::headings_for(PageId::Character, Interface::Modern) {
+        let interface = crate::hud::fixed_panels::interface(ui);
+        for (heading, rows) in sheet::headings_for(PageId::Character, interface) {
             self.add_literal_header(ui, &super::config::resolve_text(ui, heading.text));
             let header = last_row(self);
             let mut toggles = Vec::new();

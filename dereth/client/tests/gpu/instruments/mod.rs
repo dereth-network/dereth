@@ -9,6 +9,7 @@ pub(crate) mod drawn_ground_names;
 mod dungeon_frame_cost;
 mod dungeon_web_frames;
 pub(crate) mod far_shadow_frames;
+mod fixed_panel_shots;
 mod horizon_frames;
 mod impostor_cut_frames;
 pub(crate) mod lamp_level_frames;

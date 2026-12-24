@@ -215,7 +215,8 @@
   let chosenInterface = location.hash === "#interface" ? null : "Horizon";
   const interfaceOffers = [
     { name: "Horizon", line: "Dereth's own interface, with hotbars, a minimap and nameplates." },
-    { name: "Modern", line: "The interface the game had from its 2005 redesign to the end of retail." },
+    { name: "Modern", line: "The interface the game had from 2013 to the end of retail, with windows you can move." },
+    { name: "Fixed", line: "The interface the game had from its 2005 redesign until 2013, with panels in fixed places." },
     { name: "Classic", line: "The interface the game had before its 2005 redesign; it needs Classic data files." },
   ];
   let message = null;

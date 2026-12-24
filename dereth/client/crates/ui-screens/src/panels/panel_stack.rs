@@ -127,6 +127,12 @@ impl PanelStack {
         self.pages.iter().copied().find(|p| p.panel_id == panel_id)
     }
 
+    /// The page that is up.
+    #[must_use]
+    pub fn current_page(&self) -> Option<ElemHandle> {
+        self.current.and_then(|e| self.info(e)).map(|p| p.handle)
+    }
+
     fn info(&self, element: ElementId) -> Option<PageInfo> {
         self.pages.iter().copied().find(|p| p.element == element)
     }
