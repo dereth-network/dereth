@@ -278,6 +278,10 @@ pub struct CharacterInput {
     /// is holding `W`" and "the run lock is on". Without this slot `DIK_Q` — a key the shipped
     /// default keymap binds — would do nothing.
     pub auto_run: bool,
+    /// The server has the body's movement
+    /// ([`crate::actions::movement::CommandLists::controlled_by_server`]): what the keys say is
+    /// taken as known and moves nothing, until control is taken back.
+    pub server_controlled: bool,
 }
 
 impl CharacterInput {
@@ -722,22 +726,11 @@ impl MovementCommands {
                             self.last_transient_motion = Some((command, start));
                         }
                     }
-                    // Nothing was accepted, and nothing is issued. The lists may still have
-                    // changed; the body keeps doing what it was doing, which is the client's
-                    // behaviour and not an oversight.
-                    // The
-                    // command-removal step has just taken the released key off its list and the
-                    // client issues nothing, because while `controlled_by_server` is set the
-                    // *server* owns the body and the lists are held in reserve until
-                    // `apply_current_movement` re-issues them at the retake. In this build
-                    // `CharacterInput` is the only thing that drives the body -- there is no
-                    // second, server-owned motion source -- so a view left reading `forward` after
-                    // the key has left the list is a character who keeps running, which is exactly
-                    // the measured stuck-running behavior. This re-derives the view from the lists the client would
-                    // re-derive it from; it is `apply_current_movement` and not a fresh decision.
-                    // If the retake never comes (three empty lists and no run lock is a state
-                    // `use_time` refuses to retake from) it is the *only* thing that
-                    // ever clears the slot.
+                    // A key let go while the server has the body: it leaves its list, and nothing
+                    // is issued. The body goes on doing what the server gave it, such as walking
+                    // to something the player used. The view is still brought in step with the
+                    // lists, or a key long let go would read as held; the body takes it as known
+                    // and moves for none of it ([`CharacterInput::server_controlled`]).
                     K::NonAutonomous(_) => self.apply_current_movement(out),
                     K::HoldSidestep(_) | K::Refused => {}
                 }
@@ -756,6 +749,7 @@ impl MovementCommands {
                 // load-bearing, and it is the projection's own invariant: `out` is a view of the
                 // lists, and a view that is only refreshed on some arms is not a view.
                 out.auto_run = self.lists.auto_run;
+                out.server_controlled = self.lists.controlled_by_server;
                 self.commands_handled += 1;
                 true
             }
@@ -864,6 +858,7 @@ impl MovementCommands {
         out.step_left = m.sidestep == Some(command::SIDE_STEP_LEFT);
         out.step_right = m.sidestep == Some(command::SIDE_STEP_RIGHT);
         out.auto_run = self.lists.auto_run;
+        out.server_controlled = self.lists.controlled_by_server;
     }
 
     /// The player-teleported handler's `set_auto_run(false)` call, with the send-event flag set.
@@ -930,6 +925,7 @@ impl MovementCommands {
             self.auto_run_notices_sent += 1;
         }
         out.auto_run = self.lists.auto_run;
+        out.server_controlled = self.lists.controlled_by_server;
         finish_jump();
     }
 
@@ -2587,7 +2583,7 @@ impl Character {
             .interp
             .set_hold_run(self.input.run);
         if hold_run_changed {
-            self.reapply_raw_movement();
+            self.reapply_movement();
         }
         if self.input == self.applied {
             return;
@@ -2608,9 +2604,8 @@ impl Character {
         // anything at all. Without it the body would never accelerate.
         //
         // `apply_current_movement` chooses `apply_raw_movement` when the object has no weenie or
-        // is the player, and its movement is autonomous; this body is the
-        // autonomous player, so the raw arm is the one taken — `dereth_animation`'s own note says the
-        // caller must pick, because neither fact lives in that crate.
+        // is the player, and its movement is autonomous — `dereth_animation`'s own note says the
+        // caller must pick, because neither fact lives in that crate ([`Self::reapply_movement`]).
         for slot in [
             (self.applied.forward_command(), self.input.forward_command()),
             (
@@ -2620,7 +2615,9 @@ impl Character {
             (self.applied.turn_command(), self.input.turn_command()),
         ] {
             let (was, now) = slot;
-            if was == now {
+            // While the server has the body the keys move nothing: a key let go is only no longer
+            // held. Issuing its stop would end the walk the server gave the body.
+            if was == now || self.input.server_controlled {
                 continue;
             }
             if was != MotionCommand::NONE {
@@ -2836,7 +2833,12 @@ impl Character {
     /// pushing the *raw state* into the interpreted one, and is
     /// [`MovementCommands::use_time`] plus [`Self::take_control_from_server`]; the two are one
     /// word apart and do different things, which is why they are named apart here.
-    fn reapply_raw_movement(&mut self) {
+    ///
+    /// The raw state is the player's own movement; a body the server moves has the server's in its
+    /// interpreted state alone, so that is what is applied again. The raw state there holds no
+    /// movement, and applying it would stand the body still on its way to something.
+    fn reapply_movement(&mut self) {
+        let server_controlled = self.input.server_controlled;
         let mut d = self.driver.borrow_mut();
         let MotionDriver {
             assets,
@@ -2862,7 +2864,11 @@ impl Character {
             events: &mut events,
         };
         // `apply_current_movement(linked = 1, 0)` — linked, and no longjump hint.
-        movement.apply_raw_movement(true, false, &mut ctx);
+        if server_controlled {
+            movement.apply_interpreted_movement(true, false, &mut ctx);
+        } else {
+            movement.apply_raw_movement(true, false, &mut ctx);
+        }
         let mut ctx = MotionCtx {
             mgr: motion_table,
             seq: sequence,

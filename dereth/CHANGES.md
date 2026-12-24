@@ -21,6 +21,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - AC1999: items show which heritage can use their magic.
 - Fixed other characters sometimes staying out of place.
 - Fixed clicks missing the edges of large creatures and landing beside small ones.
+- Letting go of a key or mouse button no longer stops you on the way to something you used.
 
 ## 0.5.10 (2026-12-24)
 

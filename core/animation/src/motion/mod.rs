@@ -465,6 +465,17 @@ impl MovementManager {
         self.owner().apply_raw_movement(link, longjump_hint, ctx);
     }
 
+    /// Apply the interpreted state again as it stands: the movement a body the server moves has.
+    pub fn apply_interpreted_movement(
+        &mut self,
+        link: bool,
+        longjump_hint: bool,
+        ctx: &mut interp::MotionCtx<'_>,
+    ) {
+        self.owner()
+            .apply_interpreted_movement(link, longjump_hint, ctx);
+    }
+
     pub fn handle_exit_world(&mut self, ctx: &mut interp::MotionCtx<'_>) {
         self.owner().handle_exit_world(ctx);
     }

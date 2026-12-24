@@ -84,10 +84,18 @@ fn approach(app: &mut App, metres: f32) -> Position {
 }
 
 fn forward(app: &mut App, start: bool) {
+    key(
+        app,
+        dereth_client_runtime::actions::movement::action::MOVE_FORWARD,
+        start,
+    );
+}
+
+fn key(app: &mut App, action: dereth_input::ActionId, start: bool) {
     app.input_manager_mut()
         .unwrap()
         .inject_action(dereth_input::InputEvent {
-            action: dereth_client_runtime::actions::movement::action::MOVE_FORWARD,
+            action,
             input_map: dereth_input::InputMapId(4),
             toggle: dereth_input::ToggleType::Hold,
             extent: 1.0,
@@ -194,6 +202,186 @@ fn app_fresh_input_interrupts_an_unfinished_server_approach_and_stays_stopped_on
         "explicit command cancellation"
     );
     app.shutdown();
+}
+
+/// The server's own motion for the player, as it sends one for a change of stance: it takes
+/// control, and puts `command` in place of whatever the body was doing.
+fn server_motion(app: &mut App, command: MotionCommand) {
+    let player = app.objects().player().unwrap();
+    let p = app.objects().presence(player).unwrap();
+    let style = MotionCommand::NON_COMBAT.to_index().unwrap();
+    let message = MovementSetObjectMovement {
+        id: player,
+        instance_sequence: p.instance,
+        movement: MovementSetObjectMovement::encode_movement(&MovementBuffer {
+            movement_timestamp: p.movement_ts.wrapping_add(1),
+            server_control_timestamp: p.server_control_ts.wrapping_add(1),
+            autonomous: false,
+            body: MovementBody {
+                current_style: style,
+                interpreted: Some(dereth_protocol::movement::InterpretedMotionState {
+                    current_style: Some(style),
+                    forward_command: Some(command.to_index().unwrap()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        })
+        .unwrap(),
+    };
+    app.probe_mut().objects_mut().apply_event(
+        &SessionEvent::WorldObject {
+            opcode: Opcode::MOVEMENT_SET_OBJECT_MOVEMENT,
+            body: dereth_protocol::write_body(&message).unwrap(),
+        },
+        LocalTime(4.0),
+    );
+    frames(app, 1);
+}
+
+/// Behaviour: movement.server-control.a-press-during-the-servers-hold-is-sent-and-a-release-is-not
+/// Letting a key go stops nothing while the server has the movement, so nothing may go on for it:
+/// with every key up and the server's motion over, the body stands still, however the server's
+/// hold began and ended.
+#[test]
+fn a_body_with_every_key_let_go_comes_to_rest_however_the_servers_hold_ended() {
+    use dereth_client_runtime::actions::movement::action;
+
+    const CASES: [&str; 7] = [
+        "let go on the frame of the server's stop",
+        "let go a little after the server's stop",
+        "let go on the way, and the walk cut short",
+        "the walk cut short, and then let go",
+        "let go on the way, and the walk done",
+        "let go, pressed again and let go on the way",
+        "held with another key, which is let go last",
+    ];
+    for held in [
+        action::MOVE_FORWARD,
+        action::TURN_LEFT,
+        action::STRAFE_RIGHT,
+    ] {
+        for (case, name) in CASES.iter().enumerate() {
+            let mut app = setup();
+            key(&mut app, held, true);
+            let other = if held == action::MOVE_FORWARD {
+                action::STRAFE_RIGHT
+            } else {
+                action::MOVE_FORWARD
+            };
+            frames(&mut app, 30);
+            match case {
+                0 => {
+                    server_motion(&mut app, MotionCommand::READY);
+                    key(&mut app, held, false);
+                }
+                1 => {
+                    server_motion(&mut app, MotionCommand::READY);
+                    frames(&mut app, 4);
+                    key(&mut app, held, false);
+                }
+                2 => {
+                    approach(&mut app, 12.0);
+                    frames(&mut app, 20);
+                    key(&mut app, held, false);
+                    frames(&mut app, 10);
+                    server_motion(&mut app, MotionCommand::READY);
+                }
+                3 => {
+                    approach(&mut app, 12.0);
+                    frames(&mut app, 20);
+                    server_motion(&mut app, MotionCommand::READY);
+                    key(&mut app, held, false);
+                }
+                4 => {
+                    approach(&mut app, 6.0);
+                    frames(&mut app, 20);
+                    key(&mut app, held, false);
+                    frames(&mut app, 420);
+                }
+                5 => {
+                    approach(&mut app, 12.0);
+                    frames(&mut app, 20);
+                    key(&mut app, held, false);
+                    key(&mut app, held, true);
+                    frames(&mut app, 20);
+                    key(&mut app, held, false);
+                }
+                _ => {
+                    key(&mut app, other, true);
+                    frames(&mut app, 10);
+                    server_motion(&mut app, MotionCommand::READY);
+                    key(&mut app, held, false);
+                    frames(&mut app, 60);
+                    key(&mut app, other, false);
+                }
+            }
+            frames(&mut app, 120);
+            let at = position(&app);
+            frames(&mut app, 90);
+            let later = position(&app);
+            let what = format!("{held:?}, {name}");
+            assert!(
+                dereth_animation::motion::moveto::distance(&at, &later) < 0.01,
+                "{what}: the body still goes"
+            );
+            assert_eq!(
+                at.frame.rotation, later.frame.rotation,
+                "{what}: the body still turns"
+            );
+            app.shutdown();
+        }
+    }
+}
+
+/// Behaviour: movement.server-control.a-press-during-the-servers-hold-is-sent-and-a-release-is-not
+/// A player who runs up to something and uses it is still holding the keys when the server
+/// starts walking them there. Letting go of any of them, the run key among them, leaves the
+/// walk going to its end.
+#[test]
+fn letting_go_of_the_held_keys_leaves_a_server_approach_running() {
+    use dereth_client_runtime::actions::movement::action;
+
+    for held in [
+        action::MOVE_FORWARD,
+        action::TURN_LEFT,
+        action::STRAFE_RIGHT,
+        action::TOGGLE_RUN_WALK,
+    ] {
+        let mut app = setup();
+        key(&mut app, held, true);
+        frames(&mut app, 30);
+        let start = position(&app);
+        let goal = approach(&mut app, 12.0);
+        frames(&mut app, 45);
+        key(&mut app, held, false);
+        assert!(
+            app.probe().movement_commands().lists.controlled_by_server,
+            "letting a key go takes nothing back from the server"
+        );
+        frames(&mut app, 600);
+        let c = app.world_state().unwrap().character.as_ref().unwrap();
+        assert_eq!(
+            c.stats.move_tos_failed, 0,
+            "{held:?}: the walk was cancelled, error {:#X}",
+            c.stats.last_move_to_error
+        );
+        assert!(!c.is_moving_to(), "{held:?}: the walk is over");
+        let left = dereth_animation::motion::moveto::cylinder_distance(
+            c.radius(),
+            c.height(),
+            &c.position(),
+            0.0,
+            0.0,
+            &goal,
+        );
+        assert!(
+            left <= 0.6,
+            "{held:?}: stopped {left} m short, having gone {} m",
+            dereth_animation::motion::moveto::distance(&start, &c.position())
+        );
+        app.shutdown();
+    }
 }
 
 /// Behaviour: movement.approach.a-replacement-ends-the-old-approach-before-the-new-one-is-installed

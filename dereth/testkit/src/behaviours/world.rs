@@ -793,8 +793,9 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "movement.server-control.a-press-during-the-servers-hold-is-sent-and-a-release-is-not",
         says: "While the server holds the character's movement, letting a movement key go only \
-               takes it off the held keys and tells the server nothing, and pressing one takes \
-               control back and is sent at once, in the stance the server left him in.",
+               takes it off the held keys and tells the server nothing: a walk to something used \
+               goes on to its end. Pressing one takes control back and is sent at once, in the \
+               stance the server left him in.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-SERVER-HOLD-PRESS-SENT"),
         station: "dereth-headless::dat::presentation::held_key_through_stance_stops::a_press_during_the_servers_hold_is_sent_and_a_release_is_not",
