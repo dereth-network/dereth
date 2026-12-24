@@ -22,6 +22,208 @@ local promises = {} -- action id -> its promise, until it settles
 local services = {} -- service name -> the function that answers it
 local tasks = setmetatable({}, { __mode = "k" }) -- the coroutines `task.spawn` made
 
+-- Built-ins the time budget reaches --------------------------------------------------------------
+
+-- The budget is checked at the script's loops and calls and as a pattern is tried, so a built-in
+-- that works on for long inside one call would hold the game with it: a search of one long text for
+-- another, a split by one, a sort of long texts by their own order, a move of a table's items over
+-- a range far longer than the table, and a pattern's set of characters run along a text. Here the
+-- first four do such work in pieces, with a check between them, and the last is refused.
+do
+	local find, match, gmatch, gsub = string.find, string.match, string.gmatch, string.gsub
+	local split, sub, byte = string.split, string.sub, string.byte
+	local sort, move = table.sort, table.move
+
+	-- The bytes one piece of a search may compare: well under a millisecond's work.
+	local PIECE = 4194304
+	-- The comparisons a pattern's set of characters may take along one text, and the length up to
+	-- which a set is never refused.
+	local SET_WORK, SHORT_SET = 67108864, 32
+	-- The items one piece of a move takes, and the greatest index a move knows.
+	local ITEMS, LAST_INDEX = 262144, 2147483647
+	-- The most items sorted at once by their own order, and the longest texts among them.
+	local SORTED, SHORT_TEXT = 262144, 64
+
+	-- What a built-in answered to arguments it may not take, or its error, raised where the plugin
+	-- called for it. (Its other errors name this file, with the plugin's line under them.)
+	local function settle(ok, ...)
+		if ok then
+			return ...
+		end
+		local err = ...
+		error(err, if type(err) == "string" then 3 else 0)
+	end
+
+	-- The places in a text one piece of a search for `len` bytes looks at.
+	local function places(len)
+		return math.max(1, PIECE // (len + 64))
+	end
+
+	-- Where `what` first stands in `text` from byte `from` on, as a plain `string.find` answers it.
+	-- The pieces start short, so that a caller who walks a long text match by match copies little.
+	local function search(text, what, from)
+		local most = places(#what)
+		local count = math.min(256, most)
+		while from <= #text - #what + 1 do
+			local at = find(sub(text, from, from + count + #what - 2), what, 1, true)
+			if at ~= nil then
+				at += from - 1
+				return at, at + #what - 1
+			end
+			from += count
+			count = math.min(count * 2, most)
+		end
+		return nil
+	end
+
+	-- Refuse a pattern with a set of characters (`[...]`) so long, for so long a text, that running
+	-- along the text once would hold the game.
+	local function check_sets(text, pattern, name)
+		if #text * #pattern <= SET_WORK then
+			return
+		end
+		local at = 1
+		while at <= #pattern do
+			local c = byte(pattern, at)
+			if c == 91 then -- [
+				local open = at
+				at += if byte(pattern, at + 1) == 94 then 2 else 1 -- ^
+				repeat
+					at += if byte(pattern, at) == 37 then 2 else 1 -- %
+				until at > #pattern or byte(pattern, at) == 93 -- ]
+				local len = at - open
+				if len > SHORT_SET and len * #text > SET_WORK then
+					error(`{name}: a set of {len} characters is too long for a text of {#text}`, 3)
+				end
+				at += 1
+			else
+				at += if c == 37 then 2 else 1
+			end
+		end
+	end
+
+	function string.find(text, what, from, plain)
+		if type(text) ~= "string" or type(what) ~= "string" then
+			return settle(pcall(find, text, what, from, plain))
+		end
+		if #text > places(#what) then
+			if plain or find(what, "[%^%$%*%+%?%.%(%[%%%-]") == nil then
+				local first = if from == nil then 1 else tonumber(from)
+				if first ~= nil then
+					first = if first >= 0 then math.floor(first) else math.ceil(first) + #text + 1
+					if first > #text + 1 then
+						return nil
+					end
+					return search(text, what, math.max(1, first))
+				end
+			end
+			check_sets(text, what, "string.find")
+		end
+		return find(text, what, from, plain)
+	end
+
+	function string.match(text, pattern, from)
+		if type(text) ~= "string" or type(pattern) ~= "string" then
+			return settle(pcall(match, text, pattern, from))
+		end
+		check_sets(text, pattern, "string.match")
+		return match(text, pattern, from)
+	end
+
+	function string.gmatch(text, pattern)
+		if type(text) ~= "string" or type(pattern) ~= "string" then
+			return settle(pcall(gmatch, text, pattern))
+		end
+		check_sets(text, pattern, "string.gmatch")
+		return gmatch(text, pattern)
+	end
+
+	function string.gsub(text, pattern, with, most)
+		if type(text) ~= "string" or type(pattern) ~= "string" or with == nil then
+			return settle(pcall(gsub, text, pattern, with, most))
+		end
+		check_sets(text, pattern, "string.gsub")
+		return gsub(text, pattern, with, most)
+	end
+
+	function string.split(text, by)
+		local mark = if by == nil then "," else by
+		if type(text) ~= "string" or type(mark) ~= "string" or mark == "" or #text <= places(#mark) then
+			return settle(pcall(split, text, by))
+		end
+		local parts, from = {}, 1
+		while true do
+			local first, last = search(text, mark, from)
+			if first == nil then
+				table.insert(parts, sub(text, from))
+				return parts
+			end
+			table.insert(parts, sub(text, from, first - 1))
+			from = last + 1
+		end
+	end
+
+	local function before(a, b)
+		return a < b
+	end
+
+	-- Whether a list sorts by its items' own order in a moment: not a very long one, nor one with
+	-- texts that take long to compare.
+	local function sorts_at_once(list)
+		if rawlen(list) > SORTED then
+			return false
+		end
+		for _, item in ipairs(list) do
+			if type(item) == "string" and #item > SHORT_TEXT then
+				return false
+			end
+		end
+		return true
+	end
+
+	function table.sort(list, by)
+		if type(list) ~= "table" or (by ~= nil and type(by) ~= "function") then
+			return settle(pcall(sort, list, by))
+		end
+		if by == nil and not sorts_at_once(list) then
+			by = before
+		end
+		sort(list, by)
+	end
+
+	-- A move's index as a whole number, or nil for what is none (`table.move` says so itself).
+	local function index(value)
+		local n = tonumber(value)
+		if n ~= nil and not (n > -LAST_INDEX - 2 and n < LAST_INDEX + 1) then
+			error("table.move: an index is out of range", 3)
+		end
+		return if n == nil then nil elseif n < 0 then math.ceil(n) else math.floor(n)
+	end
+
+	function table.move(list, first, last, to, into)
+		local target = if into == nil then list else into
+		local f, l, t = index(first), index(last), index(to)
+		if type(list) ~= "table" or type(target) ~= "table" or f == nil or l == nil or t == nil or l - f < ITEMS then
+			return settle(pcall(move, list, first, last, to, into))
+		end
+		if l - f >= LAST_INDEX or t + (l - f) > LAST_INDEX then
+			error("table.move: too many items to move", 2)
+		end
+		if t > l or t <= f or target ~= list then
+			for at = f, l, ITEMS do
+				move(list, at, math.min(at + ITEMS - 1, l), t + at - f, target)
+			end
+		else
+			-- Moved up over itself: from its end, so that no item is written over before it moves.
+			for at = l, f, -ITEMS do
+				local from = math.max(at - ITEMS + 1, f)
+				move(list, from, at, t + from - f, target)
+			end
+		end
+		return target
+	end
+end
+
 -- Events -----------------------------------------------------------------------------------------
 
 function api.on(name, fn)

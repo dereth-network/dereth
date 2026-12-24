@@ -1670,3 +1670,174 @@ fn a_checkpoint_defers_only_a_spawned_task_that_spent_its_slice() {
     .expect("continuation");
     assert_eq!(host.console, ["fresh", "handler", "continued"]);
 }
+
+/// Behaviour: none (a unit check of the budget's reach; `core/budget` pins the budget's
+/// behaviour).
+#[test]
+fn a_built_in_that_works_on_for_long_in_one_call_is_stopped_by_the_budget() {
+    for (name, long) in [
+        (
+            "a search",
+            "string.find(string.rep('a', 2^18), string.rep('a', 2^14) .. 'b', 1, true)",
+        ),
+        (
+            "a search for a text with nothing special in it",
+            "local text = string.rep('a', 2^18) text:find(string.rep('a', 2^14) .. 'b')",
+        ),
+        (
+            "a split",
+            "string.split(string.rep('a', 2^18), string.rep('a', 2^14) .. 'b')",
+        ),
+        (
+            "a sort of long texts",
+            "local text, list = string.rep('a', 2^12), {} \
+             for i = 1, 500 do list[i] = text .. i % 7 end table.sort(list)",
+        ),
+        ("a move", "table.move({ 1, 2, 3 }, 1, 2^27, 5)"),
+        (
+            "a move elsewhere",
+            "table.move({ 1, 2, 3 }, 1, 2^27, 5, {})",
+        ),
+        ("a move up", "table.move({ 1, 2, 3 }, -2^27, 3, 5)"),
+    ] {
+        // Each look at the budget is a tenth of a millisecond of it: an entry has room for two
+        // hundred or so.
+        let mut host = Recorder {
+            clock: Rc::new(TestClock {
+                now: Cell::default(),
+                tick: TICK * 10,
+            }),
+            ..Recorder::default()
+        };
+        let mut vm = vm_of(&host, 2.0);
+        vm.load(
+            &mut host,
+            "main.lua",
+            &format!("on('x', function()\n{long}\nend)"),
+        )
+        .expect("load");
+        let err = vm
+            .deliver(&mut host, &Event::new("x", Value::map()))
+            .expect_err(name);
+        assert_eq!(err.kind, ScriptErrorKind::Budget, "{name}: {}", err.message);
+        assert!(
+            err.message.contains("main.lua:2"),
+            "{name}: {}",
+            err.message
+        );
+    }
+}
+
+/// Behaviour: none (a unit check of the budget's reach: what is done in pieces answers as in one).
+#[test]
+fn a_built_in_on_long_texts_and_tables_answers_as_on_short_ones() {
+    let limits = Limits {
+        memory_bytes: 256 << 20,
+        ..Limits::default()
+    };
+    let mut host = Recorder::default();
+    let mut vm = LuauInstance::with_clock(DERETH, limits, host.clock.clone()).expect("vm");
+    vm.load(
+        &mut host,
+        "main.lua",
+        r"
+local n = 300000
+local text = string.rep('a', n) .. 'bc' .. string.rep('a', n) .. 'bc'
+local function same(what, ...)
+	local got, want = table.pack(...), what
+	assert(got.n == #want, 'answered ' .. got.n)
+	for i = 1, got.n do assert(got[i] == want[i], i .. ': ' .. tostring(got[i])) end
+end
+same({ n + 1, n + 2 }, string.find(text, 'bc', 1, true))
+same({ n + 1, n + 2 }, text:find('bc'))
+same({ n + 1, n + 2 }, string.find(text, 'bc', n + 1, true))
+same({ 2 * n + 3, 2 * n + 4 }, string.find(text, 'bc', n + 2, true))
+same({ 2 * n + 3, 2 * n + 4 }, string.find(text, 'bc', -2, true))
+same({ n + 1, n + 2 }, string.find(text, 'bc', -10 * n, true))
+same({ 5, 4 }, string.find(text, '', 5, true))
+assert(string.find(text, 'bc', -1, true) == nil)
+assert(string.find(text, 'a', #text + 2, true) == nil)
+assert(string.find(text, 'bd', 1, true) == nil)
+same({ n + 1, n + 2, 'c' }, string.find(text, 'b(.)'))
+
+local parts = string.split(text, 'bc')
+same({ n, n, 0 }, #parts[1], #parts[2], #parts[3])
+assert(#parts == 3)
+parts = string.split(string.rep('x,yz,', 60000))
+assert(#parts == 120001 and parts[1] == 'x' and parts[120000] == 'yz' and parts[120001] == '')
+
+local list = {}
+for i = 1, 2 * n do list[i] = i end
+local function holds(t, first, last, from)
+	for i = first, last do assert(t[i] == from + i - first, i .. ': ' .. tostring(t[i])) end
+end
+local other = {}
+assert(table.move(list, 1, 2 * n, 3, other) == other)
+holds(other, 3, 2 * n + 2, 1)
+assert(other[1] == nil and other[2] == nil)
+assert(table.move(list, 1, 2 * n, 11) == list)
+holds(list, 1, 10, 1)
+holds(list, 11, 2 * n + 10, 1)
+table.move(list, 11, 2 * n + 10, 1)
+holds(list, 1, 2 * n, 1)
+
+local long = string.rep('a', 100)
+local words = { long .. 'c', 'b', long .. 'a', long, long .. 'b' }
+table.sort(words)
+same({ long, long .. 'a', long .. 'b', long .. 'c', 'b' }, table.unpack(words))
+print('done')
+",
+    )
+    .expect("load");
+    assert_eq!(host.console, ["done"]);
+}
+
+/// Behaviour: none (a unit check of the budget's reach: a call that is refused, and where).
+#[test]
+fn a_built_in_that_cannot_be_done_in_pieces_is_refused_at_the_plugins_own_line() {
+    for (call, said) in [
+        (
+            "string.match(string.rep('a', 2^20), '[%]' .. string.rep('b', 2^14) .. 'a]*c')",
+            "main.lua:2: string.match: a set of 16388 characters is too long",
+        ),
+        (
+            "string.gsub(string.rep('a', 2^20), '%[x[^]' .. string.rep('b', 2^14) .. ']*c', '')",
+            "main.lua:2: string.gsub: a set of 16387 characters is too long",
+        ),
+        (
+            "table.move({}, 0, 2^31 - 1, 1)",
+            "main.lua:2: table.move: too many items to move",
+        ),
+        (
+            "table.move({}, 0/0, -5, 1)",
+            "main.lua:2: table.move: an index is out of range",
+        ),
+        (
+            "string.find(nil, 'a')",
+            "main.lua:2: invalid argument #1 to 'find' (string expected, got nil)",
+        ),
+        (
+            "table.sort(3)",
+            "main.lua:2: invalid argument #1 to 'sort' (table expected, got number)",
+        ),
+    ] {
+        let mut host = Recorder::default();
+        let err = vm()
+            .load(&mut host, "main.lua", &format!("local _\n_ = {call}"))
+            .expect_err(call);
+        assert_eq!(err.kind, ScriptErrorKind::Runtime, "{call}");
+        assert!(err.message.contains(said), "{call}: {}", err.message);
+    }
+    // The same patterns run on a text they are not too long for, and a long pattern without such a
+    // set on any.
+    let mut host = Recorder::default();
+    vm().load(
+        &mut host,
+        "main.lua",
+        "local set = '[%]' .. string.rep('b', 2^14) .. 'a]*c'
+         print(#string.match('aabbc', set), #string.match(string.rep('a', 2^20) .. 'c', '[%]ab]*c'))
+         print(string.find(string.rep('a', 2^18), '%[' .. string.rep('a', 2^12)))",
+    )
+    .expect("load");
+    assert_eq!(host.console, ["5\t1048577", "nil"]);
+}

@@ -28,8 +28,9 @@
 //! the host bills the time to the plugin's share of later frames. Its **stop** is the larger of the
 //! budget and [`Limits::stop_ms`]: the guard against a plugin that loops forever.
 //!
-//! Luau calls the interrupt at every loop back-edge and function call. The interrupt compares the
-//! clock (the machine's monotonic clock, unless the VM is given another:
+//! Luau calls the interrupt at every loop back-edge and function call, and as a pattern is tried;
+//! the bindings do in pieces what a built-in would work on for long without one. The interrupt
+//! compares the clock (the machine's monotonic clock, unless the VM is given another:
 //! [`LuauInstance::with_clock`]) with the entry's stop and stops the VM past it, so a plugin
 //! that loops forever costs one stop and is then reported. The time is the entry's, the host's
 //! answers to its calls included: a call that makes the host work (a search, a pattern, a file

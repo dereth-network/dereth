@@ -90,7 +90,9 @@ default, and each VM a **memory cap**, 64 MiB by default. A Lua VM checks the cl
 and function call and stops an entry past its deadline; a compiled plugin counts its work instead
 (100,000 units per millisecond of the budget), so it stops at the same point on every host.
 Either way the time the host spends answering the plugin's calls (a file read, a long list built)
-counts as the plugin's own.
+counts as the plugin's own. Lua's own functions are held to it as well: a search, a split or a sort
+of very long texts and a `table.move` over a huge range are stopped partway like a loop, and a pattern
+whose set of characters (`[...]`) is too long for the text it runs on is refused.
 Allocating past the cap fails as an out-of-memory error.
 
 In Lua the overrun is an error naming where the script was (`the plugin ran past its time budget

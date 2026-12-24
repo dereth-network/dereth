@@ -47,6 +47,9 @@ message that reads differently, or a limit the spec now states as hosts always k
   of the plugin's share of the next frames. Only an entry still running at 100 ms (or its budget,
   if longer) is stopped. The desktop client checks the game thread's CPU time before stopping
   Lua after a scheduling pause. A plugin is no longer suspended for using more than its share of frames.
+- After Dereth 0.5.10, `net.fetch` fails when `headers` names a header the client writes itself, such
+  as `Host` ([peers.md](peers.md)), and Lua's own searches, splits, sorts and moves are stopped
+  partway once an entry has run too long.
 - `vendor.buy` and `vendor.sell` start from empty carts, submit only the items they were given, and
   clear only their own rows afterward, a refusal included. They fail with `vendor changed` when the
   shop they were meant for closed or was replaced before their turn, and with `vendor has a pending
