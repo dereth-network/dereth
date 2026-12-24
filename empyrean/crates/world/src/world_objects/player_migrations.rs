@@ -566,9 +566,13 @@ fn migrate_spell(
     })
 }
 
-/// The line the character is told of one change.
+/// The line the character is told of one change. A thing that keeps its name was only renumbered,
+/// and why is nothing to a player.
 fn told(old: &str, new: Option<&str>, refund: u64, reason: &str) -> String {
     match (new, refund) {
+        (Some(new), _) if new == old.strip_prefix("spell ").unwrap_or(old) => {
+            format!("Your {old} was updated.")
+        }
         (Some(new), _) => format!("Your {old} is now {new}: {reason}"),
         (None, 0) => format!("Your {old} was taken away: {reason}"),
         (None, n) => format!("Your {old} was taken away, and you were given {n} pyreals: {reason}"),

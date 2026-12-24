@@ -48,6 +48,8 @@ const APPLE: u32 = 6;
 const PIE: u32 = 7;
 const GEM: u32 = 8;
 const CHARM: u32 = 9;
+/// An apple under another number.
+const OTHER_APPLE: u32 = 12;
 const NOTHING: [&str; 0] = [];
 const S: SessionId = SessionId {
     client_id: 1,
@@ -176,6 +178,7 @@ fn content(migrations: &[LayerMigrations]) -> MemContent {
         .weenie(sword(OLD_SWORD, "Old Sword"))
         .weenie(sword(NEW_SWORD, "New Sword"))
         .weenie(stack(APPLE, "Apple", 100))
+        .weenie(stack(OTHER_APPLE, "Apple", 100))
         .weenie(stack(PIE, "Pie", 10))
         .weenie(stack(GEM, "Gem", 50))
         .weenie(stack(CHARM, "Charm", 50));
@@ -1124,6 +1127,24 @@ fn what_a_later_line_makes_follows_the_lines_the_character_has_already_had() {
         ["Your Apple was taken away, and you were given 175 pyreals: baked"]
     );
     assert!(!classes(&w, p).contains(&PIE));
+}
+
+#[test]
+fn a_thing_that_keeps_its_name_is_only_said_to_be_updated() {
+    let now = [LayerMigrations {
+        layer: "2000-01-first".into(),
+        migrations: vec![migrate(
+            Held::Weenie(APPLE),
+            Some(Held::Weenie(OTHER_APPLE)),
+            0,
+            "apples have their own number again",
+        )],
+    }];
+    let mut w = world(&now);
+    let p = player(&mut w, None);
+    assert_eq!(enter(&mut w, p, &now), ["Your Apple was updated."]);
+    assert!(classes(&w, p).contains(&OTHER_APPLE));
+    assert!(!classes(&w, p).contains(&APPLE));
 }
 
 #[test]
