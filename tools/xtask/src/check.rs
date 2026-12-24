@@ -20,9 +20,10 @@
 //!
 //! The changed crates are linted and tested. Their reverse dependents (every workspace crate that
 //! depends on one of them, directly or not) are linted too -- clippy is a type check, so a caller
-//! broken by the change fails here -- but not tested: their tests are `ci tier0`'s. A change to a
-//! workspace-level file (`Cargo.toml`, `Cargo.lock`, `clippy.toml`, `.cargo/config.toml`) lints
-//! every crate for the same reason.
+//! broken by the change fails here -- but not tested: their tests are `ci tier0`'s. Clippy takes in
+//! the tests that need the game data too, which it only reads. A change to a workspace-level file
+//! (`Cargo.toml`, `Cargo.lock`, `clippy.toml`, `.cargo/config.toml`) lints every crate for the
+//! same reason.
 //!
 //! A few tests check one crate's files against another's: [`WATCHERS`] names them, and a change
 //! to a crate or file one watches runs that one's tests too, though its own crate is only a
@@ -386,14 +387,24 @@ fn base_ref(dir: &Path, explicit: Option<&str>) -> Result<Base, Vec<String>> {
 }
 
 /// The workspace crates: name, directory (normalised), each one's workspace dependencies (all of
-/// them, and those its build takes in: not its tests' alone), and the crates with a `retail-dats`
-/// or a `retail-corpus` feature.
+/// them, and those its build takes in: not its tests' alone), and the crates with each of the
+/// features that switch a tier of data tests on.
 struct Workspace {
     dirs: Vec<(String, String)>,
     deps: BTreeMap<String, BTreeSet<String>>,
     build_deps: BTreeMap<String, BTreeSet<String>>,
+    tiers: DataTiers,
+}
+
+/// The crates that have each feature that switches a tier of data tests on.
+#[derive(Default)]
+struct DataTiers {
+    /// `retail-dats`: the tests that read the retail dats.
     retail_dats: BTreeSet<String>,
+    /// `retail-corpus`: those that read Asheron's Call 2's recorded sessions.
     retail_corpus: BTreeSet<String>,
+    /// `real-content`: the server's, which read the retail dats and its world.
+    real_content: BTreeSet<String>,
 }
 
 fn workspace(ws: &Path) -> Result<Workspace, String> {
@@ -418,8 +429,7 @@ fn workspace(ws: &Path) -> Result<Workspace, String> {
         .collect();
     let mut name_of = BTreeMap::new();
     let mut dirs = Vec::new();
-    let mut retail_dats = BTreeSet::new();
-    let mut retail_corpus = BTreeSet::new();
+    let mut tiers = DataTiers::default();
     for p in meta["packages"]
         .as_array()
         .ok_or("cargo metadata: no packages")?
@@ -435,11 +445,14 @@ fn workspace(ws: &Path) -> Result<Workspace, String> {
             continue;
         }
         name_of.insert(id.to_owned(), name.to_owned());
-        if p["features"].get("retail-dats").is_some() {
-            retail_dats.insert(name.to_owned());
-        }
-        if p["features"].get("retail-corpus").is_some() {
-            retail_corpus.insert(name.to_owned());
+        for (feature, crates) in [
+            ("retail-dats", &mut tiers.retail_dats),
+            ("retail-corpus", &mut tiers.retail_corpus),
+            ("real-content", &mut tiers.real_content),
+        ] {
+            if p["features"].get(feature).is_some() {
+                crates.insert(name.to_owned());
+            }
         }
         let dir = Path::new(manifest)
             .parent()
@@ -468,8 +481,7 @@ fn workspace(ws: &Path) -> Result<Workspace, String> {
         dirs,
         deps,
         build_deps,
-        retail_dats,
-        retail_corpus,
+        tiers,
     })
 }
 
@@ -611,24 +623,27 @@ fn package_args(names: &BTreeSet<String>) -> Vec<&str> {
     names.iter().flat_map(|n| ["-p", n.as_str()]).collect()
 }
 
-/// Clippy's arguments for `linted`: every target, with `retail-dats` on when one of them has the
-/// feature (cargo turns it on in each selected crate that has it, and refuses it when none does),
-/// so the tests that read the retail dats are linted too; likewise `retail-corpus`, the tier switch
-/// of Asheron's Call 2's recorded sessions.
-fn clippy_args<'a>(
-    linted: &'a BTreeSet<String>,
-    retail_dats: &BTreeSet<String>,
-    retail_corpus: &BTreeSet<String>,
-) -> Vec<&'a str> {
+/// The features clippy turns on, so that the data tests are linted too: they only select targets,
+/// so nothing needs the data. Each is on in every linted crate that has it (cargo refuses a feature
+/// no selected crate has).
+fn clippy_features(linted: &BTreeSet<String>, tiers: &DataTiers) -> String {
+    [
+        ("retail-dats", &tiers.retail_dats),
+        ("retail-corpus", &tiers.retail_corpus),
+        ("real-content", &tiers.real_content),
+    ]
+    .into_iter()
+    .filter(|(_, crates)| !linted.is_disjoint(crates))
+    .map(|(feature, _)| feature)
+    .collect::<Vec<_>>()
+    .join(",")
+}
+
+/// Clippy's arguments for `linted`: every target, with `features` on ([`clippy_features`]).
+fn clippy_args<'a>(linted: &'a BTreeSet<String>, features: &'a str) -> Vec<&'a str> {
     let mut argv = vec!["clippy", "--all-targets", "--no-deps"];
-    match (
-        !linted.is_disjoint(retail_dats),
-        !linted.is_disjoint(retail_corpus),
-    ) {
-        (true, true) => argv.extend(["--features", "retail-dats,retail-corpus"]),
-        (true, false) => argv.extend(["--features", "retail-dats"]),
-        (false, true) => argv.extend(["--features", "retail-corpus"]),
-        (false, false) => {}
+    if !features.is_empty() {
+        argv.extend(["--features", features]);
     }
     argv.extend(package_args(linted));
     argv.extend(["--", "-D", "warnings"]);
@@ -930,7 +945,8 @@ pub fn check(args: &[String]) -> i32 {
 
     let mut reports = Vec::new();
     if !linted.is_empty() {
-        let argv = clippy_args(&linted, &meta.retail_dats, &meta.retail_corpus);
+        let features = clippy_features(&linted, &meta.tiers);
+        let argv = clippy_args(&linted, &features);
         reports.push(step(
             "cargo clippy -D warnings",
             run(&ws, "cargo", &argv),
@@ -1187,10 +1203,14 @@ mod tests {
         let set = |names: &[&str]| -> BTreeSet<String> {
             names.iter().map(|s| (*s).to_owned()).collect()
         };
-        let with = set(&["dereth-client", "dereth-scene"]);
+        let mut tiers = DataTiers {
+            retail_dats: set(&["dereth-client", "dereth-scene"]),
+            ..DataTiers::default()
+        };
         let linted = set(&["dereth-client", "dereth-primitives"]);
+        let features = clippy_features(&linted, &tiers);
         assert_eq!(
-            clippy_args(&linted, &with, &set(&[])),
+            clippy_args(&linted, &features),
             [
                 "clippy",
                 "--all-targets",
@@ -1207,10 +1227,39 @@ mod tests {
             ]
         );
         let without = set(&["dereth-primitives"]);
-        assert!(!clippy_args(&without, &with, &set(&[])).contains(&"--features"));
-        let corpus = set(&["dereth-client"]);
-        assert!(clippy_args(&linted, &with, &corpus).contains(&"retail-dats,retail-corpus"));
-        assert!(clippy_args(&linted, &set(&[]), &corpus).contains(&"retail-corpus"));
+        let features = clippy_features(&without, &tiers);
+        assert!(!clippy_args(&without, &features).contains(&"--features"));
+        tiers.retail_corpus = set(&["dereth-client"]);
+        assert_eq!(
+            clippy_features(&linted, &tiers),
+            "retail-dats,retail-corpus"
+        );
+        tiers.retail_dats = set(&[]);
+        assert_eq!(clippy_features(&linted, &tiers), "retail-corpus");
+    }
+
+    /// **Clippy lints the server's data tests**, also when the crate that has them only depends on
+    /// a changed one.
+    #[test]
+    fn clippy_turns_real_content_on_when_a_linted_crate_has_it() {
+        let set = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|s| (*s).to_owned()).collect()
+        };
+        let tiers = DataTiers {
+            retail_dats: set(&["dereth-client"]),
+            real_content: set(&["empyrean-command", "empyrean-world"]),
+            ..DataTiers::default()
+        };
+        let features = |linted: &[&str]| clippy_features(&set(linted), &tiers);
+        assert_eq!(
+            features(&["dereth-rules", "empyrean-command"]),
+            "real-content"
+        );
+        assert_eq!(
+            features(&["dereth-client", "empyrean-world"]),
+            "retail-dats,real-content"
+        );
+        assert_eq!(features(&["dereth-client"]), "retail-dats");
     }
 
     /// **A change to the world database's crate or to Athenaeum's format reference tests the
