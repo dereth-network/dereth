@@ -228,10 +228,29 @@ pub fn open_store_noting(
 
 /// The world's files from its folders ([`open_world_files`]), without the world's overlay.
 ///
+/// The set is the one the world last served at the run's server was drawn from ([`world_set`]). A
+/// server that has moved on to a world over the other set is joined with that set's files alone: when
+/// the last world's aren't among them, the run starts on the set it names itself, and the server
+/// names its world during the data patch.
+///
 /// # Errors
 /// [`DataFilesError`] as [`open_data_files`].
 pub fn open_locked_store(cfg: &crate::config::Config) -> Result<RetailDatStore, DataFilesError> {
-    open_world_files(&cfg.dat_dir, cfg.classic_dat_dir.as_deref(), world_set(cfg))
+    let open = |set| open_world_files(&cfg.dat_dir, cfg.classic_dat_dir.as_deref(), set);
+    let last = world_set(cfg);
+    open(last).or_else(|e| {
+        let named = set_for_overlay(cfg, None).filter(|named| last.is_some_and(|l| l != *named));
+        let Some(named) = named else {
+            return Err(e);
+        };
+        tracing::info!(
+            "the world last served here was drawn from files this run was not given ({}); it \
+             starts on the {} files it names",
+            e.cause,
+            set_name(named)
+        );
+        open(Some(named))
+    })
 }
 
 /// The dat set the world is drawn from: the one its overlay was made against when the overlay
@@ -241,6 +260,13 @@ pub fn open_locked_store(cfg: &crate::config::Config) -> Result<RetailDatStore, 
 #[must_use]
 pub fn world_set(cfg: &crate::config::Config) -> Option<dereth_dat::ContainerEra> {
     let from_overlay = crate::world_overlay::folder(cfg).and_then(|d| d.base_era());
+    set_for_overlay(cfg, from_overlay)
+}
+
+fn set_for_overlay(
+    cfg: &crate::config::Config,
+    from_overlay: Option<dereth_dat::ContainerEra>,
+) -> Option<dereth_dat::ContainerEra> {
     if let (Some(o), Some(b)) = (from_overlay, cfg.world_base) {
         if o != b {
             tracing::warn!(
@@ -254,6 +280,39 @@ pub fn world_set(cfg: &crate::config::Config) -> Option<dereth_dat::ContainerEra
     from_overlay
         .or(cfg.world_base)
         .or_else(|| cfg.era.map(dereth_primitives::EraId::container_era))
+}
+
+/// A server can name a world over the other set of files. Select its base as at startup,
+/// before reading the folder or comparing its contents with the installed files.
+pub(crate) fn switched_base(
+    cfg: &crate::config::Config,
+    base: RetailDatStore,
+    supplied: &mut Option<std::sync::Arc<RetailDatStore>>,
+    dir: &dereth_dat::overlay::OverlayDir,
+) -> Option<RetailDatStore> {
+    let set = set_for_overlay(cfg, dir.base_era()).unwrap_or_else(|| base.era());
+    if set == base.era() {
+        return Some(base);
+    }
+    let Some(platform) = supplied else {
+        return open_world_files(&cfg.dat_dir, cfg.classic_dat_dir.as_deref(), Some(set))
+            .inspect_err(|e| tracing::warn!("the world's files could not be opened: {}", e.cause))
+            .ok();
+    };
+    // A platform that opened the files itself supplies both sets together. Keep the
+    // previous set beside the new world for presentation and for the next switch.
+    let other = base.interior_files(set)?;
+    let portal = base.portal().clone();
+    let cell = Some(base.cell().clone());
+    let selected = match set {
+        dereth_dat::ContainerEra::Modern => other.with_classic_files(portal, cell),
+        dereth_dat::ContainerEra::Classic => {
+            other.with_modern_interface(portal, base.local().clone(), cell)
+        }
+    }
+    .ok()?;
+    *platform = std::sync::Arc::new(selected.clone());
+    Some(selected)
 }
 
 /// A dat set's name as `--world-base` spells it.

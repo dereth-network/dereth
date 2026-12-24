@@ -940,14 +940,30 @@ impl<S: Shell> App<S> {
                                     .cloned()
                                     .unwrap_or_else(|| (*self.store).clone().without_overlay());
                                 let dir = self.ddd.target().map(|t| t.dir().clone());
-                                let (fresh, refused) = crate::world_overlay::lay_folder(
-                                    base,
-                                    dir.as_ref(),
-                                    &crate::world_overlay::blocklist(&self.cfg),
-                                );
-                                match refused {
-                                    Some(refusal) => self.ddd.refuse_for(refusal),
-                                    None => adopt_store_into(
+                                let selected = match dir.as_ref() {
+                                    Some(next) if self.ddd.waiting_for_interrogation() => {
+                                        crate::assets::switched_base(
+                                            &self.cfg,
+                                            base,
+                                            &mut self.base_store,
+                                            next,
+                                        )
+                                    }
+                                    _ => Some(base),
+                                };
+                                let laid = selected.map(|store| {
+                                    crate::world_overlay::lay_folder(
+                                        store,
+                                        dir.as_ref(),
+                                        &crate::world_overlay::blocklist(&self.cfg),
+                                    )
+                                });
+                                match laid {
+                                    None => self
+                                        .ddd
+                                        .refuse_for(crate::world_overlay::Refusal::OtherFiles),
+                                    Some((_, Some(refusal))) => self.ddd.refuse_for(refusal),
+                                    Some((fresh, None)) => adopt_store_into(
                                         StoreHolders {
                                             store: &mut self.store,
                                             anim_assets: &mut self.anim_assets,

@@ -32,7 +32,13 @@ fn retail_store() -> Arc<RetailDatStore> {
 fn write_picture(dir: &Path, base: &DatFile, world: &str, bytes: &[u8]) {
     let dir = OverlayDir::new(dir).expect("an overlay folder");
     let mut w = dir
-        .writer(ModernDat::Portal, base, "client_portal.dat", world, 1)
+        .writer(
+            ModernDat::Portal,
+            base,
+            base.path().file_name().unwrap().to_str().unwrap(),
+            world,
+            1,
+        )
         .expect("an overlay writer");
     let next = dereth_dat::overlay::base_iterations(base)
         .last()
@@ -395,6 +401,110 @@ fn keep_cache_in(dir: &Path) {
         cache_dir: || CACHE.with(|c| c.borrow().clone()),
         ..crate::platform::files::DISK
     });
+}
+
+/// Behaviour: net.dat-patch.each-world-a-server-serves-keeps-its-own-folder
+/// A server that has moved on to a world over the later files is joined with those files alone,
+/// though the world it served last was drawn from the older ones. A run that names the older set,
+/// or none, still needs the files of the world it last played.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail and February 2005 dats: --features retail-dats"
+)]
+fn a_server_that_moved_on_to_the_later_files_is_joined_without_the_older_ones() {
+    use dereth_dat::ContainerEra::{Classic, Modern};
+    use dereth_primitives::EraId;
+    let scratch = dereth_dat::testing::ScratchDir::new("moved-on").expect("scratch");
+    keep_cache_in(&scratch.path().join("cache"));
+    let settings = scratch.path().join("settings");
+    std::fs::create_dir_all(&settings).unwrap();
+    let root = scratch.path().join("cache/overlays/127.0.0.1-9000");
+    let both = dereth_dat::testing::both_sets_dir();
+    let classic = crate::assets::open_world_files(&both, None, Some(Classic)).unwrap();
+    let older = crate::world_overlay::world_folder(&root, "Earlier");
+    write_picture(&older, classic.portal(), "Earlier", b"earlier");
+    crate::world_overlay::remember_world(&root, "Earlier").unwrap();
+    let start = |era: Option<EraId>| {
+        let mut cfg = connecting(&settings);
+        cfg.dat_dir = dereth_dat::testing::later_set_dir();
+        cfg.era = era;
+        crate::assets::open_store_noting(&cfg)
+    };
+    for era in [Some(EraId::Infiltration), None] {
+        let e = start(era).expect_err("the older files are not there");
+        assert!(e.cause.contains("portal.dat"), "{}", e.cause);
+    }
+    let (store, refused) = start(Some(EraId::Eor)).expect("starts on the files it was given");
+    assert_eq!((store.era(), refused), (Modern, None));
+    assert_eq!(crate::world_overlay::laid_world(&store), None);
+}
+
+/// Behaviour: net.dat-patch.each-world-a-server-serves-keeps-its-own-folder
+/// The first answer names the last world. The next answer and the patch writers must use the
+/// newly named world's own portal and cell files, even across Throne of Destiny.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail and February 2005 dats: --features retail-dats"
+)]
+fn switching_worlds_reselects_both_data_files_before_answering_again() {
+    use dereth_dat::ContainerEra::{Classic, Modern};
+    let both = dereth_dat::testing::both_sets_dir();
+    let scratch = dereth_dat::testing::ScratchDir::new("switch-sets").expect("scratch");
+    keep_cache_in(&scratch.path().join("cache"));
+    let settings = scratch.path().join("settings");
+    std::fs::create_dir_all(&settings).unwrap();
+    let root = scratch.path().join("cache/overlays/127.0.0.1-9000");
+    let classic = crate::assets::open_world_files(&both, None, Some(Classic)).unwrap();
+    let modern = crate::assets::open_world_files(&both, None, Some(Modern)).unwrap();
+    let older = crate::world_overlay::world_folder(&root, "Earlier");
+    let later = crate::world_overlay::world_folder(&root, "Later");
+    write_picture(&older, classic.portal(), "Earlier", b"earlier");
+    crate::world_overlay::remember_world(&root, "Earlier").unwrap();
+    let switch = |current, next: &str| {
+        let mut cfg = connecting(&settings);
+        cfg.era = Some(dereth_primitives::EraId::Eor);
+        let mut app = bring_up(cfg, &Arc::new(current));
+        app.link = Some(crate::net::NetLink::replay(
+            crate::net::ClientNetwork::new("127.0.0.1", 9000, "builder", "password", 1)
+                .expect("an endpoint"),
+        ));
+        app.process_logon_event_queue(
+            &mut NullShell,
+            vec![
+                SessionEvent::Ddd(DddEvent::Interrogation(DddInterrogation::default())),
+                SessionEvent::Ddd(DddEvent::OverlayManifest(Box::new(DddOverlayManifest {
+                    world_key: next.into(),
+                    ..DddOverlayManifest::default()
+                }))),
+                SessionEvent::Ddd(DddEvent::Interrogation(DddInterrogation::default())),
+            ],
+        );
+        assert_eq!(app.world_refused(), None, "{:?}", app.ddd().notices());
+        let reopened = app.reopen_store().unwrap();
+        for t in [ModernDat::Portal, ModernDat::Cell] {
+            let base = app.ddd().target().unwrap().base(t).unwrap();
+            assert_eq!(base.era(), app.store.era());
+            assert_eq!(app.store.target_file(t).unwrap().era(), app.store.era());
+            assert_eq!(reopened.target_file(t).unwrap().era(), app.store.era());
+        }
+        app
+    };
+    // An empty folder takes the requested era.
+    let first = switch(classic.clone(), "Later");
+    assert_eq!(first.store.era(), Modern);
+    assert_eq!(crate::world_overlay::laid_world(&first.store), None);
+    drop(first);
+    write_picture(&later, modern.portal(), "Later", b"later");
+    // A known world takes its cached base, even when the requested era differs.
+    let back = switch(modern, "Earlier");
+    assert_eq!(back.store.era(), Classic);
+    assert_eq!(back.store.read_portal(PICTURE).unwrap(), b"earlier");
+    drop(back);
+    let again = switch(classic, "Later");
+    assert_eq!(again.store.era(), Modern);
+    assert_eq!(again.store.read_portal(PICTURE).unwrap(), b"later");
 }
 
 /// Behaviour: net.dat-patch.each-world-a-server-serves-keeps-its-own-folder

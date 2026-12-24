@@ -1450,17 +1450,16 @@ impl OverlayWriter {
         self.manifest.hashes.keys().map(|&k| DataId(k))
     }
 
-    /// Lift the overlay's deletion of `id` under `mask`, so the base's records it hid are read
-    /// again: for a deletion a newer overlay of the world no longer makes. Answers whether the
-    /// overlay made it.
-    pub fn lift_tombstone(&mut self, id: u32, mask: u32) -> bool {
+    /// Lift the deletions a newer overlay of the world no longer makes, those `keep` refuses, so
+    /// the base's records they hid are read again. Answers how many were lifted.
+    pub fn retain_tombstones(&mut self, keep: impl FnMut(&Tombstone) -> bool) -> usize {
         let before = self.tombstones.len();
-        self.tombstones.retain(|t| !(t.id == id && t.mask == mask));
-        let lifted = self.tombstones.len() != before;
-        if lifted {
+        self.tombstones.retain(keep);
+        let lifted = before - self.tombstones.len();
+        if lifted != 0 {
             self.deleted = deletions_by_mask(&self.tombstones);
+            self.dirty = true;
         }
-        self.dirty |= lifted;
         lifted
     }
 
@@ -1538,9 +1537,17 @@ impl OverlayWriter {
             mask,
             iteration,
         };
-        if self.deleted.entry(t.mask).or_default().insert(t.id) {
-            let at = self.tombstones.partition_point(|x| *x < t);
-            self.tombstones.insert(at, t);
+        // A client may have skipped a revision that brought the record back.
+        // Keep one deletion per id and mask, dated to the latest removal.
+        match self
+            .tombstones
+            .binary_search_by_key(&(t.id, t.mask), |x| (x.id, x.mask))
+        {
+            Ok(at) => self.tombstones[at].iteration = self.tombstones[at].iteration.max(iteration),
+            Err(at) => {
+                self.deleted.entry(t.mask).or_default().insert(t.id);
+                self.tombstones.insert(at, t);
+            }
         }
         self.dirty = true;
         Ok(removed)
@@ -1848,7 +1855,7 @@ mod tests {
             );
         }
         assert_eq!(o.tombstones().len(), 2);
-        assert!(o.lift_tombstone(0x0700_0000, 0xFFFF_0000));
+        assert_eq!(o.retain_tombstones(|t| t.mask != 0xFFFF_0000), 1);
         assert_eq!(
             o.save(&base, DataId(0x0700_0002), b"world", 1, 3, 1)
                 .unwrap(),

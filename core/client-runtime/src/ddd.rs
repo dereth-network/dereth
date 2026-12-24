@@ -872,6 +872,11 @@ impl DddPatcher {
         std::mem::take(&mut self.switched)
     }
 
+    /// The server has named a different world and needs that world's iteration lists.
+    pub(crate) fn waiting_for_interrogation(&self) -> bool {
+        self.asked_again
+    }
+
     /// The file a patch target names, as this client holds it (`portal.dat` beside an older
     /// world, `client_portal.dat` beside a later one).
     fn name_of(&self, target: DatTarget) -> String {
@@ -1337,8 +1342,14 @@ impl DddPatcher {
         if let Some(held) = next.world_key().filter(|h| *h != world) {
             return Err(other_world(&to, held));
         }
-        // What the world sent there over other files than these is never laid over them.
-        crate::world_overlay::discard_other_bases(&next, |t| target.bases.get(&t).map(|(f, _)| f));
+        // When the server asks again, the next folder can be over a different set of files.
+        // The application checks its bases after selecting that set, before answering again.
+        let ask_again = self.answered.as_deref().is_some_and(|a| a != world);
+        if !ask_again {
+            crate::world_overlay::discard_other_bases(&next, |t| {
+                target.bases.get(&t).map(|(f, _)| f)
+            });
+        }
         let made_here = target.dir.containers();
         let ours = !made_here.is_empty()
             && made_here
@@ -1402,7 +1413,7 @@ impl DddPatcher {
         self.switched = true;
         // The answer carried another world's lists: a server that knows the world it answered for
         // asks again, and one that does not has patched this world as that one.
-        if self.answered.as_deref().is_some_and(|a| a != world) {
+        if ask_again {
             self.asked_again = true;
         }
         // The containers that moved are written on, and held to the manifest, where they are now.
@@ -2081,21 +2092,18 @@ impl DddPatcher {
     /// and each deletion it no longer makes is lifted, so the base's records it hid are read
     /// again. A file whose list is only what is new ([`lists_additions`]) keeps everything.
     fn forget_dropped(&mut self, m: &DddOverlayManifest) {
-        let named: Vec<(DatTarget, Vec<(u32, u32)>)> = m
-            .files
-            .iter()
-            .filter_map(|f| {
-                let t = target_from_wire(f.dat_file_type, f.dat_file_id)
-                    .filter(|t| !self.additions.contains(t))?;
-                Some((t, f.tombstones.iter().map(|x| (x.id, x.mask)).collect()))
-            })
-            .collect();
         let mut dropped = 0usize;
         let mut lifted = 0usize;
-        for (t, deletions) in named {
+        for file in &m.files {
+            let Some(t) = target_from_wire(file.dat_file_type, file.dat_file_id)
+                .filter(|t| !self.additions.contains(t))
+            else {
+                continue;
+            };
             if !self.target.as_ref().is_some_and(|d| d.dir.holds(t)) {
                 continue;
             }
+            let deletions: BTreeSet<_> = file.tombstones.iter().map(|x| (x.id, x.mask)).collect();
             // The deletions of a revision this patch has begun were written by its own purges.
             let this_patch: BTreeSet<u32> = self
                 .revisions
@@ -2103,32 +2111,25 @@ impl DddPatcher {
                 .filter(|r| r.target == t)
                 .map(|r| r.iteration)
                 .collect();
-            let (stale, old_deletions): (Vec<DataId>, Vec<(u32, u32)>) = match self.writer(t) {
-                Ok(w) => (
-                    w.record_ids().collect(),
-                    w.tombstones()
-                        .iter()
-                        .filter(|x| !this_patch.contains(&x.iteration))
-                        .map(|x| (x.id, x.mask))
-                        .collect(),
-                ),
+            let held: Vec<DataId> = match self.writer(t) {
+                Ok(w) => w.record_ids().collect(),
                 Err(_) => continue,
             };
-            let stale: Vec<DataId> = stale
+            let stale: Vec<DataId> = held
                 .into_iter()
                 .filter(|id| !self.expected.contains_key(&(t, id.raw())))
                 .collect();
-            let unmade: Vec<(u32, u32)> = old_deletions
-                .into_iter()
-                .filter(|d| !deletions.contains(d))
-                .collect();
-            if stale.is_empty() && unmade.is_empty() {
-                continue;
-            }
-            let date = entry_date(crate::platform::clock::system_unix_time());
             let Ok(w) = self.writer(t) else {
                 continue;
             };
+            let removed = w.retain_tombstones(|x| {
+                this_patch.contains(&x.iteration) || deletions.contains(&(x.id, x.mask))
+            });
+            if stale.is_empty() && removed == 0 {
+                continue;
+            }
+            lifted += removed;
+            let date = entry_date(crate::platform::clock::system_unix_time());
             let mut failed = None;
             for id in &stale {
                 if let Err(e) = w.forget(*id) {
@@ -2136,9 +2137,6 @@ impl DddPatcher {
                     break;
                 }
                 dropped += 1;
-            }
-            for (id, mask) in unmade {
-                lifted += usize::from(w.lift_tombstone(id, mask));
             }
             if let Err(e) = w.flush(date) {
                 failed.get_or_insert(e);
@@ -3370,6 +3368,7 @@ mod tests {
         let base = language_file(&dir.join("base"), [0x2100_0001, 0x2100_0002], 1);
         let overlay = OverlayDir::new(&dir.join("overlay")).expect("an overlay folder");
         let hidden = DataId(0x2100_0001);
+        let still_hidden = DataId(0x2100_0002);
         {
             let mut w = overlay
                 .writer(
@@ -3381,6 +3380,7 @@ mod tests {
                 )
                 .expect("the older overlay");
             w.tombstone(hidden, 0, 2).expect("deleted");
+            w.tombstone(still_hidden, 0, 2).expect("second deletion");
             w.add_iteration(2, 1).expect("its revision");
             w.flush(1).expect("flushed");
         }
@@ -3408,7 +3408,11 @@ mod tests {
                 exact_iterations: false,
                 revisions: vec![2],
                 records: Vec::new(),
-                tombstones: Vec::new(),
+                tombstones: vec![dereth_protocol::admin::OverlayTombstone {
+                    id: still_hidden.raw(),
+                    mask: 0,
+                    iteration: 2,
+                }],
             }],
             part: None,
         };
@@ -3429,6 +3433,13 @@ mod tests {
             Some(&0x2100_0001u32.to_le_bytes()[..]),
             "the base's record reads again"
         );
+        let current = overlay
+            .layer_over(DatTarget::Local, &base, Some("a world"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(current.tombstones().len(), 1);
+        assert!(current.hides(still_hidden));
+        drop(current);
         drop(scratch);
     }
 

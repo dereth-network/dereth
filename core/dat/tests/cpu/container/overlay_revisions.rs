@@ -266,6 +266,128 @@ fn second() -> Vec<(ModernDat, Changes)> {
 }
 
 #[test]
+fn skipping_the_month_a_record_came_back_keeps_its_latest_deletion() {
+    let root = scratch("skip-return");
+    base_set(&root.join("base"));
+    let bases = bases(&root.join("base"));
+    let start = build(&root.join("first"), &bases, &first());
+    let middle = build(&root.join("second"), &bases, &second());
+    let back = OverlayDir::new(&root.join("back")).unwrap();
+    let gone = OverlayDir::new(&root.join("gone")).unwrap();
+    // B is absent in 11, restored to its base contents in 12, then removed in 13.
+    revise::revise_folder(&bases, Some(&start), &middle, &back, WORLD).unwrap();
+    revise::revise_folder(&bases, Some(&back), &start, &gone, WORLD).unwrap();
+    let client = OverlayDir::new(&root.join("client")).unwrap();
+    patch(&client, &start, &bases);
+    patch(&client, &gone, &bases);
+    assert_reads_as(&client, &gone, &bases);
+    assert_iterations_of(&client, &gone, &bases);
+    let deletions = |dir: &OverlayDir| {
+        dir.layer_over(ModernDat::Portal, &bases[0].1, Some(WORLD))
+            .unwrap()
+            .unwrap()
+            .tombstones()
+            .to_vec()
+    };
+    let wanted = deletions(&gone);
+    assert!(wanted.iter().any(|t| t.id == B.raw() && t.iteration == 13));
+    assert_eq!(deletions(&client), wanted);
+    assert!(patch(&client, &gone, &bases).is_empty());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn repeated_deletions_keep_the_latest_revision_of_each_mask() {
+    let root = scratch("repeat-mask");
+    base_set(&root.join("base"));
+    let cell = ModernDat::Cell;
+    let base = DatFile::open(&cell.in_dir(&root.join("base"))).unwrap();
+    let client = OverlayDir::new(&root.join("client")).unwrap();
+    let mask = 0xFFFF_0000;
+    let block = DataId(ROOM_1.raw() & mask);
+    {
+        let mut w = client
+            .writer(cell, &base, cell.file_name(), WORLD, 1)
+            .unwrap();
+        w.tombstone(ROOM_1, mask, 11).unwrap();
+        w.tombstone(block, 0, 12).unwrap();
+        w.tombstone(ROOM_2, mask, 14).unwrap();
+        w.tombstone(ROOM_1, mask, 13).unwrap();
+        w.flush(1).unwrap();
+    }
+    let layer = client
+        .layer_over(cell, &base, Some(WORLD))
+        .unwrap()
+        .unwrap();
+    let gone: Vec<_> = layer
+        .tombstones()
+        .iter()
+        .map(|t| (t.id, t.mask, t.iteration))
+        .collect();
+    assert_eq!(gone, [(block.raw(), 0, 12), (block.raw(), mask, 14)]);
+    drop(layer);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn lifting_a_batch_keeps_the_same_rooms_and_deletions_as_lifting_them_one_at_a_time() {
+    let root = scratch("batch-lift");
+    base_set(&root.join("base"));
+    let bases = bases(&root.join("base"));
+    let cell = ModernDat::Cell;
+    let base = &bases[1].1;
+    let mask = 0xFFFF_0000;
+    let block = LANDBLOCK.raw() & mask;
+    let keep = BTreeSet::from([(ROOM_2.raw(), 0), (ELSEWHERE.raw() & mask, mask)]);
+    let make = |name: &str, batch: bool| {
+        let dir = OverlayDir::new(&root.join(name)).unwrap();
+        let mut w = dir.writer(cell, base, cell.file_name(), WORLD, 1).unwrap();
+        for (id, m) in [
+            (ROOM_1, 0),
+            (ROOM_2, 0),
+            (LANDBLOCK, mask),
+            (ELSEWHERE, mask),
+        ] {
+            w.tombstone(id, m, 11).unwrap();
+        }
+        w.put(LANDBLOCK, b"new land", 1, 12, 0).unwrap();
+        if batch {
+            let mut visited = 0;
+            assert_eq!(
+                w.retain_tombstones(|t| {
+                    visited += 1;
+                    keep.contains(&(t.id, t.mask))
+                }),
+                2
+            );
+            assert_eq!(visited, 4);
+            assert_eq!(w.retain_tombstones(|_| true), 0);
+        } else {
+            for gone in [(ROOM_1.raw(), 0), (block, mask)] {
+                assert_eq!(w.retain_tombstones(|t| (t.id, t.mask) != gone), 1);
+            }
+        }
+        w.add_iteration(11, 0).unwrap();
+        w.add_iteration(12, 0).unwrap();
+        w.flush(1).unwrap();
+        dir
+    };
+    let one = make("one", false);
+    let batch = make("batch", true);
+    assert_reads_as(&batch, &one, &bases);
+    assert_iterations_of(&batch, &one, &bases);
+    let layer = |d: &OverlayDir| d.layer_over(cell, base, Some(WORLD)).unwrap().unwrap();
+    assert_eq!(layer(&batch).tombstones(), layer(&one).tombstones());
+    let read = read_through(&batch, cell, base);
+    assert_eq!(read.read(LANDBLOCK).unwrap(), b"new land");
+    assert_eq!(read.read(ROOM_1).unwrap(), b"room one");
+    assert!(read.read(ROOM_2).is_err());
+    assert!(read.read(ELSEWHERE).is_err());
+    drop(read);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn a_client_patched_to_the_last_publish_is_sent_the_next_revision_alone_and_reads_the_new_world() {
     let root = scratch("twice");
     base_set(&root.join("base"));
