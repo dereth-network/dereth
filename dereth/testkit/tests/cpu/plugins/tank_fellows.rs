@@ -585,15 +585,18 @@ fn tell(run: &mut PluginRun, name: &str, id: u32, said: &str) {
 
 /// VTank's AutoFellowManagement, as the fellowship's leader: "xp" from a player standing near is
 /// answered with VTank's line and the player recruited; one too far is told so and given another
-/// chance; "help" lists the commands; with the option off, nothing is answered.
+/// chance; "help" lists the commands; with the option off, nothing is answered. A player of
+/// another world, whom no fellowship reaches, is told so and never recruited.
 fn the_tank_recruits_on_xp_tells_and_answers_vtanks_fellowship_commands() {
     const FAR: u32 = 0x5000_0003;
+    const VISITOR: u32 = 0x6000_0001;
     let mut run = tank_in(
         PluginRun::new(),
         &data(&[]),
         vec![
             character(BOB, "Bob", 0.0, 5.0),
             character(FAR, "Far", 0.0, 90.0),
+            character(VISITOR, "Dan@coldeve", 0.0, 4.0),
         ],
     );
     fellowship(&mut run, &[]);
@@ -615,6 +618,15 @@ fn the_tank_recruits_on_xp_tells_and_answers_vtanks_fellowship_commands() {
         "{:?} {:#?}",
         run.sent(),
         run.console(TANK)
+    );
+    tell(&mut run, "Dan@coldeve", VISITOR, "xp");
+    run.advance(5.0);
+    assert!(
+        run.sent().iter().any(|s| s
+            == "tell Dan@coldeve: [VT Fellow Manager] I can only recruit players of my own world. -v-")
+            && sent_count(&run, &format!("fellowship_recruit {VISITOR:#x}")) == 0,
+        "{:?}",
+        run.sent()
     );
     tell(&mut run, "Far", FAR, "xp");
     run.advance(5.0);
@@ -1086,6 +1098,41 @@ fn the_tank_recharges_with_its_wands_own_spell_keeping_the_wand_in_hand() {
     note_asserted(
         "plugins.samples.the-tank-recharges-with-its-wands-own-spell-keeping-the-wand-in-hand",
     );
+}
+
+/// A player of another world is neither followed, selected or named, since their body walks their
+/// own world's ground, nor asked to join, since no fellowship reaches them: each says why.
+///
+/// Behaviour: plugins.samples.the-tank-follows-its-leader-straight-or-around-corners-by-a-follow-route
+#[test]
+fn a_player_of_another_world_is_neither_followed_nor_asked_to_join() {
+    const VISITOR: u32 = 0x6000_0001;
+    let mut run = tank_in(
+        PluginRun::new(),
+        &data(&[]),
+        vec![character(VISITOR, "Dan@coldeve", 0.0, 3.0)],
+    );
+    run.world_mut().player_system.options.set(
+        dereth_client_model::player::option::IGNORE_FELLOWSHIP_REQUESTS,
+        false,
+    );
+    run.select(VISITOR);
+    for line in ["/tank follow", "/tank follow Dan@coldeve", "/tank join"] {
+        run.type_line(line);
+    }
+    run.advance(0.2);
+    assert_eq!(
+        sent_count(&run, "tell Dan@coldeve: xp"),
+        0,
+        "{:?}",
+        run.sent()
+    );
+    let printed = run.printed();
+    let told = printed
+        .iter()
+        .filter(|l| l.contains("Dan@coldeve is on another world"))
+        .count();
+    assert_eq!(told, 3, "{printed:#?}");
 }
 
 /// Behaviour: plugins.samples.the-tank-recruits-on-xp-tells-and-answers-vtanks-fellowship-commands

@@ -3,6 +3,7 @@ mod death_sequence;
 mod descriptor_recovery_request;
 mod door_collision_symmetry;
 mod door_opens_ethereal;
+mod ethereal_jump;
 mod held_item_frame;
 mod mesh_collision;
 mod placed_as_sent;

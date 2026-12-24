@@ -20,7 +20,9 @@
 //! carries a tell to an offline character's person elsewhere), [`refusal`] (who refused a world's
 //! link or heartbeat: the hub, which marks its refusals, or something in front of it), [`say`]
 //! (the line the hub asks a world to say as one of its characters, said by its person elsewhere),
-//! [`rooms`] (which of a world's own rooms carries the Global room, and which the hub mirrors into Discord), [`web`]
+//! [`rooms`] (which of a world's own rooms carries the Global room, and which the hub mirrors into
+//! Discord), [`phase`] (where the characters of other phasing worlds stand, shown in a world as
+//! phantoms), [`web`]
 //! (where a browser reaches a world), [`challenge`] (the datagram the hub sends a world's game
 //! port when its operator verifies it in game) and [`probe`] (the datagrams the hub sends a
 //! world's game port when its host asks the hub to try it from outside).
@@ -33,6 +35,7 @@ pub mod game;
 pub mod heartbeat;
 pub mod limits;
 pub mod person;
+pub mod phase;
 pub mod probe;
 pub mod reach;
 pub mod refusal;
@@ -51,6 +54,7 @@ pub use directory::{
 };
 pub use game::Game;
 pub use person::{PersonFriend, PersonOp, PersonOutcome};
+pub use phase::PhaseMessage;
 pub use reach::ReachMessage;
 pub use rooms::RoomsMessage;
 pub use say::{SayMessage, SayOutcome};

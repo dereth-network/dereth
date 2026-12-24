@@ -2,9 +2,11 @@
 // it makes.
 //
 // `/dn` is every player's: putting a character on the network and taking it off, its remote
-// friends, linking it to its player's Discord account, squelching a whole world, and channels.
+// friends, linking it to its player's Discord account, squelching a whole world, channels, and on a
+// world that phases, whether it sees and hears players of other worlds where it stands and is seen
+// and heard by them.
 // `/dn admin` is the operator's: blocking a world or one remote character for everyone on this
-// world, and where the world carries the Global room.
+// world, where the world carries the Global room, and whether it phases.
 //
 // Help is one line per command, `@dn on - put this character on the Dereth Network`; a command
 // given wrongly is answered with its own line.
@@ -59,14 +61,28 @@ public sealed partial class NetworkWorld
         ("@dn admin block", "show the blocks and the network's state"),
         ("@dn admin global <general|trade|lfg|roleplay|off>", "carry the Global room in another of this world's rooms"),
         ("@dn admin global", "show where this world carries the Global room"),
+        ("@dn admin phase", "show how phasing stands: with which worlds, and how many players are shown"),
+        ("@dn admin phase <on|off>", "stop showing players of other worlds here and this world's there, or start again"),
         ("@dn verify <token>", "verify this world with the token the site gave you"),
     ];
 
     /// <summary>One command's help line: `@dn on - put this character on the Dereth Network`.</summary>
     private static string HelpLine(string command, string does) => $"{command} - {does}";
 
+    /// <summary>The commands a player has on a world that phases, which help shows after <see cref="Commands"/> there.</summary>
+    public static readonly IReadOnlyList<(string Command, string Does)> PhaseCommands =
+    [
+        ("@dn phase", "show whether you see and hear players of other worlds where you stand"),
+        ("@dn phase on", "see and hear players of other worlds where you stand, and be seen and heard by them"),
+        ("@dn phase off", "stop seeing and hearing players of other worlds, and being seen and heard by them"),
+    ];
+
     /// <summary>`/dn help`: one line for each of the player's commands.</summary>
-    public static string Help() => string.Join("\n", Commands.Select(c => HelpLine(c.Command, c.Does)));
+    public static string Help() => Help(false);
+
+    /// <summary>`/dn help` on a world that phases, or not: <see cref="Commands"/>, and its phase commands on one that does.</summary>
+    public static string Help(bool phasing) =>
+        string.Join("\n", Commands.Concat(phasing ? PhaseCommands : []).Select(c => HelpLine(c.Command, c.Does)));
 
     /// <summary>The operator's help, one line for each of its commands, as typed in game (`@dn`) or at the console (`dn`).</summary>
     public static string AdminHelp(string prefix) =>
@@ -74,7 +90,7 @@ public sealed partial class NetworkWorld
 
     /// <summary>The help line of the command that starts `command`, for a command given wrongly.</summary>
     public static string Usage(string command) =>
-        Commands.Concat(AdminCommands).FirstOrDefault(c => c.Command.StartsWith(command, StringComparison.Ordinal)) is
+        Commands.Concat(PhaseCommands).Concat(AdminCommands).FirstOrDefault(c => c.Command.StartsWith(command, StringComparison.Ordinal)) is
         { Command: not null } found
             ? HelpLine(found.Command, found.Does)
             : Help();
@@ -96,7 +112,7 @@ public sealed partial class NetworkWorld
                     Status(player);
                     return;
                 case 1 when first == "help":
-                    host.ShowSystem(player, Help());
+                    host.ShowSystem(player, Help(Phases));
                     return;
                 case 1 when first == "on":
                     NetOn(player);
@@ -140,6 +156,11 @@ public sealed partial class NetworkWorld
                     host.ShowSystem(player, "That character is not in your friends list!");
                 return;
             }
+            if (w.Count >= 1 && first == "phase")
+            {
+                PhaseCommand(player, w.Skip(1).ToList());
+                return;
+            }
             if (w.Count >= 1 && first == "channel")
             {
                 Channel(player, w.Skip(1).ToList());
@@ -150,9 +171,80 @@ public sealed partial class NetworkWorld
                 Global(player, string.Join(" ", w.Skip(1)));
                 return;
             }
-            host.ShowSystem(player, Help());
+            host.ShowSystem(player, Help(Phases));
         }
     }
+
+    /// <summary>
+    /// What a character that takes part in phasing is told, once, before it does: at `/dn on`, at its
+    /// login, or as soon as its world phases while it is in it.
+    /// </summary>
+    public const string PhasedOnLine =
+        "Players of other worlds who stand where you stand can see you and hear what you say aloud, and you can see and hear them. Some you can't see may hear you too. Type @dn phase off to stay out of it.";
+
+    /// <summary>
+    /// `/dn phase`, `/dn phase on` and `/dn phase off`: whether the character sees and hears players
+    /// of other worlds where it stands, and is seen and heard by them, or turns that on or off. The
+    /// choice is the character's own, taken at any time: off the network, on a world that does not
+    /// phase and while the hub is away too, and kept through `/dn off` and `/dn on`.
+    /// </summary>
+    private void PhaseCommand(uint player, IReadOnlyList<string> words)
+    {
+        var phased = (Record(player)?.Settings ?? CharacterSettings.Off).Phase;
+        if (words.Count > 1 || words.Count == 1 && words[0] is not ("on" or "off"))
+        {
+            host.ShowSystem(player, Usage("@dn phase"));
+            return;
+        }
+        var chosen = words.Count == 1;
+        var wanted = chosen ? words[0] == "on" : phased;
+        if (chosen)
+        {
+            var rec = RecordMut(player);
+            rec.Settings = rec.Settings with { Phase = wanted };
+            rec.PhaseTold = true;
+            dirty = true;
+            if (wanted != phased)
+                PhaseSettingsChanged(player);
+        }
+        host.ShowSystem(player,
+            !wanted ? chosen
+                ? "You no longer see or hear players of other worlds, and they no longer see or hear you."
+                : "You don't see or hear players of other worlds, and they don't see or hear you. Type @dn phase on to start."
+            : !Phases ? "This world doesn't show players of other worlds now. When it does, you will see and hear those who stand where you stand, and they you."
+            : !IsOn(player) ? "Type @dn on to join the Dereth Network. Then you will see and hear players of other worlds who stand where you stand, and they you."
+            : link != LinkState.Up ? "The hub is away just now. When it is back, you will see and hear players of other worlds who stand where you stand, and they you."
+            : WhyNotSeen(player) switch
+            {
+                NotSeen.KeptOut => "Players of other worlds aren't shown here, and don't see or hear you here. Elsewhere you see and hear those who stand where you stand, and they you.",
+                NotSeen.Hidden => "While you are hidden, players of other worlds don't see or hear you, and you see them only where others of this world stand.",
+                NotSeen.Offline => "You see and hear players of other worlds who stand where you stand, but while you appear offline they don't see or hear you.",
+                _ => "You see and hear players of other worlds who stand where you stand, and they see and hear you. Type @dn phase off to stop.",
+            });
+    }
+
+    /// <summary>Why other worlds don't see a character that takes part in phasing, as `/dn phase` and `/dn` say it.</summary>
+    private enum NotSeen
+    {
+        /// <summary>It stands in a block the operator keeps out of phasing, or in a cell the game fences for a house.</summary>
+        KeptOut,
+
+        /// <summary>Its own world shows it to nobody: cloaked or disguised, invisible, hidden or undrawn.</summary>
+        Hidden,
+
+        /// <summary>It appears offline.</summary>
+        Offline,
+    }
+
+    /// <summary>Why other worlds don't see `character` where it stands, if they don't, the first of these that holds.</summary>
+    private NotSeen? WhyNotSeen(uint character) =>
+        host.PlaceOf(character) is { } at && KeptOut(at.Cell) ? NotSeen.KeptOut
+        : host.Unseen(character) ? NotSeen.Hidden
+        : host.AppearsOffline(character) ? NotSeen.Offline
+        : null;
+
+    /// <summary>Whether a character sees and is seen by players of other worlds, on a world that phases.</summary>
+    private bool PhasedHere(uint character) => Phases && Record(character) is { Settings: { On: true, Phase: true } };
 
     /// <summary>
     /// `/dn on`: the character goes on the network as `Name@thisworld`, seen online by anyone, told by
@@ -171,12 +263,18 @@ public sealed partial class NetworkWorld
             host.ShowSystem(player, $"You are on the Dereth Network already, as {address}.");
             return;
         }
-        RecordMut(player).Settings = CharacterSettings.OnNetwork;
+        // Whether it phases is kept while it is off the network.
+        RecordMut(player).Settings = (Record(player)?.Settings ?? CharacterSettings.Off) with { On = true };
         dirty = true;
         host.ShowSystem(player,
             $"You are on the Dereth Network as {address}. Anyone on the network can see when you are online, send you tells and find your profile in its directory. Type @dn help for the commands.");
         host.ShowSystem(player,
             "Your profile shows your level, skills, allegiance and more, and changes as you play. Type @dn off to leave the network.");
+        if (PhasedHere(player))
+        {
+            host.ShowSystem(player, PhasedOnLine);
+            RecordMut(player).PhaseTold = true;
+        }
         DirectoryAnnounce(player);
         OnLoginLocked(player);
         // Back on the network: its followers' links to it appear.
@@ -210,8 +308,9 @@ public sealed partial class NetworkWorld
     /// </summary>
     private void GoOff(uint player)
     {
+        PhaseStop(player, clientStays: true);
         OnLogoutLocked(player, host.OnlineName(player), clientStays: true);
-        RecordMut(player).Settings = CharacterSettings.Off;
+        RecordMut(player).Settings = Record(player)!.Settings with { On = false };
         dirty = true;
         DirectoryWentOff(player);
     }
@@ -254,7 +353,8 @@ public sealed partial class NetworkWorld
 
     /// <summary>
     /// `/dn`: whether the character is on the network, as what, the hub, its friends on other worlds,
-    /// whether it is linked, and its page in the directory once the hub has named one.
+    /// whether it is linked, on a world that phases whether it sees players of other worlds, and its
+    /// page in the directory once the hub has named one.
     /// </summary>
     private void Status(uint player)
     {
@@ -268,7 +368,16 @@ public sealed partial class NetworkWorld
         var friends = rec.Friends.Count == 0
             ? "You have no friends on other worlds."
             : $"You have {Count(rec.Friends.Count, "friend")} on other worlds.";
-        host.ShowSystem(player, $"You are on the Dereth Network as {who}. The hub is {LinkWord}. {friends}{LinkedNote(player)}");
+        var phased = !Phases ? ""
+            : !rec.Settings.Phase ? " You don't see players of other worlds where you stand."
+            : WhyNotSeen(player) switch
+            {
+                NotSeen.KeptOut => " Players of other worlds aren't shown where you stand.",
+                NotSeen.Hidden => " While you are hidden, players of other worlds don't see you.",
+                NotSeen.Offline => " You see players of other worlds where you stand; while you appear offline, they don't see you.",
+                _ => " You see players of other worlds where you stand, and they see you.",
+            };
+        host.ShowSystem(player, $"You are on the Dereth Network as {who}. The hub is {LinkWord}. {friends}{LinkedNote(player)}{phased}");
         if (rec.Listing?.Page is { } page)
             host.ShowSystem(player, $"Your directory page: {page}");
     }
@@ -306,6 +415,8 @@ public sealed partial class NetworkWorld
         dirty |= changed;
         host.ShowSystem(player, (add, changed) switch
         {
+            (true, true) when PhasedHere(player) =>
+                $"Every character of {world} has been squelched. They can still see and hear you: type @dn phase off to stop that.",
             (true, true) => $"Every character of {world} has been squelched.",
             (true, false) => $"{world} is already squelched.",
             (false, true) => $"{world} has been unsquelched.",
@@ -612,10 +723,50 @@ public sealed partial class NetworkWorld
     }
 
     /// <summary>
-    /// `/dn admin &lt;args&gt;`, typed by `player` (the console when null): the operator's blocks, and
-    /// where the world carries the Global room, whose answer from the hub goes to `player`. The line
-    /// returned is the immediate one. `/dn admin block` or `/dn admin unblock` without a target shows
-    /// the network's state and the blocks; any other word shows the operator's help.
+    /// `/dn admin phase`, `/dn admin phase on` and `/dn admin phase off`: how phasing stands on this
+    /// world, or switches it off, at once and kept across restarts, until it is switched on again.
+    /// Settings.json is what turns it on at all.
+    /// </summary>
+    private string AdminPhase(string prefix, IReadOnlyList<string> words)
+    {
+        if (words.Count > 1 || words.Count == 1 && words[0] is not ("on" or "off"))
+            return prefix + Usage("@dn admin phase <")[3..];
+        if (words.Count == 1 && PhaseStands() is not (PhaseStanding.Off or PhaseStanding.Wrong or PhaseStanding.Lacking))
+            SwitchPhasing(words[0] == "on");
+        return PhaseStands() switch
+        {
+            PhaseStanding.On => PhasingNow(),
+            PhaseStanding.Wrong => $"Phasing is off: {Config.Phasing.Wrong}. Set that right in the mod's Settings.json and start the server again.",
+            PhaseStanding.Lacking => $"Phasing is off: this server lacks what it needs ({Config.Phasing.Lacks}).",
+            PhaseStanding.SwitchedOff => $"Phasing is off, and stays off until you type {prefix} admin phase on.",
+            PhaseStanding.Paused => "Phasing met a fault and goes on in a few seconds. The log says what it was.",
+            PhaseStanding.Stopped =>
+                $"Phasing is off after several faults; the log says what they were. Type {prefix} admin phase on to turn it on again.",
+            _ => "Phasing is off. To turn it on, set \"Phasing\": true in the mod's Settings.json and start the server again.",
+        };
+    }
+
+    /// <summary>
+    /// How phasing goes: the worlds this one phases with, how many of its characters are seen there,
+    /// and how many of theirs here.
+    /// </summary>
+    private string PhasingNow()
+    {
+        if (link != LinkState.Up)
+            return $"Phasing is on. The hub is {LinkWord}, so no player of another world is shown.";
+        if (phaseWorlds.Count == 0)
+            return "Phasing is on. No other world phases with this one now.";
+        var here = PhantomsByWorld();
+        var byWorld = here.Count > 1 ? $" ({string.Join(", ", here.Select(w => $"{w.Key} {w.Value}"))})" : "";
+        return $"Phasing is on, with {string.Join(", ", phaseWorlds)}. {Count(seenElsewhere, "player")} of this world's seen there, " +
+            $"{here.Values.Sum()} of theirs here{byWorld}.";
+    }
+
+    /// <summary>
+    /// `/dn admin &lt;args&gt;`, typed by `player` (the console when null): the operator's blocks, phasing,
+    /// and where the world carries the Global room, whose answer from the hub goes to `player`. The
+    /// line returned is the immediate one. `/dn admin block` or `/dn admin unblock` without a target
+    /// shows the network's state and the blocks; any other word shows the operator's help.
     /// </summary>
     public string Admin(IReadOnlyList<string> args, uint? player = null)
     {
@@ -625,6 +776,8 @@ public sealed partial class NetworkWorld
             var first = args.Count > 0 ? args[0] : "";
             if (first == "global")
                 return AdminGlobal(player, args.Skip(1).ToList());
+            if (first == "phase")
+                return AdminPhase(prefix, args.Skip(1).ToList());
             if (first is not ("block" or "unblock"))
                 return AdminHelp(prefix);
             if (args.Count == 1)
@@ -655,6 +808,8 @@ public sealed partial class NetworkWorld
             dirty |= changed;
             return (add, changed) switch
             {
+                (true, true) when key.Contains(Address.Separator) && Phases =>
+                    $"{key} is blocked for everyone on this world. It can still see and hear this world's players where they stand; a block of its whole world stops that too.",
                 (true, true) => $"{key} is blocked for everyone on this world.",
                 (true, false) => $"{key} was already blocked.",
                 (false, true) => $"{key} is no longer blocked.",

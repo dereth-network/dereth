@@ -1172,6 +1172,12 @@ local function route_to(o)
 	return r
 end
 
+-- Whether `o` is a player of another world, shown here by the Dereth Network: its name is an
+-- address, Name@world, as no other player's is. Nothing runs into one, and no spell reaches one.
+function E.visiting(o)
+	return o.class == "Player" and string.find(o.name or "", "@", 1, true) ~= nil
+end
+
 -- People never fought: a melee charge stops against them as against a wall.
 local PEOPLE = { Npc = true, Vendor = true, Player = true }
 -- How near the straight line to a monster someone stands in its way, metres: the two bodies'
@@ -1196,7 +1202,7 @@ local function in_the_way(o)
 	end
 	for i, p in ipairs(game.world:find({ within = math.sqrt(len2) + BODY })) do
 		if i % 16 == 0 then task.checkpoint() end
-		if PEOPLE[p.class] and p.id ~= game.player.id and p.id ~= o.id then
+		if PEOPLE[p.class] and p.id ~= game.player.id and p.id ~= o.id and not E.visiting(p) then
 			local x, y, z = E.global_of(p.position)
 			if x ~= nil and math.abs(z - az) <= FLOOR then
 				local t = ((x - ax) * dx + (y - ay) * dy) / len2
@@ -5566,7 +5572,7 @@ local function helper_step()
 	helped_at = os.clock()
 	local players = {}
 	for _, o in ipairs(game.world:find({ class = "Player", within = HELPER_REACH })) do
-		if o.id ~= game.player.id then
+		if o.id ~= game.player.id and not E.visiting(o) then
 			table.insert(players, o)
 		end
 	end

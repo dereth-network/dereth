@@ -66,6 +66,7 @@ or a mule stays off the network unless its owner puts it on too:
 | Setting | Values | Says |
 |---|---|---|
 | on | off, on | whether the character is on the network |
+| phase | on, off | on the network, on a world that phases: whether it sees and hears players of other worlds where it stands and is seen and heard by them (on until its player turns it off, and told to the player before it first applies) |
 
 **On the network means visible, reachable and listed**, with no exceptions:
 
@@ -77,6 +78,29 @@ or a mule stays off the network unless its owner puts it on too:
 world sees it online or reaches it, and its profile leaves the directory. A linked character's link
 to its person pauses while it is off, and resumes at `@dn on` (section 5).
 
+**Seen and heard, where its world phases.** On a world whose operator turns phasing on, a
+character on the network is also seen in the other phasing worlds of its game, at its place in
+theirs, as a phantom that moves as it does and plays what its world plays on it, and sees theirs at
+its place in its own ([03](03-world-behaviour.md) section 11): a player standing near that place in
+such a world sees it there, under its address, as it would if they shared a world; hears what it
+says there aloud, its text emotes and its soul emotes, as a player near it would; and, examining
+it, sees that it is on another world, and which; a client that reads them is given its level,
+heritage, gender and title too, which the directory shows of it already (below), and its face.
+`@dn phase off` keeps the character out of it, seeing and seen, hearing and heard, and `@dn phase
+on` puts it back; appearing offline keeps it unseen and unheard. Its player is told all this once,
+before it is first seen.
+
+**Who could learn more.** The hub hands a character's place and its lines to the worlds that say a
+player of theirs stands near it. It can't check that, so whoever runs a world it phases with could
+follow where it goes and read what it says aloud, everywhere. They could also tell that somebody of
+its world stands near a place, though not who, when that somebody appears offline: a character
+appearing offline still sees the players of other worlds around it, so its world asks for that place.
+Of a character its world hides (cloaked, or made invisible) they learn nothing. A player who minds
+uses `@dn phase off`; an operator who minds phases only with worlds they trust, which the hub's
+operator puts in a phase group of their own ([05](05-hub.md) section 1). The hub itself holds only
+where a character stands now, in memory, nothing of where it stood, and a line only until it has
+handed it on ([05](05-hub.md) section 4).
+
 What still keeps a character apart while it is on the network:
 
 - **Squelches.** A character's squelch of a remote character, or of a whole world, holds as ever
@@ -87,8 +111,8 @@ What still keeps a character apart while it is on the network:
 - **Paces.** A world limits how fast any one world reaches its characters
   ([03](03-world-behaviour.md) section 8).
 
-A world that reads a record kept by an earlier version, with more settings than `on`, reads its
-`on` alone and writes it back as `on` alone.
+A world that reads a record kept by an earlier version, with settings other than these, reads `on`
+and `phase` alone (`phase` on when the record names none) and writes them back alone.
 
 ### What the directory publishes
 
@@ -154,13 +178,27 @@ A tell, a room line and a friends row each carry a sender id beside the name. A 
 has no object on the receiving world, so the world gives each remote identity (a character's
 address, or a channel's) a **stand-in id**:
 
-- **The block.** Stand-in ids are `0x60000001` to `0x6FFFFFFF`. The final retail client makes a
+- **The block.** Stand-in ids are `0x60000001` to `0x6EFFFFFF`. The final retail client makes a
   tell sender's name a clickable link, and makes the sender its reply target, only for ids from
-  `0x50000001` to `0x6FFFFFFF` (observed at runtime); local players use `0x50000001` to
-  `0x5FFFFFFF` and nothing uses the block above them.
-- **One per identity**, the same for every local player, so a reply by id, a stored friend and a
-  squelch all name the same correspondent.
-- **Persisted**, so the id survives a relog, a restart and a lost hub link.
+  `0x50000001` to `0x6FFFFFFF` (observed at runtime). Local players use `0x50000001` to
+  `0x5FFFFFFF`, and ACE and Empyrean give nothing of their own an id in the block above them. Other
+  servers do: GDLE numbers monsters, corpses and missiles from `0x60000000`. So an id in the block
+  does not by itself make an object a phantom: a client tells one by the id, the player flag and a
+  name that is an address, all together, and what it holds by its holder. A server that numbers its
+  own objects in the block moves them before it gives stand-in ids.
+- **Held objects.** The top of that range, `0x6F000000` to `0x6FFFFFFF`, is never given to an
+  identity: a world numbers from it the objects its phantoms hold ([02](02-link-protocol.md)
+  section 11), as it likes and without keeping them, never showing one under an id a client may
+  still hold for another.
+- **One per identity** at a time, the same for every local player, so a reply by id, a stored
+  friend and a squelch all name the same correspondent. An id only phasing has given, to a
+  character shown as a phantom and named nowhere else, is the one exception: once a name meets that
+  character (a friend, a squelch, a tell, a line, a person view), it gets an id of its own from then
+  on, and the old one names it only to those shown it, while its phantom is shown under it
+  ([03](03-world-behaviour.md) sections 8 and 11).
+- **Kept**, so the id survives a relog and a lost hub link, and a restart wherever a world
+  stores it: a correspondent's id in a tell, a friends list or a squelch is stored; one only ever
+  shown as a phantom may be kept in memory alone, and be given a new id after a restart.
 - **Never reused**, even after the correspondent is forgotten, so an old id in a client's chat or
   squelch list can never come to mean someone else, **a crash included**: a world saves its next id
   ahead of what it has given (Empyrean saves it 1,024 ahead), so ids given after the last save and
@@ -168,8 +206,13 @@ address, or a channel's) a **stand-in id**:
 - Ids are given in order from `0x60000001`. A world that has given them all gives no more: a
   correspondent that would need a new one is not shown (a tell from it is answered `offline`),
   never shown under an id that already stands for someone else.
-- **Not for the asking.** A world gives an id only for a line it shows, and limits how many new
-  ones another world can cause ([03](03-world-behaviour.md), section 8).
+- **Not for the asking.** A world gives an id only for a line it shows or a character it shows
+  (in a friends list, or as a phantom), and limits how many new ones another world can cause
+  ([03](03-world-behaviour.md), section 8).
+- **A phantom's object id.** A phantom ([03](03-world-behaviour.md) section 11) is shown under its
+  character's stand-in id, so that the client takes it for a player, and a reply or a squelch by
+  its id names the character to a player shown it (a phantom shown before a name met its character
+  keeps the id it was shown under until it is shown again).
 
 ## 5. Persons
 
@@ -233,6 +276,8 @@ listed by the hub for the adding character's person, with the character added as
 | One of the person's characters, in game | whether it is linked, and its person friends with their characters |
 | A character's own world, and its operator | whether its own characters are linked, and the person friends that hold for them, with their characters |
 | Any other player or world | through a person friend, the characters of the person it names |
+| A player of another phasing world who stands near the same place | where a phased character stands, how it looks and moves, the effects and sounds its world plays on it, what it says there aloud and as emotes, and its level, heritage, gender, title and face (section 2) |
+| Whoever runs another phasing world | the same, of any phased character of the worlds it phases with, wherever it stands, if their world asks for it; and of one appearing offline, that somebody stands near a place (section 2) |
 | World operators, through the operator API | nothing |
 | The hub's public routes and the site's public pages, the directory included | nothing |
 

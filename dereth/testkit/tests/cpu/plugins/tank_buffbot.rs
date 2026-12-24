@@ -1551,6 +1551,30 @@ fn the_tank_waits_for_monsters_over_its_corpse_to_thin_and_stops_if_they_stay() 
     }
 }
 
+/// A player of another world selected and set as the buffbot is refused, with why: no spell of its
+/// reaches the character, so the Tank would walk to it and wait for nothing.
+/// Behaviour: plugins.samples.the-tank-asks-its-buffbot-for-buffs-when-they-run-low-and-waits-for-them
+#[test]
+fn a_player_of_another_world_is_not_taken_for_the_buffbot() {
+    const VISITOR: u32 = 0x6000_0001;
+    let (mut run, _) = tank(vec![ScriptedObject {
+        id: VISITOR,
+        name: "Bud@coldeve".into(),
+        ..buffbot_at(3.0)
+    }]);
+    run.select(VISITOR);
+    run.type_line("/tank buffbot set");
+    run.advance(0.5);
+    assert!(
+        run.printed()
+            .iter()
+            .any(|l| l == "[Tank] a player of another world can't buff you"),
+        "{:?}",
+        run.printed()
+    );
+    no_errors(&run);
+}
+
 /// A buffbot the client still knows by its id but whose place it does not know (the object's
 /// distance answers nil) is not taken for one standing near: the Tank goes to where it was set,
 /// without an error.

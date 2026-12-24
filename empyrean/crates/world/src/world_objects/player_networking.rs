@@ -701,6 +701,10 @@ pub fn broadcast_movement(w: &mut World, this: ObjectGuid, move_to_state: &MoveT
         game_message_update_motion::game_message_update_motion(o, &movement_data, numbering);
     enqueue_broadcast(w, this, true, &[movement_event]); // shouldn't need to go to originating player?
 
+    // Not ACE (V-phasing): its new motion as shown, and the one-shot motions it began (an emote, a
+    // wave), go at once to the worlds that show it where it stands.
+    crate::federation::phase::showed(w, this, &movement_data);
+
     // TODO: use real motion / animation system from physics
     //CurrentMotionCommand = movementData.Invalid.State.ForwardCommand;
     if let Some(o) = w.objects.get_mut(this) {

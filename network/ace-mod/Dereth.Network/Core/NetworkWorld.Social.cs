@@ -89,6 +89,8 @@ public sealed partial class NetworkWorld
                 PersonAsk(player, PersonOp.Befriend, friend, Purpose.Command);
                 return true;
             }
+            if (!MayGiveId(player, friend))
+                return true;
             if (StandIn(friend) is not uint id)
             {
                 host.ShowSystem(player, "This world cannot show another character from the Dereth Network.");
@@ -316,6 +318,7 @@ public sealed partial class NetworkWorld
     /// </summary>
     private void WorldGone(string slug)
     {
+        PhaseWorldGone(slug);
         var suffix = "@" + slug;
         foreach (var m in watchers.Values)
             foreach (var k in m.Keys.Where(k => k.EndsWith(suffix, StringComparison.Ordinal)).ToList())
@@ -490,9 +493,11 @@ public sealed partial class NetworkWorld
         lock (gate)
         {
             Address? who;
-            if (StandIns.IsStandIn(id))
+            if (StandIns.IsStandIn(id) || StandIns.IsHeld(id))
             {
-                who = UseStandIn(id);
+                // A phantom its client holds is its character's, whatever else the id names; an id that names
+                // nobody to the player is answered as one the world has nobody for.
+                who = ShownTo(player, id)?.Who ?? (MayName(player, id) ? UseStandIn(id) : null);
             }
             else if (Address.LooksRemote(name))
             {
@@ -528,6 +533,8 @@ public sealed partial class NetworkWorld
                     return true;
                 }
                 // The squelch names the identity, so its stand-in id is kept as long as it lasts.
+                if (!MayGiveId(player, who))
+                    return true;
                 StandIn(who);
                 RecordMut(player).Squelched[who.Key] = who;
                 dirty = true;

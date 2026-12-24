@@ -932,7 +932,9 @@ end
 -- tell.
 local function follow(name)
 	local who = nil
-	if name ~= nil and name ~= "" then
+	if name ~= nil and string.find(name, "@", 1, true) then
+		return name .. " is on another world"
+	elseif name ~= nil and name ~= "" then
 		who = E.character_named(name) or { name = name, id = 0 }
 	else
 		local why

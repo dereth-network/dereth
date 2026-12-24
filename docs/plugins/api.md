@@ -337,7 +337,7 @@ runs, so a read made again in the same run (a field of `game.player` or of an ob
 | function | answers |
 |---|---|
 | `game.world:get(id)` | the object with that id, or nil |
-| `game.world:find{ ... }` | every known object matching all of `name` (exact), `name_contains` (without case), `container` (an id), `wielder` (an id), `inventory` (true for items in the player’s packs or equipped, false to exclude them), `type` (the object type number), `wcid` (its kind's number), `class` (a class name below, without case, or its number), `monster` (true: creatures the character can attack that are not players), `within` (meters from the character) and `where` (a list of property conditions, below); in id order, or nearest first with `sort = "distance"`; at most `limit` of them. `find` answers only objects in the world: an object out of it (left behind when the client lets its landblock go, or waiting for a landblock still loading) is not found until it stands in the world again, as it is not drawn. Whether `get` still answers it by id meanwhile is the host's own: a host may keep an object past its cell (Dereth's do) or let it go, so a plugin reads nil as gone for now, not gone for good |
+| `game.world:find{ ... }` | every known object matching all of `name` (exact), `name_contains` (without case), `container` (an id), `wielder` (an id), `inventory` (true for items in the player’s packs or equipped, false to exclude them), `type` (the object type number), `wcid` (its kind's number), `class` (a class name below, without case, or its number), `monster` (true: creatures the character can attack that are not players), `within` (meters from the character) and `where` (a list of property conditions, below); in id order, or nearest first with `sort = "distance"`; at most `limit` of them. `find` answers only objects in the world: an object out of it (left behind when the client lets its landblock go, or waiting for a landblock still loading) is not found until it stands in the world again, as it is not drawn; nor is one the player chose not to see (a player of another world, and what they hold, while Dereth hides those) until it is shown again. Whether `get` still answers it by id meanwhile is the host's own: a host may keep an object past its cell (Dereth's do) or let it go, so a plugin reads nil as gone for now, not gone for good |
 | `game.world:find(filter, pred)` | as `find`, keeping only the objects for which `pred(obj)` is true (the filter may be left out: `game.world:find(pred)`) |
 | `game.world:first(filter, pred)` | the first object `find` answers, or nil |
 | `game.selection()` | the selected object, or nil |
@@ -511,6 +511,11 @@ alchemy base 19 `BaseAlchemy`, a fletching base 20 `BaseFletching`, an alchemy i
 salvaging tool 40 `Ust`, a service 41 `Services`, something written 33 `Book` (42 `Scroll` where
 its name holds `Scroll`, 34 `Journal` where it holds `Journal`), misc or useless 8 `Misc`; and
 otherwise 0 `Unknown`. `find`'s `class` takes the name, without case, or the number.
+
+A player of another world of the Dereth Network, on a world that shows them, is a `Player` whose name
+is its address, `Name@world`; no other player's name holds an `@`. Nothing can be done to one but
+talk to it or appraise it. What one holds is found as an object of its own, naming no container or
+wielder, under an id from `0x6F000000` up, and nothing can be done to it either.
 
 | method | answers |
 |---|---|

@@ -11,6 +11,7 @@ pub mod frame_rate;
 pub mod interface;
 pub mod landscape;
 pub mod names;
+pub mod other_worlds;
 pub mod performance;
 pub mod preferences;
 pub mod remaster;

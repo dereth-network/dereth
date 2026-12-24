@@ -553,6 +553,10 @@ pub struct Hud {
     pub placements: WindowPlacements,
     /// Radar entries rebuilt each frame from the object table.
     pub radar: Vec<RadarEntry>,
+    /// The entries left off the radar because the player chose not to see players of other
+    /// worlds, rebuilt with it. Nothing draws or selects them; they are kept only so that what
+    /// such a player says is heard at the range it would be heard at anyway.
+    pub radar_hidden: Vec<RadarEntry>,
     /// The visual environment-override flag, written by `Admin_Environs` options.
     /// The radar consumes this independently of its object snapshot; blanking therefore does not
     /// discard entries that must reappear when a later preset clears the flag.

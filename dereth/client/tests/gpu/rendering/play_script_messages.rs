@@ -41,7 +41,8 @@ const PS_ABSENT: u32 = 115;
 
 /// A shipped setup with a nonzero default physics-script table -- one of only **6 of 5,935**.
 const SETUP_WITH_TABLE: u32 = 0x0200_0177;
-/// `SETUP_WITH_TABLE`'s table, and the one the wire hands to `SETUP_WITHOUT_TABLE` below.
+/// `SETUP_WITH_TABLE`'s table, and the one the wire hands to every object below that plays a
+/// script type.
 const TABLE: u32 = 0x3400_00A5;
 /// A shipped setup without a default physics-script table, the normal case. Without the wire
 /// descriptor's table reaching `MotionDriver::script_table`, an object built from this
@@ -152,8 +153,10 @@ impl Wire {
 
 /// Put one server object in front of the camera, through a real `0xF745 Item_CreateObject`.
 ///
-/// `phstable` supplies the wire descriptor's physics-script table. Original description setup
-/// installs it after the setup's default table, so the descriptor wins.
+/// `phstable` supplies the wire descriptor's physics-script table. Description setup lets the
+/// setup's default table go and takes up only the one the descriptor names, so the descriptor
+/// decides: a create naming none leaves the object with no table at all, even on a setup that
+/// carries one. Every object here that plays a script type is therefore sent with its table.
 fn spawn(
     scene: &WorldScene,
     wire: &mut Wire,
@@ -275,7 +278,14 @@ fn a_wire_play_script_type_reaches_a_visible_emitter() {
     let id = ObjectId(0x8000_F190);
 
     step(&store, &mut gpu, &mut scene, &mut stream, &mut t);
-    spawn(&scene, &mut wire, &mut stream, id, SETUP_WITH_TABLE, None);
+    spawn(
+        &scene,
+        &mut wire,
+        &mut stream,
+        id,
+        SETUP_WITH_TABLE,
+        Some(TABLE),
+    );
     for _ in 0..3 {
         step(&store, &mut gpu, &mut scene, &mut stream, &mut t);
     }
@@ -384,7 +394,14 @@ fn the_wire_triggered_effect_reaches_the_screen() {
         let mut t = 0.0f64;
         let id = ObjectId(0x8000_F191);
         step(&store, gpu, &mut scene, &mut stream, &mut t);
-        spawn(&scene, &mut wire, &mut stream, id, SETUP_WITH_TABLE, None);
+        spawn(
+            &scene,
+            &mut wire,
+            &mut stream,
+            id,
+            SETUP_WITH_TABLE,
+            Some(TABLE),
+        );
         for _ in 0..3 {
             step(&store, gpu, &mut scene, &mut stream, &mut t);
         }
@@ -574,7 +591,14 @@ fn a_wire_message_past_the_tables_last_row_creates_nothing() {
     let mut t = 0.0f64;
     let id = ObjectId(0x8000_F195);
     step(&store, &mut gpu, &mut scene, &mut stream, &mut t);
-    spawn(&scene, &mut wire, &mut stream, id, SETUP_WITH_TABLE, None);
+    spawn(
+        &scene,
+        &mut wire,
+        &mut stream,
+        id,
+        SETUP_WITH_TABLE,
+        Some(TABLE),
+    );
     for _ in 0..3 {
         step(&store, &mut gpu, &mut scene, &mut stream, &mut t);
     }
@@ -613,7 +637,14 @@ fn a_wire_message_for_a_script_type_the_table_lacks_creates_nothing() {
     let mut t = 0.0f64;
     let id = ObjectId(0x8000_F196);
     step(&store, &mut gpu, &mut scene, &mut stream, &mut t);
-    spawn(&scene, &mut wire, &mut stream, id, SETUP_WITH_TABLE, None);
+    spawn(
+        &scene,
+        &mut wire,
+        &mut stream,
+        id,
+        SETUP_WITH_TABLE,
+        Some(TABLE),
+    );
     for _ in 0..3 {
         step(&store, &mut gpu, &mut scene, &mut stream, &mut t);
     }
@@ -677,7 +708,14 @@ fn the_queue_is_drained_and_does_not_grow() {
     let mut t = 0.0f64;
     let id = ObjectId(0x8000_F197);
     step(&store, &mut gpu, &mut scene, &mut stream, &mut t);
-    spawn(&scene, &mut wire, &mut stream, id, SETUP_WITH_TABLE, None);
+    spawn(
+        &scene,
+        &mut wire,
+        &mut stream,
+        id,
+        SETUP_WITH_TABLE,
+        Some(TABLE),
+    );
     for _ in 0..3 {
         step(&store, &mut gpu, &mut scene, &mut stream, &mut t);
     }
@@ -722,8 +760,10 @@ fn spawn_direct(scene: &WorldScene, stream: &mut ObjectStream, id: ObjectId, set
         objdesc: Default::default(),
         physicsdesc: PhysicsDesc {
             bitfield: dereth_protocol::types::physicsdesc::flags::POSITION
-                | dereth_protocol::types::physicsdesc::flags::SETUP,
+                | dereth_protocol::types::physicsdesc::flags::SETUP
+                | dereth_protocol::types::physicsdesc::flags::PETABLE,
             setup_id: Some(setup),
+            phstable_id: Some(TABLE),
             position: Some(dereth_protocol::types::PositionWire {
                 objcell_id: (u32::try_from(block.0).unwrap() << 24)
                     | (u32::try_from(block.1).unwrap() << 16)

@@ -82,6 +82,8 @@ pub fn handle(w: &mut World, message: &mut Payload<'_>, session: SessionId) -> H
         player_networking::set_requested_location(w, player, position, false);
         // DIVERGE: V550, the report's force-position stamp, checked against the server's.
         player_tick::set_requested_force_stamp(w, player, move_to_state.force_position_sequence);
+        // Not ACE (V-phasing): whether it stands again after a jump, for the worlds that show it.
+        crate::federation::phase::reported(w, player, &position, move_to_state.contact);
     }
 
     //if (!moveToState.StandingLongJump)

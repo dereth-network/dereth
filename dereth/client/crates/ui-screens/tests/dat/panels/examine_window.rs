@@ -864,3 +864,259 @@ fn examining_an_item_shows_no_icon_because_the_shipped_item_pane_has_no_place_fo
     }
     assert!(pictures.is_empty(), "nothing drew the item: {pictures:?}");
 }
+
+// =============================================================================================
+// The page for a player of another world, on the shipped layout.
+// =============================================================================================
+
+/// Whether the element `id` under `<EXAM>` is drawn: it and every element above it visible.
+fn drawn(ui: &UiSystem, w: dereth_ui::ElemHandle, id: u32) -> bool {
+    let Some(mut h) = ui.get_child_recursive(w, ElementId(id)) else {
+        return false;
+    };
+    loop {
+        if !ui.node(h).is_some_and(|n| n.region.flags.visible) {
+            return false;
+        }
+        if h == w {
+            return true;
+        }
+        match ui.parent(h) {
+            Some(p) => h = p,
+            None => return false,
+        }
+    }
+}
+
+/// The text of the element `id` under `<EXAM>`.
+fn text_of(ui: &mut UiSystem, w: dereth_ui::ElemHandle, id: u32) -> String {
+    let h = ui
+        .get_child_recursive(w, ElementId(id))
+        .expect("the element");
+    ui.text_element_mut(h)
+        .map(|t| t.glyphs.inq_text(false))
+        .unwrap_or_default()
+}
+
+/// A player of another world, and the answer to examining them.
+const VISITOR: ObjectId = ObjectId(0x6000_0001);
+
+fn the_visitor(delivery: u64) -> AppraisalView {
+    AppraisalView {
+        delivery,
+        success: true,
+        gear_plating_name: Some("Ann".into()),
+        short_desc: Some("This player is on another world.\nWorld: Frostfell".into()),
+        other_world: Some(dereth_ui_screens::view::OtherWorldView {
+            player: VISITOR,
+            level: Some(42),
+            heritage: Some("Aluvian".into()),
+            gender: Some("Female".into()),
+            title: Some("Adventurer".into()),
+        }),
+        ..AppraisalView::default()
+    }
+}
+
+/// A character of this world, and the answer to examining them.
+const CHARACTER: ObjectId = ObjectId(0x5000_0002);
+
+fn the_character(delivery: u64) -> AppraisalView {
+    AppraisalView {
+        delivery,
+        creature: true,
+        template: true,
+        level: Some(5),
+        ..AppraisalView::default()
+    }
+}
+
+/// The extra-info list and the allegiance name above it, and their boxes in the pane.
+const ROWS: u32 = 0x1000_0335;
+const ALLEGIANCE: u32 = 0x1000_053A;
+
+fn box_of(ui: &UiSystem, w: dereth_ui::ElemHandle, id: u32) -> dereth_ui::Box2D {
+    let h = ui.get_child_recursive(w, ElementId(id)).expect("it");
+    ui.node(h).expect("node").region.box_
+}
+
+/// Examining a player of another world on the shipped layout: the character pane's frame and the
+/// figure's viewport, its line where the heritage line goes and its five rows in the extra-info
+/// list, which takes the allegiance name's place so that every row shows without a scroll, with
+/// the attribute cells, the level box, the allegiance name and the character pane's two other
+/// lines hidden; a character examined next has them all back, and the list where it was.
+///
+/// Behaviour: presentation.other-worlds.examining-one-shows-a-page-of-its-own
+#[test]
+fn a_player_of_another_world_s_page_hides_the_cells_and_a_character_page_gets_them_back() {
+    use dereth_ui_screens::panels::examination::ExamineSubUi;
+    const CREATURE_BASE: u32 = 0x1000_0140;
+    const ITEM_BASE: u32 = 0x1000_012E;
+    const FIGURE: u32 = 0x1000_0148;
+    const CELLS: u32 = 0x1000_0149;
+    const LEVEL_BOX: [u32; 4] = [0x1000_0145, 0x1000_014A, 0x1000_014B, 0x1000_014C];
+    const CHARACTER_LINES: u32 = 0x1000_014F;
+    const LINE: u32 = 0x1000_0150;
+    const OTHER_LINES: [u32; 2] = [0x1000_0151, 0x1000_0152];
+    const CREATURE_LINE: u32 = 0x1000_014D;
+    let (mut ui, mut s) = screen();
+    let w = window_of(&ui, &s);
+    let list = ui
+        .get_child_recursive(w, ElementId(ROWS))
+        .expect("the extra-info list");
+    let list_box = box_of(&ui, w, ROWS);
+    let allegiance_top = box_of(&ui, w, ALLEGIANCE).y0;
+    // A character's page, before the visitor's and after it: the same elements drawn.
+    let character_page = |ui: &UiSystem, s: &GamePlayScreen| {
+        assert_eq!(s.examination.active, Some(ExamineSubUi::Char));
+        for id in [
+            CREATURE_BASE,
+            FIGURE,
+            CELLS,
+            CHARACTER_LINES,
+            LINE,
+            ALLEGIANCE,
+        ]
+        .into_iter()
+        .chain(LEVEL_BOX)
+        .chain(OTHER_LINES)
+        {
+            assert!(drawn(ui, w, id), "{id:#010X} drawn");
+        }
+        assert_eq!(box_of(ui, w, ROWS), list_box, "where the layout puts it");
+    };
+    let mut host = Host {
+        examine: Some((CHARACTER, 1)),
+        appraisal: Some((CHARACTER, the_character(10))),
+        ..Host::default()
+    };
+    frame(&mut ui, &mut s, &host);
+    assert!(is_open(&ui, w), "the reply opens the window");
+    character_page(&ui, &s);
+
+    host.examine = Some((VISITOR, 2));
+    host.appraisal = Some((VISITOR, the_visitor(20)));
+    frame(&mut ui, &mut s, &host);
+    assert_eq!(s.examination.active, Some(ExamineSubUi::OtherWorld));
+    for id in [CREATURE_BASE, FIGURE, CHARACTER_LINES, LINE, ROWS] {
+        assert!(drawn(&ui, w, id), "{id:#010X} drawn");
+    }
+    for id in [ITEM_BASE, CELLS, CREATURE_LINE, ALLEGIANCE]
+        .into_iter()
+        .chain(LEVEL_BOX)
+        .chain(OTHER_LINES)
+    {
+        assert!(!drawn(&ui, w, id), "{id:#010X} hidden");
+    }
+    assert_eq!(
+        text_of(&mut ui, w, LINE),
+        "This player is on another world."
+    );
+    assert_eq!(
+        text_of(&mut ui, w, 0x1000_012D),
+        "Ann",
+        "the title, the name alone"
+    );
+    assert_eq!(
+        s.examination.misc_rows_drawn, 5,
+        "world, level, race, gender and title: {:?}",
+        s.examination.misc_row_text
+    );
+    let moved = box_of(&ui, w, ROWS);
+    assert_eq!(
+        (moved.y0, moved.y1),
+        (allegiance_top, list_box.y1),
+        "the rows take the allegiance name's place"
+    );
+    let shown = ui.screen_clip_box(list);
+    for row in ui.children(list) {
+        let r = ui.screen_box(row);
+        assert!(
+            r.y0 >= shown.y0 && r.y1 <= shown.y1,
+            "a row {r:?} outside the list {shown:?}"
+        );
+    }
+
+    // A character examined next: the cells, the level box and the character lines come back.
+    host.examine = Some((CHARACTER, 3));
+    host.appraisal = Some((CHARACTER, the_character(30)));
+    frame(&mut ui, &mut s, &host);
+    character_page(&ui, &s);
+}
+
+/// In a window the player made larger, the extra-info list keeps the size that window gives it
+/// on every page, whichever was shown before. Only the page for a player of another world gives
+/// it more, the allegiance name's place above it, and it has that at whatever size the window is
+/// made while the page shows; the page after it has the list as if it had never been.
+///
+/// Behaviour: presentation.other-worlds.examining-one-shows-a-page-of-its-own
+#[test]
+fn an_enlarged_examine_window_keeps_its_list_s_size_from_page_to_page() {
+    let (mut ui, mut s) = screen();
+    let w = window_of(&ui, &s);
+    let shipped = ui.node(w).expect("node").region.box_;
+    let sized = |ui: &mut UiSystem, wider: i32, taller: i32| {
+        ui.resize_to(w, shipped.width() + wider, shipped.height() + taller);
+    };
+    let mut host = Host::default();
+    let mut serial = 0;
+    let mut examine = |ui: &mut UiSystem, s: &mut GamePlayScreen, id, answer: AppraisalView| {
+        serial += 1;
+        host.examine = Some((id, serial));
+        host.appraisal = Some((
+            id,
+            AppraisalView {
+                delivery: serial,
+                ..answer
+            },
+        ));
+        frame(ui, s, &host);
+        box_of(ui, w, ROWS)
+    };
+    let layout = box_of(&ui, w, ROWS);
+    sized(&mut ui, 60, 100);
+    let enlarged = box_of(&ui, w, ROWS);
+    assert_eq!(
+        (enlarged.width(), enlarged.height()),
+        (layout.width() + 60, layout.height() + 100),
+        "the list follows the window"
+    );
+
+    for _ in 0..2 {
+        assert_eq!(
+            examine(&mut ui, &mut s, CHARACTER, the_character(0)),
+            enlarged
+        );
+        assert_eq!(
+            examine(&mut ui, &mut s, SWORD, AppraisalView::default()),
+            enlarged
+        );
+    }
+
+    // The visitor's page, and a new size while it shows.
+    let raised = dereth_ui::Box2D {
+        y0: box_of(&ui, w, ALLEGIANCE).y0,
+        ..enlarged
+    };
+    assert!(raised.y0 < enlarged.y0);
+    assert_eq!(examine(&mut ui, &mut s, VISITOR, the_visitor(0)), raised);
+    sized(&mut ui, 0, 140);
+    assert_eq!(
+        examine(&mut ui, &mut s, VISITOR, the_visitor(0)),
+        dereth_ui::Box2D {
+            x1: raised.x1 - 60,
+            y1: raised.y1 + 40,
+            ..raised
+        },
+        "at the window's new size"
+    );
+
+    assert_eq!(
+        examine(&mut ui, &mut s, CHARACTER, the_character(0)),
+        dereth_ui::Box2D {
+            y1: layout.y1 + 140,
+            ..layout
+        },
+        "the page after it"
+    );
+}

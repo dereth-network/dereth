@@ -17,6 +17,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed loot falling through the floor from monsters that leave no corpse.
 - Fixed `verify-skill-credits` miscounting on worlds that aren't at the end of retail.
 - Launch: fellowships share experience by level and end when their leader leaves.
+- Players on linked worlds can now see and hear each other where they stand, when the world turns phasing on.
 - Fixed players sometimes freezing on another player's screen after a portal.
 
 ## 0.6.3 (2026-12-24)

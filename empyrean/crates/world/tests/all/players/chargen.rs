@@ -1159,6 +1159,7 @@ fn a_name_holding_the_network_separator_is_banned_only_while_the_network_is_on()
             min_character_age_secs: 0,
             websocket_url: None,
             status_url: None,
+            phasing: Default::default(),
         },
         empyrean_world::federation::NetworkStore::default(),
     );

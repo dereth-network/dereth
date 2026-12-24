@@ -638,6 +638,8 @@ pub fn handle_action_jump(w: &mut World, this: ObjectGuid, jump: &JumpPack) {
             now,
         );
     }
+    // Not ACE (V-phasing): the jump goes at once to the worlds that show it where it stands.
+    crate::federation::phase::jumped(w, this);
     crate::physics::motion::handle_enter_world(w, h); // RemoveLinkAnimations: matches MotionInterp.LeaveGround more closely
     phys_ext::clear_pending_motions(w, h); // hack; IsAnimating = false
 

@@ -438,12 +438,16 @@ impl Observer {
         }
 
         if objects {
+            // One the player chose not to see is not there: the choice tells it removed, and
+            // showing it again tells it created.
+            let hidden = frame.world.hidden_by_choice();
             let now: BTreeSet<u32> = frame
                 .world
                 .tables
                 .weenies
                 .keys()
                 .into_iter()
+                .filter(|k| !hidden.contains(*k))
                 .map(|k| k.0)
                 .collect();
             if let Some(before) = &self.objects {
@@ -613,9 +617,12 @@ impl Observer {
         out: &mut Vec<Event>,
     ) {
         if wants("world.object_changed") {
+            let hidden = frame.world.hidden_by_choice();
             let mut now = BTreeMap::new();
             for (id, w) in frame.world.tables.weenies.iter() {
-                now.insert(id.0, ObjectState::of(frame, w));
+                if !hidden.contains(id) {
+                    now.insert(id.0, ObjectState::of(frame, w));
+                }
             }
             if let Some(before) = &self.object_states {
                 for (id, s) in &now {
@@ -639,8 +646,9 @@ impl Observer {
         if wants("world.object_moved") {
             let mut places = self.object_places.take().unwrap_or_default();
             let mut seen = BTreeSet::new();
+            let hidden = frame.world.hidden_by_choice();
             for id in frame.world.tables.weenies.keys() {
-                let Some(at) = frame.places.object(id) else {
+                let Some(at) = frame.places.object(id).filter(|_| !hidden.contains(id)) else {
                     continue;
                 };
                 seen.insert(id.0);

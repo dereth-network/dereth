@@ -12,7 +12,8 @@
 //! A world runs one game ([`Game`]): its registration names it, or its heartbeats do, and a world
 //! named by neither runs `dereth`. The game is kept in the world's registry record, not in its
 //! registration's column, so that a hub of an earlier version reading the registry reads every
-//! world as it wrote it.
+//! world as it wrote it. So is the phase group the hub's operator may put a world in
+//! ([`Registry::set_phase_group`]), which the public answers leave out.
 //!
 //! A world of Asheron's Call may say which era it plays ([`ERAS`]): its registration names it, and
 //! it is kept in the registry record beside the game. A world that names none is listed with none,
@@ -548,6 +549,18 @@ fn set_game(registry: &mut Value, game: Game) {
             record.insert("game".to_owned(), json!(game));
         }
     }
+}
+
+/// Whether `name` may name a phase group: 2 to 12 of `a-z`, `0-9` and single inner hyphens, as a
+/// world's slug on the network is spelled.
+#[must_use]
+pub fn is_phase_group(name: &str) -> bool {
+    dereth_network_protocol::address::is_slug(name)
+}
+
+/// The phase group a world's registry record names, if it names one.
+pub(crate) fn phase_group_of(registry: &Value) -> Option<String> {
+    registry["phaseGroup"].as_str().map(str::to_owned)
 }
 
 /// Which games a list of worlds shows, as its `game` query names them.
@@ -1712,6 +1725,52 @@ impl Registry {
         Ok(self.row(slug)?.map(|r| (r.metadata.name, r.federation)))
     }
 
+    /// Puts a world in the phase group `group`, or in none (`None`), as the hub's operator does:
+    /// two worlds phase only within one group, and every world in none is in one together. Kept in
+    /// the world's registry record (`phaseGroup`), so the registry's schema does not change, with a
+    /// `phase-group` event when it changes. A serving hub takes a change at its next tick. Answers
+    /// the world as the hub's operator sees it ([`Self::server_in_full`]).
+    ///
+    /// # Errors
+    /// 400 for a name that cannot name a phase group ([`is_phase_group`]), 404.
+    pub fn set_phase_group(&self, slug: &str, group: Option<&str>) -> Result<Value> {
+        self.set_phase_group_by(slug, group, None)
+    }
+
+    /// [`Self::set_phase_group`], by `actor` ([`Self::event_by`]).
+    pub(crate) fn set_phase_group_by(
+        &self,
+        slug: &str,
+        group: Option<&str>,
+        actor: Option<&str>,
+    ) -> Result<Value> {
+        if group.is_some_and(|g| !is_phase_group(g)) {
+            return Err(RegistryError::bad(
+                "group: 2 to 12 of a-z and 0-9, with single hyphens between them",
+            ));
+        }
+        let row = self.row(slug)?.ok_or_else(RegistryError::not_found)?;
+        if phase_group_of(&row.registry).as_deref() != group {
+            let mut registry = row.registry.clone();
+            if let Some(record) = registry.as_object_mut() {
+                match group {
+                    Some(g) => {
+                        record.insert("phaseGroup".to_owned(), json!(g));
+                    }
+                    None => {
+                        record.remove("phaseGroup");
+                    }
+                }
+            }
+            self.db.execute(
+                "UPDATE servers SET registry = ? WHERE id = ?",
+                params![registry.to_string(), row.id],
+            )?;
+            self.event_by(&row.id, "phase-group", actor, &json!({ "group": group }))?;
+        }
+        Ok(self.server_in_full(slug)?.expect("present"))
+    }
+
     /// Keeps where a browser reaches a world, as its link's `hello` named it: its WebSocket
     /// endpoint and its status document, each in place of the last, and none clearing it. Kept in
     /// the world's registry record (`websocketUrl`, `statusUrl`), written only when they change;
@@ -2008,9 +2067,27 @@ impl Registry {
             .map(|r| self.render(&r, at)))
     }
 
-    /// One world as the operator API shows it ([`Self::render`]).
+    /// One world as the hub's operator and its admins see it, `pending` or not: as the public
+    /// answers show it, with its phase group (`phaseGroup`, `null` for none), which they leave out.
+    ///
+    /// # Errors
+    /// Database errors only.
+    pub fn server_in_full(&self, slug: &str) -> Result<Option<Value>> {
+        let at = self.now();
+        Ok(self.row(slug)?.map(|r| self.render_in_full(&r, at)))
+    }
+
+    /// [`Self::render`], with the world's phase group.
+    fn render_in_full(&self, row: &Row, at: SystemTime) -> Value {
+        let mut v = self.render(row, at);
+        v["phaseGroup"] = json!(phase_group_of(&row.registry));
+        v
+    }
+
+    /// One world as the operator API shows it: as the public answers do, with its phase group,
+    /// which its operator reads and does not set ([`Self::server_in_full`]).
     pub(crate) fn render_row(&self, row: &Row) -> Value {
-        self.render(row, self.now())
+        self.render_in_full(row, self.now())
     }
 
     /// Every world, by slug.
@@ -2026,7 +2103,8 @@ impl Registry {
             .collect())
     }
 
-    /// Every world, `pending` ones included, by slug: for the hub's operator.
+    /// Every world, `pending` ones included, by slug: for the hub's operator, each with its phase
+    /// group ([`Self::server_in_full`]).
     ///
     /// # Errors
     /// Database errors only.
@@ -2035,7 +2113,7 @@ impl Registry {
         Ok(self
             .all_rows()?
             .iter()
-            .map(|r| self.render(r, at))
+            .map(|r| self.render_in_full(r, at))
             .collect())
     }
 
@@ -2632,6 +2710,25 @@ impl crate::core::Directory for Registry {
 
     fn key(&self, slug: &str) -> Option<String> {
         self.live_key(slug)
+    }
+
+    fn phase_group(&self, slug: &str) -> crate::phase::Group {
+        use crate::phase::Group;
+        match self.row(slug) {
+            Ok(row) => row
+                .and_then(|r| phase_group_of(&r.registry))
+                .map_or(Group::None, Group::In),
+            Err(_) => Group::Unread,
+        }
+    }
+
+    fn phasing(&self) -> Option<crate::phase::Set> {
+        use crate::settings::Setting;
+        let on = self.setting(Setting::Phasing).ok()? != 0;
+        let per_sec = self.setting(Setting::PhasingPerSecond).ok()?;
+        #[allow(clippy::cast_precision_loss)] // ten at most
+        let pace = crate::phase::pace_of(per_sec as f64);
+        Some(crate::phase::Set { on, pace })
     }
 
     fn person_code(
@@ -3632,6 +3729,90 @@ mod tests {
         assert!(
             serde_json::from_value::<Heartbeat>(json!({ "state": "online", "game": "ac2" }))
                 .is_err()
+        );
+    }
+
+    /// Spec: registry: the hub's operator puts a world in a phase group named like a network slug,
+    /// or in none; the group is kept in its registry record, never its registration, survives a
+    /// replaced registration, is shown to the hub's operator and to the routing and left out of
+    /// the public answers, and each change, and only a change, is an event of the world's log.
+    #[test]
+    fn a_world_is_put_in_a_phase_group_or_in_none() {
+        use crate::core::Directory as _;
+        use crate::phase::Group;
+        let (_, c) = clock();
+        let r = Registry::open(":memory:", "dereth.network", c).expect("open");
+        r.register(&reg("coldeve")).expect("registered");
+        assert_eq!(r.phase_group("coldeve"), Group::None, "in none to start");
+        assert_eq!(
+            r.server_in_full("coldeve").expect("read").expect("present")["phaseGroup"],
+            Value::Null
+        );
+        for bad in [
+            "e",
+            "East",
+            "east-",
+            "-east",
+            "ea--st",
+            "east_coast",
+            "a-very-long-name",
+            "",
+        ] {
+            assert_eq!(
+                r.set_phase_group("coldeve", Some(bad))
+                    .map_err(|e| e.status),
+                Err(400),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            r.set_phase_group("nowhere", Some("east"))
+                .map_err(|e| e.status),
+            Err(404)
+        );
+        let shown = r.set_phase_group("coldeve", Some("east-2")).expect("set");
+        assert_eq!(shown["phaseGroup"], json!("east-2"));
+        r.set_phase_group("coldeve", Some("east-2"))
+            .expect("set again");
+        assert_eq!(r.phase_group("coldeve"), Group::In("east-2".into()));
+        let (metadata, record) = columns(&r, "coldeve");
+        assert_eq!(record["phaseGroup"], json!("east-2"));
+        assert!(metadata.get("phaseGroup").is_none(), "{metadata}");
+        r.update(&reg("coldeve")).expect("replaced");
+        assert_eq!(r.phase_group("coldeve"), Group::In("east-2".into()));
+        assert!(r
+            .public_server("coldeve")
+            .expect("read")
+            .expect("public")
+            .get("phaseGroup")
+            .is_none());
+        assert!(r
+            .server("coldeve")
+            .expect("read")
+            .expect("present")
+            .get("phaseGroup")
+            .is_none());
+        assert!(r.all().expect("read")[0].get("phaseGroup").is_none());
+        assert_eq!(
+            r.everything().expect("read")[0]["phaseGroup"],
+            json!("east-2")
+        );
+        r.set_phase_group("coldeve", None).expect("cleared");
+        assert_eq!(r.phase_group("coldeve"), Group::None);
+        assert!(columns(&r, "coldeve").1.get("phaseGroup").is_none());
+        let events: Vec<Value> = r
+            .audit("coldeve")
+            .expect("the log")
+            .as_array()
+            .expect("events")
+            .iter()
+            .filter(|e| e["kind"] == "phase-group")
+            .map(|e| e["details"].clone())
+            .collect();
+        assert_eq!(
+            events,
+            vec![json!({ "group": null }), json!({ "group": "east-2" })],
+            "newest first, one for each change"
         );
     }
 

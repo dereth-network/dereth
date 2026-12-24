@@ -993,6 +993,9 @@ pub fn teleport(w: &mut World, this: ObjectGuid, new_position_in: &Position, fro
     player_tick::on_teleport(w, this, &new_position);
 
     player_tick::update_player_position(w, this, Position::from_position(&new_position), true);
+
+    // Not ACE (V-phasing): put there, it is put there at once in the worlds that show it where it stands.
+    crate::federation::phase::was_put(w, this);
 }
 
 // ACE: Player.DoPreTeleportHide

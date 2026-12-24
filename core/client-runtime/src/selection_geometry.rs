@@ -117,7 +117,13 @@ impl SceneSelectionPhysics {
         let Some(at) = origin else {
             return Self { table };
         };
+        // A player of another world the player chose not to see is out of selection's reach, as
+        // an object with no cell is: no selection key can reach it and it is no reference.
+        let hidden = stream.world.hidden_by_choice();
         for (id, p) in stream.presences() {
+            if hidden.contains(id) {
+                continue;
+            }
             // The object's state word, from the one table that holds it. An object the game table does not
             // hold takes `PhysicsPresence::default()`'s zero word, which answers "not cloaked,
             // reports as an object" — the same answer a zero descriptor word gives.

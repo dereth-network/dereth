@@ -394,6 +394,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "objects.description.a-create-naming-no-script-table-leaves-the-object-none",
+        says: "The table an object plays its effects from is the one its description names. A \
+               description naming none, or naming a zero, leaves the object with no table even \
+               when its setup carries one, so an effect played on it shows nothing; neither a \
+               new appearance, which is put on the body it has, nor a fresh description, which \
+               builds the object again, brings the setup's back.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-PHYSDESC-SCRIPT-TABLE-NONE"),
+        station: "dereth-client-runtime::lib::world_objects::tests::a_create_naming_no_script_table_leaves_none_even_where_the_setup_has_one",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "objects.description.a-new-animation-table-alone-reaches-the-body",
         says: "A description that changes only which animation table a body uses reaches the body: the new \
                table is installed and the body's parts are not rebuilt, offering the same table again does \

@@ -641,6 +641,7 @@ impl Call<'_, '_> {
                     .chain(held.keys().copied().map(ObjectId))
                     .collect()
             });
+        let hidden = f.world.hidden_by_choice();
         let ids = f
             .world
             .tables
@@ -677,8 +678,9 @@ impl Call<'_, '_> {
                     })
             })
             .filter(|(k, _)| Some(*k) != player || monster.is_none())
-            // What is out of the world is not drawn, and is not found until it stands in it again.
-            .filter(|(k, _)| !f.places.out_of_world(*k))
+            // What is out of the world, or what the player chose not to see, is not drawn, and is
+            // not found until it stands in it, or is shown, again.
+            .filter(|(k, _)| !f.places.out_of_world(*k) && !hidden.contains(*k))
             .filter(|(k, _)| parity.as_ref().is_none_or(|p| p.contains(k)))
             .map(|(k, _)| k);
         Ok(found_objects(

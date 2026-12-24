@@ -4,7 +4,7 @@
 //! its landblock and the eight beside it; and how often the runners' own clients were told to move.
 //! Fixture: a virtual-time TestServer, isolated stores and synthetic dats; flat land.
 
-mod run {
+pub(crate) mod run {
     //! ACE: Source/ACE.Server/WorldObjects/Player_Tick.cs::UpdatePlayerPosition
     use empyrean_entity::Position;
     use empyrean_testkit::{ClientId, TestServer};
@@ -15,17 +15,17 @@ mod run {
     };
 
     const WATCHER: u32 = 0x5000_0001;
-    const RUNNERS: usize = 50;
+    pub(crate) const RUNNERS: usize = 50;
     const UPDATE_POSITION: u32 = 0xF748;
     /// The IPv4 and UDP headers each datagram carries beyond its payload.
-    const IP_UDP: u64 = 28;
+    pub(crate) const IP_UDP: u64 = 28;
     /// The south-west corner of the 3×3 landblocks round the watcher's (0xA9B4), in landblock
     /// coordinates.
     const WEST: u16 = 0xA8;
     const SOUTH: u16 = 0xB3;
     /// The watcher's spot, global meters from that corner: the middle of its landblock.
     const MIDDLE: (f32, f32) = (290.0, 290.0);
-    const STEP: f64 = 1.0 / 60.0;
+    pub(crate) const STEP: f64 = 1.0 / 60.0;
 
     /// A global spot from the corner as a position in its landblock, facing north or south.
     fn at(x: f32, y: f32, north: bool) -> Position {
@@ -52,7 +52,8 @@ mod run {
         Turning(f64),
     }
 
-    struct Runner {
+    /// A player that runs up and down its lane.
+    pub(crate) struct Runner {
         client: ClientId,
         guid: u32,
         x: f32,
@@ -67,23 +68,33 @@ mod run {
     }
 
     impl Runner {
-        fn here(&self) -> Position {
-            at(self.x, self.y, self.north)
+        /// Where it is, on the ground the world has there.
+        fn here(&self, ts: &TestServer) -> Position {
+            on_land(ts, at(self.x, self.y, self.north))
         }
     }
 
+    /// `p` on the ground the world has there; where it has none, as it is.
+    pub(crate) fn on_land(ts: &TestServer, mut p: Position) -> Position {
+        let at = empyrean_world::physics::phys_ext::to_physics_position(&p);
+        if let Some(z) = ts.world.physics.terrain_height_at(&at) {
+            p.position_z = z;
+        }
+        p
+    }
+
     #[derive(Debug, Clone, Copy)]
-    enum Layout {
+    pub(crate) enum Layout {
         /// North-south lanes within about 20 m of the watcher.
         Crowd,
         /// North-south lanes over the nine landblocks.
         Spread,
     }
 
-    /// Runner `i`'s lane: `(x, y low, y high)`.
-    fn lane(layout: Layout, i: usize) -> (f32, f32, f32) {
+    /// The lane of runner `i` of `of`: `(x, y low, y high)`.
+    pub(crate) fn lane(layout: Layout, i: usize, of: usize) -> (f32, f32, f32) {
         #[allow(clippy::cast_precision_loss)]
-        let f = (i as f32 + 0.5) / RUNNERS as f32;
+        let f = (i as f32 + 0.5) / of as f32;
         match layout {
             // (off the cells' edges by a little)
             Layout::Crowd => (
@@ -98,7 +109,7 @@ mod run {
     fn measure(layout: Layout) -> String {
         let mut players = vec![("watcher".to_owned(), WATCHER, at(MIDDLE.0, MIDDLE.1, true))];
         for i in 0..RUNNERS {
-            let (x, lo, _) = lane(layout, i);
+            let (x, lo, _) = lane(layout, i, RUNNERS);
             let guid = WATCHER + 1 + u32::try_from(i).expect("few");
             players.push((format!("runner{i}"), guid, at(x, lo, true)));
         }
@@ -110,23 +121,8 @@ mod run {
         let watcher = clients[0];
         let mut runners: Vec<Runner> = (0..RUNNERS)
             .map(|i| {
-                let (x, lo, hi) = lane(layout, i);
-                #[allow(clippy::cast_precision_loss)]
-                let phase = 2.0 * i as f64 / RUNNERS as f64;
-                Runner {
-                    client: clients[i + 1],
-                    guid: WATCHER + 1 + u32::try_from(i).expect("few"),
-                    x,
-                    y: lo,
-                    lo,
-                    hi,
-                    north: true,
-                    doing: Doing::Running,
-                    next_stop: 0.0,
-                    last_report: 0.0,
-                    cell: 0,
-                }
-                .with_start(&mut ts, phase)
+                let guid = WATCHER + 1 + u32::try_from(i).expect("few");
+                Runner::start(&mut ts, clients[i + 1], guid, (layout, i, RUNNERS))
             })
             .collect();
 
@@ -174,65 +170,90 @@ mod run {
     }
 
     impl Runner {
-        /// Starts running north; its first stop comes `phase` seconds on.
-        fn with_start(mut self, ts: &mut TestServer, phase: f64) -> Self {
+        /// Runner `i` of `of` starts running north from its lane's low end; the runners' first stops
+        /// are spread over two seconds.
+        pub(crate) fn start(
+            ts: &mut TestServer,
+            client: ClientId,
+            guid: u32,
+            (layout, i, of): (Layout, usize, usize),
+        ) -> Self {
+            let (x, lo, hi) = lane(layout, i, of);
             let now = ts.seconds();
-            ts.send_game_action(self.client, &move_to_state(&self.here(), true, false));
-            self.last_report = now;
-            self.next_stop = now + 1.0 + phase;
-            self.cell = self.here().cell();
-            self
+            #[allow(clippy::cast_precision_loss)]
+            let first_stop = now + 1.0 + 2.0 * i as f64 / of as f64;
+            let mut r = Self {
+                client,
+                guid,
+                x,
+                y: lo,
+                lo,
+                hi,
+                north: true,
+                doing: Doing::Running,
+                next_stop: first_stop,
+                last_report: now,
+                cell: 0,
+            };
+            r.cell = r.here(ts).cell();
+            ts.send_game_action(client, &move_to_state(&r.here(ts), true, false));
+            r
         }
     }
 
-    /// Runs the runners for `secs`: each runs its lane, stops for 0.4 s every 2 s, turns round at
-    /// its lane's ends for 0.25 s, and reports its position as the client does (once a second
-    /// while moving, and at once in a new cell).
+    /// Runs the runners for `secs`.
     fn run_for(ts: &mut TestServer, runners: &mut [Runner], secs: f64) {
         let end = ts.seconds() + secs;
         while ts.seconds() < end {
             ts.advance(STEP);
-            let t = ts.seconds();
-            #[allow(clippy::cast_possible_truncation)]
-            let stride = RUN_SPEED * STEP as f32;
-            for r in runners.iter_mut() {
-                match r.doing {
-                    Doing::Running => {
-                        r.y += if r.north { stride } else { -stride };
-                        if r.y >= r.hi || r.y <= r.lo {
-                            r.y = r.y.clamp(r.lo, r.hi);
-                            ts.send_game_action(r.client, &move_to_state(&r.here(), false, true));
-                            r.doing = Doing::Turning(t + 0.25);
-                            r.last_report = t;
-                            continue;
-                        }
-                        if t >= r.next_stop {
-                            ts.send_game_action(r.client, &move_to_state(&r.here(), false, false));
-                            r.doing = Doing::Stopped(t + 0.4);
-                            r.next_stop = t + 2.0;
-                            r.last_report = t;
-                            continue;
-                        }
-                        let cell = r.here().cell();
-                        if cell != r.cell || t - r.last_report >= 1.0 {
-                            ts.send_game_action(r.client, &autonomous_position(&r.here(), true));
-                            r.last_report = t;
-                            r.cell = cell;
-                        }
-                    }
-                    Doing::Stopped(until) if t >= until => {
-                        ts.send_game_action(r.client, &move_to_state(&r.here(), true, false));
-                        r.doing = Doing::Running;
+            run_a_step(ts, runners);
+        }
+    }
+
+    /// The runners a [`STEP`] on: each runs its lane, stops for 0.4 s every 2 s, turns round at its
+    /// lane's ends for 0.25 s, and reports its position as the client does (once a second while
+    /// moving, and at once in a new cell).
+    pub(crate) fn run_a_step(ts: &mut TestServer, runners: &mut [Runner]) {
+        let t = ts.seconds();
+        #[allow(clippy::cast_possible_truncation)]
+        let stride = RUN_SPEED * STEP as f32;
+        for r in runners.iter_mut() {
+            match r.doing {
+                Doing::Running => {
+                    r.y += if r.north { stride } else { -stride };
+                    if r.y >= r.hi || r.y <= r.lo {
+                        r.y = r.y.clamp(r.lo, r.hi);
+                        ts.send_game_action(r.client, &move_to_state(&r.here(ts), false, true));
+                        r.doing = Doing::Turning(t + 0.25);
                         r.last_report = t;
+                        continue;
                     }
-                    Doing::Turning(until) if t >= until => {
-                        r.north = !r.north;
-                        ts.send_game_action(r.client, &move_to_state(&r.here(), true, false));
-                        r.doing = Doing::Running;
+                    if t >= r.next_stop {
+                        ts.send_game_action(r.client, &move_to_state(&r.here(ts), false, false));
+                        r.doing = Doing::Stopped(t + 0.4);
+                        r.next_stop = t + 2.0;
                         r.last_report = t;
+                        continue;
                     }
-                    Doing::Stopped(_) | Doing::Turning(_) => {}
+                    let cell = r.here(ts).cell();
+                    if cell != r.cell || t - r.last_report >= 1.0 {
+                        ts.send_game_action(r.client, &autonomous_position(&r.here(ts), true));
+                        r.last_report = t;
+                        r.cell = cell;
+                    }
                 }
+                Doing::Stopped(until) if t >= until => {
+                    ts.send_game_action(r.client, &move_to_state(&r.here(ts), true, false));
+                    r.doing = Doing::Running;
+                    r.last_report = t;
+                }
+                Doing::Turning(until) if t >= until => {
+                    r.north = !r.north;
+                    ts.send_game_action(r.client, &move_to_state(&r.here(ts), true, false));
+                    r.doing = Doing::Running;
+                    r.last_report = t;
+                }
+                Doing::Stopped(_) | Doing::Turning(_) => {}
             }
         }
     }

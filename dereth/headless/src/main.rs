@@ -106,6 +106,9 @@ Script: one command per line, `#` starts a comment.
   position                        where the body stands
   settle <cap>                    frames until the body is out of portal space, shown and still
                                   (or cap seconds), then where it stands
+  track <secs> [<period>]         run secs at the wall clock's pace, writing every period
+                                  (default 0.1) the time and where the body and each
+                                  player of another world stand
   quit                            stop and shut the client down
   plugin load <dir or zip> | unload <id> | reload <id> | list | console <id>
   plugin wait <id> [<secs>]       wait for a plugin to connect of its own accord (with

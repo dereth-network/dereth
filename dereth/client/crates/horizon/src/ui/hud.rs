@@ -1540,7 +1540,7 @@ impl Hud {
         if let Some(l) = t.level {
             label = format!("Lv{l} {label}");
         }
-        p.text(&name, x, y - 26.0 * k, &label);
+        draw_name(p, &name, x, y - 26.0 * k, t.from_another_world, &label);
         let bar = Rect::new(x, y, w, 14.0 * k);
         if let Some((full, s)) = target_health(t) {
             let fill: Argb = match t.relation {
@@ -2269,7 +2269,7 @@ impl Hud {
             };
             let style = TextStyle::new(Family::Body, 14.0 * fade, with_alpha(colour, fade))
                 .edge(with_alpha(0xFF00_0000, fade));
-            let w = p.measure(&style, &plate.name);
+            let w = measure_name(p, &style, plate.from_another_world, &plate.name);
             // Standing on the top of the subject's body, a little clear of it.
             let (x, y) = (
                 plate.x - w / 2.0,
@@ -2277,7 +2277,7 @@ impl Hud {
             );
             let from = p.list.mark();
             let (tx, ty) = (x.round(), y.round());
-            p.text(&style, tx, ty, &plate.name);
+            draw_name(p, &style, tx, ty, plate.from_another_world, &plate.name);
             if plate.selected {
                 if let Some(marker) = p.piece(dereth_ui_kit::selection::ARROW_PIECE) {
                     // Over the middle of the name as it is drawn.
@@ -2348,6 +2348,60 @@ const RADAR_EASE_SECONDS: f32 = 0.08;
 
 /// How far a name's line stands clear of the top of the body it names, in layout units.
 pub const NAME_CLEARANCE: f32 = 4.0;
+
+/// How strongly the world half of a player of another world's name, `@world`, is drawn against
+/// the name itself: dimmer, so the name reads first and the world beside it.
+pub const WORLD_HALF_ALPHA: f32 = 0.55;
+
+/// The style the world half of a player of another world's name is drawn in: the name's own,
+/// dimmer.
+fn world_half(style: &TextStyle) -> TextStyle {
+    let mut dim = *style;
+    dim.colour = with_alpha(style.colour, WORLD_HALF_ALPHA);
+    dim.edge = style.edge.map(|e| with_alpha(e, WORLD_HALF_ALPHA));
+    dim
+}
+
+/// The two halves [`draw_name`] draws `name` in: a player of another world's
+/// (`from_another_world`) address, split before its world. `None` for any other name, which is
+/// drawn whole.
+fn name_halves(from_another_world: bool, name: &str) -> Option<(&str, &str)> {
+    if !from_another_world {
+        return None;
+    }
+    dereth_client_contract::options::other_worlds::split_address(name)
+}
+
+/// How wide [`draw_name`] draws `name`.
+fn measure_name(p: &Painter<'_>, style: &TextStyle, from_another_world: bool, name: &str) -> f32 {
+    match name_halves(from_another_world, name) {
+        Some((who, world)) => p.measure(style, who) + p.measure(&world_half(style), world),
+        None => p.measure(style, name),
+    }
+}
+
+/// Draw an object's shown name at `(x, y)` in `style`. The address of a player of another world
+/// (`from_another_world`) keeps both halves, the world (`@world`) drawn dimmer just after the
+/// name; any other object's name is drawn as it is. `name` may carry a prefix before the address,
+/// such as a level.
+fn draw_name(
+    p: &mut Painter<'_>,
+    style: &TextStyle,
+    x: f32,
+    y: f32,
+    from_another_world: bool,
+    name: &str,
+) {
+    match name_halves(from_another_world, name) {
+        Some((who, world)) => {
+            let w = p.text(style, x, y, who);
+            p.text(&world_half(style), x + w, y, world);
+        }
+        None => {
+            p.text(style, x, y, name);
+        }
+    }
+}
 
 /// A countdown the game reports now and then, run down every frame between its reports: `seen` is
 /// the last figure taken and when it was taken; a report that disagrees with the run-down figure

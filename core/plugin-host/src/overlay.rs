@@ -600,7 +600,7 @@ impl Overlays {
     #[must_use]
     pub fn resolve<'a>(
         places: &dyn Places,
-        player_id: Option<ObjectId>,
+        world: &dereth_client_model::World,
         markers: impl Iterator<Item = (&'a str, &'a BTreeMap<i64, Marker>)>,
     ) -> Self {
         let mut out = Self {
@@ -608,13 +608,16 @@ impl Overlays {
             markers: Vec::new(),
             time: 0.0,
         };
+        // Nothing marks one the player chose not to see.
+        let hidden = world.hidden_by_choice();
         for (plugin, ms) in markers {
             for (&id, m) in ms {
                 if m.kind == Kind::Nametags {
                     continue;
                 }
                 let place = |a: Option<Anchor>| match a {
-                    Some(Anchor::Object(o)) if Some(o) == player_id => places.player(),
+                    Some(Anchor::Object(o)) if Some(o) == world.player => places.player(),
+                    Some(Anchor::Object(o)) if hidden.contains(o) => None,
                     Some(Anchor::Object(o)) => places.object(o),
                     Some(Anchor::Place(p)) => Some(p),
                     None => None,

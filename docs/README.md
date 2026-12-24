@@ -167,6 +167,7 @@ copy it.
 | [network/04-text-rules.md](network/04-text-rules.md) — What every receiving world does to a remote line | network specification |
 | [network/05-hub.md](network/05-hub.md) — The hub: the registry and the router | network specification |
 | [network/06-conformance.md](network/06-conformance.md) — The checks every world and hub run | network specification |
+| [network/09-phasing.md](network/09-phasing.md) — Phasing, for the people who run it | network specification |
 
 ## The rule behind all of it
 

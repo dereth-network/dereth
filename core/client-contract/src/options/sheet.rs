@@ -980,6 +980,14 @@ const CLIENT_SHARED: [Heading; 5] = [
                     Int(10),
                 ),
             ),
+            noted(
+                crate::options::other_worlds::NOTE,
+                pref(
+                    crate::options::other_worlds::CAPTION,
+                    Value::Menu(crate::options::other_worlds::PLAYERS_OF_OTHER_WORLDS),
+                    Int(0),
+                ),
+            ),
             only(
                 Shown::Only(Interface::Classic),
                 pref(

@@ -63,7 +63,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::pick_geometry::{find_object, selection_ray, PickPart, PickPolygon};
+use crate::interaction::SearchReason;
+use crate::pick_geometry::{
+    find_object, find_object_through_other_worlds, selection_ray, PickPart, PickPolygon,
+};
 use dereth_assets::{Decode, GfxObj, Setup};
 use dereth_dat::{DbType, RetailDatStore};
 use dereth_primitives::shape::Plane;
@@ -305,6 +308,14 @@ pub trait PickScene {
     fn object_part_frames(&self, _id: ObjectId) -> Option<Vec<Frame>> {
         None
     }
+
+    /// Whether object `id`, which the ray meets at `at` in the space of [`Self::viewer`], is in
+    /// plain sight of the viewer: no wall, ground or shut door first. The sweep asks only where a
+    /// click would go on through a player of another world to `id`. True from a scene that has
+    /// nothing solid to look through.
+    fn in_plain_sight(&self, _id: ObjectId, _at: Vec3) -> bool {
+        true
+    }
 }
 
 impl WorldPicker {
@@ -478,6 +489,9 @@ impl WorldPicker {
     /// buffer, which is all [`PickScene::fov_y_rad`] wants; `viewport` is the render device's
     /// 3D-view rect, whose **width and height** are what
     /// field-of-view setup turns into `pick_ray`'s `tx`/`ty`, centering the ray on that rectangle.
+    ///
+    /// `reason` is what the pick is for. It decides nothing unless the ray meets a player of
+    /// another world first.
     pub fn draw_no_blit(
         &mut self,
         store: &RetailDatStore,
@@ -485,6 +499,7 @@ impl WorldPicker {
         objects: &crate::objects::ObjectStream,
         screen: (u32, u32),
         viewport: Viewport,
+        reason: SearchReason,
     ) -> Option<ObjectId> {
         let (px, py) = self.looking_for.take()?;
         let viewer = scene.viewer();
@@ -584,7 +599,9 @@ impl WorldPicker {
             // below prefers them over the memo's placement frame, exactly as
             // part drawing uses the positions written by the part-array update.
             let live = scene.object_part_frames(id);
-            held.push((id, g, frame, p.scale, live));
+            // What a player of another world holds is the player to a click.
+            let whose = objects.world.player_of_another_world(id).unwrap_or(id);
+            held.push((whose, g, frame, p.scale, live));
         }
 
         // **The local body.** The player's presence is in the table above (his
@@ -677,7 +694,25 @@ impl WorldPicker {
             }
         }
         self.stats.parts_swept += parts.len() as u64;
-        let data = find_object(viewer.origin, ray, &parts);
+        // A click goes through a player of another world to what the player sees behind. A thing
+        // dropped on one goes through to nothing it would be given or sold to: a player, a creature
+        // (an NPC among them) or a vendor.
+        let game = &objects.world;
+        let data = if game.players_of_other_worlds().is_empty() {
+            find_object(viewer.origin, ray, &parts)
+        } else {
+            let visitor = |id| game.is_player_of_another_world(id);
+            let reaches = |id, at| {
+                let given = reason == SearchReason::Drop
+                    && game.weenie(id).is_some_and(|w| {
+                        w.is_player()
+                            || w.is_creature()
+                            || w.pwd.bitfield & dereth_rules::weenie::bitfield::VENDOR != 0
+                    });
+                !given && scene.in_plain_sight(id, at)
+            };
+            find_object_through_other_worlds(viewer.origin, ray, &parts, &visitor, &reaches)
+        };
         let (id, index) = data.result();
         self.click_object_id = id;
         self.click_object_index = index;
@@ -1027,5 +1062,305 @@ mod tests {
                 assert_eq!(part.rest, want[i], "{did} part {i}");
             }
         }
+    }
+
+    /// A scene that draws the objects it names at the frames it names, from a viewer at the origin
+    /// looking north, with a wall before some of them.
+    struct Placed {
+        frames: std::collections::BTreeMap<ObjectId, Frame>,
+        walled: Vec<ObjectId>,
+    }
+
+    impl PickScene for Placed {
+        fn viewer(&self) -> Frame {
+            Frame::new(Vec3::ZERO, dereth_primitives::Quat::IDENTITY)
+        }
+        fn object_frame(&self, id: ObjectId) -> Option<Frame> {
+            self.frames.get(&id).copied()
+        }
+        fn fov_y_rad(&self, _: (u32, u32)) -> f32 {
+            45.0f32.to_radians()
+        }
+        fn in_plain_sight(&self, id: ObjectId, _: Vec3) -> bool {
+            !self.walled.contains(&id)
+        }
+    }
+
+    const HUMAN: u32 = 0x0200_0001;
+    const WEAPON: u32 = 0x0200_1713;
+    const RIGHT_HAND: u32 = 1;
+    const RIGHT_HAND_COMBAT: u32 = 1;
+    const PLAYER: u32 = dereth_rules::weenie::bitfield::PLAYER;
+    const ATTACKABLE: u32 = dereth_rules::weenie::bitfield::ATTACKABLE;
+
+    /// The create of object `id`, named `name` with the public description flags `bits`: a body
+    /// of `setup` standing in the world, or in the right hand of `holder` where it has one.
+    fn create(
+        id: ObjectId,
+        (name, bits): (&str, u32),
+        setup: u32,
+        holder: Option<ObjectId>,
+    ) -> dereth_protocol::objects::ObjectCreatePayload {
+        use dereth_protocol::types::{physicsdesc::flags, Frame, PhysicsDesc, PhysicsTimestamps};
+        let posed = (setup == WEAPON).then_some(RIGHT_HAND_COMBAT);
+        let placed = if holder.is_some() {
+            flags::PARENT
+        } else {
+            flags::POSITION
+        };
+        let frame = if posed.is_some() { flags::ANIMFRAME } else { 0 };
+        dereth_protocol::objects::ObjectCreatePayload {
+            id,
+            physicsdesc: PhysicsDesc {
+                bitfield: flags::SETUP | placed | frame,
+                setup_id: Some(setup),
+                animframe_id: posed,
+                parent: holder.map(|h| (h, RIGHT_HAND)),
+                position: holder
+                    .is_none()
+                    .then(|| dereth_protocol::types::PositionWire {
+                        objcell_id: 0xA9B4_0001,
+                        frame: Frame {
+                            origin: Vec3::new(10.0, 10.0, 50.0).into(),
+                            orientation: dereth_primitives::Quat::IDENTITY.into(),
+                        },
+                    }),
+                timestamps: PhysicsTimestamps {
+                    instance: 1,
+                    ..PhysicsTimestamps::default()
+                },
+                ..PhysicsDesc::default()
+            },
+            wdesc: dereth_protocol::types::PublicWeenieDesc {
+                name: name.into(),
+                bitfield: bits,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    /// What a click on the middle of the screen finds where the server made `creates` and the
+    /// scene draws `placed`, each at so many metres north of the viewer: a weapon with its part on
+    /// the ray, a person with their chest on it.
+    fn clicked(
+        store: &Arc<RetailDatStore>,
+        creates: Vec<dereth_protocol::objects::ObjectCreatePayload>,
+        placed: &[(ObjectId, f32)],
+    ) -> ObjectId {
+        picked(store, creates, placed, &[], SearchReason::Select)
+    }
+
+    /// [`clicked`], for whatever `reason` asks, where a wall stands before those in `walled`.
+    fn picked(
+        store: &Arc<RetailDatStore>,
+        creates: Vec<dereth_protocol::objects::ObjectCreatePayload>,
+        placed: &[(ObjectId, f32)],
+        walled: &[ObjectId],
+        reason: SearchReason,
+    ) -> ObjectId {
+        let screen = (800u32, 600u32);
+        let viewport = Viewport {
+            x: 0,
+            y: 0,
+            width: screen.0,
+            height: screen.1,
+        };
+        let mut picker = WorldPicker::new();
+        let middle = {
+            let g = picker
+                .setup_geometry(store, WEAPON, RIGHT_HAND_COMBAT)
+                .expect("the weapon has pick geometry");
+            let part = &g.parts[0];
+            dereth_primitives::frame::localtoglobal(&part.rest, part.drawing_sphere.0)
+        };
+        let mut objects = crate::objects::ObjectStream::with_store(Arc::clone(store));
+        for create in creates {
+            objects.apply_event(
+                &dereth_client_net::client_session::SessionEvent::WorldObject {
+                    opcode: dereth_protocol::Opcode::ITEM_CREATE_OBJECT,
+                    body: dereth_protocol::write_body(&dereth_protocol::objects::ItemCreateObject(
+                        create,
+                    ))
+                    .expect("encode"),
+                },
+                dereth_primitives::LocalTime(1.0),
+            );
+        }
+        objects.world.update_visible_object_list();
+        let scene = Placed {
+            walled: walled.to_vec(),
+            frames: placed
+                .iter()
+                .map(|(id, north)| {
+                    let presence = objects.presence(*id).expect("made");
+                    let at = if presence.setup_id == Some(DataId(HUMAN)) {
+                        Vec3::new(0.0, *north, -1.2)
+                    } else {
+                        Vec3::new(-middle.x, north - middle.y, -middle.z)
+                    };
+                    let frame = Frame::new(at, dereth_primitives::Quat::IDENTITY);
+                    (*id, frame)
+                })
+                .collect(),
+        };
+        assert!(picker.find_object(400, 300, viewport));
+        picker
+            .draw_no_blit(store, &scene, &objects, screen, viewport, reason)
+            .expect("a click was asked for")
+    }
+
+    /// The retail dats, which hold the bodies clicked on.
+    fn dats() -> Arc<RetailDatStore> {
+        Arc::new(dereth_dat::testing::open_store().unwrap_or_else(|| {
+            panic!(
+                "the retail dats are this test's oracle and they are not under {}",
+                dereth_dat::testing::dat_dir().display()
+            )
+        }))
+    }
+
+    /// A click on what a player of another world holds is one on them: it goes through to the
+    /// creature behind it, and with nobody behind it is theirs. The same weapon in the hand of a
+    /// person of this world takes the click, and so does one in the hand of a monster the server
+    /// numbers in the same block.
+    ///
+    /// Behaviour: presentation.other-worlds.what-they-hold-is-drawn-and-chosen-as-they-are
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_click_goes_through_a_weapon_a_player_of_another_world_holds() {
+        const HOLDER: ObjectId = ObjectId(0x6000_0004);
+        const HELD: ObjectId = ObjectId(0x6F00_0004);
+        const CREATURE: ObjectId = ObjectId(0x8000_0004);
+        let store = dats();
+        let click = |holder: ObjectId, described: (&str, u32), placed: &[(ObjectId, f32)]| {
+            let creates = vec![
+                create(holder, described, HUMAN, None),
+                create(HELD, ("Sword", 0), WEAPON, Some(holder)),
+                create(CREATURE, ("Drudge Prowler", ATTACKABLE), WEAPON, None),
+            ];
+            clicked(&store, creates, placed)
+        };
+        let visitor = ("Bob@coldeve", PLAYER);
+        for (behind, found) in [
+            (vec![(CREATURE, 6.0)], CREATURE),
+            (vec![(HOLDER, 6.0)], HOLDER),
+            (vec![], HOLDER),
+        ] {
+            let mut placed = vec![(HELD, 3.0)];
+            placed.extend(behind);
+            assert_eq!(click(HOLDER, visitor, &placed), found, "{placed:?}");
+        }
+        let in_front = [(HELD, 3.0), (CREATURE, 6.0)];
+        let local = ObjectId(0x5000_0004);
+        assert_eq!(click(local, ("Ann", PLAYER), &in_front), HELD, "Ann's");
+        let monster = ("Drudge Slinker", ATTACKABLE);
+        assert_eq!(click(HOLDER, monster, &in_front), HELD, "a monster's");
+    }
+
+    /// A thing dropped on a player of another world, or on what they hold, goes to nothing standing
+    /// behind that it would be given or sold to, a player, a creature or a vendor: it is theirs. It
+    /// goes through to anything else behind, as a click does, and one dropped on a player in front
+    /// of them is that player's.
+    ///
+    /// Behaviour: presentation.other-worlds.a-thing-dropped-on-one-goes-to-no-player-behind
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_thing_dropped_on_a_player_of_another_world_goes_to_nothing_behind_that_would_take_it() {
+        const VISITOR: ObjectId = ObjectId(0x6000_0004);
+        const HELD: ObjectId = ObjectId(0x6F00_0004);
+        const ANN: ObjectId = ObjectId(0x5000_0004);
+        const SMITH: ObjectId = ObjectId(0x8000_0004);
+        const SELLER: ObjectId = ObjectId(0x8000_0005);
+        const STATUE: ObjectId = ObjectId(0x8000_0006);
+        let store = dats();
+        let pick = |placed: &[(ObjectId, f32)], reason| {
+            let mut npc = create(SMITH, ("Smith", 0), HUMAN, None);
+            npc.wdesc.obj_type = dereth_rules::weenie::item_type::CREATURE;
+            let vendor = dereth_rules::weenie::bitfield::VENDOR;
+            let creates = vec![
+                create(VISITOR, ("Bob@coldeve", PLAYER), HUMAN, None),
+                create(HELD, ("Sword", 0), WEAPON, Some(VISITOR)),
+                create(ANN, ("Ann", PLAYER), HUMAN, None),
+                npc,
+                create(SELLER, ("Seller", vendor), HUMAN, None),
+                create(STATUE, ("Statue", 0), HUMAN, None),
+            ];
+            picked(&store, creates, placed, &[], reason)
+        };
+        for before in [VISITOR, HELD] {
+            let ann = [(before, 3.0), (ANN, 6.0)];
+            assert_eq!(pick(&ann, SearchReason::Drop), VISITOR, "{before:?}");
+            assert_eq!(pick(&ann, SearchReason::Select), ANN, "{before:?}");
+            for given in [SMITH, SELLER] {
+                let behind = [(before, 3.0), (given, 6.0)];
+                assert_eq!(pick(&behind, SearchReason::Drop), VISITOR, "{given:?}");
+                assert_eq!(pick(&behind, SearchReason::Select), given, "{given:?}");
+            }
+            let statue = [(before, 3.0), (STATUE, 6.0)];
+            assert_eq!(pick(&statue, SearchReason::Drop), STATUE, "{before:?}");
+        }
+        let in_front = [(ANN, 3.0), (VISITOR, 6.0)];
+        assert_eq!(pick(&in_front, SearchReason::Drop), ANN);
+    }
+
+    /// A click on a player of another world is theirs where a wall hides whoever is behind them,
+    /// and goes through where nothing does. One on somebody else is never asked about.
+    ///
+    /// Behaviour: presentation.other-worlds.a-click-goes-through-them-to-what-is-behind
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_click_goes_through_a_player_of_another_world_to_nobody_behind_a_wall() {
+        const VISITOR: ObjectId = ObjectId(0x6000_0004);
+        const CREATURE: ObjectId = ObjectId(0x8000_0004);
+        let store = dats();
+        let pick = |placed: &[(ObjectId, f32)], walled: &[ObjectId]| {
+            let creates = vec![
+                create(VISITOR, ("Bob@coldeve", PLAYER), HUMAN, None),
+                create(CREATURE, ("Drudge Prowler", ATTACKABLE), HUMAN, None),
+            ];
+            picked(&store, creates, placed, walled, SearchReason::Select)
+        };
+        let behind = [(VISITOR, 3.0), (CREATURE, 6.0)];
+        assert_eq!(pick(&behind, &[CREATURE]), VISITOR, "behind a wall");
+        assert_eq!(pick(&behind, &[]), CREATURE);
+        assert_eq!(pick(&[(CREATURE, 3.0)], &[CREATURE]), CREATURE, "alone");
+    }
+
+    /// A monster a server numbers in the network's block takes the click on it as any monster
+    /// does, in front of another and in front of a player of another world.
+    ///
+    /// Behaviour: presentation.other-worlds.one-is-told-by-its-id-its-player-flag-and-its-address-together
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_click_on_a_monster_under_a_stand_in_id_finds_it_before_what_is_behind() {
+        const VISITOR: ObjectId = ObjectId(0x6000_0001);
+        const MONSTER: ObjectId = ObjectId(0x6000_0002);
+        const BEHIND: ObjectId = ObjectId(0x8000_0004);
+        let store = dats();
+        let click = |placed: &[(ObjectId, f32)]| {
+            let creates = vec![
+                create(VISITOR, ("Bob@coldeve", PLAYER), HUMAN, None),
+                create(MONSTER, ("Drudge Prowler", ATTACKABLE), HUMAN, None),
+                create(BEHIND, ("Drudge Slinker", ATTACKABLE), HUMAN, None),
+            ];
+            clicked(&store, creates, placed)
+        };
+        assert_eq!(click(&[(MONSTER, 3.0), (BEHIND, 6.0)]), MONSTER);
+        assert_eq!(click(&[(MONSTER, 3.0), (VISITOR, 6.0)]), MONSTER);
+        assert_eq!(click(&[(VISITOR, 3.0), (MONSTER, 6.0)]), MONSTER, "through");
+        assert_eq!(click(&[(VISITOR, 3.0)]), VISITOR);
     }
 }

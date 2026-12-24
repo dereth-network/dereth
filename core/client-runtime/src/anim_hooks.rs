@@ -34,6 +34,11 @@ pub trait HookObject: AsObjectSim {
     /// The object sound table a `SoundTable` hook resolves its
     /// `SoundType` against.
     fn sound_table(&self) -> Option<DataId>;
+    /// Whether the sounds this object's animations make reach the player: every object's do,
+    /// except one this client keeps out of the picture by the player's choice.
+    fn heard(&self) -> bool {
+        true
+    }
 }
 
 /// Where the drain puts the sound hooks it cannot play itself.
@@ -263,6 +268,7 @@ fn execute_anim_hooks<S: HookObject, K: HookSounds>(
         for o in objects.values_mut() {
             let at = o.sound_origin();
             let table = o.sound_table();
+            let heard = o.heard();
             for e in o.sim_mut().driver.borrow_mut().take_events() {
                 match e {
                     dereth_animation::AnimEvent::PlaySound {
@@ -271,10 +277,12 @@ fn execute_anim_hooks<S: HookObject, K: HookSounds>(
                         priority,
                         probability,
                     } => {
-                        sounds.wave(gid, at, volume, priority, probability);
+                        if heard {
+                            sounds.wave(gid, at, volume, priority, probability);
+                        }
                     }
                     dereth_animation::AnimEvent::PlaySoundType { kind } => {
-                        if let Some(table) = table {
+                        if let Some(table) = table.filter(|_| heard) {
                             sounds.table(table, kind.0, at);
                         }
                     }
@@ -318,6 +326,7 @@ fn execute_anim_hooks<S: HookObject, K: HookSounds>(
     for (id, o) in objects.iter_mut() {
         let at = o.sound_origin();
         let table = o.sound_table();
+        let heard = o.heard();
         let h = c.world.by_object_id(*id);
         for e in o.sim_mut().driver.borrow_mut().take_events() {
             match e {
@@ -327,18 +336,17 @@ fn execute_anim_hooks<S: HookObject, K: HookSounds>(
                     priority,
                     probability,
                 } => {
-                    sounds.wave(gid, at, volume, priority, probability);
-                }
-                dereth_animation::AnimEvent::PlaySoundType { kind } => {
-                    if let Some(table) = table {
-                        sounds.table(table, kind.0, at);
-                    } else {
-                        tracing::debug!(
-                            "sound type {} on {id:?}, which has no sound table",
-                            kind.0
-                        );
+                    if heard {
+                        sounds.wave(gid, at, volume, priority, probability);
                     }
                 }
+                dereth_animation::AnimEvent::PlaySoundType { kind } => match table {
+                    Some(table) if heard => sounds.table(table, kind.0, at),
+                    Some(_) => {}
+                    None => {
+                        tracing::debug!("sound type {} on {id:?}, which has no sound table", kind.0)
+                    }
+                },
                 other => deferred.push((h, other)),
             }
         }

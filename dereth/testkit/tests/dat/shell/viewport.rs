@@ -112,7 +112,14 @@ fn what_is_found_at(
     if !pick.find_object(at.0, at.1, viewport) {
         return None;
     }
-    pick.draw_no_blit(store, view, objects, VIEW_WINDOW, viewport)
+    pick.draw_no_blit(
+        store,
+        view,
+        objects,
+        VIEW_WINDOW,
+        viewport,
+        dereth_client_runtime::interaction::SearchReason::Select,
+    )
 }
 
 // =============================================================================================

@@ -301,8 +301,8 @@ oldguard@channel tells you, "Bob@coldeve: I am!"
 - **A remote character.** `/squelch Bob@coldeve` (the client sends
   `Communication_ModifyCharacterSquelch`, `0x0058`, with the name and id 0) squelches a remote
   character for the one local character; a stand-in id squelches the same way. Its tells, room lines
-  and invitations are not shown to that character; its sender sees what the world shows a sender
-  squelched locally. A remote squelch covers every channel, whatever the message type the client
+  and invitations are not shown to that character, nor, where the world phases, its phantom and its
+  local lines (section 11); its sender sees what the world shows a sender squelched locally. A remote squelch covers every channel, whatever the message type the client
   sent, and does not appear in the client's own squelch list. A character squelches at most 100
   remote characters and channels (past that: *You squelch 100 characters on other worlds already.
   Unsquelch one first.*).
@@ -319,7 +319,9 @@ oldguard@channel tells you, "Bob@coldeve: I am!"
   and is no longer watched, its watches are kept but told nothing, and its characters show offline
   here (status rows, without the lines). Lifting a block gives back what it took away: every
   watcher and every friend it covered is shown what it may see now, and the friends it covered are
-  watched again.
+  watched again. Where the world phases, a block of a whole world keeps the two worlds' phantoms
+  apart both ways, and a block of one character hides that character's phantom here, and what it
+  says (section 11).
 
 ## 6. Commands
 
@@ -338,6 +340,7 @@ the world as `Communication_Talk` (`0x0015`), rewriting `/` to `@`, so `/dn on` 
 | `@dn friends add <Name@world>`, `@dn friends remove <Name@world>` | any player | a remote friend, exactly as `@friends add` and removing the row in the friends panel do (section 2); for a linked character, a person friend (section 9) |
 | `@dng <text>`, `@dn global <text>` | any player on the network | a line in the Global room (section 3) |
 | `@dn squelch <world>`, `@dn unsquelch <world>` | any player | a whole world (section 5) |
+| `@dn phase`, `@dn phase on`, `@dn phase off` | any player, whether or not the world phases (the help lists them where it does) | whether the character sees and hears players of other worlds where it stands and is seen and heard by them, or turns that on or off (section 11) |
 | `@dn channel ...` | any player | channels (section 4) |
 | `@dn link` | any player | a one-time link that links this character to the player's Discord account (section 9) |
 | `@dn unlink` | any player | unlinks this character |
@@ -345,6 +348,7 @@ the world as `Communication_Talk` (`0x0015`), rewriting `/` to `@`, so `/dn on` 
 | `@dn admin block <x>`, `@dn admin unblock <x>` | the operator (Sentinel and above, and the server console) | the operator's blocks (section 5) |
 | `@dn admin block`, `@dn admin unblock` | the operator (Sentinel and above, and the server console) | with nothing after them: the blocks and the world's link to the network |
 | `@dn admin global`, `@dn admin global <general\|trade\|lfg\|roleplay\|off>` | the operator (Sentinel and above, and the server console) | where the world carries the Global room (section 3); with a room, asks the hub to carry it there, or nowhere (below) |
+| `@dn admin phase`, `@dn admin phase on`, `@dn admin phase off` | the operator (Sentinel and above, and the server console) | how phasing stands, or turns it on or off at once (section 11) |
 | `@dn verify <token>` | the operator (Admin, and the server console, as `dn verify <token>`) | proves to the hub that this world is the one its operator registered or claimed, and that it answers at its registered address: the world sends the token to the hub with its key, and answers the challenge the hub sends its game port (below), never waiting on the answer, and shows it when it comes |
 
 **Help.** `@dn help` shows one line for each of the player's commands: the command, ` - ` and what
@@ -367,12 +371,12 @@ friends commands and friends panel keep working for remote friends too.
 
 | typed | the world shows |
 |---|---|
-| `@dn on` | *You are on the Dereth Network as Ann@frost. Anyone on the network can see when you are online, send you tells and find your profile in its directory. Type @dn help for the commands.* and *Your profile shows your level, skills, allegiance and more, and changes as you play. Type @dn off to leave the network.* |
+| `@dn on` | *You are on the Dereth Network as Ann@frost. Anyone on the network can see when you are online, send you tells and find your profile in its directory. Type @dn help for the commands.* and *Your profile shows your level, skills, allegiance and more, and changes as you play. Type @dn off to leave the network.*, and on a world that phases, for a character whose player has not turned phasing off, the line of section 11 that tells it of phasing |
 | `@dn on`, already on | *You are on the Dereth Network already, as Ann@frost.* |
 | `@dn on`, a name holding `@` | *This character's name cannot be a network address, so it cannot join the Dereth Network.* |
 | `@dn off` | *You are off the Dereth Network. Nobody on another world can see you or tell you, and your profile is out of its directory.*, and for a linked character *This character's link to your Discord account is paused until you type @dn on.* |
 | `@dn off`, already off | *You are not on the Dereth Network.* |
-| `@dn`, on | *You are on the Dereth Network as Ann@frost. The hub is connected. You have 2 friends on other worlds. This character is linked to a Discord account.* (the hub *connecting* or *not connected*; *You have no friends on other worlds.*, *1 friend*; the last sentence only when linked), then *Your directory page: <url>* when the hub has named one |
+| `@dn`, on | *You are on the Dereth Network as Ann@frost. The hub is connected. You have 2 friends on other worlds. This character is linked to a Discord account.* (the hub *connecting* or *not connected*; *You have no friends on other worlds.*, *1 friend*; the last sentence only when linked), on a world that phases whether it sees players of other worlds (section 11), then *Your directory page: <url>* when the hub has named one |
 | `@dn`, off | *You are not on the Dereth Network. Type @dn on to join it as Ann@frost.* |
 | any `@dn` command, the network off for the world | *This world is not on the Dereth Network.* |
 | `@dn admin block`, `@dn admin unblock` | *This world is on the Dereth Network as frost. The hub is connected. 12 worlds are online. 0 messages are waiting for the hub. The Global room is carried in Roleplay. Rooms mirrored into Discord: none.* and *Blocked: coldeve, Mal@dreamweave.* or *Nothing is blocked.* |
@@ -432,11 +436,14 @@ so; its operator verifies it with a page on its host, or asks the hub's operator
 
 ## 7. What a world keeps
 
-Its stand-in ids (never reused, a crash included), each character's setting, remote friends and
-remote squelches, the operator's blocks, the directory's listings (section 10): each listed
-character's latest profile, which it lists an away character with, and the listings it owes the
-hub, with the keys its allegiances are listed under, and the rooms its hub last told it (section
-3) — and nothing else: no message, no presence history, nothing of persons. Codes, links and
+Its stand-in ids (never reused, a crash included), each character's settings (on the network, and
+phasing, with whether it was told of phasing), remote friends and remote squelches, the operator's
+blocks and whether its operator switched phasing off (section 11), the directory's listings
+(section 10): each listed character's latest profile, which it lists an away character with, and
+the listings it owes the hub, with the keys its allegiances are listed under, and the rooms its hub
+last told it (section 3) — and nothing else: no message, no presence history, nothing of persons,
+nothing of phantoms (it holds each, with what its world shares of it, in memory while it shows it,
+and a line of one only while it shows it, section 11). Codes, links and
 person friends are the hub's; a linked character's friends are its person friends, and the
 characters they list are held only while the character is online, and a world that stops, a crash
 included, drops any it saved when it starts again.
@@ -455,12 +462,20 @@ such names must stay off the network.
 Another world is run by someone else, and the receiving world never trusts it:
 
 - **Stand-in ids** are given only for a line actually shown (a tell delivered, a room line some
-  local player hears, a channel line shown) or a character a person view lists (section 9); a
-  remote world may cause at most 200 new ones at once, then 200 an hour, counting the characters
-  of that world a person view names, and an identity past that is not shown (its tell is answered
-  `rate_limited`; a person view's character is not listed until a later view names it).
-  Once every id in the block is given, no new correspondent is shown at all, never under another's
-  id (its tell is answered `offline`).
+  local player hears, a channel line shown), a character a person view lists (section 9) or a
+  phantom shown (section 11); a remote world may cause at most 200 new ones at once, then 200 an
+  hour, counting the characters of that world a person view names, and an identity past that is not
+  shown (its tell is answered `rate_limited`; a person view's character is not listed until a later
+  view names it). Its phantoms have an allowance of their own, 1,000 at once and then 1,000 an hour
+  (section 11), so that a crowd met in the street never keeps a tell from arriving.
+  A local player's friends and squelches that would give a remote character an id of its own (its
+  first, or one in place of an id only phasing gave) are held to the pace of its tells, so that no
+  player adding and removing names without end uses the block up; one past it is told *You are
+  sending to the Dereth Network too quickly.* A phantom's id that a name then meets (a friend, a
+  squelch, a tell, a line or a person view) is not handed out: the character gets an id of its own
+  from then on, so that an id given in order tells nobody when it was first shown. Once every id in
+  the block is given, no new correspondent is shown at all, never under another's id (its tell is
+  answered `offline`), which the log says at most once a minute.
 - **Its pace.** A world holds each other world to the hub's per-world limits itself as well: its
   room lines to `room_lines_per_world`, and its tells to any one local character to
   `tells_per_recipient` (those over it answered `rate_limited`), so a hub that does not enforce
@@ -475,6 +490,10 @@ Another world is run by someone else, and the receiving world never trusts it:
   and **squelched worlds** at most 50 (section 5).
 - **Presence** is kept only for a remote character a local one lists, and only while that local
   character is online, and shown at the pace section 2 gives.
+- **Phantoms**: the world holds at most 2,000 characters of other worlds at once, and shows each
+  player at most its share (section 11); what comes of one more is dropped. It brings what another
+  world says within what a player can be, takes states and lines a little over the hub's paces and no
+  faster, and sends a phantom's moves to a player no faster than its states come (section 11).
 - **Watchers** are capped as section 2 says, and another world's watches held to its share.
 - **Its own link**: watches and presence answers wait behind everything else, at most 2,000 deep,
   and go a world at a time in turn, to each world at most at nine tenths of its share. A newer one
@@ -672,3 +691,464 @@ section 6).
 
 A character that was on the network with Listed off under an earlier version is listed at its next
 login, since being on the network is being listed.
+
+## 11. Phasing
+
+On a world whose operator turns phasing on, a player on the network sees the characters of other
+phasing worlds who stand where they stand, at the same place in this world, and hears what they say
+aloud there; and is seen and heard in theirs ([02](02-link-protocol.md) section 11). Each is a
+**phantom**: it moves and animates as its character does, plays the effects its world plays on it
+and says what its character says, but nothing can touch it. To the client it is an ordinary player,
+sent with the messages the world sends for any player, so the final retail client shows it with
+nothing new.
+
+### Taking part
+
+- **The operator** turns phasing on for the world (Empyrean: `[federation] phasing`; the ACE mod:
+  `Phasing`); it is off otherwise. `@dn admin phase off`, or `dn admin phase off` at the console,
+  stops it at once, without a restart, and keeps it off through restarts until `@dn admin phase on`.
+  `@dn admin phase` says how it stands: the worlds it phases with now and how many are seen there and
+  here, or why it is off.
+- **Every character on the network takes part** while its world phases, unless its player types
+  `@dn phase off` ([01](01-addresses-and-settings.md) section 2): it sees and hears phantoms, and is
+  seen and heard as one. `@dn phase on` and `@dn phase off` are taken at any time, whether or not the
+  world phases, the character is on the network or the hub is there, and kept.
+- **It is told first.** Before anything of a character goes to another world, its player has been
+  told of phasing once, with the line below: with the answer to `@dn on` where the world phases, or
+  at its next login, or as soon as the world phases while it is in it. The world remembers that it
+  told it.
+
+  *Players of other worlds who stand where you stand can see you and hear what you say aloud, and you
+  can see and hear them. Some you can't see may hear you too. Type @dn phase off to stay out of it.*
+- **Seen only as its own world shows it.** A character is seen and heard elsewhere only while it
+  stands in its own world as the players around it see it: not between places (portal space, a
+  login), not cloaked (nor disguised as a creature, which other worlds would show as the player it
+  is), hidden or made invisible, and not appearing offline. One rule decides for its
+  look, its states and its lines. A character appearing offline still sees and hears phantoms; so does
+  one its world hides, but only where somebody its world does show stands near, since the view (below)
+  never asks for a place on its account.
+- **Places kept out.** An operator may keep places of the world out of phasing (Empyrean:
+  `[federation] phasing_off_blocks`; the ACE mod: `PhasingOffBlocks`), a player-killer arena or a
+  quest's lair, say: a character standing in one of those blocks neither sees phantoms nor is seen,
+  and the view does not name the block.
+- **Houses are private.** The cells the game keeps to those a house admits, a house's rooms and
+  the yard of a larger house, are kept out the same way, whatever the house's owner allows: a
+  character standing in one neither sees phantoms nor is seen, and the view names nothing on its
+  account; a phantom whose state puts it in one is not shown.
+- **The view** ([02](02-link-protocol.md) section 11) is every block the characters that take part
+  can see, but for those its world hides (cloaked or disguised, hidden or made invisible; one between places is
+  not), whom a block asked for would give away; it names in `blocked` each world its operator blocks
+  wholly (section 5). When they see more than the 2,000 blocks a view may name, those that players
+  stand in come first, and the log says so at most once an hour. It is worked out at most every
+  quarter second and sent at most once a second.
+- **Squelches and blocks** (section 5). A player is not shown the phantom of a character it squelches,
+  nor any of a world it squelches, and hears nothing they say; they still see and hear it, as a
+  squelched player does in the game, and the answer to `@dn squelch <world>` says so. A world the
+  operator blocks wholly sees nothing of this world's characters, and they nothing of it, through the
+  hub. A character the operator blocks alone is shown to and heard by nobody here; but the hub hands
+  places to worlds, never to characters, so its world is still handed this world's characters: an
+  operator who wants none of them to reach it blocks its whole world, as the answer to the block says.
+
+### What a world says of its own characters
+
+Each state a world sends of its own character is what the players around it see of it:
+
+- **Its place and heading** are, on a world that moves its players' bodies itself between their
+  clients' reports (Empyrean, unless its operator turned that off), where it has the body now, with
+  nothing for its `age`; on one that knows only what a client reports (the ACE mod's), where the client
+  last said the character stands, its `age` the time since. A place the client has just given, which
+  the world has not moved the body to yet, comes before either, so that a state that goes as the
+  motion changes carries the place and heading of that very change; so do the place a jump left from
+  and the place it landed at. A client's word is taken only within 20 meters of where the world has the
+  character; farther off it is no place the character can be in, and the world's own is sent.
+- **Its motion** is the one the world last showed the players around it, from every message of the
+  character's own motion it sends them (its client's movement, a stance, an emote, a cast's windups
+  and gesture): a forward command the body holds (moving, or a gesture played for its length) is the
+  motion's forward; one that is an action (an emote, a windup) goes, with the actions the message
+  lists, as the actions the state begins, never as its forward too. While the world itself moves the
+  character (a move to an object or a place), after a teleport, and while it runs against something
+  ([02](02-link-protocol.md) section 11), it stands, in its stance.
+- **On the ground** it is, unless it jumped or its client's latest position or movement message says
+  it has no contact with the ground: it falls until one says it has. One its world has just put
+  somewhere (a login, a portal, a lifestone) stands there, though its client has said nothing yet.
+- **A jump** is at the place the client's jump says it left the ground from. It is in the air until
+  its client says it stands on the ground again (a position or a movement message saying it has
+  contact), and the state that lands it is at that place; when its client says nothing of it, it lands
+  once the time its velocity keeps it up has passed and half a second more with the world having it on
+  the ground again (Empyrean: its body on walkable ground; the ACE mod: no longer jumping), or 2
+  seconds more in any case, at the place it left from carried by its velocity across for that time, at
+  the height it left from. The world keeps this of every character that takes part, watched or not, so
+  that one another world comes to watch is in the air only while it is.
+- **Put somewhere else** (a portal, a recall, a lifestone, an operator's teleport), it is gone at
+  once, and published anew once it is where it arrived, standing there: whatever it was doing is over.
+- **What it holds** (`phase.held`) is the items the players around it see in its hands, each as they
+  see it: where and how it is held, its setup, its look and scale, how translucent it is, and its
+  name, cut to the title rules (its hidden characters and angle brackets left out, at most 64
+  characters); an item that cannot be carried within the bounds is left out. It goes after the look
+  when the character holds anything, and again within a quarter second of an item being wielded or put
+  away, with no items once it holds nothing.
+- **Its look** goes again as soon as the world shows the players around it a new one. Its look, its
+  details and what it holds are otherwise looked at again every 10 seconds, a few characters at a
+  time, so that no pass of the world does many.
+- **What it says.** Its lines aloud, its text emotes and its soul emotes go to the hub as it speaks,
+  under the world's own rules for local chat (a gagged character says nothing), the text as said, cut
+  to 255 characters: never a command, a spell's words, or anything said in a room, a channel or a
+  tell.
+- **When phasing stops**, the world forgets all of this, and tells it afresh, as it is by then, once
+  phasing starts again.
+
+### What a player is shown
+
+For each phantom within sight of a player that takes part (as the world decides sight for any player),
+the world sends that player what it sends for another player:
+
+- **`Item_CreateObject`** (`0xF745`) when the phantom comes into sight, where its state places it
+  (while it moves, where its character is by now, below), with:
+  - its object id the character's stand-in id ([01](01-addresses-and-settings.md) section 4), the
+    same for every player, so that a player who clicks its name and replies, or selects it and tells
+    it, tells the character on its world (section 1), and a squelch of the id squelches the character;
+  - its name its address (`Ann@frost`), so that its world always shows;
+  - its look as its world sent it, of the ids this world's files have, and no larger than a player's.
+    A setup or a motion table they lack, or a body any part of which would reach farther than 5.5
+    meters from where it stands, makes the phantom wear a plain look of the world's own (the plain
+    human, at its own size); any other id they lack is left out; and a scale is brought within 0.5 to
+    2. Its table of physics effects and its sound table, where this world's files have them, are how
+    its effects and sounds play (below);
+  - **ethereal**, ignoring collisions and lit: nothing collides with it, a player walks through it,
+    and the client offers no attack on it; but it stands on this world's ground and its roofs, is
+    stopped by its walls, and steps up and down as a body steps;
+  - **falling** where nothing holds it up, and **held at an edge** deeper than a step, along which its
+    motion slides it (gravity and edge-slide in its physics state), as any player is: it flies and
+    comes down as a player does, and does not run off the edge its character stopped at a moment
+    before. Only on ground too steep to walk here does it not fall, since a falling body slides down
+    such ground, whatever else it is: there it stands where it is put. As it comes onto such ground, or
+    off it, **`Item_SetState`** (`0xF74B`) without gravity, or with it, goes before the rest of what
+    that state brings;
+  - described as a player (`Player`) that cannot be picked up (`Stuck`), as any player is;
+  - **never a player killer's mark** (player killer, player killer lite or free for all), whatever its
+    character is, so that it is never attackable and the keys that pick a monster or a target to fight
+    pass it by;
+  - as translucent as the operator chooses (Empyrean: `[federation] phasing_translucency`; the ACE
+    mod: `PhasingTranslucency`; from 0, solid, the default, to 1, unseen), through the object's own
+    translucency, which the client draws;
+  - its radar blip in the color the operator chooses (Empyrean: `[federation] phasing_radar_color`;
+    the ACE mod: `PhasingRadarColor`; one of the radar's ten colors, 1 to 10), green (7) by default:
+    the final client colors nothing else green;
+  - an instance stamp newer than any the client had under that id, so that a client that still holds
+    an older body of it (a server started again, say) takes the new one.
+- **Standing as it is created.** The final client sets up each object it creates as a body that falls
+  and has not met the ground, and plays the create's motion on it as such a body plays any motion
+  (falling) before it takes the create's physics state; a body that falls plays its motion again when
+  it meets the ground, one that does not never does, and would fall in place until its next motion. So
+  a phantom, created falling as any player is, needs nothing more: it meets the ground where it is put,
+  or, in the air, as its fall ends, and takes its motion there. One created on ground too steep to walk
+  here, which does not fall, is sent `Movement_SetObjectMovement` with its motion, without the actions
+  its state began, right after its create and what it holds. So it is with every create.
+- **Effects and sounds.** **`Effects_PlayScriptType`** (`0xF755`) for each effect a state brings, with
+  its type and intensity, and **`Effects_SoundEvent`** (`0xF750`) for each sound, with its type and
+  volume, in order, on the phantom, each intensity and volume brought within 0 to 1: the client plays
+  each through the phantom's own table of physics effects or sound table, so a phantom whose look names
+  none this world's files have plays none. A phantom shown after the moment an effect began plays
+  nothing of it.
+- **A fade.** Some of them make a body fade from sight in the client, for good: the effects `Destroy`,
+  `Hide` and `Hidden` (89, 116 and 118) and the one-shot motion that enters a portal. They play, and a
+  phantom that is still there 5 seconds later is created afresh, so that it never stays unseen; unless
+  the effect that brings a body back (`UnHide`, 117) came first.
+- **`Item_DeleteObject`** (`0xF747`) of what it holds, then of the phantom, when it goes: the hub says
+  so, its world goes offline, the link goes, nothing is heard of it for 60 seconds, its place is one
+  this world shows it nowhere at (below), the player squelches it, turns phasing off or goes off the
+  network, it is beyond the blocks around the player's, or it has been out of the player's sight within
+  them for 21 seconds, sooner than a client lets an object go by itself (25 seconds), so that its delete
+  never comes after the client has let the phantom go. A client that asks for a phantom it holds again
+  (`Object_SendForceObjdesc`, `0xF6EA`), as a client does for an object it lacks, is created it again
+  where it stands by now, with what it holds and no delete first, at most once in five seconds.
+- **Created afresh.** A phantom whose shape changes (its setup, motion table, sound or effects table,
+  or scale) is deleted and created again as a new object, with what it holds, where its character is by
+  now, at most once in 5 seconds: a change sooner waits. One in the air flies on, and is created afresh
+  once it has landed. A change of its colors, textures or parts alone is an `Item_ObjDescEvent`
+  (`0xF625`).
+
+**How many.** A player is shown at most a number of phantoms at once (Empyrean: `[federation]
+phasing_most`; the ACE mod: `PhasingMost`; 30 unless set), the nearest first. One the client holds
+already counts as 5 meters nearer than it is, so that two about as far off never take turns, and the
+one its player has selected never goes to make room. Each player's sight is brought up to date every
+quarter second, a few players at a time.
+
+### Where a phantom stands
+
+A phantom stands at its place in its block, at its character's own height wherever this world has
+something to stand on there, and never below this world's ground. Where that is is worked out once for
+each state, and only for a phantom some client holds or is about to:
+
+- **Outdoors**, at its `x` and `y`: at its own `z` when that is within 0.05 meters of this world's
+  ground; else on what this world has under it within 10 meters down from its own height (a roof, a
+  bridge, a ledge); else on this world's ground there. It is not shown while its place, at that height,
+  is inside a room of one of this world's buildings; on a roof, it is.
+- **In a building or a dungeon**, at its own `x`, `y` and `z`, in the room of this world that holds
+  that place: its own cell, or one its own sees. Past a door of its room it is outdoors. Where no room
+  of this world holds it, or this world has no such cell, it is not shown.
+- **In a block this world has not loaded** nothing is worked out, and the world loads none for a
+  phantom: it waits for a state once a player has brought the block in.
+- **At a pace.** The world looks down for what phantoms stand on 1,000 times at once and then 1,000
+  times a second, all of them together, each look one whatever it finds; a phantom on the ground needs
+  none. With none left one stands at its own height for now, never more than 10 meters over this
+  world's ground, and on what is there once it is looked for.
+
+### How a phantom moves
+
+**`Movement_SetObjectMovement`** (`0xF74C`) goes when a state changes its motion or begins an action,
+in the air too (the client plays it once the phantom lands), but no sooner than a tenth of a second
+after it left the ground (the client keeps the velocity it is given only once it has left the ground;
+one sooner goes once that tenth of a second is past; a one-shot action in it, which the client plays
+only on the ground, is dropped there, as it is of any player in the air). It
+carries the state's commands in this world's own numbers; one the world's motion table does not have is
+left out, a speed is brought within 6 either way, and a command at speed 0 is none. A gesture its world
+played (a cast's, say) is its motion's forward command, which the client plays in its stance until the
+next. Each phantom keeps its own sequence numbers, as any object does.
+
+**Where the client has it.** The world keeps where the clients have the phantom: the place it last sent
+(where it created it, slid it, put it or walked it to), carried on since by the motion it sent, at the
+speed the client moves a body by that motion (walking 2.6 meters a second, the stride of the walk
+itself, running 4, walking backwards 0.65 of a walk, stepping aside 1.25, each times its speed, the
+whole no faster than 4 times the run rate; turning carries it nowhere), in the way the client has it
+facing.
+
+- **A turn** in its motion turns it, and the way it goes with it, as the client turns it (as fast as
+  its motion table's turn turns a body that already moves, in its stance or any, else as its turning in
+  place, times the turn's speed, a turn to the left the other way; 1.5 radians a second when this world
+  cannot read the table), so that while it moves and turns it goes along an arc.
+- **Up a slope** it goes slower across the ground: the client keeps a body on the ground by taking off
+  the part of each step that goes into it (straight up the slope, the speed across is the level speed
+  times the square of how much the ground's face points up); down a slope or along it, as on the level.
+  The world reads the slope from this world's land under the phantom's place, and takes anything else
+  it stands on (a roof, a bridge) as level.
+- **On ground too steep to walk** here (as steep as the surface the world finds it standing on, or this
+  world's land under it, rises), where the client moves no body by its motion, its motion carries it
+  nowhere: each place it comes to slides it there (0.05 meters or more, as just stopped, below),
+  however it moves, and it is never walked.
+
+**Where its character is by now.** A state's place is where its character stood its `age` before its
+world sent it ([02](02-link-protocol.md) section 11), and older again by the time it is used here; and a
+phantom's motion is shown here as late as the state that began it came (that state's age: the motion's
+lag; none when the world never saw its motion begin). So while its motion moves it on the ground
+outdoors, on ground a body walks (not in the air, nor a jump or a landing), the world takes the new
+place as where its character is by now, as late as its motion is shown: the state's place carried on by
+its motion, at the speed and over the ground as above and along the arc its turn carries it on, facing
+as far round, for the state's age and the time since it came, less the motion's lag, never less than
+nothing and 1.5 seconds at most, standing on what this world has there. It is carried on only as far as
+a body walks that way: the world looks at the way every 2 meters, 8 places at most for one state (what is
+farther on waits for the next), and stops at the last place before one where it shows the phantom nowhere, or the ground is too steep to walk, or a body would step higher or
+lower than it steps (the edge of a roof or a bridge). A world that sends no age gives 0. That is the
+place the world measures, slides and puts it to, sends to a client far off, and creates it at for the
+first player shown it. So a correction keeps it as far behind its character as its motion is shown,
+never ahead of that, and its stop, which comes as late as its start did, still lands it where its
+character stopped. A stop and a landing are where their states say.
+
+Every place a client is sent for a phantom is one its character was at or was going to, never one the
+world only reckons its clients have it at, which may lie past a wall or an edge that has stopped it
+there: a client puts a body it cannot glide to a place there at once, through whatever is in its way.
+
+**A new place** on the ground is measured from where the clients have it:
+
+- **Higher or lower than a body steps** (0.6 meters up, 1.5 down, each with 0.1 to spare), beyond what
+  the steepest walkable slope rises (1.1256 meters a meter) across the ground from where its last state
+  put it: a position that places it there at once (a new teleport stamp, so that the client does not
+  glide it).
+- **Its motion moving it** (walking, running, stepping aside or turning): nothing while it is on its
+  way, the place within a meter of that way (while its motion turns it, the arc it goes along, before
+  and after where the client has it) and from a meter ahead to a meter and half a second of its travel
+  behind, measured along it, so that a place a little late never pulls it back (turning in place, it has
+  no way: nothing within a meter); else a **`Movement_PositionEvent`** (`0xF748`) on the ground, over
+  which the client glides it, or, farther across than 10 meters outdoors (5 indoors), one that places it
+  there at once. On its way, it is sent its place, to glide to, all the same:
+  - **when its clients would slow it.** A client carries another player's body on by itself 10 meters
+    from the last position it was sent for it, 5 in a building or a dungeon, however the body went since;
+    past that it slows it more and more, until it stands still at 50 meters (20). So the place goes once
+    the clients have carried the phantom half that far and its motion would carry it past it before its
+    next place comes, a second later (half a second in a building or a dungeon, where its world sends
+    its states twice as often): about every second for one that runs, every third for one that walks,
+    as any player's place goes;
+  - **when it goes another way.** Its motion carries it the way the client has it facing, which only a
+    turn in its motion turns. So the place of a state whose way is more than half a degree from that, its
+    motion not turning it (its turn just ended, or it turned without one), goes, facing the new way,
+    before its motion. While its motion turns it, none goes for its heading alone, which the turn carries,
+    and the world keeps it facing as its turn turned it where the client has it, whatever way a late
+    place faces.
+- **Too far off to move**: a client moves nothing farther than 96 meters from its player (an object
+  there stands still, whatever its motion, until it is sent a place, which puts it there), nor plays any
+  motion there: a change of its motion sent then (a start, a stop, a gesture) plays only once it comes
+  nearer, the whole of it, while it all but stands still (a run's start, a fraction of a second, before
+  the run itself). So, while its motion moves it, each new place goes as a position on the ground to
+  each player whose client has it within a meter of that or farther (by that place, by where its motion
+  carried it, or as its last place had it), and to none other; the first place nearer than that goes
+  too, and its motion carries it on from there: as a position, but to a client sent a change of its
+  motion while it had it within a meter of that or farther, as its delete and its create there (and what
+  it holds), since a create starts it in its motion at once, with nothing of the change to play; unless
+  its player has it selected, which a delete would undo.
+- Otherwise farther across than 10 meters outdoors (5 indoors): a position that places it there at once.
+- **Just stopped** (a state that stops its motion, changes it or lands, and every state for 2 seconds
+  after a stop or a landing): under 0.05 meters, a position only when its heading turned by more than
+  half a degree, else nothing; farther, a position on the ground, never a walk (its stop carried it on
+  to there).
+- **Standing still** a while: under 0.05 meters as just stopped; up to a meter, a position on the
+  ground; farther, with the new place within 90 degrees either side of the way it faces, the game's own
+  move-to (`Movement_SetObjectMovement`, movement type 7, to the cell and the place): walking, or
+  running when it must cover the gap faster than 3.5 meters a second since the place was last sent to
+  the player's client (its create, a position or a walk), not since the last state, which may have come
+  again just before (at the character's last run rate, else a rate fitted to that speed between 1 and
+  4.5); arriving within 0.3 meters of the place, measured from the phantom's own place rather than from
+  the edge of its body (a place on the ground lies a little below where a body stands, and a move-to
+  measured from the body's edge to it never arrives), giving up past the gap and 5 meters more, and
+  ending facing the character's heading, after a position on the ground where it stands when the walk
+  would end past the 10 meters (5 indoors) its clients carry it from the last one; behind it, a position
+  that places it there at once.
+
+**A walk** ends when it arrives, when a later message of the phantom's motion cancels it (as it cancels
+any move-to), or when its time is up: 3 seconds to turn, the gap at its speed, and a second to spare.
+While it runs, a new place within 0.3 meters of where it walks to sends nothing (the walk ends facing
+the newest heading), and any other place ends it with the phantom's motion first, unless that place is
+walked to in turn: the new walk alone, which cancels the old as any move-to does. One whose time is up
+with no other motion since is ended with the phantom's motion and a position at its place, facing its
+heading; one it falls off during (a state in the air) is over, and its landing's motion ends it. These
+walks are the phantoms' own: the move-to a world sends for its own players and creatures stays the
+game's.
+
+**A jump.** On a state that says the character left the ground: first a position that places it at the
+place the state gives (where it left the ground), when the phantom is more than a meter from there; then
+`Movement_SetObjectMovement` with its stance and forward `Ready`, and **`Movement_VectorUpdate`**
+(`0xF74E`) with the velocity it left with: the client flies it as it flies any player's jump, and its own
+fall brings it down. A tenth of a second later goes its own motion again (one that ran runs, with any
+change since), which the client holds and plays the moment the phantom lands, so that it lands running as
+a player does, however late its character's landing comes. A state that says it left the ground with no jump (a fall) brings nothing. While its
+states say it is in the air, the world sends no position for it. On the first that says it stands again
+goes `Movement_SetObjectMovement` with its motion, then a position on the ground at its place: the client
+plays and glides neither in the air, but as soon as the phantom's own flight has brought it down. It is
+placed there at once instead, after a `Movement_VectorUpdate` of no velocity, when that flight has more
+than 0.3 seconds left or never comes down at that height (its character met something this world does not
+have there, or a creature, which a phantom passes through); when its place is farther than a walk from
+where that flight brings it down; or, when it fell with no jump, when its place is farther than a walk
+from where the clients have it, or higher or lower than a body steps. Its flight brings it down where it
+left the ground, carried by its velocity across for as long as a body that leaves the ground that fast
+upward takes to come down to the height of its place, falling 9.8 meters a second faster each second.
+
+### What it holds
+
+Each item its world says it holds (`phase.held`, [02](02-link-protocol.md) section 11) whose setup this
+world's files have is an object of its own the phantom holds, as the game shows any player's wielded
+item: **`Item_CreateObject`** right after the phantom's (whose create lists it among its children), under
+an id of the block [01](01-addresses-and-settings.md) section 4 keeps for held objects, parented to the
+phantom at its holding place in its placement frame, at the phantom's place, with its look (any other id
+this world's files lack left out) and scale (brought within 0.1 to 5), as translucent as the more of its
+own and the operator's choice, ethereal, ignoring collisions, lit and never falling. Its description
+names only its name, a class, an icon and its type (misc), stuck and hidden from the interface: it shows
+in no list, and a click on it passes to the world. An item any part of which would reach farther than 5.5
+meters is not shown.
+
+As what it holds changes, place by place: an item put away is deleted; one taken up is created; one drawn
+as another object (a new setup, palette, scale, translucency or name) is deleted and created again under a
+new id; one held another way, or the same object with the same look at another place, goes with
+**`Item_ParentEvent`** (`0xF749`); one whose other changes changed (its palette's ranges, textures or
+parts) with **`Item_ObjDescEvent`** (`0xF625`). Held items heard of before the phantom are kept for it.
+Whenever the phantom is created afresh, what it holds is created after it, under new ids; a player who
+comes to see it is sent them as the others have them.
+
+### What a player can do
+
+- **Nothing touches a phantom**, nor anything it holds. A request naming it or an item it holds (using
+  it, using something on it, giving it something, attacking it or casting at it, trading with it,
+  recruiting it to a fellowship, swearing to it) is answered as one naming an object the world has none
+  of, as ACE answers it: a use ends a walk under way and is done, a gift fails and the item stays, a
+  missile attack ends (`Combat_AttackDone`, `0x01A7`, with `ActionCancelled`, so that the client
+  neither keeps its power bar nor repeats it), and a melee attack too unless one is already under way,
+  which goes on; a cast asked for during another's windup waits its turn and then finds no target. At
+  the request the player is told *That player is on another world.* Selecting it lets go of whatever the player had selected before, as selecting
+  anything the world has no creature for does, and is answered as for a player at full health. All of
+  this is for a player whose client holds the phantom: a request of anybody else's naming its id is the
+  world's own, as for any id it has no object for, with no line, so that nobody learns who of other
+  worlds stands near the players of this world. So is a squelch or a
+  tell by its stand-in id (`Communication_ModifyCharacterSquelch`, `0x0058`; `Communication_TalkDirect`,
+  `0x0032`) from a player who was never shown the phantom, while only phasing has given that id: once a
+  name meets its character, the character gets an id of its own (section 8), and the one it was
+  shown under stays guarded so.
+- **Examining it** (`Item_Appraise`, `0x00C8`), by a player shown it, is answered with an appraisal (`Item_SetAppraiseInfo`,
+  game event `0x00C9`) under its stand-in id, successful and with no creature profile, so that the client
+  shows an item's page: titled with its character's name alone (`GearPlatingName`, string 52), its text
+  two lines, *This player is on another world.* and *World:* followed by its world's name (`ShortDesc`,
+  string 15). Above that text the page still shows the value and burden it does for any item it is told
+  neither of (*Value: ???*, *Burden: Unknown*). What its world shares of it
+  ([02](02-link-protocol.md) section 11) goes in properties that page never reads, each left out when its
+  world shares none: its level (int 25), its gender (int 113), its title as the character's own title text
+  (string 5), its heritage group by this world's own name for it (string 4, as a character's heritage
+  group is named in this world's files) and its face, as the game keeps a character's (data ids 9, 10 and
+  11, the textures of its eyes, nose and mouth, and 15, 16 and 17, the palettes of its hair, eyes and
+  skin, as its world names them); never the heritage group's number (int 188), which an item's page reads
+  as a requirement. A client that reads them may show them on a page of its own. Its character's player is
+  told nothing. Examining an item it holds is answered the same way, for the phantom, under the item's id.
+- **Talking to it is a tell.** A tell to a phantom, by its id or by its name, is a tell to its character on
+  its world (section 1).
+- **Hearing it.** Each local line its world sends goes, after the text rules ([04](04-text-rules.md)), to
+  each player whose client holds the phantom and who stands within local hearing of it, as the world
+  carries its own players' local speech (Empyrean and the ACE mod: within 96 meters; in a dungeon, within
+  its block): a player never hears somebody they are not shown. It comes from the phantom, its stand-in id
+  and its address, so that the name in the line is a link whose reply is a tell to the character:
+  - said aloud, as **`Communication_HearSpeech`** (`0x02BB`), speech (chat type 2);
+  - a text emote, as **`Communication_HearEmote`** (`0x01E0`);
+  - a soul emote, as **`Communication_HearSoulEmote`** (`0x01E2`); its animation comes with the character's
+    state, as any action.
+
+  An Olthoi's name (heritage 12 or 13 in its details) ends in `&` in the first two, as in the lines of
+  this world's own Olthoi players: by it a client shows what an Olthoi says to anybody else, and what
+  anybody else says to an Olthoi, as what the speaker seems to do instead of its words.
+
+### When something goes wrong
+
+Phasing is an extra: the world comes first, and the rest of the network after it.
+
+- **What another world sends** is within the bounds of [02](02-link-protocol.md) section 11 or left out,
+  and brought within what a player can be before it is shown (above). A world takes states from the hub at
+  no more than one and a half times the pace the hub keeps, and lines at a little over theirs; one over it
+  is dropped. A look, details or held items never are.
+- **How many it keeps.** A world keeps at most 2,500 characters of other worlds, all of them together:
+  the hub hands it at most 2,000 ([05](05-hub.md) section 3), and one may come a moment before the one
+  whose place it takes goes. Only a look makes room for one: what comes of a character whose look never
+  came is left out, and so is a look past the 2,500th, which the log says at most once a minute.
+- **Names.** A phantom that needs a stand-in id its character never had here spends its world's allowance
+  of new names: 1,000 at once and then 1,000 an hour for each other world, apart from that of tells
+  (section 8). One past it is not shown yet and is tried again every 5 seconds, and the log says so at
+  most once a minute.
+- **A fault in phasing** never reaches the world or the network: it is logged, every phantom goes, and
+  phasing goes on by itself 10 seconds later. A third within an hour stops it until its operator types
+  `dn admin phase on` or the server starts again; the log and `dn admin phase` say so.
+- **A setting that cannot be served**, out of its range or of the wrong kind (a word for a number, a
+  number for a block, which is written in quotes as `"0xA9B4"`), keeps phasing off and nothing else: the
+  server starts, the network works, and the log and `dn admin phase` say which setting it is.
+- **The log** says when phasing starts and which worlds it phases with, when they change, at most once a
+  minute; never which character stands where, nor what anybody says.
+
+### The commands
+
+| typed | the world shows |
+|---|---|
+| `@dn phase` or `@dn phase on`, taking part | *You see and hear players of other worlds who stand where you stand, and they see and hear you. Type @dn phase off to stop.* |
+| the same, standing in a landblock kept out or in a house | *Players of other worlds aren't shown here, and don't see or hear you here. Elsewhere you see and hear those who stand where you stand, and they you.* |
+| the same, hidden by its own world (cloaked, disguised, invisible) | *While you are hidden, players of other worlds don't see or hear you, and you see them only where others of this world stand.* |
+| the same, appearing offline | *You see and hear players of other worlds who stand where you stand, but while you appear offline they don't see or hear you.* |
+| `@dn phase off` | *You no longer see or hear players of other worlds, and they no longer see or hear you.* |
+| `@dn phase`, turned off | *You don't see or hear players of other worlds, and they don't see or hear you. Type @dn phase on to start.* |
+| `@dn phase` or `@dn phase on`, the world not phasing | *This world doesn't show players of other worlds now. When it does, you will see and hear those who stand where you stand, and they you.* |
+| the same, off the network | *Type @dn on to join the Dereth Network. Then you will see and hear players of other worlds who stand where you stand, and they you.* |
+| the same, the hub away | *The hub is away just now. When it is back, you will see and hear players of other worlds who stand where you stand, and they you.* |
+| `@dn`, on the network of a world that phases | after the status line, *You see players of other worlds where you stand, and they see you.* or *You don't see players of other worlds where you stand.*; in the three cases above, in the same order, *Players of other worlds aren't shown where you stand.*, *While you are hidden, players of other worlds don't see you.* or *You see players of other worlds where you stand; while you appear offline, they don't see you.* |
+
+An operator (Sentinel and above, and the server console, as `dn admin phase`):
+
+| typed | the world shows |
+|---|---|
+| `@dn admin phase` or `@dn admin phase on`, phasing | *Phasing is on, with coldeve, ember. 12 players of this world's seen there, 7 of theirs here (coldeve 5, ember 2).* |
+| the same, no other world phasing | *Phasing is on. No other world phases with this one now.* |
+| the same, no link | *Phasing is on. The hub is not connected, so no player of another world is shown.* |
+| `@dn admin phase off`, and `@dn admin phase` after it | *Phasing is off, and stays off until you type @dn admin phase on.* |
+| any, the settings not turning it on | *Phasing is off. To turn it on, set phasing = true under [federation] in empyrean.toml and start the server again.* (the ACE mod names its own setting and file) |
+| any, a setting that cannot be served | *Phasing is off: federation.phasing_most 0 is not between 1 and 2000. Set that right in empyrean.toml and start the server again.* |
+| any, just after a fault | *Phasing met a fault and goes on in a few seconds. The log says what it was.* |
+| any but `on`, after three faults | *Phasing is off after several faults; the log says what they were. Type @dn admin phase on to turn it on again.* |

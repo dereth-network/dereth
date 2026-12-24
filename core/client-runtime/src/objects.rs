@@ -377,7 +377,8 @@ pub struct Presence {
     /// from `PhysicsDesc.object_scale`.
     pub scale: f32,
     /// From `PhysicsDesc.translucency`: how see-through the object is drawn, 0 (solid, and
-    /// the value when the description names none) to 1 (not drawn).
+    /// the value when the description names none) to 1 (not drawn). A description of the object
+    /// the client already holds does not set it up again and keeps what it had.
     pub translucency: f32,
     /// **The object's one position.**
     ///
@@ -420,7 +421,7 @@ pub struct Presence {
     /// outlive the message because [`crate::object_physics::ObjectPhysics::sync`] runs a frame
     /// later than `apply_event` and completes the client's received-position handling: it is the only
     /// reader, it uses it for `move_or_teleport`'s destination and for the `placed` memo that
-    /// suppresses a redundant second `InterpolateTo`, and nothing else in the client may read it.
+    /// hands each position to the body once, and nothing else in the client may read it.
     ///
     /// It is the same split `crate::world::SceneObject::server_position` already carries for the
     /// scene object, for the same reason and under the same name.
@@ -2344,7 +2345,11 @@ impl ObjectStream {
         // [`dereth_client_model::objects::PhysicsPresence::state`] on both the create and the merge path,
         // and that is the only copy. See [`Presence`] and [`ObjectStream::physics_state`].
         e.scale = d.object_scale.unwrap_or(1.0);
-        e.translucency = d.translucency.unwrap_or(0.0);
+        // The merge does not set the description up, so what the object had stays. One that is no
+        // number names none: it would compare as neither more nor less than any other.
+        if !merged {
+            e.translucency = d.translucency.filter(|t| !t.is_nan()).unwrap_or(0.0);
+        }
         if let Some(s) = d.setup_id {
             e.setup_id = Some(DataId(s));
         }
@@ -3385,6 +3390,41 @@ mod tests {
 
     fn ev(op: Opcode, body: Vec<u8>) -> SessionEvent {
         SessionEvent::WorldObject { opcode: op, body }
+    }
+
+    /// A description's translucency is kept as it is named; one that names none, or something
+    /// that is no number, describes a solid object.
+    ///
+    /// Behaviour: rendering.translucency.an-object-is-drawn-as-see-through-as-its-description-says
+    #[test]
+    fn a_description_whose_translucency_is_no_number_describes_a_solid_object() {
+        let id = ObjectId(0x8000_0001);
+        for (named, kept) in [(Some(0.25), 0.25), (Some(f32::NAN), 0.0), (None, 0.0)] {
+            let mut objects = ObjectStream::new();
+            let mut physicsdesc = PhysicsDesc {
+                bitfield: flags::SETUP,
+                setup_id: Some(0x0200_0001),
+                translucency: named,
+                ..PhysicsDesc::default()
+            };
+            if named.is_some() {
+                physicsdesc.bitfield |= flags::TRANSLUCENCY;
+            }
+            let create = ItemCreateObject(dereth_protocol::objects::ObjectCreatePayload {
+                id,
+                physicsdesc,
+                ..Default::default()
+            });
+            objects.apply_event(
+                &ev(
+                    Opcode::ITEM_CREATE_OBJECT,
+                    write_body(&create).expect("encode"),
+                ),
+                LocalTime(1.0),
+            );
+            let presence = objects.presence(id).expect("made");
+            assert_eq!(presence.translucency, kept, "{named:?}");
+        }
     }
 
     /// Behaviour: none (the travel's own bookkeeping of a server answer).

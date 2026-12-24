@@ -34,6 +34,18 @@ dereth-network-hub -- the Dereth Network's hub and world registry
   dereth-network-hub update <server.json>         replace a managed world's registration
   dereth-network-hub list                         every world, pending ones included
   dereth-network-hub federation <slug> on|off|unset
+  dereth-network-hub phase-group <slug> <group>|--clear
+                                                  put a world in a phase group (2 to 12 of a-z,
+                                                  0-9 and inner hyphens), or in none: worlds phase
+                                                  only within one group, every world in none in
+                                                  one together; a serving hub takes it within a
+                                                  second
+  dereth-network-hub phasing [on|off] [--per-second <n>]
+                                                  whether the hub phases at all, for every world,
+                                                  and the messages of it a second each world is
+                                                  sent, and sends (1 to 10): a serving hub takes
+                                                  both within a second, but a linked world sends
+                                                  as before until it links again
   dereth-network-hub claim <slug> \"<the ownership evidence you reviewed>\"
   dereth-network-hub verify <slug> \"<the evidence you reviewed>\"
                                                   vouch that a registered world runs at its
@@ -303,7 +315,10 @@ fn operator_api(args: &mut Vec<String>, config: &mut HubConfig) -> Result<(), St
 /// The value a flag of `serve` gives one of the hub's settings, within the setting's bounds, which
 /// seeds the registry's own while it holds none.
 fn setting_flag(args: &mut Vec<String>, setting: Setting) -> Result<Option<u64>, String> {
-    take(args, setting.flag())?
+    let Some(flag) = setting.flag() else {
+        return Ok(None);
+    };
+    take(args, flag)?
         .map(|n| setting.parse_flag(&n))
         .transpose()
 }
@@ -654,6 +669,52 @@ fn run(mut args: Vec<String>) -> Result<ExitCode, String> {
             println!("{}: federation {flag}", arg(0)?);
             Ok(ExitCode::SUCCESS)
         }
+        "phase-group" => {
+            let slug = arg(0)?;
+            let group = match arg(1)?.as_str() {
+                "--clear" => None,
+                g => Some(g.to_owned()),
+            };
+            open()?
+                .set_phase_group(&slug, group.as_deref())
+                .map_err(|e| e.message)?;
+            match group {
+                Some(g) => println!("{slug}: phase group {g}"),
+                None => println!("{slug}: in no phase group"),
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "phasing" => {
+            let mut changes = Vec::new();
+            if let Some(n) = take(&mut args, "--per-second")? {
+                let n = Setting::PhasingPerSecond
+                    .parse_flag(&n)
+                    .map_err(|_| format!("--per-second {n}: a whole number from 1 to 10"))?;
+                changes.push((Setting::PhasingPerSecond, n));
+            }
+            match args.as_slice() {
+                [] => {}
+                [word] if word == "on" || word == "off" => {
+                    changes.push((Setting::Phasing, u64::from(word == "on")));
+                }
+                _ => return Err(format!("phasing: on or off\n\n{USAGE}")),
+            }
+            let registry = open()?;
+            registry
+                .set_settings(&changes, None)
+                .map_err(|e| e.message)?;
+            let set = |s| registry.setting(s).map_err(|e| e.message);
+            println!(
+                "phasing: {}, {} messages a second to each world, and from each as it next links",
+                if set(Setting::Phasing)? == 0 {
+                    "off"
+                } else {
+                    "on"
+                },
+                set(Setting::PhasingPerSecond)?
+            );
+            Ok(ExitCode::SUCCESS)
+        }
         "claim" => {
             let (server, key) = open()?.claim(&arg(0)?, &arg(1)?).map_err(|e| e.message)?;
             println!(
@@ -953,6 +1014,92 @@ mod tests {
         let shown = r.server("vouched").expect("read").expect("there");
         assert_eq!(shown["ownership"]["state"], "managed", "{shown}");
         drop(r);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Spec: registry: `phase-group` on the command line puts a world in a phase group, and
+    /// `--clear` in none; a name that cannot name a group and a world the registry does not have
+    /// are refused.
+    #[test]
+    fn phase_group_on_the_command_line_puts_a_world_in_a_group_or_none() {
+        use dereth_network_hub::core::Directory as _;
+        use dereth_network_hub::phase::Group;
+        assert!(USAGE.contains("phase-group <slug> <group>|--clear"));
+        let dir =
+            std::env::temp_dir().join(format!("dereth-hub-cli-phase-group-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let db = dir.join("hub.sqlite").to_str().expect("a path").to_owned();
+        let open = || {
+            Registry::open(&db, "dereth.network", Box::new(std::time::SystemTime::now))
+                .expect("a registry")
+        };
+        let world = Registration::from_json(&serde_json::json!({
+            "slug": "aa", "name": "World aa", "ruleset": "PvE",
+            "endpoint": { "mode": "manual", "address": "192.0.2.1", "port": 9000 },
+            "emulator": { "family": "ACE" },
+        }))
+        .expect("a registration");
+        open().register(&world).expect("registered");
+        let s = |v: &[&str]| v.iter().map(|a| (*a).to_owned()).collect::<Vec<String>>();
+        run(s(&["phase-group", "aa", "east", "--db", &db])).expect("set");
+        assert_eq!(open().phase_group("aa"), Group::In("east".into()));
+        assert!(run(s(&["phase-group", "aa", "East", "--db", &db])).is_err());
+        assert!(run(s(&["phase-group", "zz", "east", "--db", &db])).is_err());
+        assert!(
+            run(s(&["phase-group", "aa", "--db", &db])).is_err(),
+            "no group named"
+        );
+        assert_eq!(open().phase_group("aa"), Group::In("east".into()));
+        run(s(&["phase-group", "aa", "--clear", "--db", &db])).expect("cleared");
+        assert_eq!(open().phase_group("aa"), Group::None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Spec: hub: phasing: `phasing off` on the command line turns phasing off for the whole hub and
+    /// `phasing on` turns it on again, and `--per-second` sets how many messages of it a second go
+    /// to and from each world, each in the hub's settings log; it is on to start, at ten a second,
+    /// and anything else is refused.
+    #[test]
+    fn phasing_on_the_command_line_turns_it_off_and_on_for_the_hub() {
+        use dereth_network_hub::core::Directory as _;
+        assert!(USAGE.contains("phasing [on|off] [--per-second <n>]"));
+        let dir =
+            std::env::temp_dir().join(format!("dereth-hub-cli-phasing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let db = dir.join("hub.sqlite").to_str().expect("a path").to_owned();
+        let open = || {
+            Registry::open(&db, "dereth.network", Box::new(std::time::SystemTime::now))
+                .expect("a registry")
+        };
+        let phasing = |word: &[&str]| {
+            let given = [&["phasing"], word, &["--db", &db]].concat();
+            run(given.into_iter().map(str::to_owned).collect())
+        };
+        let set = || {
+            let set = open().phasing().expect("read");
+            (set.on, set.pace.per_sec)
+        };
+        phasing(&[]).expect("asked");
+        assert_eq!(set(), (true, 10.0), "on to start");
+        phasing(&["off"]).expect("off");
+        assert_eq!(set(), (false, 10.0));
+        for bad in [
+            &["0"][..],
+            &["on", "off"],
+            &["on", "--per-second", "0"],
+            &["on", "--per-second", "11"],
+            &["on", "--per-second"],
+        ] {
+            assert!(phasing(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(set(), (false, 10.0), "none of it");
+        phasing(&["on", "--per-second", "5"]).expect("on, at half the pace");
+        assert_eq!(set(), (true, 5.0));
+        let log = open().settings_log(10).expect("the log");
+        assert_eq!(log.len(), 3, "{log:?}");
+        assert_eq!(log[2]["details"]["name"], "phasing");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -5,6 +5,7 @@ use super::common::*;
 use crate::int::i32_from;
 use dereth_client_contract::examination::{appraisal_pane, inscription_editable, AppraisalPane};
 use dereth_client_contract::view::AppraisalView;
+use dereth_presentation::appraisal::{other_world_page, OtherWorldPage};
 use dereth_presentation::spell;
 #[derive(Debug, Default)]
 pub struct Examine {
@@ -226,12 +227,21 @@ impl Panel for Examine {
         };
         let appraisal = g.appraisal(object);
         let object_name = g.name(object).unwrap_or("");
-        let title = appraisal
-            .as_ref()
-            .filter(|a| a.character_title)
-            .and_then(|a| a.allegiance_title.as_ref())
-            .map(|t| format!("{t} {object_name}"))
-            .unwrap_or_else(|| object_name.into());
+        // A player of another world, or something one holds, takes this client's own page
+        // (CD-other-world-examine-page), titled with string 0x34, the character's name alone.
+        let other_world = appraisal.as_ref().and_then(other_world_page);
+        let title = match (&appraisal, &other_world) {
+            (Some(a), Some(_)) => a
+                .gear_plating_name
+                .clone()
+                .unwrap_or_else(|| object_name.into()),
+            _ => appraisal
+                .as_ref()
+                .filter(|a| a.character_title)
+                .and_then(|a| a.allegiance_title.as_ref())
+                .map(|t| format!("{t} {object_name}"))
+                .unwrap_or_else(|| object_name.into()),
+        };
         text(
             &mut f,
             rect(2, 2, 272, 20),
@@ -255,6 +265,10 @@ impl Panel for Examine {
             );
             return f;
         };
+        if let Some(page) = &other_world {
+            other_world_page_frame(&mut f, ctx, &a, page, object);
+            return f;
+        }
         let pane = appraisal_pane(a.creature, a.template, a.character_title);
         if pane != AppraisalPane::Item {
             // A creature with a face (a character, or a person of the world such as a shopkeeper)
@@ -262,7 +276,7 @@ impl Panel for Examine {
             let face = ctx.classic.portraits.get(&object);
             if pane == AppraisalPane::Creature {
                 if let Some(portrait) = face {
-                    draw_portrait(&mut f, portrait, ctx.resources.art.as_deref());
+                    draw_portrait(&mut f, portrait, ctx.resources.art.as_deref(), 179);
                     image(&mut f, 0x060012c6, rect(172, 25, 7, 60), None, true, false);
                 } else {
                     tile_icon(&mut f, g, object, 190, 40);
@@ -303,7 +317,7 @@ impl Panel for Examine {
             );
             if pane == AppraisalPane::Character {
                 if let Some(portrait) = ctx.classic.portraits.get(&object) {
-                    draw_portrait(&mut f, portrait, ctx.resources.art.as_deref());
+                    draw_portrait(&mut f, portrait, ctx.resources.art.as_deref(), 179);
                 }
                 image(&mut f, 0x060012c6, rect(172, 25, 7, 60), None, true, false);
                 // The character's lines sit two pixels inside their box.
@@ -564,11 +578,79 @@ fn can_inscribe(object: ObjectId, a: &AppraisalView, g: &dyn GameView) -> bool {
     )
 }
 
-// A character's portrait: three palette ranges over the face, with the eyes mirrored.
+/// This client's own page for a player of another world, or something one holds
+/// (CD-other-world-examine-page), in the character page's frame: the player's face (its
+/// holder's, for what one holds: the face the holder's own appraisal carries, else the one the
+/// held object's appraisal carries, which its world answers for the holder) in the corner the
+/// character page keeps for the level, or the player's icon while the face is not known; the
+/// page's line beside it, across the room the character page gives its lines and face; and its
+/// rows of a label and a value where the attributes go. No level box, attribute cells, value,
+/// burden or text.
+fn other_world_page_frame(
+    f: &mut PanelFrame,
+    ctx: &Context<'_>,
+    a: &AppraisalView,
+    page: &OtherWorldPage,
+    object: ObjectId,
+) {
+    const FIGURE: i32 = 240;
+    let player = a.other_world.as_ref().map_or(object, |o| o.player);
+    let face = ctx
+        .classic
+        .portraits
+        .get(&player)
+        .or_else(|| ctx.classic.portraits.get(&object));
+    if let Some(portrait) = face {
+        draw_portrait(f, portrait, ctx.resources.art.as_deref(), FIGURE);
+    } else {
+        tile_icon(f, ctx.game, player, FIGURE + 10, 40);
+    }
+    image(f, 0x060012c6, rect(230, 25, 7, 60), None, true, false);
+    separator(f, 85);
+    text(
+        f,
+        rect(2, 46, 226, 17),
+        page.line.clone(),
+        "15-6",
+        CREAM,
+        1,
+        false,
+        None,
+    );
+    for (i, row) in page.rows.iter().enumerate() {
+        let y = 93 + i32_from(i) * 22;
+        image(f, 0x060012c3, rect(4, y, 292, 20), None, false, false);
+        text(
+            f,
+            rect(11, y + 2, 70, 16),
+            row.label.clone(),
+            "16-7",
+            CREAM,
+            0,
+            false,
+            None,
+        );
+        // A title can be long: the value has the row past its label.
+        text(
+            f,
+            rect(85, y + 2, 207, 16),
+            row.value.clone(),
+            "16-7",
+            CREAM,
+            2,
+            false,
+            None,
+        );
+    }
+}
+
+// A character's portrait, its left edge at `left`: three palette ranges over the face, with the
+// eyes mirrored.
 fn draw_portrait(
     f: &mut PanelFrame,
     portrait: &ClassicPortrait,
     art: Option<&crate::art::ClassicArt>,
+    left: i32,
 ) {
     // The face's textures and palettes come from the classic portal. A palette it does not have
     // (a colour later than its era) leaves that range to the eye texture's own palette.
@@ -592,10 +674,10 @@ fn draw_portrait(
         .map(|id| art.palette(id).or_else(|| fallback.clone()));
     let palette = portrait_palette(&sources);
     for (texture, x, y, w, h, flip_x) in [
-        (portrait.textures[0], 179, 25, 25, 25, false),
-        (portrait.textures[0], 204, 25, 25, 25, true),
-        (portrait.textures[1], 179, 50, 50, 10, false),
-        (portrait.textures[2], 179, 60, 50, 25, false),
+        (portrait.textures[0], left, 25, 25, 25, false),
+        (portrait.textures[0], left + 25, 25, 25, 25, true),
+        (portrait.textures[1], left, 50, 50, 10, false),
+        (portrait.textures[2], left, 60, 50, 25, false),
     ] {
         if texture != 0 {
             f.screen.commands.push(Command::IndexedImage {
@@ -605,7 +687,7 @@ fn draw_portrait(
                 y,
                 width: w,
                 height: h,
-                clip: Some([179, 25, 231, 85]),
+                clip: Some([left, 25, left + 52, 85]),
                 flip_x,
             });
         }
@@ -736,7 +818,9 @@ mod spell_tests {
 fn inscription_refusal(object: ObjectId, g: &dyn GameView) -> Option<String> {
     let a = g.appraisal(object)?;
     let pane = appraisal_pane(a.creature, a.template, a.character_title);
-    if pane != AppraisalPane::Item || can_inscribe(object, &a, g) {
+    // The page for a player of another world has no inscription to press on.
+    if pane != AppraisalPane::Item || other_world_page(&a).is_some() || can_inscribe(object, &a, g)
+    {
         return None;
     }
     let scribe = a.scribe_name.as_deref().unwrap_or("");
@@ -960,5 +1044,367 @@ mod appraisal_tests {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod other_world_tests {
+    use super::*;
+    use dereth_client_contract::view::OtherWorldView;
+
+    /// A player of another world, under an id of the block kept for them; something one holds,
+    /// under an id of the block kept for what they hold; and a sword of this world.
+    const PERSON: ObjectId = ObjectId(0x6000_0001);
+    const STAFF: ObjectId = ObjectId(0x6F00_0001);
+    const SWORD: ObjectId = ObjectId(0x8000_1234);
+    const PERSON_ICON: u32 = 0x0600_1036;
+    const STAFF_ICON: u32 = 0x0600_2000;
+    const SWORD_ICON: u32 = 0x0600_3000;
+
+    /// A game holding one appraisal for whatever is examined, and each object's name and icon.
+    #[derive(Debug)]
+    struct View(AppraisalView);
+    impl GameView for View {
+        fn appraisal(&self, _: ObjectId) -> Option<AppraisalView> {
+            Some(self.0.clone())
+        }
+        fn name(&self, id: ObjectId) -> Option<&str> {
+            Some(if id == PERSON {
+                "Ann@frost"
+            } else if id == STAFF {
+                "Ebon Staff"
+            } else {
+                "Sword"
+            })
+        }
+        fn icon(&self, id: ObjectId) -> Option<DataId> {
+            Some(DataId(if id == PERSON {
+                PERSON_ICON
+            } else if id == STAFF {
+                STAFF_ICON
+            } else {
+                SWORD_ICON
+            }))
+        }
+    }
+
+    /// The appraisal a world answers for a player of another world: an item's page for the
+    /// retail client, titled with the character's name, its text two lines, with what its world
+    /// shares where that page never reads it.
+    fn answered(other_world: Option<OtherWorldView>) -> AppraisalView {
+        AppraisalView {
+            success: true,
+            gear_plating_name: Some("Ann".into()),
+            short_desc: Some("This player is on another world.\nWorld: Frostfell".into()),
+            other_world,
+            ..AppraisalView::default()
+        }
+    }
+
+    fn shared(player: ObjectId) -> OtherWorldView {
+        OtherWorldView {
+            player,
+            level: Some(42),
+            heritage: Some("Aluvian".into()),
+            gender: Some("Female".into()),
+            title: Some("the Bloodletter".into()),
+        }
+    }
+
+    /// `run` with the panel's context over `view`, with the faces of `faces` known.
+    fn with_context<R>(view: &View, faces: &[ObjectId], run: impl FnOnce(&Context<'_>) -> R) -> R {
+        let faces: Vec<_> = faces
+            .iter()
+            .map(|id| {
+                (
+                    *id,
+                    ClassicPortrait {
+                        textures: [1, 2, 3],
+                        palettes: [4, 5, 6],
+                    },
+                )
+            })
+            .collect();
+        with_portraits(view, &faces, run)
+    }
+
+    /// `run` with the panel's context over `view`, with the portraits of `faces` known.
+    fn with_portraits<R>(
+        view: &View,
+        faces: &[(ObjectId, ClassicPortrait)],
+        run: impl FnOnce(&Context<'_>) -> R,
+    ) -> R {
+        let mut classic = ClassicState::default();
+        classic.portraits.extend(faces.iter().cloned());
+        run(&Context {
+            resources: &crate::resources::Resources::default(),
+            layout: crate::panels::Layout::default(),
+            now: dereth_primitives::LocalTime(0.0),
+            game: view,
+            pregame: &Default::default(),
+            keyboard: &Default::default(),
+            settings: &Default::default(),
+            map_teleport_allowed: false,
+            classic: &classic,
+        })
+    }
+
+    /// The panel's frame for `object`, with the faces of `faces` known.
+    fn frame(view: &View, object: ObjectId, faces: &[ObjectId]) -> PanelFrame {
+        with_context(view, faces, |ctx| {
+            let mut panel = Examine::default();
+            panel.set_object(object);
+            panel.frame(ctx)
+        })
+    }
+
+    /// The frame's texts, in drawn order.
+    fn texts(f: &PanelFrame) -> Vec<&str> {
+        f.screen
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                crate::Command::TextBox { text, .. } | crate::Command::Text { text, .. } => {
+                    Some(text.as_str())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The icons of the frame's item pictures.
+    fn icons(f: &PanelFrame) -> Vec<Option<u32>> {
+        f.screen
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                crate::Command::ItemIcon { recipe, .. } => Some(recipe.icon),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn has_rich_text(f: &PanelFrame) -> bool {
+        f.screen
+            .commands
+            .iter()
+            .any(|c| matches!(c, crate::Command::RichTextBox { .. }))
+    }
+
+    /// A player of another world, or something one holds, is examined on this client's own page
+    /// in the classic window, whatever its appraisal would have opened: titled with the
+    /// character's name, the line that the player is on another world under it, a row each for
+    /// the world and, when shared, the level, race, gender and title, and the player's face (its
+    /// holder's, for what one holds), or the player's icon while the face is not known. No level
+    /// box, attribute cells, value, burden or text.
+    ///
+    /// Behaviour: presentation.other-worlds.examining-one-shows-a-page-of-its-own
+    #[test]
+    fn a_player_of_another_world_is_examined_on_the_classic_page_of_its_own() {
+        let view = View(answered(Some(shared(PERSON))));
+        let f = frame(&view, PERSON, &[]);
+        assert_eq!(
+            texts(&f),
+            [
+                "Ann",
+                "This player is on another world.",
+                "World:",
+                "Frostfell",
+                "Level:",
+                "42",
+                "Race:",
+                "Aluvian",
+                "Gender:",
+                "Female",
+                "Title:",
+                "the Bloodletter",
+            ],
+            "the name alone, the line and the rows, and nothing else"
+        );
+        assert!(!has_rich_text(&f), "no text and no footnote");
+        assert_eq!(icons(&f), [Some(PERSON_ICON)], "the player's icon");
+        assert!(
+            icons(&frame(&view, PERSON, &[PERSON])).is_empty(),
+            "the player's face, once known, in its place"
+        );
+
+        // Its creature profile, were a world to send one, changes nothing.
+        let view = View(AppraisalView {
+            creature: true,
+            template: true,
+            ..answered(Some(shared(PERSON)))
+        });
+        assert_eq!(
+            texts(&frame(&view, PERSON, &[]))[..2],
+            ["Ann", "This player is on another world."]
+        );
+
+        // A row its world does not share is left out.
+        let view = View(answered(Some(OtherWorldView {
+            level: None,
+            ..shared(PERSON)
+        })));
+        let f = frame(&view, PERSON, &[]);
+        assert!(!texts(&f).contains(&"Level:"), "{:?}", texts(&f));
+        assert!(texts(&f).contains(&"Race:"), "{:?}", texts(&f));
+
+        // What one holds: the same page, its rows only what its world shares, and its holder's
+        // figure, not its own.
+        let view = View(answered(Some(OtherWorldView {
+            player: PERSON,
+            ..OtherWorldView::default()
+        })));
+        let f = frame(&view, STAFF, &[]);
+        assert_eq!(
+            texts(&f),
+            [
+                "Ann",
+                "This player is on another world.",
+                "World:",
+                "Frostfell"
+            ]
+        );
+        assert_eq!(icons(&f), [Some(PERSON_ICON)], "its holder's icon");
+        assert!(
+            icons(&frame(&view, STAFF, &[PERSON])).is_empty(),
+            "its holder's face"
+        );
+        assert!(
+            icons(&frame(&view, STAFF, &[STAFF])).is_empty(),
+            "the face its own appraisal carries, which its world answers for its holder"
+        );
+    }
+
+    /// The appraisal a world answers for a player of another world, carrying the face its world
+    /// shares: data ids 9, 10 and 11 the textures of the eyes, nose and mouth, and 15, 16 and 17
+    /// the palettes of the hair, eyes and skin.
+    fn appraisal_with_face() -> dereth_protocol::types::AppraisalProfile {
+        use dereth_protocol::types::appraisal::flags;
+        dereth_protocol::types::AppraisalProfile {
+            flags: flags::STRING | flags::DID,
+            success_flag: 1,
+            tables: dereth_protocol::types::PropertyTables {
+                strings: Some(dereth_protocol::archive::PackedHash {
+                    table_size: 8,
+                    entries: vec![
+                        (52, "Ann".to_owned()),
+                        (
+                            15,
+                            "This player is on another world.\nWorld: Frostfell".to_owned(),
+                        ),
+                    ],
+                }),
+                dids: Some(dereth_protocol::archive::PackedHash {
+                    table_size: 8,
+                    entries: vec![
+                        (16, 0x0400_04AE),
+                        (9, 0x0500_106C),
+                        (17, 0x0400_02BA),
+                        (10, 0x0500_1080),
+                        (11, 0x0500_10B5),
+                        (15, 0x0400_1FD8),
+                    ],
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    /// A player of another world whose appraisal carries the face its world shares is shown
+    /// with that face on the classic page, not the player's icon; the same appraisal without the
+    /// face shows the icon.
+    ///
+    /// Behaviour: presentation.other-worlds.examining-one-shows-a-page-of-its-own
+    #[test]
+    fn a_player_of_another_world_s_appraisal_with_its_face_draws_the_face_not_the_icon() {
+        let with_face = appraisal_with_face();
+        let face = crate::runtime::portrait_of(None, Some(&with_face)).expect("a face");
+        assert_eq!(
+            (face.textures, face.palettes),
+            (
+                [0x0500_106C, 0x0500_1080, 0x0500_10B5],
+                [0x0400_04AE, 0x0400_1FD8, 0x0400_02BA]
+            ),
+            "the eyes, nose and mouth, over the eyes', hair's and skin's palettes"
+        );
+        let view = View(answered(Some(shared(PERSON))));
+        let page = |faces: &[(ObjectId, ClassicPortrait)]| {
+            with_portraits(&view, faces, |ctx| {
+                let mut panel = Examine::default();
+                panel.set_object(PERSON);
+                panel.frame(ctx)
+            })
+        };
+        assert!(
+            icons(&page(&[(PERSON, face)])).is_empty(),
+            "the face, not the icon"
+        );
+
+        let mut without = with_face;
+        without.tables.dids = None;
+        assert!(
+            crate::runtime::portrait_of(None, Some(&without)).is_none(),
+            "no face carried"
+        );
+        assert_eq!(icons(&page(&[])), [Some(PERSON_ICON)], "the player's icon");
+    }
+
+    /// The page has no inscription: a press where the item page's inscription is says nothing,
+    /// where the same appraisal of anything else says it cannot be written on.
+    ///
+    /// Behaviour: presentation.other-worlds.examining-one-shows-a-page-of-its-own
+    #[test]
+    fn a_press_on_the_classic_page_of_another_world_says_nothing_of_an_inscription() {
+        let press = |view: &View, object: ObjectId| {
+            with_context(view, &[], |ctx| {
+                let dy = ctx.layout.side_height() as i32 - 362;
+                let mut panel = Examine::default();
+                panel.set_object(object);
+                panel.event(
+                    ControlEvent::Pointer {
+                        x: 100,
+                        y: 300 + dy,
+                        pressed: true,
+                    },
+                    ctx,
+                )
+            })
+        };
+        assert_eq!(press(&View(answered(Some(shared(PERSON)))), PERSON), vec![]);
+        assert_eq!(
+            press(&View(answered(None)), SWORD),
+            vec![PanelAction::Host(HostAction::LocalFeedback {
+                severity: crate::panels::FeedbackSeverity::Information,
+                text: "This item is not inscribable.".into(),
+            })]
+        );
+    }
+
+    /// The same appraisal of anything else keeps the classic window's own pages: the item page,
+    /// under the object's name, with its value and burden lines, its picture and its text; and a
+    /// creature's appraisal the character page with its level box.
+    ///
+    /// Behaviour: presentation.other-worlds.examining-one-shows-a-page-of-its-own
+    #[test]
+    fn the_same_appraisal_of_anything_else_keeps_the_classic_pages() {
+        let f = frame(&View(answered(None)), SWORD, &[]);
+        let t = texts(&f);
+        assert_eq!(t[0], "Sword", "the object's name");
+        assert!(t.contains(&"Value: ???"), "{t:?}");
+        assert!(t.contains(&"Unknown Burden"), "{t:?}");
+        assert!(!t.contains(&"This player is on another world."), "{t:?}");
+        assert!(has_rich_text(&f), "the item's text");
+        assert_eq!(icons(&f), [Some(SWORD_ICON)], "its own picture");
+
+        let view = View(AppraisalView {
+            creature: true,
+            template: true,
+            ..answered(None)
+        });
+        let f = frame(&view, SWORD, &[]);
+        let t = texts(&f);
+        assert!(t.contains(&"character") && t.contains(&"level"), "{t:?}");
+        assert!(!t.contains(&"World:"), "{t:?}");
     }
 }

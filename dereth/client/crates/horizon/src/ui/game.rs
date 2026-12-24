@@ -55,6 +55,8 @@ pub enum Relation {
 pub struct Target {
     pub id: ObjectId,
     pub name: String,
+    /// A player of another world, named by their address: its world half is drawn dimmer.
+    pub from_another_world: bool,
     pub relation: Relation,
     /// Health as a ratio, when the client knows it.
     pub health: Option<f32>,
@@ -123,6 +125,8 @@ pub struct Nameplate {
     /// What it names.
     pub id: ObjectId,
     pub name: String,
+    /// A player of another world, named by their address: its world half is drawn dimmer.
+    pub from_another_world: bool,
     /// The point over its body, over its origin, in screen pixels: the name stands on it.
     pub x: f32,
     pub y: f32,
@@ -157,6 +161,9 @@ pub enum ExaminePane {
     Item,
     Creature,
     Character,
+    /// This client's own page for a player of another world, or something one holds: the name,
+    /// a line under it, and rows of a label and a value.
+    OtherWorld,
 }
 
 /// What the examine window shows: the game's appraisal of one object, in the game's own words.
@@ -184,8 +191,10 @@ pub struct Examined {
     /// The creature's attributes and vitals: label, value, colour.
     pub rows: Vec<(String, String, u8)>,
     /// The extra rows under them (a player's allegiance, armour, ratings; a creature's
-    /// ratings): label, value, colour.
+    /// ratings), or the rows of the page for a player of another world: label, value, colour.
     pub misc: Vec<(String, String, u8)>,
+    /// The line under the name on the page for a player of another world.
+    pub line: Option<String>,
     /// What kind of creature a creature is, as the game names it (`Fire Elemental`), shown
     /// beside its level under its name.
     pub kind: Option<String>,
@@ -534,6 +543,8 @@ pub struct GameState {
     /// Everything about the player the pad can select, radar or not: doors, corpses, chests,
     /// people, creatures, things on the ground.
     pub targets: Vec<Blip>,
+    /// Which of [`Self::targets`] are players of other worlds of the Dereth Network.
+    pub visitors: std::collections::BTreeSet<ObjectId>,
     /// The names over the people and creatures near enough to read.
     pub nameplates: Vec<Nameplate>,
     /// The player, whose main pack is the player itself.
@@ -867,6 +878,7 @@ impl GameState {
             target: Some(Target {
                 id: dereth_primitives::ObjectId(0x8000_1234),
                 name: "Drudge Prowler".into(),
+                from_another_world: false,
                 relation: Relation::Engaged,
                 health: Some(0.43),
                 level: Some(38),

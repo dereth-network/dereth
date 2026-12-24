@@ -829,7 +829,12 @@ impl Interaction {
                     self.stats.system_keys_swallowed += 1;
                 }
                 action::SELECTION_PREVIOUS_SELECTION => {
-                    if let Some(prev) = game.prev_selected.filter(|id| id.0 != 0) {
+                    // One the player has since chosen not to see is out of this key's reach, as it
+                    // is out of every other's.
+                    let prev = game
+                        .prev_selected
+                        .filter(|id| id.0 != 0 && !game.hidden_by_choice().contains(*id));
+                    if let Some(prev) = prev {
                         let mut out = Notices::default();
                         game.selecting_for = SelectionSource::Keyboard;
                         game.set_selected_object(Some(prev), false, &mut out);

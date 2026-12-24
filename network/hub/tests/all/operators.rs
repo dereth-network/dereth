@@ -2355,6 +2355,8 @@ fn the_admins_read_and_change_the_settings_within_their_bounds() {
         "approvalsPerDay": { "value": 500, "default": 500, "min": 0, "max": 100_000 },
         "minAccountAgeDays": { "value": 30, "default": 30, "min": 0, "max": 3_650 },
         "pendingDays": { "value": 14, "default": 14, "min": 1, "max": 365 },
+        "phasing": { "value": 1, "default": 1, "min": 0, "max": 1 },
+        "phasingPerSecond": { "value": 10, "default": 10, "min": 1, "max": 10 },
     });
     let read = settings(&f, &admin);
     assert_eq!((read.status, read.json()), (200, defaults.clone()));
@@ -2370,8 +2372,13 @@ fn the_admins_read_and_change_the_settings_within_their_bounds() {
             json!({ "approvalsPerDay": 40, "pendingDays": 0 }),
             "pendingDays",
         ),
+        (json!({ "phasing": 2 }), "phasing"),
+        (json!({ "phasing": false }), "phasing"),
         (json!({ "approvalsPerDay": 40, "ceiling": 1 }), "ceiling"),
-        (json!({}), "approvalsPerDay, minAccountAgeDays, pendingDays"),
+        (
+            json!({}),
+            "approvalsPerDay, minAccountAgeDays, pendingDays, phasing",
+        ),
     ] {
         let a = change(&f, &admin, &body);
         assert_eq!(a.status, 400, "{body}: {a:?}");
@@ -2432,6 +2439,147 @@ fn the_admins_read_and_change_the_settings_within_their_bounds() {
     assert_eq!(
         op(&f, &admin, "GET", "/v1/admin/settings/more", &Value::Null).status,
         404
+    );
+    f.running.shutdown();
+}
+
+/// Spec: hub: the admins read whether the hub phases, at what pace, and what phasing carries for each
+/// world that does; an operator who is not an admin is refused; and the pace the admins set is the
+/// one a world is told as it links.
+#[test]
+fn the_admins_read_and_set_phasings_pace_and_a_world_is_told_it() {
+    let f = hub();
+    let admin = sign_in(&f, ADMIN);
+    let path = "/v1/admin/phasing";
+    let read = op(&f, &admin, "GET", path, &Value::Null);
+    assert_eq!(
+        (read.status, read.json()),
+        (200, json!({ "on": true, "perSecond": 10, "worlds": {} }))
+    );
+    let ann = sign_in(&f, "701");
+    assert_eq!(op(&f, &ann, "GET", path, &Value::Null).status, 403);
+    let set = change(&f, &admin, &json!({ "phasing": 0, "phasingPerSecond": 4 }));
+    assert_eq!(set.status, 200, "{set:?}");
+    assert_eq!(
+        op(&f, &admin, "GET", path, &Value::Null).json(),
+        json!({ "on": false, "perSecond": 4, "worlds": {} })
+    );
+    f.running.shutdown();
+
+    let (running, worlds, _) = super::conformance::hub();
+    let base = format!("ws://{}", running.local_addr());
+    let told = |world: &(String, String)| {
+        let mut l = dereth_network_conformance::hub::Link::open(&base, &world.0, &world.1)
+            .expect("it links");
+        match l.greet().expect("it is welcomed") {
+            dereth_network_protocol::Message::Welcome { limits, .. } => limits.phase_per_world,
+            m => panic!("{m:?}"),
+        }
+    };
+    assert_eq!(told(&worlds[0]), dereth_network_protocol::phase::PACE);
+    running
+        .registry()
+        .set_settings(
+            &[(dereth_network_hub::settings::Setting::PhasingPerSecond, 4)],
+            None,
+        )
+        .expect("set");
+    // The hub reads its settings again within a second or two.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut last = told(&worlds[1]);
+    while last.per_sec > 4.0 && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        last = told(&worlds[1]);
+    }
+    assert_eq!((last.burst, last.per_sec), (16.0, 4.0));
+    running.shutdown();
+}
+
+/// Spec: hub: an admin puts a world in a phase group, or in none, and reads it, through the admin
+/// routes; a name that cannot name a group, or a body that is not one group or `null`, is refused
+/// `400`; each change is an event of the world's log by the admin; the world's operator reads its
+/// group and cannot set it; the public answers leave it out; an operator who is not an admin is
+/// refused both routes.
+#[test]
+fn an_admin_puts_a_world_in_a_phase_group_its_operator_reads() {
+    let f = hub();
+    let admin = sign_in(&f, ADMIN);
+    let ann = sign_in(&f, "731");
+    let (key, token) = register(&f, &ann, "grouped", "127.0.0.1");
+    assert_eq!(game_verify(&f, "grouped", &key, &token, &[]).status, 200);
+    let path = "/v1/admin/worlds/grouped/phase-group";
+    for body in [
+        json!({ "group": "East" }),
+        json!({ "group": "a-very-long-name" }),
+        json!({ "group": 7 }),
+        json!({}),
+        json!({ "group": "east", "more": 1 }),
+        json!("east"),
+    ] {
+        assert_eq!(op(&f, &admin, "PUT", path, &body).status, 400, "{body}");
+    }
+    assert_eq!(
+        op(
+            &f,
+            &admin,
+            "PUT",
+            "/v1/admin/worlds/nowhere/phase-group",
+            &json!({ "group": "east" })
+        )
+        .status,
+        404
+    );
+    let set = op(&f, &admin, "PUT", path, &json!({ "group": "east" }));
+    assert_eq!(
+        (set.status, set.json()["world"]["phaseGroup"].clone()),
+        (200, json!("east")),
+        "{set:?}"
+    );
+    let read = op(&f, &admin, "GET", "/v1/admin/worlds/grouped", &Value::Null);
+    assert_eq!(
+        (read.status, read.json()["world"]["phaseGroup"].clone()),
+        (200, json!("east"))
+    );
+    // Its operator reads it, who set it, and cannot set it.
+    let mine = op(&f, &ann, "GET", "/v1/operator/worlds/grouped", &Value::Null).json();
+    assert_eq!(mine["world"]["phaseGroup"], "east");
+    let event = mine["audit"]
+        .as_array()
+        .expect("the log")
+        .iter()
+        .find(|e| e["kind"] == "phase-group")
+        .cloned()
+        .expect("the change logged");
+    assert_eq!(
+        (event["actor"].clone(), event["details"].clone()),
+        (json!("hub-admin"), json!({ "group": "east" }))
+    );
+    for (method, route, body) in [
+        ("GET", "/v1/admin/worlds/grouped", Value::Null),
+        ("PUT", path, json!({ "group": "west" })),
+    ] {
+        assert_eq!(
+            op(&f, &ann, method, route, &body).status,
+            403,
+            "{method} {route}"
+        );
+    }
+    let mut edit = world("grouped", "127.0.0.1");
+    edit["phaseGroup"] = json!("west");
+    assert_eq!(
+        op(&f, &ann, "PUT", "/v1/operator/worlds/grouped", &edit).status,
+        400
+    );
+    let public = call(f.addr(), "GET", "/v1/servers/grouped", &[], "");
+    assert_eq!(public.status, 200, "{public:?}");
+    assert!(public.json().get("phaseGroup").is_none());
+    let cleared = op(&f, &admin, "PUT", path, &json!({ "group": null }));
+    assert_eq!(
+        (
+            cleared.status,
+            cleared.json()["world"]["phaseGroup"].clone()
+        ),
+        (200, Value::Null)
     );
     f.running.shutdown();
 }

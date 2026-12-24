@@ -7,7 +7,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use dereth_network_conformance::hub::{run, HubClock, HubTarget};
+use dereth_network_conformance::hub::{run, HubClock, HubGroups, HubTarget};
 use dereth_network_conformance::{failures, vectors};
 use dereth_network_hub::registry::{Registration, Registry};
 use dereth_network_hub::server::{start_with, HubConfig, Running};
@@ -73,16 +73,28 @@ pub(crate) fn hub_with_clock(config: HubConfig) -> (Running, Vec<World>, World, 
 #[test]
 fn the_hub_passes_every_hub_check() {
     let (running, worlds, off, clock) = hub_with_clock(HubConfig::default());
+    let running = Arc::new(running);
+    // The hub's operator's command, on the registry the hub serves.
+    let held = Arc::clone(&running);
+    let groups = HubGroups::new(move |slug, group| {
+        held.registry()
+            .set_phase_group(slug, group)
+            .expect("a phase group set");
+    });
     let target = HubTarget {
         base: format!("ws://{}", running.local_addr()),
         worlds,
         off: Some(off),
         slow: false,
         clock: Some(clock),
+        groups: Some(groups),
     };
     let checks = run(&target);
     let failed = failures(&checks);
-    running.shutdown();
+    drop(target);
+    Arc::into_inner(running)
+        .expect("the checks hold the hub no more")
+        .shutdown();
     assert!(checks.len() >= 31, "{} checks ran", checks.len());
     assert_eq!(
         checks
@@ -108,7 +120,17 @@ fn the_hub_passes_every_hub_check() {
         10,
         "the directory's checks over the public routes ran"
     );
+    assert_eq!(
+        checks
+            .iter()
+            .filter(|c| c.name.starts_with("phase."))
+            .count(),
+        21,
+        "the phasing checks ran"
+    );
     for name in [
+        "phase.worlds_in_two_phase_groups_see_nothing_of_each_other",
+        "phase.a_change_of_phase_group_takes_hold_for_linked_worlds",
         "tell.crosses_games_as_between_worlds_of_one_game",
         "presence.crosses_games",
         "status.each_game_is_totalled_apart",
@@ -143,6 +165,7 @@ fn the_protocol_crate_agrees_with_every_vector() {
         "reach",
         "say",
         "rooms",
+        "phase",
         "web addresses",
     ] {
         assert!(
@@ -173,6 +196,7 @@ fn the_hub_answers_an_unanswered_tell_itself() {
         off: Some(off),
         slow: true,
         clock: Some(clock),
+        groups: None,
     };
     let checks = run(&target);
     running.shutdown();

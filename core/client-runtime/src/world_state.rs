@@ -26,6 +26,7 @@ use crate::character::{Character, RenderSpace};
 use crate::environment::EnvironmentOverrideState;
 use crate::object_step::{AsObjectSim, ObjectSim};
 use crate::objects::ObjectStream;
+use dereth_client_contract::options::other_worlds::Look;
 use dereth_world_data::anim_assets::DatAnimAssets;
 
 /// One object the server put in the world.
@@ -69,6 +70,10 @@ pub struct WorldObject {
     /// space is the south-west corner of the viewer's landblock — a weapon lying on the ground
     /// a hundred metres away, which is worse than no weapon.
     pub drawn: bool,
+    /// The player's choice this object is drawn by, while it is a player of another world or
+    /// something one holds; `None` for anything else, which the choice never touches
+    /// ([`crate::world_objects::apply_other_worlds_look`]).
+    pub other_world: Option<Look>,
     /// The object's position in **viewer-block-relative** render space, for this frame.
     pub frame: Frame,
     /// The placement id the part array is currently posed by.
@@ -97,6 +102,17 @@ pub struct WorldObject {
     pub held_launcher: bool,
 }
 
+impl WorldObject {
+    /// Whether the player chose not to see this object: a player of another world while Players
+    /// of Other Worlds is Hidden, or anything such a one holds. A hidden object is never
+    /// [`Self::drawn`] and is drawn in no cell, so neither its particles nor its sounds reach the
+    /// player; it is still simulated, so choosing to show it again shows it where it is.
+    #[must_use]
+    pub fn hidden(&self) -> bool {
+        self.other_world.is_some_and(Look::hides)
+    }
+}
+
 impl AsObjectSim for WorldObject {
     fn sim(&self) -> &ObjectSim {
         &self.sim
@@ -114,6 +130,9 @@ impl HookObject for WorldObject {
     }
     fn sound_table(&self) -> Option<DataId> {
         self.sound_table
+    }
+    fn heard(&self) -> bool {
+        !self.hidden()
     }
 }
 
@@ -194,6 +213,10 @@ pub struct WorldState {
     /// may insert into or remove from this map: the renderer checks in debug builds that the two
     /// agree, and it cannot draw an object whose drawing half is missing.
     pub objects: BTreeMap<ObjectId, WorldObject>,
+    /// Whether any of [`Self::objects`] is drawn by the player's choice of how to see players of
+    /// other worlds ([`WorldObject::other_world`]). Off, and with none of them in the world, the
+    /// choice is not looked at.
+    pub other_worlds_drawn: bool,
     /// latched by `WorldScene::sync_objects`.
     ///
     /// The player is the one holder with **no** `SceneObject`, so a weapon wielded by him
@@ -320,6 +343,27 @@ pub struct WorldState {
 pub type ObjectPose = (Vec<DataId>, Option<usize>, Option<usize>, i32);
 
 impl WorldState {
+    /// Whether object `id` is in plain sight of the camera, a line from the camera meeting it at
+    /// `at`, in the drawing's space ([`crate::sight::in_plain_sight`]). True with no body in the
+    /// world, which is what a line is swept through.
+    #[must_use]
+    pub fn in_sight_of_the_camera(&self, id: ObjectId, at: Vec3) -> bool {
+        use dereth_primitives::frame::V3 as _;
+        let Some(c) = self.character.as_ref() else {
+            return true;
+        };
+        // The drawing's space is the viewer's block's; the player's block's is moved from it by
+        // whole blocks.
+        let player = c.position();
+        let moved = player.frame.origin.sub(c.render_frame_of(player).origin);
+        let place = |p: Vec3| {
+            let frame = Frame::new(p.add(moved), dereth_primitives::Quat::IDENTITY);
+            dereth_primitives::Position::new(player.cell, frame)
+        };
+        let camera = place(self.camera.frame().origin);
+        crate::sight::in_plain_sight(&c.world, c.handle, &camera, &place(at), id)
+    }
+
     /// A point inside one resident interior cell that a body can stand at, in that cell's own
     /// block-local space, for `--start-cell` and for the tests.
     ///
@@ -695,7 +739,13 @@ impl WorldState {
     /// drawn again on the frame it re-enters a cell. So an object whose physics body is in no cell
     /// answers `None` here, and so does everything it holds. An object with no body (no body was
     /// made for it, or there is no physics world) is drawn where the server put it.
+    ///
+    /// One the player chose not to see ([`WorldObject::hidden`]) is drawn in no cell either,
+    /// wherever it stands.
     pub fn object_draw_cell(&self, object: &WorldObject) -> Option<CellId> {
+        if object.hidden() {
+            return None;
+        }
         if let Some(position) = object.sim.position {
             return self.stands_in_a_cell(object.id).then_some(position.cell);
         }

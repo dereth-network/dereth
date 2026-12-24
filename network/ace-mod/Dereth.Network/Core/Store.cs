@@ -1,9 +1,11 @@
 // What the network keeps across restarts: the stand-in ids (never reused), whether each character
-// is on the network, its remote friends and remote squelches (and, for one linked, its tell
-// squelches of this world's characters as it last left), the operator's blocks, the directory's listings
-// (each listed character's latest profile and whether the hub has answered it, the listings owed
-// that take characters out, and the keys allegiances are known by), and the world's rooms as its hub
-// last told them. Nothing else: no message, no presence history.
+// is on the network, whether it phases and whether its player was told of it, its remote friends and
+// remote squelches (and, for one linked, its tell squelches of this world's characters as it last
+// left), the operator's blocks, and whether the operator switched phasing off,
+// the directory's listings (each listed character's latest profile and whether the hub has answered
+// it, the listings owed that take characters out, and the keys allegiances are known by), and the
+// world's rooms as its hub last told them. Nothing else: no message, no presence history, nothing
+// of phantoms.
 //
 // The file is JSON, written off the world thread through a temporary file and a rename, so a cut
 // write leaves the last good file in place.
@@ -44,6 +46,12 @@ public sealed class CharacterRecord
 
     /// <summary>The character's listing in the directory, while it is listed.</summary>
     public ListingRecord? Listing;
+
+    /// <summary>
+    /// The character's player was told of phasing, or made the choice itself (`/dn phase`): nothing of
+    /// the character goes to other worlds' players before.
+    /// </summary>
+    public bool PhaseTold;
 
     /// <summary>Why the character was taken out of the directory while it was away, to tell it at its next login.</summary>
     public TakenOut? TakenOut;
@@ -117,6 +125,9 @@ public sealed class NetworkStore
     /// <summary>The operator's blocks: world slugs, and identity keys of single characters.</summary>
     public readonly SortedSet<string> Blocked = new(StringComparer.Ordinal);
 
+    /// <summary>The operator switched phasing off (`/dn admin phase off`): it stays off until it is switched on again.</summary>
+    public bool PhasingOff;
+
     /// <summary>
     /// The listings that take a character out of the directory, owed to the hub until it answers
     /// them, by the identity key of the address each names.
@@ -140,15 +151,17 @@ public sealed class NetworkStore
     /// <summary>
     /// A copy of the store for the writer that shares nothing the world changes. Given the last
     /// copy, it reuses that copy's records for every character not in `changed`, and its stand-in
-    /// table while the table's <see cref="StandIns.Version"/> is still `standInsVersion`: those
+    /// table while the table's <see cref="StandIns.Version"/> is still `standInsVersion` and its next
+    /// id the same: those
     /// copies are only ever read, so a save copies what changed since the last, not the whole store.
     /// </summary>
     public NetworkStore Snapshot(NetworkStore? last, IReadOnlySet<uint>? changed, long standInsVersion)
     {
         var s = new NetworkStore
         {
-            StandIns = last is not null && standInsVersion == StandIns.Version ? last.StandIns : StandIns.Copy(),
+            StandIns = last is not null && standInsVersion == StandIns.Version && last.StandIns.Next == StandIns.Next ? last.StandIns : StandIns.Copy(),
             Rooms = Rooms,
+            PhasingOff = PhasingOff,
         };
         foreach (var (id, r) in Characters)
         {
@@ -161,8 +174,8 @@ public sealed class NetworkStore
             // A listing record is never changed in place, only replaced: the copy may share it.
             var c = new CharacterRecord
             {
-                Settings = r.Settings, AskedLink = r.AskedLink, Listing = r.Listing, TakenOut = r.TakenOut,
-                AwaySquelches = r.AwaySquelches,
+                Settings = r.Settings, AskedLink = r.AskedLink, Listing = r.Listing, PhaseTold = r.PhaseTold,
+                TakenOut = r.TakenOut, AwaySquelches = r.AwaySquelches,
             };
             // What person friends listed is the character's only while it is online.
             foreach (var (k, a) in r.Friends)
@@ -199,11 +212,11 @@ public sealed class NetworkStore
             w.WriteStartObject("stand_ins");
             w.WriteNumber("next", StandIns.NextForSave());
             w.WriteStartObject("by_key");
-            foreach (var (id, who) in StandIns.All.OrderBy(p => p.Value.Key, StringComparer.Ordinal))
+            foreach (var (id, who) in StandIns.Kept.OrderBy(p => p.Value.Key, StringComparer.Ordinal))
                 w.WriteNumber(who.Key, id);
             w.WriteEndObject();
             w.WriteStartObject("by_id");
-            foreach (var (id, who) in StandIns.All)
+            foreach (var (id, who) in StandIns.Kept)
                 w.WriteString(id.ToString(CultureInfo.InvariantCulture), who.ToString());
             w.WriteEndObject();
             w.WriteEndObject();
@@ -213,6 +226,10 @@ public sealed class NetworkStore
                 w.WriteStartObject(id.ToString(CultureInfo.InvariantCulture));
                 w.WriteStartObject("settings");
                 w.WriteBoolean("on", r.Settings.On);
+                // Phasing is on unless its player turned it off, so a record that never did is
+                // written as before.
+                if (!r.Settings.Phase)
+                    w.WriteBoolean("phase", false);
                 w.WriteEndObject();
                 w.WriteStartObject("friends");
                 foreach (var (k, a) in r.Friends)
@@ -241,6 +258,8 @@ public sealed class NetworkStore
                         w.WriteString("page", l.Page);
                     w.WriteEndObject();
                 }
+                if (r.PhaseTold)
+                    w.WriteBoolean("phase_told", true);
                 if (r.TakenOut is { } t)
                     w.WriteString("taken_out", Word(t));
                 if (r.AwaySquelches is { } q)
@@ -265,6 +284,8 @@ public sealed class NetworkStore
             foreach (var b in Blocked)
                 w.WriteStringValue(b);
             w.WriteEndArray();
+            if (PhasingOff)
+                w.WriteBoolean("phasing_off", true);
             if (Unlistings.Count > 0)
             {
                 w.WriteStartObject("unlistings");
@@ -329,9 +350,11 @@ public sealed class NetworkStore
                     var id = uint.Parse(p.Name, NumberStyles.None, CultureInfo.InvariantCulture);
                     var r = new CharacterRecord();
                     var c = p.Value;
-                    // A file that kept more settings beside `on` reads as `on` alone.
+                    // A file that kept more settings beside `on` and `phase` reads as those alone; one
+                    // that names no `phase` (an earlier version's) reads as phased.
                     if (c.TryGetProperty("settings", out var st))
-                        r.Settings = new CharacterSettings(st.TryGetProperty("on", out var o) && o.GetBoolean());
+                        r.Settings = new CharacterSettings(st.TryGetProperty("on", out var o) && o.GetBoolean(),
+                            !st.TryGetProperty("phase", out var ph) || ph.GetBoolean());
                     ReadAddresses(c, "friends", r.Friends);
                     ReadAddresses(c, "squelched", r.Squelched);
                     if (c.TryGetProperty("squelched_worlds", out var sw))
@@ -346,6 +369,7 @@ public sealed class NetworkStore
                             Owed = li.TryGetProperty("owed", out var ow) && ow.GetBoolean(),
                             Page = li.TryGetProperty("page", out var pg) ? pg.GetString() : null,
                         };
+                    r.PhaseTold = c.TryGetProperty("phase_told", out var pt) && pt.GetBoolean();
                     if (c.TryGetProperty("taken_out", out var to))
                         r.TakenOut = to.GetString() switch
                         {
@@ -371,6 +395,7 @@ public sealed class NetworkStore
             if (root.TryGetProperty("blocked", out var bl))
                 foreach (var x in bl.EnumerateArray())
                     s.Blocked.Add(x.GetString() ?? throw new FormatException("a block"));
+            s.PhasingOff = root.TryGetProperty("phasing_off", out var po) && po.GetBoolean();
             ReadAddresses(root, "unlistings", s.Unlistings);
             if (root.TryGetProperty("allegiance_keys", out var ak))
                 foreach (var p in ak.EnumerateObject())

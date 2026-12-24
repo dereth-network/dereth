@@ -45,10 +45,11 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use dereth_network_protocol::limits::{Bucket, Limits, Rate};
+use dereth_network_protocol::phase;
 use dereth_network_protocol::refusal;
 use dereth_network_protocol::wire::{WireError, MAX_MESSAGE_BYTES};
 use dereth_network_protocol::{
-    DirectoryMessage, Federation, Message, ReachMessage, RoomsMessage, SayMessage,
+    DirectoryMessage, Federation, Message, PhaseMessage, ReachMessage, RoomsMessage, SayMessage,
 };
 use serde_json::{json, Value};
 use tungstenite::handshake::server::{Request, Response};
@@ -97,6 +98,16 @@ const LINK_IDLE_WAIT: Duration = Duration::from_millis(10);
 /// frames more slowly than they come is dropped once this many wait, so it never holds the hub's
 /// memory.
 pub const LINK_QUEUE_BYTES: usize = 4 * 1024 * 1024;
+
+/// The most of one world's frames that wait for the routing: its link's thread reads no more until
+/// the routing has taken some, and the world's own sending waits.
+const MAX_FRAMES_WAITING: usize = 64;
+
+/// How long the routing waits for something to do, in seconds; and how far apart, at least, it
+/// hands the phase messages on. What comes in between goes together, so what it costs to weigh all
+/// that waits for every world is bounded, however many frames a world sends.
+const ROUTE_WAIT_SECS: f64 = 0.1;
+const PHASE_EVERY_SECS: f64 = 0.025;
 
 /// The hub's settings.
 #[derive(Debug, Clone)]
@@ -295,6 +306,15 @@ enum Event {
         slug: String,
         conn: u64,
         text: String,
+        waits: Waits,
+    },
+    /// One of the phase messages, read already, or why it is not one as it should be. They come
+    /// many times a second, so each link's own thread reads its own.
+    Phase {
+        slug: String,
+        conn: u64,
+        read: Result<phase::Read, WireError>,
+        waits: Waits,
     },
     Closed {
         slug: String,
@@ -319,10 +339,11 @@ enum Event {
 }
 
 /// What a link's thread and the routing share besides the frames themselves: how many bytes of
-/// frames wait for the thread, whether the routing has asked it to close the link, and whether the
-/// routing has dropped the link outright.
+/// frames wait for the thread, how many of the world's frames wait for the routing, whether the
+/// routing has asked the thread to close the link, and whether it has dropped the link outright.
 struct LinkQueue {
     bytes: AtomicUsize,
+    frames: AtomicUsize,
     closing: Mutex<Option<&'static str>>,
     cut: AtomicBool,
     socket: TcpStream,
@@ -332,6 +353,7 @@ impl LinkQueue {
     fn new(socket: TcpStream) -> Self {
         Self {
             bytes: AtomicUsize::new(0),
+            frames: AtomicUsize::new(0),
             closing: Mutex::new(None),
             cut: AtomicBool::new(false),
             socket,
@@ -347,6 +369,11 @@ impl LinkQueue {
 
     fn closing(&self) -> Option<&'static str> {
         self.closing.lock().ok().and_then(|c| *c)
+    }
+
+    /// How many bytes wait to be written.
+    fn waiting(&self) -> usize {
+        self.bytes.load(Ordering::SeqCst)
     }
 
     /// Counts `len` more bytes waiting; false, and nothing counted, past `limit`.
@@ -375,6 +402,11 @@ impl LinkQueue {
             });
     }
 
+    /// Whether as many of the world's frames wait for the routing as may.
+    fn full(&self) -> bool {
+        self.frames.load(Ordering::SeqCst) >= MAX_FRAMES_WAITING
+    }
+
     /// The routing dropped the link: the thread ends it without a word.
     fn cut(&self) {
         self.cut.store(true, Ordering::SeqCst);
@@ -383,6 +415,22 @@ impl LinkQueue {
 
     fn is_cut(&self) -> bool {
         self.cut.load(Ordering::SeqCst)
+    }
+}
+
+/// One of a world's frames counted as waiting for the routing, until it is done with it.
+struct Waits(Arc<LinkQueue>);
+
+impl Waits {
+    fn new(queue: &Arc<LinkQueue>) -> Self {
+        queue.frames.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(queue))
+    }
+}
+
+impl Drop for Waits {
+    fn drop(&mut self) {
+        self.0.frames.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -396,6 +444,8 @@ struct Routed {
 pub(crate) struct Shared {
     registry: Mutex<Registry>,
     linked: Mutex<BTreeSet<String>>,
+    /// What phasing carries for each phasing world, as the routing last saw it.
+    phasing: Mutex<BTreeMap<String, crate::phase::Figures>>,
     events: Mutex<Sender<Event>>,
     pub(crate) config: HubConfig,
     /// The key the sign-in cookies are signed with, made at start: a sign-in in progress is its
@@ -441,6 +491,11 @@ impl Shared {
     /// The worlds with a link up.
     fn linked(&self) -> BTreeSet<String> {
         self.linked.lock().map(|l| l.clone()).unwrap_or_default()
+    }
+
+    /// Each phasing world, and what phasing carries for it now.
+    pub(crate) fn phasing(&self) -> BTreeMap<String, crate::phase::Figures> {
+        self.phasing.lock().map(|p| p.clone()).unwrap_or_default()
     }
 
     pub(crate) fn registry(&self) -> MutexGuard<'_, Registry> {
@@ -541,6 +596,11 @@ impl Shared {
     /// Logs a refusal at most once a minute for each `what`, so refusals cost a sender more than
     /// they cost the log.
     fn log_refusal(&self, what: &str, msg: &str) {
+        self.log_every(Duration::from_secs(60), what, msg);
+    }
+
+    /// Logs `msg`, no sooner than `every` after what was last logged of `what`.
+    fn log_every(&self, every: Duration, what: &str, msg: &str) {
         let mut r = self
             .refusals
             .lock()
@@ -549,9 +609,7 @@ impl Shared {
             r.clear();
         }
         let now = Instant::now();
-        let due = r
-            .get(what)
-            .is_none_or(|t| now.duration_since(*t) >= Duration::from_secs(60));
+        let due = r.get(what).is_none_or(|t| now.duration_since(*t) >= every);
         if due {
             r.insert(what.to_owned(), now);
             drop(r);
@@ -886,6 +944,7 @@ pub fn start_with(config: HubConfig, mut registry: Registry) -> io::Result<Runni
     let shared = Arc::new(Shared {
         registry: Mutex::new(registry),
         linked: Mutex::new(BTreeSet::new()),
+        phasing: Mutex::new(BTreeMap::new()),
         events: Mutex::new(tx),
         config,
         sign_in_key: crate::registry::random_bytes::<32>(),
@@ -1041,6 +1100,36 @@ fn accept_loop(shared: &Arc<Shared>, listener: &TcpListener) {
 }
 
 /// The routing thread: every link's frames in, every link's frames out, and the clock.
+/// When the routing hands the phase messages on: at once after a quiet moment, then every
+/// [`PHASE_EVERY_SECS`] while there is anything to hand on.
+#[derive(Debug, Default)]
+struct Beat {
+    /// Something came since, or still waits.
+    due: bool,
+    next: f64,
+}
+
+impl Beat {
+    /// How long the routing may wait for the next event.
+    fn wait(&self, now: f64) -> Duration {
+        let wait = if self.due {
+            (self.next - now).clamp(0.0, ROUTE_WAIT_SECS)
+        } else {
+            ROUTE_WAIT_SECS
+        };
+        Duration::from_secs_f64(wait)
+    }
+
+    /// Whether they are handed on `now`.
+    fn comes(&mut self, now: f64) -> bool {
+        let comes = now >= self.next;
+        if comes {
+            self.next = now + PHASE_EVERY_SECS;
+        }
+        comes
+    }
+}
+
 fn route(shared: &Arc<Shared>, mut hub: Hub, rx: &Receiver<Event>) {
     let mut links: BTreeMap<String, Routed> = BTreeMap::new();
     let mut wire = shared.config.wire_log.as_ref().and_then(|p| {
@@ -1053,6 +1142,7 @@ fn route(shared: &Arc<Shared>, mut hub: Hub, rx: &Receiver<Event>) {
     });
     let mut next_tick = Instant::now();
     let mut save_at: Option<Instant> = None;
+    let mut beat = Beat::default();
     loop {
         if shared.stop.load(Ordering::SeqCst) {
             for l in links.into_values() {
@@ -1061,8 +1151,11 @@ fn route(shared: &Arc<Shared>, mut hub: Hub, rx: &Receiver<Event>) {
             save_channels(shared, &mut hub);
             return;
         }
-        let now = shared.started.elapsed().as_secs_f64();
-        let outs = match rx.recv_timeout(Duration::from_millis(100)) {
+        let time = || shared.started.elapsed().as_secs_f64();
+        let event = rx.recv_timeout(beat.wait(time()));
+        beat.due |= event.is_ok();
+        let now = time();
+        let outs = match event {
             Ok(Event::Linked {
                 slug,
                 name,
@@ -1080,7 +1173,12 @@ fn route(shared: &Arc<Shared>, mut hub: Hub, rx: &Receiver<Event>) {
                 set_linked(shared, &links);
                 Vec::new()
             }
-            Ok(Event::Frame { slug, conn, text }) => {
+            Ok(Event::Frame {
+                slug,
+                conn,
+                text,
+                waits: _waits,
+            }) => {
                 if links.get(&slug).is_some_and(|l| l.conn == conn) {
                     match Message::from_json(&text) {
                         Ok(m) => {
@@ -1173,9 +1271,11 @@ fn route(shared: &Arc<Shared>, mut hub: Hub, rx: &Receiver<Event>) {
                             }
                         }
                         Err(WireError::Unknown(t)) => {
-                            log(
-                                "debug",
-                                &format!("{slug}: skipped a message of unknown type {t:?}"),
+                            shared.log_refusal(
+                                &format!("unknown {slug}"),
+                                &format!(
+                                    "{slug}: skipped a message of unknown type {t:?} (logged once a minute)"
+                                ),
                             );
                             Vec::new()
                         }
@@ -1191,6 +1291,44 @@ fn route(shared: &Arc<Shared>, mut hub: Hub, rx: &Receiver<Event>) {
                     Vec::new()
                 }
             }
+            Ok(Event::Phase {
+                slug,
+                conn,
+                read,
+                waits: _waits,
+            }) => match read {
+                _ if links.get(&slug).is_none_or(|l| l.conn != conn) => Vec::new(),
+                Ok(read) => {
+                    if let Some(f) = wire.as_mut() {
+                        wire_line(f, &format!("{slug} -> hub"), read.message.kind());
+                    }
+                    if let Some(why) = read.left_out {
+                        shared.log_refusal(
+                            &format!("phase entry {slug}"),
+                            &format!(
+                                "{slug} sent a {} with an entry the hub leaves out: {why} (logged once a minute)",
+                                read.message.kind()
+                            ),
+                        );
+                    }
+                    let reg = shared.registry();
+                    hub.receive_phase(&*reg, &slug, read.message, now)
+                }
+                Err(why) => {
+                    let why = why.to_string();
+                    shared.log_refusal(
+                        &format!("phase message {slug}"),
+                        &format!("{slug} sent a {why} (logged once a minute)"),
+                    );
+                    vec![Out::Send(
+                        slug,
+                        Message::Error {
+                            code: "malformed".into(),
+                            message: why,
+                        },
+                    )]
+                }
+            },
             Ok(Event::PersonsChanged(characters)) => {
                 hub.persons_changed(&characters);
                 Vec::new()
@@ -1240,11 +1378,24 @@ fn route(shared: &Arc<Shared>, mut hub: Hub, rx: &Receiver<Event>) {
             next_tick = Instant::now() + Duration::from_millis(500);
             let reg = shared.registry();
             outs.extend(hub.tick(&*reg, now));
+            drop(reg);
+            note_phasing(shared, &hub);
         }
         let listings = hub.take_listings();
         let reach = hub.take_reach();
         let says = hub.take_say();
         let rooms = hub.take_rooms();
+        // Phase frames go only to a link with room for them: they wait behind everything else,
+        // and never fill a link a slow world is not reading.
+        let mut phase = Vec::new();
+        if beat.comes(now) {
+            phase = hub.take_phase(now, &|slug| {
+                links
+                    .get(slug)
+                    .map_or(0, |l| phase::LINK_ROOM.saturating_sub(l.queue.waiting()))
+            });
+            beat.due = hub.phase_waits();
+        }
         // A world's mirrors that changed with where it carries the Global room are read again.
         if hub.take_mirrors_changed() {
             crate::bridge::refresh(shared);
@@ -1259,7 +1410,8 @@ fn route(shared: &Arc<Shared>, mut hub: Hub, rx: &Receiver<Event>) {
                 .chain(listings.iter().map(|(slug, m)| (slug, m.kind())))
                 .chain(reach.iter().map(|(slug, m)| (slug, m.kind())))
                 .chain(says.iter().map(|(slug, m)| (slug, m.kind())))
-                .chain(rooms.iter().map(|(slug, m)| (slug, m.kind())));
+                .chain(rooms.iter().map(|(slug, m)| (slug, m.kind())))
+                .chain(phase.iter().map(|(slug, m)| (slug, m.kind())));
             for (slug, kind) in sent {
                 if links.contains_key(slug) {
                     wire_line(f, &format!("hub -> {slug}"), kind);
@@ -1280,6 +1432,7 @@ fn route(shared: &Arc<Shared>, mut hub: Hub, rx: &Receiver<Event>) {
                 reach,
                 says,
                 rooms,
+                phase,
             },
         );
         // The lines for Discord wait for the mirrors' own threads, never holding the routing up,
@@ -1325,6 +1478,86 @@ fn public_web_addresses(world: &mut Value, linked: &BTreeSet<String>) {
     }
 }
 
+/// The most blocks a world with `players` online views: the nine around each, and some for those
+/// who come and go between two counts.
+fn blocks_seen_by(players: u32) -> usize {
+    players as usize * 9 + 100
+}
+
+/// The players a world that reports none is taken to have, when it views blocks.
+const PLAYERS_UNSAID: u32 = 100;
+
+/// A line of the log about phasing, written at most once in a time for what it is about.
+#[derive(Debug, PartialEq, Eq)]
+struct PhasingNews {
+    line: String,
+    every: Duration,
+    about: String,
+}
+
+/// What the log says of phasing as each world's figures go from `was` to `now`: which world phases
+/// now, which no longer does, which sends more than its pace, and which views more blocks than the
+/// players it reports can see. (A world is taken at its word for both: the hub sees neither.)
+fn phasing_news(
+    was: &BTreeMap<String, crate::phase::Figures>,
+    now: &BTreeMap<String, crate::phase::Figures>,
+) -> Vec<PhasingNews> {
+    let minute = Duration::from_secs(60);
+    let mut news = Vec::new();
+    for (slug, f) in now {
+        match was.get(slug) {
+            None => news.push(PhasingNews {
+                line: format!("{slug} phases now"),
+                every: minute,
+                about: format!("phases {slug}"),
+            }),
+            Some(before) if f.dropped > before.dropped => news.push(PhasingNews {
+                line: format!(
+                    "{slug} sends more phase messages than its pace: {} dropped since it linked (logged once a minute)",
+                    f.dropped
+                ),
+                every: minute,
+                about: format!("phase pace {slug}"),
+            }),
+            Some(_) => {}
+        }
+        if f.blocks > blocks_seen_by(f.players.unwrap_or(PLAYERS_UNSAID)) {
+            let players = f.players.map_or_else(
+                || "and does not say how many players it has".to_owned(),
+                |n| format!("for the {n} players it reports"),
+            );
+            news.push(PhasingNews {
+                line: format!(
+                    "{slug} views {} blocks {players} (logged once an hour)",
+                    f.blocks
+                ),
+                every: minute * 60,
+                about: format!("phase view {slug}"),
+            });
+        }
+    }
+    for slug in was.keys().filter(|s| !now.contains_key(*s)) {
+        news.push(PhasingNews {
+            line: format!("{slug} no longer phases"),
+            every: minute,
+            about: format!("phases no longer {slug}"),
+        });
+    }
+    news
+}
+
+/// Keeps what phasing carries for each world for the admins' routes, and logs what is new of it.
+fn note_phasing(shared: &Shared, hub: &Hub) {
+    let figures = hub.phase_figures();
+    let Ok(mut kept) = shared.phasing.lock() else {
+        return;
+    };
+    for news in phasing_news(&kept, &figures) {
+        shared.log_every(news.every, &news.about, &news.line);
+    }
+    *kept = figures;
+}
+
 fn set_linked(shared: &Shared, links: &BTreeMap<String, Routed>) {
     if let Ok(mut l) = shared.linked.lock() {
         *l = links.keys().cloned().collect();
@@ -1332,13 +1565,14 @@ fn set_linked(shared: &Shared, links: &BTreeMap<String, Routed>) {
 }
 
 /// One thing for the I/O to do: what the routing returned, or one of the directory's, the reach,
-/// the say or the rooms messages for a world's link.
+/// the say, the rooms or the phase messages for a world's link.
 enum Work {
     Routed(Out),
     Listing(String, DirectoryMessage),
     Reach(String, ReachMessage),
     Say(String, SayMessage),
     Rooms(String, RoomsMessage),
+    Phase(String, PhaseMessage),
 }
 
 /// The messages of the other families the routing queued, each with its world.
@@ -1348,6 +1582,7 @@ struct Queued {
     reach: Vec<(String, ReachMessage)>,
     says: Vec<(String, SayMessage)>,
     rooms: Vec<(String, RoomsMessage)>,
+    phase: Vec<(String, PhaseMessage)>,
 }
 
 /// Does what the routing returned, then sends the directory's, the reach, the say and the rooms
@@ -1373,6 +1608,7 @@ fn apply(
         .chain(queued.reach.into_iter().map(|(s, m)| Work::Reach(s, m)))
         .chain(queued.says.into_iter().map(|(s, m)| Work::Say(s, m)))
         .chain(queued.rooms.into_iter().map(|(s, m)| Work::Rooms(s, m)))
+        .chain(queued.phase.into_iter().map(|(s, m)| Work::Phase(s, m)))
         .collect();
     while let Some(w) = work.pop_front() {
         let (slug, frame) = match w {
@@ -1381,6 +1617,7 @@ fn apply(
             Work::Reach(slug, m) => (slug, m.to_json()),
             Work::Say(slug, m) => (slug, m.to_json()),
             Work::Rooms(slug, m) => (slug, m.to_json()),
+            Work::Phase(slug, m) => (slug, m.to_json()),
             Work::Routed(Out::Close(slug, why)) => {
                 if let Some(l) = links.remove(&slug) {
                     log("info", &format!("closing {slug}'s link: {why}"));
@@ -2450,24 +2687,41 @@ fn link(
             break why;
         }
         let mut busy = false;
-        match ws.read() {
-            Ok(tungstenite::Message::Text(t)) => {
-                busy = true;
-                last_heard = Instant::now();
-                shared.send(Event::Frame {
-                    slug: slug.to_owned(),
-                    conn,
-                    text: t.to_string(),
-                });
+        if queue.full() {
+            // Unread, the world cannot be said to be silent.
+            last_heard = Instant::now();
+        } else {
+            match ws.read() {
+                Ok(tungstenite::Message::Text(t)) => {
+                    busy = true;
+                    last_heard = Instant::now();
+                    let slug = slug.to_owned();
+                    let waits = Waits::new(&queue);
+                    shared.send(if phase::is_phase(&t) {
+                        Event::Phase {
+                            slug,
+                            conn,
+                            read: PhaseMessage::read(&t),
+                            waits,
+                        }
+                    } else {
+                        Event::Frame {
+                            slug,
+                            conn,
+                            text: t.to_string(),
+                            waits,
+                        }
+                    });
+                }
+                Ok(tungstenite::Message::Close(_)) => break "closed by the world",
+                Ok(tungstenite::Message::Binary(_)) => break "a binary frame",
+                Ok(_) => {
+                    busy = true;
+                    last_heard = Instant::now();
+                }
+                Err(e) if blocked(&e) => {}
+                Err(_) => break "the connection failed",
             }
-            Ok(tungstenite::Message::Close(_)) => break "closed by the world",
-            Ok(tungstenite::Message::Binary(_)) => break "a binary frame",
-            Ok(_) => {
-                busy = true;
-                last_heard = Instant::now();
-            }
-            Err(e) if blocked(&e) => {}
-            Err(_) => break "the connection failed",
         }
         // Frames are taken off the queue only while the world takes them; while it does not, they
         // wait there, where the routing counts them against the bound.
@@ -2531,6 +2785,86 @@ fn consume(stream: &mut TcpStream, len: usize) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spec: hub: phasing: the phase messages are handed on at once after a quiet moment, and then
+    /// no more often than every fortieth of a second, whatever comes meanwhile; the routing wakes
+    /// for what waits, and for nothing else.
+    #[test]
+    fn phase_messages_go_at_once_and_then_on_a_beat() {
+        let mut beat = Beat::default();
+        assert!(beat.comes(5.0), "nothing went for a while");
+        assert_eq!(beat.wait(5.0), Duration::from_millis(100), "nothing waits");
+        beat.due = true;
+        assert!(!beat.comes(5.001) && !beat.comes(5.024));
+        let wait = beat.wait(5.005).as_secs_f64();
+        assert!((wait - 0.02).abs() < 1e-6, "until the beat: {wait}");
+        assert!(beat.comes(5.025));
+        assert_eq!(beat.wait(9.0), Duration::ZERO, "it is late already");
+    }
+
+    /// Spec: hub: phasing: the log says which world starts to phase and which stops, and names one
+    /// that sends more than its pace, or views more of the map than the players it reports could
+    /// see (or, reporting none, than a hundred could), each at most once in a time; of any other it
+    /// says nothing.
+    #[test]
+    fn the_log_names_a_world_that_phases_and_one_that_sends_or_views_too_much() {
+        let world = |players: Option<u32>, blocks: usize, dropped: u64| crate::phase::Figures {
+            players,
+            blocks,
+            dropped,
+            ..crate::phase::Figures::default()
+        };
+        let all = |worlds: &[(&str, crate::phase::Figures)]| -> BTreeMap<_, _> {
+            worlds.iter().map(|(s, f)| ((*s).to_owned(), *f)).collect()
+        };
+        let news = |was: &BTreeMap<_, _>, now: &BTreeMap<_, _>| -> Vec<(String, u64)> {
+            phasing_news(was, now)
+                .into_iter()
+                .map(|n| (n.line, n.every.as_secs()))
+                .collect()
+        };
+        let first = all(&[
+            ("ember", world(Some(10), 90, 0)),
+            ("frost", world(None, 900, 0)),
+        ]);
+        assert_eq!(
+            news(&BTreeMap::new(), &first),
+            [
+                ("ember phases now".to_owned(), 60),
+                ("frost phases now".to_owned(), 60)
+            ]
+        );
+        assert_eq!(news(&first, &first), [], "nothing new");
+        let greedy = all(&[
+            ("ember", world(Some(10), 1_900, 0)),
+            ("frost", world(None, 1_901, 7)),
+        ]);
+        assert_eq!(
+            news(&first, &greedy),
+            [
+                (
+                    "ember views 1900 blocks for the 10 players it reports (logged once an hour)"
+                        .to_owned(),
+                    3_600
+                ),
+                (
+                    "frost sends more phase messages than its pace: 7 dropped since it linked (logged once a minute)"
+                        .to_owned(),
+                    60
+                ),
+                (
+                    "frost views 1901 blocks and does not say how many players it has (logged once an hour)"
+                        .to_owned(),
+                    3_600
+                ),
+            ]
+        );
+        let gone = all(&[("frost", world(None, 900, 7))]);
+        assert_eq!(
+            news(&greedy, &gone),
+            [("ember no longer phases".to_owned(), 60)]
+        );
+    }
 
     /// Spec: hub: connections are counted by address, an IPv6 client by its /64, so one host
     /// cannot take every slot by spreading its connections over the addresses it is given.

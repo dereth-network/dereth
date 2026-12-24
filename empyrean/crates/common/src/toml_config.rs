@@ -659,6 +659,54 @@ pub const SECTIONS: &[Section] = &[
                     "Seconds a character must have played before it sends to the network: tells, room lines, channels.",
                 )
             },
+            Key {
+                unset: "false",
+                ..e(
+                    "phasing",
+                    "Phasing",
+                    "Players of other phasing worlds who stand where this world's players stand are seen here,\n\
+                     where nobody can touch them, and heard as they speak aloud; this world's players are seen\n\
+                     and heard there. @dn phase off takes one character out, dn admin phase off the world.",
+                )
+            },
+            Key {
+                unset: "0.0",
+                ..e(
+                    "phasing_translucency",
+                    "PhasingTranslucency",
+                    "How see-through a player of another world is: 0.0, solid, to 1.0, unseen.",
+                )
+            },
+            Key {
+                unset: "7",
+                ..e(
+                    "phasing_radar_color",
+                    "PhasingRadarColor",
+                    "The radar color of a player of another world, 1 to 10. The game shows lifestones 1 blue,\n\
+                     creatures 2 gold, players 3 white, portals 4 purple, player killers 5 red, PK-lite\n\
+                     players 6 pink, NPCs and vendors 8 yellow, staff 9 cyan and fellows 10 bright green,\n\
+                     and 7 green for nothing else.",
+                )
+            },
+            Key {
+                unset: "30",
+                ..e(
+                    "phasing_most",
+                    "PhasingMost",
+                    "The most players of other worlds one player is shown at once, the nearest first: 1 to 2000.\n\
+                     Of a crowd the hub sends this world at most 50 standing in one block, 2000 in all.",
+                )
+            },
+            Key {
+                unset: "[]",
+                ..e(
+                    "phasing_off_blocks",
+                    "PhasingOffBlocks",
+                    "Blocks of the map kept out of phasing, as [\"0xA9B4\"]: a character standing in one\n\
+                     neither sees players of other worlds nor is seen by them. @loc shows a block as the\n\
+                     first four digits of where you stand.",
+                )
+            },
         ],
     },
     Section {
@@ -1451,13 +1499,69 @@ pub fn from_toml_str_with_renames(text: &str, renames: &[Renamed]) -> Result<Par
             None => report.unknown.push(renamed.old.to_owned()),
         }
     }
-    let config: MasterConfiguration = Value::Table(ace).try_into().map_err(ConfigError::Toml)?;
+    let phasing_wrong = wrong_phasing(&mut ace);
+    let mut config: MasterConfiguration =
+        Value::Table(ace).try_into().map_err(ConfigError::Toml)?;
+    config.federation.phasing_wrong = phasing_wrong;
     Ok(Parsed {
         config,
         unknown_keys: report.unknown,
         ignored: report.ignored,
         deprecated,
     })
+}
+
+/// The phasing settings of `ace` (its ACE-named table) of the wrong kind, each taken out so that the
+/// rest of the file still loads: a wrong one keeps phasing off and nothing else
+/// ([`crate::federation_configuration::FederationConfiguration::phasing_wrong`]). Blocks are written
+/// as quoted hex, as `"0xA9B4"`: a bare number may have been meant in tens.
+fn wrong_phasing(ace: &mut Table) -> Option<String> {
+    type Fits = fn(&Value) -> bool;
+    // Numbers may be written as strings, as everywhere else in the file.
+    fn text(v: &Value) -> Option<&str> {
+        v.as_str()
+    }
+    fn whole(v: &Value) -> bool {
+        v.as_integer().is_some_and(|i| u32::try_from(i).is_ok())
+            || text(v).is_some_and(|s| s.parse::<u32>().is_ok())
+    }
+    fn number(v: &Value) -> bool {
+        v.as_float().is_some_and(f64::is_finite)
+            || v.is_integer()
+            || text(v).is_some_and(|s| s.parse::<f64>().is_ok_and(f64::is_finite))
+    }
+    let federation = ace.get_mut("Federation")?.as_table_mut()?;
+    let kinds: [(&str, &str, &str, Fits); 5] = [
+        ("Phasing", "phasing", "true or false", Value::is_bool),
+        (
+            "PhasingTranslucency",
+            "phasing_translucency",
+            "a number",
+            number,
+        ),
+        (
+            "PhasingRadarColor",
+            "phasing_radar_color",
+            "a whole number",
+            whole,
+        ),
+        ("PhasingMost", "phasing_most", "a whole number", whole),
+        (
+            "PhasingOffBlocks",
+            "phasing_off_blocks",
+            "a list of quoted blocks, as [\"0xA9B4\"]",
+            |v| v.as_array().is_some_and(|a| a.iter().all(Value::is_str)),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (key, name, kind, fits) in kinds {
+        if federation.get(key).is_some_and(|v| !fits(v)) {
+            if let Some(v) = federation.remove(key) {
+                wrong.push(format!("federation.{name} = {v} is not {kind}"));
+            }
+        }
+    }
+    (!wrong.is_empty()).then(|| wrong.join("; "))
 }
 
 /// The warnings a loaded `empyrean.toml` at `file` gives at start-up, one line each: every unknown

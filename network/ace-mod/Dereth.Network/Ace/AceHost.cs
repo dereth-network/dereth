@@ -1,7 +1,9 @@
-// The network's world half, hosted in ACE: who is online, what they are, and how to show them
-// something, through ACE's own players, sessions and messages. Every call is on the world thread.
-// Beside it, the two game messages the mod writes itself.
+// The network's world half, hosted in ACE: who is online, what they are, where they stand, and how
+// to show them something, through ACE's own players, sessions, messages, landblocks and files.
+// Every call is on the world thread. Beside it, the game messages the mod writes itself.
 
+using ACE.DatLoader;
+using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Server.Entity;
@@ -385,6 +387,314 @@ internal sealed class AceHost : IWorldHost
 
     public string? NameOf(uint character) =>
         PlayerManager.FindByGuid(character) is { } p && !p.IsDeleted && !p.IsPendingDeletion ? p.Name : null;
+
+    // ---- phasing ---------------------------------------------------------------------------------
+
+    /// <summary>Where a player stands, as ACE has applied it; in portal space, where it is being put.</summary>
+    public PhasePlace? PlaceOf(uint character) => P(character) is { Location: { } l } && l.Cell != 0 ? PlaceFrom(l) : null;
+
+    /// <summary>
+    /// Where a player's client last said it stands, which ACE keeps aside until the player's next
+    /// physics step applies it: none once applied, or while it is in portal space.
+    /// </summary>
+    public PhasePlace? ReportedPlaceOf(uint character) =>
+        P(character) is { Teleporting: false, RequestedLocation: { } r } && r.Cell != 0 ? PlaceFrom(r) : null;
+
+    /// <summary>
+    /// Whether a player is in portal space, as ACE has it from its login or its teleport until its
+    /// client has the world it arrives in.
+    /// </summary>
+    public bool BetweenPlaces(uint character) => P(character) is not { Teleporting: false };
+
+    /// <summary>
+    /// Whether ACE draws a player for none of the players around it as the player it is: a cloaked
+    /// admin or sentinel, or one disguised as a creature (whom other worlds would show as a player, by
+    /// name); one an operator made invisible; or one whose body ACE has hidden or undrawn, but for as
+    /// long as it is in portal space, when ACE hides every player's.
+    /// </summary>
+    public bool Unseen(uint character) =>
+        P(character) is not { } p || p.CloakStatus is CloakStatus.On or CloakStatus.Creature || p.Visibility
+        || !p.Teleporting && (p.Cloaked == true || p.NoDraw == true || p.Hidden == true);
+
+    /// <summary>A player's teleport stamp, as ACE moves it on each time it puts the player somewhere.</summary>
+    public ushort? TeleportStampOf(uint character) =>
+        P(character)?.Sequences.GetCurrentSequence(ACE.Server.Network.Sequence.SequenceType.ObjectTeleport) is { Length: >= 2 } b
+            ? BitConverter.ToUInt16(b, 0)
+            : null;
+
+    /// <summary>An ACE position as a place: its cell, its place in its block, and the way it faces.</summary>
+    public static PhasePlace PlaceFrom(ACE.Entity.Position l) =>
+        new(l.Cell, l.PositionX, l.PositionY, l.PositionZ, PhaseWire.HeadingOf(l.RotationW, l.RotationX, l.RotationY, l.RotationZ));
+
+    /// <summary>An indoor cell of this world's files, or null.</summary>
+    private static ACE.DatLoader.FileTypes.EnvCell? EnvCellOf(uint cell) =>
+        (cell & 0xFFFF) >= 0x100 && DatManager.CellDat.AllFiles.ContainsKey(cell)
+            ? DatManager.CellDat.ReadFromDat<ACE.DatLoader.FileTypes.EnvCell>(cell)
+            : null;
+
+    public bool SeesOutdoors(uint cell) => PhaseWire.IsOutdoors(cell) || EnvCellOf(cell)?.SeenOutside == true;
+
+    /// <summary>The cells each indoor cell sees, by its id: read once.</summary>
+    private readonly Dictionary<uint, HashSet<uint>> visible = new();
+
+    public IReadOnlyCollection<uint> VisibleCells(uint cell)
+    {
+        if (!visible.TryGetValue(cell, out var cells))
+        {
+            cells = EnvCellOf(cell)?.VisibleCells.Select(c => (cell & 0xFFFF_0000) | c).ToHashSet() ?? [];
+            visible[cell] = cells;
+        }
+        return cells;
+    }
+
+    /// <summary>
+    /// A player's motion as ACE keeps it: its stance, and what it moves by forward, to the side and
+    /// turning. The motions ACE broadcasts for it go to the network as they go out (Patches), and
+    /// come first; this is for a player none has gone out for yet.
+    /// </summary>
+    public PhaseMotion? MotionOf(uint character)
+    {
+        if (P(character)?.CurrentMotionState is not { } m)
+            return null;
+        var s = m.MotionState;
+        var motion = MotionFrom(m.Stance, s.ForwardCommand, s.ForwardSpeed, s.SidestepCommand, s.SidestepSpeed, s.TurnCommand, s.TurnSpeed);
+        // A one-shot motion held as the forward command (an emote) is no way of moving.
+        return motion.Forward is uint f && (f & (uint)CommandMask.SubState) == 0 ? motion with { Forward = null, ForwardSpeed = null } : motion;
+    }
+
+    /// <summary>
+    /// A motion as ACE writes one: its stance (the peaceful one when it names none), and its commands
+    /// forward, to the side and turning, each with its speed when that is not 1; standing and no
+    /// command are left out.
+    /// </summary>
+    public static PhaseMotion MotionFrom(MotionStance stance, MotionCommand forward, float forwardSpeed, MotionCommand side, float sideSpeed,
+        MotionCommand turn, float turnSpeed)
+    {
+        static uint? Steady(MotionCommand c) => c != MotionCommand.Invalid && c != MotionCommand.Ready ? (uint)c : null;
+        static double? Speed(uint? c, float speed) => c is not null && speed != 1.0f && float.IsFinite(speed) ? speed : null;
+        var f = Steady(forward);
+        var sd = Steady(side);
+        var t = Steady(turn);
+        return new PhaseMotion(stance is MotionStance.Invalid or 0 ? PhaseWire.NonCombat : (uint)stance, f, Speed(f, forwardSpeed), sd,
+            Speed(sd, sideSpeed), t, Speed(t, turnSpeed));
+    }
+
+    /// <summary>Whether ACE has a player on the ground: its own physics has ended the player's jump.</summary>
+    public bool OnGround(uint character)
+    {
+        try
+        {
+            return P(character) is not { } p || !p.IsJumping;
+        }
+        catch (Exception e)
+        {
+            Mod.Fault("a player's footing for phasing", e, LogLevel.Debug);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// A player's level, heritage group, gender, the title it shows and its face (the textures of
+    /// its eyes, nose and mouth and the palettes of its eyes, hair and skin), as ACE keeps them.
+    /// </summary>
+    public SharedDetails? DetailsOf(uint character)
+    {
+        if (P(character) is not { } p)
+            return null;
+        try
+        {
+            static uint? Positive(int? v) => v is int n && n > 0 ? (uint)n : null;
+            var title = p.CharacterTitleId is int t && t > 0 ? p.GetTitle((CharacterTitle)t) : null;
+            var face = new SharedFace(p.EyesTextureDID, p.NoseTextureDID, p.MouthTextureDID, p.EyesPaletteDID, p.HairPaletteDID,
+                p.SkinPaletteDID);
+            return new SharedDetails(Positive(p.Level), Positive(p.Heritage), Positive(p.Gender), title, face);
+        }
+        catch (Exception e)
+        {
+            Mod.Fault("a player's details for phasing", e, LogLevel.Debug);
+            return null;
+        }
+    }
+
+    /// <summary>A heritage group's name in the portal file's character creation table, as ACE names a new character's.</summary>
+    public string? HeritageName(uint heritage)
+    {
+        try
+        {
+            return DatManager.PortalDat.CharGen?.HeritageGroups.TryGetValue(heritage, out var g) == true
+                && g.Name is { Length: > 0 } name ? name : null;
+        }
+        catch (Exception e)
+        {
+            Mod.Fault("a heritage group's name", e, LogLevel.Debug);
+            return null;
+        }
+    }
+
+    /// <summary>A player's look, as ACE describes it to other players.</summary>
+    public Appearance? LookOf(uint character)
+    {
+        if (P(character) is not { } p)
+            return null;
+        try
+        {
+            var d = p.CalculateObjDesc();
+            return new Appearance(p.SetupTableId, p.MotionTableId, p.SoundTableId != 0 ? p.SoundTableId : null,
+                p.PhysicsTableId != 0 ? p.PhysicsTableId : null, d.PaletteID != 0 ? d.PaletteID : null,
+                d.SubPalettes.Select(s => new PhaseSubpalette(s.SubPaletteId, (byte)s.Offset, (byte)s.Length)).ToList(),
+                d.TextureChanges.Select(t => new PhaseTexture(t.PartIndex, t.OldTexture, t.NewTexture)).ToList(),
+                d.AnimPartChanges.Select(a => new PhasePart(a.Index, a.AnimationId)).ToList(),
+                p.ObjScale is float scale ? scale : null);
+        }
+        catch (Exception e)
+        {
+            // Its equipment changing on another thread: read again next time.
+            Mod.Fault("a look for phasing", e, LogLevel.Debug);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// What a player holds, as ACE draws it on the player for others: each item among its children,
+    /// at its holding place in its placement frame, with its setup, its look as ACE describes it, its
+    /// scale, translucency and name.
+    /// </summary>
+    public IReadOnlyList<PhaseHeldItem>? HeldOf(uint character)
+    {
+        if (P(character) is not { } p)
+            return null;
+        try
+        {
+            var o = new List<PhaseHeldItem>();
+            foreach (var child in p.Children.ToList())
+            {
+                if (!p.EquippedObjects.TryGetValue(new ObjectGuid(child.Guid), out var item))
+                    continue;
+                var d = item.CalculateObjDesc();
+                o.Add(new PhaseHeldItem((uint)child.LocationId, (uint)(item.Placement ?? Placement.Default), item.SetupTableId,
+                    d.PaletteID != 0 ? d.PaletteID : null,
+                    d.SubPalettes.Select(s => new PhaseSubpalette(s.SubPaletteId, (byte)s.Offset, (byte)s.Length)).ToList(),
+                    d.TextureChanges.Select(t => new PhaseTexture(t.PartIndex, t.OldTexture, t.NewTexture)).ToList(),
+                    d.AnimPartChanges.Select(a => new PhasePart(a.Index, a.AnimationId)).ToList(),
+                    item.ObjScale is float scale ? scale : null, item.Translucency is float tr ? tr : null, item.Name ?? ""));
+            }
+            return o;
+        }
+        catch (Exception e)
+        {
+            // Its equipment changing on another thread: read again next time.
+            Mod.Fault("what a player holds for phasing", e, LogLevel.Debug);
+            return null;
+        }
+    }
+
+    /// <summary>Which items a player holds, and where: its children as ACE keeps them.</summary>
+    public string? HeldKeyOf(uint character)
+    {
+        try
+        {
+            return P(character) is { } p ? string.Join(",", p.Children.ToList().Select(c => $"{c.Guid:x8}:{c.LocationId}")) : null;
+        }
+        catch (Exception e)
+        {
+            Mod.Fault("what a player holds for phasing", e, LogLevel.Debug);
+            return null;
+        }
+    }
+
+    public bool BlockHeld(ushort block) => LandblockManager.IsLoaded(new LandblockId(((uint)block << 16) | 0xFFFF));
+
+    /// <summary>An answer of ACE's physics or files; `without` when it failed, which the log says.</summary>
+    private static T Asked<T>(string what, T without, Func<T> ask)
+    {
+        try
+        {
+            return ask();
+        }
+        catch (Exception e)
+        {
+            Mod.Fault(what, e, LogLevel.Debug);
+            return without;
+        }
+    }
+
+    public LandPoint? LandAt(uint cell, double x, double y) =>
+        Asked("the land under a player of another world", (LandPoint?)null, () => AceGround.Land(cell, x, y));
+
+    public UnderPoint? UnderAt(PhasePlace at, double lowest) =>
+        Asked("what a player of another world stands on", (UnderPoint?)null, () => AceGround.Under(at, lowest));
+
+    public uint? RoomOf(PhasePlace at) => Asked("the room of a player of another world", (uint?)null, () => AceGround.Room(at));
+
+    /// <summary>One ACE cannot say of is taken to be in one: it is not shown there.</summary>
+    public bool InRoom(PhasePlace at) => Asked("the rooms of a building", true, () => AceGround.InRoom(at));
+
+    /// <summary>A cell of a block ACE has not loaded, or one it cannot say of, is taken to be fenced; nothing here loads a block.</summary>
+    public bool Restricted(uint cell) =>
+        !BlockHeld(PhaseWire.BlockOf(cell)) || Asked("whether a cell is a house's", true, () => AceGround.Restricted(cell));
+
+    public bool HasFile(uint id) => DatManager.PortalDat.AllFiles.ContainsKey(id);
+
+    /// <summary>What each motion table named so far plays, by its id: read once.</summary>
+    private readonly Dictionary<uint, AceFiles.Motions?> motions = new();
+
+    private AceFiles.Motions? MotionsOf(uint table)
+    {
+        if (!motions.TryGetValue(table, out var plays))
+            motions[table] = plays = Asked("a motion table", (AceFiles.Motions?)null, () => AceFiles.Table(table));
+        return plays;
+    }
+
+    /// <summary>A table this world cannot read decides nothing.</summary>
+    public bool MotionTableHas(uint table, uint command) => MotionsOf(table)?.Has(command) ?? true;
+
+    public Strides? StridesOf(uint table, uint stance) => Asked("how a motion table moves a body", (Strides?)null, () => MotionsOf(table)?.StridesIn(stance));
+
+    public IReadOnlyList<SetupPart>? SetupParts(uint setup) =>
+        Asked("a setup another world names", (IReadOnlyList<SetupPart>?)null, () => AceFiles.Parts(setup));
+
+    public double ModelReach(uint model) => Asked("a model another world names", 0.0, () => AceFiles.Reach(model));
+
+    public void SendGameMessage(uint character, uint opcode, byte[] body) =>
+        S(character)?.Network.EnqueueSend(new GameMessageBody(opcode, body));
+
+    public void SendGameEvent(uint character, uint eventType, byte[] body)
+    {
+        var s = S(character);
+        s?.Network.EnqueueSend(new GameEventBody(s, eventType, body));
+    }
+
+    /// <summary>A local line from a player of another world, as ACE sends its own players' local speech and emotes.</summary>
+    public void ShowLocalLine(uint character, PhaseSpeech how, string senderName, uint senderId, string text)
+    {
+        GameMessage m = how switch
+        {
+            PhaseSpeech.Say => new GameMessageHearSpeech(text, senderName, senderId, ChatMessageType.Speech),
+            PhaseSpeech.Emote => new GameMessageEmoteText(senderId, senderName, text),
+            _ => new GameMessageSoulEmote(senderId, senderName, text),
+        };
+        S(character)?.Network.EnqueueSend(m);
+    }
+}
+
+/// <summary>A game event the mod laid out itself (a phantom's appraisal, from the network's world half).</summary>
+internal sealed class GameEventBody : GameEventMessage
+{
+    public GameEventBody(Session session, uint eventType, byte[] body)
+        : base((GameEventType)eventType, GameMessageGroup.UIQueue, session)
+    {
+        Writer.Write(body);
+    }
+}
+
+/// <summary>A game message the mod laid out itself (a phantom's, from the network's world half), on the object queue.</summary>
+internal sealed class GameMessageBody : GameMessage
+{
+    public GameMessageBody(uint opcode, byte[] body)
+        : base((GameMessageOpcode)opcode, GameMessageGroup.SmartboxQueue)
+    {
+        Writer.Write(body);
+    }
 }
 
 /// <summary>`Login_CharacterScreenMessage` (`0xF65A`): the world's message on the character screen.</summary>

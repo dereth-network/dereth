@@ -524,8 +524,11 @@ fn action_hint(world: &World, id: ObjectId) -> Hint {
         2 => "Double click to pick up",
         3 => "Double click to wield",
         4 => "Double click to wear (if there's room)",
-        // Nothing happens on a world without trade, so nothing is offered.
-        5 if !world.era_features.trade => return Hint::Clear,
+        // Nothing happens on a world without trade, or with a player of another world, so nothing
+        // is offered.
+        5 if !world.era_features.trade || world.is_player_of_another_world(id) => {
+            return Hint::Clear;
+        }
         5 => {
             return Hint::Set(format!(
                 "Double click to trade items with {}",
@@ -856,6 +859,36 @@ mod tests {
         ));
         world.era_features.trade = false;
         assert!(matches!(action_hint(&world, ObjectId(3)), Hint::Clear));
+    }
+    /// A player of another world trades with nobody here, so no trade is offered.
+    #[test]
+    fn a_player_of_another_world_is_offered_no_trade() {
+        use dereth_protocol::types::PublicWeenieDesc;
+        let mut world = world();
+        let hint = |world: &mut World, id: u32, name: &str| {
+            let described = dereth_protocol::objects::ObjectCreatePayload {
+                id: ObjectId(id),
+                wdesc: PublicWeenieDesc {
+                    name: name.into(),
+                    bitfield: 4 | 8,
+                    obj_type: 0x10,
+                    useability: Some(1),
+                    ..PublicWeenieDesc::default()
+                },
+                ..Default::default()
+            };
+            let mut told = dereth_client_model::RecordingSink::default();
+            let at = dereth_primitives::ServerTime(1.0);
+            world
+                .create_or_merge(&described, at, &mut told)
+                .expect("it is made");
+            action_hint(world, ObjectId(id))
+        };
+        assert_eq!(
+            hint(&mut world, 0x5000_0003, "Bob"),
+            Hint::Set("Double click to trade items with Bob".into())
+        );
+        assert_eq!(hint(&mut world, 0x6000_0001, "Bob@coldeve"), Hint::Clear);
     }
     #[test]
     fn creature_noncombat_hint_preserves_prior_text_and_hidden_objects_leave_hover() {

@@ -112,6 +112,11 @@ fn every_kept_key_parses() {
         global_room = "trade"
         store_path = "net/network.json"
         min_character_age_seconds = 600
+        phasing = true
+        phasing_translucency = 0.25
+        phasing_radar_color = 9
+        phasing_most = 12
+        phasing_off_blocks = ["0xA9B4", "0x0007"]
         "#,
     );
     assert!(
@@ -161,6 +166,27 @@ fn every_kept_key_parses() {
     assert!(
         !MasterConfiguration::default().federation.enabled,
         "the network is off unless turned on"
+    );
+    assert!(f.phasing);
+    assert_eq!(
+        (
+            f.phasing_translucency,
+            f.phasing_radar_color,
+            f.phasing_most
+        ),
+        (0.25, 9, 12)
+    );
+    assert_eq!(f.phasing_off_blocks, ["0xA9B4", "0x0007"]);
+    let d = MasterConfiguration::default().federation;
+    assert!(!d.phasing, "phasing is off unless turned on");
+    assert_eq!(
+        (
+            d.phasing_translucency,
+            d.phasing_radar_color,
+            d.phasing_most
+        ),
+        (0.0, 7, 30),
+        "solid, green, thirty at most"
     );
     let s = &c.server;
     assert_eq!(s.world_name, "Kept World");
@@ -475,6 +501,49 @@ fn sections_replace_their_defaults() {
     // Numbers may be strings, as in Config.js ("ShutdownInterval": "60").
     let t = toml("[server]\nshutdown_interval = \"45\"\n").config;
     assert_eq!(t.server.shutdown_interval, 45);
+}
+
+/// Divergence: V-phasing
+/// A phasing setting of the wrong kind leaves the rest of the file loaded: it is left out and said,
+/// so that phasing stays off and nothing else does. Numbers may be strings, as elsewhere; a block
+/// must be quoted.
+#[test]
+fn a_phasing_setting_of_the_wrong_kind_keeps_only_phasing_off() {
+    let read = |text: &str| toml(text).config.federation;
+    let fine = read(
+        "[server]
+world_name = \"Here\"
+[federation]
+phasing = true
+phasing_most = \"12\"
+phasing_translucency = \"0.5\"
+phasing_off_blocks = [\"0xA9B4\"]
+",
+    );
+    assert_eq!(fine.phasing_wrong, None);
+    assert_eq!((fine.phasing_most, fine.phasing_translucency), (12, 0.5));
+    for (text, says) in [
+        ("phasing_off_blocks = [0xA9B4]", "phasing_off_blocks"),
+        ("phasing_most = \"many\"", "phasing_most"),
+        ("phasing_most = \" 30\"", "phasing_most"),
+        ("phasing_radar_color = -1", "phasing_radar_color"),
+        ("phasing_translucency = nan", "phasing_translucency"),
+        ("phasing = \"true\"", "federation.phasing ="),
+    ] {
+        let parsed = toml(&format!(
+            "[server]
+world_name = \"Here\"
+[federation]
+{text}
+"
+        ));
+        assert_eq!(
+            parsed.config.server.world_name, "Here",
+            "{text}: the rest is read"
+        );
+        let wrong = parsed.config.federation.phasing_wrong.expect(text);
+        assert!(wrong.contains(says), "{text}: {wrong}");
+    }
 }
 
 #[test]

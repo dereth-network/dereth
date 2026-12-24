@@ -1,8 +1,9 @@
 //! The Dereth Network between worlds: tells, replies, friends, the Global room, channels, a
 //! world's own rooms mirrored into Discord and the room that carries its Global room, both as the
 //! hub says, squelches, a lost hub, a world that is not on the network, `/dn verify`'s answer to
-//! the hub's challenge, tells to a character not online reaching its person's Discord, and lines a
-//! person says from Discord as its own character.
+//! the hub's challenge, tells to a character not online reaching its person's Discord, lines a
+//! person says from Discord as its own character, and phasing: the players of other worlds shown
+//! where they stand.
 //!
 //! Fixture: several virtual-time `TestServer`s, each a world with its own characters and its
 //! network half configured, linked through the hub's own routing (`dereth_network_hub::core`) in
@@ -15,6 +16,7 @@ mod discord_rooms;
 mod friends;
 mod link;
 mod persons;
+mod phase;
 mod reach;
 mod rooms;
 mod say;
@@ -31,7 +33,7 @@ use dereth_assets::tables::SkillFormula;
 use dereth_network_hub::core::{Channels, DirEntry, Directory, Hub, Out};
 use dereth_network_protocol::limits::Limits;
 use dereth_network_protocol::{
-    DirectoryMessage, Federation, Message, ReachMessage, RoomsMessage, SayMessage,
+    DirectoryMessage, Federation, Message, PhaseMessage, ReachMessage, RoomsMessage, SayMessage,
 };
 use dereth_primitives::{NetQueue, ObjectId};
 use dereth_protocol::comms::{
@@ -43,11 +45,13 @@ use empyrean_common::dotnet::DotNetDict;
 use empyrean_content::models::world::Weenie;
 use empyrean_content::MemContent;
 use empyrean_dat::file_types::SecondaryAttributeTable;
-use empyrean_dat::{file_id, FakeDats};
+use empyrean_dat::{file_id, DatDatabaseType, FakeDats};
 use empyrean_entity::enums::{
     AccessLevel, CharacterOption, PositionType, PropertyAttribute, PropertyAttribute2nd,
-    PropertyBool, PropertyDataId, PropertyInt, PropertyString, WeenieType,
+    PropertyBool, PropertyDataId, PropertyInt, PropertyString, Skill, SkillAdvancementClass,
+    WeenieType,
 };
+use empyrean_entity::models::properties_skill::PropertiesSkill;
 use empyrean_entity::models::{PropertiesAttribute, PropertiesAttribute2nd, PropertiesPosition};
 use empyrean_entity::{ObjectGuid, Position};
 use empyrean_store::models::shard::Character;
@@ -117,6 +121,11 @@ pub(crate) fn seed(account: &'static str, guid: u32, name: &'static str) -> Seed
 }
 
 fn dats() -> Arc<empyrean_dat::DatManager> {
+    fake_dats().build().expect("fake dats")
+}
+
+/// The files of [`dats`], before they are built.
+pub(crate) fn fake_dats() -> FakeDats {
     let f = |attr1: u32, z: u32| SkillFormula {
         w: 0,
         x: 1,
@@ -133,9 +142,27 @@ fn dats() -> Arc<empyrean_dat::DatManager> {
     };
     empyrean_testkit::dats::with_stat_tables(FakeDats::new())
         .with_portal(file_id::SECONDARY_ATTRIBUTE_TABLE, table)
-        .build()
-        .expect("fake dats")
+        // The staff a character may wield (its setup, a palette and two textures), and the plain
+        // human, which every world's files have.
+        .with_raw(DatDatabaseType::Portal, STAFF_SETUP, vec![0; 4])
+        .with_raw(DatDatabaseType::Portal, STAFF_PALETTE, vec![0; 4])
+        .with_raw(DatDatabaseType::Portal, STAFF_TEXTURES[0], vec![0; 4])
+        .with_raw(DatDatabaseType::Portal, STAFF_TEXTURES[1], vec![0; 4])
+        .with_raw(DatDatabaseType::Portal, 0x0200_0001, vec![0; 4])
+        // Another body a phantom may wear.
+        .with_raw(DatDatabaseType::Portal, OTHER_SETUP, vec![0; 4])
+        .with_raw(DatDatabaseType::Portal, OTHER_MOTION_TABLE, vec![0; 4])
 }
+
+/// A body the files have beside the plain human, and its motion table.
+pub(crate) const OTHER_SETUP: u32 = 0x0200_0B0F;
+pub(crate) const OTHER_MOTION_TABLE: u32 = 0x0900_0B0F;
+
+/// A staff a character may wield in its right hand, and its setup.
+pub(crate) const STAFF: u32 = 5;
+pub(crate) const STAFF_SETUP: u32 = 0x0200_0B0E;
+pub(crate) const STAFF_PALETTE: u32 = 0x0400_0B0E;
+pub(crate) const STAFF_TEXTURES: [u32; 2] = [0x0500_0B0E, 0x0500_0B0F];
 
 fn outdoor(x: f32, y: f32) -> Position {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -153,7 +180,7 @@ fn outdoor(x: f32, y: f32) -> Position {
     )
 }
 
-fn put(ts: &TestServer, s: &Seed, at: Position) {
+fn put(ts: &TestServer, s: &Seed, at: Position, setup: u32, runs: bool) {
     let account_id = ts
         .auth()
         .create_account(s.account, "pw", s.access, IpAddr::V4(Ipv4Addr::LOCALHOST))
@@ -173,7 +200,24 @@ fn put(ts: &TestServer, s: &Seed, at: Position) {
     biota.set_property(PropertyInt::Level, 1);
     biota.set_property(PropertyInt::HeritageGroup, 1);
     biota.set_property(PropertyInt::Gender, 1);
-    biota.set_property(PropertyDataId::Setup, land::TEST_SETUP);
+    biota.set_property(PropertyDataId::Setup, setup);
+    if runs {
+        biota.set_property(
+            PropertyDataId::MotionTable,
+            crate::movement::position_cadence::MT,
+        );
+        biota
+            .properties_skill
+            .get_or_insert_with(DotNetDict::new)
+            .insert(
+                Skill::Run,
+                PropertiesSkill {
+                    init_level: 100,
+                    sac: SkillAdvancementClass::Trained,
+                    ..PropertiesSkill::default()
+                },
+            );
+    }
     biota.set_property(PropertyBool::ReportCollisions, true);
     biota.set_property(PropertyBool::IgnoreCollisions, false);
     let attributes = biota
@@ -243,11 +287,29 @@ fn put(ts: &TestServer, s: &Seed, at: Position) {
         .add_character_in_parallel(&mut biota, &mut [], &character));
 }
 
+/// The land the worlds of a [`Net`] stand on.
+pub(crate) enum Land {
+    /// Flat ground at [`HOME`], 20 m up, on files that hold little beside the tables a character
+    /// needs.
+    Flat,
+    /// The same ground, on files with a motion table that moves and turns a body, which each
+    /// character has, a trained runner.
+    Running,
+    /// The land of these files, and their buildings and objects.
+    #[allow(dead_code)] // the retail tier's
+    Files(Arc<empyrean_dat::DatManager>),
+}
+
+/// The setup of the human of the retail files, which a character on them wears.
+const HUMAN_SETUP: u32 = 0x0200_0001;
+
 /// One world of the network.
 pub(crate) struct World {
     pub slug: &'static str,
     pub ts: TestServer,
     pub linked: bool,
+    /// The bytes that wait to be written on its link, as the world's host tells it.
+    pub unsent: usize,
     pub clients: BTreeMap<&'static str, ClientId>,
 }
 
@@ -413,18 +475,49 @@ pub(crate) struct Net {
     /// Every rooms message the hub handed each world, and each world sent the hub, in order.
     pub rooms_told: Vec<(String, RoomsMessage)>,
     pub rooms_asked: Vec<(String, RoomsMessage)>,
+    /// Every phase message each world sent the hub, and the hub handed each world, in order.
+    pub phase_sent: Vec<(String, PhaseMessage)>,
+    pub phase_handed: Vec<(String, PhaseMessage)>,
 }
 
 impl Net {
     /// Worlds by slug, each with its characters; each world's network half on, carrying the
     /// Global room in Roleplay, and in the registry with its flag on.
     pub fn new(worlds: &[(&'static str, &[Seed])]) -> Self {
+        let placed: Vec<(&'static str, Vec<(Seed, Position)>)> = worlds
+            .iter()
+            .map(|&(slug, seeds)| {
+                #[allow(clippy::cast_precision_loss)]
+                let at = |i: usize| outdoor(60.0 + 8.0 * i as f32, 100.0);
+                (
+                    slug,
+                    seeds.iter().enumerate().map(|(i, s)| (*s, at(i))).collect(),
+                )
+            })
+            .collect();
+        let borrowed: Vec<(&'static str, &[(Seed, Position)])> =
+            placed.iter().map(|(s, p)| (*s, p.as_slice())).collect();
+        Self::on(&borrowed, &Land::Flat)
+    }
+
+    /// [`Net::new`], each character at its own place, on `land`.
+    pub fn on(worlds: &[(&'static str, &[(Seed, Position)])], land: &Land) -> Self {
         let mut registry = Registry::new();
         let mut out = Vec::new();
         for &(slug, seeds) in worlds {
             registry.add(slug);
-            let mut ts = TestServer::with_dats(dats());
-            land::use_flat_land_with_test_setup(&mut ts.world, &[HOME], 10);
+            let (mut ts, setup) = match land {
+                Land::Flat | Land::Running => {
+                    let files = match land {
+                        Land::Running => crate::movement::position_cadence::dats(),
+                        _ => dats(),
+                    };
+                    let mut ts = TestServer::with_dats(files);
+                    land::use_flat_land_with_test_setup(&mut ts.world, &[HOME], 10);
+                    (ts, land::TEST_SETUP)
+                }
+                Land::Files(dats) => (TestServer::with_dats(Arc::clone(dats)), HUMAN_SETUP),
+            };
             ts.world.content = Arc::new(
                 MemContent::new()
                     .weenie(
@@ -432,12 +525,21 @@ impl Net {
                             .with_did(PropertyDataId::CombatTable, 0x3000_0000),
                     )
                     // What an allegiance is made from when a character swears to a monarch.
-                    .weenie(Weenie::new(1149, "allegiance", WeenieType::Allegiance)),
+                    .weenie(Weenie::new(1149, "allegiance", WeenieType::Allegiance))
+                    .weenie(
+                        Weenie::new(STAFF, "Ebon Staff", WeenieType::MeleeWeapon)
+                            .with_string(PropertyString::Name, "Ebon Staff")
+                            .with_did(PropertyDataId::Setup, STAFF_SETUP)
+                            .with_int(
+                                PropertyInt::ValidLocations,
+                                i32::try_from(empyrean_entity::enums::EquipMask::MeleeWeapon.0)
+                                    .unwrap_or(0),
+                            ),
+                    ),
             );
             guid_manager::initialize(&mut ts.world, &mut EmptyShard);
-            for (i, s) in seeds.iter().enumerate() {
-                #[allow(clippy::cast_precision_loss)]
-                put(&ts, s, outdoor(60.0 + 8.0 * i as f32, 100.0));
+            for (s, at) in seeds {
+                put(&ts, s, *at, setup, matches!(land, Land::Running));
             }
             player_manager::initialize(&mut ts.world);
             empyrean_command::command_manager::initialize(None);
@@ -451,6 +553,7 @@ impl Net {
                     min_character_age_secs: 0,
                     websocket_url: None,
                     status_url: None,
+                    phasing: Default::default(),
                 },
                 NetworkStore::default(),
             );
@@ -458,6 +561,7 @@ impl Net {
                 slug,
                 ts,
                 linked: false,
+                unsent: 0,
                 clients: BTreeMap::new(),
             });
         }
@@ -478,6 +582,8 @@ impl Net {
             say_answers: Vec::new(),
             rooms_told: Vec::new(),
             rooms_asked: Vec::new(),
+            phase_sent: Vec::new(),
+            phase_handed: Vec::new(),
         }
     }
 
@@ -606,6 +712,24 @@ impl Net {
                 federation::on_link_frame(&mut w.ts.world, &m.to_json());
             }
         }
+        // And the phase messages, after everything else.
+        let now = self.now();
+        for (slug, m) in self.hub.take_phase(now, &|_| usize::MAX) {
+            self.wire.0.push(format!("hub -> {slug}: {}", m.kind()));
+            self.phase_handed.push((slug.clone(), m.clone()));
+            let w = self.world(&slug);
+            if w.linked {
+                federation::on_link_frame(&mut w.ts.world, &m.to_json());
+            }
+        }
+    }
+
+    /// The hub hands `slug` the phase message `m`, as a hub that writes its own frames would.
+    pub fn hub_hands_phase(&mut self, slug: &str, m: &PhaseMessage) {
+        self.wire.0.push(format!("hub -> {slug}: {}", m.kind()));
+        let w = self.world(slug);
+        federation::on_link_frame(&mut w.ts.world, &m.to_json());
+        self.pump();
     }
 
     /// The hub hands `slug` the rooms message `m`, as a hub that writes its own frames would.
@@ -666,7 +790,8 @@ impl Net {
                     continue;
                 }
                 let slug = self.worlds[i].slug;
-                let frames = federation::take_frames(&mut self.worlds[i].ts.world);
+                let World { ts, unsent, .. } = &mut self.worlds[i];
+                let frames = federation::take_frames(&mut ts.world, *unsent);
                 for f in frames {
                     moved = true;
                     let outs = match Message::from_json(&f) {
@@ -690,6 +815,10 @@ impl Net {
                                 self.wire.0.push(format!("{slug} -> hub: {}", m.kind()));
                                 self.rooms_asked.push((slug.to_owned(), m.clone()));
                                 self.hub.receive_rooms(&self.registry, slug, m, now)
+                            } else if let Ok(m) = PhaseMessage::from_json(&f) {
+                                self.wire.0.push(format!("{slug} -> hub: {}", m.kind()));
+                                self.phase_sent.push((slug.to_owned(), m.clone()));
+                                self.hub.receive_phase(&self.registry, slug, m, now)
                             } else {
                                 let m = DirectoryMessage::from_json(&f)
                                     .expect("a world sends the directory's messages");

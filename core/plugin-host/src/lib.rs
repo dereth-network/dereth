@@ -3631,7 +3631,7 @@ impl PluginHost {
         }
         self.overlays = Overlays::resolve(
             frame.places,
-            frame.world.player,
+            frame.world,
             self.plugins
                 .iter()
                 .filter(|s| s.state.status == Status::Running && s.state.active)
@@ -3651,6 +3651,8 @@ impl PluginHost {
         // The nametags layers, one tag per object of the kinds each names within its range, the
         // nearest first and no more than its limit.
         let me = frame.places.player();
+        // None stands over one the player chose not to see.
+        let hidden = frame.world.hidden_by_choice();
         for s in &self.plugins {
             if s.state.status != Status::Running || !s.state.active {
                 continue;
@@ -3659,7 +3661,7 @@ impl PluginHost {
                 let Some(n) = m.nametags else { continue };
                 let mut tags: Vec<(f64, overlay::OverlayView)> = Vec::new();
                 for (oid, w) in frame.world.tables.weenies.iter() {
-                    if Some(oid) == frame.world.player {
+                    if Some(oid) == frame.world.player || hidden.contains(oid) {
                         continue;
                     }
                     let (class, _) = crate::reads::class_of(w);

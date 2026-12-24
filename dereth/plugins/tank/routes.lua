@@ -53,6 +53,10 @@ function R.selected_character()
 	if sel.class ~= "Player" and sel.type ~= nil and bit32.band(sel.type, 0x10) == 0 then
 		return nil, tostring(sel.name) .. " is not a character"
 	end
+	-- A player of another world walks that world's ground, through what stands here.
+	if sel.class == "Player" and string.find(sel.name or "", "@", 1, true) then
+		return nil, tostring(sel.name) .. " is on another world"
+	end
 	return sel
 end
 

@@ -482,6 +482,34 @@ store_path = "network.json"
 # Seconds a character must have played before it sends to the network: tells, room lines, channels.
 min_character_age_seconds = 0
 
+# default: false (Empyrean only)
+# Players of other phasing worlds who stand where this world's players stand are seen here,
+# where nobody can touch them, and heard as they speak aloud; this world's players are seen
+# and heard there. @dn phase off takes one character out, dn admin phase off the world.
+phasing = false
+
+# default: 0.0 (Empyrean only)
+# How see-through a player of another world is: 0.0, solid, to 1.0, unseen.
+phasing_translucency = 0.0
+
+# default: 7 (Empyrean only)
+# The radar color of a player of another world, 1 to 10. The game shows lifestones 1 blue,
+# creatures 2 gold, players 3 white, portals 4 purple, player killers 5 red, PK-lite
+# players 6 pink, NPCs and vendors 8 yellow, staff 9 cyan and fellows 10 bright green,
+# and 7 green for nothing else.
+phasing_radar_color = 7
+
+# default: 30 (Empyrean only)
+# The most players of other worlds one player is shown at once, the nearest first: 1 to 2000.
+# Of a crowd the hub sends this world at most 50 standing in one block, 2000 in all.
+phasing_most = 30
+
+# default: [] (Empyrean only)
+# Blocks of the map kept out of phasing, as ["0xA9B4"]: a character standing in one
+# neither sees players of other worlds nor is seen by them. @loc shows a block as the
+# first four digits of where you stand.
+phasing_off_blocks = []
+
 # ----------------------------------------------------------------------------------------------
 [portal_storms]
 # Portal storms move players out of a crowded landblock: past the threshold a storm brews,

@@ -139,6 +139,15 @@ pub const INSCRIPTION_NORMAL_STATE: StateId = StateId(1);
 /// The level value text. Left unwritten, retail's *Character Level 1* would read as the words
 /// *Character Level* and a gap.
 pub const LEVEL_VALUE_TEXT: ElementId = ElementId(0x1000_014C);
+/// The level box: its two label lines, the level value text and the rule beside them, in the
+/// creature base's top right corner. The page for a player of another world hides it and gives
+/// the level a row of its own.
+pub const LEVEL_BOX: [ElementId; 4] = [
+    ElementId(0x1000_0145),
+    ElementId(0x1000_014A),
+    ElementId(0x1000_014B),
+    LEVEL_VALUE_TEXT,
+];
 /// The creature display name — the creature pane's first line, e.g. `Golem`.
 pub const CREATURE_DISPLAY_NAME: ElementId = ElementId(0x1000_014E);
 /// The list box receives nine information regions: six attributes followed by three vitals.
@@ -260,6 +269,12 @@ pub enum ExamineSubUi {
     Creature,
     Char,
     Spell,
+    /// This client's own page for a player of another world, or something one holds
+    /// (CD-other-world-examine-page): the character pane's figure and frame, with the text's
+    /// first line where the heritage line goes and rows of a label and a value below, in the
+    /// extra-info list grown up over the allegiance name's place, and no attribute cells, level
+    /// box or footnote. See [`other_world_page`].
+    OtherWorld,
 }
 
 /// The appraisal formatting rules, shared by every interface that shows an appraisal.
@@ -296,6 +311,14 @@ pub struct ExaminationPanel {
     /// The level value text and the creature display name.
     level_value: Option<ElemHandle>,
     creature_name: Option<ElemHandle>,
+    /// [`LEVEL_BOX`], the elements the page for a player of another world hides.
+    level_box: Vec<ElemHandle>,
+    /// Whether the character pane stands rearranged as that page, rather than as the layout has
+    /// it ([`Self::arrange_other_world_page`]).
+    other_world_page: bool,
+    /// The pictures that page moved up out of its rows' way ([`Self::raise_rows`]), given back
+    /// with the rest of the pane.
+    moved_for_rows: Vec<ElemHandle>,
     /// The nine-row stat list the creature and character panes share.
     stat_list: Option<crate::panels::listbox::ListBoxWidget>,
     /// [`MISC_LIST`] — the extra-info list, the **second** list box of the
@@ -401,6 +424,12 @@ pub struct ExaminationPanel {
     /// character reply, so this is `None` for a player with no allegiance rank and not a stale
     /// name from the object before.
     pub allegiance_name_text: Option<String>,
+    /// The line the page for a player of another world draws under its title, while that page
+    /// shows.
+    pub other_world_line: Option<String>,
+    /// The player of another world that page shows the figure of: the examined object, or the
+    /// player who holds it.
+    other_world_player: Option<dereth_primitives::ObjectId>,
     /// How many replies this panel has taken — a denominator (the stated testability rule, "assert the
     /// denominator"), so "the panel did not open" and "no reply reached it" are different answers.
     pub replies_applied: u32,
@@ -507,6 +536,9 @@ impl Default for ExaminationPanel {
             inscription_background: None,
             level_value: None,
             creature_name: None,
+            level_box: Vec::new(),
+            other_world_page: false,
+            moved_for_rows: Vec::new(),
             stat_list: None,
             misc_list: None,
             char_heritage: None,
@@ -519,6 +551,8 @@ impl Default for ExaminationPanel {
             profession_text: None,
             pk_status_text: None,
             allegiance_name_text: None,
+            other_world_line: None,
+            other_world_player: None,
             awaiting: None,
             current: None,
             active: None,
@@ -611,6 +645,13 @@ impl ExaminationPanel {
         self.creature_name = self
             .creature_base
             .and_then(|b| ui.get_child_recursive(b, CREATURE_DISPLAY_NAME));
+        self.level_box = LEVEL_BOX
+            .iter()
+            .filter_map(|id| {
+                self.creature_base
+                    .and_then(|b| ui.get_child_recursive(b, *id))
+            })
+            .collect();
         self.stat_list = self
             .creature_base
             .and_then(|b| ui.get_child_recursive(b, CREATURE_STAT_LIST))
@@ -633,6 +674,8 @@ impl ExaminationPanel {
         self.allegiance_name = self
             .creature_base
             .and_then(|b| ui.get_child_recursive(b, ALLEGIANCE_NAME_TEXT));
+        self.other_world_page = false;
+        self.moved_for_rows.clear();
         self.awaiting = None;
         self.current = None;
         self.active = None;
@@ -1090,11 +1133,16 @@ impl ExaminationPanel {
         // The pane fork, as retail makes it: not a creature is the item pane; a creature carrying
         // either `Template` (PropertyString 5) or `CharacterTitleId` (PropertyInt 0x105) is a
         // *player* and takes the character pane; anything else is the creature pane.
+        //
+        // A player of another world, or something one holds, takes this client's own page
+        // instead, whatever its appraisal would have opened (CD-other-world-examine-page).
+        let other_world = other_world_page(p);
         let sub = match dereth_client_contract::examination::appraisal_pane(
             p.creature,
             p.template,
             p.character_title,
         ) {
+            _ if other_world.is_some() => ExamineSubUi::OtherWorld,
             dereth_client_contract::examination::AppraisalPane::Item => ExamineSubUi::Item,
             dereth_client_contract::examination::AppraisalPane::Creature => ExamineSubUi::Creature,
             dereth_client_contract::examination::AppraisalPane::Character => ExamineSubUi::Char,
@@ -1191,8 +1239,15 @@ impl ExaminationPanel {
             ExamineSubUi::Creature | ExamineSubUi::Char => {
                 self.set_creature_info(ui, p, sub, name);
             }
+            ExamineSubUi::OtherWorld => {
+                if let Some(page) = &other_world {
+                    self.set_other_world_info(ui, page);
+                }
+            }
             ExamineSubUi::Spell => {}
         }
+        self.other_world_player = p.other_world.as_ref().map(|o| o.player);
+        self.other_world_line = other_world.map(|page| page.line);
         let _ = new_object;
 
         if self.active != Some(sub) {
@@ -1483,6 +1538,33 @@ impl ExaminationPanel {
         } else {
             creature_misc_rows(p)
         };
+        self.draw_misc_rows(ui, misc);
+    }
+
+    /// This client's own page for a player of another world (CD-other-world-examine-page): the
+    /// text's first line where the heritage line goes, the allegiance name cleared, and its rows
+    /// in the extra-info list. The figure is the creature base's own, of
+    /// [`Self::portrait_object`].
+    fn set_other_world_info(&mut self, ui: &mut UiSystem, page: &OtherWorldPage) {
+        if let Some(h) = self.char_heritage {
+            if let Some(t) = ui.text_element_mut(h) {
+                t.set_text(&page.line);
+            }
+        }
+        if let Some(h) = self.allegiance_name {
+            if let Some(t) = ui.text_element_mut(h) {
+                t.set_text("");
+            }
+        }
+        self.allegiance_name_text = None;
+        self.creature_row_text.clear();
+        self.creature_row_colors.clear();
+        self.creature_rows_drawn = 0;
+        self.draw_misc_rows(ui, page.rows.clone());
+    }
+
+    /// The extra-info list's rows: flushed, then one row-helper call per row.
+    fn draw_misc_rows(&mut self, ui: &mut UiSystem, misc: Vec<MiscRow>) {
         self.misc_rows_drawn = 0;
         if let Some(mut list) = self.misc_list.take() {
             list.flush(ui);
@@ -1523,10 +1605,124 @@ impl ExaminationPanel {
         };
         show(ui, self.item_base, sub == ExamineSubUi::Item);
         show(ui, self.spell_base, sub == ExamineSubUi::Spell);
-        let creature_like = matches!(sub, ExamineSubUi::Creature | ExamineSubUi::Char);
+        let creature_like = matches!(
+            sub,
+            ExamineSubUi::Creature | ExamineSubUi::Char | ExamineSubUi::OtherWorld
+        );
         show(ui, self.creature_base, creature_like);
         show(ui, self.creature_sub, sub == ExamineSubUi::Creature);
-        show(ui, self.char_sub, sub == ExamineSubUi::Char);
+        show(
+            ui,
+            self.char_sub,
+            matches!(sub, ExamineSubUi::Char | ExamineSubUi::OtherWorld),
+        );
+        self.arrange_other_world_page(ui, sub == ExamineSubUi::OtherWorld);
+    }
+
+    /// Rearrange the character pane as the page for a player of another world, or give it back as
+    /// the layout has it: only on the way to that page and on the way from it, so no other page
+    /// is touched.
+    ///
+    /// The page keeps the figure and the heritage line's place, and hides the attribute cells, the
+    /// level box, the pane's two other lines and the allegiance name, whose place goes to its rows
+    /// ([`Self::raise_rows`]).
+    fn arrange_other_world_page(&mut self, ui: &mut UiSystem, on: bool) {
+        if self.other_world_page == on {
+            return;
+        }
+        self.other_world_page = on;
+        let hidden = self.level_box.iter().copied().chain(
+            [
+                self.stat_list.as_ref().map(|l| l.handle),
+                self.char_profession,
+                self.char_pk_status,
+                self.allegiance_name,
+            ]
+            .into_iter()
+            .flatten(),
+        );
+        for h in hidden {
+            ui.set_visible(h, !on);
+        }
+        if let Some(list) = self.misc_list.as_ref().filter(|_| !on) {
+            // Back where the layout has it at the size the window has now.
+            ui.update_for_parent_size_change(list.handle);
+        }
+        if !on {
+            for h in std::mem::take(&mut self.moved_for_rows) {
+                ui.update_for_parent_size_change(h);
+            }
+        }
+    }
+
+    /// Give the rows of the page for a player of another world the allegiance name's place above
+    /// them as well as their own, so that all five fit without a scroll; and where even that is
+    /// too short, as on the side panel's page of a small screen, as much more as they need, up to
+    /// the line under the title.
+    ///
+    /// A picture that stands wholly where the rows now go, above the allegiance name's place (the
+    /// bar between the figure and the rows, on the side panel's page), moves up out of their way,
+    /// to stand above them as it stood above the name.
+    ///
+    /// Read off the boxes as they stand, since the player sizes the window; and asked every frame
+    /// the page shows, since a new size puts the list back where the layout has it.
+    fn raise_rows(&mut self, ui: &mut UiSystem) {
+        let (Some(list), Some(name)) = (&self.misc_list, self.allegiance_name) else {
+            return;
+        };
+        let list = list.handle;
+        let (Some(rows), Some(name)) = (ui.node(list), ui.node(name)) else {
+            return;
+        };
+        let (rows, name_top) = (rows.region.box_, name.region.box_.y0);
+        let drawn: Vec<_> = ui
+            .children(list)
+            .into_iter()
+            .filter_map(|r| ui.node(r).map(|n| n.region.box_))
+            .collect();
+        let tall = match (
+            drawn.iter().map(|b| b.y0).min(),
+            drawn.iter().map(|b| b.y1).max(),
+        ) {
+            (Some(y0), Some(y1)) => y1 - y0 + 1,
+            _ => 0,
+        };
+        // The top of the list's parent on the screen, and the foot of the line under the title in
+        // the parent's terms.
+        let parent = ui.screen_box(list).y0 - rows.y0;
+        let under_line = self
+            .char_heritage
+            .map_or(i32::MIN, |h| ui.screen_box(h).y1 + 1 - parent);
+        let top = name_top.min((rows.y1 - tall + 1).max(under_line));
+        if rows.y0 > top {
+            ui.move_to(list, rows.x0, top);
+            ui.resize_to(list, rows.width(), rows.y1 - top + 1);
+        }
+        let Some(pane) = ui.parent(list) else {
+            return;
+        };
+        for h in ui.children(pane) {
+            let Some(n) = ui.node(h) else {
+                continue;
+            };
+            let b = n.region.box_;
+            if n.region.image.is_some() && b.y0 >= top && b.y1 < name_top {
+                ui.move_to(h, b.x0, b.y0 - (name_top - top));
+                if !self.moved_for_rows.contains(&h) {
+                    self.moved_for_rows.push(h);
+                }
+            }
+        }
+    }
+
+    /// The object the figure on the active page shows: the player of another world on that
+    /// page (the examined object, or the player who holds it), else the object the panel shows.
+    #[must_use]
+    pub fn portrait_object(&self) -> Option<dereth_primitives::ObjectId> {
+        match self.active {
+            Some(ExamineSubUi::OtherWorld) => self.other_world_player.or(self.current),
+            _ => self.current,
+        }
     }
 
     /// One frame's drive: if a reply has landed for the object this panel is waiting on, apply it.
@@ -1541,6 +1737,9 @@ impl ExaminationPanel {
     /// Returns whether the panel changed.
     pub fn update(&mut self, ui: &mut UiSystem, view: &dyn GameView) -> bool {
         let changed = self.pull(ui, view);
+        if self.other_world_page {
+            self.raise_rows(ui);
+        }
         // **The description pane's scrollbar.**
         //
         // The client re-measures, inside its own layout pass, every text element flagged as needing
@@ -1855,6 +2054,144 @@ mod tests {
             Some(ExamineSubUi::Char),
             "and both, which is all the corpus has"
         );
+    }
+
+    use dereth_client_contract::view::OtherWorldView;
+
+    /// The appraisal a world answers for a player of another world: an item's page for the
+    /// retail client, titled with the character's name, its text two lines, with what its world
+    /// shares where that page never reads it.
+    fn other_world_appraisal(other_world: Option<OtherWorldView>) -> AppraisalView {
+        AppraisalView {
+            success: true,
+            gear_plating_name: Some("Ann".into()),
+            short_desc: Some("This player is on another world.\nWorld: Frostfell".into()),
+            other_world,
+            ..AppraisalView::default()
+        }
+    }
+
+    fn shared(player: ObjectId) -> OtherWorldView {
+        OtherWorldView {
+            player,
+            level: Some(42),
+            heritage: Some("Aluvian".into()),
+            gender: Some("Female".into()),
+            title: Some("the Bloodletter".into()),
+        }
+    }
+
+    fn rows(panel: &ExaminationPanel) -> Vec<(&str, &str)> {
+        panel
+            .misc_row_text
+            .iter()
+            .map(|r| (r.label.as_str(), r.value.as_str()))
+            .collect()
+    }
+
+    /// A player of another world, or something one holds, is examined on this client's own page,
+    /// whatever its appraisal would have opened: titled with the character's name, the text's
+    /// first line under it, the world as a row of a label and a value, then a row each for its
+    /// level, race, gender and title, and the figure of the player (its holder's, for what one
+    /// holds). No attribute cells, and no item text.
+    ///
+    /// Behaviour: presentation.other-worlds.examining-one-shows-a-page-of-its-own
+    #[test]
+    fn a_player_of_another_world_is_examined_on_a_page_of_its_own() {
+        let mut ui = UiSystem::new((800, 600));
+        let phantom = ObjectId(0x6000_0001);
+        let mut panel = ExaminationPanel::default();
+        panel.examine_object(phantom);
+        let p = other_world_appraisal(Some(shared(phantom)));
+        assert!(panel.set_appraise_info(&mut ui, phantom, &p, Some(("Ann@frost", 1))));
+        assert_eq!(panel.active, Some(ExamineSubUi::OtherWorld));
+        assert_eq!(panel.title_text.as_deref(), Some("Ann"), "the name alone");
+        assert_eq!(
+            panel.other_world_line.as_deref(),
+            Some("This player is on another world.")
+        );
+        assert_eq!(
+            rows(&panel),
+            [
+                ("World:", "Frostfell"),
+                ("Level:", "42"),
+                ("Race:", "Aluvian"),
+                ("Gender:", "Female"),
+                ("Title:", "the Bloodletter"),
+            ]
+        );
+        assert!(panel.creature_row_text.is_empty(), "no attribute cells");
+        assert_eq!(panel.item_text, None, "no item text");
+        assert_eq!(panel.portrait_object(), Some(phantom), "its own figure");
+
+        // Its creature profile, were a world to send one, changes nothing.
+        let mut panel = ExaminationPanel::default();
+        panel.examine_object(phantom);
+        let creature = AppraisalView {
+            creature: true,
+            template: true,
+            ..p.clone()
+        };
+        assert!(panel.set_appraise_info(&mut ui, phantom, &creature, Some(("Ann@frost", 1))));
+        assert_eq!(panel.active, Some(ExamineSubUi::OtherWorld));
+        assert_eq!(panel.title_text.as_deref(), Some("Ann"));
+
+        // What one holds: the same page, its rows only what its world shares, and its holder's
+        // figure.
+        let staff = ObjectId(0x6F00_0001);
+        let mut panel = ExaminationPanel::default();
+        panel.examine_object(staff);
+        let bare = other_world_appraisal(Some(OtherWorldView {
+            player: phantom,
+            ..OtherWorldView::default()
+        }));
+        assert!(panel.set_appraise_info(&mut ui, staff, &bare, Some(("Ebon Staff", 1))));
+        assert_eq!(panel.active, Some(ExamineSubUi::OtherWorld));
+        assert_eq!(panel.current, Some(staff), "the item's own appraisal");
+        assert_eq!(rows(&panel), [("World:", "Frostfell")]);
+        assert_eq!(
+            panel.portrait_object(),
+            Some(phantom),
+            "its holder's figure"
+        );
+    }
+
+    /// The same appraisal of anything else is drawn as retail draws it: the item page, with its
+    /// value and burden lines, the two lines of text and no rows; and once a retail page follows
+    /// the page for a player of another world, the figure is the object's own again.
+    ///
+    /// Behaviour: presentation.other-worlds.examining-one-shows-a-page-of-its-own
+    #[test]
+    fn the_same_appraisal_of_anything_else_keeps_retail_s_item_page() {
+        let mut ui = UiSystem::new((800, 600));
+        let sword = ObjectId(0x8000_1234);
+        let phantom = ObjectId(0x6000_0001);
+        let mut panel = ExaminationPanel::default();
+        panel.examine_object(phantom);
+        assert!(panel.set_appraise_info(
+            &mut ui,
+            phantom,
+            &other_world_appraisal(Some(shared(phantom))),
+            Some(("Ann@frost", 1)),
+        ));
+        panel.examine_object(sword);
+        assert!(panel.set_appraise_info(
+            &mut ui,
+            sword,
+            &other_world_appraisal(None),
+            Some(("Sword", 1))
+        ));
+        assert_eq!(panel.active, Some(ExamineSubUi::Item));
+        assert_eq!(panel.title_text.as_deref(), Some("Ann"), "string 0x34");
+        let text = panel.item_text.as_deref().expect("the item text");
+        assert!(text.starts_with("Value: ???"), "{text:?}");
+        assert!(text.contains("Burden: Unknown"), "{text:?}");
+        assert!(
+            text.ends_with("This player is on another world.\nWorld: Frostfell"),
+            "{text:?}"
+        );
+        assert_eq!(panel.other_world_line, None);
+        assert_eq!(panel.portrait_object(), Some(sword));
     }
     /// The portrait camera frames square and tall boxes using the element aspect ratio.
     /// Hand-computed distances cover both clamp branches, the equality boundary, and an

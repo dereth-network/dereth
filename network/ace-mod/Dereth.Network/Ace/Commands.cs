@@ -17,7 +17,7 @@ namespace Dereth.Network;
 public static class NetCommands
 {
     private const string Usage =
-        "on | off | friends [add|remove <Name@world>] | global <text> | squelch|unsquelch <world> | channel ... | link | unlink | help";
+        "on | off | friends [add|remove <Name@world>] | global <text> | squelch|unsquelch <world> | phase [on|off] | channel ... | link | unlink | help";
 
     [CommandHandler("dn", AccessLevel.Player, CommandHandlerFlag.None,
         "The Dereth Network: tells, friends and channels with other worlds", Usage)]
@@ -127,7 +127,7 @@ public static class NetCommands
 
     /// <summary>
     /// `/dn admin ...`: the operator's blocks, where the world carries the Global room (the hub's
-    /// answer comes later, on the world thread), and the network's state. With the network off, a
+    /// answer comes later, on the world thread), phasing, and the network's state. With the network off, a
     /// word that would change something says so, with the error that kept it off when one was
     /// logged, and any other word shows the operator's help.
     /// </summary>
@@ -137,7 +137,7 @@ public static class NetCommands
         string text;
         if (r is null)
         {
-            text = parameters.Length > 0 && parameters[0] is "block" or "unblock" or "global"
+            text = parameters.Length > 0 && parameters[0] is "block" or "unblock" or "global" or "phase"
                 ? NetworkWorld.NotOnNetworkLine + (Mod.OffReason is { } why ? $"\nThe error that kept it off: {why}" : "")
                 : NetworkWorld.AdminHelp(session?.Player is null ? "dn" : "@dn");
         }

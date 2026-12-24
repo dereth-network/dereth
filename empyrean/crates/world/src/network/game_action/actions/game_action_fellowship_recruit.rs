@@ -16,6 +16,11 @@ pub fn handle(w: &mut World, message: &mut Payload<'_>, session: SessionId) -> H
     let new_player = player_manager::get_online_player(w, new_member_guid);
 
     let player = session_player(w, session);
-    player_fellowship::fellowship_recruit(w, player, new_player);
+    // Not ACE (V-phasing): a phantom, a player of another world shown here, is no object of this
+    // world's, so the request is answered as one naming an object the world has none of; then the
+    // player whose client holds it is told it is on another world.
+    crate::federation::phase::answered(w, player, new_member_guid, |w| {
+        player_fellowship::fellowship_recruit(w, player, new_player);
+    });
     Ok(())
 }

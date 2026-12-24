@@ -546,6 +546,9 @@ public static class Wire
             Absent(f, "tells_per_recipient")
                 ? Limits.DefaultTellsPerRecipient
                 : RateOf(f["tells_per_recipient"], "tells_per_recipient"),
+            Absent(f, "phase_per_world")
+                ? PhaseWire.Pace
+                : RateOf(f["phase_per_world"], "phase_per_world"),
             U32(Need(f, "pair_burst"), "pair_burst"),
             F64(Need(f, "pair_window_secs"), "pair_window_secs"),
             F64(Need(f, "pair_block_secs"), "pair_block_secs"),
@@ -852,6 +855,7 @@ public static class Wire
         .Raw("messages_per_world", RateJson(l.MessagesPerWorld))
         .Raw("room_lines_per_world", RateJson(l.RoomLinesPerWorld))
         .Raw("tells_per_recipient", RateJson(l.TellsPerRecipient))
+        .Raw("phase_per_world", RateJson(l.PhasePerWorld))
         .U32("pair_burst", l.PairBurst)
         .F64("pair_window_secs", l.PairWindowSecs)
         .F64("pair_block_secs", l.PairBlockSecs)

@@ -1,5 +1,5 @@
-//! The vectors: the address, text-rule, message, challenge, directory, reach, say, rooms and web
-//! address examples every implementation must agree on.
+//! The vectors: the address, text-rule, message, challenge, directory, reach, say, rooms, phase
+//! and web address examples every implementation must agree on.
 //!
 //! The JSON files in `vectors/` are the data, readable from any language; this module loads them
 //! and runs them against this repository's own protocol crate, which is how a Rust implementation
@@ -8,10 +8,13 @@
 use serde_json::Value;
 
 use dereth_network_protocol::challenge::{nonce_hex, parse_nonce_hex, Challenge};
+use dereth_network_protocol::phase::{Details, Held, HeldItem, Look, PhaseState};
 use dereth_network_protocol::say::without_mark;
 use dereth_network_protocol::text::{sanitize_line, sanitize_name, MAX_LINE_CHARS};
 use dereth_network_protocol::wire::WireError;
-use dereth_network_protocol::{Address, Message, ReachMessage, RoomsMessage, SayMessage};
+use dereth_network_protocol::{
+    Address, Message, PhaseMessage, ReachMessage, RoomsMessage, SayMessage,
+};
 use dereth_network_protocol::{DirectoryMessage, Game, ListingProfile};
 
 use crate::Check;
@@ -32,6 +35,8 @@ pub const REACH: &str = include_str!("../vectors/reach.json");
 pub const SAY: &str = include_str!("../vectors/say.json");
 /// `vectors/rooms.json`.
 pub const ROOMS: &str = include_str!("../vectors/rooms.json");
+/// `vectors/phase.json`.
+pub const PHASE: &str = include_str!("../vectors/phase.json");
 /// `vectors/web.json`.
 pub const WEB: &str = include_str!("../vectors/web.json");
 
@@ -94,6 +99,9 @@ fn covers(written: &Value, vector: &Value) -> bool {
             .iter()
             .all(|(k, x)| w.get(k).is_some_and(|y| covers(y, x))),
         (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        (Value::Array(w), Value::Array(v)) => {
+            w.len() == v.len() && w.iter().zip(v).all(|(y, x)| covers(y, x))
+        }
         (a, b) => a == b,
     }
 }
@@ -893,7 +901,275 @@ fn ok_say(case: &Value, frame: &str, m: &SayMessage) -> Result<(), String> {
     Ok(())
 }
 
-/// All eight sets.
+/// The value of one field of a phase message, by what the field means: a field named by its path
+/// (`states.0.motion.forward`), a list by its length (`states`, `looks.0.textures`) but for
+/// `blocks`, `blocked`, `worlds`, `who` and a jump, which stand for the list itself; a field left out is
+/// `null`.
+fn phase_field(m: &PhaseMessage, name: &str) -> Option<Value> {
+    use serde_json::json;
+    let path: Vec<&str> = name.split('.').collect();
+    let index = |i: usize| path.get(i).and_then(|p| p.parse::<usize>().ok());
+    Some(match (m, path.as_slice()) {
+        (PhaseMessage::View { blocks, .. } | PhaseMessage::Watched { blocks, .. }, ["blocks"]) => {
+            json!(blocks)
+        }
+        (PhaseMessage::View { blocked, .. }, ["blocked"]) => json!(blocked),
+        (PhaseMessage::View { off, .. }, ["off"]) => json!(off),
+        (PhaseMessage::Watched { worlds, .. }, ["worlds"]) => json!(worlds),
+        (PhaseMessage::Gone { who }, ["who"]) => {
+            json!(who.iter().map(ToString::to_string).collect::<Vec<_>>())
+        }
+        (PhaseMessage::Details { details }, ["details"]) => json!(details.len()),
+        (PhaseMessage::Details { details }, ["details", _, rest @ ..]) => {
+            details_field(details.get(index(1)?)?, rest)?
+        }
+        (PhaseMessage::Say { who, .. }, ["who"]) => json!(who.to_string()),
+        (PhaseMessage::Say { how, .. }, ["how"]) => serde_json::to_value(how).ok()?,
+        (PhaseMessage::Say { text, .. }, ["text"]) => json!(text),
+        (PhaseMessage::State { states }, ["states"]) => json!(states.len()),
+        (PhaseMessage::State { states }, ["states", _, rest @ ..]) => {
+            state_field(states.get(index(1)?)?, rest)?
+        }
+        (PhaseMessage::Look { looks }, ["looks"]) => json!(looks.len()),
+        (PhaseMessage::Look { looks }, ["looks", _, rest @ ..]) => {
+            look_field(looks.get(index(1)?)?, rest)?
+        }
+        (PhaseMessage::Held { held }, ["held"]) => json!(held.len()),
+        (PhaseMessage::Held { held }, ["held", _, rest @ ..]) => {
+            held_field(held.get(index(1)?)?, rest)?
+        }
+        _ => return None,
+    })
+}
+
+fn state_field(s: &PhaseState, path: &[&str]) -> Option<Value> {
+    use serde_json::json;
+    let at = |i: usize| path.get(i).and_then(|p| p.parse::<usize>().ok());
+    Some(match path {
+        ["who"] => json!(s.who.to_string()),
+        ["cell"] => json!(s.cell),
+        ["x"] => json!(s.x),
+        ["y"] => json!(s.y),
+        ["z"] => json!(s.z),
+        ["heading"] => json!(s.heading),
+        ["motion", "stance"] => json!(s.motion.stance),
+        ["motion", "forward"] => json!(s.motion.forward),
+        ["motion", "forward_speed"] => json!(s.motion.forward_speed),
+        ["motion", "side"] => json!(s.motion.side),
+        ["motion", "side_speed"] => json!(s.motion.side_speed),
+        ["motion", "turn"] => json!(s.motion.turn),
+        ["motion", "turn_speed"] => json!(s.motion.turn_speed),
+        ["actions"] => json!(s.actions.len()),
+        ["actions", _, "command"] => json!(s.actions.get(at(1)?)?.command),
+        ["actions", _, "speed"] => json!(s.actions.get(at(1)?)?.speed),
+        ["grounded"] => json!(s.grounded),
+        ["jump"] => json!(s.jump),
+        ["effects"] => json!(s.effects.len()),
+        ["effects", _, "script"] => json!(s.effects.get(at(1)?)?.script),
+        ["effects", _, "intensity"] => json!(s.effects.get(at(1)?)?.intensity),
+        ["sounds"] => json!(s.sounds.len()),
+        ["sounds", _, "sound"] => json!(s.sounds.get(at(1)?)?.sound),
+        ["sounds", _, "volume"] => json!(s.sounds.get(at(1)?)?.volume),
+        ["age"] => json!(s.age),
+        _ => return None,
+    })
+}
+
+fn details_field(d: &Details, path: &[&str]) -> Option<Value> {
+    use serde_json::json;
+    Some(match path {
+        ["who"] => json!(d.who.to_string()),
+        ["level"] => json!(d.level),
+        ["heritage"] => json!(d.heritage),
+        ["gender"] => json!(d.gender),
+        ["title"] => json!(d.title),
+        ["face", f] => {
+            let Some(face) = d.face else {
+                return Some(Value::Null);
+            };
+            json!(match *f {
+                "eyes_texture" => face.eyes_texture,
+                "nose_texture" => face.nose_texture,
+                "mouth_texture" => face.mouth_texture,
+                "eyes_palette" => face.eyes_palette,
+                "hair_palette" => face.hair_palette,
+                "skin_palette" => face.skin_palette,
+                _ => return None,
+            })
+        }
+        _ => return None,
+    })
+}
+
+fn look_field(l: &Look, path: &[&str]) -> Option<Value> {
+    use serde_json::json;
+    let at = |i: usize| path.get(i).and_then(|p| p.parse::<usize>().ok());
+    Some(match path {
+        ["who"] => json!(l.who.to_string()),
+        ["setup"] => json!(l.setup),
+        ["motion_table"] => json!(l.motion_table),
+        ["sound_table"] => json!(l.sound_table),
+        ["effect_table"] => json!(l.effect_table),
+        ["palette"] => json!(l.palette),
+        ["scale"] => json!(l.scale),
+        ["subpalettes"] => json!(l.subpalettes.len()),
+        ["subpalettes", _, "id"] => json!(l.subpalettes.get(at(1)?)?.id),
+        ["subpalettes", _, "offset"] => json!(l.subpalettes.get(at(1)?)?.offset),
+        ["subpalettes", _, "length"] => json!(l.subpalettes.get(at(1)?)?.length),
+        ["textures"] => json!(l.textures.len()),
+        ["textures", _, "part"] => json!(l.textures.get(at(1)?)?.part),
+        ["textures", _, "old"] => json!(l.textures.get(at(1)?)?.old),
+        ["textures", _, "new"] => json!(l.textures.get(at(1)?)?.new),
+        ["parts"] => json!(l.parts.len()),
+        ["parts", _, "part"] => json!(l.parts.get(at(1)?)?.part),
+        ["parts", _, "id"] => json!(l.parts.get(at(1)?)?.id),
+        _ => return None,
+    })
+}
+
+fn held_field(h: &Held, path: &[&str]) -> Option<Value> {
+    use serde_json::json;
+    let at = |i: usize| path.get(i).and_then(|p| p.parse::<usize>().ok());
+    Some(match path {
+        ["who"] => json!(h.who.to_string()),
+        ["items"] => json!(h.items.len()),
+        ["items", _, rest @ ..] => item_field(h.items.get(at(1)?)?, rest)?,
+        _ => return None,
+    })
+}
+
+fn item_field(i: &HeldItem, path: &[&str]) -> Option<Value> {
+    use serde_json::json;
+    let at = |n: usize| path.get(n).and_then(|p| p.parse::<usize>().ok());
+    Some(match path {
+        ["location"] => json!(i.location),
+        ["placement"] => json!(i.placement),
+        ["setup"] => json!(i.setup),
+        ["palette"] => json!(i.palette),
+        ["scale"] => json!(i.scale),
+        ["translucency"] => json!(i.translucency),
+        ["name"] => json!(i.name),
+        ["subpalettes"] => json!(i.subpalettes.len()),
+        ["subpalettes", _, "id"] => json!(i.subpalettes.get(at(1)?)?.id),
+        ["subpalettes", _, "offset"] => json!(i.subpalettes.get(at(1)?)?.offset),
+        ["subpalettes", _, "length"] => json!(i.subpalettes.get(at(1)?)?.length),
+        ["textures"] => json!(i.textures.len()),
+        ["textures", _, "part"] => json!(i.textures.get(at(1)?)?.part),
+        ["textures", _, "old"] => json!(i.textures.get(at(1)?)?.old),
+        ["textures", _, "new"] => json!(i.textures.get(at(1)?)?.new),
+        ["parts"] => json!(i.parts.len()),
+        ["parts", _, "part"] => json!(i.parts.get(at(1)?)?.part),
+        ["parts", _, "id"] => json!(i.parts.get(at(1)?)?.id),
+        _ => return None,
+    })
+}
+
+/// Whether two values are the same, numbers by their value.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q))
+        }
+        _ => a == b,
+    }
+}
+
+/// Every phase vector, against `dereth-network-protocol`, as [`reach`] runs the reach messages'.
+#[must_use]
+pub fn phase() -> Vec<Check> {
+    let v = parse(PHASE);
+    let mut out = Vec::new();
+    for case in v["ok"].as_array().into_iter().flatten() {
+        let frame = expand(s(&case["frame"]));
+        let result = match PhaseMessage::from_json(&frame) {
+            Ok(m) if m.kind() == s(&case["type"]) => ok_phase(case, &frame, &m),
+            Ok(m) => Err(format!("{frame}: read as {}", m.kind())),
+            Err(e) => Err(format!("{frame}: {e}")),
+        };
+        out.push(Check::new("phase", "phase.ok", result));
+    }
+    for case in v["partial"].as_array().into_iter().flatten() {
+        let frame = expand(s(&case["frame"]));
+        let result = match PhaseMessage::read(&frame) {
+            Ok(r) if r.left_out.is_none() => Err(format!("{frame}: read whole")),
+            Ok(r) if r.message.kind() == s(&case["type"]) => expected(case, &frame, &r.message),
+            Ok(r) => Err(format!("{frame}: read as {}", r.message.kind())),
+            Err(e) => Err(format!("{frame}: {e}")),
+        };
+        out.push(Check::new("phase", "phase.partial", result));
+    }
+    for case in v["later"].as_array().into_iter().flatten() {
+        let frame = expand(s(case));
+        let result = match PhaseMessage::from_json(&frame) {
+            Ok(m) => {
+                let written = m.to_json();
+                if written.len() < frame.len() {
+                    Ok(())
+                } else {
+                    Err(format!("{frame}: kept what it does not know: {written}"))
+                }
+            }
+            Err(e) => Err(format!("{frame}: {e}")),
+        };
+        out.push(Check::new("phase", "phase.later", result));
+    }
+    for case in v["unknown"].as_array().into_iter().flatten() {
+        let frame = expand(s(case));
+        let result = match PhaseMessage::from_json(&frame) {
+            Err(WireError::Unknown(_)) => Ok(()),
+            other => Err(format!("{frame}: {other:?}, not skipped as unknown")),
+        };
+        out.push(Check::new("phase", "phase.unknown", result));
+    }
+    for case in v["malformed"].as_array().into_iter().flatten() {
+        let frame = expand(s(case));
+        let result = match PhaseMessage::from_json(&frame) {
+            Err(WireError::Malformed(_)) => Ok(()),
+            other => Err(format!("{frame}: {other:?}, not refused as malformed")),
+        };
+        out.push(Check::new("phase", "phase.malformed", result));
+    }
+    out
+}
+
+/// An `ok` phase frame, read as `m`: as [`ok_message`] holds a link message to.
+fn ok_phase(case: &Value, frame: &str, m: &PhaseMessage) -> Result<(), String> {
+    let written = m.to_json();
+    let (Ok(w), Ok(f)) = (
+        serde_json::from_str::<Value>(&written),
+        serde_json::from_str::<Value>(frame),
+    ) else {
+        return Err(format!("{frame}: written as {written}, which is not JSON"));
+    };
+    if !covers(&w, &f) {
+        return Err(format!(
+            "{frame}: written as {written}, which leaves out or changes a field"
+        ));
+    }
+    match PhaseMessage::from_json(&written) {
+        Ok(again) if again == *m => {}
+        other => {
+            return Err(format!(
+                "{frame}: does not survive a write and a read: {other:?}"
+            ))
+        }
+    }
+    expected(case, frame, m)
+}
+
+/// The field values `case` gives for the phase message read of its frame.
+fn expected(case: &Value, frame: &str, m: &PhaseMessage) -> Result<(), String> {
+    for (name, want) in case["expect"].as_object().into_iter().flatten() {
+        let got = phase_field(m, name);
+        if !got.as_ref().is_some_and(|g| same(g, want)) {
+            return Err(format!("{frame}: {name} is {got:?}, not {want}"));
+        }
+    }
+    Ok(())
+}
+
+/// Every set.
 #[must_use]
 pub fn all() -> Vec<Check> {
     let mut v = addresses();
@@ -904,6 +1180,7 @@ pub fn all() -> Vec<Check> {
     v.extend(reach());
     v.extend(say());
     v.extend(rooms());
+    v.extend(phase());
     v.extend(web());
     v
 }

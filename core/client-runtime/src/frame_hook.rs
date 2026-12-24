@@ -637,7 +637,8 @@ pub struct SightAsk {
     pub margin: f32,
     /// Whether creatures block it too, those in [`Self::except`] aside.
     pub creatures: bool,
-    /// The objects that never block it: the ones it runs from and to.
+    /// The objects that never block it: the ones it runs from and to, and the players of other
+    /// worlds.
     pub except: Vec<dereth_primitives::ObjectId>,
 }
 
@@ -724,7 +725,15 @@ impl Places for StreamPlaces<'_> {
         to: &dereth_primitives::Position,
         ask: &SightAsk,
     ) -> Option<SightSeen> {
-        self.sight?.look(from, to, ask)
+        let sight = self.sight?;
+        let visitors = self.objects.world.players_of_other_worlds();
+        if !ask.creatures || visitors.is_empty() {
+            return sight.look(from, to, ask);
+        }
+        // A player of another world is no body to what is cast or shot past them.
+        let mut ask = ask.clone();
+        ask.except.extend(visitors);
+        sight.look(from, to, &ask)
     }
 
     fn ray(

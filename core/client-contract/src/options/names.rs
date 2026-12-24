@@ -16,6 +16,8 @@ pub const DISPLAY_LARGE_STATUS_BAR_NUMBERS: &str = "Display.LargeStatusBarNumber
 pub const DISPLAY_MAX_BACKGROUND_FRAME_RATE: &str = "Display.MaxBackgroundFrameRate";
 /// `Display.MaxFrameRate`.
 pub const DISPLAY_MAX_FRAME_RATE: &str = "Display.MaxFrameRate";
+/// `Display.PlayersOfOtherWorlds`.
+pub const DISPLAY_PLAYERS_OF_OTHER_WORLDS: &str = "Display.PlayersOfOtherWorlds";
 /// `Display.RefreshRate`.
 pub const DISPLAY_REFRESH_RATE: &str = "Display.RefreshRate";
 /// `Display.RenderScale`.

@@ -5684,6 +5684,21 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-command::all::commands::empyrean_commands::resetproperty_puts_a_changed_property_back_to_its_default_at_once`",
     },
     Divergence {
+        id: "V-phasing",
+        kind: "dereth",
+        headline: "With `[federation] phasing` on, players of linked worlds who stand where this \
+                   world's players stand are shown there as untouchable players who walk, jump, \
+                   hold what they wield, play effects and speak, and this world's players in \
+                   theirs; `@dn phase off` takes a character out, `dn admin phase off` the world.",
+        tests: "`empyrean-testkit::all::federation::phase::*`, \
+                `empyrean-world::lib::federation::phase::*`, \
+                `empyrean-server::lib::federation_link::tests::the_phasing_settings_are_read_and_one_the_world_cannot_serve_keeps_phasing_off`, \
+                `empyrean-server::all::config::config_discovery::a_phasing_setting_that_cannot_be_served_keeps_phasing_off_and_stops_nothing`, \
+                `empyrean-common::all::config::toml_config::every_kept_key_parses`, \
+                `empyrean-common::all::config::toml_config::a_phasing_setting_of_the_wrong_kind_keeps_only_phasing_off`, \
+                `empyrean-testkit::all::federation::conformance::empyrean_passes_every_world_check`",
+    },
+    Divergence {
         id: "V-second-heritage-skills",
         kind: "era",
         headline: "A world's rows can give a heritage a second set of free skills, which an NPC swaps \

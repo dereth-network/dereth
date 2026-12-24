@@ -144,6 +144,21 @@ impl MouseSelectData {
             (ObjectId(0), -1)
         }
     }
+
+    /// Where on the ray from `viewer` along `ray` that answer was met. [`Ray::for_part`] divides
+    /// the direction by the length of the part's scale, so how far along it a hit is found comes
+    /// out longer by the square root of three, at any scale the same on all three axes.
+    #[must_use]
+    pub fn place(&self, viewer: Vec3, ray: Vec3) -> Vec3 {
+        let along = if self.found_polygon {
+            self.closest_polygon
+        } else {
+            self.closest_sphere
+        };
+        #[allow(clippy::cast_possible_truncation)] // meters to something drawn
+        let along = along as f32 / 3.0_f32.sqrt();
+        viewer.add(ray.mul(along))
+    }
 }
 
 /// A candidate mesh, as [`gfx_obj_under_selection_ray`] receives it.
@@ -413,12 +428,28 @@ pub struct PickPart<'a> {
 /// the way the smart box's draw does.
 #[must_use]
 pub fn find_object(viewer: Vec3, ray: Vec3, parts: &[PickPart<'_>]) -> MouseSelectData {
+    sweep(viewer, ray, parts)
+}
+
+/// [`find_object`] over any of a frame's parts, in the order they come.
+fn sweep<'a, 'p: 'a>(
+    viewer: Vec3,
+    ray: Vec3,
+    parts: impl IntoIterator<Item = &'a PickPart<'p>>,
+) -> MouseSelectData {
     let mut data = MouseSelectData::default();
     for p in parts {
-        let m = l2g(p.frame.rotation);
+        let (m, s) = (l2g(p.frame.rotation), p.gfxobj_scale);
         let dir = globaltolocalvec(m, ray);
-        let pt = globaltolocal(&p.frame, viewer);
-        let r = Ray::for_part(pt, dir, p.gfxobj_scale);
+        // The eye in the space the part's polygons are in, before the part is scaled: divided by
+        // the scale axis by axis, where the direction is by the scale's length. A part scaled to
+        // nothing on some axis shows nothing to click.
+        let eye = globaltolocal(&p.frame, viewer);
+        let pt = Vec3::new(eye.x / s.x, eye.y / s.y, eye.z / s.z);
+        if !(pt.x.is_finite() && pt.y.is_finite() && pt.z.is_finite()) {
+            continue;
+        }
+        let r = Ray::for_part(pt, dir, s);
         let c = PickCandidate {
             physobj_id: p.physobj_id,
             physobj_index: p.physobj_index,
@@ -429,6 +460,36 @@ pub fn find_object(viewer: Vec3, ray: Vec3, parts: &[PickPart<'_>]) -> MouseSele
         gfx_obj_under_selection_ray(&mut data, &r, &c);
     }
     data
+}
+
+/// [`find_object`] where players of other worlds stand: a click that would be theirs goes through
+/// them to what is behind. `visitor` says which objects they are, and `reaches` whether a click
+/// may go through to an object behind, met at that place.
+///
+/// The retail client took the nearest drawn object whatever it was, so a player of another world
+/// standing in a creature took the clicks meant for the creature. Whatever it finds that is not a
+/// player of another world is still the answer. Where it finds one, the answer is the nearest of
+/// everything else, if the click may reach it: a click on their body is theirs while it only passes
+/// close to something else. The selection keys are not changed by this.
+#[must_use]
+pub fn find_object_through_other_worlds(
+    viewer: Vec3,
+    ray: Vec3,
+    parts: &[PickPart<'_>],
+    visitor: &dyn Fn(ObjectId) -> bool,
+    reaches: &dyn Fn(ObjectId, Vec3) -> bool,
+) -> MouseSelectData {
+    let nearest = find_object(viewer, ray, parts);
+    if !visitor(nearest.result().0) {
+        return nearest;
+    }
+    let behind = sweep(viewer, ray, parts.iter().filter(|p| !visitor(p.physobj_id)));
+    let met = behind.found_polygon || (behind.found_sphere && !nearest.found_polygon);
+    if met && reaches(behind.result().0, behind.place(viewer, ray)) {
+        behind
+    } else {
+        nearest
+    }
 }
 
 #[cfg(test)]
@@ -650,6 +711,50 @@ mod tests {
         assert!((r.dir.z - 1.0 / 11.0f32.sqrt()).abs() < 1e-6, "{:?}", r.dir);
     }
 
+    /// Straight up, along which the parts of [`beside_the_ray`] are looked at.
+    const UP: Vec3 = Vec3::new(0.0, 0.0, 1.0);
+
+    /// An object drawn larger or smaller than its shape was made is clicked where it is drawn: a
+    /// shape reaching 1 metre from its middle, drawn twice as large, is met 1.5 metres from the
+    /// middle, and drawn half as large it is not met 0.75 metres from it. How far off it is found
+    /// does not change with its size, so the nearer of two is still found first. One drawn at no
+    /// size at all is not there to click.
+    ///
+    /// Behaviour: selection.pick.a-scaled-object-is-clicked-at-the-size-it-is-drawn
+    #[test]
+    fn an_object_drawn_larger_or_smaller_is_clicked_at_the_size_it_is_drawn() {
+        let polys = vec![quad(0.0)];
+        let scaled = |id, z, off, s| PickPart {
+            gfxobj_scale: Vec3::new(s, s, s),
+            ..beside_the_ray(id, z, off, &polys)
+        };
+        let hit = |parts: &[PickPart<'_>]| {
+            let d = find_object(Vec3::ZERO, UP, parts);
+            d.found_polygon.then_some(d.polygon_id.0)
+        };
+        for (off, size, met) in [
+            (0.75, 1.0, true),
+            (1.5, 1.0, false),
+            (1.5, 2.0, true),
+            (0.75, 0.5, false),
+            (0.25, 0.5, true),
+        ] {
+            let found = hit(&[scaled(CREATURE, 9.0, off, size)]);
+            assert_eq!(found, met.then_some(CREATURE), "{off} m off, size {size}");
+        }
+        for size in [0.5, 2.0] {
+            let (near, far) = (
+                scaled(CREATURE, 8.0, 0.0, size),
+                scaled(VISITOR, 9.0, 0.0, 1.0),
+            );
+            assert_eq!(hit(&[near.clone(), far.clone()]), Some(CREATURE), "{size}");
+            assert_eq!(hit(&[far, near]), Some(CREATURE), "{size}");
+        }
+        let none = scaled(CREATURE, 3.0, 0.0, 0.0);
+        let d = find_object(Vec3::ZERO, UP, &[none, scaled(VISITOR, 9.0, 0.0, 1.0)]);
+        assert_eq!(d.result().0, ObjectId(VISITOR), "past one of no size");
+    }
+
     /// Oracle: pick-ray unprojection makes the centre of the viewport give
     /// the viewer's forward axis exactly, and moving right must swing the ray toward +Xaxis.
     #[test]
@@ -791,5 +896,143 @@ mod tests {
             "the id-less near quad is not a candidate"
         );
         assert!((d.closest_polygon - 9.0 * f64::from(3.0f32.sqrt())).abs() < 1e-3);
+    }
+
+    /// A part of object `id`, `z` metres up a ray along +z: a quad facing the ray, met by it
+    /// (`off` 0) or that much to one side of it. The quad reaches 1 metre from its middle and its
+    /// drawing sphere 2, so one 1.5 to the side is passed close to and not met.
+    fn beside_the_ray(id: u32, z: f32, off: f32, polys: &[PickPolygon]) -> PickPart<'_> {
+        PickPart {
+            physobj_id: ObjectId(id),
+            physobj_index: 0,
+            frame: dereth_primitives::Frame::new(
+                Vec3::new(off, 0.0, z),
+                dereth_primitives::Quat::IDENTITY,
+            ),
+            gfxobj_scale: Vec3::new(1.0, 1.0, 1.0),
+            drawing_sphere: (Vec3::ZERO, 2.0),
+            polygons: polys,
+            check_polys: true,
+        }
+    }
+
+    const VISITOR: u32 = 0x6000_0005;
+    const CREATURE: u32 = 0x8000_0005;
+
+    /// What a click along the ray of [`beside_the_ray`] finds where [`VISITOR`] is a player of
+    /// another world and a click reaches anything, and what is nearest whatever it is.
+    fn found(parts: &[PickPart<'_>]) -> (u32, u32) {
+        let nearest = find_object(Vec3::ZERO, UP, parts);
+        (found_if(parts, &|_, _| true), nearest.result().0 .0)
+    }
+
+    /// [`found`] where a click goes on through a player of another world only to what `reaches`
+    /// says it does.
+    fn found_if(parts: &[PickPart<'_>], reaches: &dyn Fn(ObjectId, Vec3) -> bool) -> u32 {
+        let visitor = |id| id == ObjectId(VISITOR);
+        let data = find_object_through_other_worlds(Vec3::ZERO, UP, parts, &visitor, reaches);
+        data.result().0 .0
+    }
+
+    /// A click goes through a player of another world to the creature behind it, and to the
+    /// ground behind it finds the player of another world; a creature in front of a player of
+    /// another world takes the click as it always did, and so does the nearer of two creatures.
+    ///
+    /// Behaviour: presentation.other-worlds.a-click-goes-through-them-to-what-is-behind
+    #[test]
+    fn a_click_goes_through_a_player_of_another_world_to_the_object_behind_it() {
+        const OTHER: u32 = 0x8000_0006;
+        let polys = vec![quad(0.0)];
+        let at = |id, z| beside_the_ray(id, z, 0.0, &polys);
+        assert_eq!(
+            found(&[at(VISITOR, 3.0), at(CREATURE, 9.0)]),
+            (CREATURE, VISITOR),
+            "through it, not the nearest"
+        );
+        assert_eq!(found(&[at(VISITOR, 3.0)]).0, VISITOR, "nothing behind");
+        assert_eq!(
+            found(&[at(CREATURE, 3.0), at(VISITOR, 9.0)]).0,
+            CREATURE,
+            "a creature in front"
+        );
+        assert_eq!(
+            found(&[at(OTHER, 9.0), at(CREATURE, 3.0)]).0,
+            CREATURE,
+            "the nearer creature, as ever"
+        );
+        assert_eq!(found(&[]).0, 0, "nothing at all");
+    }
+
+    /// A click that may not go through to what is behind a player of another world is theirs, met
+    /// or passed close to, and is never one on something farther behind; the place asked about is
+    /// where the ray meets the thing behind, whatever size it is drawn at. What stands in front of
+    /// them takes a click without being asked about.
+    ///
+    /// Behaviour: presentation.other-worlds.a-click-goes-through-them-to-what-is-behind
+    #[test]
+    fn a_click_that_may_not_reach_what_is_behind_a_player_of_another_world_is_theirs() {
+        const FARTHER: u32 = 0x8000_0006;
+        let polys = vec![quad(0.0)];
+        let at = |id, z| beside_the_ray(id, z, 0.0, &polys);
+        let twice = PickPart {
+            gfxobj_scale: Vec3::new(2.0, 2.0, 2.0),
+            ..at(CREATURE, 9.0)
+        };
+        for behind in [at(CREATURE, 9.0), twice] {
+            let parts = [at(VISITOR, 3.0), behind, at(FARTHER, 12.0)];
+            let asked = std::cell::RefCell::new(Vec::new());
+            let refuse = |id, place: Vec3| {
+                asked.borrow_mut().push((id, place));
+                false
+            };
+            assert_eq!(found_if(&parts, &refuse), VISITOR);
+            let asked = asked.into_inner();
+            assert_eq!(asked.len(), 1, "{asked:?}");
+            assert_eq!(asked[0].0, ObjectId(CREATURE), "the nearest behind");
+            let off = asked[0].1.sub(Vec3::new(0.0, 0.0, 9.0)).magnitude();
+            assert!(off < 1e-3, "{:?}", asked[0].1);
+        }
+        let close = |id, z| beside_the_ray(id, z, 1.5, &polys);
+        let never = |_, _| false;
+        assert_eq!(
+            found_if(&[close(VISITOR, 3.0), close(CREATURE, 9.0)], &never),
+            VISITOR
+        );
+        assert_eq!(
+            found_if(&[close(VISITOR, 3.0), at(CREATURE, 9.0)], &never),
+            CREATURE,
+            "met"
+        );
+        for parts in [
+            [at(CREATURE, 3.0), at(VISITOR, 9.0)],
+            [close(CREATURE, 3.0), close(VISITOR, 9.0)],
+        ] {
+            assert_eq!(found_if(&parts, &never), CREATURE, "in front: {parts:?}");
+        }
+    }
+
+    /// A click on the body of a player of another world is theirs though it passes close to a
+    /// creature, in front of them or behind: passing close to something is not a click on it
+    /// while the click lands on somebody. A click that lands on the creature is the creature's,
+    /// and one that only passes close to both is the creature's too.
+    ///
+    /// Behaviour: presentation.other-worlds.a-click-goes-through-them-to-what-is-behind
+    #[test]
+    fn a_click_on_a_player_of_another_world_that_passes_close_to_a_creature_is_theirs() {
+        const CLOSE: f32 = 1.5;
+        let polys = vec![quad(0.0)];
+        let met = |id, z| beside_the_ray(id, z, 0.0, &polys);
+        let close = |id, z| beside_the_ray(id, z, CLOSE, &polys);
+        assert_eq!(found(&[close(CREATURE, 9.0)]).0, CREATURE, "close to it");
+        assert_eq!(found(&[close(VISITOR, 9.0)]).0, VISITOR, "close to them");
+        for (near, far) in [(3.0, 9.0), (9.0, 3.0)] {
+            for (parts, want) in [
+                ([met(VISITOR, near), close(CREATURE, far)], VISITOR),
+                ([close(VISITOR, near), met(CREATURE, far)], CREATURE),
+                ([close(VISITOR, near), close(CREATURE, far)], CREATURE),
+            ] {
+                assert_eq!(found(&parts).0, want, "{parts:?}");
+            }
+        }
     }
 }

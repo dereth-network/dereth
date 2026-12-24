@@ -54,6 +54,9 @@ public interface ILink
 
     /// <summary>Queues a frame for the connection `epoch`; dropped if that connection has gone.</summary>
     void Send(long epoch, string frame);
+
+    /// <summary>How much of what was queued has yet to go, in characters: more than a little means that the hub, or the line to it, is behind.</summary>
+    long Unsent { get; }
 }
 
 /// <summary>
@@ -168,6 +171,8 @@ public sealed class HubLink : ILink, IDisposable
     /// <summary>How many frames wait in the events queue.</summary>
     private int waiting;
 
+    private long unsent;
+
     private readonly Uri uri;
     private readonly string key;
     private readonly Logger log;
@@ -234,7 +239,13 @@ public sealed class HubLink : ILink, IDisposable
         return true;
     }
 
-    public void Send(long epoch, string frame) => outbound.Writer.TryWrite((epoch, frame));
+    public void Send(long epoch, string frame)
+    {
+        if (outbound.Writer.TryWrite((epoch, frame)))
+            Interlocked.Add(ref unsent, frame.Length);
+    }
+
+    public long Unsent => Interlocked.Read(ref unsent);
 
     private string Describe(Exception e)
     {
@@ -397,15 +408,22 @@ public sealed class HubLink : ILink, IDisposable
         {
             while (reader.TryRead(out var item))
             {
-                if (item.Epoch != mine)
-                    continue;
-                var bytes = Encoding.UTF8.GetBytes(item.Frame);
-                if (bytes.Length > Wire.MaxMessageBytes)
+                try
                 {
-                    log(LogLevel.Warn, "dropped a frame longer than the limit");
-                    continue;
+                    if (item.Epoch != mine)
+                        continue;
+                    var bytes = Encoding.UTF8.GetBytes(item.Frame);
+                    if (bytes.Length > Wire.MaxMessageBytes)
+                    {
+                        log(LogLevel.Warn, "dropped a frame longer than the limit");
+                        continue;
+                    }
+                    await ws.SendAsync(bytes, WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
                 }
-                await ws.SendAsync(bytes, WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
+                finally
+                {
+                    Interlocked.Add(ref unsent, -item.Frame.Length);
+                }
             }
         }
         return "stopping";

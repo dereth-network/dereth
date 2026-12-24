@@ -30,7 +30,9 @@
 //! own character; [`probe`] tries a world from outside for its host, and [`ping`] asks the listed
 //! Empyrean worlds how they are; [`forwarded`] finds a client's address behind trusted proxies;
 //! [`resolver`] looks host names up, bounded; [`text`] is the rule for the text the hub keeps; [`self_update`] installs the hub's own releases over its
-//! binary, through the shared updater.
+//! binary, through the shared updater; [`phase`] routes where the characters of phasing worlds
+//! stand, and how they look, to the worlds that view the place, holding nothing of where they
+//! stood.
 
 pub mod api;
 pub mod bridge;
@@ -47,6 +49,7 @@ pub mod forwarded;
 pub mod interactions;
 pub mod operators;
 pub mod persons;
+pub mod phase;
 pub mod ping;
 pub mod population;
 pub mod probe;
@@ -58,3 +61,4 @@ pub mod self_update;
 pub mod server;
 pub mod settings;
 pub mod text;
+pub mod turns;

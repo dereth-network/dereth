@@ -2,9 +2,11 @@
 //! channel requests it makes.
 //!
 //! `/dn` is every player's: putting a character on the network and taking it off, its remote
-//! friends, linking it to its player's Discord account, squelching a whole world, and channels.
+//! friends, linking it to its player's Discord account, squelching a whole world, channels, and,
+//! on a world that phases, whether the character sees and is seen by players of other worlds
+//! where it stands.
 //! `/dn admin` is the operator's: blocking a world or one remote character for everyone on this
-//! world, and where the world carries the Global room. The command table (`empyrean-command`)
+//! world, where the world carries the Global room, and whether it phases. The command table (`empyrean-command`)
 //! parses the line, checks who may use `admin`, and calls [`dn`] or [`admin_by`].
 //!
 //! Help is one line per command, `@dn on - put this character on the Dereth Network`; a command
@@ -15,9 +17,10 @@
 
 use dereth_network_protocol::address::{is_channel_name, SEPARATOR};
 use dereth_network_protocol::say::without_mark;
-use dereth_network_protocol::{Address, ChannelOp, ChannelOutcome, CharacterSettings, Message};
+use dereth_network_protocol::{Address, ChannelOp, ChannelOutcome, Message};
 use empyrean_entity::ObjectGuid;
 
+use super::phase::NotSeen;
 use super::{
     directory, enabled, fresh_id, own_address, persons, record_mut, send, social, tell_player,
     LinkState, PendingChannel, NOT_ON,
@@ -72,6 +75,22 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("@tell <channel>@channel, <text>", "say a line in a channel"),
 ];
 
+/// The player's commands on a world that phases, which help shows after [`COMMANDS`] there.
+pub const PHASE_COMMANDS: &[(&str, &str)] = &[
+    (
+        "@dn phase",
+        "show whether you see and hear players of other worlds where you stand",
+    ),
+    (
+        "@dn phase on",
+        "see and hear players of other worlds where you stand, and be seen and heard by them",
+    ),
+    (
+        "@dn phase off",
+        "stop seeing and hearing players of other worlds, and being seen and heard by them",
+    ),
+];
+
 /// The operator's commands, as [`COMMANDS`] (`@dn` replaced by `prefix`: the console types `dn`).
 pub const ADMIN_COMMANDS: &[(&str, &str)] = &[
     (
@@ -87,6 +106,14 @@ pub const ADMIN_COMMANDS: &[(&str, &str)] = &[
     (
         "@dn admin global",
         "show where this world carries the Global room",
+    ),
+    (
+        "@dn admin phase",
+        "show how phasing stands: with which worlds, and how many players are shown",
+    ),
+    (
+        "@dn admin phase <on|off>",
+        "stop showing players of other worlds here and this world's there, or start again",
     ),
     (
         "@dn verify <token>",
@@ -109,6 +136,18 @@ pub fn help() -> String {
         .join("\n")
 }
 
+/// `/dn help` on this world: [`help`], and the phasing commands where the world phases.
+#[must_use]
+pub fn help_on(w: &World) -> String {
+    let phasing = super::phase::phases(w);
+    COMMANDS
+        .iter()
+        .chain(PHASE_COMMANDS.iter().filter(|_| phasing))
+        .map(|(c, d)| line(c, d))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The operator's help, one line for each of its commands, as typed in game (`@dn`) or at the
 /// console (`dn`).
 #[must_use]
@@ -126,6 +165,7 @@ pub fn usage(command: &str) -> String {
     COMMANDS
         .iter()
         .chain(ADMIN_COMMANDS)
+        .chain(PHASE_COMMANDS)
         .find(|(c, _)| c.starts_with(command))
         .map_or_else(help, |(c, d)| line(c, d))
 }
@@ -149,8 +189,9 @@ pub fn dn(w: &mut World, player: ObjectGuid, args: &[String]) {
     let character = player.full();
     match words.as_slice() {
         [] | ["status"] => status(w, player),
-        ["help"] => tell_player(w, player, &help()),
+        ["help"] => tell_player(w, player, &help_on(w)),
         ["on"] => on(w, player),
+        ["phase", rest @ ..] => phase(w, player, rest),
         ["off"] => {
             if !super::is_on(w, character) {
                 tell_player(w, player, "You are not on the Dereth Network.");
@@ -219,8 +260,67 @@ pub fn dn(w: &mut World, player: ObjectGuid, args: &[String]) {
         ["squelch", world] | ["unsquelch", world] => squelch_world(w, player, words[0], world),
         ["channel", rest @ ..] => channel(w, player, rest),
         ["global", rest @ ..] => global(w, player, &rest.join(" ")),
-        _ => tell_player(w, player, &help()),
+        _ => tell_player(w, player, &help_on(w)),
     }
+}
+
+/// What a character that takes part in phasing is told, once, before it does: at `/dn on`, at its
+/// login, or as soon as its world phases while it is in it.
+pub const PHASED_ON: &str = "Players of other worlds who stand where you stand can see you and hear what you say aloud, and you can see and hear them. Some you can't see may hear you too. Type @dn phase off to stay out of it.";
+
+/// `/dn phase`, `/dn phase on` and `/dn phase off`: whether the character sees and hears players of
+/// other worlds where it stands, and is seen and heard by them, or turns that on or off. The choice
+/// is the character's own, taken at any time: off the network, on a world that does not phase and
+/// while the hub is away too, and kept through `/dn off` and `/dn on`.
+fn phase(w: &mut World, player: ObjectGuid, words: &[&str]) {
+    let character = player.full();
+    let phased = |w: &World| {
+        w.federation
+            .record(character)
+            .is_none_or(|r| !r.settings.unphased)
+    };
+    let (wanted, chosen) = match words {
+        [] => (phased(w), false),
+        ["on"] => (true, true),
+        ["off"] => (false, true),
+        _ => {
+            tell_player(w, player, &usage("@dn phase"));
+            return;
+        }
+    };
+    if chosen {
+        let r = record_mut(w, character);
+        r.settings.unphased = !wanted;
+        r.phase_told = true;
+        w.federation.dirty = true;
+    }
+    let line = if !wanted {
+        if chosen {
+            "You no longer see or hear players of other worlds, and they no longer see or hear you."
+        } else {
+            "You don't see or hear players of other worlds, and they don't see or hear you. Type @dn phase on to start."
+        }
+    } else if !super::phase::phases(w) {
+        "This world doesn't show players of other worlds now. When it does, you will see and hear those who stand where you stand, and they you."
+    } else if !super::is_on(w, character) {
+        "Type @dn on to join the Dereth Network. Then you will see and hear players of other worlds who stand where you stand, and they you."
+    } else if w.federation.link != LinkState::Up {
+        "The hub is away just now. When it is back, you will see and hear players of other worlds who stand where you stand, and they you."
+    } else {
+        match super::phase::not_seen(w, player) {
+            Some(NotSeen::KeptOut) => "Players of other worlds aren't shown here, and don't see or hear you here. Elsewhere you see and hear those who stand where you stand, and they you.",
+            Some(NotSeen::Hidden) => "While you are hidden, players of other worlds don't see or hear you, and you see them only where others of this world stand.",
+            Some(NotSeen::Offline) => "You see and hear players of other worlds who stand where you stand, but while you appear offline they don't see or hear you.",
+            None => "You see and hear players of other worlds who stand where you stand, and they see and hear you. Type @dn phase off to stop.",
+        }
+    };
+    tell_player(w, player, line);
+}
+
+/// A character has been told of phasing ([`PHASED_ON`]).
+pub(super) fn set_phase_told(w: &mut World, character: u32) {
+    record_mut(w, character).phase_told = true;
+    w.federation.dirty = true;
 }
 
 /// What a linked character going off the network is told: its link pauses, and `/dn on` resumes
@@ -233,7 +333,8 @@ pub const PAUSED: &str =
 /// once.
 pub(super) fn go_off(w: &mut World, player: ObjectGuid) {
     social::went_off(w, player);
-    record_mut(w, player.full()).settings = CharacterSettings::OFF;
+    // Its phasing choice is kept for when it comes back on.
+    record_mut(w, player.full()).settings.on = false;
     w.federation.dirty = true;
     directory::went_off(w, player);
 }
@@ -259,7 +360,7 @@ fn on(w: &mut World, player: ObjectGuid) {
         );
         return;
     }
-    record_mut(w, character).settings = CharacterSettings::ON;
+    record_mut(w, character).settings.on = true;
     w.federation.dirty = true;
     tell_player(
         w,
@@ -273,6 +374,14 @@ fn on(w: &mut World, player: ObjectGuid) {
         player,
         "Your profile shows your level, skills, allegiance and more, and changes as you play. Type @dn off to leave the network.",
     );
+    let phased = w
+        .federation
+        .record(character)
+        .is_some_and(|r| r.settings.phased());
+    if super::phase::phases(w) && phased {
+        tell_player(w, player, PHASED_ON);
+        set_phase_told(w, character);
+    }
     directory::announce(w, player);
     social::on_login(w, player);
     directory::back_on(w, player);
@@ -314,12 +423,23 @@ fn squelch_world(w: &mut World, player: ObjectGuid, word: &str, world: &str) {
     };
     w.federation.dirty |= changed;
     let line = match (add, changed) {
+        (true, true) if phased_here(w, character) => format!(
+            "Every character of {world} has been squelched. They can still see and hear you: type @dn phase off to stop that."
+        ),
         (true, true) => format!("Every character of {world} has been squelched."),
         (true, false) => format!("{world} is already squelched."),
         (false, true) => format!("{world} has been unsquelched."),
         (false, false) => format!("{world} is not squelched."),
     };
     tell_player(w, player, &line);
+}
+
+/// Whether a character sees and is seen by players of other worlds, on a world that phases.
+fn phased_here(w: &World, character: u32) -> bool {
+    super::phase::phases(w)
+        && w.federation
+            .record(character)
+            .is_some_and(|r| r.settings.phased())
 }
 
 /// `/dng <text>`, and `/dn global <text>`, for `player`.
@@ -369,11 +489,23 @@ fn status(w: &mut World, player: ObjectGuid) {
         Some(st) if st.linked => " This character is linked to a Discord account.",
         _ => "",
     };
+    let phased = match (super::phase::phases(w), rec.settings.phased()) {
+        (false, _) => "",
+        (true, true) => match super::phase::not_seen(w, player) {
+            Some(NotSeen::KeptOut) => " Players of other worlds aren't shown where you stand.",
+            Some(NotSeen::Hidden) => " While you are hidden, players of other worlds don't see you.",
+            Some(NotSeen::Offline) => {
+                " You see players of other worlds where you stand; while you appear offline, they don't see you."
+            }
+            None => " You see players of other worlds where you stand, and they see you.",
+        },
+        (true, false) => " You don't see players of other worlds where you stand.",
+    };
     tell_player(
         w,
         player,
         &format!(
-            "You are on the Dereth Network as {who}. The hub is {}. {friends}{linked}",
+            "You are on the Dereth Network as {who}. The hub is {}. {friends}{linked}{phased}",
             hub_state(w)
         ),
     );
@@ -590,14 +722,68 @@ fn admin_status(w: &World) -> String {
     )
 }
 
-/// `/dn admin <args>`, typed by `who` (the console when none): the operator's blocks, and where
-/// the world carries the Global room, whose answer from the hub goes to `who`. The line returned
-/// is the immediate one. `/dn admin block` or `/dn admin unblock` without a target shows the
-/// network's state and the blocks.
+/// `/dn admin phase`, `/dn admin phase on` and `/dn admin phase off`: how phasing stands on this
+/// world, or switches it off, at once and for good, until it is switched on again. The settings
+/// file is what turns it on at all.
+fn admin_phase(w: &mut World, prefix: &str, words: &[&str]) -> String {
+    use super::phase::{standing, switch, Standing};
+    match (words, standing(w)) {
+        ([], _) => {}
+        (["on" | "off"], Standing::NoNetwork | Standing::Off | Standing::Wrong(_)) => {}
+        (["on"], _) => switch(w, true),
+        (["off"], _) => switch(w, false),
+        _ => return usage("@dn admin phase <").replacen("@dn", prefix, 1),
+    }
+    match standing(w) {
+        Standing::On => phasing_now(w),
+        Standing::NoNetwork => "This world is not on the Dereth Network.".to_owned(),
+        Standing::Off => "Phasing is off. To turn it on, set phasing = true under [federation] in empyrean.toml and start the server again.".to_owned(),
+        Standing::Wrong(why) => format!("Phasing is off: {why}. Set that right in empyrean.toml and start the server again."),
+        Standing::SwitchedOff => format!("Phasing is off, and stays off until you type {prefix} admin phase on."),
+        Standing::Paused => "Phasing met a fault and goes on in a few seconds. The log says what it was.".to_owned(),
+        Standing::Stopped => format!("Phasing is off after several faults; the log says what they were. Type {prefix} admin phase on to turn it on again."),
+    }
+}
+
+/// How phasing goes: the worlds this one phases with, how many of its characters are seen there, and
+/// how many of theirs here.
+fn phasing_now(w: &World) -> String {
+    if w.federation.link != LinkState::Up {
+        return format!(
+            "Phasing is on. The hub is {}, so no player of another world is shown.",
+            hub_state(w)
+        );
+    }
+    let ph = &w.federation.phase;
+    if ph.worlds().is_empty() {
+        return "Phasing is on. No other world phases with this one now.".to_owned();
+    }
+    let here = ph.phantoms_by_world();
+    let theirs: usize = here.values().sum();
+    let by_world = if here.len() > 1 {
+        let of: Vec<String> = here.iter().map(|(s, n)| format!("{s} {n}")).collect();
+        format!(" ({})", of.join(", "))
+    } else {
+        String::new()
+    };
+    format!(
+        "Phasing is on, with {}. {} of this world's seen there, {theirs} of theirs here{by_world}.",
+        ph.worlds().join(", "),
+        count(ph.seen_elsewhere(), "player"),
+    )
+}
+
+/// `/dn admin <args>`, typed by `who` (the console when none): the operator's blocks, phasing, and
+/// where the world carries the Global room, whose answer from the hub goes to `who`. The line
+/// returned is the immediate one. `/dn admin block` or `/dn admin unblock` without a target shows
+/// the network's state and the blocks.
 pub fn admin_by(w: &mut World, who: Option<ObjectGuid>, args: &[String]) -> String {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let prefix = if who.is_some() { "@dn" } else { "dn" };
-    if !matches!(words.as_slice(), ["block" | "unblock" | "global", ..]) {
+    if !matches!(
+        words.as_slice(),
+        ["block" | "unblock" | "global" | "phase", ..]
+    ) {
         return admin_help(prefix);
     }
     if !enabled(w) {
@@ -606,6 +792,7 @@ pub fn admin_by(w: &mut World, who: Option<ObjectGuid>, args: &[String]) -> Stri
     }
     match words.as_slice() {
         ["global", rest @ ..] => super::rooms::admin_global(w, who, rest),
+        ["phase", rest @ ..] => admin_phase(w, prefix, rest),
         ["block" | "unblock"] => admin_status(w),
         [op, rest @ ..] => {
             let named = without_mark(&rest.join(" ")).to_owned();
@@ -637,6 +824,9 @@ pub fn admin_by(w: &mut World, who: Option<ObjectGuid>, args: &[String]) -> Stri
             };
             w.federation.dirty |= changed;
             match (add, changed) {
+                (true, true) if key.contains(SEPARATOR) && super::phase::phases(w) => format!(
+                    "{key} is blocked for everyone on this world. It can still see and hear this world's players where they stand; a block of its whole world stops that too."
+                ),
                 (true, true) => format!("{key} is blocked for everyone on this world."),
                 (true, false) => format!("{key} was already blocked."),
                 (false, true) => format!("{key} is no longer blocked."),

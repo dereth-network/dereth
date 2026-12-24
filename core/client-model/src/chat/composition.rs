@@ -205,8 +205,9 @@ pub fn garbled_line(name: &str, random_text: &str) -> String {
 // `You tell name@channel, "line"`. This client draws both as channel lines instead. Nothing on
 // the wire changes.
 
-/// The ids a world gives the network's remote correspondents. No object of a world has one, so a
-/// sender with one of these ids is the network speaking.
+/// The ids a world gives the network's remote correspondents. A sender's id here does not by
+/// itself make it the network speaking: some servers number their own monsters and other passing
+/// objects in the same block, so a line is the network's by its sender's name as well.
 pub const NETWORK_STAND_IN_IDS: std::ops::RangeInclusive<u32> = 0x6000_0001..=0x6FFF_FFFF;
 
 /// The world half of a network channel's address.
@@ -221,8 +222,8 @@ fn channel_of(address: &str) -> Option<&str> {
 }
 
 /// The channel a tell comes from, when it is a network channel's line: its sender has a network
-/// stand-in id **and** its name is a channel's address. A character's name never holds an `@` and
-/// no object has a stand-in id, so neither half alone can make an ordinary tell read as one.
+/// stand-in id **and** its name is a channel's address. A character's name never holds an `@`, so
+/// neither a character's tell nor one from an object numbered in the same block reads as one.
 #[must_use]
 pub fn network_channel(sender_id: u32, sender_name: &str) -> Option<&str> {
     if NETWORK_STAND_IN_IDS.contains(&sender_id) {

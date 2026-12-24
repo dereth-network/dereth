@@ -179,15 +179,15 @@ fn the_eight_drop_downs_carry_thirty_two_entries_between_them() {
     }
     assert_eq!(
         p.menu_entries,
-        32 + 8 + 3 + 4 + 8 + 8 + remaster::menu_entries(),
-        "the page's own counter agrees with the fourteen list boxes, and the remaster's where \
+        32 + 8 + 3 + 4 + 8 + 8 + 3 + remaster::menu_entries(),
+        "the page's own counter agrees with the fifteen list boxes, and the remaster's where \
          the build has them"
     );
     assert_eq!(
         p.menu_popups,
-        14 + remaster::menus(),
-        "the eight, the three era rows, the interface row and the two frame rate rows, and the \
-         remaster's where the build has them"
+        15 + remaster::menus(),
+        "the eight, the three era rows, the interface row, the two frame rate rows and the \
+         players of other worlds, and the remaster's where the build has them"
     );
 
     for (pref, n) in want {
@@ -526,19 +526,19 @@ fn with_no_preference_registry_no_drop_down_has_an_entry() {
         29,
         "all 29 controls are still bound"
     );
-    // This client's three era rows, its interface row and its two frame rate rows ask the
-    // option value store, not this registry, so they keep their literal entries (four, four,
-    // three, the four interfaces, and eight limits each).
+    // This client's three era rows, its interface row, its two frame rate rows and its players
+    // of other worlds ask the option value store, not this registry, so they keep their literal
+    // entries (four, four, three, the four interfaces, eight limits each and the three looks).
     // So do the remaster's drop-downs, where the build has them.
     assert_eq!(
         p.menu_entries,
-        31 + remaster::menu_entries(),
+        34 + remaster::menu_entries(),
         "and not one retail drop-down has a row"
     );
     assert_eq!(
         p.menu_popups,
-        14 + remaster::menus(),
-        "…while all fourteen popups exist: make_popup does not ask the registry"
+        15 + remaster::menus(),
+        "…while all fifteen popups exist: make_popup does not ask the registry"
     );
     for o in p
         .retail_options()

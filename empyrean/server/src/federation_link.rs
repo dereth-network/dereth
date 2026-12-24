@@ -37,9 +37,12 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use dereth_network_link::{is_key, Event, HubUrl, LinkClient, RefusedBy};
+use dereth_network_protocol::phase::MAX_HANDED;
 use dereth_network_protocol::verification;
 use empyrean_common::federation_configuration::FederationConfiguration;
-use empyrean_world::federation::{self, FederationSettings, NetworkStore, RoomSlot};
+use empyrean_world::federation::{
+    self, FederationSettings, NetworkStore, PhasingSettings, RoomSlot,
+};
 use empyrean_world::World;
 
 pub use dereth_network_link::verify::VERIFY_TIMEOUT;
@@ -107,6 +110,7 @@ pub fn prepare(
     }
     let url = HubUrl::parse(&config.hub_url)?;
     let global_room = global_room(config.global_room.as_deref())?;
+    let phasing = phasing(config);
     let key_path = resolve(&config.key_file);
     let key = std::fs::read_to_string(&key_path)
         .map_err(|e| format!("federation.key_file {}: {e}", key_path.display()))?
@@ -129,12 +133,102 @@ pub fn prepare(
             min_character_age_secs: config.min_character_age_seconds,
             websocket_url: None,
             status_url: None,
+            phasing,
         },
         store,
         url,
         key,
         store_path,
     }))
+}
+
+/// Not ACE (V-phasing): `phasing` and its settings. One the world cannot serve (a translucency
+/// outside 0 to 1, a radar color outside 1 to 10, a number of players outside 1 to the most the
+/// world holds, a block that is not one) keeps phasing off, and nothing else: the log says which.
+fn phasing(config: &FederationConfiguration) -> PhasingSettings {
+    let read = served(config);
+    match read {
+        Ok(settings) => settings,
+        Err(wrong) => {
+            // A `phasing` itself of the wrong kind was meant to turn it on: it is on, and cannot be
+            // served, which says why. Any other wrong setting of a world that does not phase is
+            // nothing to say.
+            let meant = config
+                .phasing_wrong
+                .as_deref()
+                .is_some_and(|w| w.contains("federation.phasing ="));
+            if config.phasing || meant {
+                log::error!("Dereth Network: phasing stays off: {wrong}");
+            }
+            PhasingSettings {
+                on: config.phasing || meant,
+                wrong: Some(wrong),
+                ..PhasingSettings::default()
+            }
+        }
+    }
+}
+
+/// The phasing settings, when the world can serve them all.
+fn served(config: &FederationConfiguration) -> Result<PhasingSettings, String> {
+    if let Some(wrong) = &config.phasing_wrong {
+        return Err(wrong.clone());
+    }
+    let t = config.phasing_translucency;
+    if !(t.is_finite() && (0.0..=1.0).contains(&t)) {
+        return Err(format!(
+            "federation.phasing_translucency {t} is not between 0.0 (solid) and 1.0 (unseen)"
+        ));
+    }
+    let radar_color = u8::try_from(config.phasing_radar_color)
+        .ok()
+        .filter(|c| (1..=10).contains(c))
+        .ok_or_else(|| {
+            format!(
+                "federation.phasing_radar_color {} is not one of the radar's colors, 1 to 10",
+                config.phasing_radar_color
+            )
+        })?;
+    let most = usize::try_from(config.phasing_most)
+        .ok()
+        .filter(|n| (1..=MAX_HANDED).contains(n))
+        .ok_or_else(|| {
+            format!(
+                "federation.phasing_most {} is not between 1 and {MAX_HANDED}",
+                config.phasing_most
+            )
+        })?;
+    let mut off_blocks = std::collections::BTreeSet::new();
+    for b in &config.phasing_off_blocks {
+        // Up to four hex digits, `0x` first or a letter among them that says they are hex: decimal
+        // digits alone may be a block counted in tens, and are refused rather than taken for
+        // another.
+        let written = b.trim();
+        let marked = written
+            .get(..2)
+            .is_some_and(|p| p.eq_ignore_ascii_case("0x"));
+        let digits = if marked { &written[2..] } else { written };
+        let block = (!digits.is_empty()
+            && digits.len() <= 4
+            && digits.bytes().all(|b| b.is_ascii_hexdigit())
+            && (marked || digits.bytes().any(|b| b.is_ascii_alphabetic())))
+        .then(|| u16::from_str_radix(digits, 16).ok())
+        .flatten()
+        .ok_or_else(|| {
+            format!("federation.phasing_off_blocks {b:?} is not a block, as \"0xA9B4\"")
+        })?;
+        off_blocks.insert(block);
+    }
+    #[allow(clippy::cast_possible_truncation)] // checked between 0 and 1
+    let translucency = t as f32;
+    Ok(PhasingSettings {
+        on: config.phasing,
+        translucency,
+        radar_color,
+        most,
+        off_blocks,
+        wrong: None,
+    })
 }
 
 /// Where a browser reaches this world, for its `hello`: the WebSocket endpoint's URL while
@@ -278,13 +372,14 @@ type VerifyAnswer = (Option<empyrean_entity::ObjectGuid>, String);
 struct Saves {
     tx: Sender<NetworkStore>,
     next: Instant,
-    /// How many stand-in ids the store had given at the last copy.
-    stand_ins: usize,
+    /// The next stand-in id the store's table gave at the last copy: how far it had given, ids
+    /// since forgotten among them.
+    stand_ins: u32,
 }
 
 impl Saves {
-    /// Saves of a store that has given `stand_ins` ids.
-    fn new(tx: Sender<NetworkStore>, stand_ins: usize) -> Self {
+    /// Saves of a store whose table gives `stand_ins` next.
+    fn new(tx: Sender<NetworkStore>, stand_ins: u32) -> Self {
         Self {
             tx,
             next: Instant::now(),
@@ -296,8 +391,8 @@ impl Saves {
     /// or when it has given half the margin in new ids since; otherwise it stays marked changed
     /// for a later call.
     fn offer(&mut self, now: Instant, w: &mut World) {
-        let given = w.federation.store.stand_ins.len();
-        let urgent = given.saturating_sub(self.stand_ins) >= (STAND_IN_MARGIN / 2) as usize;
+        let given = w.federation.store.stand_ins.next_id();
+        let urgent = given.saturating_sub(self.stand_ins) >= STAND_IN_MARGIN / 2;
         if !w.federation.dirty || (now < self.next && !urgent) {
             return;
         }
@@ -352,7 +447,7 @@ impl FederationLink {
             })?;
         Ok(Self {
             link,
-            saves: Saves::new(saves, p.store.stand_ins.len()),
+            saves: Saves::new(saves, p.store.stand_ins.next_id()),
             saver: Some(saver),
             verify_url: p.url.verify(&p.settings.slug),
             answer_url: p.url.answer(&p.settings.slug),
@@ -383,7 +478,7 @@ impl FederationLink {
             }
         }
         federation::tick(w);
-        for frame in federation::take_frames(w) {
+        for frame in federation::take_frames(w, self.link.unsent()) {
             self.link.send(frame);
         }
         for r in federation::take_verify_requests(w) {
@@ -676,6 +771,7 @@ mod tests {
                 min_character_age_secs: 0,
                 websocket_url: None,
                 status_url: None,
+                phasing: Default::default(),
             },
             NetworkStore::default(),
         );
@@ -806,11 +902,14 @@ mod tests {
                     .collect();
                 let who = dereth_network_protocol::Address::parse(&format!("Mint{name}@ww"))
                     .expect("an address");
-                given = given.max(
-                    Arc::make_mut(&mut w.federation.store.stand_ins)
-                        .id_for(&who)
-                        .expect("an id"),
-                );
+                let table = Arc::make_mut(&mut w.federation.store.stand_ins);
+                let id = table.id_for(&who).expect("an id");
+                given = given.max(id);
+                // Most forgotten as soon as given, as the daily sweep forgets names nobody uses:
+                // the table holds few, but every id was given.
+                if i % 4 != 0 {
+                    table.forget(id);
+                }
             }
             w.federation.dirty = true;
             saves.offer(start + Duration::from_millis(u64::from(burst)), &mut w);
@@ -954,6 +1053,7 @@ mod tests {
             min_character_age_secs: 0,
             websocket_url: None,
             status_url: None,
+            phasing: Default::default(),
         };
         let prepared = Prepared {
             settings: settings.clone(),
@@ -1020,5 +1120,126 @@ mod tests {
         assert_eq!(global_room(Some(" General ")), Ok(Some(RoomSlot::General)));
         assert_eq!(global_room(Some("")), Ok(None));
         assert!(global_room(Some("global")).is_err());
+    }
+
+    /// Divergence: V-phasing
+    /// Phasing is off unless turned on, solid, green and thirty at most unless set; its settings
+    /// are read as given, blocks in hex, `0x` first or a letter among the digits (decimal digits
+    /// alone are refused, as they may count in tens); and one the world cannot serve, or one the
+    /// file gave of the wrong kind, keeps phasing off, saying which, and stops nothing else.
+    #[test]
+    fn the_phasing_settings_are_read_and_one_the_world_cannot_serve_keeps_phasing_off() {
+        let off = phasing(&FederationConfiguration::default());
+        assert_eq!(off, PhasingSettings::default());
+        assert!(!off.on && off.translucency == 0.0 && off.radar_color == 7 && off.most == 30);
+        let config = FederationConfiguration {
+            phasing: true,
+            phasing_translucency: 0.25,
+            phasing_radar_color: 10,
+            phasing_most: 12,
+            phasing_off_blocks: vec![
+                "0xA9B4".into(),
+                "0x7".into(),
+                " 0x00ff ".into(),
+                "a9b3".into(),
+            ],
+            ..FederationConfiguration::default()
+        };
+        let on = phasing(&config);
+        assert!(on.on && on.wrong.is_none());
+        assert_eq!((on.translucency, on.radar_color, on.most), (0.25, 10, 12));
+        assert_eq!(
+            on.off_blocks.into_iter().collect::<Vec<_>>(),
+            [0x0007, 0x00FF, 0xA9B3, 0xA9B4]
+        );
+        for (bad, says) in [
+            (
+                FederationConfiguration {
+                    phasing_translucency: 1.5,
+                    ..config.clone()
+                },
+                "phasing_translucency",
+            ),
+            (
+                FederationConfiguration {
+                    phasing_radar_color: 0,
+                    ..config.clone()
+                },
+                "phasing_radar_color",
+            ),
+            (
+                FederationConfiguration {
+                    phasing_radar_color: 11,
+                    ..config.clone()
+                },
+                "phasing_radar_color",
+            ),
+            (
+                FederationConfiguration {
+                    phasing_most: 0,
+                    ..config.clone()
+                },
+                "phasing_most",
+            ),
+            (
+                FederationConfiguration {
+                    phasing_off_blocks: vec!["0xA9B40019".into()],
+                    ..config.clone()
+                },
+                "phasing_off_blocks",
+            ),
+            (
+                FederationConfiguration {
+                    phasing_off_blocks: vec!["north".into()],
+                    ..config.clone()
+                },
+                "phasing_off_blocks",
+            ),
+            (
+                FederationConfiguration {
+                    phasing_off_blocks: vec!["0x+7".into()],
+                    ..config.clone()
+                },
+                "phasing_off_blocks",
+            ),
+            (
+                FederationConfiguration {
+                    phasing_off_blocks: vec!["1234".into()],
+                    ..config.clone()
+                },
+                "phasing_off_blocks",
+            ),
+            (
+                FederationConfiguration {
+                    phasing_wrong: Some(
+                        "federation.phasing_most = \"30\" is not a whole number".into(),
+                    ),
+                    ..config.clone()
+                },
+                "phasing_most",
+            ),
+        ] {
+            let wrong = phasing(&bad).wrong.expect(says);
+            assert!(wrong.contains(says), "{wrong}");
+        }
+        // A `phasing` of the wrong kind was meant to turn it on: it stays off, saying why.
+        let mistyped = phasing(&FederationConfiguration {
+            phasing: false,
+            phasing_wrong: Some("federation.phasing = \"true\" is not true or false".into()),
+            ..FederationConfiguration::default()
+        });
+        assert!(
+            mistyped.on
+                && mistyped
+                    .wrong
+                    .is_some_and(|w| w.contains("federation.phasing"))
+        );
+        // Any other of the wrong kind, phasing not turned on: simply off.
+        let unused = phasing(&FederationConfiguration {
+            phasing: false,
+            phasing_wrong: Some("federation.phasing_most = \"many\" is not a whole number".into()),
+            ..FederationConfiguration::default()
+        });
+        assert!(!unused.on);
     }
 }

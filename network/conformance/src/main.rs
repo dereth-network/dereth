@@ -8,7 +8,7 @@ const USAGE: &str = "\
 dereth-network-conformance -- the Dereth Network's conformance suite
 
   dereth-network-conformance vectors
-      the address, text-rule, message, challenge, directory, reach, say, rooms and web address
+      the address, text-rule, message, challenge, directory, reach, say, rooms, phase and web address
       vectors, against this build's protocol crate
 
   dereth-network-conformance hub --url ws://127.0.0.1:8650 --world <slug>=<key> --world <slug>=<key>
@@ -51,6 +51,7 @@ fn main() -> ExitCode {
                 off: None,
                 slow: false,
                 clock: None,
+                groups: None,
             };
             let mut i = 1;
             while i < args.len() {

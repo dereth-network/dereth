@@ -19,7 +19,8 @@ A buffbot: a character that buffs other players who ask. A player tells it the n
 - **Tells it answers.** `help` (what to tell it), `list` (each profile's spells, as it casts them
   now), `cancel` (leave the line) and a profile's name (its buffs). The profiles a new buffbot has
   are `buffs` (the attributes, Invulnerability, Heavy Weapon Mastery, Armor and Regeneration),
-  `melee`, `missile` and `mage`.
+  `melee`, `missile` and `mage`. A player of another world, whose tell reaches it but whom no spell
+  does, is told "I can only buff players of my own world."
 - **The line.** One player at a time, in the order they asked. A player who asks while it is busy
   is told their place ("I am busy; you are number 2 in line."), and told it again if they ask
   again. At most `QueueMax` players wait (more are told the line is full), and a player may ask at

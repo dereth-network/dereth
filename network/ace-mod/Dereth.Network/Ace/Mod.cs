@@ -3,10 +3,12 @@
 //
 // ACE's mod loader creates `Dereth.Network.Mod` and calls Initialize once. Initialize never throws
 // and never blocks: it reads Settings.json, starts the link on a task of its own, and patches ACE
-// one feature at a time, each only if every method it needs is there (see PatchTargets). Without a
-// Settings.json, or with one that cannot be used, nothing is patched and the world behaves as ACE
-// always does. The character screen's message is the world's own: it is sent whenever it is set,
-// even when a network setting keeps the network off.
+// one feature at a time, each only if every method it patches is there (see PatchTargets) and its
+// own code names nothing this server lacks (see Ready), found out for all of them before any is
+// patched. Without a Settings.json, or with one that cannot be used, nothing is patched and the
+// world behaves as ACE always does. The character screen's message is the world's own: it is sent
+// whenever it is set, even when a network setting keeps the network off. A setting of phasing's that
+// cannot be used keeps phasing off, and nothing else.
 
 using System.Diagnostics;
 using System.Reflection;
@@ -43,7 +45,9 @@ internal sealed class Runtime
 
 public sealed class Mod : IHarmonyMod
 {
-    public const string Version = "0.1.0";
+    /// <summary>The mod's own version, as its assembly has it.</summary>
+    public static readonly string Version = typeof(Mod).Assembly.GetName().Version?.ToString(3) ?? "unknown";
+
     private const string HarmonyId = "network.dereth.ace-mod";
 
     private static Runtime? current;
@@ -198,29 +202,25 @@ public sealed class Mod : IHarmonyMod
         }
 
         var ace = typeof(PlayerManager).Assembly;
+        var ready = new Ready();
+        if (ready.LacksFor(typeof(IWorldHost)) is { } less)
+            Log(LogLevel.Warn, $"this server lacks something the network asks of it, and what needs it will not work: {less}");
+        // Players of other worlds where its players stand, as the operator sets it.
+        var phasing = settings.Phase();
+        if (phasing.Served && ready.LacksFor(typeof(IPhaseHost)) is { } lacks)
+            phasing = phasing with { Lacks = lacks };
         var resolved = new Dictionary<string, List<(PatchTarget Target, MethodBase Method)>>();
-        foreach (var feature in PatchTargets.Features)
+        // The character screen's is the world's own, patched already; phasing's only on a world that phases.
+        var features = Find(ace, PatchTargets.Network(phasing.Served), ready);
+        foreach (var found in features)
         {
-            // The world's own, patched already.
-            if (feature == PatchTargets.CharacterScreen)
-                continue;
-            var list = new List<(PatchTarget, MethodBase)>();
-            var missing = new List<string>();
-            foreach (var t in PatchTargets.Of(feature))
-            {
-                var m = PatchTargets.Resolve(ace, t, out var reason);
-                if (m is null)
-                    missing.Add(reason);
-                else
-                    list.Add((t, m));
-            }
-            if (missing.Count > 0)
-            {
-                Log(LogLevel.Warn, $"feature {feature} is off: this server has {string.Join("; ", missing)}");
-                continue;
-            }
-            resolved[feature] = list;
+            if (found.Missing is not null)
+                Log(LogLevel.Warn, $"feature {found.Feature} is off: this server has {found.Missing}");
+            else
+                resolved[found.Feature] = found.Targets;
         }
+        if (phasing.Served && PhaseLacks(features) is { } needs)
+            phasing = phasing with { Lacks = needs };
         if (!resolved.ContainsKey(PatchTargets.Core))
         {
             Log(LogLevel.Error, "the world tick cannot be patched on this server; the network is off");
@@ -233,6 +233,34 @@ public sealed class Mod : IHarmonyMod
             return;
         }
 
+        harmony = new Harmony(HarmonyId);
+        var on = new List<string>();
+        // What phasing cannot go without goes on first, before there is a world half its hooks would tell
+        // anything: without all of it phasing stays off, and none of it stays on.
+        if (phasing.Served)
+        {
+            var needed = new List<(string Feature, List<(PatchTarget Target, MethodBase Method)> Targets)>();
+            foreach (var feature in PatchTargets.PhaseNeeds)
+            {
+                if (!resolved.Remove(feature, out var targets))
+                    break;
+                if (!Apply(harmony, feature, targets))
+                {
+                    phasing = phasing with { Lacks = $"for feature {feature}: hooks that could not be patched" };
+                    break;
+                }
+                needed.Add((feature, targets));
+            }
+            if (phasing.Served)
+                on.AddRange(needed.Select(n => n.Feature));
+            else
+                foreach (var (_, targets) in needed)
+                    Unapply(harmony, targets);
+        }
+        if (!phasing.Served)
+            foreach (var feature in PatchTargets.PhaseFeatures)
+                resolved.Remove(feature);
+
         var writer = new StoreWriter(storePath, m => Log(LogLevel.Error, m));
         var host = new AceHost();
         var software = $"Dereth.Network {Version} (ACE {SafeAceVersion()})";
@@ -244,6 +272,7 @@ public sealed class Mod : IHarmonyMod
                 GlobalRoomNamed = settings.GlobalRoom is not null,
                 MinCharacterAgeSeconds = settings.MinCharacterAgeSeconds,
                 Software = software,
+                Phasing = phasing,
             },
             store, host, (l, m) => Log(l, m), Monotonic, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), writer.Save);
         var hubLink = new HubLink(link, key!, (l, m) => Log(l, m));
@@ -252,8 +281,6 @@ public sealed class Mod : IHarmonyMod
         world.Verifier = request => HubVerify.SendAsync(VerifyHttp, verifyRoute, key!, request, CancellationToken.None);
         Volatile.Write(ref current, new Runtime { World = world, Link = hubLink, Writer = writer, Host = host });
 
-        harmony = new Harmony(HarmonyId);
-        var on = new List<string>();
         foreach (var (feature, targets) in resolved)
         {
             if (Apply(harmony, feature, targets))
@@ -273,6 +300,18 @@ public sealed class Mod : IHarmonyMod
         }
         else
             Log(LogLevel.Warn, "the hub's challenge cannot be heard on this server's game port: @dn verify cannot verify this world in game");
+        if ((phasing.Wrong ?? phasing.Lacks) is { } offWhy)
+            Log(LogLevel.Error, $"phasing stays off: {offWhy}");
+        if (phasing.Served && !on.Contains(PatchTargets.PhaseMotions))
+            Log(LogLevel.Warn, "this world's players are seen in other worlds without the emotes they begin or the casts the world plays for them");
+        if (phasing.Served && !on.Contains(PatchTargets.PhaseJumps))
+            Log(LogLevel.Warn, "this world's players are seen in other worlds without their jumps");
+        if (phasing.Served && !on.Contains(PatchTargets.PhaseEffects))
+            Log(LogLevel.Warn, "this world's players are seen in other worlds without the effects and sounds it plays on them");
+        if (phasing.Served && !on.Contains(PatchTargets.PhaseResend))
+            Log(LogLevel.Warn, "a client that lacks a player of another world it was shown cannot ask for it again on this server");
+        if (phasing.Served && !on.Contains(PatchTargets.PhaseSpeech))
+            Log(LogLevel.Warn, "this world's players are not heard in other worlds: their local lines cannot be taken from this server");
         if (!on.Contains(PatchTargets.GlobalRoom))
         {
             // A room this world could hear but not speak in is not carried at all, whatever the hub says.
@@ -281,7 +320,12 @@ public sealed class Mod : IHarmonyMod
         }
         Log(LogLevel.Info, $"on as {slug}, linking to {link.GetLeftPart(UriPartial.Authority)} once the world runs; features: {string.Join(", ", on)}; " +
             $"the Global room carried in {(world.GlobalSlot is RoomSlot s ? RoomSlots.Name(s) : "no room")} until the hub says otherwise; " +
-            $"rooms mirrored into Discord as the hub says: {(world.MirroredSlots.Count == 0 ? "none yet" : string.Join(", ", world.MirroredSlots.Select(RoomSlots.Name)))}");
+            $"rooms mirrored into Discord as the hub says: {(world.MirroredSlots.Count == 0 ? "none yet" : string.Join(", ", world.MirroredSlots.Select(RoomSlots.Name)))}; " +
+            (phasing.Served && !store.PhasingOff
+                ? $"players of other worlds shown where they stand, at most {phasing.Most} to a player"
+                    + (phasing.OffBlocks.Count == 0 ? "" : $", but in {phasing.OffBlocks.Count} block(s) kept out")
+                : phasing.Served ? "players of other worlds not shown until `dn admin phase on`"
+                : "players of other worlds not shown (Phasing is off)"));
     }
 
     /// <summary>
@@ -308,39 +352,85 @@ public sealed class Mod : IHarmonyMod
         }
     }
 
-    private static HarmonyMethod? Hook(string? name) => name is null
-        ? null
-        : new HarmonyMethod(typeof(Patches).GetMethod(name, BindingFlags.Public | BindingFlags.Static)
-            ?? throw new MissingMethodException(nameof(Patches), name));
+    private static MethodInfo HookNamed(string name) =>
+        typeof(Patches).GetMethod(name, BindingFlags.Public | BindingFlags.Static) ?? throw new MissingMethodException(nameof(Patches), name);
+
+    private static HarmonyMethod? Hook(string? name) => name is null ? null : new HarmonyMethod(HookNamed(name));
+
+    /// <summary>
+    /// What keeps phasing off on a server, of `found`, the features as it has them: the feature phasing
+    /// cannot go without (<see cref="PatchTargets.PhaseNeeds"/>), the first of them that is off; null when
+    /// none is.
+    /// </summary>
+    internal static string? PhaseLacks(IEnumerable<Found> found) =>
+        PatchTargets.PhaseNeeds.Select(n => found.FirstOrDefault(f => f.Feature == n) is { Missing: { } missing } ? $"for feature {n}: {missing}" : null)
+            .FirstOrDefault(l => l is not null);
+
+    /// <summary>One feature's targets as this server has them, or what it is missing that keeps the feature off.</summary>
+    internal sealed record Found(string Feature, List<(PatchTarget Target, MethodBase Method)> Targets, string? Missing);
+
+    /// <summary>
+    /// Each of `features` as the server `ace` can have it: whether every method it patches is there,
+    /// and whether its hooks, and what of the mod they lead to, name only what the server has.
+    /// </summary>
+    internal static List<Found> Find(Assembly ace, IEnumerable<string> features, Ready ready)
+    {
+        var all = new List<Found>();
+        foreach (var feature in features)
+        {
+            var targets = new List<(PatchTarget, MethodBase)>();
+            var missing = new List<string>();
+            foreach (var t in PatchTargets.Of(feature))
+            {
+                if (PatchTargets.Resolve(ace, t, out var reason) is { } m)
+                    targets.Add((t, m));
+                else
+                    missing.Add(reason);
+                foreach (var name in new[] { t.Prefix, t.Postfix })
+                    if (name is not null && ready.Lacks(HookNamed(name)) is { } lacks)
+                        missing.Add($"not all that {name} needs ({lacks})");
+            }
+            all.Add(new Found(feature, targets, missing.Count == 0 ? null : string.Join("; ", missing)));
+        }
+        return all;
+    }
 
     /// <summary>Patches every target of one feature with `h`, or none of them.</summary>
     private static bool Apply(Harmony h, string feature, List<(PatchTarget Target, MethodBase Method)> targets)
     {
-        var done = new List<MethodBase>();
+        var done = new List<(PatchTarget Target, MethodBase Method)>();
         try
         {
             foreach (var (t, m) in targets)
             {
                 h.Patch(m, prefix: Hook(t.Prefix), postfix: Hook(t.Postfix));
-                done.Add(m);
+                done.Add((t, m));
             }
             return true;
         }
         catch (Exception e)
         {
             Log(LogLevel.Warn, $"feature {feature} is off: patching failed ({e.GetType().Name}: {e.Message})");
-            foreach (var m in done)
-            {
-                try
-                {
-                    h.Unpatch(m, HarmonyPatchType.All, h.Id);
-                }
-                catch (Exception)
-                {
-                    // Left as it is; the hooks pass everything to ACE once the network stops.
-                }
-            }
+            Unapply(h, done);
             return false;
+        }
+    }
+
+    /// <summary>The hooks `done` put on, taken off again; only those, for another feature's may be on the same method.</summary>
+    private static void Unapply(Harmony h, List<(PatchTarget Target, MethodBase Method)> done)
+    {
+        foreach (var (t, m) in done)
+        {
+            try
+            {
+                foreach (var name in new[] { t.Prefix, t.Postfix })
+                    if (name is not null)
+                        h.Unpatch(m, HookNamed(name));
+            }
+            catch (Exception)
+            {
+                // Left as it is; the hooks pass everything to ACE once the network stops.
+            }
         }
     }
 
@@ -352,21 +442,15 @@ public sealed class Mod : IHarmonyMod
     {
         if (text is null)
             return;
-        var ace = typeof(PlayerManager).Assembly;
-        var targets = new List<(PatchTarget, MethodBase)>();
-        foreach (var t in PatchTargets.Of(PatchTargets.CharacterScreen))
+        var found = Find(typeof(PlayerManager).Assembly, [PatchTargets.CharacterScreen], new Ready())[0];
+        if (found.Missing is not null)
         {
-            var m = PatchTargets.Resolve(ace, t, out var why);
-            if (m is null)
-            {
-                Log(LogLevel.Warn, $"feature {PatchTargets.CharacterScreen} is off: this server has {why}; the character screen's message is not sent");
-                return;
-            }
-            targets.Add((t, m));
+            Log(LogLevel.Warn, $"feature {found.Feature} is off: this server has {found.Missing}; the character screen's message is not sent");
+            return;
         }
         Volatile.Write(ref screenMessage, text);
         screenHarmony = new Harmony(ScreenHarmonyId);
-        if (Apply(screenHarmony, PatchTargets.CharacterScreen, targets))
+        if (Apply(screenHarmony, found.Feature, found.Targets))
             Log(LogLevel.Info, "the character screen's message is sent at every login");
         else
             StopScreenMessage();
@@ -386,10 +470,21 @@ public sealed class Mod : IHarmonyMod
         screenHarmony = null;
     }
 
-    /// <summary>Stops without waiting on the network: the link closes on its own task.</summary>
+    /// <summary>
+    /// Stops without waiting on the network: the link closes on its own task. The world may run on (a
+    /// restart of the mod), so the players of other worlds go from its players' clients first.
+    /// </summary>
     private void Stop()
     {
         var r = Current;
+        try
+        {
+            r?.World.PhaseEnd();
+        }
+        catch (Exception e)
+        {
+            Log(LogLevel.Error, $"taking players of other worlds down: {e.GetType().Name}: {e.Message}");
+        }
         Volatile.Write(ref current, null);
         try
         {

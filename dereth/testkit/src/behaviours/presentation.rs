@@ -503,6 +503,155 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "presentation.other-worlds.a-click-goes-through-them-to-what-is-behind",
+        says: "A click on the world goes through a player of another world to what the player \
+               sees behind, so one standing in a creature never takes the click meant for the \
+               creature. It goes through to nothing behind a wall, the ground or a shut door. A \
+               click that meets nothing else in sight selects the player of another world, and \
+               one on their body is theirs when it merely passes close to something else. A \
+               creature or anything else in front of one takes the click as it always did. The \
+               selection keys are not changed.",
+        since: THIS_CLIENT,
+        divergence: "CD-players-of-other-worlds",
+        evidence: Evidence::Private("AC-EVID-OTHER-WORLDS-CLICK-THROUGH"),
+        station: "dereth-client-runtime::lib::pick_geometry::tests::a_click_goes_through_a_player_of_another_world_to_the_object_behind_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "presentation.other-worlds.a-name-keeps-its-address-with-the-world-set-apart",
+        says: "A player of another world's name keeps its whole address, Name@world, wherever \
+               this client draws the name itself: over the body and in the target bar under \
+               Horizon, and on the toolbar's selection under the modern interface. The world \
+               half is drawn dimmer, just after the name, and the two stand together where the \
+               name would; anyone else's name is drawn as it always was.",
+        since: THIS_CLIENT,
+        divergence: "CD-players-of-other-worlds",
+        evidence: Evidence::Private("AC-EVID-OTHER-WORLDS-NAME"),
+        station: "dereth-horizon::cpu::hud::nameplates::a_player_of_another_world_s_name_draws_its_world_dimmer_after_the_name",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "presentation.other-worlds.a-thing-dropped-on-one-goes-to-no-player-behind",
+        says: "An item dragged from the pack onto a player of another world is never given or \
+               sold to what stands behind them, a player, a creature or a vendor: it is dropped on \
+               the player of another world, and the world refuses it. It goes through to anything \
+               else in sight behind, as a click does.",
+        since: THIS_CLIENT,
+        divergence: "CD-players-of-other-worlds",
+        evidence: Evidence::Private("AC-EVID-OTHER-WORLDS-DROP"),
+        station: "dereth-client-runtime::lib::pick::tests::a_thing_dropped_on_a_player_of_another_world_goes_to_nothing_behind_that_would_take_it",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "presentation.other-worlds.choosing-hidden-says-in-the-chat-that-they-still-see-and-hear-the-player",
+        says: "Changing Players of Other Worlds to Hidden puts one line in the chat, the same in \
+               every interface: players of other worlds are hidden on this screen, can still see \
+               and hear the player, and @dn phase off stops that. Starting with the choice \
+               Hidden says nothing, nor does making the same choice again.",
+        since: THIS_CLIENT,
+        divergence: "CD-players-of-other-worlds",
+        evidence: Evidence::Private("AC-EVID-OTHER-WORLDS-HIDDEN-LINE"),
+        station: "dereth-client-runtime::lib::app::tests::other_worlds::a_change_to_hidden_is_told_in_the_chat_once_and_never_at_start",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "presentation.other-worlds.examining-one-shows-a-page-of-its-own",
+        says: "Examining a player of another world, or something one holds, opens a page of \
+               this client's own in each of its interfaces (modern, classic and Horizon), \
+               whatever the world's appraisal would have opened: titled with the character's \
+               name, the line that the player is on another world under it, the player's \
+               figure where that interface's examine window shows one (its holder's, for what \
+               one holds; the classic window shows the face its world shares, or the player's \
+               icon when it shares none), and rows of a label and a value: its world, then \
+               its level, race, gender and title, each only when its world shares it. It has \
+               no attribute cells, no footnote and no value or burden. Anything else examined \
+               keeps each interface's pages, laid out for whatever size the player gave the \
+               window.",
+        since: THIS_CLIENT,
+        divergence: "CD-other-world-examine-page",
+        evidence: Evidence::Private("AC-EVID-EXAMINE-PAGE-TITLE"),
+        station: "dereth-ui-screens::lib::panels::examination::tests::a_player_of_another_world_is_examined_on_a_page_of_its_own",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "presentation.other-worlds.faded-draws-them-see-through-never-more-solid-than-the-world-made-them",
+        says: "While Players of Other Worlds is Faded, every player of another world is drawn \
+               half see-through on every part, or as see-through as its world made it if that \
+               is more, and no fade it plays draws it more solid than that. Nothing else in the \
+               world changes, and choosing Solid gives back what its world made it, solid where \
+               it made it nothing, as does the world describing it anew as something else.",
+        since: THIS_CLIENT,
+        divergence: "CD-players-of-other-worlds",
+        evidence: Evidence::Private("AC-EVID-OTHER-WORLDS-FADED"),
+        station: "dereth-client-runtime::lib::world_objects::tests::faded_draws_a_player_of_another_world_half_see_through_and_solid_gives_back_the_world_s",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "presentation.other-worlds.hidden-leaves-them-out-of-the-picture-the-radar-and-selection",
+        says: "While Players of Other Worlds is Hidden, a player of another world is not drawn, \
+               shows no particles and makes no sound, is off the radar, has no name over it, \
+               cannot be clicked or reached by the selection keys, and is let go of if it was \
+               selected; what it says still reaches the chat, heard as far as it would be \
+               anyway. To a plugin it is gone: no search finds it, no mark or tag is drawn over \
+               it and nothing it does is told. Choosing Solid shows it again where it stands, to \
+               the player and to plugins.",
+        since: THIS_CLIENT,
+        divergence: "CD-players-of-other-worlds",
+        evidence: Evidence::Private("AC-EVID-OTHER-WORLDS-HIDDEN"),
+        station: "dereth-client-runtime::lib::world_objects::tests::hidden_keeps_a_player_of_another_world_out_of_the_picture_the_radar_and_selection",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "presentation.other-worlds.one-is-told-by-its-id-its-player-flag-and-its-address-together",
+        says: "An object is a player of another world when the world describes it as a player, \
+               under one of the network's stand-in ids, with an address, Name@world, for a name: \
+               all three, whichever description is the newest. A server may number its own \
+               monsters, corpses and missiles in the same ids, and those are drawn, heard, \
+               clicked, examined and shown on the radar as any others are, whatever Players of \
+               Other Worlds says.",
+        since: THIS_CLIENT,
+        divergence: "CD-players-of-other-worlds",
+        evidence: Evidence::Private("AC-EVID-OTHER-WORLDS-TOLD"),
+        station: "dereth-client-model::lib::other_worlds::tests::a_monster_under_a_stand_in_id_is_not_a_player_of_another_world_and_is_never_hidden",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "presentation.other-worlds.the-option-is-on-every-interface-s-page-solid-at-first",
+        says: "Every interface's Client Options page has a Players of Other Worlds drop-down \
+               under Display, Solid, Faded or Hidden, Solid at first and after Defaults. A \
+               change applies at once and the profile keeps it.",
+        since: THIS_CLIENT,
+        divergence: "CD-players-of-other-worlds",
+        evidence: Evidence::Private("AC-EVID-OTHER-WORLDS-OPTION"),
+        station: "dereth-client-contract::lib::options::other_worlds::tests::every_interface_s_page_has_the_option_under_display_solid_at_first",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "presentation.other-worlds.the-pad-chooses-one-only-where-nothing-else-is",
+        says: "Under Horizon, a gamepad's use button with nothing selected passes over a player \
+               of another world for anything else in front of the player, however far off, and \
+               chooses one only where nothing else is. An item readied to be used on something \
+               goes the same way.",
+        since: THIS_CLIENT,
+        divergence: "CD-players-of-other-worlds",
+        evidence: Evidence::Private("AC-EVID-OTHER-WORLDS-PAD"),
+        station: "dereth-horizon::cpu::hud::pad_mode::a_player_of_another_world_is_chosen_only_where_nothing_else_is_in_front",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "presentation.other-worlds.what-they-hold-is-drawn-and-chosen-as-they-are",
+        says: "What a player of another world holds, a wand, a weapon or a shield, is drawn in \
+               its hand as anything held is drawn, and Players of Other Worlds treats it as it \
+               treats its holder: faded with it and hidden with it. A click on it is one on its \
+               holder. What holds an object decides this, not the object's id, and what a person \
+               or creature of this world holds is drawn and clicked as it always was.",
+        since: THIS_CLIENT,
+        divergence: "CD-players-of-other-worlds",
+        evidence: Evidence::Private("AC-EVID-OTHER-WORLDS-HELD"),
+        station: "dereth-client-runtime::lib::world_objects::tests::what_a_player_of_another_world_holds_is_drawn_faded_and_hidden_with_its_holder",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "presentation.performance.a-key-or-the-option-shows-the-panel-over-any-interface",
         says: "The Performance Panel option, or a key the player binds to the panel (none is \
                bound at first), shows a panel over the game on any screen and in either \

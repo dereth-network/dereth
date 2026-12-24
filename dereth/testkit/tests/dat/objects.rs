@@ -3120,6 +3120,7 @@ mod held {
     use dereth_animation::data::LocationEntry;
     use dereth_assets::Decode;
     use dereth_client_net::client_session::SessionEvent;
+    use dereth_client_runtime::interaction::SearchReason;
     use dereth_client_runtime::objects::ObjectStream;
     use dereth_primitives::{CellId, DataId, Frame, LocalTime, ObjectId, Quat, Vec3, Viewport};
     use dereth_protocol::objects::{ItemCreateObject, ItemParentEvent, ObjectCreatePayload};
@@ -3593,7 +3594,14 @@ mod held {
         );
         let armed_hit = pick.find_object(399, 299, viewport);
         assert!(armed_hit);
-        let hit = pick.draw_no_blit(&store, &scene, &posed, screen, viewport);
+        let hit = pick.draw_no_blit(
+            &store,
+            &scene,
+            &posed,
+            screen,
+            viewport,
+            SearchReason::Select,
+        );
         assert_eq!(hit, Some(ObjectId(ITEM)));
 
         let mut resting_objects = objects();
@@ -3603,7 +3611,14 @@ mod held {
         );
         let armed_miss = pick.find_object(399, 299, viewport);
         assert!(armed_miss);
-        let miss = pick.draw_no_blit(&store, &scene, &resting_objects, screen, viewport);
+        let miss = pick.draw_no_blit(
+            &store,
+            &scene,
+            &resting_objects,
+            screen,
+            viewport,
+            SearchReason::Select,
+        );
         assert_eq!(miss, Some(ObjectId(0)));
         lateral > radius + 0.2
             && armed_hit
@@ -3639,7 +3654,14 @@ mod held {
         let mut pick = WorldPicker::new();
         let armed_held = pick.find_object(399, 299, viewport);
         assert!(armed_held);
-        let held_pick = pick.draw_no_blit(&store, &scene, &held, screen, viewport);
+        let held_pick = pick.draw_no_blit(
+            &store,
+            &scene,
+            &held,
+            screen,
+            viewport,
+            SearchReason::Select,
+        );
         assert_eq!(held_pick, Some(ObjectId(ITEM)));
 
         let mut contained = objects();
@@ -3647,7 +3669,14 @@ mod held {
         let mut pick = WorldPicker::new();
         let armed_contained = pick.find_object(399, 299, viewport);
         assert!(armed_contained);
-        let contained_pick = pick.draw_no_blit(&store, &scene, &contained, screen, viewport);
+        let contained_pick = pick.draw_no_blit(
+            &store,
+            &scene,
+            &contained,
+            screen,
+            viewport,
+            SearchReason::Select,
+        );
         assert_eq!(contained_pick, Some(ObjectId(0)));
         really_held
             && armed_held

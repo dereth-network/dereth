@@ -242,6 +242,15 @@ pub fn prepare_object_dispatch<H: ObjectAppearance>(
         // has to reach that one part array.
         if local_body && stream.player() == Some(id) {
             describe_player(ws, stream, counters, hooks, id)?;
+            // After the setup swap, which can build new parts. The camera lays its own fade over
+            // this floor. Only a change of it, since giving the parts one shows any an animation
+            // has hidden.
+            if let (Some(p), Some(c)) = (stream.presence(id), ws.character.as_ref()) {
+                let mut driver = c.driver_mut();
+                if driver.translucency_original != p.translucency {
+                    driver.change_described_translucency(p.translucency);
+                }
+            }
             continue;
         }
         let Some(p) = stream.presence(id) else {
@@ -259,8 +268,8 @@ pub fn prepare_object_dispatch<H: ObjectAppearance>(
         // Read here, applied after the insert below through the one path.
         let wire_state = stream.physics_state(id).unwrap_or(0);
         let (scale, mtable, translucency) = (p.scale, p.mtable_id, p.translucency);
-        // The description's sound table overrides the setup's default, as its script table does
-        // below; a zero names none.
+        // The description's sound table overrides the setup's default, and a zero names none; a
+        // description that names none keeps the setup's, where its script table below goes.
         let described_sound_table = p.sound_table.map(|t| (t != DataId(0)).then_some(t));
         let objdesc = to_anim_objdesc(&p.objdesc);
         let Some(setup) = dereth_animation::data::AnimAssets::setup(assets.as_ref(), setup_id)
@@ -275,11 +284,10 @@ pub fn prepare_object_dispatch<H: ObjectAppearance>(
         }
         // Installing the motion table enters the default state, which queues the standing cycle.
         let animated = mtable.is_some_and(|mt| mt != DataId(0) && driver.set_motion_table(mt));
-        // The description's script table overrides the setup's; a zero names none, which is not
-        // the same as the field being absent.
-        if let Some(t) = p.phs_table {
-            driver.script_table = (t != DataId(0)).then_some(t);
-        }
+        // The description's script table replaces the setup's whether or not it names one: the
+        // setup's is let go first and only a table the description names is taken up, so a
+        // description naming none, or a zero, leaves the object with no table at all.
+        driver.script_table = p.phs_table.filter(|t| *t != DataId(0));
         // The description's placement, after the motion table, with the named id, then key 0,
         // then the identity as the fallback chain.
         let placement = p.placement;
@@ -345,6 +353,8 @@ pub fn prepare_object_dispatch<H: ObjectAppearance>(
                 wire_state: PhysicsState::DEFAULT.0,
                 // A held object has no place until its holder is found.
                 drawn: parent.is_none(),
+                // Put on it with the rest at the end of the dispatch, before anything is drawn.
+                other_world: None,
                 frame,
                 placement,
                 sound_table: described_sound_table.unwrap_or(setup.default_sound_table),
@@ -417,9 +427,10 @@ fn describe_player<H: ObjectAppearance>(
         &p.objdesc,
     )?;
     // After the setup swap, because installing a setup installs its default script table
-    // and would otherwise stamp over the server's.
-    if let (Some(t), Some(c)) = (p.phs_table, ws.character.as_ref()) {
-        c.driver_mut().script_table = Some(t);
+    // and would otherwise stamp over the server's. As for any object, the setup's is let go
+    // whether or not the description names one.
+    if let Some(c) = ws.character.as_ref() {
+        c.driver_mut().script_table = p.phs_table.filter(|t| *t != DataId(0));
     }
     Ok(())
 }
@@ -547,6 +558,13 @@ fn apply_player_objdesc<H: ObjectAppearance>(
         if rebuilt {
             if let Some(c) = ws.character.as_ref() {
                 ws.character_sound_table = crate::world_build::body_sound_table(c);
+                // The new parts are as see-through as the body was, whatever else the
+                // description changes.
+                let mut driver = c.driver_mut();
+                let t = driver.translucency;
+                if t != 0.0 {
+                    driver.set_translucency_internal(t);
+                }
             }
         }
     }
@@ -687,6 +705,7 @@ pub fn sync_objects<H: ObjectAppearance>(
     }
     // Anything still owed a world entry names an object no longer in the table.
     ws.entering_world.clear();
+    apply_other_worlds_look(ws, stream);
     // The radius and height a move-to, a turn-to and a stick read off each body.
     ws.refresh_object_geometry(stream);
     // A new voyeur's first update for any subscription this batch created, with the world as it
@@ -765,6 +784,44 @@ pub fn sync_objects<H: ObjectAppearance>(
     }
     mark_launcher_holders(ws, stream);
     Ok(())
+}
+
+/// Draw each player of another world, and everything one holds, by the player's choice, read as
+/// it stands now so a change shows at once: Hidden keeps it out of the picture
+/// ([`WorldObject::hidden`]), Faded raises its translucency to the faded amount, and otherwise it
+/// is as the world described it. The translucency becomes the object's floor, so neither an
+/// animation's fade nor the camera's draws it more solid than that.
+///
+/// This is the one place the choice reaches an object. One that is no longer theirs, let go of or
+/// described as something else, is given back here as the world described it, and an object that
+/// never was is never touched. A world with none of them in it, which has none left to give back
+/// either, is not walked at all.
+pub fn apply_other_worlds_look(ws: &mut WorldState, stream: &ObjectStream) {
+    if stream.world.players_of_other_worlds().is_empty() && !ws.other_worlds_drawn {
+        return;
+    }
+    let chosen = dereth_client_contract::options::other_worlds::Look::chosen();
+    ws.other_worlds_drawn = false;
+    for (id, o) in &mut ws.objects {
+        let look = stream.world.player_of_another_world(*id).map(|_| chosen);
+        if look.is_none() && o.other_world.is_none() {
+            continue;
+        }
+        o.other_world = look;
+        ws.other_worlds_drawn |= look.is_some();
+        if o.hidden() {
+            // At once, not at the next placement: this frame is drawn, and the sounds the world
+            // names on it are played, before that.
+            o.drawn = false;
+        }
+        let described = stream.presence(*id).map_or(0.0, |p| p.translucency);
+        let want = look.map_or(described, |l| l.translucency(described));
+        let mut driver = o.sim.driver.borrow_mut();
+        // An edge, not a level: at what the choice gives it, a fade it is playing is left to run.
+        if driver.translucency_original != want {
+            driver.change_described_translucency(want);
+        }
+    }
 }
 
 /// Every object holding a launcher marked as having held one ([`WorldObject::held_launcher`]),
@@ -983,6 +1040,1057 @@ pub fn reparent_nodraw(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use dereth_client_net::client_session::SessionEvent;
+    use dereth_primitives::{LocalTime, Position};
+    use dereth_protocol::objects::{
+        ItemCreateObject, ItemObjDescEvent, ItemUpdateObject, ObjectCreatePayload,
+    };
+    use dereth_protocol::types::physicsdesc::flags;
+    use dereth_protocol::Opcode;
+
+    const DRUDGE: u32 = 0x0200_07DD;
+    const DRUDGE_MOTIONS: u32 = 0x0900_0008;
+    const HUMAN: u32 = 0x0200_0001;
+    const HUMAN_MOTIONS: u32 = 0x0900_0001;
+
+    /// Holtburg with the local body standing in it, and nothing the server has sent.
+    fn holtburg() -> (Arc<RetailDatStore>, SceneConfig, WorldState) {
+        let store = Arc::new(dereth_dat::testing::open_store().unwrap_or_else(|| {
+            panic!(
+                "the retail dats are this test's oracle and they are not under {}",
+                dereth_dat::testing::dat_dir().display()
+            )
+        }));
+        let cfg = SceneConfig {
+            landblock: 0xA9B4,
+            character: true,
+            ..SceneConfig::default()
+        };
+        let (ws, _) = crate::world_build::load(&store, &cfg).expect("the world loads");
+        (store, cfg, ws)
+    }
+
+    /// A creature's description, `east` metres east of `at`, naming `translucency` if any.
+    fn described(
+        id: ObjectId,
+        (setup, motions): (u32, u32),
+        at: Position,
+        east: f32,
+        translucency: Option<f32>,
+    ) -> ObjectCreatePayload {
+        let mut bitfield = flags::POSITION | flags::SETUP | flags::MTABLE;
+        if translucency.is_some() {
+            bitfield |= flags::TRANSLUCENCY;
+        }
+        let o = at.frame.origin;
+        ObjectCreatePayload {
+            id,
+            physicsdesc: dereth_protocol::types::PhysicsDesc {
+                bitfield,
+                state: 0x0000_0408,
+                setup_id: Some(setup),
+                mtable_id: Some(motions),
+                translucency,
+                position: Some(dereth_protocol::types::PositionWire {
+                    objcell_id: at.cell.0,
+                    frame: dereth_protocol::types::Frame {
+                        origin: Vec3::new(o.x + east, o.y, o.z).into(),
+                        orientation: dereth_primitives::Quat::IDENTITY.into(),
+                    },
+                }),
+                timestamps: dereth_protocol::types::PhysicsTimestamps {
+                    instance: 1,
+                    ..dereth_protocol::types::PhysicsTimestamps::default()
+                },
+                ..dereth_protocol::types::PhysicsDesc::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    fn send(stream: &mut ObjectStream, opcode: Opcode, body: Vec<u8>) {
+        stream.apply_event(&SessionEvent::WorldObject { opcode, body }, LocalTime(1.0));
+        stream.world.update_visible_object_list();
+    }
+
+    fn sync(
+        ws: &mut WorldState,
+        store: &Arc<RetailDatStore>,
+        cfg: &SceneConfig,
+        stream: &mut ObjectStream,
+    ) {
+        sync_objects(
+            ws,
+            store,
+            cfg,
+            stream,
+            &mut ObjectCounters::default(),
+            &mut NoAppearance,
+        )
+        .expect("the objects synchronise");
+    }
+
+    /// Each part's translucency: `Some(t)` for a part drawn through a translucent material,
+    /// `None` for a solid one, and `1.0` for a hidden one.
+    fn translucencies(d: &MotionDriver) -> Vec<Option<f32>> {
+        d.part_array
+            .parts
+            .iter()
+            .map(|p| {
+                if p.no_draw() {
+                    Some(1.0)
+                } else {
+                    p.material.map(|m| m.translucency)
+                }
+            })
+            .collect()
+    }
+
+    fn object_translucencies(ws: &WorldState, id: ObjectId) -> Vec<Option<f32>> {
+        let o = ws.objects.get(&id).expect("the object is made");
+        translucencies(&o.sim.driver.borrow())
+    }
+
+    /// Behaviour: rendering.translucency.a-see-through-object-stays-so-until-it-is-described-afresh
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_see_through_object_stays_so_until_it_is_described_afresh() {
+        let (store, cfg, mut ws) = holtburg();
+        let at = ws.character.as_ref().expect("a body").position();
+        let mut stream = ObjectStream::new();
+        let (ghost, drudge) = (ObjectId(0x8300_0201), ObjectId(0x8300_0202));
+        let ghostly = |t| described(ghost, (DRUDGE, DRUDGE_MOTIONS), at, 3.0, t);
+        let create = |p| dereth_protocol::write_body(&ItemCreateObject(p)).expect("encode");
+        let update = |p| dereth_protocol::write_body(&ItemUpdateObject(p)).expect("encode");
+        send(
+            &mut stream,
+            Opcode::ITEM_CREATE_OBJECT,
+            create(ghostly(Some(0.5))),
+        );
+        let solid = described(drudge, (DRUDGE, DRUDGE_MOTIONS), at, 6.0, None);
+        send(&mut stream, Opcode::ITEM_CREATE_OBJECT, create(solid));
+        sync(&mut ws, &store, &cfg, &mut stream);
+        let parts = object_translucencies(&ws, ghost).len();
+        assert!(parts > 1, "a drudge has {parts} parts");
+        assert_eq!(object_translucencies(&ws, ghost), vec![Some(0.5); parts]);
+        assert_eq!(
+            object_translucencies(&ws, drudge),
+            vec![None; parts],
+            "the control"
+        );
+
+        // The same object again, naming no translucency, is not described again.
+        send(
+            &mut stream,
+            Opcode::ITEM_CREATE_OBJECT,
+            create(ghostly(None)),
+        );
+        sync(&mut ws, &store, &cfg, &mut stream);
+        assert_eq!(
+            object_translucencies(&ws, ghost),
+            vec![Some(0.5); parts],
+            "sent again"
+        );
+
+        // A new appearance is put on the body it has, and it is still translucent.
+        let dressed = dereth_protocol::write_body(&ItemObjDescEvent {
+            id: ghost,
+            objdesc: dereth_protocol::types::ObjDesc::default(),
+            timestamps: dereth_protocol::types::PhysicsEventStamp::default(),
+        })
+        .expect("encode");
+        send(&mut stream, Opcode::ITEM_OBJ_DESC_EVENT, dressed);
+        sync(&mut ws, &store, &cfg, &mut stream);
+        assert_eq!(
+            object_translucencies(&ws, ghost),
+            vec![Some(0.5); parts],
+            "dressed again"
+        );
+
+        // An update describes it afresh, and one naming no translucency makes it solid.
+        send(
+            &mut stream,
+            Opcode::ITEM_UPDATE_OBJECT,
+            update(ghostly(Some(0.25))),
+        );
+        sync(&mut ws, &store, &cfg, &mut stream);
+        assert_eq!(
+            object_translucencies(&ws, ghost),
+            vec![Some(0.25); parts],
+            "updated"
+        );
+        send(
+            &mut stream,
+            Opcode::ITEM_UPDATE_OBJECT,
+            update(ghostly(None)),
+        );
+        sync(&mut ws, &store, &cfg, &mut stream);
+        assert_eq!(
+            object_translucencies(&ws, ghost),
+            vec![None; parts],
+            "made solid"
+        );
+    }
+
+    /// Behaviour: rendering.translucency.the-camera-never-draws-the-body-more-solid-than-the-server-made-it
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn the_cameras_body_fade_starts_and_ends_at_the_translucency_the_server_gave_the_player() {
+        let (store, cfg, mut ws) = holtburg();
+        let at = ws.character.as_ref().expect("a body").position();
+        let mut stream = ObjectStream::new();
+        let me = ObjectId(0x5000_0001);
+        stream.world.set_player(me);
+        let mine = described(me, (HUMAN, HUMAN_MOTIONS), at, 0.0, Some(0.3));
+        let create = dereth_protocol::write_body(&ItemCreateObject(mine)).expect("encode");
+        send(&mut stream, Opcode::ITEM_CREATE_OBJECT, create);
+        sync(&mut ws, &store, &cfg, &mut stream);
+        let body =
+            |ws: &WorldState| translucencies(&ws.character.as_ref().expect("a body").driver());
+        let parts = body(&ws).len();
+        assert!(parts > 1, "a body has {parts} parts");
+        assert_eq!(body(&ws), vec![Some(0.3); parts], "described");
+
+        let fade = |ws: &mut WorldState, t: f32| {
+            ws.character
+                .as_mut()
+                .expect("a body")
+                .camera
+                .player_translucency = t;
+            crate::world_step::apply_camera_translucency(ws, &cfg);
+        };
+        fade(&mut ws, 0.6);
+        assert_eq!(
+            body(&ws),
+            vec![Some(0.6); parts],
+            "closing in fades it further"
+        );
+        fade(&mut ws, 0.1);
+        assert_eq!(
+            body(&ws),
+            vec![Some(0.3); parts],
+            "never below the server's"
+        );
+        fade(&mut ws, 0.0);
+        assert_eq!(
+            body(&ws),
+            vec![Some(0.3); parts],
+            "pulling out returns it to the server's"
+        );
+        // Made again as another body, with nothing said of its parts: the new parts are as
+        // see-through as the body.
+        let other = described(me, (DRUDGE, DRUDGE_MOTIONS), at, 0.0, Some(0.3));
+        let update = dereth_protocol::write_body(&ItemUpdateObject(other)).expect("encode");
+        send(&mut stream, Opcode::ITEM_UPDATE_OBJECT, update);
+        sync(&mut ws, &store, &cfg, &mut stream);
+        let its = body(&ws).len();
+        assert_ne!(its, parts, "premise: another body");
+        assert_eq!(
+            body(&ws),
+            vec![Some(0.3); its],
+            "made again as another body"
+        );
+        let mine = described(me, (HUMAN, HUMAN_MOTIONS), at, 0.0, None);
+        let update = dereth_protocol::write_body(&ItemUpdateObject(mine)).expect("encode");
+        send(&mut stream, Opcode::ITEM_UPDATE_OBJECT, update);
+        sync(&mut ws, &store, &cfg, &mut stream);
+        assert_eq!(body(&ws), vec![None; parts], "described afresh with none");
+    }
+
+    /// Two players of another world, under network stand-in ids; a monster a server numbered in
+    /// the same block; and a creature of this world.
+    const VISITOR: ObjectId = ObjectId(0x6000_0011);
+    const SEE_THROUGH_VISITOR: ObjectId = ObjectId(0x6000_0012);
+    const MONSTER: ObjectId = ObjectId(0x6000_0014);
+    const NEIGHBOUR: ObjectId = ObjectId(0x8300_0211);
+
+    /// `create` for a creature named `name` with the public description's `flags`.
+    fn creature(mut create: ObjectCreatePayload, name: &str, flags: u32) -> ObjectCreatePayload {
+        create.wdesc.name = name.into();
+        create.wdesc.bitfield = flags;
+        create.wdesc.obj_type = dereth_rules::weenie::item_type::CREATURE;
+        create
+    }
+
+    /// `create` for a player of another world: a player, named with their address.
+    fn visiting(create: ObjectCreatePayload) -> ObjectCreatePayload {
+        creature(
+            create,
+            "Bob@coldeve",
+            dereth_rules::weenie::bitfield::PLAYER,
+        )
+    }
+
+    /// `create` for a monster.
+    fn attackable(create: ObjectCreatePayload) -> ObjectCreatePayload {
+        creature(
+            create,
+            "Drudge Prowler",
+            dereth_rules::weenie::bitfield::ATTACKABLE,
+        )
+    }
+
+    /// Choose how players of other worlds are drawn, as the options page does.
+    fn choose(look: dereth_client_contract::options::other_worlds::Look) {
+        use dereth_client_contract::options::{other_worlds, store};
+        if !store::is_registered(other_worlds::PLAYERS_OF_OTHER_WORLDS) {
+            store::init();
+        }
+        assert!(store::set_value(
+            other_worlds::PLAYERS_OF_OTHER_WORLDS,
+            dereth_client_contract::PrefValue::Int(look.value())
+        ));
+    }
+
+    /// One frame of the world with no device: objects advanced and placed, and what each holds
+    /// hung on it.
+    fn step(
+        ws: &mut WorldState,
+        residency: &mut crate::world_build::BlockResidency,
+        cfg: &SceneConfig,
+        now: f64,
+    ) {
+        crate::world_step::update(
+            ws,
+            residency,
+            cfg,
+            crate::camera::CameraInput::default(),
+            crate::character::CharacterInput::default(),
+            dereth_primitives::LocalTime(now),
+            1.0 / 30.0,
+            &mut crate::world_step::StepCounters::default(),
+        );
+    }
+
+    /// Faded draws a player of another world see-through on every part, by half or by what the
+    /// world gave it if that is more, and never touches anyone else; Solid gives back what the
+    /// world gave, solid where it gave nothing.
+    ///
+    /// Behaviour: presentation.other-worlds.faded-draws-them-see-through-never-more-solid-than-the-world-made-them
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn faded_draws_a_player_of_another_world_half_see_through_and_solid_gives_back_the_world_s() {
+        use dereth_client_contract::options::other_worlds::{Look, FADED_TRANSLUCENCY};
+        let (store, cfg, mut ws) = holtburg();
+        let at = ws.character.as_ref().expect("a body").position();
+        let mut stream = ObjectStream::new();
+        let create = |p| dereth_protocol::write_body(&ItemCreateObject(p)).expect("encode");
+        let body = |id, east, t| described(id, (DRUDGE, DRUDGE_MOTIONS), at, east, t);
+        for d in [
+            visiting(body(VISITOR, 3.0, None)),
+            visiting(body(SEE_THROUGH_VISITOR, 6.0, Some(0.8))),
+            attackable(body(NEIGHBOUR, 9.0, None)),
+            attackable(body(MONSTER, 12.0, None)),
+        ] {
+            send(&mut stream, Opcode::ITEM_CREATE_OBJECT, create(d));
+        }
+        choose(Look::Faded);
+        sync(&mut ws, &store, &cfg, &mut stream);
+        let parts = object_translucencies(&ws, VISITOR).len();
+        assert!(parts > 1, "a drudge has {parts} parts");
+        assert_eq!(
+            object_translucencies(&ws, VISITOR),
+            vec![Some(FADED_TRANSLUCENCY); parts],
+            "faded"
+        );
+        assert_eq!(
+            object_translucencies(&ws, SEE_THROUGH_VISITOR),
+            vec![Some(0.8); parts],
+            "never more solid than the world made it"
+        );
+        for id in [NEIGHBOUR, MONSTER] {
+            assert_eq!(
+                object_translucencies(&ws, id),
+                vec![None; parts],
+                "{id:?}, a creature of this world"
+            );
+        }
+        // A fade an animation runs on it stops at the faded amount, not at solid.
+        ws.objects[&VISITOR]
+            .sim
+            .driver
+            .borrow_mut()
+            .set_translucency_internal(0.0);
+        assert_eq!(
+            object_translucencies(&ws, VISITOR),
+            vec![Some(FADED_TRANSLUCENCY); parts],
+            "the floor"
+        );
+
+        choose(Look::Solid);
+        sync(&mut ws, &store, &cfg, &mut stream);
+        assert_eq!(
+            object_translucencies(&ws, VISITOR),
+            vec![None; parts],
+            "solid again"
+        );
+        assert_eq!(
+            object_translucencies(&ws, SEE_THROUGH_VISITOR),
+            vec![Some(0.8); parts],
+            "as the world made it"
+        );
+        dereth_client_contract::options::store::clear();
+    }
+
+    /// An object that stops being a player of another world while it is faded or hidden is given
+    /// back as the world described it, on the body it has, though no player of another world is
+    /// left in the world.
+    ///
+    /// Behaviour: presentation.other-worlds.faded-draws-them-see-through-never-more-solid-than-the-world-made-them
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn one_no_longer_a_player_of_another_world_is_given_back_as_the_world_described_it() {
+        use dereth_client_contract::options::other_worlds::{Look, FADED_TRANSLUCENCY};
+        let (store, cfg, _) = holtburg();
+        let create = |p| dereth_protocol::write_body(&ItemCreateObject(p)).expect("encode");
+        for look in [Look::Faded, Look::Hidden] {
+            let (mut ws, mut residency) =
+                crate::world_build::load(&store, &cfg).expect("the world loads");
+            let at = ws.character.as_ref().expect("a body").position();
+            let mut stream = ObjectStream::new();
+            let body = || described(VISITOR, (DRUDGE, DRUDGE_MOTIONS), at, 3.0, None);
+            let mut now = 1.0;
+            let mut frame = |ws: &mut WorldState, stream: &mut ObjectStream, d| {
+                send(stream, Opcode::ITEM_CREATE_OBJECT, create(d));
+                sync(ws, &store, &cfg, stream);
+                now += 1.0 / 30.0;
+                step(ws, &mut residency, &cfg, now);
+            };
+            choose(look);
+            frame(&mut ws, &mut stream, visiting(body()));
+            let parts = object_translucencies(&ws, VISITOR).len();
+            let theirs = &ws.objects[&VISITOR];
+            assert_eq!(theirs.other_world, Some(look));
+            assert_eq!(theirs.drawn, look == Look::Faded, "{look:?}");
+            if look == Look::Faded {
+                assert_eq!(
+                    object_translucencies(&ws, VISITOR),
+                    vec![Some(FADED_TRANSLUCENCY); parts]
+                );
+            }
+            let driver = Rc::clone(&theirs.sim.driver);
+
+            // Described again where it stands, as a monster.
+            frame(&mut ws, &mut stream, attackable(body()));
+            let monster = &ws.objects[&VISITOR];
+            assert!(Rc::ptr_eq(&driver, &monster.sim.driver), "the body it has");
+            assert_eq!(monster.other_world, None, "{look:?}");
+            assert!(monster.drawn, "{look:?}");
+            assert_eq!(
+                object_translucencies(&ws, VISITOR),
+                vec![None; parts],
+                "{look:?}"
+            );
+            assert!(!ws.other_worlds_drawn, "none left to look after");
+        }
+        dereth_client_contract::options::store::clear();
+    }
+
+    /// Hidden keeps a player of another world out of the picture, off the radar and out of
+    /// selection's reach, and lets go of one already selected, while what it says is still
+    /// heard at the range it would be heard at; a creature of this world is untouched, and so is
+    /// a monster the server numbered in the same block. Solid brings it all back.
+    ///
+    /// Behaviour: presentation.other-worlds.hidden-leaves-them-out-of-the-picture-the-radar-and-selection
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn hidden_keeps_a_player_of_another_world_out_of_the_picture_the_radar_and_selection() {
+        use dereth_client_contract::options::other_worlds::Look;
+        let (store, cfg, _) = holtburg();
+        let (mut ws, mut residency) =
+            crate::world_build::load(&store, &cfg).expect("the world loads");
+        let at = ws.character.as_ref().expect("a body").position();
+        let mut stream = ObjectStream::new();
+        let create = |p| dereth_protocol::write_body(&ItemCreateObject(p)).expect("encode");
+        let body = |id, east| described(id, (DRUDGE, DRUDGE_MOTIONS), at, east, None);
+        for d in [
+            visiting(body(VISITOR, 3.0)),
+            attackable(body(NEIGHBOUR, 6.0)),
+            attackable(body(MONSTER, 9.0)),
+        ] {
+            send(&mut stream, Opcode::ITEM_CREATE_OBJECT, create(d));
+        }
+        let viewer = crate::hud::ViewerFrame {
+            position: at,
+            heading_degrees: 0.0,
+        };
+        let mut hud = crate::hud::Hud::default();
+        let mut inter = crate::interaction::Interaction::default();
+        let mut now = 1.0;
+        let mut frame =
+            |ws: &mut WorldState, stream: &mut ObjectStream, hud: &mut crate::hud::Hud| {
+                sync(ws, &store, &cfg, stream);
+                now += 1.0 / 30.0;
+                step(ws, &mut residency, &cfg, now);
+                hud.sync(stream, Some(viewer));
+            };
+        let listed = |hud: &crate::hud::Hud, id| hud.radar.iter().any(|e| e.id == id);
+        let reachable = |stream: &ObjectStream, id| {
+            crate::selection_geometry::SceneSelectionPhysics::new(Some(&at), stream)
+                .get(id)
+                .is_some()
+        };
+        let select = |stream: &mut ObjectStream, id| {
+            stream
+                .world
+                .set_selected_object(Some(id), false, &mut dereth_client_model::NullSink);
+        };
+
+        frame(&mut ws, &mut stream, &mut hud);
+        select(&mut stream, VISITOR);
+        for id in [VISITOR, NEIGHBOUR, MONSTER] {
+            assert!(ws.server_object_frame(id).is_some(), "{id:?} drawn");
+            assert!(listed(&hud, id), "{id:?} in the radar's list");
+            assert!(reachable(&stream, id), "{id:?} selectable");
+        }
+
+        choose(Look::Hidden);
+        // Another comes as the choice is made. A frame is drawn once the server's messages are
+        // taken in, before anything is next placed, and even that one shows neither.
+        let newcomer = ObjectId(0x6000_0016);
+        let arrival = create(visiting(body(newcomer, 12.0)));
+        send(&mut stream, Opcode::ITEM_CREATE_OBJECT, arrival);
+        sync(&mut ws, &store, &cfg, &mut stream);
+        for id in [VISITOR, newcomer] {
+            assert!(ws.objects.contains_key(&id), "{id:?} is in the world");
+            assert_eq!(ws.server_object_frame(id), None, "{id:?} at once");
+        }
+        frame(&mut ws, &mut stream, &mut hud);
+        inter.let_go_of_a_hidden_selection(&mut stream.world);
+        let visitor = &ws.objects[&VISITOR];
+        assert!(visitor.hidden() && !visitor.drawn, "not drawn");
+        assert_eq!(ws.server_object_draw_cell(VISITOR), None, "in no cell");
+        assert_eq!(
+            ws.server_object_frame(VISITOR),
+            None,
+            "nothing for a click to find"
+        );
+        assert_eq!(ws.name_top(VISITOR), None, "nowhere for a name to stand");
+        assert!(!listed(&hud, VISITOR), "off the radar");
+        assert!(
+            !reachable(&stream, VISITOR),
+            "out of the selection keys' reach"
+        );
+        assert_eq!(stream.world.selected, None, "let go of");
+        assert!(
+            hud.speaker_distance(VISITOR).is_some(),
+            "still heard where it stands"
+        );
+        for id in [NEIGHBOUR, MONSTER] {
+            assert!(ws.server_object_frame(id).is_some(), "{id:?}");
+            assert!(ws.server_object_draw_cell(id).is_some(), "{id:?}");
+            assert!(listed(&hud, id), "{id:?}");
+            assert!(reachable(&stream, id), "{id:?}");
+            select(&mut stream, id);
+            inter.let_go_of_a_hidden_selection(&mut stream.world);
+            assert_eq!(stream.world.selected, Some(id), "kept");
+        }
+
+        choose(Look::Solid);
+        frame(&mut ws, &mut stream, &mut hud);
+        assert!(ws.server_object_frame(VISITOR).is_some(), "drawn again");
+        assert!(listed(&hud, VISITOR), "on the radar again");
+        assert!(reachable(&stream, VISITOR), "selectable again");
+        dereth_client_contract::options::store::clear();
+    }
+
+    /// Hidden keeps the effects of a player of another world from the player: the particles and
+    /// the sound of a spell that fizzles on them, while the same spell on a creature of this
+    /// world, and on a monster the server numbered in the same block, is seen and heard. Solid
+    /// gives them back.
+    ///
+    /// Behaviour: presentation.other-worlds.hidden-leaves-them-out-of-the-picture-the-radar-and-selection
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_hidden_player_of_another_world_s_effects_are_neither_seen_nor_heard() {
+        use dereth_client_contract::options::other_worlds::Look;
+        // A script a player's script table has, which starts one emitter and one sound at once.
+        const FIZZLE: i32 = 0x51;
+        const PLAYER_SOUND_TABLE: u32 = 0x2000_0001;
+        let (store, cfg, _) = holtburg();
+        let (mut ws, mut residency) =
+            crate::world_build::load(&store, &cfg).expect("the world loads");
+        let at = ws.character.as_ref().expect("a body").position();
+        let mut stream = ObjectStream::new();
+        let body = |id, east| {
+            let mut d = described(id, (HUMAN, HUMAN_MOTIONS), at, east, None);
+            d.physicsdesc.bitfield |= flags::PETABLE | flags::STABLE;
+            d.physicsdesc.phstable_id = Some(PLAYER_SCRIPT_TABLE);
+            d.physicsdesc.stable_id = Some(PLAYER_SOUND_TABLE);
+            d
+        };
+        for d in [
+            visiting(body(VISITOR, 3.0)),
+            attackable(body(NEIGHBOUR, 6.0)),
+            attackable(body(MONSTER, 9.0)),
+        ] {
+            let body = dereth_protocol::write_body(&ItemCreateObject(d)).expect("encode");
+            send(&mut stream, Opcode::ITEM_CREATE_OBJECT, body);
+        }
+        let mut now = 1.0;
+        // Each of them fizzles, and a moment passes: whose sound was heard, and whose particles
+        // are in a cell that is drawn.
+        let mut fizzle = |ws: &mut WorldState, stream: &mut ObjectStream| {
+            ws.pending_sound.clear();
+            for id in [VISITOR, NEIGHBOUR, MONSTER] {
+                let script = dereth_protocol::objects::EffectsPlayScriptType {
+                    id,
+                    script_type: FIZZLE,
+                    intensity: 0.5,
+                };
+                let body = dereth_protocol::write_body(&script).expect("encode");
+                send(stream, Opcode::EFFECTS_PLAY_SCRIPT_TYPE, body);
+            }
+            for _ in 0..3 {
+                sync(ws, &store, &cfg, stream);
+                now += 1.0 / 30.0;
+                step(ws, &mut residency, &cfg, now);
+            }
+            [VISITOR, NEIGHBOUR, MONSTER].map(|id| {
+                let o = &ws.objects[&id];
+                assert!(!o.sim.driver.borrow().particles.is_empty(), "{id:?} emits");
+                let heard = ws.pending_sound.iter().any(|s| match s {
+                    crate::audio::SoundTrigger::Table { at, .. } => *at == o.frame.origin,
+                    _ => false,
+                });
+                (heard, ws.object_draw_cell(o).is_some())
+            })
+        };
+        let both = (true, true);
+        assert_eq!(fizzle(&mut ws, &mut stream), [both; 3], "solid");
+        choose(Look::Hidden);
+        assert_eq!(
+            fizzle(&mut ws, &mut stream),
+            [(false, false), both, both],
+            "hidden"
+        );
+        choose(Look::Solid);
+        assert_eq!(fizzle(&mut ws, &mut stream), [both; 3], "solid again");
+        dereth_client_contract::options::store::clear();
+    }
+
+    /// A line of sight a plugin asks for with creatures in the way goes past a player of another
+    /// world, whom nothing cast or shot stops at, and is blocked by the monster behind one, though
+    /// the server numbered it in the same block, and by a person of this world.
+    ///
+    /// Behaviour: plugins.nav.lines-of-sight-to-many-targets-stop-at-walls-doors-and-creatures-when-asked
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_plugin_s_line_of_sight_goes_past_a_player_of_another_world_and_stops_at_a_monster() {
+        use crate::frame_hook::{Places, SightAsk, StreamPlaces};
+        let person = |d| creature(d, "Ann", dereth_rules::weenie::bitfield::PLAYER);
+        let (store, cfg, ws) = holtburg();
+        let at = ws.character.as_ref().expect("a body").position();
+        let standing = |id, east| described(id, (HUMAN, HUMAN_MOTIONS), at, east, None);
+        for behind in [
+            attackable(standing(MONSTER, 6.0)),
+            person(standing(NEIGHBOUR, 6.0)),
+        ] {
+            let (mut ws, _) = crate::world_build::load(&store, &cfg).expect("the world loads");
+            let mut stream = ObjectStream::new();
+            let id = behind.id;
+            for d in [visiting(standing(VISITOR, 3.0)), behind] {
+                let body = dereth_protocol::write_body(&ItemCreateObject(d)).expect("encode");
+                send(&mut stream, Opcode::ITEM_CREATE_OBJECT, body);
+            }
+            let body = ws.character.as_mut().expect("a body");
+            stream.sync_physics_at(&store, &mut body.world, LocalTime(1.0));
+            let place = |east: f32| {
+                let mut p = at;
+                p.frame.origin.x += east;
+                p.frame.origin.z += 1.0;
+                p
+            };
+            let sight = crate::sight::Sight::new(&mut body.world, body.handle);
+            let places = StreamPlaces {
+                player: Some(at),
+                objects: &stream,
+                autorun: false,
+                sight: Some(&sight),
+            };
+            let look = |east| {
+                let ask = SightAsk {
+                    creatures: true,
+                    ..SightAsk::default()
+                };
+                places
+                    .sight_detail(&place(0.0), &place(east), &ask)
+                    .map(|seen| (seen.clear, seen.object))
+            };
+            assert_eq!(look(4.5), Some((true, None)), "past the visitor");
+            assert_eq!(look(9.0), Some((false, Some(id))), "at the one behind");
+        }
+    }
+
+    /// What a line from the camera meets is in plain sight over open ground and past a person. It
+    /// is not through the ground, nor behind a shut door, which is in plain sight itself.
+    ///
+    /// Behaviour: presentation.other-worlds.a-click-goes-through-them-to-what-is-behind
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn the_camera_sees_past_a_person_and_not_through_the_ground_or_a_shut_door() {
+        use dereth_primitives::frame::V3 as _;
+        const SHUT_DOOR: (u32, u32) = (0x0200_024F, 0x0900_0016);
+        const DOOR: ObjectId = ObjectId(0x7000_0001);
+        // Reports what runs into it, by its own shape.
+        const SOLID: u32 = 0x0001_0008;
+        let (store, _, mut ws) = holtburg();
+        let body = ws.character.as_mut().expect("a body");
+        let at = body.position();
+        let mut stream = ObjectStream::new();
+        let ann = creature(
+            described(NEIGHBOUR, (HUMAN, HUMAN_MOTIONS), at, 2.0, None),
+            "Ann",
+            dereth_rules::weenie::bitfield::PLAYER,
+        );
+        // Three metres wide, seen from its side.
+        let mut door = described(DOOR, SHUT_DOOR, at, 6.0, None);
+        door.physicsdesc.state = SOLID;
+        for d in [ann, door] {
+            let body = dereth_protocol::write_body(&ItemCreateObject(d)).expect("encode");
+            send(&mut stream, Opcode::ITEM_CREATE_OBJECT, body);
+        }
+        stream.sync_physics_at(&store, &mut body.world, LocalTime(1.0));
+        let feet = body.render_frame_of(at).origin;
+        let from_feet = |east, up| feet.add(Vec3::new(east, 0.0, up));
+        ws.camera.position = from_feet(0.0, 1.5);
+        let sees = |id, east, up| ws.in_sight_of_the_camera(id, from_feet(east, up));
+        assert!(sees(MONSTER, 3.0, 1.0), "past Ann");
+        assert!(!sees(MONSTER, 3.0, -1.0), "through the ground");
+        assert!(!sees(MONSTER, 9.0, 1.0), "behind the door");
+        assert!(sees(DOOR, 6.0, 1.0), "the door itself");
+        ws.character = None;
+        assert!(
+            ws.in_sight_of_the_camera(MONSTER, from_feet(3.0, -1.0)),
+            "with no body, nothing can be told"
+        );
+    }
+
+    /// A line from the camera is looked along from where the camera is, also where the camera
+    /// stands across a landblock's edge from the player and its place is counted from the player's
+    /// block: it sees what it would see counted from its own block, over the ground and not through
+    /// it.
+    ///
+    /// Behaviour: presentation.other-worlds.a-click-goes-through-them-to-what-is-behind
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_camera_across_a_landblock_edge_looks_from_where_it_is() {
+        let (_, _, mut ws) = holtburg();
+        let body = ws.character.as_mut().expect("a body");
+        let at = body.position();
+        let (world, mover) = (&body.world, body.handle);
+        // `east` metres east of the block's west edge, `up` over the ground there, counted from
+        // the player's block, and the same place counted from the block it is in.
+        let edge = |east: f32, up: f32| {
+            let mut counted = at;
+            counted.frame.origin.x = east;
+            let mut own = counted;
+            assert!(dereth_physics::landdefs::adjust_to_outside(
+                &mut own.cell,
+                &mut own.frame.origin
+            ));
+            let ground = world.terrain_height_at(&own).expect("ground");
+            counted.frame.origin.z = ground + up;
+            own.frame.origin.z = ground + up;
+            (counted, own)
+        };
+        let sees = |from: &Position, to: &Position| {
+            crate::sight::in_plain_sight(world, mover, from, to, MONSTER)
+        };
+        let (camera, camera_own) = edge(-3.0, 1.5);
+        assert_ne!(
+            camera.cell.landblock(),
+            camera_own.cell.landblock(),
+            "premise"
+        );
+        let start = crate::sight::placed(world, &camera);
+        assert_eq!(start.cell, camera_own.cell, "where the line starts");
+        let off = dereth_physics::math::distance(&start, &camera_own);
+        assert!(off < 1e-3, "{off} m from the camera");
+        for (up, seen) in [(1.0, None), (20.0, Some(true)), (-3.0, Some(false))] {
+            let (_, target) = edge(4.0, up);
+            let from_its_block = sees(&camera_own, &target);
+            assert_eq!(sees(&camera, &target), from_its_block, "{up} m up");
+            if let Some(seen) = seen {
+                assert_eq!(from_its_block, seen, "{up} m up");
+            }
+        }
+    }
+
+    /// One of the few setups whose record carries a script table of its own, and that table.
+    const SETUP_WITH_A_SCRIPT_TABLE: u32 = 0x0200_0271;
+    const ITS_SCRIPT_TABLE: DataId = DataId(0x3400_0005);
+    /// The script table a world names for a player's body.
+    const PLAYER_SCRIPT_TABLE: u32 = 0x3400_0004;
+
+    /// The script table an object plays its effects from is the one its description names, or
+    /// none: a description naming none, or a zero, leaves it with no table even when its setup
+    /// carries one, and neither a new appearance, which is put on the body it has, nor a fresh
+    /// description, which builds it again, brings the setup's back.
+    ///
+    /// Behaviour: objects.description.a-create-naming-no-script-table-leaves-the-object-none
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_create_naming_no_script_table_leaves_none_even_where_the_setup_has_one() {
+        let (store, cfg, mut ws) = holtburg();
+        let assets = DatAnimAssets::new(Arc::clone(&store));
+        let setup =
+            dereth_animation::data::AnimAssets::setup(&assets, DataId(SETUP_WITH_A_SCRIPT_TABLE))
+                .expect("the setup decodes");
+        assert_eq!(
+            setup.default_phs_table,
+            Some(ITS_SCRIPT_TABLE),
+            "the oracle"
+        );
+        let at = ws.character.as_ref().expect("a body").position();
+        let mut stream = ObjectStream::new();
+        let (none, zero, named) = (
+            ObjectId(0x8300_0301),
+            ObjectId(0x8300_0302),
+            ObjectId(0x8300_0303),
+        );
+        for (id, east, table) in [
+            (none, 3.0, None),
+            (zero, 5.0, Some(0)),
+            (named, 7.0, Some(PLAYER_SCRIPT_TABLE)),
+        ] {
+            let mut d = described(id, (SETUP_WITH_A_SCRIPT_TABLE, 0), at, east, None);
+            if let Some(t) = table {
+                d.physicsdesc.bitfield |= flags::PETABLE;
+                d.physicsdesc.phstable_id = Some(t);
+            }
+            let body = dereth_protocol::write_body(&ItemCreateObject(d)).expect("encode");
+            send(&mut stream, Opcode::ITEM_CREATE_OBJECT, body);
+        }
+        sync(&mut ws, &store, &cfg, &mut stream);
+        let table = |ws: &WorldState, id: ObjectId| {
+            ws.objects
+                .get(&id)
+                .expect("the object is made")
+                .sim
+                .driver
+                .borrow()
+                .script_table
+        };
+        assert_eq!(table(&ws, none), None, "named none");
+        assert_eq!(table(&ws, zero), None, "named a zero");
+        assert_eq!(
+            table(&ws, named),
+            Some(DataId(PLAYER_SCRIPT_TABLE)),
+            "named one"
+        );
+
+        // A new appearance is put on the body it has, still with no table.
+        let before = Rc::clone(&ws.objects[&none].sim.driver);
+        let dressed = dereth_protocol::write_body(&ItemObjDescEvent {
+            id: none,
+            objdesc: dereth_protocol::types::ObjDesc::default(),
+            timestamps: dereth_protocol::types::PhysicsEventStamp::default(),
+        })
+        .expect("encode");
+        send(&mut stream, Opcode::ITEM_OBJ_DESC_EVENT, dressed);
+        sync(&mut ws, &store, &cfg, &mut stream);
+        assert!(
+            Rc::ptr_eq(&before, &ws.objects[&none].sim.driver),
+            "the body it has"
+        );
+        assert_eq!(table(&ws, none), None, "dressed again");
+
+        // A fresh description builds it again, still with no table.
+        let again = described(none, (SETUP_WITH_A_SCRIPT_TABLE, 0), at, 3.0, None);
+        let again = dereth_protocol::write_body(&ItemUpdateObject(again)).expect("encode");
+        send(&mut stream, Opcode::ITEM_UPDATE_OBJECT, again);
+        sync(&mut ws, &store, &cfg, &mut stream);
+        assert!(
+            !Rc::ptr_eq(&before, &ws.objects[&none].sim.driver),
+            "built again"
+        );
+        assert_eq!(table(&ws, none), None, "described again");
+    }
+
+    /// A weapon's setup and where a hand holds it: the right hand, as in combat.
+    const WEAPON: u32 = 0x0200_1713;
+    const RIGHT_HAND: u32 = 1;
+    const RIGHT_HAND_COMBAT: u32 = 1;
+
+    /// A create for `id`, a `setup` held by `holder` in its right hand, as a world sends what a
+    /// creature holds: the holder's place, a parent and how it is held.
+    fn held_by(
+        id: ObjectId,
+        setup: u32,
+        holder: ObjectId,
+        at: Position,
+        east: f32,
+    ) -> ObjectCreatePayload {
+        let o = at.frame.origin;
+        ObjectCreatePayload {
+            id,
+            physicsdesc: dereth_protocol::types::PhysicsDesc {
+                bitfield: flags::POSITION | flags::SETUP | flags::PARENT | flags::ANIMFRAME,
+                setup_id: Some(setup),
+                parent: Some((holder, RIGHT_HAND)),
+                animframe_id: Some(RIGHT_HAND_COMBAT),
+                position: Some(dereth_protocol::types::PositionWire {
+                    objcell_id: at.cell.0,
+                    frame: dereth_protocol::types::Frame {
+                        origin: Vec3::new(o.x + east, o.y, o.z).into(),
+                        orientation: dereth_primitives::Quat::IDENTITY.into(),
+                    },
+                }),
+                timestamps: dereth_protocol::types::PhysicsTimestamps {
+                    instance: 1,
+                    ..dereth_protocol::types::PhysicsTimestamps::default()
+                },
+                ..dereth_protocol::types::PhysicsDesc::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    /// What a player of another world holds is drawn on its hand as anything held is, and goes
+    /// faded and hidden with its holder, whatever its id, while what a creature of this world
+    /// holds, one the server numbered in the same block among them, is drawn as it always was.
+    /// Solid gives it all back.
+    ///
+    /// Behaviour: presentation.other-worlds.what-they-hold-is-drawn-and-chosen-as-they-are
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn what_a_player_of_another_world_holds_is_drawn_faded_and_hidden_with_its_holder() {
+        use dereth_client_contract::options::other_worlds::{Look, FADED_TRANSLUCENCY};
+        let (store, cfg, _) = holtburg();
+        let (mut ws, mut residency) =
+            crate::world_build::load(&store, &cfg).expect("the world loads");
+        let at = ws.character.as_ref().expect("a body").position();
+        // With the dat, so a holder's setup is known when what it holds is attached.
+        let mut stream = ObjectStream::with_store(Arc::clone(&store));
+        let create = |p| dereth_protocol::write_body(&ItemCreateObject(p)).expect("encode");
+        // A wand under an id from the block a world numbers held objects from, a staff under an
+        // ordinary one, and the sword and the club of two creatures of this world, the club's id
+        // and its holder's in the network's block.
+        let (wand, staff, sword, club) = (
+            ObjectId(0x6F00_0001),
+            ObjectId(0x8300_0221),
+            ObjectId(0x8300_0222),
+            ObjectId(0x6000_0015),
+        );
+        let second = ObjectId(0x6000_0013);
+        let body = |id, east| described(id, (HUMAN, HUMAN_MOTIONS), at, east, None);
+        for d in [
+            visiting(body(VISITOR, 3.0)),
+            visiting(body(second, 5.0)),
+            attackable(body(NEIGHBOUR, 7.0)),
+            attackable(body(MONSTER, 9.0)),
+        ] {
+            send(&mut stream, Opcode::ITEM_CREATE_OBJECT, create(d));
+        }
+        for (id, holder, east) in [
+            (wand, VISITOR, 3.0),
+            (staff, second, 5.0),
+            (sword, NEIGHBOUR, 7.0),
+            (club, MONSTER, 9.0),
+        ] {
+            send(
+                &mut stream,
+                Opcode::ITEM_CREATE_OBJECT,
+                create(held_by(id, WEAPON, holder, at, east)),
+            );
+        }
+        let mut now = 1.0;
+        let mut frame = |ws: &mut WorldState, stream: &mut ObjectStream| {
+            sync(ws, &store, &cfg, stream);
+            now += 1.0 / 30.0;
+            step(ws, &mut residency, &cfg, now);
+        };
+
+        frame(&mut ws, &mut stream);
+        for (id, holder, theirs) in [
+            (wand, VISITOR, true),
+            (staff, second, true),
+            (sword, NEIGHBOUR, false),
+            (club, MONSTER, false),
+        ] {
+            let o = &ws.objects[&id];
+            assert_eq!(o.sim.parent, Some((holder, RIGHT_HAND)), "{id:?} held");
+            assert_eq!(o.sim.position, None, "{id:?} has no place of its own");
+            assert!(o.drawn && !o.hidden(), "{id:?} drawn in its holder's hand");
+            assert!(ws.server_object_frame(id).is_some(), "{id:?} has a place");
+            assert_eq!(o.other_world, theirs.then_some(Look::Solid), "{id:?}");
+        }
+        let parts = object_translucencies(&ws, wand).len();
+        assert!(parts > 0, "a weapon has parts");
+
+        choose(Look::Faded);
+        frame(&mut ws, &mut stream);
+        for id in [wand, staff] {
+            assert_eq!(
+                object_translucencies(&ws, id),
+                vec![Some(FADED_TRANSLUCENCY); parts],
+                "{id:?} faded with its holder"
+            );
+        }
+        for id in [sword, club] {
+            assert_eq!(object_translucencies(&ws, id), vec![None; parts], "{id:?}");
+        }
+
+        choose(Look::Hidden);
+        frame(&mut ws, &mut stream);
+        for id in [wand, staff] {
+            let o = &ws.objects[&id];
+            assert!(o.hidden() && !o.drawn, "{id:?} hidden with its holder");
+            assert_eq!(ws.server_object_frame(id), None, "{id:?}: nothing to click");
+            assert_eq!(ws.server_object_draw_cell(id), None, "{id:?}: in no cell");
+        }
+        for id in [sword, club] {
+            assert!(ws.objects[&id].drawn, "{id:?} still drawn");
+        }
+
+        choose(Look::Solid);
+        frame(&mut ws, &mut stream);
+        for id in [wand, staff] {
+            let o = &ws.objects[&id];
+            assert!(o.drawn && !o.hidden(), "{id:?} drawn again");
+            assert_eq!(object_translucencies(&ws, id), vec![None; parts], "{id:?}");
+        }
+        dereth_client_contract::options::store::clear();
+    }
+}
+
+#[cfg(test)]
+mod weenie_tests {
     //! Behaviour: none (experimental hi-fi art packs)
     use super::*;
     use dereth_primitives::{LocalTime, Position};

@@ -473,7 +473,7 @@ fn a_tell_the_link_lost_on_its_way_goes_again_when_the_link_is_back() {
         },
     );
     w.ts.advance(0.1);
-    let lost = empyrean_world::federation::take_frames(&mut w.ts.world);
+    let lost = empyrean_world::federation::take_frames(&mut w.ts.world, 0);
     assert!(lost.iter().any(|f| f.contains("\"tell\"")), "{lost:?}");
     net.unlink("aa");
     net.link("aa");

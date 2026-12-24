@@ -19,6 +19,7 @@
     <Reference Include="ACE.Common"><HintPath>$(AceFolder)/ACE.Common.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="ACE.Entity"><HintPath>$(AceFolder)/ACE.Entity.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="ACE.Database"><HintPath>$(AceFolder)/ACE.Database.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="ACE.DatLoader"><HintPath>$(AceFolder)/ACE.DatLoader.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="0Harmony"><HintPath>$(AceFolder)/0Harmony.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="log4net"><HintPath>$(AceFolder)/log4net.dll</HintPath><Private>false</Private></Reference>
     <None Update="Meta.json" CopyToOutputDirectory="PreserveNewest" />

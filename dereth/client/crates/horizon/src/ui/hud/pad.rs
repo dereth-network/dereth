@@ -339,7 +339,8 @@ fn off_look(state: &GameState, b: &Blip) -> f32 {
 /// How A with nothing selected chooses: whatever can be selected (a creature, a person, a
 /// door, a corpse, a thing on the ground) best in line with where the player looks, a metre away
 /// counting as much as two degrees off it. Only what is in front (within 90 degrees), within the
-/// radar's reach, and, for a thing on the ground, seen.
+/// radar's reach, and, for a thing on the ground, seen. A player of another world only where
+/// nothing else is: one is never in the way of what the player came to use.
 #[must_use]
 pub fn front_use(state: &GameState) -> Option<ObjectId> {
     state
@@ -347,7 +348,11 @@ pub fn front_use(state: &GameState) -> Option<ObjectId> {
         .iter()
         .filter(|b| distance(b) <= state.radar_range && off_look(state, b) <= 90.0)
         .filter(|b| seen(state, b))
-        .min_by(|a, b| use_score(state, a).total_cmp(&use_score(state, b)))
+        .min_by(|a, b| {
+            let visiting = |b: &Blip| state.visitors.contains(&b.id);
+            let nearer = use_score(state, a).total_cmp(&use_score(state, b));
+            visiting(a).cmp(&visiting(b)).then(nearer)
+        })
         .map(|b| b.id)
 }
 

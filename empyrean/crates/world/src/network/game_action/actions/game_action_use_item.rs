@@ -14,6 +14,11 @@ pub fn handle(w: &mut World, message: &mut Payload<'_>, session: SessionId) -> H
     let item_guid = m.object.0;
 
     let player = session_player(w, session);
-    player_use::handle_action_use_item(w, player, item_guid);
+    // Not ACE (V-phasing): a phantom, a player of another world shown here, is no object of this
+    // world's, so the request is answered as one naming an object the world has none of; then the
+    // player whose client holds it is told it is on another world.
+    crate::federation::phase::answered(w, player, item_guid, |w| {
+        player_use::handle_action_use_item(w, player, item_guid);
+    });
     Ok(())
 }

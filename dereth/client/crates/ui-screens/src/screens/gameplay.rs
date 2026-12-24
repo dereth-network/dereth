@@ -199,6 +199,26 @@ fn read_text(ui: &mut UiSystem, h: ElemHandle) -> String {
     }
 }
 
+/// How strongly the world half of a player of another world's name, `@world`, is drawn against
+/// the name itself.
+pub const WORLD_HALF_ALPHA: f32 = 0.55;
+
+/// Set the world half apart in a text element just given the name of a player of another world:
+/// the address keeps both halves, and the world (`@world`) is drawn dimmer than the name before
+/// it. A name that is no address is left as it is.
+pub fn set_world_half_apart(t: &mut dereth_ui::text::TextElement, name: &str) {
+    let Some((who, _)) = dereth_client_contract::options::other_worlds::split_address(name) else {
+        return;
+    };
+    let from = who.encode_utf16().count();
+    for g in t.glyphs.glyphs.iter_mut().skip(from) {
+        let alpha = f32::from(u8::try_from(g.color >> 24).unwrap_or(u8::MAX)) * WORLD_HALF_ALPHA;
+        let alpha = dereth_primitives::num::to_i32(alpha.round()).clamp(0, 255);
+        g.color = (g.color & 0x00FF_FFFF) | (u32::try_from(alpha).unwrap_or(0) << 24);
+    }
+    t.bits.set_dirty(true);
+}
+
 /// The element base's "is ancestor of me" from `<SBOX>` — whether a drop landed in the 3D
 /// viewport.
 ///
@@ -2598,6 +2618,9 @@ impl GamePlayScreen {
                 .and_then(|h| ui.text_element_mut(h))
             {
                 t.set_text(&label);
+                if sel.is_some_and(|id| view.is_from_another_world(id)) {
+                    set_world_half_apart(t, &label);
+                }
             }
             self.selection_label = label;
         }

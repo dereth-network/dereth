@@ -53,6 +53,7 @@ pub mod magic;
 pub mod minigame;
 pub mod objects;
 pub mod objmap;
+pub mod other_worlds;
 pub mod player;
 pub mod portal_storm;
 pub mod qualities;

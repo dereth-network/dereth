@@ -1475,18 +1475,18 @@ fn the_tank_leaves_out_excluded_buffs_scarabs_and_items_and_rebuffs_together() {
 }
 
 /// RandomHelperBuffs: with nothing to fight, every RandomHelperIntervalSeconds the Tank casts a
-/// protection it knows on a player nearby; switched off, none.
+/// protection it knows on a player nearby; switched off, none, and none on a player of another
+/// world, whom no spell reaches.
 fn the_tank_casts_random_protections_on_players_nearby() {
-    const BOB: u32 = 0x5000_0002;
-    let help = |on: bool| {
+    let help = |on: bool, (id, name): (u32, &str)| {
         let files = SharedFiles::default();
         let mut run = tank_in(
             PluginRun::new().with_spells(&[(3002, "Blade Protection Other I", 2)], true),
             &files,
             vec![
                 ScriptedObject {
-                    id: BOB,
-                    name: "Bob".into(),
+                    id,
+                    name: name.into(),
                     obj_type: item_type::CREATURE,
                     bitfield: bitfield::PLAYER,
                     place: Some((42.2, 33.8002)),
@@ -1508,7 +1508,8 @@ fn the_tank_casts_random_protections_on_players_nearby() {
         run.advance(13.0);
         run
     };
-    let run = help(true);
+    let bob = (0x5000_0002, "Bob");
+    let run = help(true, bob);
     let casts = run
         .sent()
         .iter()
@@ -1525,8 +1526,10 @@ fn the_tank_casts_random_protections_on_players_nearby() {
         "{:#?}",
         run.console(TANK)
     );
-    let run = help(false);
-    assert!(!run.sent().iter().any(|s| s.starts_with("cast 3002")));
+    for (on, who) in [(false, bob), (true, (0x6000_0001, "Bob@coldeve"))] {
+        let sent = help(on, who).sent();
+        assert!(!sent.iter().any(|s| s.starts_with("cast 3002")), "{who:?}");
+    }
     note_asserted("plugins.samples.the-tank-casts-random-protections-on-players-nearby");
 }
 
@@ -2248,7 +2251,8 @@ fn first_swing_from(run: &mut PluginRun, monster: u32, secs: f64) -> Option<(f64
 /// Training Master standing across the straight line to it. From there a melee attack is a charge
 /// straight at the monster, which his body stops short (the server charges on into him until the
 /// attack gives up as out of reach), so the Tank walks round him first and swings only once nobody
-/// stands in the way. Someone standing off the line does not hold the swing up.
+/// stands in the way. Neither someone standing off the line nor a player of another world on it,
+/// whom a charge goes through, holds the swing up.
 fn the_tank_walks_round_someone_in_the_way_of_its_charge_before_attacking() {
     const GOLEM: u32 = 0x8000_0080;
     const MASTER: u32 = 0x8000_0081;
@@ -2277,17 +2281,22 @@ fn the_tank_walks_round_someone_in_the_way_of_its_charge_before_attacking() {
          not straight into him: {:?}",
         run.moves()
     );
-    // The Master three metres east of the line: the swing is made at once, from the start.
-    let (mut run, _) = tank(vec![
-        monster_at(GOLEM, "Sparring Golem", 0.0, 5.0),
-        person_at(MASTER, "Training Master", 3.0, 2.5),
-    ]);
-    hunt(&mut run, &[], 0.1);
-    let (east, north) = first_swing_from(&mut run, GOLEM, 15.0).expect("the golem fought");
-    assert!(
-        north < 0.5 && east.abs() < 0.5,
-        "swung at once from where it stood: {east:.1} m east, {north:.1} m north"
-    );
+    // The Master three metres east of the line, or a player of another world on it: the swing is
+    // made at once, from the start.
+    let visitor = ScriptedObject {
+        bitfield: bitfield::PLAYER,
+        ..person_at(0x6000_0001, "Bob@coldeve", 0.0, 2.5)
+    };
+    for other in [person_at(MASTER, "Training Master", 3.0, 2.5), visitor] {
+        let who = other.name.clone();
+        let (mut run, _) = tank(vec![monster_at(GOLEM, "Sparring Golem", 0.0, 5.0), other]);
+        hunt(&mut run, &[], 0.1);
+        let (east, north) = first_swing_from(&mut run, GOLEM, 15.0).expect("the golem fought");
+        assert!(
+            north < 0.5 && east.abs() < 0.5,
+            "swung at once from where it stood, {who} there: {east:.1} m east, {north:.1} m north"
+        );
+    }
     note_asserted(
         "plugins.samples.the-tank-walks-round-someone-in-the-way-of-its-charge-before-attacking",
     );

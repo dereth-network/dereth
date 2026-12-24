@@ -137,9 +137,14 @@ internal static class GuardChecks
             "a crowd watching one character does not push out another's answer");
 
         // A character lists at most the client's own number of remote friends.
-        var (l, _, _, ls) = World("Ann");
+        var (l, _, lc, ls) = World("Ann");
+        // Each a new name, at the pace a player may add those.
         for (var i = 0; i < NetworkWorld.MaxRemoteFriends; i++)
+        {
+            lc.Now += 2;
             l.World.AddFriend(ls[0], $"{Minted(i)}@bravo");
+        }
+        lc.Now += 2;
         l.World.AddFriend(ls[0], "OneTooMany@bravo");
         c.Check(S, l.Host.To(ls[0]).Last().Kind == "friends-full" && l.World.FriendRows(ls[0]).Count == NetworkWorld.MaxRemoteFriends,
             "the friend past the limit is refused as a full list");
@@ -311,9 +316,12 @@ internal static class GuardChecks
         }
         // Squelch lists are capped.
         {
-            var (w, _, _, ids) = World("Ann");
+            var (w, _, clock, ids) = World("Ann");
             for (var i = 0; i <= NetworkWorld.MaxRemoteSquelches; i++)
+            {
+                clock.Now += 2;
                 w.World.Squelch(ids[0], true, 0, $"{Minted(i)}@bravo");
+            }
             var last = w.Host.To(ids[0]).Last().Text;
             for (var i = 0; i <= NetworkWorld.MaxSquelchedWorlds; i++)
                 w.World.Dn(ids[0], ["squelch", "w" + Minted(i)[4..].ToLowerInvariant() + "x"]);
@@ -329,6 +337,7 @@ internal static class GuardChecks
             for (var i = 0; i < 300; i++)
             {
                 var name = $"{Minted(i)}@zz";
+                clock.Now += 2;
                 w.World.AddFriend(ids[0], name);
                 w.World.RemoveFriend(ids[0], w.Host.To(ids[0]).Last(x => x.Kind == "friend").Id);
             }

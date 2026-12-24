@@ -345,6 +345,7 @@ fn the_swear_button_follows_the_shared_rule_for_whom_the_character_may_swear_to(
         state.target = Some(Target {
             id: someone,
             name: "Someone".into(),
+            from_another_world: false,
             relation: Relation::Player,
             health: None,
             level: None,

@@ -8,7 +8,10 @@
 
 use dereth_network_protocol::directory::{OthersSee, Refusal, Seeable};
 use dereth_network_protocol::person::EarlierAlts;
-use dereth_network_protocol::standin::is_stand_in;
+use dereth_network_protocol::phase::{
+    Details, Effect, Face, Held, HeldItem, Look, Motion, PhaseMessage, PhaseState, Speech,
+};
+use dereth_network_protocol::standin::{is_held, is_stand_in};
 use dereth_network_protocol::wire::PROTOCOL;
 use dereth_network_protocol::{
     Address, DirectoryMessage, ListingOutcome, ListingProfile, Message, OffBy, Outcome,
@@ -37,6 +40,63 @@ pub enum Shown {
     },
     /// A room line (`Communication_TurbineChat` room event).
     RoomLine { name: String, text: String, id: u32 },
+    /// An object created under a stand-in id (`Item_CreateObject`): a phantom, named `name`.
+    Created { id: u32, name: String },
+    /// An object under a stand-in id, or an id of the block kept for held objects, deleted
+    /// (`Item_DeleteObject`).
+    Deleted { id: u32 },
+    /// A line heard from an object under a stand-in id: `Communication_HearSpeech` (speech),
+    /// `Communication_HearEmote` or `Communication_HearSoulEmote`, by `how`.
+    Heard {
+        how: Speech,
+        id: u32,
+        name: String,
+        text: String,
+    },
+    /// An appraisal of an object under a stand-in id (`Item_SetAppraiseInfo`): whether it is
+    /// successful and carries a creature profile, the title it gives the page (`GearPlatingName`),
+    /// its text (`ShortDesc`), the level and gender it names, the character's own title text
+    /// (`Template`), whether it names a heritage group's number (`HeritageGroup`), and the face it
+    /// names: data ids 9, 10 and 11 (the textures of the eyes, nose and mouth) and 16, 15 and 17
+    /// (the palettes of the eyes, hair and skin), in that order, when it names all six.
+    Appraisal {
+        id: u32,
+        success: bool,
+        creature: bool,
+        page_title: Option<String>,
+        text: Option<String>,
+        level: Option<i32>,
+        gender: Option<i32>,
+        title: Option<String>,
+        heritage_number: bool,
+        face: Option<[u32; 6]>,
+    },
+    /// An effect played on an object under a stand-in id (`Effects_PlayScriptType`).
+    Effect { id: u32, script: u32 },
+    /// An object under a stand-in id set moving (`Movement_VectorUpdate`), in hundredths of a meter
+    /// a second east, north and up.
+    Velocity { id: u32, x: i32, y: i32, z: i32 },
+    /// The physics state of an object under a stand-in id, as created (`Item_CreateObject`) or set
+    /// (`Item_SetState`): whether it falls (gravity), and whether an edge holds it (edge slide).
+    Body {
+        id: u32,
+        gravity: bool,
+        edge_slide: bool,
+    },
+    /// A place given an object under a stand-in id (`Movement_PositionEvent`): whether it puts it
+    /// there at once (a new teleport stamp) rather than gliding it.
+    Placed { id: u32, at_once: bool },
+    /// An object created under an id of the block kept for held objects (`Item_CreateObject`),
+    /// held by the object `parent` at its holding place `location`.
+    Held { id: u32, parent: u32, location: u32 },
+    /// An object under a stand-in id sent walking to a place (`Movement_SetObjectMovement`,
+    /// movement type 7): how near the place it arrives, in centimeters, and whether that is
+    /// measured from the edge of its body (`use_spheres`) rather than from its own place.
+    Walked {
+        id: u32,
+        arrive_cm: i32,
+        spheres: bool,
+    },
 }
 
 /// A world under test, with two of its characters online: [`WorldUnderTest::characters`].
@@ -102,6 +162,25 @@ pub trait WorldUnderTest {
     /// `patron` becomes its patron and monarch, of an allegiance its monarch has not named.
     fn swear(&mut self, vassal: &str, patron: &str) {
         let _ = (vassal, patron);
+    }
+    /// Turns phasing on, as the world's operator would, before its link comes up: false for a
+    /// world that does not phase, which is held only to sending nothing of it.
+    fn phase_on(&mut self) -> bool {
+        false
+    }
+    /// Hands the world one of the phase frames from the hub. The phase messages are a family of
+    /// their own: [`WorldUnderTest::take`] carries the link's, and [`WorldUnderTest::take_phase`]
+    /// these.
+    fn give_phase(&mut self, m: &PhaseMessage) {
+        let _ = m;
+    }
+    /// The phase messages the world has sent the hub since the last call.
+    fn take_phase(&mut self) -> Vec<PhaseMessage> {
+        Vec::new()
+    }
+    /// `who` examines the object `id` (`Item_Appraise`).
+    fn appraise(&mut self, who: &str, id: u32) {
+        let _ = (who, id);
     }
 }
 
@@ -1166,6 +1245,7 @@ pub fn run(make: &mut dyn FnMut() -> Box<dyn WorldUnderTest>) -> Vec<Check> {
         },
     );
     directory_checks(&mut check);
+    phase_checks(&mut check);
     out
 }
 
@@ -1690,4 +1770,601 @@ fn directory_checks(
             }
         },
     );
+}
+
+// ---- phasing -------------------------------------------------------------------------------------
+
+/// `who` on the network on a world that phases, its link welcomed: the world's view, and the
+/// state it sends of `who` once the suite's hub says its blocks are watched. None for a world that
+/// does not phase, once it is seen to send nothing of it.
+fn phased(w: &mut dyn WorldUnderTest, who: &str) -> Result<Option<(Vec<u16>, PhaseState)>, String> {
+    Ok(published(w, who)?.map(|(blocks, state, _)| (blocks, state)))
+}
+
+/// [`phased`], with every phase message the world sent once its blocks were watched.
+#[allow(clippy::type_complexity)]
+fn published(
+    w: &mut dyn WorldUnderTest,
+    who: &str,
+) -> Result<Option<(Vec<u16>, PhaseState, Vec<PhaseMessage>)>, String> {
+    let phases = w.phase_on();
+    ready(w, &[who])?;
+    w.advance(1.0);
+    let sent = w.take_phase();
+    if !phases {
+        return if sent.is_empty() {
+            Ok(None)
+        } else {
+            Err(format!("a world that does not phase sent {sent:?}"))
+        };
+    }
+    let Some(blocks) = sent.iter().find_map(|m| match m {
+        PhaseMessage::View { blocks, .. } => Some(blocks.clone()),
+        _ => None,
+    }) else {
+        return Err(format!("no phase.view after welcome: {sent:?}"));
+    };
+    w.give_phase(&PhaseMessage::Watched {
+        blocks: blocks.clone(),
+        worlds: vec![REMOTE.to_owned()],
+    });
+    w.advance(1.0);
+    let me = format!("{who}@{}", w.slug());
+    let sent = w.take_phase();
+    let look = sent.iter().position(|m| {
+        matches!(m, PhaseMessage::Look { looks } if looks.iter().any(|l| l.who.to_string() == me))
+    });
+    let state = sent.iter().enumerate().find_map(|(i, m)| match m {
+        PhaseMessage::State { states } => states
+            .iter()
+            .find(|s| s.who.to_string() == me)
+            .map(|s| (i, s.clone())),
+        _ => None,
+    });
+    match (look, state) {
+        (Some(l), Some((s, state))) if l < s && blocks.contains(&state.block()) => {
+            Ok(Some((blocks, state, sent)))
+        }
+        _ => Err(format!(
+            "not the look, then the state, of {me} in a block of its view: {sent:?}"
+        )),
+    }
+}
+
+/// The final client's `RunForward`.
+const RUN_FORWARD: u32 = 0x4400_0007;
+
+/// The final client's plain human, a setup every world's files have.
+const PLAIN_HUMAN: u32 = 0x0200_0001;
+
+/// The look of a character of the suite's other world, in the final client's plain human.
+fn plain_look(who: &Address) -> Look {
+    Look {
+        who: who.clone(),
+        setup: 0x0200_0001,
+        motion_table: 0x0900_0001,
+        sound_table: None,
+        effect_table: None,
+        palette: None,
+        subpalettes: Vec::new(),
+        textures: Vec::new(),
+        parts: Vec::new(),
+        scale: None,
+    }
+}
+
+/// `who` phased, and handed a character of the suite's other world standing where it stands, with
+/// `details` when given: the character, its state, and the stand-in id of the phantom `who` is
+/// shown. None for a world that does not phase.
+fn shown_phantom(
+    w: &mut dyn WorldUnderTest,
+    who: &str,
+    details: Option<Details>,
+) -> Result<Option<(Address, PhaseState, u32)>, String> {
+    let Some((_, state)) = phased(w, who)? else {
+        return Ok(None);
+    };
+    let _ = w.shown(who);
+    let ann = a(&format!("Ann@{REMOTE}"));
+    w.give_phase(&PhaseMessage::Look {
+        looks: vec![plain_look(&ann)],
+    });
+    if let Some(d) = details {
+        w.give_phase(&PhaseMessage::Details { details: vec![d] });
+    }
+    let state = PhaseState {
+        who: ann.clone(),
+        motion: Motion::standing(),
+        grounded: true,
+        actions: Vec::new(),
+        effects: Vec::new(),
+        sounds: Vec::new(),
+        jump: None,
+        ..state
+    };
+    w.give_phase(&PhaseMessage::State {
+        states: vec![state.clone()],
+    });
+    w.advance(1.0);
+    let shown = w.shown(who);
+    let Some(id) = shown.iter().find_map(|x| match x {
+        Shown::Created { id, name } if name == &ann.to_string() && is_stand_in(*id) => Some(*id),
+        _ => None,
+    }) else {
+        return Err(format!("no phantom of {ann} shown: {shown:?}"));
+    };
+    Ok(Some((ann, state, id)))
+}
+
+/// The phasing world checks (`docs/network/03-world-behaviour.md` section 11). `check` runs one,
+/// by name, on a fresh world.
+#[allow(clippy::type_complexity)]
+fn phase_checks(
+    check: &mut dyn FnMut(
+        &'static str,
+        &mut dyn FnMut(&mut dyn WorldUnderTest) -> Result<(), String>,
+    ),
+) {
+    check("phase.the_view_goes_after_each_welcome", &mut |w| {
+        let (c, _) = w.characters();
+        let Some((blocks, state)) = phased(w, &c)? else {
+            return Ok(());
+        };
+        if blocks.len() < 2 && dereth_network_protocol::phase::is_outdoors(state.cell) {
+            return Err(format!("a view of {blocks:?} around {:08X}", state.cell));
+        }
+        w.link_down();
+        w.link_up();
+        w.advance(0.2);
+        let _ = w.take();
+        w.give(&welcome(&w.slug(), &[REMOTE]));
+        w.advance(1.0);
+        let sent = w.take_phase();
+        sent.iter()
+            .any(|m| matches!(m, PhaseMessage::View { blocks: b, .. } if *b == blocks))
+            .then_some(())
+            .ok_or_else(|| format!("no view after the second welcome: {sent:?}"))
+    });
+    check(
+        "phase.a_character_is_published_look_first_and_gone_when_it_stops",
+        &mut |w| {
+            let (c, _) = w.characters();
+            if phased(w, &c)?.is_none() {
+                return Ok(());
+            }
+            w.command(&c, "@dn phase off");
+            w.advance(1.0);
+            let me = format!("{c}@{}", w.slug());
+            let sent = w.take_phase();
+            sent.iter()
+                .any(|m| {
+                    matches!(m, PhaseMessage::Gone { who } if who.iter().any(|a| a.to_string() == me))
+                })
+                .then_some(())
+                .ok_or_else(|| format!("no phase.gone after @dn phase off: {sent:?}"))
+        },
+    );
+    check(
+        "phase.a_character_of_another_world_is_shown_where_it_stands_and_goes",
+        &mut |w| {
+            let (c, _) = w.characters();
+            let Some((_, state)) = phased(w, &c)? else {
+                return Ok(());
+            };
+            let _ = w.shown(&c);
+            let ann = a(&format!("Ann@{REMOTE}"));
+            w.give_phase(&PhaseMessage::Look {
+                looks: vec![plain_look(&ann)],
+            });
+            w.give_phase(&PhaseMessage::State {
+                states: vec![PhaseState {
+                    who: ann.clone(),
+                    motion: Motion::standing(),
+                    actions: Vec::new(),
+                    ..state
+                }],
+            });
+            w.advance(1.0);
+            let shown = w.shown(&c);
+            let Some(id) = shown.iter().find_map(|x| match x {
+                Shown::Created { id, name } if name == &ann.to_string() && is_stand_in(*id) => {
+                    Some(*id)
+                }
+                _ => None,
+            }) else {
+                return Err(format!("no phantom of {ann} shown: {shown:?}"));
+            };
+            w.give_phase(&PhaseMessage::Gone { who: vec![ann] });
+            w.advance(1.0);
+            let shown = w.shown(&c);
+            shown
+                .contains(&Shown::Deleted { id })
+                .then_some(())
+                .ok_or_else(|| format!("the phantom not deleted when it went: {shown:?}"))
+        },
+    );
+    check(
+        "phase.what_the_world_shares_goes_after_the_look",
+        &mut |w| {
+            let (c, _) = w.characters();
+            w.set_level(&c, 12);
+            let Some((_, _, sent)) = published(w, &c)? else {
+                return Ok(());
+            };
+            let me = format!("{c}@{}", w.slug());
+            let look = sent.iter().position(|m| {
+            matches!(m, PhaseMessage::Look { looks } if looks.iter().any(|l| l.who.to_string() == me))
+        });
+            let details = sent.iter().position(|m| {
+                matches!(m, PhaseMessage::Details { details }
+                if details.iter().any(|d| d.who.to_string() == me && d.level == Some(12)))
+            });
+            match (look, details) {
+                (Some(l), Some(d)) if l < d => Ok(()),
+                _ => Err(format!("not the look, then the details of {me}: {sent:?}")),
+            }
+        },
+    );
+    check("phase.a_characters_local_line_goes_to_the_hub", &mut |w| {
+        let (c, _) = w.characters();
+        if phased(w, &c)?.is_none() {
+            return Ok(());
+        }
+        w.command(&c, "evening all");
+        w.advance(0.5);
+        let me = format!("{c}@{}", w.slug());
+        let sent = w.take_phase();
+        sent.iter()
+            .any(|m| {
+                matches!(m, PhaseMessage::Say { who, how: Speech::Say, text }
+                    if who.to_string() == me && text == "evening all")
+            })
+            .then_some(())
+            .ok_or_else(|| format!("no phase.say of {me}'s line: {sent:?}"))
+    });
+    check("phase.a_phantoms_line_is_heard_from_it", &mut |w| {
+        let (c, _) = w.characters();
+        let Some((ann, _, id)) = shown_phantom(w, &c, None)? else {
+            return Ok(());
+        };
+        w.give_phase(&PhaseMessage::Say {
+            who: ann.clone(),
+            how: Speech::Say,
+            text: "evening all".into(),
+        });
+        w.advance(0.5);
+        let shown = w.shown(&c);
+        let heard = Shown::Heard {
+            how: Speech::Say,
+            id,
+            name: ann.to_string(),
+            text: "evening all".into(),
+        };
+        shown
+            .contains(&heard)
+            .then_some(())
+            .ok_or_else(|| format!("the line not heard from the phantom: {shown:?}"))
+    });
+    check(
+        "phase.examining_a_phantom_shows_an_items_page_naming_its_world",
+        &mut |w| {
+            let (c, _) = w.characters();
+            let details = Details {
+                who: a(&format!("Ann@{REMOTE}")),
+                level: Some(126),
+                heritage: Some(1),
+                gender: Some(2),
+                title: Some("the Bloodletter".into()),
+                face: Some(Face {
+                    eyes_texture: 0x0500_106C,
+                    nose_texture: 0x0500_1080,
+                    mouth_texture: 0x0500_10B5,
+                    eyes_palette: 0x0400_04AE,
+                    hair_palette: 0x0400_1FD8,
+                    skin_palette: 0x0400_02BA,
+                }),
+            };
+            let Some((_, _, id)) = shown_phantom(w, &c, Some(details))? else {
+                return Ok(());
+            };
+            w.appraise(&c, id);
+            w.advance(0.5);
+            let shown = w.shown(&c);
+            let names_its_world = |text: &str| {
+                text.split_once('\n').is_some_and(|(first, second)| {
+                    first == "This player is on another world."
+                        && second
+                            .strip_prefix("World: ")
+                            .is_some_and(|name| !name.trim().is_empty())
+                })
+            };
+            shown
+                .iter()
+                .any(|x| {
+                    matches!(x, Shown::Appraisal {
+                        id: of,
+                        success: true,
+                        creature: false,
+                        page_title: Some(page_title),
+                        text: Some(text),
+                        level: Some(126),
+                        gender: Some(2),
+                        title: Some(title),
+                        heritage_number: false,
+                        face: Some([
+                            0x0500_106C,
+                            0x0500_1080,
+                            0x0500_10B5,
+                            0x0400_04AE,
+                            0x0400_1FD8,
+                            0x0400_02BA,
+                        ]),
+                    } if *of == id
+                        && page_title == "Ann"
+                        && names_its_world(text)
+                        && title == "the Bloodletter")
+                })
+                .then_some(())
+                .ok_or_else(|| format!("no item's page naming its world: {shown:?}"))
+        },
+    );
+    check("phase.an_effect_plays_on_the_phantom", &mut |w| {
+        let (c, _) = w.characters();
+        let Some((_, state, id)) = shown_phantom(w, &c, None)? else {
+            return Ok(());
+        };
+        w.give_phase(&PhaseMessage::State {
+            states: vec![PhaseState {
+                effects: vec![Effect {
+                    script: 138,
+                    intensity: None,
+                }],
+                ..state
+            }],
+        });
+        w.advance(0.5);
+        let shown = w.shown(&c);
+        shown
+            .contains(&Shown::Effect { id, script: 138 })
+            .then_some(())
+            .ok_or_else(|| format!("the effect not played on the phantom: {shown:?}"))
+    });
+    check(
+        "phase.a_phantom_falls_and_is_held_at_edges_as_any_player_is",
+        &mut |w| {
+            let (c, _) = w.characters();
+            let Some((_, state)) = phased(w, &c)? else {
+                return Ok(());
+            };
+            let _ = w.shown(&c);
+            let ann = a(&format!("Ann@{REMOTE}"));
+            w.give_phase(&PhaseMessage::Look {
+                looks: vec![plain_look(&ann)],
+            });
+            let standing = PhaseState {
+                who: ann.clone(),
+                motion: Motion::standing(),
+                grounded: true,
+                actions: Vec::new(),
+                effects: Vec::new(),
+                sounds: Vec::new(),
+                jump: None,
+                ..state
+            };
+            w.give_phase(&PhaseMessage::State {
+                states: vec![standing.clone()],
+            });
+            w.advance(1.0);
+            let shown = w.shown(&c);
+            let Some(id) = shown.iter().find_map(|x| match x {
+                Shown::Created { id, name } if name == &ann.to_string() => Some(*id),
+                _ => None,
+            }) else {
+                return Err(format!("no phantom of {ann} shown: {shown:?}"));
+            };
+            let as_a_player = Shown::Body {
+                id,
+                gravity: true,
+                edge_slide: true,
+            };
+            if !shown.contains(&as_a_player) {
+                return Err(format!(
+                    "created with no gravity or no edge slide: {shown:?}"
+                ));
+            }
+            // Neither its jump nor its landing makes its body another.
+            w.give_phase(&PhaseMessage::State {
+                states: vec![PhaseState {
+                    grounded: false,
+                    jump: Some([0.0, 4.0, 6.0]),
+                    ..standing.clone()
+                }],
+            });
+            w.advance(0.5);
+            let mut shown = w.shown(&c);
+            if !shown
+                .iter()
+                .any(|x| matches!(x, Shown::Velocity { id: i, .. } if *i == id))
+            {
+                return Err(format!("its jump not shown: {shown:?}"));
+            }
+            w.give_phase(&PhaseMessage::State {
+                states: vec![standing],
+            });
+            w.advance(0.5);
+            shown.extend(w.shown(&c));
+            match shown
+                .iter()
+                .find(|x| matches!(x, Shown::Body { id: i, .. } if *i == id) && **x != as_a_player)
+            {
+                None => Ok(()),
+                Some(x) => Err(format!("made another body as it jumps and lands: {x:?}")),
+            }
+        },
+    );
+    check(
+        "phase.a_phantom_that_stops_is_slid_and_a_walk_arrives_by_its_place",
+        &mut |w| {
+            let (c, _) = w.characters();
+            let Some((_, state, id)) = shown_phantom(w, &c, None)? else {
+                return Ok(());
+            };
+            // Places `d` meters north, facing north.
+            let on = |d: f64| PhaseState {
+                y: state.y + d,
+                heading: 0.0,
+                ..state.clone()
+            };
+            w.advance(3.0);
+            w.give_phase(&PhaseMessage::State {
+                states: vec![PhaseState {
+                    motion: Motion {
+                        forward: Some(RUN_FORWARD),
+                        ..Motion::standing()
+                    },
+                    ..on(0.0)
+                }],
+            });
+            w.advance(0.5);
+            w.give_phase(&PhaseMessage::State {
+                states: vec![on(2.3)],
+            });
+            w.advance(1.0);
+            let _ = w.shown(&c);
+            // Its stop ended 1.7 m on, a second after it stopped.
+            w.give_phase(&PhaseMessage::State {
+                states: vec![on(4.0)],
+            });
+            w.advance(0.3);
+            let shown = w.shown(&c);
+            if shown
+                .iter()
+                .any(|x| matches!(x, Shown::Walked { id: i, .. } if *i == id))
+            {
+                return Err(format!("walked just after it stopped: {shown:?}"));
+            }
+            if !shown.contains(&Shown::Placed { id, at_once: false }) {
+                return Err(format!("not slid to its place: {shown:?}"));
+            }
+            // Standing a while, three steps on: walked, arriving within 0.3 m of its place.
+            w.advance(3.0);
+            w.give_phase(&PhaseMessage::State {
+                states: vec![on(7.0)],
+            });
+            w.advance(0.3);
+            let shown = w.shown(&c);
+            shown
+                .contains(&Shown::Walked {
+                    id,
+                    arrive_cm: 30,
+                    spheres: false,
+                })
+                .then_some(())
+                .ok_or_else(|| format!("no walk arriving within 0.3 m of its place: {shown:?}"))
+        },
+    );
+    check(
+        "phase.a_phantom_holds_what_its_world_says_it_holds",
+        &mut |w| {
+            let (c, _) = w.characters();
+            let Some((ann, _, id)) = shown_phantom(w, &c, None)? else {
+                return Ok(());
+            };
+            let hold = |items: Vec<HeldItem>| PhaseMessage::Held {
+                held: vec![Held {
+                    who: ann.clone(),
+                    items,
+                }],
+            };
+            w.give_phase(&hold(vec![HeldItem {
+                location: 1,
+                placement: 1,
+                setup: PLAIN_HUMAN,
+                palette: None,
+                subpalettes: Vec::new(),
+                textures: Vec::new(),
+                parts: Vec::new(),
+                scale: None,
+                translucency: None,
+                name: "Staff".into(),
+            }]));
+            w.advance(0.5);
+            let shown = w.shown(&c);
+            let Some(item) = shown.iter().find_map(|x| match x {
+                Shown::Held {
+                    id: item,
+                    parent,
+                    location: 1,
+                } if *parent == id && is_held(*item) => Some(*item),
+                _ => None,
+            }) else {
+                return Err(format!(
+                    "no object of the held block in the phantom's right hand: {shown:?}"
+                ));
+            };
+            w.give_phase(&hold(Vec::new()));
+            w.advance(0.5);
+            let shown = w.shown(&c);
+            shown
+                .contains(&Shown::Deleted { id: item })
+                .then_some(())
+                .ok_or_else(|| format!("the held object not deleted once put away: {shown:?}"))
+        },
+    );
+    check(
+        "phase.a_phantom_far_from_its_next_place_is_put_there",
+        &mut |w| {
+            let (c, _) = w.characters();
+            let Some((_, state, id)) = shown_phantom(w, &c, None)? else {
+                return Ok(());
+            };
+            w.advance(3.0);
+            let _ = w.shown(&c);
+            // Farther ahead of it, standing still, than it is walked.
+            let ahead = if state.y < 150.0 { 14.0 } else { -14.0 };
+            w.give_phase(&PhaseMessage::State {
+                states: vec![PhaseState {
+                    y: state.y + ahead,
+                    heading: if ahead > 0.0 { 0.0 } else { 180.0 },
+                    ..state
+                }],
+            });
+            w.advance(0.3);
+            let shown = w.shown(&c);
+            if shown
+                .iter()
+                .any(|x| matches!(x, Shown::Walked { id: i, .. } if *i == id))
+            {
+                return Err(format!("walked fourteen meters: {shown:?}"));
+            }
+            shown
+                .contains(&Shown::Placed { id, at_once: true })
+                .then_some(())
+                .ok_or_else(|| format!("not put there at once: {shown:?}"))
+        },
+    );
+    check("phase.a_jump_sets_the_phantom_flying", &mut |w| {
+        let (c, _) = w.characters();
+        let Some((_, state, id)) = shown_phantom(w, &c, None)? else {
+            return Ok(());
+        };
+        w.give_phase(&PhaseMessage::State {
+            states: vec![PhaseState {
+                grounded: false,
+                jump: Some([0.0, 4.0, 6.0]),
+                ..state
+            }],
+        });
+        w.advance(0.5);
+        let shown = w.shown(&c);
+        shown
+            .contains(&Shown::Velocity {
+                id,
+                x: 0,
+                y: 400,
+                z: 600,
+            })
+            .then_some(())
+            .ok_or_else(|| format!("the phantom not set flying: {shown:?}"))
+    });
 }

@@ -186,12 +186,25 @@ fn a_buffbot_checks_a_full_pack_and_still_serves_a_request_within_budget() {
 
 /// In a world that denies combat and allows support: `help` and `list` are answered; a player's
 /// request starts its buffs (each family at the highest level known: Endurance Other II, not I)
-/// and "Done" ends them; a second player asking meanwhile is told its place and buffed next.
+/// and "Done" ends them; a second player asking meanwhile is told its place and buffed next. A
+/// player of another world, whom no spell reaches, is told so and takes no place in the line.
 fn the_buffbot_answers_tells_and_buffs_each_player_in_turn() {
+    const VISITOR: u32 = 0x6000_0001;
     let mut run = buffbot(
         PluginRun::new(),
-        vec![player(BOB, "Bob", 5.0), player(CARL, "Carl", 6.0)],
+        vec![
+            player(BOB, "Bob", 5.0),
+            player(CARL, "Carl", 6.0),
+            player(VISITOR, "Dan@coldeve", 4.0),
+        ],
     );
+    tell(&mut run, "Dan@coldeve", VISITOR, "test");
+    run.advance(2.0);
+    assert!(told(
+        &run,
+        "Dan@coldeve",
+        "I can only buff players of my own world."
+    ));
     tell(&mut run, "Bob", BOB, "help");
     run.advance(2.0);
     assert!(

@@ -500,6 +500,11 @@ function B.heard(name, id, said)
 		B.tell(name, "I am not buffing right now.")
 		return
 	end
+	-- A tell reaches a player of another world of the Dereth Network, Name@world; a spell doesn't.
+	if string.find(name, "@", 1, true) then
+		B.tell(name, "I can only buff players of my own world.")
+		return
+	end
 	local at = place_of(name)
 	if at ~= nil or (B.current ~= nil and same(B.current.name, name)) then
 		B.tell(name, at and string.format("You are already number %d in line.", at) or "I am buffing you now.")

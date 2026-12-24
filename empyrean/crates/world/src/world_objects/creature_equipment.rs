@@ -725,6 +725,8 @@ fn remove_child(w: &mut World, this: ObjectGuid, item: ObjectGuid) {
     if let Some(i) = children.iter().position(|s| s.guid == item.full()) {
         children.remove(i);
     }
+    // Not ACE (V-phasing): what it holds goes to the worlds that show it where it stands.
+    crate::federation::phase::held_changed(w, this);
 }
 
 /// Called by non-player creatures to unwield an item, removing any spells casted by the item.
@@ -860,6 +862,9 @@ fn try_set_child(w: &mut World, this: ObjectGuid, item: ObjectGuid) -> bool {
     // Location stays where the wielder was at the wield until the next `TrySetChild` (V205).
     o.set_location(location);
 
+    // Not ACE (V-phasing): what it holds goes to the worlds that show it where it stands.
+    crate::federation::phase::held_changed(w, this);
+
     true
 }
 
@@ -935,6 +940,8 @@ fn set_children(w: &mut World, this: ObjectGuid) {
         .world_object_properties
         .children
         .clear();
+    // Not ACE (V-phasing): what it holds goes to the worlds that show it where it stands.
+    crate::federation::phase::held_changed(w, this);
 
     for item in equipped_objects_values(w, this) {
         if object(w, item).current_wielded_location().is_some() {

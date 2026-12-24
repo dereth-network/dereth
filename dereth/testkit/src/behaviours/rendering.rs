@@ -1702,6 +1702,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "rendering.translucency.a-see-through-object-stays-so-until-it-is-described-afresh",
+        says: "A creature or object the server sends as see-through stays so when the server sends \
+               it again or changes how it is dressed, and only a fresh description of the object \
+               changes it, back to solid if that names none.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-PHYSDESC-TRANSLUCENCY"),
+        station: "dereth-client-runtime::lib::world_objects::tests::a_see_through_object_stays_so_until_it_is_described_afresh",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "rendering.translucency.an-object-is-drawn-as-see-through-as-its-description-says",
         says: "An object the server describes as partly see-through is drawn that see-through \
                from the moment it appears, every part of it, and no fade it plays later makes \
@@ -1731,6 +1741,16 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-O156-TRANSLUCENCY-FIRST"),
         station: "dereth-client::gpu::rendering::part_translucency::first_person_hides_the_body_through_the_frames_own_camera_call",
         tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "rendering.translucency.the-camera-never-draws-the-body-more-solid-than-the-server-made-it",
+        says: "When the server makes the player see-through, the body fades further as the camera \
+               closes in on it but never becomes more solid than the server made it, and pulling \
+               the camera back out returns it to the server's amount rather than to solid.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-PHYSDESC-TRANSLUCENCY-FLOOR"),
+        station: "dereth-client-runtime::lib::world_objects::tests::the_cameras_body_fade_starts_and_ends_at_the_translucency_the_server_gave_the_player",
+        tier: Tier::Dat,
     },
     behaviour! {
         id: "rendering.ui-sampler.blits-and-fills-bind-the-sampler-the-material-selects",

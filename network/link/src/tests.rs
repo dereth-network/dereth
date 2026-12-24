@@ -356,7 +356,34 @@ fn frames_go_each_way_with_the_key_and_one_for_a_gone_connection_is_dropped() {
             "frame hello".to_owned(),
         ]
     );
+    // Nothing given to the link waits any more, neither what it wrote nor what it dropped.
+    let start = Instant::now();
+    while link.unsent() > 0 {
+        assert!(start.elapsed() < HANG, "{} bytes wait", link.unsent());
+        std::thread::yield_now();
+    }
     link.stop();
+}
+
+/// Spec: link protocol: the bytes of the frames taken for a connection wait no more once they are
+/// written, or once the connection is lost before they are, so that a link that lost one in the
+/// middle of a write is not taken for one that is behind ever after.
+#[test]
+fn bytes_taken_for_a_connection_lost_before_they_are_written_wait_no_more() {
+    let unsent = std::sync::atomic::AtomicUsize::new(100);
+    let mut taken = Taken {
+        unsent: &unsent,
+        bytes: 30,
+    };
+    taken.written();
+    assert_eq!(
+        unsent.load(std::sync::atomic::Ordering::SeqCst),
+        70,
+        "written"
+    );
+    taken.bytes = 40;
+    drop(taken);
+    assert_eq!(unsent.load(std::sync::atomic::Ordering::SeqCst), 30, "lost");
 }
 
 /// Spec: link protocol: a world gives up a link its hub has said nothing on for 70 seconds.
@@ -451,7 +478,10 @@ fn a_detached_link_hands_its_events_and_keeps_what_was_sent_on_the_connection_up
     assert_eq!(far.waiting(), 1);
     assert_eq!(link.try_event(), Some(Event::Up));
     link.send("hello".into());
-    assert_eq!(far.sent(), ["hello"]);
+    link.send("again".into());
+    assert_eq!(link.unsent(), 10, "until the link has written them");
+    assert_eq!(far.sent(), ["hello", "again"]);
+    assert_eq!(link.unsent(), 0);
     assert_eq!(link.try_event(), Some(Event::Frame("one".into())));
     assert_eq!(far.waiting(), 0, "a frame taken no longer waits");
     far.hand(Event::Down("gone".into()));

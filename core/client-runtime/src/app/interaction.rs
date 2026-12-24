@@ -266,6 +266,7 @@ impl<S: Shell> App<S> {
         // `Display.FullScreen`. It sits before the render names because it is a `Display.*` and not
         // a `Render.*`, and neither of the two below claims it.
         let unowned = self.apply_display_preference_requests(shell, unowned);
+        let unowned = self.apply_other_worlds_preference_requests(unowned);
         // The client drains UI first, prepares the graphics device, and only then
         // starts the frame.
         // Apply a display request at that same boundary; the event-loop poll remains for
@@ -343,6 +344,43 @@ impl<S: Shell> App<S> {
                 self.unowned_suppressed += 1;
             }
         }
+    }
+
+    /// The player's choice of how players of other worlds are drawn. The option store holds it
+    /// and what draws them reads it there; what is owed here is a word to a player who changes it
+    /// to Hidden, in the chat, whichever interface they changed it in: that hides them on this
+    /// screen only. The same choice sent again says nothing. Everything else is handed back.
+    pub(super) fn apply_other_worlds_preference_requests(
+        &mut self,
+        requests: Vec<dereth_client_contract::UiRequest>,
+    ) -> Vec<dereth_client_contract::UiRequest> {
+        use dereth_client_contract::options::other_worlds::{
+            Look, HIDDEN_LINE, PLAYERS_OF_OTHER_WORLDS,
+        };
+        use dereth_client_contract::{PrefValue, UiRequest};
+        requests
+            .into_iter()
+            .filter(|r| {
+                let UiRequest::SetPreference(name, PrefValue::Int(value)) = r else {
+                    return true;
+                };
+                if !name.eq_ignore_ascii_case(PLAYERS_OF_OTHER_WORLDS) {
+                    return true;
+                }
+                let look = Look::from_value(*value);
+                let before = std::mem::replace(&mut self.other_worlds_look, look);
+                if look.hides() && !before.hides() {
+                    self.objects.world.scroll.add_feedback_to_scroll(
+                        HIDDEN_LINE,
+                        dereth_client_model::chat::text_type::DEFAULT,
+                        true,
+                        0,
+                        dereth_client_contract::feedback::Feedback::LOCAL,
+                    );
+                }
+                false
+            })
+            .collect()
     }
 
     /// The requests about the session and the process rather than the world: leaving, the

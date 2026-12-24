@@ -66,6 +66,7 @@ pub fn registered_systems_use_time(
     inter.run_power_bar(&mut objects.world, ready, now);
     let ready = inter.ready_for_mode_change(&objects.world);
     inter.run_pending_combat_mode(&mut objects.world, ready, &phys, radius, now);
+    inter.let_go_of_a_hidden_selection(&mut objects.world);
     inter.dispatch_ui_selection_notices(
         world.and_then(crate::present::Scene::character),
         objects,
@@ -255,10 +256,10 @@ pub(super) fn interaction_frame_tail(
     if inter.pick.looking_for_object() {
         match world {
             Some(w) => {
-                if let Some(id) =
-                    inter
-                        .pick
-                        .draw_no_blit(store, w.as_pick_scene(), objects, viewport, rect)
+                let (scene, reason) = (w.as_pick_scene(), inter.reason);
+                if let Some(id) = inter
+                    .pick
+                    .draw_no_blit(store, scene, objects, viewport, rect, reason)
                 {
                     inter.on_world_object_found(id, &mut objects.world, server_now);
                 }

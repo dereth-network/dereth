@@ -754,7 +754,7 @@ fn serve_direct_messages(dms: Arc<Mutex<DirectMessages>>, stop: Arc<AtomicBool>)
 fn bridge(net: &mut Net, links: &mut [(&'static str, Link)]) {
     for (slug, link) in links.iter_mut() {
         let w = &mut net.world(slug).ts.world;
-        for f in federation::take_frames(w) {
+        for f in federation::take_frames(w, 0) {
             link.send_raw(&f).expect("sent");
         }
         while let Ok(Some(frame)) = link.recv_frame(Duration::from_millis(5)) {

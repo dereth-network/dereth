@@ -21,6 +21,43 @@ pub const SIGHT_RADIUS: f32 = 0.15;
 /// How near the far end the sphere must come for the line to be clear, metres.
 const REACH: f32 = 0.1;
 
+/// Whether object `id` is in plain sight from `from`, a line from there meeting it at `at`: no
+/// wall, floor, ground or shut door comes first, people and creatures aside, as [`Sight::clear`]
+/// looks. The line ends just over `at`, so that it does not graze the ground `id` stands on. True
+/// where it cannot be told: an end on a landblock not loaded.
+#[must_use]
+pub fn in_plain_sight(
+    world: &PhysicsWorld,
+    mover: PhysHandle,
+    from: &Position,
+    at: &Position,
+    id: ObjectId,
+) -> bool {
+    let start = placed(world, from);
+    if !resident(world, &start) || !resident(world, at) {
+        return true;
+    }
+    let cell = start.cell;
+    let mut end = Position::new(cell, at.frame);
+    end.frame.origin = dereth_physics::math::pos_localtoglobal(&start, at, Vec3::ZERO);
+    end.frame.origin.z += SIGHT_RADIUS;
+    let Some(t) = world.look_along(
+        mover,
+        dereth_physics::globals::VIEWER_OBJECT_INFO_STATE,
+        Sphere::new(Vec3::ZERO, SIGHT_RADIUS),
+        cell,
+        &start,
+        &end,
+    ) else {
+        return true;
+    };
+    dereth_physics::math::distance(&t.sphere_path.curr_pos, &end) <= REACH
+        || t.collision_info
+            .last_collided_object
+            .and_then(|h| world.get(h))
+            .is_some_and(|o| o.id == id)
+}
+
 /// The world a line of sight is swept through, for one frame, whose bodies the frame also reads.
 pub struct Sight<'w> {
     world: RefCell<&'w mut PhysicsWorld>,
@@ -57,16 +94,13 @@ impl<'w> Sight<'w> {
     #[must_use]
     pub fn clear(&self, from: &Position, to: &Position) -> Option<bool> {
         let mut world = self.world.try_borrow_mut().ok()?;
-        if !resident(&world, from) || !resident(&world, to) {
-            return None;
-        }
         // The cell the raised start stands in: indoors, the interior cell holding the point (a
         // metre up may be another room's); outdoors, its land cell.
-        let start_cell = world
-            .adjust_position(from, Vec3::ZERO)
-            .and_then(|(_, c)| c)
-            .unwrap_or(from.cell);
-        let start = Position::new(start_cell, from.frame);
+        let start = placed(&world, from);
+        if !resident(&world, &start) || !resident(&world, to) {
+            return None;
+        }
+        let start_cell = start.cell;
         // The far end in the start's own space, across landblocks.
         let mut end = *to;
         end.frame.origin = dereth_physics::math::pos_localtoglobal(&start, to, Vec3::ZERO);
@@ -89,14 +123,11 @@ impl<'w> Sight<'w> {
     #[must_use]
     pub fn look(&self, from: &Position, to: &Position, ask: &SightAsk) -> Option<SightSeen> {
         let mut world = self.world.try_borrow_mut().ok()?;
-        if !resident(&world, from) || !resident(&world, to) {
+        let start = placed(&world, from);
+        if !resident(&world, &start) || !resident(&world, to) {
             return None;
         }
-        let start_cell = world
-            .adjust_position(from, Vec3::ZERO)
-            .and_then(|(_, c)| c)
-            .unwrap_or(from.cell);
-        let start = Position::new(start_cell, from.frame);
+        let start_cell = start.cell;
         let mut end = *to;
         end.frame.origin = dereth_physics::math::pos_localtoglobal(&start, to, Vec3::ZERO);
         let end = Position::new(start_cell, end.frame);
@@ -156,14 +187,8 @@ impl<'w> Sight<'w> {
 }
 
 impl Sight<'_> {
-    /// The cell `p` stands in, and `p` in it: indoors, the interior cell holding the point;
-    /// outdoors, its land cell.
     fn placed(world: &mut PhysicsWorld, p: &Position) -> Position {
-        let cell = world
-            .adjust_position(p, Vec3::ZERO)
-            .and_then(|(_, c)| c)
-            .unwrap_or(p.cell);
-        Position::new(cell, p.frame)
+        placed(world, p)
     }
 
     /// Where a sphere of `radius` swept from `from` to `to` first meets something, and what:
@@ -172,10 +197,10 @@ impl Sight<'_> {
     #[must_use]
     pub fn ray(&self, from: &Position, to: &Position, radius: f32) -> Option<Option<RayHit>> {
         let mut world = self.world.try_borrow_mut().ok()?;
-        if !resident(&world, from) || !resident(&world, to) {
+        let start = placed(&world, from);
+        if !resident(&world, &start) || !resident(&world, to) {
             return None;
         }
-        let start = Self::placed(&mut world, from);
         let mut end = *to;
         end.frame.origin = dereth_physics::math::pos_localtoglobal(&start, to, Vec3::ZERO);
         let end = Position::new(start.cell, end.frame);
@@ -252,7 +277,8 @@ impl Sight<'_> {
             .and_then(|h| world.get(h))
             .map(|o| o.id);
         // The ground under the way it went, every so often: where it falls away by more than a
-        // step, the walk goes off a ledge there.
+        // step, the walk goes off a ledge there. Where it went, counted from the start's block.
+        let to = dereth_physics::math::pos_localtoglobal(&start, &at, Vec3::ZERO);
         let way = dereth_physics::math::xy_distance(&start, &at);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // LINT-OK: a count
         let samples = (way / WALK_SAMPLE).ceil() as u32;
@@ -262,20 +288,26 @@ impl Sight<'_> {
             let f = (k as f32 / samples as f32).min(1.0);
             let mut p = start;
             p.frame.origin = Vec3::new(
-                start.frame.origin.x + (at.frame.origin.x - start.frame.origin.x) * f,
-                start.frame.origin.y + (at.frame.origin.y - start.frame.origin.y) * f,
+                start.frame.origin.x + (to.x - start.frame.origin.x) * f,
+                start.frame.origin.y + (to.y - start.frame.origin.y) * f,
                 last.unwrap_or(start.frame.origin.z),
             );
             // The previous sample's height can be below the next room's
             // floor on an uphill ramp. If it is outside all visible rooms,
             // resolve the room at the top of the downward probe instead.
-            let mut cell = world.adjust_position(&p, Vec3::ZERO).and_then(|(_, c)| c);
-            if cell.is_none() && p.cell.index() >= 0x100 {
+            let mut found = world.adjust_position(&p, Vec3::ZERO);
+            if found.and_then(|(_, c)| c).is_none() && p.cell.index() >= 0x100 {
                 let mut top = p;
                 top.frame.origin.z += WALK_STEP + GROUND_RADIUS;
-                cell = world.adjust_position(&top, Vec3::ZERO).and_then(|(_, c)| c);
+                found = world.adjust_position(&top, Vec3::ZERO).map(|(mut q, c)| {
+                    q.frame.origin.z = p.frame.origin.z;
+                    (q, c)
+                });
             }
-            p.cell = cell.unwrap_or(p.cell);
+            // A sample past the block's edge is counted from the next block's corner.
+            if let Some((q, Some(cell))) = found {
+                p = Position::new(cell, q.frame);
+            }
             let ground = ground_below(&mut world, self.mover, &p, WALK_STEP);
             match (last, ground) {
                 (Some(a), Some(b)) if a - b <= WALK_STEP => last = Some(b),
@@ -285,10 +317,11 @@ impl Sight<'_> {
                     let g = ((k - 1) as f32 / samples as f32).min(1.0);
                     let mut stop = start;
                     stop.frame.origin = Vec3::new(
-                        start.frame.origin.x + (at.frame.origin.x - start.frame.origin.x) * g,
-                        start.frame.origin.y + (at.frame.origin.y - start.frame.origin.y) * g,
+                        start.frame.origin.x + (to.x - start.frame.origin.x) * g,
+                        start.frame.origin.y + (to.y - start.frame.origin.y) * g,
                         last.unwrap_or(start.frame.origin.z),
                     );
+                    let stop = placed(&world, &stop);
                     return Some(WalkSeen {
                         clear: false,
                         stop: Some(stop),
@@ -413,6 +446,16 @@ const WALK_REACH: f32 = 0.3;
 /// The most the ground may fall from one look to the next along a straight walk before it is a
 /// drop, metres.
 const WALK_STEP: f32 = 1.5;
+
+/// The cell `p` stands in, and `p` in it: indoors, the interior cell holding the point; outdoors,
+/// its land cell, the place counted from that cell's own landblock where `p` lies past the edge of
+/// the block it names.
+pub(crate) fn placed(world: &PhysicsWorld, p: &Position) -> Position {
+    match world.adjust_position(p, Vec3::ZERO) {
+        Some((at, cell)) => Position::new(cell.unwrap_or(at.cell), at.frame),
+        None => *p,
+    }
+}
 
 /// Whether the landblock `p` stands in is loaded: a line with an end where none is cannot be told.
 fn resident(world: &PhysicsWorld, p: &Position) -> bool {

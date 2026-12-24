@@ -275,6 +275,17 @@ impl MotionDriver {
         }
     }
 
+    /// Give an object already in the world another translucency it is never drawn more solid
+    /// than, `t`. One drawn at its old one is drawn at the new one; one a fade has taken further
+    /// see-through stays as the fade left it, unless `t` is more, and the fade goes on.
+    pub fn change_described_translucency(&mut self, t: f32) {
+        let fading = self.translucency > self.translucency_original;
+        self.translucency_original = t;
+        if !fading || self.translucency < t {
+            self.set_translucency_internal(t);
+        }
+    }
+
     /// Set the whole object's translucency to `t`, or to its description's where that is more.
     pub fn set_translucency_internal(&mut self, t: f32) {
         let t = t.max(self.translucency_original);
@@ -561,12 +572,10 @@ impl MotionDriver {
     /// The frame-hook switch, minus the two arms this build has
     /// no consumer for. See [`FpHookKind`].
     ///
-    /// **Named rather than hidden:** retail's translucency arm first clamps the requested value up
-    /// to the object's original translucency, then stores the result as its current translucency.
-    /// This build keeps neither field — translucency
-    /// lives only on the parts — so the clamp and the store are absent. The original translucency
-    /// comes from the physics description, which is `0.0` on every player create in the corpus, and
-    /// `max(v, 0.0)` is `v`; the *store* is the one that matters.
+    /// The whole-object translucency arm clamps the value up to the object's own translucency
+    /// first ([`Self::set_translucency_internal`]), so the unhide play script's fade to `0.0`
+    /// leaves an object the server made translucent at the server's value. The one-part arm is
+    /// not clamped.
     fn process_fp_hook(&mut self, kind: FpHookKind, v: f32, part: u32) {
         match kind {
             FpHookKind::Scaling => self.set_scale_internal(v),
@@ -1637,5 +1646,137 @@ mod tests {
         d.leave_ground();
         d.process_hooks();
         assert!(!d.has_collision_geometry());
+    }
+
+    /// A three-part object with nothing applied to it.
+    fn three_parts() -> MotionDriver {
+        let mut d = MotionDriver::default();
+        let mut seq = Sequence::new();
+        d.part_array = PartArray::create_setup(
+            Arc::new(SetupData {
+                parts: vec![
+                    DataId(0x0100_0001),
+                    DataId(0x0100_0002),
+                    DataId(0x0100_0003),
+                ],
+                ..SetupData::default()
+            }),
+            true,
+            &mut seq,
+            &NoAssets,
+        )
+        .expect("setup");
+        d
+    }
+
+    /// Each part's translucency: `Some(t)` for a part drawn through a translucent material,
+    /// `None` for a solid one, and `1.0` for a hidden one.
+    fn translucencies(d: &MotionDriver) -> Vec<Option<f32>> {
+        d.part_array
+            .parts
+            .iter()
+            .map(|p| {
+                if p.no_draw() {
+                    Some(1.0)
+                } else {
+                    p.material.map(|m| m.translucency)
+                }
+            })
+            .collect()
+    }
+
+    fn transparent(start: f32, end: f32, time: f32) -> AnimHook {
+        AnimHook::new(
+            0,
+            HookKind::Transparent(dereth_primitives::records::HookRamp { start, end, time }),
+        )
+    }
+
+    /// The whole-object fade an animation runs never takes the object below the translucency
+    /// its description gave it: the unhide fade from hidden to solid ends at the description's
+    /// value, an immediate fade to solid is lifted to it, and a fade above it is applied as it
+    /// is. A one-part fade is not clamped.
+    #[test]
+    fn a_whole_object_fade_stops_at_the_described_translucency_and_a_one_part_fade_does_not() {
+        let mut d = three_parts();
+        d.set_described_translucency(0.4);
+
+        // Hidden at once, then faded back over 0.75 s, as the hide and unhide play scripts do.
+        d.cur_time = ServerTime(10.0);
+        d.execute_hook(transparent(1.0, 1.0, 0.0));
+        assert_eq!(translucencies(&d), vec![Some(1.0); 3], "hidden");
+        d.execute_hook(transparent(1.0, 0.0, 0.75));
+        d.cur_time = ServerTime(10.375);
+        d.update_fp_hooks();
+        assert_eq!(translucencies(&d), vec![Some(0.5); 3], "half way");
+        d.cur_time = ServerTime(11.0);
+        d.update_fp_hooks();
+        assert!(d.fp_hooks.is_empty(), "the ramp has finished");
+        assert_eq!(translucencies(&d), vec![Some(0.4); 3], "ends at the floor");
+
+        d.execute_hook(transparent(0.0, 0.0, 0.0));
+        assert_eq!(
+            translucencies(&d),
+            vec![Some(0.4); 3],
+            "lifted to the floor"
+        );
+        d.execute_hook(transparent(0.0, 0.7, 0.0));
+        assert_eq!(translucencies(&d), vec![Some(0.7); 3], "above the floor");
+
+        d.execute_hook(AnimHook::new(
+            0,
+            HookKind::TransparentPart(dereth_primitives::records::HookPartRamp {
+                part: 1,
+                start: 0.0,
+                end: 0.0,
+                time: 0.0,
+            }),
+        ));
+        assert_eq!(
+            translucencies(&d),
+            vec![Some(0.7), None, Some(0.7)],
+            "the one part goes solid"
+        );
+    }
+
+    /// The least an object is drawn with, changed while it stands in the world, moves the object
+    /// with it, and leaves alone one a fade has taken further see-through: hidden, it stays
+    /// hidden, and the fade that brings it back ends at the new one.
+    ///
+    /// Behaviour: presentation.other-worlds.faded-draws-them-see-through-never-more-solid-than-the-world-made-them
+    #[test]
+    fn a_changed_floor_moves_an_object_at_rest_and_leaves_a_fade_in_progress_to_end_at_it() {
+        let mut d = three_parts();
+        d.change_described_translucency(0.5);
+        assert_eq!(translucencies(&d), vec![Some(0.5); 3], "raised");
+        d.change_described_translucency(0.0);
+        assert_eq!(translucencies(&d), vec![None; 3], "solid again");
+
+        d.cur_time = ServerTime(10.0);
+        d.execute_hook(transparent(1.0, 1.0, 0.0));
+        d.change_described_translucency(0.5);
+        assert_eq!(translucencies(&d), vec![Some(1.0); 3], "still hidden");
+        d.execute_hook(transparent(1.0, 0.0, 0.75));
+        d.cur_time = ServerTime(11.0);
+        d.update_fp_hooks();
+        assert_eq!(
+            translucencies(&d),
+            vec![Some(0.5); 3],
+            "ends at the new one"
+        );
+
+        d.execute_hook(transparent(0.0, 0.7, 0.0));
+        d.change_described_translucency(0.0);
+        assert_eq!(
+            translucencies(&d),
+            vec![Some(0.7); 3],
+            "a fade keeps its own"
+        );
+        d.change_described_translucency(0.9);
+        assert_eq!(
+            translucencies(&d),
+            vec![Some(0.9); 3],
+            "unless the new is more"
+        );
     }
 }

@@ -10,7 +10,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="PatchApply/**" />
+    <Compile Remove="PatchApply/**;Ground/**" />
     <Compile Include="../Dereth.Network/Core/**/*.cs" Link="Core/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

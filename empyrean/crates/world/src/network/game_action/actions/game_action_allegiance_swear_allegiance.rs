@@ -14,6 +14,11 @@ pub fn handle(w: &mut World, message: &mut Payload<'_>, session: SessionId) -> H
     let target_guid = m.target.0;
 
     let player = session_player(w, session);
-    player_allegiance::handle_action_swear_allegiance(w, player, target_guid);
+    // Not ACE (V-phasing): a phantom, a player of another world shown here, is no object of this
+    // world's, so the request is answered as one naming an object the world has none of; then the
+    // player whose client holds it is told it is on another world.
+    crate::federation::phase::answered(w, player, target_guid, |w| {
+        player_allegiance::handle_action_swear_allegiance(w, player, target_guid);
+    });
     Ok(())
 }

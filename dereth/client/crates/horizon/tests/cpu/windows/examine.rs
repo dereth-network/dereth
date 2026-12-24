@@ -1,7 +1,6 @@
 //! The examine window follows the game: an examine opens it, a new selection while it is open is
-//! examined in turn, and clearing the selection closes it.
-//!
-//! Behaviour: none (this client's own interface, not a behaviour of the retail client)
+//! examined in turn, and clearing the selection closes it. A player of another world, or something
+//! one holds, is examined on a page of this client's own; anything else on the window's own pages.
 
 use dereth_client_contract::UiRequest;
 use dereth_horizon::ui::game::{GameState, Relation, Target};
@@ -17,6 +16,7 @@ fn selecting(id: u32) -> GameState {
         target: Some(Target {
             id: ObjectId(id),
             name: "Drudge".into(),
+            from_another_world: false,
             relation: Relation::Hostile,
             health: None,
             level: None,
@@ -170,4 +170,203 @@ fn a_creature_is_examined_under_its_own_name_with_its_kind_beside_its_level() {
     assert_eq!(e.title, "Sparring Golem");
     assert_eq!(e.kind.as_deref(), Some("Golem"));
     assert_eq!(e.level, "1");
+}
+
+/// A player of another world, under an id of the block kept for them, and something one holds,
+/// under an id of the block kept for what they hold.
+const PERSON: ObjectId = ObjectId(0x6000_0001);
+const STAFF: ObjectId = ObjectId(0x6F00_0001);
+
+/// The appraisal a world answers for a player of another world: an item's page for the retail
+/// client, titled with the character's name, its text two lines, with what its world shares where
+/// that page never reads it.
+fn answered(
+    other_world: Option<dereth_client_contract::view::OtherWorldView>,
+) -> dereth_client_contract::view::AppraisalView {
+    dereth_client_contract::view::AppraisalView {
+        success: true,
+        gear_plating_name: Some("Ann".into()),
+        short_desc: Some("This player is on another world.\nWorld: Frostfell".into()),
+        other_world,
+        ..Default::default()
+    }
+}
+
+fn shared(player: ObjectId) -> dereth_client_contract::view::OtherWorldView {
+    dereth_client_contract::view::OtherWorldView {
+        player,
+        level: Some(42),
+        heritage: Some("Aluvian".into()),
+        gender: Some("Female".into()),
+        title: Some("the Bloodletter".into()),
+    }
+}
+
+/// What the window shows for `id`, named `name`, appraised as `appraisal`.
+fn examined(
+    id: ObjectId,
+    name: &str,
+    appraisal: dereth_client_contract::view::AppraisalView,
+) -> dereth_horizon::ui::game::Examined {
+    use dereth_client_contract::snapshot::{GameSnapshot, ObjectSnapshot};
+    let mut view = GameSnapshot::default();
+    view.objects.insert(
+        id,
+        ObjectSnapshot {
+            name: Some(name.into()),
+            appraisal: Some(appraisal),
+            ..ObjectSnapshot::default()
+        },
+    );
+    dereth_horizon::state::examined(&view, id).expect("an appraisal")
+}
+
+fn rows(e: &dereth_horizon::ui::game::Examined) -> Vec<(&str, &str)> {
+    e.misc
+        .iter()
+        .map(|(l, v, _)| (l.as_str(), v.as_str()))
+        .collect()
+}
+
+/// A player of another world, or something one holds, is examined on this client's own page in
+/// the Horizon window, whatever its appraisal would have opened: titled with the character's name,
+/// the line that the player is on another world under it, and a row each for the world and, when
+/// shared, the level, race, gender and title. No attributes, text or inscription.
+///
+/// Behaviour: presentation.other-worlds.examining-one-shows-a-page-of-its-own
+#[test]
+fn a_player_of_another_world_is_examined_on_the_horizon_page_of_its_own() {
+    use dereth_client_contract::view::{AppraisalView, OtherWorldView};
+    use dereth_horizon::ui::game::ExaminePane;
+    let e = examined(PERSON, "Ann@frost", answered(Some(shared(PERSON))));
+    assert_eq!(e.pane, ExaminePane::OtherWorld);
+    assert_eq!(e.title, "Ann", "the name alone");
+    assert_eq!(e.line.as_deref(), Some("This player is on another world."));
+    assert_eq!(
+        rows(&e),
+        [
+            ("World:", "Frostfell"),
+            ("Level:", "42"),
+            ("Race:", "Aluvian"),
+            ("Gender:", "Female"),
+            ("Title:", "the Bloodletter"),
+        ]
+    );
+    assert!(e.rows.is_empty(), "no attributes");
+    assert!(e.runs.is_empty(), "no text");
+    assert_eq!(e.inscription, None);
+    assert!(!e.inscription_editable);
+
+    // Its creature profile, were a world to send one, changes nothing.
+    let e = examined(
+        PERSON,
+        "Ann@frost",
+        AppraisalView {
+            creature: true,
+            template: true,
+            ..answered(Some(shared(PERSON)))
+        },
+    );
+    assert_eq!(e.pane, ExaminePane::OtherWorld);
+    assert_eq!(e.title, "Ann");
+    assert!(e.rows.is_empty() && e.heritage.is_none(), "{e:?}");
+
+    // A row its world does not share is left out.
+    let e = examined(
+        PERSON,
+        "Ann@frost",
+        answered(Some(OtherWorldView {
+            level: None,
+            ..shared(PERSON)
+        })),
+    );
+    assert_eq!(
+        rows(&e).iter().map(|r| r.0).collect::<Vec<_>>(),
+        ["World:", "Race:", "Gender:", "Title:"]
+    );
+
+    // What one holds: the same page, its rows only what its world shares.
+    let e = examined(
+        STAFF,
+        "Ebon Staff",
+        answered(Some(OtherWorldView {
+            player: PERSON,
+            ..OtherWorldView::default()
+        })),
+    );
+    assert_eq!(e.pane, ExaminePane::OtherWorld);
+    assert_eq!(e.title, "Ann");
+    assert_eq!(rows(&e), [("World:", "Frostfell")]);
+}
+
+/// The window draws the page's line under the name and each of its rows.
+///
+/// Behaviour: presentation.other-worlds.examining-one-shows-a-page-of-its-own
+#[test]
+fn the_horizon_page_of_another_world_draws_its_line_and_each_row() {
+    use dereth_client_contract::view::OtherWorldView;
+    let drawn = |e: dereth_horizon::ui::game::Examined| {
+        let mut h = Harness::with_built_in_art();
+        let mut state = selecting(e.id.0);
+        state.examine_opened = true;
+        state.examined = Some(e);
+        h.frame(&state);
+        state.examine_opened = false;
+        h.frame(&state);
+        assert!(h.ui.windows.is_open(WindowId::Examine));
+        h.list.quads.len()
+    };
+    let page = examined(PERSON, "Ann@frost", answered(Some(shared(PERSON))));
+    let one_row = examined(
+        PERSON,
+        "Ann@frost",
+        answered(Some(OtherWorldView {
+            player: PERSON,
+            ..OtherWorldView::default()
+        })),
+    );
+    let no_line = dereth_horizon::ui::game::Examined {
+        line: None,
+        ..one_row.clone()
+    };
+    let (page, one_row, no_line) = (drawn(page), drawn(one_row), drawn(no_line));
+    assert!(
+        page > one_row,
+        "the four rows more: {page} quads, {one_row}"
+    );
+    assert!(one_row > no_line, "the line: {one_row} quads, {no_line}");
+}
+
+/// The same appraisal of anything else keeps the window's own pages: the item page with its value
+/// and burden lines and its text, and a person's appraisal the character page.
+///
+/// Behaviour: presentation.other-worlds.examining-one-shows-a-page-of-its-own
+#[test]
+fn the_same_appraisal_of_anything_else_keeps_the_horizon_pages() {
+    use dereth_client_contract::view::AppraisalView;
+    use dereth_horizon::ui::game::ExaminePane;
+    let sword = ObjectId(0x8000_1234);
+    let e = examined(sword, "Sword", answered(None));
+    assert_eq!(e.pane, ExaminePane::Item);
+    assert_eq!(e.line, None);
+    assert!(e.misc.is_empty(), "{e:?}");
+    let text: String = e.runs.iter().map(|r| r.0.as_str()).collect();
+    assert!(text.starts_with("Value: ???"), "{text:?}");
+    assert!(text.contains("Burden: Unknown"), "{text:?}");
+    assert!(
+        text.contains("This player is on another world."),
+        "{text:?}"
+    );
+
+    let e = examined(
+        sword,
+        "Sword",
+        AppraisalView {
+            creature: true,
+            template: true,
+            ..answered(None)
+        },
+    );
+    assert_eq!(e.pane, ExaminePane::Character);
+    assert_eq!(e.line, None);
 }

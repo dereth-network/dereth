@@ -3617,6 +3617,50 @@ pub fn creature_misc_rows(p: &AppraisalView) -> Vec<MiscRow> {
     rating_rows(p, &CREATURE_RATING_ROWS)
 }
 
+/// This client's own page for a player of another world, or something one holds
+/// (CD-other-world-examine-page).
+///
+/// A world answers the examination of a player of another world with an item's page for the
+/// retail client: its title the character's name (string `0x34`), its text two lines (string
+/// `0x0F`), that the player is on another world and `World: ` with its world's name. This page
+/// draws the first line as a line, and the second as a row of a label and a value, split at its
+/// first `": "`; then a row each for the level, race, gender and title the world sent where the
+/// item page never reads them, each only when present. No attribute cells and no footnote.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OtherWorldPage {
+    /// The line under the title: the text's first line.
+    pub line: String,
+    /// The rows, in drawn order.
+    pub rows: Vec<MiscRow>,
+}
+
+/// [`OtherWorldPage`] for an appraisal, or `None` when it is not of a player of another world
+/// or of something one holds.
+#[must_use]
+pub fn other_world_page(p: &AppraisalView) -> Option<OtherWorldPage> {
+    let o = p.other_world.as_ref()?;
+    let text = p.short_desc.as_deref().unwrap_or_default();
+    let mut lines = text.lines();
+    let line = lines.next().unwrap_or_default().trim().to_owned();
+    let mut rows = Vec::new();
+    if let Some((label, value)) = lines.next().and_then(|l| l.split_once(": ")) {
+        rows.push(misc(&format!("{}:", label.trim()), value.trim(), 0));
+    }
+    if let Some(level) = o.level {
+        rows.push(misc("Level:", level.to_string(), 0));
+    }
+    for (label, value) in [
+        ("Race:", &o.heritage),
+        ("Gender:", &o.gender),
+        ("Title:", &o.title),
+    ] {
+        if let Some(v) = value {
+            rows.push(misc(label, v.as_str(), 0));
+        }
+    }
+    Some(OtherWorldPage { line, rows })
+}
+
 /// The three literals the client writes into
 /// the PK-status text `CHAR_PK_STATUS_TEXT` `0x10000152`.
 ///
@@ -3648,6 +3692,39 @@ pub fn pk_status_text_in(p: &AppraisalView) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The page for a player of another world splits the world's line at its first `": "` and
+    /// keeps the rest as the value; a text with no such line has no world row; and an appraisal
+    /// of anything else has no such page.
+    ///
+    /// Behaviour: presentation.other-worlds.examining-one-shows-a-page-of-its-own
+    #[test]
+    fn the_other_world_page_splits_the_world_line_at_its_first_colon_and_is_only_theirs() {
+        use dereth_client_contract::view::OtherWorldView;
+        let theirs = Some(OtherWorldView {
+            player: dereth_primitives::ObjectId(0x6000_0001),
+            ..OtherWorldView::default()
+        });
+        let page = |text: &str, other_world: Option<OtherWorldView>| {
+            other_world_page(&AppraisalView {
+                short_desc: Some(text.into()),
+                other_world,
+                ..AppraisalView::default()
+            })
+        };
+        assert_eq!(
+            page("On another world.\nWorld: Frost: Fell", theirs.clone()),
+            Some(OtherWorldPage {
+                line: "On another world.".into(),
+                rows: vec![misc("World:", "Frost: Fell", 0)],
+            })
+        );
+        assert_eq!(
+            page("Only a line", theirs.clone()).map(|p| p.rows),
+            Some(Vec::new())
+        );
+        assert_eq!(page("On another world.\nWorld: Frost", None), None);
+    }
 
     #[test]
     fn decoration_presence_and_gem_plural_rules_match_the_native_branches() {

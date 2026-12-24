@@ -92,6 +92,10 @@ impl GameView for HudView<'_> {
         self.world.selected_name(id, material.as_deref())
     }
 
+    fn is_from_another_world(&self, id: ObjectId) -> bool {
+        self.world.is_player_of_another_world(id)
+    }
+
     /// The Book panel's whole model, and the title the open-book handler's tail composes.
     ///
     /// The title is the one field this side has to build rather than copy: an **unsigned** book
@@ -2440,6 +2444,19 @@ impl GameView for HudView<'_> {
                 )
             })
             .map(ToString::to_string);
+        // A player of another world, or something one holds: the properties of this client's own
+        // page for it, which the world puts where retail's item page never reads them.
+        let other_world = self
+            .world
+            .appraisal
+            .player_of_another_world(id)
+            .map(|player| dereth_client_contract::OtherWorldView {
+                player,
+                level: am::inq::int(p, am::property::LEVEL),
+                heritage: am::inq::string(p, 4),
+                gender: am::inq::int(p, 0x71).and_then(gender_name),
+                title: am::inq::string(p, 5),
+            });
         use dereth_rules::weenie::bitfield as bf;
         let bits = w.map_or(0, |w| w.pwd.bitfield);
         let hook_flags = p.hook_profile.map_or(0, |h| h.bitfield);
@@ -2676,6 +2693,7 @@ impl GameView for HudView<'_> {
             num_character_titles: am::inq::int(p, 0x106),
             enlightenment: am::inq::int(p, 0x186),
             world_rules: self.hud.era.world_rules.clone(),
+            other_world,
         })
     }
 

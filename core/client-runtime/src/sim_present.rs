@@ -617,6 +617,9 @@ macro_rules! impl_sim_scene_reads {
             fn fov_y_rad(&self, _screen: (u32, u32)) -> f32 {
                 self.halves().1.cfg.render.game_fov_rad()
             }
+            fn in_plain_sight(&self, id: ObjectId, at: dereth_primitives::Vec3) -> bool {
+                self.halves().0.in_sight_of_the_camera(id, at)
+            }
         }
     };
 }

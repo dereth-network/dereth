@@ -545,3 +545,39 @@ fn a_broadcast_line_reaches_the_windows_whose_filter_accepts_its_type() {
         vec![w::FLOATY_2]
     );
 }
+
+/// The selected object's name on the toolbar keeps a player of another world's whole address,
+/// its world half drawn dimmer than the name; a name that is no address is drawn as it is.
+///
+/// Behaviour: presentation.other-worlds.a-name-keeps-its-address-with-the-world-set-apart
+#[test]
+fn the_toolbar_draws_a_player_of_another_world_s_world_dimmer_than_the_name() {
+    let alphas = |name: &str| {
+        let mut t = dereth_ui::text::TextElement::default();
+        t.font_color = 0xFFE0_C080;
+        t.set_text(name);
+        set_world_half_apart(&mut t, name);
+        t.glyphs
+            .glyphs
+            .iter()
+            .map(|g| (g.color >> 24, g.color & 0x00FF_FFFF))
+            .collect::<Vec<_>>()
+    };
+    let dim = u32::try_from(dereth_primitives::num::to_i32(
+        (255.0 * WORLD_HALF_ALPHA).round(),
+    ))
+    .expect("an alpha");
+    let visitor = alphas("Bob@coldeve");
+    assert_eq!(visitor.len(), 11);
+    assert!(
+        visitor.iter().all(|(_, rgb)| *rgb == 0x00E0_C080),
+        "{visitor:?}"
+    );
+    assert!(visitor[..3].iter().all(|(a, _)| *a == 0xFF), "the name");
+    assert!(visitor[3..].iter().all(|(a, _)| *a == dim), "the world");
+    let plain = alphas("Bob of coldeve");
+    assert!(
+        plain.len() == 14 && plain.iter().all(|(a, _)| *a == 0xFF),
+        "{plain:?}"
+    );
+}

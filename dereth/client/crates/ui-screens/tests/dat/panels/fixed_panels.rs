@@ -482,3 +482,113 @@ fn the_chats_enlarge_button_grows_it_up_from_the_foot_of_the_screen_and_back() {
         assert_eq!(at(&ui, barber), Some((20, 48, 500, 440)));
     }
 }
+
+/// A player of another world examined (with `true`), or a character of this world, each with its
+/// own serial.
+#[derive(Debug)]
+struct Visiting(bool, u64);
+
+const VISITOR: ObjectId = ObjectId(0x6000_0001);
+const CHARACTER: ObjectId = ObjectId(0x5000_0002);
+
+impl GameView for Visiting {
+    fn examine_request(&self) -> Option<(ObjectId, u64)> {
+        Some((if self.0 { VISITOR } else { CHARACTER }, self.1))
+    }
+    fn appraisal(&self, id: ObjectId) -> Option<dereth_ui_screens::view::AppraisalView> {
+        use dereth_ui_screens::view::{AppraisalView, OtherWorldView};
+        match id {
+            VISITOR if self.0 => Some(AppraisalView {
+                delivery: self.1,
+                success: true,
+                gear_plating_name: Some("Ann".into()),
+                short_desc: Some(
+                    "This player is on another world.
+World: Frostfell"
+                        .into(),
+                ),
+                other_world: Some(OtherWorldView {
+                    player: VISITOR,
+                    level: Some(42),
+                    heritage: Some("Aluvian".into()),
+                    gender: Some("Female".into()),
+                    title: Some("Adventurer".into()),
+                }),
+                ..Default::default()
+            }),
+            CHARACTER if !self.0 => Some(AppraisalView {
+                delivery: self.1,
+                creature: true,
+                template: true,
+                level: Some(5),
+                ..Default::default()
+            }),
+            _ => None,
+        }
+    }
+    fn name(&self, id: ObjectId) -> Option<&str> {
+        match id {
+            VISITOR => Some("Ann@Frostfell"),
+            CHARACTER => Some("Bel"),
+            _ => None,
+        }
+    }
+}
+
+/// The side panel's examine page shows a player of another world on a page of its own: the name
+/// alone as its title, its first line, and every one of its five rows inside the list, which
+/// rises over the figure as far as it must on the shortest page, the bar above it rising with it; a
+/// character examined next has both where the layout puts them.
+///
+/// Behaviour: presentation.other-worlds.examining-one-shows-a-page-of-its-own
+#[test]
+fn a_player_of_another_world_is_examined_on_its_own_page_in_the_side_panel() {
+    use dereth_ui_screens::panels::examination::ExamineSubUi;
+    let (mut ui, mut s, _) = screen((800, 600));
+    let examination = find(&ui, &s, window::EXAMINATION);
+    let list = find(&ui, &s, ElementId(0x1000_0335));
+    // The bar between the figure and the rows, in two pieces.
+    let bar = [0x1000_0461, 0x1000_0463].map(|id| find(&ui, &s, ElementId(id)));
+    s.update_examination(&mut ui, &Visiting(false, 1));
+    assert_eq!(s.examination.active, Some(ExamineSubUi::Char));
+    let home = ui.screen_box(list);
+    let bar_home = bar.map(|h| ui.screen_box(h));
+
+    s.update_examination(&mut ui, &Visiting(true, 2));
+    assert_eq!(at(&ui, examination), Some((500, 148, 300, 362)));
+    assert_eq!(s.examination.active, Some(ExamineSubUi::OtherWorld));
+    let mut text = |id: u32| {
+        let h = ui
+            .get_child_recursive(examination, ElementId(id))
+            .expect("a part of the page");
+        assert!(ui.is_visible(h), "{id:#010X} shown");
+        ui.text_element_mut(h).unwrap().glyphs.inq_text(false)
+    };
+    assert_eq!(text(0x1000_012D), "Ann", "the name alone");
+    assert_eq!(text(0x1000_0150), "This player is on another world.");
+    assert_eq!(s.examination.misc_rows_drawn, 5);
+    let shown = ui.screen_clip_box(list);
+    let line = find(&ui, &s, ElementId(0x1000_0150));
+    assert!(ui.screen_box(line).y1 < shown.y0, "the line stays clear");
+    for h in bar {
+        let b = ui.screen_box(h);
+        assert!(
+            b.y1 < shown.y0 && b.y0 > ui.screen_box(line).y1,
+            "the bar {b:?} above the rows {shown:?}"
+        );
+    }
+    let rows = ui.children(list);
+    assert_eq!(rows.len(), 5);
+    for row in rows {
+        let r = ui.screen_box(row);
+        assert!(
+            r.y0 >= shown.y0 && r.y1 <= shown.y1,
+            "a row {r:?} outside the list {shown:?}"
+        );
+    }
+
+    s.update_examination(&mut ui, &Visiting(false, 3));
+    assert_eq!(s.examination.active, Some(ExamineSubUi::Char));
+    assert_eq!(ui.screen_box(list), home, "where the layout puts it");
+    assert_eq!(bar.map(|h| ui.screen_box(h)), bar_home, "and the bar");
+}

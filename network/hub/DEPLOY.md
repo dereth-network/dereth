@@ -294,6 +294,25 @@ journalctl -u dereth-network-hub -f
   and a hub refuses to start with a flag it does not know.
 - `remove <slug>` removes any world for good; `unlist <slug>` and `relist <slug>` take one out of
   the public lists and put it back (run them as the hub's user, below).
+- `phase-group <slug> <group>` puts a world in a phase group, and `phase-group <slug> --clear` in
+  none: worlds phase only with worlds in the same group, and every world in none is in one
+  together, so with no group given every phasing world phases with every other. A group is 2 to 12
+  of `a-z`, `0-9` and inner hyphens. A serving hub takes a change within a second; an admin can set
+  it too (`PUT /v1/admin/worlds/<slug>/phase-group`). Worlds of different eras phase together unless
+  grouped: a group for the Launch worlds, say, keeps 1999 among itself.
+- `phasing off` stops phasing for every world at once, and `phasing on` starts it again:
+  each world is told, and takes its phantoms down, while the rest of the network goes on.
+  `phasing --per-second <n>` (1 to 10, 10 unless set) lowers how many messages of it a second go to
+  each world, and come from it once it links again, each at most 16 KiB. The most phasing can cost
+  the hub's line is that many times 16 KB a second to each world and twice that from it, besides the
+  lines players say aloud, and it comes near that only where hundreds of characters move in one
+  another's sight. `phasing` alone says how both stand. To stop one world alone, put it in a phase
+  group of its own (above). A serving hub takes each within a second.
+
+  `GET /v1/admin/phasing` counts what phasing carries for each world, and the log says when a world
+  starts and stops phasing, sends more than its pace, or views more of the map than its players can
+  see. Mind the wire log (`--wire-log`): it holds a line for every frame, and phasing sends up to
+  ten a second each way for each world.
 - `rename <slug> <new slug>` renames a world, and its key, claim, proof, operator, log, mirrors and
   characters follow it. The new slug must be one a world may take on the network (2 to 12 of
   `a-z`, `0-9` and inner hyphens, not reserved) and free. Its key keeps working under the new

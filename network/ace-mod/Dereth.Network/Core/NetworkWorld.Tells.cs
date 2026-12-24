@@ -64,16 +64,18 @@ public sealed partial class NetworkWorld
     }
 
     /// <summary>
-    /// A tell by id: a reply to a remote sender goes by the stand-in id it was shown under. True
-    /// when the id was one, and the network took the tell.
+    /// A tell by id: a reply to a remote sender goes by the stand-in id it was shown under, and a tell to
+    /// a phantom its client holds (or to an item one holds) to its character, whatever else the id names.
+    /// True when the id was one, and the network took the tell. An id that names nobody to the player (<see
+    /// cref="MayName"/>) is answered as the world answers a tell to an id it has no object for.
     /// </summary>
     public bool TellById(uint player, uint target, string text)
     {
         lock (gate)
         {
-            if (!StandIns.IsStandIn(target))
+            if (!StandIns.IsStandIn(target) && !StandIns.IsHeld(target))
                 return false;
-            var to = UseStandIn(target);
+            var to = ShownTo(player, target)?.Who ?? (MayName(player, target) ? UseStandIn(target) : null);
             if (to is null)
             {
                 host.ShowNotAvailable(player);

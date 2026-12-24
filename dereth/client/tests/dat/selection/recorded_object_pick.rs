@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 use dereth_client_net::client_session::testing::shared_session;
 use dereth_client_net::recording::connection_sequence_number;
+use dereth_client_runtime::interaction::SearchReason;
 use dereth_client_runtime::net::ClientNetwork;
 use dereth_client_runtime::objects::ObjectStream;
 use dereth_primitives::{Frame, LocalTime, ObjectId, Quat, Vec3};
@@ -146,7 +147,14 @@ fn a_pick_aimed_at_a_retail_object_returns_its_id_and_aimed_away_returns_none() 
             "the centre of the viewport is inside it"
         );
         let found = pick
-            .draw_no_blit(&store, &scene, &objects, screen, viewport)
+            .draw_no_blit(
+                &store,
+                &scene,
+                &objects,
+                screen,
+                viewport,
+                SearchReason::Select,
+            )
             .expect("a pick was armed");
         tried += 1;
         if found == id {
@@ -167,7 +175,14 @@ fn a_pick_aimed_at_a_retail_object_returns_its_id_and_aimed_away_returns_none() 
             let mut away = WorldPicker::new();
             assert!(away.find_object(399, 299, viewport));
             assert_eq!(
-                away.draw_no_blit(&store, &turned, &objects, screen, viewport),
+                away.draw_no_blit(
+                    &store,
+                    &turned,
+                    &objects,
+                    screen,
+                    viewport,
+                    SearchReason::Select
+                ),
                 Some(ObjectId(0)),
                 "turned away, the ray must miss"
             );

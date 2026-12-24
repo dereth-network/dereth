@@ -14,6 +14,11 @@ pub fn handle(w: &mut World, message: &mut Payload<'_>, session: SessionId) -> H
     let object_guid = m.target.0;
 
     let player = session_player(w, session);
+    // Not ACE (V-phasing): a phantom, a player of another world shown here, is answered with what its
+    // world shares of it.
+    if crate::federation::phase::appraise(w, player, object_guid) {
+        return Ok(());
+    }
     player::handle_action_identify_object(w, player, object_guid);
     Ok(())
 }

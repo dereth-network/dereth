@@ -46,6 +46,9 @@ function T.set_buffbot(o)
 	if o == nil or o.class ~= "Player" or o.id == game.player.id then
 		return "select the buffbot's character first"
 	end
+	if T.E.visiting(o) then
+		return "a player of another world can't buff you"
+	end
 	local name = string.gsub(o.name or "", "^%+", "")
 	remember(name, o)
 	S.set("Buffbot", name)

@@ -183,7 +183,7 @@ replaces; Empyrean's own are marked `(Empyrean only)`. The main ones:
 | `database.shard_db_path`, `auth_db_path` | `./shard.db`, `./auth.db` | The SQLite files that replace ACE's `ace_shard` and `ace_auth`. |
 | `[dat_overlay]` | off | A world's own data files, served to Dereth clients as an overlay: over one TCP stream when the client can reach it (`bulk`, `bulk_port`), else at the patching rates. |
 | `[status]` | on | The status ping on the game port, which launchers use, and its rate limits. |
-| `[federation]` | off | The link to the Dereth Network, for cross-world tells, friends and chat. |
+| `[federation]` | off | The link to the Dereth Network, for cross-world tells, friends and chat, and for seeing the players of other worlds where they stand ([phasing](../docs/network/09-phasing.md), off until you turn it on). |
 | `[era]` | `profile = "eor"` | The era and its systems (above). `max_characters_per_account` sets the characters an account may hold. |
 | `[portal_storms]` | off | Moving players out of a crowded landblock, to the middle of a neighboring one. |
 

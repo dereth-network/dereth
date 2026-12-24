@@ -7,7 +7,7 @@ use dereth_network_conformance::world::{run, Shown, WorldUnderTest};
 use dereth_network_conformance::{failures, Check};
 use dereth_network_protocol::directory::{OthersSee, Seeable};
 use dereth_network_protocol::wire::WireError;
-use dereth_network_protocol::{DirectoryMessage, Message};
+use dereth_network_protocol::{DirectoryMessage, Message, PhaseMessage};
 use dereth_primitives::ObjectId;
 use dereth_protocol::comms::{
     CommunicationHearDirectSpeech, CommunicationModifyCharacterSquelch, CommunicationWeenieError,
@@ -16,7 +16,8 @@ use dereth_protocol::comms::{
 use dereth_protocol::social::{SocialAddFriend, SocialFriendsUpdate};
 use dereth_protocol::turbine::{decode_incoming, IncomingPayload};
 use empyrean_entity::enums::{
-    CharacterOption, ChatMessageType, PropertyInt, WeenieError, WeenieErrorWithString,
+    CharacterOption, ChatMessageType, PropertyDataId, PropertyInt, WeenieError,
+    WeenieErrorWithString,
 };
 use empyrean_entity::ObjectGuid;
 use empyrean_world::federation;
@@ -33,6 +34,7 @@ struct Empyrean {
     /// What the world sent the hub and the checks have not yet taken, each family apart.
     sent: Vec<Message>,
     listings: Vec<DirectoryMessage>,
+    phase: Vec<PhaseMessage>,
 }
 
 impl Empyrean {
@@ -48,6 +50,7 @@ impl Empyrean {
             marks: std::collections::BTreeMap::new(),
             sent: Vec::new(),
             listings: Vec::new(),
+            phase: Vec::new(),
         };
         for s in [cat, dan] {
             me.made(s.name);
@@ -92,13 +95,16 @@ impl Empyrean {
 
     /// Takes what the world queued for the hub, sorted by family.
     fn drain(&mut self) {
-        for f in federation::take_frames(self.world()) {
+        for f in federation::take_frames(self.world(), 0) {
             match Message::from_json(&f) {
                 Ok(m) => self.sent.push(m),
-                Err(WireError::Unknown(_)) => self.listings.push(
-                    DirectoryMessage::from_json(&f)
-                        .expect("the world sends the directory's messages"),
-                ),
+                Err(WireError::Unknown(_)) => match PhaseMessage::from_json(&f) {
+                    Ok(m) => self.phase.push(m),
+                    Err(_) => self.listings.push(
+                        DirectoryMessage::from_json(&f)
+                            .expect("the world sends the directory's messages"),
+                    ),
+                },
                 Err(e) => panic!("the world sent a malformed frame: {e}"),
             }
         }
@@ -284,11 +290,42 @@ impl WorldUnderTest for Empyrean {
         );
     }
 
+    fn phase_on(&mut self) -> bool {
+        for s in self.seeds.clone() {
+            // Every player has a motion table, which its look names.
+            let g = ObjectGuid::new(s.guid);
+            if let Some(o) = self.world().objects.get_mut(g) {
+                o.set_property(PropertyDataId::MotionTable, 0x0900_0001);
+            }
+        }
+        self.world().federation.settings.phasing.on = true;
+        true
+    }
+
+    fn give_phase(&mut self, m: &PhaseMessage) {
+        federation::on_link_frame(self.world(), &m.to_json());
+    }
+
+    fn take_phase(&mut self) -> Vec<PhaseMessage> {
+        self.drain();
+        std::mem::take(&mut self.phase)
+    }
+
+    fn appraise(&mut self, who: &str, id: u32) {
+        self.action(
+            who,
+            &dereth_protocol::objects::ItemAppraise {
+                target: ObjectId(id),
+            },
+        );
+    }
+
     fn shown(&mut self, who: &str) -> Vec<Shown> {
         let mark = self.marks.get(who).copied().unwrap_or(0);
         let now = self.net.mark("ww", who);
         self.marks.insert(who.to_owned(), now);
-        let mut out = Vec::new();
+        let mut out = objects_since(&self.net, who, mark);
+        out.extend(bodies_since(&self.net, who, mark));
         for g in self.net.since("ww", who, mark) {
             match g.kind {
                 TELL => {
@@ -348,6 +385,222 @@ impl WorldUnderTest for Empyrean {
     }
 }
 
+/// What `who`'s client was shown of phantoms since `mark`: created and deleted, lines heard from
+/// them, appraisals of them, effects played on them and velocities set.
+fn objects_since(net: &Net, who: &str, mark: usize) -> Vec<Shown> {
+    use dereth_network_protocol::phase::Speech;
+    use dereth_network_protocol::standin::is_stand_in;
+    use dereth_protocol::comms::CommunicationHearSpeech;
+    use dereth_protocol::objects::{ItemCreateObject, ItemDeleteObject, ItemSetAppraiseInfo};
+    use dereth_protocol::Message as _;
+    let word = |b: &[u8], at: usize| {
+        b.get(at..at + 4)
+            .map(|x| u32::from_le_bytes(x.try_into().expect("four bytes")))
+    };
+    let w = &net.worlds[0];
+    w.ts.received_raw(w.clients[who])[mark..]
+        .iter()
+        .filter_map(|m| {
+            if m.opcode == ItemCreateObject::OPCODE.0 {
+                let c = dereth_protocol::read_body_padded::<ItemCreateObject>(&m.body).ok()?;
+                is_stand_in(c.0.id.0).then_some(Shown::Created {
+                    id: c.0.id.0,
+                    name: c.0.wdesc.name,
+                })
+            } else if m.opcode == ItemDeleteObject::OPCODE.0 {
+                let d = dereth_protocol::read_body_padded::<ItemDeleteObject>(&m.body).ok()?;
+                (is_stand_in(d.id.0) || dereth_network_protocol::standin::is_held(d.id.0))
+                    .then_some(Shown::Deleted { id: d.id.0 })
+            } else if m.opcode == CommunicationHearSpeech::OPCODE.0 {
+                let h =
+                    dereth_protocol::read_body_padded::<CommunicationHearSpeech>(&m.body).ok()?;
+                (is_stand_in(h.sender_id.0) && h.text_type == ChatMessageType::Speech.0).then_some(
+                    Shown::Heard {
+                        how: Speech::Say,
+                        id: h.sender_id.0,
+                        name: h.sender_name,
+                        text: h.message,
+                    },
+                )
+            } else if m.opcode == HEAR_EMOTE || m.opcode == HEAR_SOUL_EMOTE {
+                let mut r = dereth_protocol::archive::Reader::new(&m.body);
+                let id = r.u32().ok()?;
+                let name = r.pstring().ok()?;
+                let text = r.pstring().ok()?;
+                let how = if m.opcode == HEAR_EMOTE {
+                    Speech::Emote
+                } else {
+                    Speech::SoulEmote
+                };
+                is_stand_in(id).then_some(Shown::Heard {
+                    how,
+                    id,
+                    name,
+                    text,
+                })
+            } else if m.opcode == super::GAME_EVENT && word(&m.body, 8) == Some(APPRAISAL) {
+                let a =
+                    dereth_protocol::read_body_padded::<ItemSetAppraiseInfo>(&m.body[12..]).ok()?;
+                let tables = &a.profile.tables;
+                let int = |key: u32| {
+                    tables
+                        .ints
+                        .as_ref()
+                        .and_then(|t| t.entries.iter().find(|(k, _)| *k == key).map(|(_, v)| *v))
+                };
+                let string = |key: u32| {
+                    tables.strings.as_ref().and_then(|t| {
+                        t.entries
+                            .iter()
+                            .find(|(k, _)| *k == key)
+                            .map(|(_, v)| v.clone())
+                    })
+                };
+                let did = |key: u32| {
+                    tables
+                        .dids
+                        .as_ref()
+                        .and_then(|t| t.entries.iter().find(|(k, _)| *k == key).map(|(_, v)| *v))
+                };
+                let ids = [9, 10, 11, 16, 15, 17].map(did);
+                let face = ids
+                    .iter()
+                    .all(Option::is_some)
+                    .then(|| ids.map(Option::unwrap_or_default));
+                is_stand_in(a.object.0).then_some(Shown::Appraisal {
+                    id: a.object.0,
+                    success: a.profile.success_flag != 0,
+                    creature: a.profile.creature_profile.is_some(),
+                    page_title: string(GEAR_PLATING_NAME),
+                    text: string(SHORT_DESC),
+                    level: int(u32::from(PropertyInt::Level.0)),
+                    gender: int(u32::from(PropertyInt::Gender.0)),
+                    title: string(TEMPLATE),
+                    heritage_number: int(u32::from(PropertyInt::HeritageGroup.0)).is_some(),
+                    face,
+                })
+            } else if m.opcode == PLAY_EFFECT {
+                let id = word(&m.body, 0)?;
+                is_stand_in(id).then_some(Shown::Effect {
+                    id,
+                    script: word(&m.body, 4)?,
+                })
+            } else if m.opcode == VECTOR_UPDATE {
+                let id = word(&m.body, 0)?;
+                #[allow(clippy::cast_possible_truncation)] // hundredths of a jump's speed
+                let hundredths = |at: usize| {
+                    (f32::from_bits(word(&m.body, at).unwrap_or(0)) * 100.0).round() as i32
+                };
+                is_stand_in(id).then_some(Shown::Velocity {
+                    id,
+                    x: hundredths(4),
+                    y: hundredths(8),
+                    z: hundredths(12),
+                })
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// How the bodies of phantoms were set since `mark` on `who`'s client: their physics state as
+/// created or set, the places given them (at once when their teleport stamp moved on since the
+/// last the client was given), the walks they were sent on, and the objects created in their
+/// hands.
+fn bodies_since(net: &Net, who: &str, mark: usize) -> Vec<Shown> {
+    use dereth_network_protocol::standin::is_stand_in;
+    use dereth_protocol::movement::{
+        MoveToArm, MovementParameters, MovementPositionEvent, MovementSetObjectMovement,
+    };
+    use dereth_protocol::objects::{ItemCreateObject, ItemSetState};
+    use dereth_protocol::Message as _;
+    const USE_SPHERES: u32 = 0x400;
+    let body = |id: u32, state: u32| Shown::Body {
+        id,
+        gravity: state & 0x400 != 0,
+        edge_slide: state & 0x40_0000 != 0,
+    };
+    let w = &net.worlds[0];
+    let all = w.ts.received_raw(w.clients[who]);
+    let mut stamps: std::collections::HashMap<u32, u16> = std::collections::HashMap::new();
+    for m in &all[..mark] {
+        if m.opcode == ItemCreateObject::OPCODE.0 {
+            if let Ok(c) = dereth_protocol::read_body_padded::<ItemCreateObject>(&m.body) {
+                stamps.insert(c.0.id.0, c.0.physicsdesc.timestamps.teleport);
+            }
+        } else if m.opcode == MovementPositionEvent::OPCODE.0 {
+            if let Ok(p) = dereth_protocol::read_body_padded::<MovementPositionEvent>(&m.body) {
+                stamps.insert(p.id.0, p.position.teleport_timestamp);
+            }
+        }
+    }
+    all[mark..]
+        .iter()
+        .filter_map(|m| {
+            if m.opcode == ItemCreateObject::OPCODE.0 {
+                let c = dereth_protocol::read_body_padded::<ItemCreateObject>(&m.body).ok()?;
+                stamps.insert(c.0.id.0, c.0.physicsdesc.timestamps.teleport);
+                if dereth_network_protocol::standin::is_held(c.0.id.0) {
+                    let (parent, location) = c.0.physicsdesc.parent?;
+                    return Some(Shown::Held {
+                        id: c.0.id.0,
+                        parent: parent.0,
+                        location,
+                    });
+                }
+                is_stand_in(c.0.id.0).then(|| body(c.0.id.0, c.0.physicsdesc.state))
+            } else if m.opcode == ItemSetState::OPCODE.0 {
+                let s = dereth_protocol::read_body_padded::<ItemSetState>(&m.body).ok()?;
+                is_stand_in(s.id.0).then(|| body(s.id.0, s.state))
+            } else if m.opcode == MovementPositionEvent::OPCODE.0 {
+                let p = dereth_protocol::read_body_padded::<MovementPositionEvent>(&m.body).ok()?;
+                let was = stamps.insert(p.id.0, p.position.teleport_timestamp);
+                is_stand_in(p.id.0).then_some(Shown::Placed {
+                    id: p.id.0,
+                    at_once: was.is_some_and(|was| was != p.position.teleport_timestamp),
+                })
+            } else if m.opcode == MovementSetObjectMovement::OPCODE.0 {
+                let s =
+                    dereth_protocol::read_body_padded::<MovementSetObjectMovement>(&m.body).ok()?;
+                let body = s.decoded_movement().ok()?.body;
+                let Ok(Some(MoveToArm::MoveToPosition { params, .. })) = body.decode_move_to()
+                else {
+                    return None;
+                };
+                let MovementParameters::MoveTo {
+                    bitfield,
+                    distance_to_object,
+                    ..
+                } = params
+                else {
+                    return None;
+                };
+                #[allow(clippy::cast_possible_truncation)] // centimeters of a short distance
+                let arrive_cm = (distance_to_object * 100.0).round() as i32;
+                is_stand_in(s.id.0).then_some(Shown::Walked {
+                    id: s.id.0,
+                    arrive_cm,
+                    spheres: bitfield & USE_SPHERES != 0,
+                })
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+const HEAR_EMOTE: u32 = 0x01E0;
+const HEAR_SOUL_EMOTE: u32 = 0x01E2;
+const APPRAISAL: u32 = 0x00C9;
+const PLAY_EFFECT: u32 = 0xF755;
+const VECTOR_UPDATE: u32 = 0xF74E;
+/// The string property a character's title is shown in.
+const TEMPLATE: u32 = 5;
+/// The string properties an item's page takes its text and its title from.
+const SHORT_DESC: u32 = 15;
+const GEAR_PLATING_NAME: u32 = 52;
+
 /// Divergence: V447
 #[test]
 fn empyrean_passes_every_world_check() {
@@ -369,6 +622,14 @@ fn empyrean_passes_every_world_check() {
             .count(),
         9,
         "the directory's checks ran"
+    );
+    assert_eq!(
+        checks
+            .iter()
+            .filter(|c| c.name.starts_with("phase."))
+            .count(),
+        13,
+        "the phasing checks ran"
     );
     assert!(
         failed.is_empty(),

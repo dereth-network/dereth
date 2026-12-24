@@ -265,6 +265,8 @@ pub struct LinkClient {
     /// How many frames wait in `events` (see [`MAX_WAITING_FRAMES`]).
     waiting: Arc<AtomicUsize>,
     out: Sender<(u64, String)>,
+    /// How many bytes of frames were given to it and are not written yet ([`Self::unsent`]).
+    unsent: Arc<AtomicUsize>,
     /// The connection the world last heard come up: what it sends is for that one.
     epoch: u64,
     stop: Arc<AtomicBool>,
@@ -294,9 +296,11 @@ impl LinkClient {
         let (out, out_rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let waiting = Arc::new(AtomicUsize::new(0));
+        let unsent = Arc::new(AtomicUsize::new(0));
         let thread = {
             let (target, url, key) = (hub.clone(), hub.link(slug), key.to_owned());
             let (stop, waiting) = (Arc::clone(&stop), Arc::clone(&waiting));
+            let unsent = Arc::clone(&unsent);
             std::thread::Builder::new()
                 .name("network-link".into())
                 .spawn(move || {
@@ -304,6 +308,7 @@ impl LinkClient {
                         events: event_tx,
                         waiting,
                         out: out_rx,
+                        unsent,
                         stop,
                     };
                     run(&target, &url, &key, &side, &clock);
@@ -313,6 +318,7 @@ impl LinkClient {
             events,
             waiting,
             out,
+            unsent,
             epoch: 0,
             stop,
             thread: Some(thread),
@@ -339,7 +345,15 @@ impl LinkClient {
     /// Sends `frame` on the connection the world last heard come up ([`Event::Up`]). A frame for a
     /// connection that has gone is dropped.
     pub fn send(&self, frame: String) {
+        self.unsent.fetch_add(frame.len(), Ordering::SeqCst);
         let _ = self.out.send((self.epoch, frame));
+    }
+
+    /// How many bytes of the frames given to [`Self::send`] still wait to be written to the hub: a
+    /// link that is behind has many, and what can wait does better not to join them.
+    #[must_use]
+    pub fn unsent(&self) -> usize {
+        self.unsent.load(Ordering::SeqCst)
     }
 
     /// Closes the link and waits for its thread.
@@ -361,11 +375,13 @@ impl LinkClient {
         let (event_tx, events) = mpsc::channel();
         let (out, out_rx) = mpsc::channel();
         let waiting = Arc::new(AtomicUsize::new(0));
+        let unsent = Arc::new(AtomicUsize::new(0));
         (
             Self {
                 events,
                 waiting: Arc::clone(&waiting),
                 out,
+                unsent: Arc::clone(&unsent),
                 epoch: 0,
                 stop: Arc::new(AtomicBool::new(false)),
                 thread: None,
@@ -373,6 +389,7 @@ impl LinkClient {
             Detached {
                 events: event_tx,
                 out: out_rx,
+                unsent,
                 waiting,
                 epoch: 0,
             },
@@ -391,6 +408,7 @@ impl Drop for LinkClient {
 pub struct Detached {
     events: Sender<Tagged>,
     out: Receiver<(u64, String)>,
+    unsent: Arc<AtomicUsize>,
     waiting: Arc<AtomicUsize>,
     /// The connection the last [`Event::Up`] handed began.
     epoch: u64,
@@ -413,6 +431,9 @@ impl Detached {
     pub fn sent(&self) -> Vec<String> {
         self.out
             .try_iter()
+            .inspect(|(_, f)| {
+                self.unsent.fetch_sub(f.len(), Ordering::SeqCst);
+            })
             .filter(|(epoch, _)| *epoch == self.epoch)
             .map(|(_, f)| f)
             .collect()
@@ -430,7 +451,28 @@ struct Side {
     events: Sender<Tagged>,
     waiting: Arc<AtomicUsize>,
     out: Receiver<(u64, String)>,
+    unsent: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
+}
+
+/// The bytes of the frames taken from the world that are not written yet: they wait no more once
+/// they are, or once the connection they were for is lost.
+struct Taken<'a> {
+    unsent: &'a AtomicUsize,
+    bytes: usize,
+}
+
+impl Taken<'_> {
+    fn written(&mut self) {
+        self.unsent
+            .fetch_sub(std::mem::take(&mut self.bytes), Ordering::SeqCst);
+    }
+}
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        self.written();
+    }
 }
 
 impl Side {
@@ -608,6 +650,10 @@ fn carry(
 ) -> String {
     let mut heard = clock.now();
     let mut stalled: Option<Instant> = None;
+    let mut taken = Taken {
+        unsent: &side.unsent,
+        bytes: 0,
+    };
     loop {
         if side.stopping() {
             let _ = ws.close(None);
@@ -636,6 +682,7 @@ fn carry(
             Err(e) => return e.to_string(),
         }
         while let Ok((for_epoch, frame)) = side.out.try_recv() {
+            taken.bytes += frame.len();
             if side.stopping() {
                 return "stopping".into();
             }
@@ -647,7 +694,10 @@ fn carry(
             }
         }
         match ws.flush() {
-            Ok(()) => stalled = None,
+            Ok(()) => {
+                stalled = None;
+                taken.written();
+            }
             Err(tungstenite::Error::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => {
                 // A hub that takes nothing for longer than a write may wait is gone.
                 let since = *stalled.get_or_insert_with(|| clock.now());

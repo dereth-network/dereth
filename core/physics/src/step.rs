@@ -2312,6 +2312,25 @@ impl PhysicsWorld {
         self.sweep(mover, state, sphere, start_cell, from, to, false, false)
     }
 
+    /// [`Self::sweep_sphere`] through a world that is only looked at: nothing in it changes, the
+    /// mover's velocity included.
+    #[must_use]
+    pub fn look_along(
+        &self,
+        mover: PhysHandle,
+        state: u32,
+        sphere: Sphere,
+        start_cell: CellId,
+        from: &Position,
+        to: &Position,
+    ) -> Option<Transition> {
+        let mut t = Transition::default();
+        self.sweep_in(
+            &mut t, mover, state, sphere, start_cell, from, to, false, false,
+        )
+        .then_some(t)
+    }
+
     /// [`Self::sweep_sphere`], but the sphere slides along what it meets instead of stopping
     /// where it touches: the part of each step into a wall, a floor, a ceiling, a slope or an
     /// object is taken out and the rest kept, by the slide a walking body takes along a wall it
@@ -2388,36 +2407,9 @@ impl PhysicsWorld {
     ) -> Option<Transition> {
         let idx = self.pool.make()?;
         let mut t = self.pool.take(idx);
-        t.init();
-
-        let mover_state = {
-            let Some(o) = self.objects.get(mover) else {
-                self.pool.put(idx, t);
-                self.pool.cleanup();
-                return None;
-            };
-            t.init_object(o, mover, state);
-            o.state
-        };
-        t.object_info.slides = slides;
-        t.object_info.steps = steps;
-        // Initialize one unscaled transition sphere for the viewer. The
-        // object's own `scale` is deliberately not used: the camera sphere is a world constant.
-        t.sphere_path.init_sphere(&[sphere], 1.0);
-        t.sphere_path.init_path(Some(start_cell), Some(*from), to);
-        t.sphere_path.set_check_pos(from, Some(start_cell));
-
-        let ok = {
-            let ctx = TransitionCtx {
-                land: &*self.land,
-                objects: &self.objects,
-                cells: &self.cells,
-                mover: Some(mover),
-                object_table: Some(&self.object_table),
-                entry_host: self.entry_host.as_deref(),
-            };
-            find_valid_position(&ctx, &mut t, mover_state)
-        };
+        let ok = self.sweep_in(
+            &mut t, mover, state, sphere, start_cell, from, to, slides, steps,
+        );
         self.pool.cleanup();
         if t.kill_velocity {
             if let Some(o) = self.objects.get_mut(mover) {
@@ -2426,11 +2418,45 @@ impl PhysicsWorld {
         }
         let out = std::mem::take(&mut t);
         self.pool.put(idx, t);
-        if ok {
-            Some(out)
-        } else {
-            None
-        }
+        ok.then_some(out)
+    }
+
+    /// The sweep itself, in the transition `t`: whether it found a place to end at. False for a
+    /// mover the world does not hold.
+    #[allow(clippy::too_many_arguments)]
+    fn sweep_in(
+        &self,
+        t: &mut Transition,
+        mover: PhysHandle,
+        state: u32,
+        sphere: Sphere,
+        start_cell: CellId,
+        from: &Position,
+        to: &Position,
+        slides: bool,
+        steps: bool,
+    ) -> bool {
+        t.init();
+        let Some(o) = self.objects.get(mover) else {
+            return false;
+        };
+        t.init_object(o, mover, state);
+        t.object_info.slides = slides;
+        t.object_info.steps = steps;
+        // Initialize one unscaled transition sphere for the viewer. The
+        // object's own `scale` is deliberately not used: the camera sphere is a world constant.
+        t.sphere_path.init_sphere(&[sphere], 1.0);
+        t.sphere_path.init_path(Some(start_cell), Some(*from), to);
+        t.sphere_path.set_check_pos(from, Some(start_cell));
+        let ctx = TransitionCtx {
+            land: &*self.land,
+            objects: &self.objects,
+            cells: &self.cells,
+            mover: Some(mover),
+            object_table: Some(&self.object_table),
+            entry_host: self.entry_host.as_deref(),
+        };
+        find_valid_position(&ctx, t, o.state)
     }
 
     /// The only thing that moves `ETHEREAL_PS`.

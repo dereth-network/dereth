@@ -208,6 +208,7 @@ pub(crate) fn nameplates(scene: &WorldScene, subjects: &[&Subject]) -> Vec<Namep
             Some(Nameplate {
                 id: s.id,
                 name: s.name.to_owned(),
+                from_another_world: false,
                 x,
                 y,
                 kind: s.kind,

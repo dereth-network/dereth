@@ -317,6 +317,9 @@ function F.join(name)
 	if name == "" or name:find("[,%c;]") or F.E.same_name(name, game.player.name) then
 		return "Select another player or use /tank join <leader>."
 	end
+	if name:find("@", 1, true) then
+		return name .. " is on another world: no fellowship reaches them."
+	end
 	invitation = nil
 	local settings = game.player.options or {}
 	if settings.ignore_fellowship_requests then
@@ -475,7 +478,11 @@ local function command(name, id, said)
 	local E = F.E
 	E.note("fellow: %s says %s", name, verb)
 	if verb == "xp" then
-		if member(f, name) then
+		-- A tell reaches a player of another world of the Dereth Network, Name@world; a fellowship
+		-- doesn't.
+		if string.find(name, "@", 1, true) then
+			tell(name, "I can only recruit players of my own world.")
+		elseif member(f, name) then
 			tell(name, "You are already in the fellowship.")
 		elseif #(f.members or {}) >= FULL then
 			for _, w in ipairs(line) do

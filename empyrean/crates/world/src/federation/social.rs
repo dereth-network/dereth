@@ -13,10 +13,10 @@ use empyrean_entity::enums::{ChatMessageType, WeenieError};
 use empyrean_entity::ObjectGuid;
 
 use super::{
-    answer_if_up, blocked, enabled, existing_record_mut, is_on, may_receive, now, own_address,
-    presence_line, record_mut, send_if_up, stand_in, stand_in_for, tell_player, LocalSquelches,
-    Status, MAX_REMOTE_FRIENDS, MAX_REMOTE_SQUELCHES, MAX_WATCHERS, MAX_WATCHERS_PER_WORLD, NOT_ON,
-    PRESENCE_PACE, WATCHES,
+    answer_if_up, blocked, enabled, existing_record_mut, is_on, may_name, may_receive, now,
+    own_address, presence_line, record_mut, send_if_up, stand_in, stand_in_asked, stand_in_for,
+    tell_player, LocalSquelches, Status, MAX_REMOTE_FRIENDS, MAX_REMOTE_SQUELCHES, MAX_WATCHERS,
+    MAX_WATCHERS_PER_WORLD, NOT_ON, PRESENCE_PACE, WATCHES,
 };
 use crate::managers::player_manager;
 use crate::network::game_event::events::game_event_friends_list_update::{
@@ -126,6 +126,9 @@ pub fn add_friend(w: &mut World, player: ObjectGuid, name: &str) -> bool {
     }
     if super::persons::linked(w, player) {
         super::persons::befriend(w, player, &friend);
+        return true;
+    }
+    if !may_name(w, player, &friend) {
         return true;
     }
     let Some(id) = stand_in(w, &friend) else {
@@ -614,6 +617,7 @@ pub fn on_logout(w: &mut World, player: ObjectGuid) {
     if enabled(w) {
         keep_away_squelches(w, player);
         super::directory::left(w, player);
+        super::phase::left(w, player);
     }
     leave(w, player, false);
 }
@@ -872,8 +876,10 @@ pub fn squelch(w: &mut World, player: ObjectGuid, add: bool, id: u32, name: &str
     if !enabled(w) {
         return false;
     }
-    let who = if dereth_network_protocol::standin::is_stand_in(id) {
-        stand_in_for(w, id)
+    let who = if dereth_network_protocol::standin::is_stand_in(id)
+        || dereth_network_protocol::standin::is_held(id)
+    {
+        stand_in_asked(w, player, id)
     } else if dereth_network_protocol::address::looks_remote(name) {
         match Address::parse(name) {
             Ok(a) => Some(a),
@@ -916,6 +922,9 @@ pub fn squelch(w: &mut World, player: ObjectGuid, add: bool, id: u32, name: &str
                 return true;
             }
             _ => {}
+        }
+        if !may_name(w, player, &who) {
+            return true;
         }
         // The squelch names the identity, so its stand-in id is kept as long as it lasts.
         let _ = stand_in(w, &who);

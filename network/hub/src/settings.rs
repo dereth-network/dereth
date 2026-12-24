@@ -1,6 +1,7 @@
 //! The hub's settings, which its admins change while it runs (`docs/network/05-hub.md` section
 //! 2.14): the hub's ceiling on worlds approved onto the network a day, how old a Discord account
-//! must be to register or claim a world, and how long a registered world may stay `pending`.
+//! must be to register or claim a world, how long a registered world may stay `pending`, whether
+//! the hub phases at all, and how much of phasing it carries for each world.
 //!
 //! - **Kept in the registry.** A setting the registry holds no value of is its default. Wherever a
 //!   setting is used, it is read from the registry then, so a change holds at once, for the
@@ -39,14 +40,22 @@ pub enum Setting {
     /// How long a registered world may stay `pending`, in days, before it is removed and its slug
     /// freed.
     PendingDays,
+    /// Whether the hub shows the players of the phasing worlds in one another: 1, or 0 for off,
+    /// for every world at once. No flag of `serve` ever set it.
+    Phasing,
+    /// The messages of phasing a second each world may send, and is sent, each at most 16 KiB: what
+    /// bounds the traffic it costs the hub. No flag of `serve` ever set it.
+    PhasingPerSecond,
 }
 
 impl Setting {
     /// Every setting, in the order the routes answer them.
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 5] = [
         Self::ApprovalsPerDay,
         Self::MinAccountAgeDays,
         Self::PendingDays,
+        Self::Phasing,
+        Self::PhasingPerSecond,
     ];
 
     /// Its name in the admin routes, and in its events.
@@ -56,16 +65,19 @@ impl Setting {
             Self::ApprovalsPerDay => "approvalsPerDay",
             Self::MinAccountAgeDays => "minAccountAgeDays",
             Self::PendingDays => "pendingDays",
+            Self::Phasing => "phasing",
+            Self::PhasingPerSecond => "phasingPerSecond",
         }
     }
 
-    /// The flag of `serve` that seeds it.
+    /// The flag of `serve` that seeds it, for one that has a flag.
     #[must_use]
-    pub fn flag(self) -> &'static str {
+    pub fn flag(self) -> Option<&'static str> {
         match self {
-            Self::ApprovalsPerDay => "--approvals-per-day",
-            Self::MinAccountAgeDays => "--min-account-age-days",
-            Self::PendingDays => "--pending-days",
+            Self::ApprovalsPerDay => Some("--approvals-per-day"),
+            Self::MinAccountAgeDays => Some("--min-account-age-days"),
+            Self::PendingDays => Some("--pending-days"),
+            Self::Phasing | Self::PhasingPerSecond => None,
         }
     }
 
@@ -76,6 +88,8 @@ impl Setting {
             Self::ApprovalsPerDay => 500,
             Self::MinAccountAgeDays => 30,
             Self::PendingDays => 14,
+            Self::Phasing => 1,
+            Self::PhasingPerSecond => 10,
         }
     }
 
@@ -86,6 +100,8 @@ impl Setting {
             Self::ApprovalsPerDay => (0, 100_000),
             Self::MinAccountAgeDays => (0, 3_650),
             Self::PendingDays => (1, 365),
+            Self::Phasing => (0, 1),
+            Self::PhasingPerSecond => (1, 10),
         }
     }
 
@@ -123,7 +139,10 @@ impl Setting {
             .parse::<u64>()
             .ok()
             .and_then(|v| self.check(v).ok())
-            .ok_or_else(|| format!("{} {text}: {}", self.flag(), self.range_text()))
+            .ok_or_else(|| {
+                let named = self.flag().unwrap_or(self.name());
+                format!("{named} {text}: {}", self.range_text())
+            })
     }
 }
 
@@ -239,7 +258,9 @@ impl Registry {
         let mut lines = Vec::new();
         for &(setting, value) in given {
             setting.check(value).map_err(RegistryError::bad)?;
-            let flag = setting.flag();
+            let Some(flag) = setting.flag() else {
+                continue;
+            };
             match self.setting_held(setting)? {
                 None => {
                     self.keep(setting, value, None, &[("flag", json!(flag))])?;

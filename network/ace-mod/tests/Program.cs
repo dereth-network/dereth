@@ -1,17 +1,18 @@
 // The mod's harness. It compiles only the mod's ACE-free sources and checks them four ways:
 //
 //   vectors   the conformance vectors (addresses, text rules, link messages, the directory's, the
-//             reach messages, the say messages)
+//             reach messages, the say messages, the rooms messages, the phase messages)
 //   units     stand-in ids, rate buckets, settings, the store, hub addresses, the game's string
 //             layout, Windows' own best fits, the world half on a link in memory (the directory's
-//             listings, the hub's reach questions and its says among it), and the link client
-//             against a socket that floods it
+//             listings, the hub's reach questions and its says among it, and phasing with the game
+//             messages a phantom is shown with), and the link client against a socket that floods it
 //   hub       the link client and the world half against a real hub over loopback, the directory's
 //             listings through it, `/dn verify` end to end: the hub's challenge heard on a game
 //             port and answered, a world's own room mirrored into Discord end
 //             to end: its lines said through the webhook its operator gave, a tell to a
-//             character away carried into its person's direct messages, the reply back, and a
-//             line its person says in a mirror from Discord, said by the world as the character
+//             character away carried into its person's direct messages, the reply back, a line
+//             its person says in a mirror from Discord, said by the world as the character, and
+//             two phasing worlds showing each other's players
 //   targets   every ACE method the mod patches, resolved in an ACE.Server.dll on disk
 //
 // Usage: Dereth.Network.Harness [--vectors <dir>] [--hub <hub executable>] [--ace <ACE server folder>]
@@ -20,10 +21,24 @@
 //   harness; --hub and --ace may also come from DERETH_NETWORK_HUB and DERETH_ACE_DIR; --mod
 //   defaults to the mod built beside the harness. A section whose input is missing is reported as
 //   not run and fails the run, unless it is skipped by name (vectors, hub, targets, hooks).
+//
+//        Dereth.Network.Harness --instrument phasing-load --hub <hub executable>
+//   runs an instrument instead of the checks, and prints what it measures (PhasingLoad.cs): what
+//   phasing costs two worlds whose players crowd one place. It takes some minutes.
 
 using Dereth.Network.Harness;
 
 var options = Options.Parse(args);
+if (options.Instrument is { } instrument)
+{
+    if (instrument != "phasing-load" || options.Hub is null)
+    {
+        Console.WriteLine("usage: Dereth.Network.Harness --instrument phasing-load --hub <hub executable>");
+        return 2;
+    }
+    await PhasingLoad.Run(options.Hub);
+    return 0;
+}
 var checks = new Checks();
 try
 {
@@ -37,6 +52,7 @@ try
         await DiscordMirrorHubChecks.Run(checks, options.Hub);
         await ReachHubChecks.Run(checks, options.Hub);
         await SayHubChecks.Run(checks, options.Hub);
+        await PhaseHubChecks.Run(checks, options.Hub);
     }
     else
         checks.NotRun("hub", "no --hub (or DERETH_NETWORK_HUB) given");
@@ -58,6 +74,7 @@ internal sealed class Options
     public string? Hub { get; private set; }
     public string? Ace { get; private set; }
     public string? Mod { get; private set; }
+    public string? Instrument { get; private set; }
     public List<string> Skip { get; } = [];
 
     public static Options Parse(string[] args)
@@ -76,6 +93,7 @@ internal sealed class Options
                 case "--ace": o.Ace = args[i + 1]; break;
                 case "--mod": o.Mod = args[i + 1]; break;
                 case "--skip": o.Skip.Add(args[i + 1]); break;
+                case "--instrument": o.Instrument = args[i + 1]; break;
                 default: throw new ArgumentException("unknown option " + args[i]);
             }
         }

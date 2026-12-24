@@ -87,6 +87,8 @@ pub struct ObjectSnapshot {
     pub name: Option<String>,
     /// [`GameView::selected_name`].
     pub selected_name: Option<String>,
+    /// [`GameView::is_from_another_world`].
+    pub from_another_world: bool,
     /// [`GameView::icon`].
     pub icon: Option<DataId>,
     /// [`GameView::vital`], in [`Vital::ALL`] order.
@@ -441,6 +443,7 @@ impl GameSnapshot {
                 ObjectSnapshot {
                     name: view.name(id).map(str::to_owned),
                     selected_name: view.selected_name(id),
+                    from_another_world: view.is_from_another_world(id),
                     icon: view.icon(id),
                     vitals,
                     container_contents: view.container_contents(id).to_vec(),
@@ -669,6 +672,9 @@ impl GameView for GameSnapshot {
     }
     fn selected_name(&self, id: ObjectId) -> Option<String> {
         self.object(id)?.selected_name.clone()
+    }
+    fn is_from_another_world(&self, id: ObjectId) -> bool {
+        self.object(id).is_some_and(|o| o.from_another_world)
     }
     fn icon(&self, id: ObjectId) -> Option<DataId> {
         self.object(id)?.icon

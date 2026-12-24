@@ -458,6 +458,38 @@ fn a_chicken_close_ahead_is_chosen_over_a_crier_far_off_to_the_side() {
     }
 }
 
+/// A player of another world, nearer and more in line than a drudge, is passed over for it, to use
+/// and to use an item on, and chosen where nothing else is in front.
+///
+/// Behaviour: presentation.other-worlds.the-pad-chooses-one-only-where-nothing-else-is
+#[test]
+fn a_player_of_another_world_is_chosen_only_where_nothing_else_is_in_front() {
+    use dereth_client_contract::UiRequest;
+    use dereth_horizon::ui::game::BlipKind as K;
+    use dereth_horizon::ui::input::PadWorld;
+    use dereth_primitives::ObjectId;
+    const VISITOR: ObjectId = ObjectId(0x6000_0001);
+    const DRUDGE: ObjectId = ObjectId(0x71);
+    let asked = |state: &GameState| {
+        let mut h = Harness::new(Default::default());
+        h.input.pad.world.push(PadWorld::Use);
+        h.frame(state).requests
+    };
+    let mut state = surrounded();
+    state.targets = vec![
+        blip(VISITOR.0, 0.0, 2.0, K::Player),
+        blip(DRUDGE.0, 3.0, 9.0, K::Creature),
+    ];
+    assert_eq!(asked(&state), [UiRequest::Select(VISITOR)], "any player");
+    state.visitors.insert(VISITOR);
+    assert_eq!(asked(&state), [UiRequest::Select(DRUDGE)]);
+    state.targeting = true;
+    assert_eq!(asked(&state), [UiRequest::ExecuteTargetItem(DRUDGE)]);
+    state.targeting = false;
+    state.targets.truncate(1);
+    assert_eq!(asked(&state), [UiRequest::Select(VISITOR)], "alone");
+}
+
 #[test]
 fn the_alternate_selection_cycles_what_is_in_front_and_only_a_takes_it() {
     use dereth_client_contract::UiRequest;

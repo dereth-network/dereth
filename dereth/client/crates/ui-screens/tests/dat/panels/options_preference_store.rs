@@ -346,9 +346,9 @@ fn defaults_writes_through_to_the_store_and_survives_a_reopen() {
     );
     ui.requests.clear();
     // The 28 retail controls (the chat font's two are the Chat Options page's), this client's
-    // three rows from another era, its two frame rate rows and its performance row, and the
-    // remaster's where the build has them; the interface row stays as it is.
-    let defaults = 34 + remaster::options();
+    // three rows from another era, its two frame rate rows, its players of other worlds row
+    // and its performance row, and the remaster's where the build has them; the interface row stays as it is.
+    let defaults = 35 + remaster::options();
     assert_eq!(s.config_page.restore_default_values(&mut ui), defaults);
     let requests = ui.requests.take().len();
     assert_eq!(requests, defaults, "the outward notification is unchanged");
@@ -517,10 +517,10 @@ fn dragging_the_volume_slider_updates_the_preference_store() {
 fn the_store_holds_the_thirty_four_attached_preferences_and_no_others() {
     let _ui = env();
     // ...and this client's own three options from another era, its interface, its performance
-    // panel, its two frame rate limits, Horizon's two status-bar options, the classic interface's
-    // six, the landscape detail texture and the renderer the next start comes up on beside them,
+    // panel, its two frame rate limits, Horizon's two status-bar options, its players of other
+    // worlds, the classic interface's six, the landscape detail texture and the renderer the next start comes up on beside them,
     // and the remaster's options where the build has them.
-    assert_eq!(store::len(), 51 + remaster::preferences());
+    assert_eq!(store::len(), 52 + remaster::preferences());
     assert!(store::is_registered("Render.LandscapeDetailTextures"));
     assert!(store::is_registered("Render.Renderer"));
     assert!(store::is_registered("Debug.PerformancePanel"));
@@ -582,7 +582,7 @@ fn the_config_page_is_where_the_other_tests_look_for_it() {
         !ui.node(page_el).expect("the page").region.flags.visible,
         "it starts hidden"
     );
-    assert_eq!(s.config_page.row_count(), 41 + remaster::box_rows());
+    assert_eq!(s.config_page.row_count(), 42 + remaster::box_rows());
 }
 
 /// Behaviour: presentation.settings.an-interface-shown-again-shows-the-store-as-it-is

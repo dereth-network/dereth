@@ -656,6 +656,7 @@ mod backdrop_vista;
 mod bulk_patch;
 mod found_as_drawn;
 mod login_tunnel;
+mod other_worlds;
 mod patch_rebuild;
 mod places_learned;
 mod position_hold;

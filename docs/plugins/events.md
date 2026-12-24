@@ -63,6 +63,11 @@ are not changes, and the objects the world holds then are not announced (no `wor
 for them; they are there to read). An object that arrives in a later frame is announced, even one
 of the login's own.
 
+What the player chooses not to see goes as an object that leaves the world does. When Dereth's
+Players of Other Worlds option turns to Hidden, each player of another world and what they hold is
+told by `world.object_removed`, and nothing more is told of them; shown again, each is told by
+`world.object_created`.
+
 The selection goes with its object. When the selected object leaves the world (it is destroyed,
 or the server takes it away), nothing is selected any more, as the game's own client clears its
 selection then: the frame that tells its `world.object_removed` then tells

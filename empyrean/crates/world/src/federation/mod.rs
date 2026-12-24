@@ -32,6 +32,10 @@
 //!   in a Discord mirror of a room, as that character; the world says it under the room's own
 //!   rules, marked as said there, or answers why not ([`say`]).
 //!
+//! - **Phasing.** Where the operator turns it on, the characters of other phasing worlds who stand
+//!   where this world's players stand are shown here as phantoms, untouchable, and this world's
+//!   characters there ([`phase`]).
+//!
 //! Every remote line passes the network's text rules first ([`dereth_network_protocol::text`]).
 //!
 //! The link itself (the WebSocket to the hub) is the host's: the server binary runs it on a thread
@@ -47,6 +51,7 @@
 pub mod commands;
 pub mod directory;
 pub mod persons;
+pub mod phase;
 pub mod reach;
 mod rooms;
 mod say;
@@ -57,6 +62,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
 use dereth_network_protocol::limits::{Bucket, Limits, Rate};
+use dereth_network_protocol::phase::LINK_ROOM;
 use dereth_network_protocol::standin::StandIns;
 use dereth_network_protocol::wire::{GLOBAL_ROOM, PROTOCOL};
 use dereth_network_protocol::{Address, CharacterSettings, Message, WorldInfo};
@@ -69,6 +75,7 @@ use crate::World;
 
 pub use dereth_network_protocol::address::looks_remote;
 pub use directory::{deleted, renamed};
+pub use phase::PhasingSettings;
 pub use rooms::{
     chat_rooms_in_use, global_slot, mirrored_slots, network_room, room_open, room_said, KeptRooms,
     UNCARRIED_SECS,
@@ -237,7 +244,7 @@ const WATCHES: &str = "@watch";
 pub(crate) const NOT_ON: &str = "You are not on the Dereth Network. Type @dn on to join it.";
 
 /// The settings `[federation]` gives.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct FederationSettings {
     /// The network is on for this world.
     pub enabled: bool,
@@ -256,6 +263,9 @@ pub struct FederationSettings {
     pub websocket_url: Option<String>,
     /// Its status document, when it serves one at an address it names.
     pub status_url: Option<String>,
+    /// Phasing: whether the world shows its players the players of other worlds where they stand,
+    /// and how ([`phase`]).
+    pub phasing: PhasingSettings,
 }
 
 /// One character's network record: whether it is on the network, its remote friends and squelches.
@@ -293,6 +303,19 @@ pub struct CharacterRecord {
     /// a character on the network and linked ([`reach`]); none for one that has not left since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub away_squelches: Option<LocalSquelches>,
+    /// The character has been told that players of other worlds see and hear it where it stands
+    /// ([`commands::PHASED_ON`]): it is shown to none before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phase_told: bool,
+}
+
+impl CharacterRecord {
+    /// Whether the character squelches the one of `world` whose identity key is `key`: it, or its
+    /// whole world.
+    #[must_use]
+    pub fn squelches(&self, world: &str, key: &str) -> bool {
+        self.squelched.contains_key(key) || self.squelched_worlds.contains(world)
+    }
 }
 
 /// The tell squelches a character had of its own world's characters as it last left the world:
@@ -344,6 +367,15 @@ pub struct NetworkStore {
     /// ([`rooms`]); none until a hub has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rooms: Option<KeptRooms>,
+    /// The operator switched phasing off (`/dn admin phase off`), whatever the settings say.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phasing_off: bool,
+    /// The stand-in ids only phasing has given, to characters it was the first to name, that no
+    /// tell, friend, squelch or line has named since: a request naming one is answered only for a
+    /// player who was shown it ([`stand_in_asked`]), so that nobody learns who of other worlds
+    /// stands near the players of this world.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub phantom_only: BTreeSet<u32>,
 }
 
 /// Where the link is.
@@ -558,6 +590,9 @@ enum Sends {
     Tells,
     RoomLines,
     ChannelRequests,
+    /// A friend or a squelch that gives a remote character its first stand-in id: ids are never
+    /// given again, so a player who adds and removes without end would use up the block.
+    NewNames,
 }
 
 /// The network's state on the world.
@@ -614,6 +649,8 @@ pub struct FederationState {
     presence_due: BTreeSet<(u32, String)>,
     /// When each stand-in id was last used (given, shown or named), this run.
     stand_ins_used: HashMap<u32, f64>,
+    /// When the log may say again that every stand-in id has been given.
+    used_up_log_at: f64,
     next_reclaim: f64,
     /// Remote watchers of each local character, by character id.
     watchers: HashMap<u32, BTreeMap<String, Address>>,
@@ -646,6 +683,9 @@ pub struct FederationState {
     pending_persons: HashMap<String, persons::PendingPerson>,
     /// The directory's listings: what is due, what is on the link, and their paces.
     directory: directory::DirectoryState,
+    /// Phasing: this world's characters as the hub was told of them, and the phantoms of other
+    /// worlds' ([`phase`]).
+    pub phase: phase::Phasing,
 }
 
 /// The answer to a challenge the hub sent this world's game port while a `/dn verify` waits: the
@@ -695,6 +735,7 @@ impl Default for FederationState {
             presence: HashMap::new(),
             presence_due: BTreeSet::new(),
             stand_ins_used: HashMap::new(),
+            used_up_log_at: 0.0,
             next_reclaim: 0.0,
             watchers: HashMap::new(),
             new_stand_ins: HashMap::new(),
@@ -712,6 +753,7 @@ impl Default for FederationState {
             persons: HashMap::new(),
             pending_persons: HashMap::new(),
             directory: directory::DirectoryState::default(),
+            phase: phase::Phasing::default(),
         }
     }
 }
@@ -888,7 +930,7 @@ fn may_send(w: &mut World, player: ObjectGuid, kind: Sends) -> bool {
     let t = now(w);
     let f = &mut w.federation;
     let rate = match kind {
-        Sends::Tells | Sends::ChannelRequests => f.limits.tells_per_character,
+        Sends::Tells | Sends::ChannelRequests | Sends::NewNames => f.limits.tells_per_character,
         Sends::RoomLines => f.limits.room_lines_per_character,
     };
     f.sends
@@ -961,27 +1003,101 @@ fn is_on(w: &World, character: u32) -> bool {
 fn stand_in(w: &mut World, who: &Address) -> Option<u32> {
     let t = now(w);
     let f = &mut w.federation;
-    let unchanged = f.store.stand_ins.get(who).filter(|&id| {
-        f.store
-            .stand_ins
-            .who(id)
-            .is_some_and(|a| a.to_string() == who.to_string())
-    });
-    let id = match unchanged {
-        Some(id) => Some(id),
-        None => {
-            let id = Arc::make_mut(&mut f.store.stand_ins).id_for(who).ok();
-            f.dirty = true;
-            id
+    let current = f.store.stand_ins.get(who);
+    let id = if current.is_some_and(|id| f.store.phantom_only.contains(&id)) {
+        // A name meets an id only phasing has given: the character gets one of its own, so that the
+        // id it was shown under tells nobody when that was; that one stays its phantom's.
+        f.dirty = true;
+        Arc::make_mut(&mut f.store.stand_ins).renew(who).ok()
+    } else {
+        let unchanged = current.filter(|&id| {
+            f.store
+                .stand_ins
+                .who(id)
+                .is_some_and(|a| a.to_string() == who.to_string())
+        });
+        match unchanged {
+            Some(id) => Some(id),
+            None => {
+                f.dirty = true;
+                Arc::make_mut(&mut f.store.stand_ins).id_for(who).ok()
+            }
         }
     };
     match id {
         Some(id) => {
             f.stand_ins_used.insert(id, t);
         }
-        None => log::warn!("Dereth Network: every stand-in id has been given; {who} is not shown"),
+        None => stand_ins_used_up(f, t),
     }
     id
+}
+
+/// [`stand_in`], for a character phasing shows: its id, or one given now that only phasing has
+/// given ([`NetworkStore::phantom_only`]) until a name meets it.
+fn stand_in_shown(w: &mut World, who: &Address) -> Option<u32> {
+    let t = now(w);
+    let f = &mut w.federation;
+    let named = f
+        .store
+        .stand_ins
+        .get(who)
+        .is_some_and(|id| !f.store.phantom_only.contains(&id));
+    let id = match f.store.stand_ins.get(who) {
+        Some(id) => {
+            if f.store.stand_ins.who(id).map(Address::to_string) != Some(who.to_string()) {
+                // Spelled with other capitals: the display follows, the id stays.
+                f.dirty = true;
+                let _ = Arc::make_mut(&mut f.store.stand_ins).id_for(who);
+            }
+            Some(id)
+        }
+        None => {
+            f.dirty = true;
+            let id = Arc::make_mut(&mut f.store.stand_ins).id_for(who).ok();
+            if let Some(id) = id {
+                f.store.phantom_only.insert(id);
+            }
+            id
+        }
+    };
+    match id {
+        // A sighting keeps alive only an id only phasing has given: a named one lives by its names,
+        // so that whether it outlasts a quiet day tells nobody whether its character was seen here.
+        Some(id) if !named => {
+            f.stand_ins_used.insert(id, t);
+        }
+        Some(_) => {}
+        None => stand_ins_used_up(f, t),
+    }
+    id
+}
+
+/// Every stand-in id has been given: nobody new of other worlds is shown or heard, which the log
+/// says at most once a minute, naming nobody.
+fn stand_ins_used_up(f: &mut FederationState, t: f64) {
+    if t >= f.used_up_log_at {
+        f.used_up_log_at = t + 60.0;
+        log::warn!(
+            "Dereth Network: every stand-in id has been given; nobody new of other worlds is shown or heard"
+        );
+    }
+}
+
+/// Whether `player` may name `who` in a friend or a squelch now: one that would give it its first
+/// stand-in id is held to the pace of [`Sends::NewNames`], and told so.
+fn may_name(w: &mut World, player: ObjectGuid, who: &Address) -> bool {
+    // An id only phasing has given is renewed by the name, and so is as new as none.
+    let store = &w.federation.store;
+    let kept = store
+        .stand_ins
+        .get(who)
+        .is_some_and(|id| !store.phantom_only.contains(&id));
+    if kept || may_send(w, player, Sends::NewNames) {
+        return true;
+    }
+    tell_player(w, player, tells::TOO_QUICKLY);
+    false
 }
 
 /// The identity a stand-in id stands for, marked used now.
@@ -990,6 +1106,19 @@ fn stand_in_for(w: &mut World, id: u32) -> Option<Address> {
     let t = now(w);
     w.federation.stand_ins_used.insert(id, t);
     Some(who)
+}
+
+/// [`stand_in_for`], for a request of `player`'s naming `id`: none for an id only phasing gave, of a
+/// phantom its client was never shown, as for an id that names nobody.
+fn stand_in_asked(w: &mut World, player: ObjectGuid, id: u32) -> Option<Address> {
+    // A phantom the player's client holds is its character, though the table forgot its id.
+    if let Some(who) = phase::held_character(w, player.full(), id) {
+        return Some(who);
+    }
+    if w.federation.store.phantom_only.contains(&id) && !phase::was_shown(w, player.full(), id) {
+        return None;
+    }
+    stand_in_for(w, id)
 }
 
 /// Forgets the identities of stand-in ids no record names and nobody has used for
@@ -1005,7 +1134,8 @@ fn reclaim_stand_ins(w: &mut World, t: f64) {
         .collect();
     let mut idle: Vec<(f64, u32)> = Vec::new();
     for (id, who) in f.store.stand_ins.iter() {
-        if named.contains(&who.key()) {
+        // A record keeps the id its character has now, not one it had before a name renewed it.
+        if named.contains(&who.key()) && f.store.stand_ins.get(who) == Some(id) {
             continue;
         }
         // An id from before this run is counted as used when the run began.
@@ -1027,6 +1157,7 @@ fn reclaim_stand_ins(w: &mut World, t: f64) {
     for id in &forget {
         table.forget(*id);
         f.stand_ins_used.remove(id);
+        f.store.phantom_only.remove(id);
     }
     f.dirty = true;
     log::debug!(
@@ -1049,8 +1180,14 @@ enum NotShown {
 /// within [`NEW_STAND_INS_PER_WORLD`].
 fn remote_stand_in(w: &mut World, who: &Address) -> Result<u32, NotShown> {
     if let Some(id) = w.federation.store.stand_ins.get(who) {
-        // The spelling as last written is what a reply or a row shows.
-        return Ok(stand_in(w, who).unwrap_or(id));
+        // The spelling as last written is what a reply or a row shows; an id only phasing has
+        // given is renewed, and with none left to give is not used for a line.
+        let phantom_only = w.federation.store.phantom_only.contains(&id);
+        return match stand_in(w, who) {
+            Some(id) => Ok(id),
+            None if phantom_only => Err(NotShown::Exhausted),
+            None => Ok(id),
+        };
     }
     let t = now(w);
     let room = w
@@ -1102,8 +1239,13 @@ pub fn given_name<'a>(w: &World, name: &'a str) -> &'a str {
 
 /// Whether the operator blocks `who` (the character, or its whole world).
 fn blocked(w: &World, who: &Address) -> bool {
+    blocks(w, who.world(), &who.key())
+}
+
+/// [`blocked`], for the character of `world` whose identity key is `key`.
+fn blocks(w: &World, world: &str, key: &str) -> bool {
     let b = &w.federation.store.blocked;
-    b.contains(who.world()) || b.contains(&who.key())
+    b.contains(world) || b.contains(key)
 }
 
 /// The `/dn verify` requests for the host to send, oldest first.
@@ -1206,6 +1348,7 @@ pub fn on_link_down(w: &mut World) {
     }
     log::info!("Dereth Network: the link to the hub is down");
     directory::link_down(w);
+    phase::link_down(w);
     let worlds: Vec<String> = w.federation.worlds.keys().cloned().collect();
     for slug in worlds {
         social::world_gone(w, &slug);
@@ -1224,13 +1367,16 @@ pub fn on_link_down(w: &mut World) {
 /// is never dropped at the hub). This world's own tells, room lines and channel requests go first,
 /// then the answers it owes other worlds (a world at a time in turn), then watches and presence
 /// answers, so no number of the later can hold up the earlier; the directory's listings take what
-/// the pace leaves.
+/// the pace leaves. Phasing's frames go after everything else, at a pace of their own, and only
+/// while the link is not behind: `unsent` is how many bytes given to it still wait to be written.
 #[must_use]
-pub fn take_frames(w: &mut World) -> Vec<String> {
+pub fn take_frames(w: &mut World, unsent: usize) -> Vec<String> {
     let t = now(w);
     let mut out = take_link_frames(w, t);
     if w.federation.link == LinkState::Up {
         directory::take(w, t, &mut out);
+        let waiting = unsent + out.iter().map(String::len).sum::<usize>();
+        phase::take(w, t, LINK_ROOM.saturating_sub(waiting), &mut out);
     }
     out
 }
@@ -1330,11 +1476,15 @@ fn settle_in_flight(f: &mut FederationState) {
     });
 }
 
-/// One frame from the hub: a link message, or one of the directory's, the reach, the say or the
-/// rooms messages, families of their own.
+/// One frame from the hub: a link message, or one of the directory's, the reach, the say, the phase
+/// or the rooms messages, families of their own.
 pub fn on_link_frame(w: &mut World, text: &str) {
     use dereth_network_protocol::wire::WireError;
     let skipped = |e: WireError| log::debug!("Dereth Network: skipped a frame from the hub: {e}");
+    // Phasing's are the most by far, and are told at a glance.
+    if dereth_network_protocol::phase::is_phase(text) {
+        return phase::on_frame(w, text);
+    }
     match Message::from_json(text) {
         Ok(m) => return on_message(w, m),
         Err(WireError::Unknown(_)) => {}
@@ -1416,6 +1566,7 @@ fn on_message(w: &mut World, m: Message) {
             }
             persons::watch_everyone(w);
             directory::welcomed(w);
+            phase::welcomed(w);
         }
         Message::World(info) => {
             let online = info.online;
@@ -1426,6 +1577,7 @@ fn on_message(w: &mut World, m: Message) {
                 social::watch_everyone(w, Some(&slug));
             } else if !online {
                 social::world_gone(w, &slug);
+                phase::world_gone(w, &slug);
             }
         }
         Message::Watch { owner, target, on } => social::on_watch(w, owner, &target, on),
@@ -1564,6 +1716,7 @@ pub fn tick(w: &mut World) {
     w.federation.chatter.settle(t);
     social::show_due(w, t);
     directory::tick(w);
+    phase::tick(w);
     if t >= w.federation.next_reclaim {
         w.federation.next_reclaim = t + RECLAIM_EVERY_SECS;
         reclaim_stand_ins(w, t);

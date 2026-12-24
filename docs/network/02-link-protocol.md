@@ -4,11 +4,12 @@ Provenance: **network specification**.
 
 One implementation: `network/protocol/src/wire.rs` (the messages), `directory.rs` (the
 directory's messages, section 7), `reach.rs` (the reach messages, section 8), `say.rs` (the say
-messages, section 9), `rooms.rs` (the rooms messages, section 10) and `limits.rs`, with the hub's
-side in `network/hub/src/core.rs` and a world's end of the connection (the WebSocket, its
-keep-alive and reconnects) in `network/link`. The vectors in
-`network/conformance/vectors/messages.json`, `directory.json`, `reach.json`, `say.json` and
-`rooms.json` give a frame of every message, with the values its fields must read as.
+messages, section 9), `rooms.rs` (the rooms messages, section 10), `phase.rs` (the phase messages,
+section 11) and `limits.rs`, with the hub's side in `network/hub/src/core.rs` and `phase.rs`, and a
+world's end of the connection (the WebSocket, its keep-alive and reconnects) in `network/link`.
+The vectors in `network/conformance/vectors/messages.json`, `directory.json`, `reach.json`,
+`say.json`, `rooms.json` and `phase.json` give a frame of every message, with the values its
+fields must read as.
 
 ## 1. Transport and authentication
 
@@ -32,8 +33,9 @@ keep-alive and reconnects) in `network/link`. The vectors in
   message carries it. The hub routes by an address's world half alone, never by game: `welcome`'s
   `worlds` and `world` name the linked worlds of every game, and a tell, a watch or a presence
   between worlds of two games goes exactly as between worlds of one. A world that does not serve
-  a family of messages (the directory's, reach, say, rooms: sections 7 to 10) skips them, as it
-  skips any type it does not know.
+  a family of messages (the directory's, reach, say, rooms, phasing: sections 7 to 11) skips them,
+  as it skips any type it does not know. Phasing alone keeps to one game: a world is shown the
+  places of another world's characters only when both run the same game (section 11).
 - **Frames.** One JSON object per text frame, at most 16 KiB, either way: the hub never sends a
   longer one (it names the worlds in `welcome` only as far as they fit, and cuts a channel's member
   list to fit; everything else it hands on it read within the field rules below, which keep every
@@ -88,6 +90,12 @@ its own characters. A message whose own-world field names another world is refus
 | `say.result` | world → hub | `id`, `outcome`, `reason`? | `said`, or `refused` and why |
 | `rooms` | hub → world | `id`?, `global`?, `mirrored` | the world's rooms: which of its own rooms carries the Global room (`off`: none; left out: the hub holds none for the world), and those the hub mirrors into Discord for it; `id`: the `rooms.global` it answers (section 10) |
 | `rooms.global` | world → hub | `id`, `room`, `seed`? | carry the Global room in `room` (`general`, `trade`, `lfg`, `roleplay`, or `off`) from now on; `seed`: only while the hub holds none for the world (section 10) |
+| `phase.view` | world → hub | `blocks`, `blocked`?, `off`? | the blocks of the map its phased characters can see, and the worlds its operator keeps apart from it (section 11) |
+| `phase.watched` | hub → world | `blocks`, `worlds`? | the blocks of its view that another phasing world views too, where its characters would be seen, and which worlds it sees |
+| `phase.look` | world → hub → world | `looks` [{`who`, `setup`, `motion_table`, ...}] | how characters look |
+| `phase.held` | world → hub → world | `held` [{`who`, `items`}] | what characters hold |
+| `phase.state` | world → hub → world | `states` [{`who`, `cell`, `x`, `y`, `z`, `heading`, `motion`, `actions`?}] | where characters stand, and how they move |
+| `phase.gone` | world → hub → world | `who` | characters no longer seen |
 | `error` | either | `code` (`identity`, `order`, `protocol`, `malformed`), `message` | the other side broke the protocol |
 
 An example tell, and its answer:
@@ -235,6 +243,9 @@ have).
 - **A rooms request** (`rooms.global`, section 10) is answered by the hub at once with the world's
   rooms. Neither side queues one: a world whose link is down sends none, and one a lost link took is
   not sent again (a seed goes again on the next link, while the hub still holds no room).
+- **Phasing** (section 11) is neither answered nor queued: a world whose link is down sends
+  none of it, and after its next `welcome` sends its view again, then its characters' looks and
+  states as its watched blocks call for them.
 - **A listing** is answered by the hub at once. It is not queued with the rest: a world keeps,
   for each listed character, whether the hub has taken its latest profile, and for a character
   taken out, the `listing` that says so, and sends them when its link is back (section 7).
@@ -284,6 +295,7 @@ other world under that world's share.
 | `messages_per_world` | rate | required |
 | `room_lines_per_world` | rate | optional: a burst of 10, one a second |
 | `tells_per_recipient` | rate | optional: a burst of 20, one a second |
+| `phase_per_world` | rate | optional: a burst of 40, then 10 a second: the phase messages a world sends, and those it is sent (section 11) |
 | `pair_burst` | integer | required |
 | `pair_window_secs`, `pair_block_secs` | number | required |
 | `hold_secs` | number | required: the hub's hold for a reconnecting world |
@@ -292,7 +304,8 @@ other world under that world's share.
 The listings' paces are this version's own and not in `welcome.limits`: a world paces its listings
 by the table's values. So is the pace of a world's `rooms.global` (section 10): a burst of 5, then
 one every 10 seconds; one over it changes nothing, and is answered with the world's rooms as they
-are.
+are. The phase messages (section 11) count against `phase_per_world` and the paces section 11 gives,
+never against `messages_per_world`.
 
 A field the reader does not know is ignored; a `welcome` without a required field is malformed.
 
@@ -623,3 +636,283 @@ know them never tells a world its rooms, and the world carries its own settings'
   and `room` one of `general`, `trade`, `lfg`, `roleplay` and `off`; `mirrored` a list of the first
   four, each at most once and never `global`'s room; `seed` true or false, and false when left out.
   Anything else is malformed. A field the reader does not know is ignored.
+
+## 11. Phasing
+
+A world whose operator turns phasing on shows its players the characters of other phasing worlds
+who stand where they stand, at the same place in this world: **phantoms**, which move and animate
+as their characters do, play the effects their worlds play on them and say what they say aloud,
+but cannot be touched ([03](03-world-behaviour.md) section 11). Its own characters are seen and
+heard in those worlds the same way. The hub carries where each phased character stands, how it
+looks, what its world shares of it and what it says aloud to the phasing worlds that say they view
+that place, and to no other ([05](05-hub.md) section 3). It takes a world's view on its word: a
+linked world could ask to see any place, so an operator who phases trusts every world of its phase
+group with where its characters stand and what they say aloud there. The eight messages are a family
+of their own: a world or a hub that does not know them skips them, as it skips any type it does not
+know, and carries on; a world that never sends a view is sent none of them, and a hub that does not
+know them carries none.
+
+```json
+{"type":"phase.view","blocks":[43187,43188,43189,43443,43444,43445,43699,43700,43701]}
+{"type":"phase.watched","blocks":[43444],"worlds":["coldeve","harvestgain"]}
+{"type":"phase.look","looks":[{"who":"Ann@frost","setup":33554433,"motion_table":150994945,
+ "sound_table":536870913,"effect_table":872415236,"palette":67108990,
+ "subpalettes":[{"id":67109565,"offset":24,"length":8}]}]}
+{"type":"phase.details","details":[{"who":"Ann@frost","level":126,"heritage":1,"gender":2,
+ "title":"the Bloodletter","face":{"eyes_texture":83890284,"nose_texture":83890304,
+ "mouth_texture":83890357,"eyes_palette":67110062,"hair_palette":67117016,"skin_palette":67109562}}]}
+{"type":"phase.held","held":[{"who":"Ann@frost","items":[{"location":1,"placement":1,
+ "setup":33558016,"palette":67108990,"subpalettes":[{"id":67111111,"offset":0,"length":0}],
+ "name":"Ebon Staff"}]}]}
+{"type":"phase.state","states":[{"who":"Ann@frost","cell":2847146009,"x":84.25,"y":12.5,"z":94.0,
+ "heading":270.0,"motion":{"stance":2147483709,"forward":1140850695,"forward_speed":2.9},
+ "grounded":true,"age":0.183}]}
+{"type":"phase.state","states":[{"who":"Ann@frost","cell":2847146009,"x":84.9,"y":12.5,"z":94.0,
+ "heading":270.0,"motion":{"stance":2147483709,"forward":1140850695,"forward_speed":2.9},
+ "grounded":false,"jump":[-8.7,0.0,6.25]}]}
+{"type":"phase.state","states":[{"who":"Ann@frost","cell":2847146009,"x":84.9,"y":12.5,"z":94.0,
+ "heading":270.0,"motion":{"stance":2147483709},"grounded":true,"effects":[{"script":138}]}]}
+{"type":"phase.say","who":"Ann@frost","how":"say","text":"evening all"}
+{"type":"phase.gone","who":["Ann@frost"]}
+{"type":"phase.view","blocks":[],"off":true}
+```
+
+- **Who is phased.** A world phases while its operator turns it on (Empyrean: `[federation]
+  phasing`; the ACE mod: `Phasing`). Every character of it on the network is phased unless its
+  player turns that off ([01](01-addresses-and-settings.md) section 2): a phased character sees and
+  hears the phantoms of other worlds, and is seen and heard as one in them. A character appearing
+  offline sees and hears them but is neither seen nor heard; a character off the network is never
+  phased ([03](03-world-behaviour.md) section 11).
+- **The view.** A phasing world sends `phase.view` after each `welcome`, and again whenever it
+  changes, at most once a second: the blocks its phased characters can see. A **block** is the high
+  half of a cell's number, 0 to 65,535 (the cell `0xA9B40019` is in the block `0xA9B4`, 43,444). A
+  character outdoors, or in a building, sees its own block and the eight around it, within the map;
+  one in a dungeon (a cell that sees nothing outdoors) sees its own block alone. `blocked` names the
+  worlds whose characters the world's operator blocks wholly ([03](03-world-behaviour.md) section
+  5): they see nothing of it, and it nothing of them. An empty view sees nothing. The hub applies a
+  view at once, or, within a second of the world's last, when the second is up, the latest that came
+  in it.
+- **A world that stops phasing** while its link stays up (its operator turns phasing off) says so
+  with `off` true, and no blocks. The hub takes it at once: the world's characters are gone for
+  every other, the world is handed nothing more, and what it was handed is forgotten; the world
+  takes its phantoms down itself. Its next view without `off` begins afresh, and is applied no sooner
+  than a second after. A world that stops and starts again before it could say so says it all the
+  same, before that view: it forgot what it was handed.
+- **Two worlds see each other** when both phase, both run the same game (a world's game is the
+  registry's, [05](05-hub.md) section 1), both are in one phase group (which the hub's operator
+  gives a world, [05](05-hub.md) section 1, and no world is told; with none given, all worlds are
+  in one), and neither's view names the other in `blocked`. The hub
+  tells each phasing world, in `phase.watched`, its **watched blocks**: the blocks of its own view
+  that a world which sees it views too, and in `worlds` which worlds those are that it sees and is
+  seen by now, for its operator to read. It tells it after its first view, and again whenever either
+  changes, at most once a second. It may go on naming a block for half a minute after the last
+  other world's view left it.
+- **The world publishes** its phased characters that stand in its watched blocks, and no others:
+  each one's look (`phase.look`) when it comes to stand in one, and again whenever it changes; what
+  the world shares of it (`phase.details`, below) after its look, when it shares anything, and again
+  whenever that changes; what it holds (`phase.held`, below) after its look, when it holds anything,
+  and again whenever that changes; its state (`phase.state`) at once after its look, then as it
+  changes, at least once every 10 seconds while nothing changes; and `phase.gone` when it stops: it
+  leaves the watched blocks, logs out, goes off the network, turns phasing off, appears offline, or
+  its own world stops drawing it for the players around it (hidden or cloaked).
+- **Put somewhere.** A character its world puts somewhere else (a portal, a recall, a lifestone, an
+  operator's teleport) is gone at once, though it stay in the same block. Nothing goes of it while
+  it is between places, and it is published anew, look first, once it stands where it arrived, so
+  that it vanishes in one place and appears in the other, as it does for the players around it, and
+  never glides between them.
+- **A `phase.gone` goes first.** What is said of a character after it went (a look, a state) goes
+  after its `phase.gone`, never instead of it.
+- **Again every minute.** A world sends each character's look, details and held items again once a
+  minute, whether or not they changed, each character at its own moment of the minute, so that one
+  lost on the way is made good. The hub hands on none that is as it was.
+- **When a state goes.** A state goes **at once** when the character's motion changes: it starts,
+  stops or turns, changes its stance, its speed or how it moves, begins an action, leaves the
+  ground (a jump) or lands; or when its world plays an effect or a sound on it. While its motion
+  moves it on the ground, a state goes once a second too (twice a second in a building or a dungeon,
+  where a client holds another's body back sooner), and at once when the character is not where
+  its last state has it by then: more than half a meter from there across the ground or more than 10
+  degrees from the way it would face, that state carried on by its motion as the worlds that show it
+  reckon ([03](03-world-behaviour.md) section 11), or gone into a building or out of one. While it
+  is in the air, a state goes once a second, in a building too. While its motion moves it nowhere, a
+  state that changes only where it stands goes at most twice a second, and
+  only when it moved more than 0.05 meters or turned more than half a degree since the last state sent
+  (less is no change). All of one character's states together go at most five a second: one that would
+  go sooner waits for its moment, and a later state that takes its place takes in what it began (its
+  actions, effects and sounds, the latest within the bounds, and its jump while it is still in the
+  air: one that has landed again is over), so that nothing a character begins is lost to the pace.
+- **A jump** goes in the state of the moment the character leaves the ground, at the place it
+  left from: `grounded` false, and `jump` its velocity as it leaves, east, north and up, as its
+  world keeps it. The states while it is in the air say `grounded` false; the first once its client
+  says it stands on the ground again says `grounded` true, at that place (when its client says
+  nothing of it, its world lands it once the jump's time is up, [03](03-world-behaviour.md)
+  section 11).
+- **A character that runs against something** goes nowhere, though its motion says it moves: a
+  receiving world, whose walls may stand elsewhere, would move its phantom on without it. So one
+  that its motion moves on the ground, but that came less than a third of the way that motion carries
+  it over the last half second (the last second and a half, where its world knows only what its client
+  reports of its place), is published as standing, in its stance and turning as it turns, until it
+  comes half of that way again.
+- **Local lines.** What a phased, seen character says where it stands (aloud, as a text emote or as
+  a soul emote) goes to the hub as `phase.say` while it stands in a watched block, under the
+  world's own rules for its local chat (a gagged character says nothing), as its own players hear
+  it: the text as the character said it, at most 255 characters (the longest line the final
+  client's chat entry takes; a world cuts a longer one). A soul emote's animation goes in its state,
+  as any action does. One character says ten lines at once, then one every 2 seconds, and one
+  world's characters together 40 at once, then 10 a second: the sending world, the hub and the
+  receiving world each hold them to both, and one over either goes nowhere. A world keeps at most 50
+  lines waiting to go to the hub, and the hub 200 waiting for each world; past either, the oldest
+  goes nowhere.
+- **The hub hands on** each state to every world that sees the character's world and views the
+  block it stands in, the character's latest look first, once, then what its world shares of it
+  and what it holds, and each again whenever it changes. It hands each local line, as the world
+  sent it, to every
+  world it has handed the character's look to, and to no other. A state goes on as old as its place
+  is when it goes: the hub adds the time it held it (waiting for the pace, or kept as the
+  character's latest for a world handed it later) to its `age`. A state handed to a world later
+  than the moment it was sent (a world that comes to view the block, or one handed the character's
+  new look) begins nothing: its actions, effects, sounds and jump went with the state that began
+  them. A character it handed a world is gone for that world (`phase.gone`) when the
+  world no longer
+  views its block, when its own world says it is gone, or when its world has said nothing of it for
+  30 seconds. One the hub has sent a world nothing of for 25 seconds, though it still shows it, goes
+  again look first, since the world may have forgotten it. A world whose link goes takes its
+  characters, and their lines not yet handed on, with
+  it: the others hear `world {online: false}` (section 3), and no `phase.gone`. A world may be
+  handed only some of the characters in its view (the hub hands at most 50 standing in one block and
+  2,000 in all, [05](05-hub.md) section 3), and must not take what it is handed for everything there.
+- **The receiving world** shows each character it is handed as a phantom ([03](03-world-behaviour.md)
+  section 11) until the hub says it is gone, its world goes offline, the world's own link goes, or
+  it has heard nothing of it for 60 seconds.
+- **Pace.** A world's states are held to `welcome.limits.phase_per_world`, a burst of 40 messages,
+  then 10 a second, unless the hub's operator lowers it; its looks, details and held items together
+  to the same number a second, with a burst of 200, so that a world that comes up loses none. One
+  over its pace goes nowhere. A view (which waits for its second, above) and a `phase.gone` are held
+  to neither, a `phase.say` to the lines' own (above), and none of them, whatever it is, to
+  `messages_per_world`. The hub hands a world its phase messages, but the local lines, at
+  `phase_per_world` too, and two states of one character no closer together than 0.15 seconds: the
+  later waits (a world sends them a fifth of a second apart at least; the hub's spacing is a little
+  shorter, so that one that came a little late on the way is not held back). What one character's
+  states begin, its actions, effects and sounds together, the hub hands on 30 at once, then 10 a
+  second, and leaves out what is past that; its look, what its world shares of it and what it holds
+  each go to one world 3 times at once, then once a second, the latest as its time comes. A character
+  that went from a world by its own doing or its world's (its world said it went, it moved out of that
+  world's view or gave up its place there to another, [05](05-hub.md) section 3, or its world stopped
+  phasing, blocked that world, changed its game or lost its link) is handed to that world anew no more
+  than twice at once and then once every five seconds (what that world's own view takes away, or the
+  hub operator's change of either world's phase group, is no such going), and what it begins and says
+  is held to the paces it left for a minute after it went, though
+  its world's link went and came back meanwhile, so that no world makes its phantoms blink elsewhere,
+  or speak or play effects past their paces, by going and coming back. A pace the operator changes
+  holds at once for what the hub hands a world, and for what
+  a world sends from its next `welcome` on.
+- **After everything else.** On both ends of a link phase messages go after everything else that
+  waits for it, the local lines ahead of the rest of them, and only while fewer than 64 KiB wait to be
+  written: the rest waits where it is, so that a tell never waits behind more of them than that and
+  what the operating system holds on the way (its own buffers, which neither end counts), and a
+  link that falls behind carries only the latest state of each character once it catches up, with what
+  the states it replaced began, the latest within the bounds. A line that has waited 10 seconds goes
+  nowhere.
+- **Numbers are rounded** where a world makes its state: a place and a jump to the millimeter, a
+  heading to a hundredth of a degree, a speed to four places, an intensity and a volume to three.
+  Finer than that nobody sees, and every digit goes to every world that watches.
+- **Only the hub tells**: a `phase.watched` from a world is `error {code: "malformed"}`; a
+  `phase.view` a hub sends a world is ignored. A message naming another world's character is
+  `error {code: "identity"}`, and none of it goes anywhere.
+- **Commands and ids are the final client's.** A state's commands, effect types and sound types are
+  the final client's numbers (June 2015), whatever the world's files: a world whose files number
+  them otherwise turns them into those before it sends and back after it reads, and leaves out one
+  it has no counterpart for. A look's ids are its world's dat files; the receiving world shows only
+  those its own files have ([03](03-world-behaviour.md) section 11). An effect or a sound names a
+  type, which the receiving world plays through the phantom's own table of physics effects or sound
+  table, as the look names them.
+
+A **state**:
+
+| field | holds | bounds |
+|---|---|---|
+| `who` | the character | a character, never a channel |
+| `cell` | the cell it stands in, as the game numbers cells: its block in the high half, the cell within the block in the low | the low half `0x0001` to `0x0040` (outdoors) or `0x0100` to `0xFFFD` (indoors) |
+| `x`, `y`, `z` | its place in the block, in meters from the block's corner, east, north and up, as the game keeps a position within its block: where its world has it, or its client last said it stands ([03](03-world-behaviour.md) section 11) | finite, at most 10,000 either way |
+| `heading` | the way it faces there, in degrees clockwise from north, as the game's own heading | at least 0, below 360 |
+| `motion` | `{stance, forward?, forward_speed?, side?, side_speed?, turn?, turn_speed?}`: its stance, and the command it moves by forward, to the side and turning, each with its speed, as the game keeps a moving character's motion, and as its world last showed it to the players around it: a gesture played for its length (a cast's) is its forward command, and a one-shot motion goes in `actions`, never also in `motion`. A command left out is none (forward: standing), a speed left out is 1 | commands 1 to 4,294,967,295; speeds finite, at most 100 either way |
+| `actions` | `[{command, speed?}]`: the one-shot motions it began since its last state (an emote, a wave), oldest first | at most 8; as `motion`'s |
+| `grounded` | whether it stands on the ground: false while it is in the air, a jump or a fall, as its client says, until its client says it stands again | true or false; true when left out |
+| `jump` | `[x, y, z]`: the velocity it left the ground with, when it jumped since its last state, in meters a second east, north and up, as the game keeps a moving object's velocity; the latest when it jumped more than once | each finite, at most 20 either way (a world clamps its character's velocity to that) |
+| `effects` | `[{script, intensity?}]`: the effects its world played on it since its last state (a level gained, a spell cast, a portal taken), oldest first: each one of the game's effect types, which the character's table of physics effects resolves to a script, and its intensity (1 when left out) | at most 8; `script` 1 to 4,294,967,295; `intensity` finite, at most 100 either way |
+| `sounds` | `[{sound, volume?}]`: the sounds its world played on it since its last state apart from its effects and motions (a weapon wielded, a hit taken), oldest first: each one of the game's sound types, which its sound table resolves, and its volume (1 when left out) | at most 8; `sound` 1 to 4,294,967,295; `volume` as `intensity` |
+| `age` | how long ago it stood there (the place and heading above), in seconds, as its world counts time when it sends the state, and the time the hub held the state added: a character that moves has gone on since, by its motion ([03](03-world-behaviour.md) section 11). The two worlds' clocks never need to agree | finite, 0 to 60; 0 when left out (a world that predates it) or `null`; written to the millisecond, and only when above 0 |
+
+A **look**:
+
+| field | holds | bounds |
+|---|---|---|
+| `who` | the character | a character, never a channel |
+| `setup`, `motion_table` | its setup and its motion table | ids of their kinds (below) |
+| `sound_table`, `effect_table`, `palette` | its sound table, its table of physics effects and its base palette, those it has | ids of their kinds |
+| `subpalettes` | `[{id, offset, length}]`: the ranges of its palette replaced, `offset` and `length` as the wire bytes of the game's object description write them (eights of entries; a length of 0 is 256 eights) | at most 64; `offset` and `length` 0 to 255 |
+| `textures` | `[{part, old, new}]`: a part's texture replaced by another | at most 128; `part` 0 to 255 |
+| `parts` | `[{part, id}]`: a part's model replaced | at most 64; `part` 0 to 255 |
+| `scale` | its scale, when it is not 1 | 0.01 to 100 |
+
+- **Ids** name the dat files of the character's world, each of the kind its field names by its high
+  byte: a model `0x01`, a setup `0x02`, a palette `0x04` (the base palette and a subpalette), a
+  texture `0x05`, a motion table `0x09`, a sound table `0x20`, a table of physics effects `0x34`. The
+  kind's bare base (`0x02000000`) is no id.
+
+A character's **details**, what its world shares of it for a player who examines its phantom
+([03](03-world-behaviour.md) section 11), each left out when the world does not share it; the
+directory shows the same of a character on the network, but its face
+([01](01-addresses-and-settings.md) section 2):
+
+| field | holds | bounds |
+|---|---|---|
+| `who` | the character | a character, never a channel |
+| `level` | its level | 1 to 100,000 |
+| `heritage` | its heritage group, as the game numbers them, 1 (Aluvian) to 13 | 1 to 13 |
+| `gender` | 1, male, or 2, female | 1 or 2 |
+| `title` | the title it shows | as a profile's title (section 7): 1 to 64 characters, no hidden character, no `<` or `>`, no white space at either end |
+| `face` | `{eyes_texture, nose_texture, mouth_texture, eyes_palette, hair_palette, skin_palette}`: its face, as the game keeps a character's: the textures of its eyes, nose and mouth and the palettes of its eyes, hair and skin, each an id of its world's dat files; sent only whole, when its world knows all six | the three textures each a texture's id (`0x05`), the three palettes each a palette's (`0x04`); all six or none |
+
+- **A face** goes whole or not at all: a world that knows only some of a character's six leaves
+  it out. A world that predates `face` sends none, and its phantoms are examined without one; a
+  hub that predates it hands details on without it.
+
+What a character **holds** (`phase.held`): the weapon, wand, shield or other items its world
+draws on it, each an object of its own in the game, held at one of the character's holding places
+in a placement frame, which moves with the part that holds it. A world sends what a character holds
+after its look, when it holds anything, and again whenever that changes (an item wielded or put
+away), with no items once it holds nothing. The receiving world shows each item its own files have
+the setup of as an object its phantom holds, under an id of the block
+[01](01-addresses-and-settings.md) section 4 keeps for them ([03](03-world-behaviour.md) section
+11); a world that does not know `phase.held` shows none, and one that never sends it shows its
+characters holding nothing.
+
+| field | holds | bounds |
+|---|---|---|
+| `who` | the character | a character, never a channel |
+| `items` | `[{location, placement, setup, ...}]`: what it holds, as its world shows it held; empty when it holds nothing | 0 to 4, each `location` at most once |
+| `location` | where on the character it is held, as the game numbers holding places: 1 the right hand, 2 the left hand, 3 a shield, 8 a left-hand weapon, ... | 1 to 9 |
+| `placement` | how it is held there, as the game numbers placement frames: 1 the right hand in combat, 3 the left hand, 6 a shield, ... | 0 to 1,000 |
+| `setup` | its setup | a setup's id |
+| `palette`, `subpalettes`, `textures`, `parts` | its base palette and the changes to it, as a look names them, those it has | as a look's; at most 16 subpalettes, 16 textures and 8 parts |
+| `scale` | its scale, when it is not 1 | 0.01 to 100 |
+| `translucency` | how translucent it is drawn, when it is at all | above 0, at most 1 |
+| `name` | its name | as a profile's title (section 7): 1 to 64 characters, no hidden character, no `<` or `>`, no white space at either end |
+
+A **local line** (`phase.say`):
+
+| field | holds | bounds |
+|---|---|---|
+| `who` | the character that said it | a character, never a channel |
+| `how` | `say` (aloud), `emote` (a text emote: what the character does, after its name) or `soul_emote` (an emote that goes with an animation) | one of the three |
+| `text` | the line, as the character said it | 1 to 255 characters |
+
+- **Field rules**: `blocks` at most 2,000 blocks, each at most once; `blocked` and `worlds` at most
+  200 network slugs, each at most once; `states`, `looks`, `details`, `held` and `who` 1 to 100
+  entries each, a character at most once in one message. A state, a look, a character's details or
+  what it holds with a value out of its bounds above is **left out**, and the rest of its message
+  stands; a message with none left, and anything else out of these rules, is malformed, and the
+  whole message with it. A world sends no entry out of its bounds. A field the reader does not know
+  is ignored, and so is a jump on a state that stands. The largest look, details or held entry these
+  bounds allow fits one frame, and a world puts as many looks, details, held entries, states or
+  characters gone in one message as fit.

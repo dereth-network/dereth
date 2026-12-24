@@ -18,7 +18,7 @@ use empyrean_entity::ObjectGuid;
 
 use super::{
     blocked, enabled, fresh_id, is_on, may_owe, may_receive, may_send, own_address,
-    remote_stand_in, send, send_answer, stand_in_for, tell_player, too_new, LinkState, NotShown,
+    remote_stand_in, send, send_answer, stand_in_asked, tell_player, too_new, LinkState, NotShown,
     PendingTell, Sends, NOT_ON,
 };
 
@@ -155,10 +155,12 @@ fn linked_on(w: &World, character: u32) -> bool {
 /// A tell by id (`Communication_TalkDirect`): a reply to a remote sender goes by the stand-in id
 /// it was shown under. True when the id was one, and the network took the tell.
 pub fn tell_by_id(w: &mut World, player: ObjectGuid, target: u32, text: &str) -> bool {
-    if !enabled(w) || !dereth_network_protocol::standin::is_stand_in(target) {
+    let named = dereth_network_protocol::standin::is_stand_in(target)
+        || dereth_network_protocol::standin::is_held(target);
+    if !enabled(w) || !named {
         return false;
     }
-    let Some(to) = stand_in_for(w, target) else {
+    let Some(to) = stand_in_asked(w, player, target) else {
         not_available(w, player);
         return true;
     };
@@ -331,9 +333,7 @@ pub(super) fn squelches(w: &World, character: u32, who: &Address) -> bool {
         .store
         .characters
         .get(&character)
-        .is_some_and(|r| {
-            r.squelched.contains_key(&who.key()) || r.squelched_worlds.contains(who.world())
-        })
+        .is_some_and(|r| r.squelches(who.world(), &who.key()))
 }
 
 /// A tell from another world for a character of this one.

@@ -22,6 +22,8 @@
 // - Tells into Discord. The hub asks whether a character not online would have been shown a tell
 //   before it carries the tell to the character's person elsewhere; the world answers by the
 //   character's squelches and the operator's blocks.
+// - Phasing. Where the operator turns it on, players of other worlds standing where a player stands
+//   are shown to it as phantoms under their stand-in ids, and its characters are seen in those worlds.
 //
 // Every remote line passes the network's text rules first. The link is the host's: <see cref="Pump"/>,
 // run on the world thread, takes what the link received, lets the clock run, and hands the link
@@ -54,6 +56,9 @@ public sealed class WorldConfig
 
     /// <summary>The software `hello` names.</summary>
     public string Software { get; init; } = "Dereth.Network";
+
+    /// <summary>Whether, and how, the world shows its players the characters of other phasing worlds, and is seen in them.</summary>
+    public PhaseConfig Phasing { get; init; } = PhaseConfig.Off;
 }
 
 public enum LinkState
@@ -318,6 +323,9 @@ public sealed partial class NetworkWorld
         Tells,
         RoomLines,
         ChannelRequests,
+
+        /// <summary>A friend or a squelch that gives a character of another world a stand-in id it has not had.</summary>
+        NewIds,
     }
 
     private readonly object gate = new();
@@ -352,8 +360,8 @@ public sealed partial class NetworkWorld
     /// <summary>Watches and presence answers: sent after the answers, at most <see cref="MaxChatter"/> waiting.</summary>
     private readonly Chatter chatter = new();
 
-    /// <summary>How many stand-in ids the store had given when it was last handed to be saved.</summary>
-    private int savedStandIns;
+    /// <summary>The stand-in table's next id when the store was last handed to be saved.</summary>
+    private uint savedNext;
 
     /// <summary>
     /// Tells, room lines and channel requests handed to the link and not yet answered, so a link that
@@ -385,6 +393,11 @@ public sealed partial class NetworkWorld
     /// <summary>When each stand-in id was last used (given, shown or named), this run.</summary>
     private readonly Dictionary<uint, double> standInsUsed = new();
 
+    /// <summary>Not before this does the log say again that every stand-in id has been given; it says so at most once a minute.</summary>
+    private double usedUpLogAt = double.NegativeInfinity;
+
+    private const double UsedUpLogSecs = 60;
+
     private double nextReclaim;
 
     /// <summary>The characters whose records changed since the store was last handed to be saved.</summary>
@@ -412,6 +425,9 @@ public sealed partial class NetworkWorld
 
     /// <summary>The ids of this run start with this, so that a restart reuses none the hub remembers.</summary>
     private readonly string run;
+
+    /// <summary>When this run began: in seconds since 1970, and by the clock.</summary>
+    private readonly (long Unix, double At) began;
     private ulong nextId = 1;
     private double nextStatus;
     private double nextScan;
@@ -433,8 +449,10 @@ public sealed partial class NetworkWorld
         this.log = log;
         this.clock = clock;
         this.save = save;
+        looks = new PhantomLooks(host);
         run = unixStart.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        savedStandIns = store.StandIns.Count;
+        began = (unixStart, clock());
+        savedNext = store.StandIns.Next;
     }
 
     // ---- what the host and tests may read ------------------------------------------------------
@@ -493,6 +511,16 @@ public sealed partial class NetworkWorld
     {
         lock (gate)
             return presence.TryGetValue((character, friendKey), out var s) ? s.Shown : null;
+    }
+
+    /// <summary>Whether every stand-in id this world keeps a time of last use for is one its table has.</summary>
+    internal bool StandInUsesKnown
+    {
+        get
+        {
+            lock (gate)
+                return standInsUsed.Keys.All(id => store.StandIns.Who(id) is not null);
+        }
     }
 
     /// <summary>How many stand-in ids this world has given.</summary>
@@ -625,6 +653,19 @@ public sealed partial class NetworkWorld
         return b.Take(t);
     }
 
+    /// <summary>
+    /// Whether `player` may name `who` in a friend or a squelch now: always when it has a stand-in id
+    /// written down already; else only within a pace of the player's own, as its tells are, for each new id
+    /// is one more of the block, never given again. A player over it is told it sends too quickly.
+    /// </summary>
+    private bool MayGiveId(uint player, Address who)
+    {
+        if (store.StandIns.Get(who) is uint id && store.StandIns.IsKept(id) || MaySend(player, Sends.NewIds))
+            return true;
+        host.ShowSystem(player, TooQuicklyLine);
+        return false;
+    }
+
     /// <summary>Whether a local character is younger than the operator's minimum age for sending to the network.</summary>
     private bool TooNew(uint player)
     {
@@ -662,19 +703,25 @@ public sealed partial class NetworkWorld
     private bool IsOn(uint character) => Record(character)?.Settings.On == true;
 
     /// <summary>
-    /// The stand-in id of a remote identity, given now if it has none; null once the block is used
-    /// up, so an identity with no id of its own is never shown, rather than shown under another's.
+    /// The stand-in id of a remote identity, given now if it has none, and written down from now on;
+    /// null once the block is used up, so an identity with no id of its own is never shown, rather
+    /// than shown under another's. `keep`: false for a phantom's, kept in memory alone until a player
+    /// names its character.
     /// </summary>
-    private uint? StandIn(Address who)
+    private uint? StandIn(Address who, bool keep = true)
     {
         var before = store.StandIns.Version;
-        var id = store.StandIns.IdFor(who);
+        var id = store.StandIns.IdFor(who, keep);
         if (store.StandIns.Version != before)
             dirty = true;
-        if (id is uint given)
+        // A phantom shown under its character's own id does not keep that alive: it lives by its names.
+        if (id is uint given && (keep || !store.StandIns.IsKept(given)))
             standInsUsed[given] = Now;
-        else
-            log(LogLevel.Warn, "every stand-in id has been given; a correspondent is not shown");
+        else if (id is null && Now >= usedUpLogAt)
+        {
+            usedUpLogAt = Now + UsedUpLogSecs;
+            log(LogLevel.Warn, "every stand-in id has been given; nobody new of other worlds is shown or heard");
+        }
         return id;
     }
 
@@ -694,6 +741,9 @@ public sealed partial class NetworkWorld
     /// </summary>
     private void ReclaimStandIns(double t)
     {
+        // When ids the table no longer has were last used is nothing to keep.
+        foreach (var id in standInsUsed.Keys.Where(id => store.StandIns.Who(id) is null).ToList())
+            standInsUsed.Remove(id);
         var named = new HashSet<string>(StringComparer.Ordinal);
         foreach (var r in store.Characters.Values)
         {
@@ -703,7 +753,8 @@ public sealed partial class NetworkWorld
         var idle = new List<(double Used, uint Id)>();
         foreach (var (id, who) in store.StandIns.All)
         {
-            if (named.Contains(who.Key))
+            // A record names its identity's own id, not the phantom's it had before.
+            if (named.Contains(who.Key) && store.StandIns.Get(who) == id)
                 continue;
             // An id from before this run is counted as used when the run began.
             if (!standInsUsed.TryGetValue(id, out var used))
@@ -802,18 +853,19 @@ public sealed partial class NetworkWorld
                 }
             }
             Tick();
+            linkUnsent = l.Unsent;
             foreach (var frame in TakeFrames())
                 l.Send(epoch, frame);
             ShowVerifyAnswers();
             var t = Now;
-            // Half the save margin in new stand-in ids goes at once, so the ids given since the last
-            // save never outrun the margin the saved table starts past.
-            var urgent = store.StandIns.Count - savedStandIns >= StandIns.SaveMargin / 2;
-            if (dirty && (t >= nextSave || urgent))
+            // Half the save margin in new stand-in ids goes at once, kept in memory alone or not, so
+            // that the ids given since the last save never outrun the margin the saved table starts past.
+            var urgent = store.StandIns.Next - savedNext >= StandIns.SaveMargin / 2;
+            if (urgent || dirty && t >= nextSave)
             {
                 dirty = false;
                 nextSave = t + SaveEverySecs;
-                savedStandIns = store.StandIns.Count;
+                savedNext = store.StandIns.Next;
                 save?.Invoke(SnapshotForSave());
             }
         }
@@ -825,7 +877,7 @@ public sealed partial class NetworkWorld
         lock (gate)
         {
             dirty = false;
-            savedStandIns = store.StandIns.Count;
+            savedNext = store.StandIns.Next;
             save?.Invoke(SnapshotForSave());
         }
     }
@@ -882,6 +934,7 @@ public sealed partial class NetworkWorld
         // The hub has given up on the says it asked over the link that went.
         sayResults.Clear();
         RoomsLinkDown();
+        PhaseLinkDown();
         log(LogLevel.Info, "the link to the hub is down; " + outbox.Count + " message(s) held");
         foreach (var slug in worlds.Keys.ToList())
             WorldGone(slug);
@@ -961,6 +1014,8 @@ public sealed partial class NetworkWorld
                 }
                 // The directory's listings take what the pace leaves.
                 TakeListings(t, pace, frames);
+                // Phasing goes after everything else, at a pace of its own.
+                TakePhase(t, frames);
                 break;
         }
         return frames;
@@ -968,6 +1023,12 @@ public sealed partial class NetworkWorld
 
     private void OnFrame(string text)
     {
+        // Phasing's messages are by far the most the hub sends: they are read once, by their own reader.
+        if (text.Contains("\"phase.", StringComparison.Ordinal) && PhaseWire.Read(text) is { Status: ReadStatus.Ok } phase)
+        {
+            HandlePhaseMessage(phase.Message!);
+            return;
+        }
         var r = Wire.Read(text);
         switch (r.Status)
         {
@@ -976,7 +1037,7 @@ public sealed partial class NetworkWorld
                 break;
             case ReadStatus.Unknown:
                 // The directory's messages are a family of their own, and so are the reach messages,
-                // the say messages and the rooms messages.
+                // the say messages, the rooms messages and the phase messages.
                 var d = DirectoryWire.Read(text);
                 if (d.Status == ReadStatus.Ok)
                 {
@@ -997,9 +1058,15 @@ public sealed partial class NetworkWorld
                 }
                 var m = y.Status == ReadStatus.Unknown ? RoomsWire.Read(text) : new RoomsReadResult(y.Status, null, y.Why);
                 if (m.Status == ReadStatus.Ok)
+                {
                     HandleRoomsMessage(m.Message!);
+                    break;
+                }
+                var f = m.Status == ReadStatus.Unknown ? PhaseWire.Read(text) : new PhaseReadResult(m.Status, null, m.Why);
+                if (f.Status == ReadStatus.Ok)
+                    HandlePhaseMessage(f.Message!);
                 else
-                    log(LogLevel.Debug, m.Status == ReadStatus.Unknown
+                    log(LogLevel.Debug, f.Status == ReadStatus.Unknown
                         ? "skipped a message of a type this version does not know"
                         : "skipped a malformed frame from the hub");
                 break;
@@ -1038,6 +1105,7 @@ public sealed partial class NetworkWorld
                     WatchEveryone(slug);
                 WatchPersonsEveryone();
                 DirectoryWelcomed();
+                PhaseWelcomed();
                 break;
             }
             case WorldChange c:
@@ -1108,6 +1176,7 @@ public sealed partial class NetworkWorld
             nextStatus = t + StatusEverySecs;
             Send(new Status(host.WorldOpen() ? "online" : "maintenance", (uint)Math.Max(0, host.OnlineCount())));
         }
+        PhaseTick(t);
         if (t < nextScan)
             return;
         nextScan = t + 0.25;

@@ -472,6 +472,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "movement.correction.a-position-sent-again-brings-back-a-body-that-has-moved-since",
+        says: "A body that has moved off the place the server gave it, as one whose motion carries \
+               it while its character gets nowhere, glides back when the server sends that same \
+               place again.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SAME-POSITION-AGAIN"),
+        station: "dereth-testkit::dat::world::scenario_a_position_sent_again_brings_back_a_body_that_has_moved_since",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "movement.correction.a-teleport-out-of-the-world-drops-a-glide-that-was-already-in-flight",
         says: "A teleport into land the client has not loaded takes the body out of the world and \
                drops any glide that was already in flight, so nothing afterwards drags the body \
@@ -706,6 +716,17 @@ pub static ROWS: &[Behaviour] = &[
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-CLIENT-PLACEMENT-RECREATE"),
         station: "dereth-testkit::dat::world::scenario_a_re_create_of_a_held_object_moves_it_as_a_position_update_does",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "movement.remote-body.an-ethereal-body-thrown-up-under-gravity-lands-back-on-the-ground",
+        says: "A body sent ethereal and ignoring collisions still stands on the ground. Thrown up \
+               by a vector update, it rises and, when it falls under gravity, comes back down \
+               onto the ground and never through it; landing on a hillside it slides a little \
+               way down the slope and stops. Without gravity it flies on.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-ETHEREAL-GRAVITY-LANDING"),
+        station: "dereth-client::dat::objects::ethereal_jump::an_ethereal_body_thrown_up_under_gravity_lands_on_the_ground_and_one_without_flies_on",
         tier: Tier::Dat,
     },
     behaviour! {

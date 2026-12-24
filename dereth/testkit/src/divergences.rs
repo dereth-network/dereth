@@ -763,6 +763,39 @@ pub static DIVERGENCES: &[Divergence] = &[
               the channel telling the player what each of them said.",
     },
     Divergence {
+        id: "CD-other-world-examine-page",
+        title: "Players of other worlds are examined on a page of their own",
+        change: "A world answers the examination of a player of another world, or of something \
+                 one holds, with an item's page for the final client: the character's name, \
+                 a line that the player is on another world and a line naming the world. Each \
+                 of this client's interfaces, modern, classic and Horizon, shows a page of its \
+                 own instead, in its own style: the name, that line, the player's figure where \
+                 its examine window shows one (the classic window shows the face its world \
+                 shares, or the player's icon when it shares none), and rows for the world and, \
+                 when its world shares them, the level, race, gender and title. Nothing sent \
+                 changes, and anything else examined keeps each interface's pages.",
+        why: "The page reads like the character page a player expects of a person, without \
+              the unknown attributes, value and burden the final client's pages would show.",
+    },
+    Divergence {
+        id: "CD-players-of-other-worlds",
+        title: "Players of other worlds can be faded or hidden, and clicks go through them",
+        change: "A world of the Dereth Network shows players of linked worlds as people under \
+                 its network stand-in ids, named with their addresses. This client tells one by \
+                 the id, the player flag and the address together, draws the world half of such a \
+                 name dimmer, and its Players of Other Worlds option draws them, with what they \
+                 hold, Solid (at first), Faded or Hidden: Hidden leaves them out of the picture, \
+                 off the radar, out of selection and out of what plugins are told, while what \
+                 they say still shows in chat, and choosing it says in the chat that they still \
+                 see and hear the player. Whatever the choice, a click on one, or on what one \
+                 holds, goes through to what the player sees behind, but an item dropped on one \
+                 is never given or sold to a player, a creature or a vendor behind, where the \
+                 final client gave the click to the nearest object drawn. Nothing else under \
+                 those ids is treated apart.",
+        why: "A player can tell at a glance who is visiting from another world, keep a crowded \
+              place clear of them, and is never kept from the creature in front of them by one.",
+    },
+    Divergence {
         id: "CD-plugins",
         title: "Plugins run inside the client, sandboxed",
         change: "The client can load plugin packages of Lua scripts that show windows and markers \

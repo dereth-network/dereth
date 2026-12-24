@@ -555,6 +555,58 @@ fn a_federation_setting_that_cannot_be_served_stops_start_up() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Divergence: V-phasing
+/// A phasing setting the world cannot serve keeps phasing off and nothing else: the server starts
+/// and joins the network all the same, and the log says which setting it is, once. With phasing off
+/// it says nothing.
+#[test]
+fn a_phasing_setting_that_cannot_be_served_keeps_phasing_off_and_stops_nothing() {
+    let dir = scratch("config-phasing");
+    std::fs::write(
+        dir.join("network.key"),
+        format!("drth_{}\n", "A".repeat(43)),
+    )
+    .unwrap();
+    for (phasing, setting, says) in [
+        (
+            true,
+            "phasing_radar_color = 11",
+            "federation.phasing_radar_color 11",
+        ),
+        (
+            true,
+            "phasing_off_blocks = [\"north\"]",
+            "federation.phasing_off_blocks \"north\"",
+        ),
+        (false, "phasing_most = 0", "federation.phasing_most"),
+    ] {
+        std::fs::write(
+            dir.join("empyrean.toml"),
+            format!(
+                "[server]\ndat_files_directory = '{}'\n[federation]\nenabled = true\n\
+                 slug = \"aa\"\nphasing = {phasing}\n{setting}\n",
+                dir.join("no-dats").display()
+            ),
+        )
+        .unwrap();
+        let log = stderr(&run_in(&dir, &["--run-for", "1"], &[]));
+        assert_eq!(
+            log.lines()
+                .filter(|l| l.contains(" ERROR ")
+                    && l.contains("phasing stays off")
+                    && l.contains(says))
+                .count(),
+            usize::from(phasing),
+            "{setting}: {log}"
+        );
+        assert!(
+            log.contains("DatManager initialization failed"),
+            "{setting}: the start goes on: {log}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Relative paths resolve beside the config file not the working directory.
 #[test]
 fn relative_paths_resolve_beside_the_config_file_not_the_working_directory() {

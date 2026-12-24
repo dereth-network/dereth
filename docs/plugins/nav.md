@@ -605,9 +605,9 @@ or places) at once, answering one record per target, in order:
 - `margin`: meters the line keeps from what would block it, 0 to 0.5: a line passing nearer than
   that to a wall's edge or a door is blocked. A plugin asks a cautious verdict this way, so one
   that turns at a wall's edge does not flicker.
-- `creatures`: `true` to have creatures block the line too, the line's own ends aside (the
-  character, `from` and the target). By default the world and closed doors block it, and
-  creatures pass.
+- `creatures`: `true` to have creatures block the line too. The line's own ends (the character,
+  `from` and the target) never do, nor does a player of another world, whom nothing cast or shot
+  stops at. By default the world and closed doors block it, and creatures pass.
 
 A plugin tests at most **128 lines of sight a frame**, `nav.sight` and `nav.sights` together: past
 them `nav.sights` answers `busy` for each target left, and `nav.sight` answers `nil`. A call

@@ -67,7 +67,7 @@ public sealed class Bucket
 /// <summary>
 /// The hub's limits; <see cref="Default"/> are the values the specification gives. A limit a hub
 /// leaves out of `welcome` takes its default (<see cref="DefaultRoomLinesPerWorld"/>,
-/// <see cref="DefaultTellsPerRecipient"/>).
+/// <see cref="DefaultTellsPerRecipient"/>, <see cref="PhaseWire.Pace"/>).
 /// </summary>
 public sealed record Limits(
     Rate TellsPerCharacter,
@@ -75,6 +75,7 @@ public sealed record Limits(
     Rate MessagesPerWorld,
     Rate RoomLinesPerWorld,
     Rate TellsPerRecipient,
+    Rate PhasePerWorld,
     uint PairBurst,
     double PairWindowSecs,
     double PairBlockSecs,
@@ -97,6 +98,7 @@ public sealed record Limits(
         new Rate(200.0, 50.0),
         DefaultRoomLinesPerWorld,
         DefaultTellsPerRecipient,
+        PhaseWire.Pace,
         20,
         60.0,
         300.0,

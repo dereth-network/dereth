@@ -778,6 +778,44 @@ fn route(
                     .resolve_report(id, &body.action, &body.note, Some(&op.id))?;
             Ok((200, out))
         }
+        ("GET", ["v1", "admin", "worlds", slug]) => {
+            let slug = slug_of(slug);
+            let mut world = shared
+                .registry()
+                .server_in_full(&slug)?
+                .ok_or_else(RegistryError::not_found)?;
+            world["phasing"] = json!(shared.phasing().get(&slug));
+            Ok((200, json!({ "world": world })))
+        }
+        // Who phases, and what it carries for each: numbers, never who stands where.
+        ("GET", ["v1", "admin", "phasing"]) => {
+            use crate::settings::Setting;
+            let (on, per_second) = {
+                let registry = shared.registry();
+                (
+                    registry.setting(Setting::Phasing)? != 0,
+                    registry.setting(Setting::PhasingPerSecond)?,
+                )
+            };
+            let worlds = shared.phasing();
+            Ok((
+                200,
+                json!({ "on": on, "perSecond": per_second, "worlds": worlds }),
+            ))
+        }
+        ("PUT", ["v1", "admin", "worlds", slug, "phase-group"]) => {
+            let body: Value = parse_body(req)?;
+            let group = match body.as_object().map(|o| (o.len(), o.get("group"))) {
+                Some((1, Some(Value::String(g)))) => Some(g.as_str()),
+                Some((1, Some(Value::Null))) => None,
+                _ => return Err(fail(400, "group: a phase group's name, or null for none")),
+            };
+            let world =
+                shared
+                    .registry()
+                    .set_phase_group_by(&slug_of(slug), group, Some(&op.id))?;
+            Ok((200, json!({ "world": world })))
+        }
         (method, ["v1", "admin", "discord", rest @ ..]) => {
             let body = if req.body.is_empty() {
                 Value::Null

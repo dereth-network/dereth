@@ -1219,6 +1219,93 @@ fn the_select_self_give_drop_and_main_pack_keys_act_on_the_selection() {
     assert!(said(&game, "You must pick that up first"));
 }
 
+/// The previous-selection key never selects a player of another world the player has since chosen
+/// not to see, nor what one holds, and leaves the selection as it was; it goes back to anything
+/// else, a monster the server numbered in the same block among them, and to them again once they
+/// are shown.
+///
+/// Behaviour: presentation.other-worlds.hidden-leaves-them-out-of-the-picture-the-radar-and-selection
+#[test]
+fn the_previous_selection_key_passes_over_one_the_player_chose_not_to_see() {
+    use dereth_client_contract::actions::{Action, ActionId};
+    use dereth_client_contract::options::other_worlds::{Look, PLAYERS_OF_OTHER_WORLDS};
+    use dereth_client_contract::options::store;
+    use dereth_protocol::types::{physicsdesc::flags, PhysicsDesc, PublicWeenieDesc};
+    use dereth_rules::weenie::bitfield::{ATTACKABLE, PLAYER};
+    const BODY: u32 = 0x0200_0001;
+    const RIGHT_HAND: u32 = 1;
+    const VISITOR: ObjectId = ObjectId(0x6000_0001);
+    const WAND: ObjectId = ObjectId(0x6F00_0001);
+    const MONSTER: ObjectId = ObjectId(0x6000_0002);
+    const CHEST: ObjectId = ObjectId(0x8000_0010);
+    let mut game = dereth_client_model::World::new();
+    game.register_physics_setup(
+        BODY,
+        dereth_client_model::objects::PhysicsSetupFacts::Ready {
+            holding_locations: [RIGHT_HAND].into(),
+        },
+    );
+    for (id, name, bits, holder) in [
+        (VISITOR, "Bob@coldeve", PLAYER, None),
+        (WAND, "Wand", 0, Some(VISITOR)),
+        (MONSTER, "Drudge Prowler", ATTACKABLE, None),
+        (CHEST, "Chest", 0, None),
+    ] {
+        let create = dereth_protocol::objects::ObjectCreatePayload {
+            id,
+            physicsdesc: PhysicsDesc {
+                bitfield: flags::SETUP | holder.map_or(0, |_| flags::PARENT),
+                setup_id: Some(BODY),
+                parent: holder.map(|h| (h, RIGHT_HAND)),
+                ..PhysicsDesc::default()
+            },
+            wdesc: PublicWeenieDesc {
+                name: name.into(),
+                bitfield: bits,
+                ..PublicWeenieDesc::default()
+            },
+            ..Default::default()
+        };
+        game.create_or_merge(&create, ServerTime(1.0), &mut Notices::default())
+            .expect("it is made");
+    }
+    let phys = crate::selection_geometry::SceneSelectionPhysics::default();
+    let mut inter = Interaction::new();
+    let mut back_from_the_chest_to = |game: &mut dereth_client_model::World, before: ObjectId| {
+        game.set_selected_object(Some(before), false, &mut Notices::default());
+        game.set_selected_object(Some(CHEST), false, &mut Notices::default());
+        let left = inter.on_actions(
+            vec![Action::begin(ActionId(
+                action::SELECTION_PREVIOUS_SELECTION.0,
+            ))],
+            game,
+            &phys,
+            0.0,
+            false,
+            dereth_primitives::LocalTime(1.0),
+            None,
+        );
+        assert!(left.is_empty(), "the key is taken");
+        game.selected
+    };
+    store::init();
+    for look in [Look::Solid, Look::Faded, Look::Hidden, Look::Solid] {
+        assert!(store::set_value(
+            PLAYERS_OF_OTHER_WORLDS,
+            dereth_client_contract::PrefValue::Int(look.value())
+        ));
+        for (id, theirs) in [(VISITOR, true), (WAND, true), (MONSTER, false)] {
+            let want = if theirs && look.hides() { CHEST } else { id };
+            assert_eq!(
+                back_from_the_chest_to(&mut game, id),
+                Some(want),
+                "{id:?} {look:?}"
+            );
+        }
+    }
+    store::clear();
+}
+
 /// Event `0x0318` queues its one string for a message box, exactly as `0x0004` does.
 #[test]
 fn event_0318_raises_the_same_pop_up_as_0004() {

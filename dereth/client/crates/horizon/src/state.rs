@@ -78,6 +78,24 @@ pub fn targets_of(
         .collect()
 }
 
+/// What the pad can select ([`targets_of`]), and which of those are players of other worlds.
+fn pad_targets(
+    v: &impl GameView,
+    objects: &[dereth_client_contract::view::RadarEntry],
+) -> (
+    Vec<Blip>,
+    std::collections::BTreeSet<dereth_primitives::ObjectId>,
+) {
+    let targets = targets_of(
+        objects,
+        |r| blip_kind(v, r),
+        |id| v.name(id).unwrap_or_default().to_owned(),
+    );
+    let ids = targets.iter().map(|b| b.id);
+    let visitors = ids.filter(|id| v.is_from_another_world(*id)).collect();
+    (targets, visitors)
+}
+
 /// The creature bit of an object's item type, from its public description.
 const ITEM_TYPE_CREATURE: u32 = 0x10;
 
@@ -327,11 +345,7 @@ pub fn snapshot<S: Shell>(
                 name: v.name(r.id).unwrap_or_default().to_owned(),
             })
             .collect();
-        g.targets = targets_of(
-            objects,
-            |r| blip_kind(&v, r),
-            |id| v.name(id).unwrap_or_default().to_owned(),
-        );
+        (g.targets, g.visitors) = pad_targets(&v, objects);
     }
     g.player_module_strings = v.player_module_strings();
     // The shortcut bar's eighteen slots.
@@ -802,6 +816,7 @@ pub fn nameplates(
             Some(crate::ui::game::Nameplate {
                 id,
                 name: v.name(id).unwrap_or_default().to_owned(),
+                from_another_world: v.is_from_another_world(id),
                 x,
                 y,
                 kind,
@@ -843,7 +858,12 @@ pub fn examined(
     let p = view.appraisal(id)?;
     let name = view.name(id)?.to_owned();
     let stack = view.slot_decoration(id).map_or(1, |d| d.stack_size);
-    let pane = if p.creature {
+    // A player of another world, or something one holds, takes this client's own page, whatever
+    // its appraisal would have opened.
+    let other_world = ex::other_world_page(&p);
+    let pane = if other_world.is_some() {
+        ExaminePane::OtherWorld
+    } else if p.creature {
         if p.template || p.character_title {
             ExaminePane::Character
         } else {
@@ -872,8 +892,19 @@ pub fn examined(
         profession: None,
         pk: None,
         allegiance: None,
+        line: None,
     };
     match pane {
+        ExaminePane::OtherWorld => {
+            if let Some(page) = other_world {
+                e.line = Some(page.line);
+                e.misc = page
+                    .rows
+                    .into_iter()
+                    .map(|m| (m.label, m.value, m.color))
+                    .collect();
+            }
+        }
         ExaminePane::Item => {
             e.scribe = p.scribe_name.clone().unwrap_or_default();
             if !e.scribe.is_empty() {
@@ -1025,6 +1056,7 @@ pub fn target_of(
         look: Some(item_of(view, id)),
         id,
         name: view.selected_name(id).unwrap_or_default(),
+        from_another_world: view.is_from_another_world(id),
         relation,
         health: None,
         level: view
@@ -1340,6 +1372,90 @@ mod tests {
         assert!(nearness_at(false).abs() < 1e-6, "indoors: gone");
     }
 
+    /// The pad knows which of what it can select are players of other worlds, as the view tells
+    /// it: a monster under the same name is not one.
+    ///
+    /// Behaviour: presentation.other-worlds.the-pad-chooses-one-only-where-nothing-else-is
+    #[test]
+    fn the_pad_is_told_which_of_its_targets_are_players_of_other_worlds() {
+        use dereth_client_contract::view::RadarEntry;
+        use dereth_primitives::ObjectId;
+        const VISITOR: ObjectId = ObjectId(0x6000_0007);
+        const MONSTER: ObjectId = ObjectId(0x6000_0008);
+        #[derive(Debug)]
+        struct View;
+        impl GameView for View {
+            fn name(&self, _: ObjectId) -> Option<&str> {
+                Some("Bob@coldeve")
+            }
+            fn is_from_another_world(&self, id: ObjectId) -> bool {
+                id == VISITOR
+            }
+        }
+        let objects = [VISITOR, MONSTER].map(|id| RadarEntry {
+            id,
+            in_world: true,
+            ..RadarEntry::default()
+        });
+        let (targets, visitors) = pad_targets(&View, &objects);
+        assert_eq!(targets.len(), 2);
+        assert_eq!(visitors, [VISITOR].into());
+    }
+
+    /// The name over a body and the one on the target bar each say whether they are a player of
+    /// another world's, as the view tells it, which is whose world half is drawn dimmer: a
+    /// monster's never is, though the server gives it the same name.
+    ///
+    /// Behaviour: presentation.other-worlds.a-name-keeps-its-address-with-the-world-set-apart
+    #[test]
+    fn a_nameplate_and_the_target_bar_say_whose_name_is_a_player_of_another_world_s() {
+        use dereth_primitives::ObjectId;
+        const VISITOR: ObjectId = ObjectId(0x6000_0007);
+        const MONSTER: ObjectId = ObjectId(0x6000_0008);
+        const NAME: &str = "Bob@coldeve";
+        #[derive(Debug)]
+        struct View;
+        impl GameView for View {
+            fn name(&self, _: ObjectId) -> Option<&str> {
+                Some(NAME)
+            }
+            fn is_from_another_world(&self, id: ObjectId) -> bool {
+                id == VISITOR
+            }
+        }
+        let state = GameState {
+            blips: [VISITOR, MONSTER]
+                .map(|id| crate::ui::game::Blip {
+                    id,
+                    dx: 0.0,
+                    dy: 5.0,
+                    kind: BlipKind::Creature,
+                    colour: 0,
+                    shape: 0,
+                    name: NAME.into(),
+                })
+                .into(),
+            ..GameState::default()
+        };
+        let on_screen = dereth_client_contract::target::Projection::OnScreen((900, 400, 940, 500));
+        let plates = nameplates(
+            &View,
+            &state,
+            &Projections::from([(VISITOR, on_screen), (MONSTER, on_screen)]),
+            &std::collections::BTreeMap::new(),
+            &Tops::new(),
+            &std::collections::BTreeMap::new(),
+        );
+        let over_bodies: Vec<_> = plates
+            .iter()
+            .map(|p| (p.id, p.from_another_world))
+            .collect();
+        assert_eq!(over_bodies, [(VISITOR, true), (MONSTER, false)]);
+        for (id, theirs) in over_bodies {
+            assert_eq!(target_of(&View, id).from_another_world, theirs, "{id:?}");
+        }
+    }
+
     #[test]
     fn a_selected_door_corpse_or_ground_item_is_marked_though_the_radar_does_not_show_it() {
         let door = dereth_primitives::ObjectId(0x7A9B_0001);
@@ -1347,6 +1463,7 @@ mod tests {
             target: Some(Target {
                 id: door,
                 name: "Door".into(),
+                from_another_world: false,
                 relation: crate::ui::game::Relation::Object,
                 health: None,
                 level: None,

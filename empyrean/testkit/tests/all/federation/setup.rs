@@ -324,6 +324,7 @@ fn a_world_keeps_its_rooms_across_a_restart_and_starts_right_without_the_hub() {
             min_character_age_secs: 0,
             websocket_url: None,
             status_url: None,
+            phasing: Default::default(),
         },
         store,
     );

@@ -1,5 +1,5 @@
-// What the network's world half needs of the world it runs in: who is here, what they are, and how
-// to show them something. The ACE side implements it over ACE's players and sessions; a test
+// What the network's world half needs of the world it runs in: who is here, what they are, where
+// they stand, and how to show them something. The ACE side implements it over ACE's players and sessions; a test
 // implements it over a list. Every call is made on the world thread.
 
 namespace Dereth.Network;
@@ -12,7 +12,7 @@ public enum FriendRowKind : uint
     Status = 0x4,
 }
 
-public interface IWorldHost
+public interface IWorldHost : IPhaseHost
 {
     /// <summary>The name of a character online now, or null.</summary>
     string? OnlineName(uint character);
@@ -134,6 +134,201 @@ public interface IWorldHost
     /// <summary>The name of a character of this world, in the world or not; null for one that does not exist or is being deleted.</summary>
     string? NameOf(uint character) => OnlineName(character);
 }
+
+/// <summary>
+/// What phasing needs of the world beside the rest: where its characters stand and how they look and
+/// move, what stands where, what its files hold, and how to send a client a game message. Apart, so
+/// that a world that cannot give all of it (<see cref="PhaseConfig.Lacks"/>) keeps phasing off and
+/// nothing else.
+/// </summary>
+public interface IPhaseHost
+{
+    /// <summary>
+    /// Where the world has a character: where it stands, or, between places
+    /// (<see cref="BetweenPlaces"/>), where it is being put; null while it is in no cell.
+    /// </summary>
+    PhasePlace? PlaceOf(uint character) => null;
+
+    /// <summary>
+    /// Where a character's client last said it stands, and which way it faces, when the world has
+    /// not yet applied it to the character; null when it has, or the world cannot say. A world that
+    /// applies a client's place a moment after it is reported (in its next physics step, say) answers
+    /// this in between, so that what is published is the place of the client's own change.
+    /// </summary>
+    PhasePlace? ReportedPlaceOf(uint character) => null;
+
+    /// <summary>Whether a character is between places: in portal space, or on its way in at a login. The players around it see nothing of it.</summary>
+    bool BetweenPlaces(uint character) => false;
+
+    /// <summary>
+    /// Whether the world draws a character for none of the players around it: cloaked, hidden, undrawn or
+    /// made invisible. One hidden only while it is between places is not.
+    /// </summary>
+    bool Unseen(uint character) => false;
+
+    /// <summary>
+    /// A character's teleport stamp, which moves on each time the world puts it somewhere rather
+    /// than moving it there (a portal, a recall, a teleport); null where the world cannot say.
+    /// </summary>
+    ushort? TeleportStampOf(uint character) => null;
+
+    /// <summary>
+    /// Whether a cell sees outdoors: an outdoor cell, or an indoor one seen from outside (a
+    /// building's); a dungeon's does not.
+    /// </summary>
+    bool SeesOutdoors(uint cell) => PhaseWire.IsOutdoors(cell);
+
+    /// <summary>The other cells a cell that sees nothing outdoors (a dungeon's) sees.</summary>
+    IReadOnlyCollection<uint> VisibleCells(uint cell) => [];
+
+    /// <summary>
+    /// A character's motion as the world keeps it: its stance and its commands, in the final client's
+    /// numbers. The motions the world shows the players around it, as <see cref="NetworkWorld.MotionShown"/>
+    /// hands them, come first; this is for a character the world has shown none of yet.
+    /// </summary>
+    PhaseMotion? MotionOf(uint character) => null;
+
+    /// <summary>
+    /// Whether the world itself has a character on the ground. Its client's word decides whether it is
+    /// (<see cref="NetworkWorld.Reported"/>); this is asked only to end a jump its client says nothing more of.
+    /// </summary>
+    bool OnGround(uint character) => true;
+
+    /// <summary>
+    /// What the world shares of a character in the world with the players who examine its phantom
+    /// on another world: its level, heritage group, gender, title and face; null when it can say
+    /// nothing now.
+    /// </summary>
+    SharedDetails? DetailsOf(uint character) => null;
+
+    /// <summary>This world's name for the heritage group `heritage`, as its files name a character's; null when they name none.</summary>
+    string? HeritageName(uint heritage) => null;
+
+    /// <summary>How a character in the world looks; null when the world cannot say now.</summary>
+    Appearance? LookOf(uint character) => null;
+
+    /// <summary>
+    /// What a character in the world holds, as the world draws it on the character: each item's
+    /// holding place, placement frame, setup, palette and changes, scale, translucency and name; null
+    /// when the world cannot say now.
+    /// </summary>
+    IReadOnlyList<PhaseHeldItem>? HeldOf(uint character) => null;
+
+    /// <summary>
+    /// A cheap token of what a character holds (which items, where), that changes when it wields or
+    /// puts away anything, so that what it holds is read again at once; null when the world has none.
+    /// </summary>
+    string? HeldKeyOf(uint character) => null;
+
+    /// <summary>
+    /// Whether the world has the block `block` loaded. Phasing asks what stands where, below, only of a
+    /// block it has: none of the answers may load one.
+    /// </summary>
+    bool BlockHeld(ushort block) => false;
+
+    /// <summary>
+    /// This world's land at `x`, `y` in the block of the outdoor cell `cell`, as high as a body stands on
+    /// it: in water, as deep as it wades there; null where the world cannot say.
+    /// </summary>
+    LandPoint? LandAt(uint cell, double x, double y) => null;
+
+    /// <summary>
+    /// What this world has for a body at the outdoor place `at` to stand on beside its land (a roof, a
+    /// bridge, a rock): of what a player's body would stand on between half a meter over its own height
+    /// and `lowest`, the nearest to its own height; null where the world cannot look.
+    /// </summary>
+    UnderPoint? UnderAt(PhasePlace at, double lowest) => null;
+
+    /// <summary>
+    /// The cell of this world that holds the point `at`, in its indoor cell: that cell, or one it sees;
+    /// or an outdoor cell of the same block, when the point is past a door of one seen from outside; null
+    /// when the world has no such cell, or none of those holds it.
+    /// </summary>
+    uint? RoomOf(PhasePlace at) => null;
+
+    /// <summary>Whether the point `at`, in an outdoor cell, is inside a room of one of this world's buildings.</summary>
+    bool InRoom(PhasePlace at) => false;
+
+    /// <summary>
+    /// Whether the game fences the cell `cell` for a house (a house's rooms, the yard of a larger one): it
+    /// keeps out of it every player the house does not admit. Phasing keeps such a cell out, as it does a
+    /// block its operator keeps out. Asked only of a cell in a block the world has loaded; one the world
+    /// cannot say of is taken to be fenced.
+    /// </summary>
+    bool Restricted(uint cell) => false;
+
+    /// <summary>Whether this world's files have the file `id` (a setup, a motion table, a palette ...).</summary>
+    bool HasFile(uint id) => true;
+
+    /// <summary>Whether this world's motion table `table` has `command`, a stance or a motion.</summary>
+    bool MotionTableHas(uint table, uint command) => true;
+
+    /// <summary>How fast the motions of the motion table `table` carry and turn a body in `stance`; null when the table cannot be read.</summary>
+    Strides? StridesOf(uint table, uint stance) => null;
+
+    /// <summary>
+    /// The parts of the setup `setup`, each with how far its origin lies from the setup's own as the
+    /// setup rests; null when the world cannot read it.
+    /// </summary>
+    IReadOnlyList<SetupPart>? SetupParts(uint setup) => null;
+
+    /// <summary>How far the model `model` reaches from its origin, in meters; 0 for one the world cannot read, which a client draws nothing of.</summary>
+    double ModelReach(uint model) => 0;
+
+    /// <summary>Sends a character's client one game message: its opcode, and its body after it.</summary>
+    void SendGameMessage(uint character, uint opcode, byte[] body)
+    {
+    }
+
+    /// <summary>Sends a character's client one game event: its type, and its body after the event's header.</summary>
+    void SendGameEvent(uint character, uint eventType, byte[] body)
+    {
+    }
+
+    /// <summary>
+    /// A local line to a character from a character of another world, under its name and stand-in
+    /// id: said aloud, a text emote or a soul emote, as the world shows its own players' local lines.
+    /// </summary>
+    void ShowLocalLine(uint character, PhaseSpeech how, string senderName, uint senderId, string text)
+    {
+    }
+}
+
+/// <summary>A world's land at a spot: the height a body stands at there, and the normal of the ground.</summary>
+public readonly record struct LandPoint(double Z, (double X, double Y, double Z) Normal);
+
+/// <summary>What a world has under a place.</summary>
+/// <param name="Z">The height a body comes to stand at; null when there is nothing.</param>
+/// <param name="NormalZ">The upward part of the normal of what it stands on: 1 for something level.</param>
+public readonly record struct UnderPoint(double? Z, double NormalZ);
+
+/// <summary>
+/// How fast the motions of a motion table carry a body in one stance at speed 1, in meters a second, and
+/// turn it, in radians a second. Each stance has its own: a walk is half as fast in a fight as at peace.
+/// </summary>
+/// <param name="Walk">Walking ahead.</param>
+/// <param name="Run">Running.</param>
+/// <param name="Aside">Stepping aside and nothing else.</param>
+/// <param name="AsideToo">Stepping aside while it goes ahead or back, which is added to that.</param>
+/// <param name="Turn">Turning.</param>
+public readonly record struct Strides(double Walk, double Run, double Aside, double AsideToo, double Turn)
+{
+    /// <summary>A human's at peace: a body's whose motion table this world cannot read.</summary>
+    public static readonly Strides Human = new(2.6, 4.0, 1.2, 1.25, 1.5);
+
+    /// <summary>Those of a body drawn `scale` times the size, which its motions carry as many times as far.</summary>
+    public Strides Of(double scale) => this with { Walk = Walk * scale, Run = Run * scale, Aside = Aside * scale, AsideToo = AsideToo * scale };
+}
+
+/// <summary>What a world shares of a character: its level, heritage group, gender, title and face, each where it has one.</summary>
+public readonly record struct SharedDetails(uint? Level, uint? Heritage, uint? Gender, string? Title, SharedFace Face = default);
+
+/// <summary>
+/// A character's face as a world keeps it: the textures of its eyes, nose and mouth and the
+/// palettes of its eyes, hair and skin, each where it has one.
+/// </summary>
+public readonly record struct SharedFace(uint? EyesTexture, uint? NoseTexture, uint? MouthTexture, uint? EyesPalette, uint? HairPalette,
+    uint? SkinPalette);
 
 /// <summary>
 /// What the directory's profile of a character is made from, as its world keeps it: the profile of

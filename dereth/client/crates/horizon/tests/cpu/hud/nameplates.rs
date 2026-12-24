@@ -52,6 +52,7 @@ fn plate(id: ObjectId, name: &str, (x, y): (f32, f32), distance: f32) -> Namepla
     Nameplate {
         id,
         name: name.into(),
+        from_another_world: false,
         x,
         y,
         kind: if id == CHOSEN {
@@ -142,6 +143,113 @@ fn a_name_stands_centred_on_the_top_of_its_body_just_clear_of_it() {
             "{id:?}: the name's foot at {} against the top at {}",
             b.bottom(),
             at.1
+        );
+    }
+}
+
+/// A player of another world, under a network stand-in id, and a person of this world.
+const VISITOR: ObjectId = ObjectId(0x6000_0007);
+const OTHER: ObjectId = ObjectId(0x6000_0008);
+
+/// The letters of `quads` drawn in `rgb` (the name's own colour, whatever its alpha), each as its
+/// alpha and its box.
+fn letters_in(quads: &[Quad], rgb: u32) -> Vec<(u32, Rect)> {
+    quads
+        .iter()
+        .filter(|q| q.colour & 0x00FF_FFFF == rgb)
+        .map(|q| (q.colour >> 24, q.dst))
+        .collect()
+}
+
+/// A player of another world's name keeps its whole address over the body and in the target
+/// bar: the name in the plate's colour, then its world half, dimmer, after it, the two centred
+/// together. The name of anything else is drawn whole in one colour.
+///
+/// Behaviour: presentation.other-worlds.a-name-keeps-its-address-with-the-world-set-apart
+#[test]
+fn a_player_of_another_world_s_name_draws_its_world_dimmer_after_the_name() {
+    const PLAYER_RGB: u32 = 0x00B0_D8FF;
+    let named = |id, at| Nameplate {
+        kind: BlipKind::Player,
+        from_another_world: id == VISITOR,
+        ..plate(id, "Bob@coldeve", at, 5.0)
+    };
+    let mut h = harness();
+    let mut state = names_at(DRAWN);
+    state.target = None;
+    state.nameplates = vec![named(VISITOR, DRAWN[0]), named(OTHER, DRAWN[1])];
+    h.frame(&state);
+    let drawn = names(&h.list);
+    let quads = |id| {
+        drawn
+            .iter()
+            .find(|(i, _)| *i == id)
+            .expect("drawn")
+            .1
+            .clone()
+    };
+
+    let visitor = letters_in(&quads(VISITOR), PLAYER_RGB);
+    let bright: Vec<Rect> = visitor
+        .iter()
+        .filter(|(a, _)| *a == 0xFF)
+        .map(|(_, r)| *r)
+        .collect();
+    let dim: Vec<Rect> = visitor
+        .iter()
+        .filter(|(a, _)| *a < 0xFF)
+        .map(|(_, r)| *r)
+        .collect();
+    assert!(!bright.is_empty() && !dim.is_empty(), "{visitor:?}");
+    let alpha = visitor.iter().find(|(a, _)| *a < 0xFF).expect("dim").0;
+    let want = u32::try_from(dereth_primitives::num::to_i32(
+        (255.0 * dereth_horizon::ui::hud::WORLD_HALF_ALPHA).round(),
+    ))
+    .expect("an alpha");
+    assert_eq!(alpha, want, "the world half's strength");
+    // Letters' boxes overlap a little where their bearings reach over, so they are compared by
+    // their middles.
+    let middle = |r: &Rect| r.x + r.w / 2.0;
+    let name_end = bright.iter().map(middle).fold(f32::MIN, f32::max);
+    let world_start = dim.iter().map(middle).fold(f32::MAX, f32::min);
+    assert!(
+        world_start > name_end,
+        "the world half after the name: {world_start} against {name_end}"
+    );
+    let all: Vec<Quad> = quads(VISITOR)
+        .into_iter()
+        .filter(|q| q.colour & 0x00FF_FFFF == PLAYER_RGB)
+        .collect();
+    let b = bounds(&all);
+    assert!(
+        (b.x + b.w / 2.0 - DRAWN[0].0).abs() <= 1.5,
+        "the whole address centred on the body: {b:?}"
+    );
+
+    let other = letters_in(&quads(OTHER), PLAYER_RGB);
+    assert!(!other.is_empty());
+    assert!(other.iter().all(|(a, _)| *a == 0xFF), "{other:?}");
+
+    // The target bar names it the same way, after its level.
+    for from_another_world in [true, false] {
+        let mut h = harness();
+        let mut state = names_at(DRAWN);
+        state.nameplates.clear();
+        state.target = Some(Target {
+            id: VISITOR,
+            name: "Bob@coldeve".into(),
+            from_another_world,
+            relation: Relation::Player,
+            level: Some(12),
+            ..Target::default()
+        });
+        h.frame(&state);
+        let bar = letters_in(&h.list.quads, 0x00D8_E8FF);
+        assert!(bar.iter().any(|(a, _)| *a == 0xFF), "{bar:?}");
+        assert_eq!(
+            bar.iter().any(|(a, _)| *a == want),
+            from_another_world,
+            "{bar:?}"
         );
     }
 }

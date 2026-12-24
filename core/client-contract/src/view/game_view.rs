@@ -42,6 +42,12 @@ pub trait GameView: std::fmt::Debug {
     fn selected_name(&self, id: ObjectId) -> Option<String> {
         self.name(id).map(str::to_owned)
     }
+    /// Whether `id` is a player of another world of the Dereth Network standing in this one,
+    /// whose name is an address, `Name@world`: an interface that draws names itself sets the
+    /// world half apart ([`crate::options::other_worlds::split_address`]).
+    fn is_from_another_world(&self, _id: ObjectId) -> bool {
+        false
+    }
     fn icon(&self, _id: ObjectId) -> Option<DataId> {
         None
     }

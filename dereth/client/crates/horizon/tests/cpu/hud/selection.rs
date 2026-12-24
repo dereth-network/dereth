@@ -56,6 +56,7 @@ fn the_selection_is_named_on_screen_without_brackets_round_it() {
         nameplates: vec![Nameplate {
             id: FAR_CHEST,
             name: "Chest".into(),
+            from_another_world: false,
             x: 960.0,
             y: 500.0,
             kind: BlipKind::Selected,

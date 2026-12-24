@@ -77,6 +77,11 @@ operator moves it) and which of the world's own rooms are mirrored into Discord.
 both on the site, or the Global room in game with `/dn admin global <room>`, and the hub tells the
 world at once.
 
+Two worlds can also show each other's players where they stand, with nothing for the players to install:
+`phasing = true` here, or `"Phasing": true` in the ACE mod's settings.
+[`docs/network/09-phasing.md`](../docs/network/09-phasing.md) is the guide: what players see, what
+leaves the world, and how to check it and turn it off.
+
 To verify the world, an Admin types `/dn verify <token>` with the token the site gives. The hub
 sends a small challenge to the world's game port, which must be reachable from the internet as it
 is for players. The world posts it back over HTTPS from whatever address its outgoing traffic

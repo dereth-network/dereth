@@ -162,7 +162,8 @@ pub fn shell_error_text(result: i32, url: &str) -> String {
 /// file would be. `None` for a name no option has, or a value it cannot take.
 fn scripted_preference(setting: &str) -> Option<(&'static str, dereth_client_contract::PrefValue)> {
     use dereth_client_contract::options::{
-        classic, frame_rate, interface, landscape, performance, preferences, status_bars, store,
+        classic, frame_rate, interface, landscape, other_worlds, performance, preferences,
+        status_bars, store,
     };
     let (key, value) = setting.split_once('=')?;
     let key = key.trim();
@@ -210,6 +211,7 @@ fn scripted_preference(setting: &str) -> Option<(&'static str, dereth_client_con
             frame_rate::MAX_BACKGROUND_FRAME_RATE,
             status_bars::STATUS_BAR_COLORS,
             status_bars::LARGE_STATUS_BAR_NUMBERS,
+            other_worlds::PLAYERS_OF_OTHER_WORLDS,
         ])
         .chain(classic::NAMES)
         .find(|n| n.eq_ignore_ascii_case(key))?;
@@ -979,6 +981,9 @@ pub struct App<S: Shell> {
     pub unowned_suppressed: u64,
     /// Preferences `--set-at` set this frame, handed to their owners with the options page's.
     scripted_preferences: Vec<(&'static str, dereth_client_contract::PrefValue)>,
+    /// How the player last chose to have players of other worlds drawn, kept to tell a change of
+    /// the choice from the same choice sent again.
+    other_worlds_look: dereth_client_contract::options::other_worlds::Look,
     /// Actions `--action-at` presses this frame, for the front end to press as its keys would.
     pub(crate) scripted_actions: Vec<dereth_client_contract::actions::ActionId>,
     /// How many frames [`Self::frame`] has begun, which is what `--set-at` and `--capture-at`

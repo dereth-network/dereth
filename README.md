@@ -12,7 +12,7 @@ The Dereth Network is an open-source reimplementation of Asheron's Call:
 - **Lyceum**, a world builder that draws a world the way the client does and exports it for
   Empyrean, ACE or GDLE.
 - **The Dereth Network** itself: cross-world tells, friends and chat between Empyrean and ACE
-  worlds.
+  worlds, which can also show each other's players where they stand.
 - A shared SDK for building other clients, bots and tools.
 
 And, early, the same for **Asheron's Call 2**, on the same engine: **Auberean**, a client rebuilt from

@@ -474,17 +474,22 @@ fn advanced_at(ws: &WorldState, id: ObjectId) -> Option<f64> {
 /// body: that is the wielded weapon a person actually looks at.
 fn place_held_objects(ws: &mut WorldState, ids: &[ObjectId], stats: &mut impl StepStatsSink) {
     // `settled`: this object's frame is final for this call; `drawable`: the subset a child may
-    // hang off. They differ for an object whose holder refused the attachment.
+    // hang off. They differ for an object whose holder refused the attachment, and for one this
+    // client keeps out of the picture.
     let mut settled: BTreeSet<ObjectId> = BTreeSet::new();
     let mut drawable: BTreeSet<ObjectId> = BTreeSet::new();
     for (id, o) in &mut ws.objects {
         if o.sim.parent.is_none() {
             settled.insert(*id);
-            drawable.insert(*id);
+            // Nothing hangs off one the player chose not to see: what it holds is hidden with it.
+            let hidden = o.hidden();
+            if !hidden {
+                drawable.insert(*id);
+            }
             // An object with neither a holder nor a position is in a container: out of every cell
             // list, not drawn and not pickable. An assignment, so an object given a position back
             // is drawn again.
-            o.drawn = o.sim.position.is_some();
+            o.drawn = o.sim.position.is_some() && !hidden;
         } else {
             // Re-derived every frame: the holder may have gone away since the last one.
             o.drawn = false;
@@ -636,12 +641,10 @@ pub fn apply_camera_translucency(ws: &mut WorldState, cfg: &SceneConfig) {
         return;
     }
     ws.camera_translucency = t;
-    // Each object's value is clamped up to its own original translucency first, and that floor is
-    // 0 for every object here (nothing writes it), so the value is applied as it is. The
-    // translucency-locked state bit is never set.
-    c.driver_mut()
-        .part_array
-        .set_translucency_internal(t, false);
+    // Each object clamps the value up to its own translucency from the server first, so the body
+    // and each held item fade from their own floor: the camera never draws one more solid than
+    // the server made it, and closing back out returns each to its floor rather than to solid.
+    c.driver_mut().set_translucency_internal(t);
     let player = ws.player_object;
     for o in ws.objects.values_mut() {
         if o.sim
@@ -650,11 +653,7 @@ pub fn apply_camera_translucency(ws: &mut WorldState, cfg: &SceneConfig) {
         {
             continue;
         }
-        o.sim
-            .driver
-            .borrow_mut()
-            .part_array
-            .set_translucency_internal(t, false);
+        o.sim.driver.borrow_mut().set_translucency_internal(t);
     }
 }
 

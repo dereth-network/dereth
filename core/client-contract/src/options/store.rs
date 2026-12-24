@@ -290,6 +290,8 @@ pub fn init() -> usize {
     super::frame_rate::register();
     // Horizon's status bars' colors and numbers.
     super::status_bars::register();
+    // How players of other worlds are drawn.
+    super::other_worlds::register();
     super::classic::register();
     // The renderer the next start comes up on, which only the Horizon interface's page chooses.
     super::renderer::register();
@@ -442,6 +444,12 @@ const CUSTOM_ENUMS: &[CustomEnum] = &[
         parse: super::status_bars::parse_value,
         format: super::status_bars::convert_to_string,
         choices: super::status_bars::choice_rows,
+    },
+    CustomEnum {
+        recognizes: |name| name.eq_ignore_ascii_case(super::other_worlds::PLAYERS_OF_OTHER_WORLDS),
+        parse: super::other_worlds::parse_value,
+        format: super::other_worlds::convert_to_string,
+        choices: super::other_worlds::choice_rows,
     },
 ];
 
@@ -1240,13 +1248,14 @@ mod tests {
     fn loading_a_preferences_file_overwrites_only_the_registered_names() {
         assert_eq!(init(), 34, "the 34 attached preferences all register");
         // ...beside this client's three presentation options from another era, its interface, its
-        // performance panel, its two frame rate limits, Horizon's two status-bar options, the
-        // classic interface's six, the renderer and the landscape detail texture, and in a build
-        // with the remaster its box, its own boxes and its three menus.
+        // performance panel, its two frame rate limits, Horizon's two status-bar options, how
+        // players of other worlds are drawn, the classic interface's six, the renderer and the
+        // landscape detail texture, and in a build with the remaster its box, its own boxes and its
+        // three menus.
         #[cfg(not(feature = "fidelity"))]
-        assert_eq!(len(), 51);
+        assert_eq!(len(), 52);
         #[cfg(feature = "fidelity")]
-        assert_eq!(len(), 51 + 5 + super::super::remaster::FEATURES.len());
+        assert_eq!(len(), 52 + 5 + super::super::remaster::FEATURES.len());
         // The registration defaults are in force before any file is read.
         assert_eq!(
             inq_value("Input.MouseLookSensitivity"),

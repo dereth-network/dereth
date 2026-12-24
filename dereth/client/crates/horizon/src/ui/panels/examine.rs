@@ -94,7 +94,8 @@ impl Windows {
             body.w - 16.0 * k,
             52.0 * k,
         );
-        // An item shows its picture; a creature or a person shows only its name.
+        // An item shows its picture; a creature or a person (of this world or another) shows
+        // only its name.
         let item = matches!(e.pane, ExaminePane::Item);
         let icon_r = if item {
             Rect::new(head.x, head.y, 48.0 * k, 48.0 * k)
@@ -126,6 +127,8 @@ impl Windows {
                 Some(kind) => format!("Level {} {kind}", e.level),
                 None => format!("Level {}", e.level),
             },
+            // The page for a player of another world: its line, where a person's level goes.
+            ExaminePane::OtherWorld => e.line.clone().unwrap_or_default(),
         };
         if !level.is_empty() {
             p.text(&sub, tx, ty, &level);
@@ -210,6 +213,12 @@ impl Windows {
                     lines.push((String::new(), 0, None));
                 }
                 for (label, value, colour) in e.rows.iter().chain(e.misc.iter()) {
+                    lines.push((label.clone(), run_colour(ctx, *colour), Some(value.clone())));
+                }
+            }
+            // Its rows alone: no attributes, no text.
+            ExaminePane::OtherWorld => {
+                for (label, value, colour) in &e.misc {
                     lines.push((label.clone(), run_colour(ctx, *colour), Some(value.clone())));
                 }
             }

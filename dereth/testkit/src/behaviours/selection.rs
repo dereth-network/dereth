@@ -107,6 +107,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "selection.pick.a-scaled-object-is-clicked-at-the-size-it-is-drawn",
+        says: "A creature or anything else the server draws larger or smaller than its shape was \
+               made takes a click anywhere on it as drawn, and none beside it, and the nearer of \
+               two things is still the one found, whatever size either is.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SCALED-PICK"),
+        station: "dereth-client-runtime::lib::pick_geometry::tests::an_object_drawn_larger_or_smaller_is_clicked_at_the_size_it_is_drawn",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "selection.pick.an-open-door-stops-swallowing-the-pick",
         says: "A closed door between the pointer and a chest behind it takes the click; once the \
                door has swung open the same click reaches the chest, and closing the door makes it \

@@ -346,6 +346,8 @@ fn a_character_squelches_at_most_so_many_remote_characters_and_worlds() {
             ),
             true,
         );
+        // New names at the pace they may be added.
+        net.advance(2.0);
     }
     let lines = Net::lines(&net.since("aa", "Ann", ma));
     assert_eq!(

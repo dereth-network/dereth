@@ -29,7 +29,8 @@ below only make it slower and costlier).
 
 - **A world** has a slug (2–40 of `a-z`, `0-9` and inner hyphens, not one of the platform's words
   below), a name (2–80 characters, no angle bracket), a description, a ruleset (below), a region, a maturity, optional website and Discord links, its game endpoint (a fixed address and port, or the address
-  its heartbeats come from), its emulator, its game (below), and a federation flag ([01](01-addresses-and-settings.md)).
+  its heartbeats come from), its emulator, its game (below), a federation flag ([01](01-addresses-and-settings.md)),
+  and its phase group, if the hub's operator gave it one (below).
 - **A world's ruleset** is one its game's worlds may name, spelled exactly so: an Asheron's Call
   world's `PvE`, `PvP`, `PvP-lite` or `Custom`; an Asheron's Call 2 world's `Standard` (peace,
   but for the world's conflict areas), `KvK` (kingdoms fight anywhere) or `FFA` (anyone fights
@@ -59,6 +60,20 @@ below only make it slower and costlier).
   that names no era. The hub keeps the era in the world's registry record, as it keeps the game,
   and every world in the public answers carries its `era`. A launcher uses it to choose the data
   files and the systems the world has, and the places it builds for the world's travel.
+- **A world's phase group** bounds which worlds it phases with (section 3): a short name the hub's
+  operator gives it, 2 to 12 of `a-z`, `0-9` and single inner hyphens (as a slug on the network is
+  spelled; anything else is refused, `400`). A world given none is in no group, and every world in
+  none phases with every other in none, so that with no group given every phasing world of a game
+  phases with every other. The hub's operator sets it on the command line (`phase-group <slug>
+  <group>`, or `phase-group <slug> --clear` for none), and an admin through
+  `PUT /v1/admin/worlds/<slug>/phase-group` with `{"group": "east"}`, or `{"group": null}` for
+  none, answered with the world as `GET /v1/admin/worlds/<slug>` shows it: as the public answers
+  show it, `pending` or not, with `phaseGroup` (`null` for none). The command line's `list` and
+  the operator routes (section 2.3) show `phaseGroup` too; the world's own operator reads it and
+  cannot set it. The public answers leave it out, and no world is ever told its group. The hub
+  keeps it in the world's registry record (`phaseGroup`), as it keeps the game, so the registry's
+  schema does not change; each change, and only a change, is a `phase-group` event of the world's
+  log, `{"group"}`. A serving hub takes a change within a second, one made on the command line too.
 - **Lengths.** Every text field is bounded, and refused past its bound, never cut: a name 2–80
   characters, a description at most 2,000, a region 2–60, a maturity at most 60, an emulator family
   1–60 and its version 1–60, a website or Discord link at most 500 bytes; a heartbeat's message at
@@ -142,7 +157,7 @@ below only make it slower and costlier).
   turns it on under the same rules. `on` needs a managed world whose slug is a network slug and that
   is not locked. A world whose flag leaves `on` while linked loses its link.
 - **The audit log** keeps each world's registry events (registered, claimed, verified, key issued,
-  rotated or revoked, endpoint changed, federation set, game set, imported, reported, locked), each with who
+  rotated or revoked, endpoint changed, federation set, game set, phase group set, imported, reported, locked), each with who
   did it: an operator, the hub itself, or the hub's operator.
 
 ### The HTTP API
@@ -496,6 +511,8 @@ its endpoint.)
 - **`operator.locked`**: `{"at", "reason"}` once the hub's operator has revoked the world
   (section 2.8); a locked world is in no public answer, and its operator can neither edit it
   (`409` `locked`), turn federation on nor give it a key.
+- **`phaseGroup`**: the phase group the hub's operator put the world in, or `null` (section 1).
+  Its operator reads it and cannot set it: a registration naming it is refused (`400`).
 
 ### 2.4 Registering and claiming
 
@@ -830,7 +847,8 @@ Every operator action is a registry event of the world it acts on, with the oper
 registered, claimed, claim withdrawn, verification issued, verification attempted (its method and
 outcome), verified, endpoint changed, federation set (and by whom: an operator, the approval, the
 hub's operator), the game set by a registration (`game-set`) or named by a heartbeat
-(`game-reported`), the era set by a registration (`era-set`), key issued, rotated or revoked, reported, report resolved, locked and unlocked,
+(`game-reported`), the era set by a registration (`era-set`), the world's phase group set (`phase-group`, section 1), by an admin or the
+hub's operator, key issued, rotated or revoked, reported, report resolved, locked and unlocked,
 a room of the world's mirrored into Discord or no longer (`discord-mirror`, section 5.7), by its
 operator, by the admin who took it away, or by the hub as the room that carries the Global room
 changed, and where the world carries the Global room (`global-room`, section 5.10), by its operator
@@ -929,7 +947,7 @@ replaces itself.
 
 ### 2.14 The hub's settings
 
-Three of the hub's rules are its admins' (section 2.2) to change while it runs. The registry keeps
+Some of the hub's rules are its admins' (section 2.2) to change while it runs. The registry keeps
 them; a setting it holds no value of is its default.
 
 | setting | default | bounds | what it is |
@@ -937,17 +955,23 @@ them; a setting it holds no value of is its default.
 | `approvalsPerDay` | 500 | 0 to 100,000 | the hub's ceiling on worlds approved onto the network a day, for all operators together, above each operator's own 3 (sections 2.6 and 2.9); 0 approves none |
 | `minAccountAgeDays` | 30 | 0 to 3,650 | how old an operator's Discord account must be, in days, to register a world or claim a listing (section 2.4); 0 asks no age |
 | `pendingDays` | 14 | 1 to 365 | how long a registered world may stay `pending`, in days, before it is removed and its slug freed (section 1) |
+| `phasing` | 1 | 0 to 1 | whether the hub phases at all (section 3): at 0 no world sees another, each is told that the characters it was shown are gone, and none sends more |
+| `phasingPerSecond` | 10 | 1 to 10 | the phase messages a second each world may send, and is sent (section 3) |
 
 | route | does |
 |---|---|
-| `GET /v1/admin/settings` | `{"approvalsPerDay": {"value", "default", "min", "max"}, "minAccountAgeDays": {...}, "pendingDays": {...}}`: each setting's value now, its default and its bounds. |
-| `PUT /v1/admin/settings` `{"pendingDays": 21}` | Sets any of the three, each by its name: `200` and the settings, as `GET` answers them. `400`, naming the setting, for a value that is not a whole number within its bounds, and for a name that is not a setting or a body that names none; then nothing changes. |
+| `GET /v1/admin/settings` | `{"approvalsPerDay": {"value", "default", "min", "max"}, "minAccountAgeDays": {...}, ...}`: each setting's value now, its default and its bounds. |
+| `PUT /v1/admin/settings` `{"pendingDays": 21}` | Sets any of them, each by its name: `200` and the settings, as `GET` answers them. `400`, naming the setting, for a value that is not a whole number within its bounds, and for a name that is not a setting or a body that names none; then nothing changes. |
 | `GET /v1/admin/settings/log` | `{"events": [{"kind", "at", "actor", "details"}]}`: the hub's own settings log, newest first, at most 200. |
+| `GET /v1/admin/phasing` | `{"on", "perSecond", "worlds": {"<slug>": {...}}}`: whether the hub phases and at what pace, and for each world that phases now: `worlds`, how many others it sees and is seen by; `players`, how many it last said it has online; `blocks` and `watched`, how many blocks it views and how many of them others watch; `characters`, how many of its own the hub holds; `handed` and `waiting`, how many of the others' it is shown, and how many wait for a place; `dropped`, its messages over its pace since it linked, with its views that a later one replaced before their second came; and `sentBytes`, what phasing has sent it since then. Numbers alone, never who or where. `GET /v1/admin/worlds/<slug>` carries one world's as `phasing`. |
 
 - **A change holds at once**, wherever its setting is used, with no restart: the approval the next
-  verification or federation request asks for, the next registration or claim, and the next look
-  at the `pending` worlds, each world counted from when it was registered. The hub's command line
-  reads the settings from the registry as the running hub does.
+  verification or federation request asks for, the next registration or claim, the next look
+  at the `pending` worlds, each world counted from when it was registered, and phasing within a
+  second (a lower pace at once for what a world is sent, and for what it sends from its next link on,
+  whose `welcome` tells it). The hub's command line reads the settings from
+  the registry as the running hub does, and sets phasing's two: `phasing [on|off] [--per-second
+  <n>]`.
 - **Each value set** is an event of the hub's settings log, `setting`, `{"name", "value", "was"}`
   (`was` the value in effect before), by the admin who set it. Setting the value the registry holds
   already changes nothing and records nothing.
@@ -973,6 +997,83 @@ The hub's rules are [02-link-protocol.md](02-link-protocol.md)'s, and these:
   state.
 - **Rooms.** A `room.line` goes to every other linked world that has joined the room. A world that
   has not joined a room cannot say anything in it.
+- **Phasing** ([02](02-link-protocol.md) section 11). The hub keeps, for each world whose link sent
+  a view, that view, and what the world last said of each of its characters it published: its
+  latest state (beginning nothing: an action, an effect, a sound or a jump goes once, with the
+  state that began it), its look, its details and what it holds, at most 2,000 characters for one
+  world. It keeps them in memory alone,
+  while the world's link lasts, and forgets a character its world says is gone or has said nothing
+  of for 30 seconds: never a place a character stood before, never written anywhere, never in the
+  log, which names message types alone. It works out each world's watched blocks from the views it
+  holds, and hands each state only to the worlds of the same game and the same phase group that
+  view the block it was in and that neither keep the other apart, as the hub's routing of the
+  game's other messages never needs to (they cross games and groups). A block a world watches stays
+  watched for 30 seconds after the last other world's view of it went, so that a player who walks
+  back and forth over a block's edge has nobody's look sent again. **A view is the world's word**:
+  the hub cannot know where a world's players stand, so a world that names a block it has no player
+  near is handed who stands there all the same. The log says, once an hour, which world views more
+  blocks than nine for each player it reports and a hundred more. A change of a world's
+  blocks changes only what that world is handed: the characters that came into its view, and the
+  going of those that left it. A change of its game or of what it keeps apart changes what every
+  world shares with it, as a change of its phase group does (below). Neither hands a world again
+  a state it was handed already. Phase messages wait behind
+  everything else the hub sends a world, and go only while fewer than 64 KiB wait to be written to
+  its link: past that the latest state of each character replaces the one before, so a world that
+  falls behind delays only its own phantoms, and its tells never wait behind more of them than that,
+  and what the operating system buffers on the way.
+  They are handed on every 25 milliseconds at most, what came in between together, so that no world
+  holds up the hub's routing by how many messages it sends.
+  A character that went and came back is gone first and then handed anew, however long its going
+  waited: a world never takes a recall across a block for a move. One that went from a world by its
+  own doing or its world's (its world said it went, it moved out of that world's view or gave up its
+  place there to another, or its world stopped phasing, blocked that world, changed its game or lost
+  its link) is handed to that world anew twice at once at most, and past that once every five seconds
+  (what that world's own view takes away, or the hub operator's change of either world's group, is no
+  such going), as a world makes a phantom afresh at most; and for a minute after it went the paces of
+  what it begins and says are those it left, its world's link gone and back meanwhile or not, so that
+  going and coming back is no way round them. The hub keeps those paces for at most 2,000 of one
+  world's characters at once, as many as it holds of the world, so that a world making up names
+  without end holds no more of it. What one character's
+  states begin, its actions, effects and sounds together, goes on 30 at once, then 10 a second, and
+  what is past that is left out; its look, what its world shares of it and what it holds each go to one
+  world 3 times at once, then once a second, the latest as its time comes.
+  When more waits for a world than its pace carries, the kinds of message take turns, and within a
+  kind the worlds the characters are of, the longest waiting first, so that no crowded world and no
+  busy character holds up another.
+  A character's local line goes, as its world sent it, to the worlds it has handed the
+  character's look to, ahead of the phase messages waiting; the hub holds the lines to the paces of
+  [02](02-link-protocol.md) section 11, and keeps one only until it is handed on, at most 10
+  seconds, and at most 200 for one world, the oldest going nowhere past that.
+  - **Held items.** What a character holds goes, as its world last said, to each world handed the
+    character's look, after the look and before its state, and again to each world handed the
+    character whenever its world says it changed; a character whose world never said goes with
+    none. What a world says its characters hold counts against the pace of its looks, and a world
+    says it only of its own characters. The hub forgets what a character holds with the character,
+    so a character handed again after it went is handed only what its world says it holds since.
+  - **Phase groups** (section 1). A world in no group is in the one group of every world in none,
+    so that with no group given every phasing world of a game phases with every other. A change
+    of a linked world's group takes hold at once, as a change of its view does: every world's
+    watched blocks are worked out again, each world is told the characters it no longer shares
+    are gone, and is handed those it now shares, look first.
+  - **At most 50 in a block.** The hub hands a world at most 50 characters standing in any one
+    block; one more waits for a place there, and nothing of it reaches that world, its lines
+    included. The worlds whose characters stand there share the places. A free one goes to a waiting
+    character of the world with the fewest there, the longest waiting first: its look, then what its
+    world shares of it and what it holds, and then its latest state, beginning nothing. With none
+    free, that character takes the place of the latest to come of the world with the most there,
+    while that world has at least two more. When a handed character walks into a block that is full,
+    the latest to come of the world with the most there (the one that walked in, where all are of one
+    world) is gone for the world handed them, and waits.
+  - **At most 2,000 in all.** The worlds share these places the same way: past them, a character that
+    comes takes the place of the latest handed of the world with the most, while that world has at
+    least two more, and waits otherwise. Those that wait are looked at again every second. So no world
+    can fill another with its characters, and keep everybody else's out.
+  - **The pace** is the hub's setting `phasingPerSecond` (section 2.14): the phase messages a second
+    a world is sent, and may send of its characters' states, and as many again of their looks, details
+    and held items, each at most 16 KiB. It bounds what phasing costs the hub's line: at 10, at most
+    160 KB a second to a world and twice that from one that keeps to its paces, reached only where
+    hundreds of characters move in each other's sight at once; and, beside it, the local lines, at most
+    10 a second from each world.
 - **Channels** are the hub's own: name, owner, members and invitations, saved with the registry, one
   channel a row, the channels changed since the last save written together in one transaction. A
   character may own at most 10 channels and belong to at most 50; the characters of one world may
@@ -988,6 +1089,9 @@ The hub's rules are [02-link-protocol.md](02-link-protocol.md)'s, and these:
   character's channel list is cut to fit, and everything it hands on was read within the field rules
   (an away text is held to 1,024 characters like any text), under an id no longer than the one it
   replaces by more than fits.
+- **A world that sends faster than the hub routes** waits: once 64 of its frames wait to be routed,
+  the hub reads no more from its link until it has taken some, so that no world holds up another's
+  messages or the hub's memory.
 - **A world that stops reading** is dropped: once a write to it has waited 10 seconds, or at once
   when the frames waiting for it pass 4 MiB. The other worlds are told it is offline, and its
   connection is freed.
@@ -1008,7 +1112,12 @@ The hub's rules are [02-link-protocol.md](02-link-protocol.md)'s, and these:
   launcher's relay while it plays, with no setting to turn it off, and which names nobody. While it runs, the
   routing remembers in memory alone when each character its worlds watched was last online (at most
   100,000 of them, none past 30 days), to choose which person friends a view holds when a person
-  lists more than a view does (section 5.4); a hub that starts again remembers none.
+  lists more than a view does (section 5.4); a hub that starts again remembers none. Phasing holds
+  where each phased character in a watched block stands now, how it looks and what its world shares
+  of it, in memory, a local line only until it is handed on (a message body, never logged), and
+  nothing of where it
+  stood (section 3). Who is handed it is as section 3 says: every world of the game and the phase
+  group that says it views the place.
 - **No game accounts.** The hub knows a character only as an address its home world vouches for.
   The only accounts are Discord users who signed in (section 2): a Discord id, a name and sign-in
   times, and, for a person who links characters, section 5's links and person friends.

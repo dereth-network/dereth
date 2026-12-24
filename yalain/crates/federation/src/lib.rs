@@ -1319,6 +1319,7 @@ fn within_reason(told: Limits) -> Limits {
         messages_per_world: rate(told.messages_per_world, d.messages_per_world),
         room_lines_per_world: rate(told.room_lines_per_world, d.room_lines_per_world),
         tells_per_recipient: rate(told.tells_per_recipient, d.tells_per_recipient),
+        phase_per_world: rate(told.phase_per_world, d.phase_per_world),
         hold_secs: wait(told.hold_secs),
         result_timeout_secs: wait(told.result_timeout_secs),
         ..told

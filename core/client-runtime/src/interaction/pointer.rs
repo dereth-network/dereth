@@ -231,6 +231,21 @@ impl Interaction {
         }
     }
 
+    /// Let go of a selection the player chose not to see. A player of another world is out of
+    /// selection while Players of Other Worlds is Hidden, and one selected before that choice was
+    /// made is deselected at the next tick, as a selection that leaves the world is.
+    pub fn let_go_of_a_hidden_selection(&mut self, game: &mut dereth_client_model::World) {
+        if !game
+            .selected
+            .is_some_and(|id| game.hidden_by_choice().contains(id))
+        {
+            return;
+        }
+        let mut out = Notices::default();
+        game.set_selected_object(None, false, &mut out);
+        self.absorb(game, out, RecordingRequests::default());
+    }
+
     pub fn dispatch_ui_selection_notices(
         &mut self,
         body: Option<&crate::character::Character>,

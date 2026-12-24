@@ -30,9 +30,9 @@ for a map marker and `#FFFFFF` for nametags) and `expires`, seconds after which 
 `icon` from the game's data. A misspelt field is an error.
 
 The host keeps each plugin's markers (at most 256) and resolves them each frame: a marker on an
-object is where the object is, and is not drawn while the object is out of sight. A plugin's
-markers go when it unloads. The arrow's direction is relative to the character's heading, and its
-distance is from the character.
+object is where the object is, and is not drawn while the object is out of sight or the player
+chose not to see it. A plugin's markers go when it unloads. The arrow's direction is relative to
+the character's heading, and its distance is from the character.
 
 **How a host draws them.** A host that draws them draws a world marker as a dot and its
 label where the place falls in the game view, hidden where the world stands in front of it unless

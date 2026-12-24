@@ -22,6 +22,7 @@ internal static unsafe class UnitChecks
         WorldOnMemoryLink(c);
         GlobalCommand(c);
         RefusedSettings(c);
+        PatchedFeatures(c);
         ScreenMessage(c);
         TurbineRoomRequest(c);
         GuardChecks.Run(c);
@@ -35,6 +36,7 @@ internal static unsafe class UnitChecks
         SameWorldChecks.Run(c);
         SayChecks.Run(c);
         RoomsChecks.Run(c);
+        PhaseChecks.Run(c);
     }
 
     private static Address A(string s) => Address.Parse(s) ?? throw new ArgumentException(s);
@@ -53,11 +55,17 @@ internal static unsafe class UnitChecks
         var ann = t.IdFor(A("Ann@frost"));
         c.Check(s, ann != bob && StandIns.IsStandIn(ann!.Value), "another identity, another id in the block");
         c.Check(s, !StandIns.IsStandIn(0x5000_0001) && !StandIns.IsStandIn(0x7000_0000) && StandIns.IsStandIn(StandIns.Last),
-            "the block is 0x60000001..0x6FFFFFFF");
+            "the block is 0x60000001..0x6EFFFFFF");
+        c.Check(s, StandIns.Last + 1 == StandIns.HeldFirst && StandIns.HeldLast == 0x6FFF_FFFF
+            && !StandIns.IsStandIn(StandIns.HeldFirst) && StandIns.IsHeld(StandIns.HeldFirst) && !StandIns.IsHeld(StandIns.Last),
+            "0x6F000000..0x6FFFFFFF is kept for the objects phantoms hold");
         var end = StandIns.StartingAt(StandIns.Last);
         c.Check(s, end.IdFor(A("Last@coldeve")) == StandIns.Last, "the last id is given once");
-        c.Check(s, end.IdFor(A("After@coldeve")) is null, "then the block is used up");
+        c.Check(s, end.IdFor(A("After@coldeve")) is null, "then the block is used up, no id of the held block given");
         c.Check(s, end.IdFor(A("Last@coldeve")) == StandIns.Last, "a known identity still answers");
+        c.Check(s, StandIns.StartingAt(StandIns.Last).NextForSave() == StandIns.HeldFirst
+            && StandIns.Restore(StandIns.HeldFirst, []).IdFor(A("Held@coldeve")) is null,
+            "a saved table's margin never reaches the held block");
 
         var store = new NetworkStore();
         var given = store.StandIns.IdFor(A("Bob@coldeve"))!.Value;
@@ -394,7 +402,35 @@ internal static unsafe class UnitChecks
             "unset, the Global room's setting is not named (Roleplay carries it until the hub says) and the hub is the public one");
     }
 
+    /// <summary>
+    /// The features the network patches: with `Phasing` off, none of phasing's, whose hooks would
+    /// otherwise run on ACE's threads for nothing; with it on, every feature but the character
+    /// screen's, which is patched apart.
+    /// </summary>
+    private static void PatchedFeatures(Checks c)
+    {
+        const string s = "units/patches";
+        string[] phasing = ["phasing", "phase-places", "phase-motions", "phase-jumps", "phase-teleports", "phase-effects", "phase-speech", "phase-resend"];
+        var off = PatchTargets.Network(phasing: false).ToList();
+        var on = PatchTargets.Network(phasing: true).ToList();
+        c.Check(s, phasing.All(f => PatchTargets.Of(f).Any()), "each phasing feature has targets in the table");
+        c.Check(s, !off.Intersect(phasing).Any(), $"with phasing off, no phasing feature is patched ({string.Join(", ", off)})");
+        c.Check(s, on.SequenceEqual(PatchTargets.Features.Where(f => f != PatchTargets.CharacterScreen)),
+            $"with phasing on, every feature but the character screen's is ({string.Join(", ", on)})");
+        c.Check(s, off.SequenceEqual(on.Except(phasing)), "and phasing changes no other feature");
+        c.Check(s, PatchTargets.PhaseNeeds.SequenceEqual(["phase-places", "phasing"]) && PatchTargets.Of("phase-places").Select(t => t.Postfix).SequenceEqual(
+                ["AutonomousPositionPostfix", "EnteredWorldPostfix", "LeftWorldPostfix"]),
+            "phasing cannot go without where a client says its player is and its logins and logouts, which no other feature's loss takes away, nor the answers to a request naming a player of another world");
+    }
+
     private static string SourceFile([System.Runtime.CompilerServices.CallerFilePath] string path = "") => path;
+
+    /// <summary>The settings file shipped as an example; null when the sources are not beside the harness.</summary>
+    internal static string? ShippedExample()
+    {
+        var example = Path.Combine(Path.GetDirectoryName(SourceFile())!, "..", "Dereth.Network", "Settings.json.example");
+        return File.Exists(example) ? File.ReadAllText(example) : null;
+    }
 
     private static void ScreenMessage(Checks c)
     {
@@ -408,14 +444,10 @@ internal static unsafe class UnitChecks
         const string set = "{ \"characterscreenmessage\": \"Welcome to Frostfell!\\nPatch notes follow \\u2014 see the site.\" }";
         c.Check(s, ModSettings.Problem(set) is null && ModSettings.FromJson(set).ScreenMessage() == welcome,
             "a message of Windows-1252 text with a line break is sent as written, its setting named in any case");
-        var example = Path.Combine(Path.GetDirectoryName(SourceFile())!, "..", "Dereth.Network", "Settings.json.example");
-        if (File.Exists(example))
-        {
-            var text = File.ReadAllText(example);
+        if (ShippedExample() is { } text)
             c.Check(s, ModSettings.Problem(text) is null && ModSettings.FromJson(text).ScreenMessage() is null
                 && text.Contains("\"CharacterScreenMessage\"", StringComparison.Ordinal),
                 "the shipped Settings.json.example names the setting and sends no message");
-        }
         else
             c.NotRun(s, "Settings.json.example not found beside the harness's sources");
         foreach (var (json, named, what) in new[]
@@ -778,8 +810,12 @@ internal static unsafe class UnitChecks
         var many = new[] { big.Host.Add(0x5000_0001, "Dee").Id, big.Host.Add(0x5000_0002, "Eve").Id, big.Host.Add(0x5000_0003, "Fay").Id };
         foreach (var who in many)
             big.World.Dn(who, ["on"]);
+        // Each a new name, at the pace a player may add those.
         for (var i = 0; i < 250; i++)
+        {
+            clock.Now += 2;
             big.World.AddFriend(many[i / NetworkWorld.MaxRemoteFriends], $"Friend{(char)('a' + i % 26)}{(char)('a' + i / 26)}@bravo");
+        }
         bl.Up(1);
         big.Pump();
         bl.Frame(1, WelcomeFor("charlie", "bravo"));

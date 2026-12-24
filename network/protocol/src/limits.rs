@@ -37,6 +37,14 @@ impl Bucket {
         }
     }
 
+    /// Goes on at `rate` from `now`: what it holds stays, within the new burst.
+    pub fn set_rate(&mut self, rate: Rate, now: f64) {
+        self.refill(now);
+        self.burst = rate.burst;
+        self.per_sec = rate.per_sec;
+        self.tokens = self.tokens.min(rate.burst);
+    }
+
     fn refill(&mut self, now: f64) {
         if now > self.at {
             self.tokens = (self.tokens + (now - self.at) * self.per_sec).min(self.burst);
@@ -102,6 +110,10 @@ pub struct Limits {
     /// [`Limits::room_lines_per_world`]).
     #[serde(default = "default_tells_per_recipient")]
     pub tells_per_recipient: Rate,
+    /// Phase messages one world sends, and those the hub hands it, each way: apart from
+    /// [`Limits::messages_per_world`], which counts none of them.
+    #[serde(default = "default_phase_per_world")]
+    pub phase_per_world: Rate,
     /// The loop guard: when two correspondents have each sent the other more than this many
     /// tells within [`Limits::pair_window_secs`], tells between them are refused for
     /// [`Limits::pair_block_secs`]. It catches two automated answerers replying to each other.
@@ -151,6 +163,7 @@ impl Limits {
         },
         room_lines_per_world: ROOM_LINES_PER_WORLD,
         tells_per_recipient: TELLS_PER_RECIPIENT,
+        phase_per_world: crate::phase::PACE,
         pair_burst: 20,
         pair_window_secs: 60.0,
         pair_block_secs: 300.0,
@@ -177,6 +190,10 @@ fn default_room_lines_per_world() -> Rate {
 
 fn default_tells_per_recipient() -> Rate {
     TELLS_PER_RECIPIENT
+}
+
+fn default_phase_per_world() -> Rate {
+    crate::phase::PACE
 }
 
 impl Default for Limits {
@@ -243,6 +260,7 @@ mod tests {
         let o = v.as_object_mut().expect("an object");
         o.remove("room_lines_per_world");
         o.remove("tells_per_recipient");
+        o.remove("phase_per_world");
         o.insert("a_later_limit".into(), serde_json::json!(7));
         let back: Limits = serde_json::from_value(v).expect("read");
         assert_eq!(back, Limits::DEFAULT);

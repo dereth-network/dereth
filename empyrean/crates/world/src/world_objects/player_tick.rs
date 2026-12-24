@@ -981,6 +981,8 @@ pub fn update_player_physics(w: &mut crate::World, this: empyrean_entity::Object
         let msg =
             game_message_update_motion::game_message_update_motion(o, &movement_data, numbering);
         world_object_networking::enqueue_broadcast(w, this, true, &[msg]);
+        // Not ACE (V-phasing): the motion shown goes to the worlds that show it.
+        crate::federation::phase::showed(w, this, &movement_data);
         phys_ext::stop_completely(w, h, true);
 
         if !phys_ext::is_moving_or_animating(w, h) {

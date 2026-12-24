@@ -748,7 +748,8 @@ reaches (walled in, on a ledge) is left alone, as one it cannot hit is, and the 
 corpse is walked to the same way. Without the capability every walk goes straight at its target.
 A melee attack from beyond melee distance is the server's charge straight at the monster, so with
 a person (a townsperson, a vendor, a player) standing across that line the Tank walks round them
-first, as a charge into them would stop short. After a kill it chooses the next monster itself: a
+first, as a charge into them would stop short. A player of another world, whom a charge goes
+through, is no one in the way. After a kill it chooses the next monster itself: a
 swing still charging when the fallen monster's body goes is dropped, never sent at whatever the
 client selects next. When a world repeats swings, Tank waits for the sequence to end
 before asking again. It can still switch targets, change power, heal or pause. If the world
@@ -919,7 +920,8 @@ minute, said, and is then cast again.
 
 With `RandomHelperBuffs` [adv, faq], every `RandomHelperIntervalSeconds` with nothing to fight, it
 casts a protection it knows, at random, on a player nearby, at random, remembering nothing of it,
-as VTank's author describes the feature.
+as VTank's author describes the feature. A player of another world is never chosen: no spell
+reaches one.
 
 **Buffs from a buffbot.** A character that casts no buffs of its own asks another player's
 character for them: a **buffbot** (the [Buffbot](buffbot.md) sample, or a player buffing by hand).
@@ -1433,7 +1435,8 @@ machine last said it was (*Fellows*, below). **Follow the selected** on the Rout
 (VTank's MiniRemote FC), makes a follow route of the selected character (`/tank follow <name>`, of
 the character named); **New route** with `follow` chosen does the same, and with a follow route
 **Add point** sets whom it follows to the selection, as VTank's Route tab's Add does. Saved, it is
-VTank's follow route file (its kind, then the name and object id).
+VTank's follow route file (its kind, then the name and object id). A player of another world is
+never followed: their body walks their own world's ground.
 
 A route runs **reversed** [std, cmd, log 0.3.1.153] (`/tank route reverse`, a meta's
 `/vt reverseroute`) the other way round without changing the order of its points, so it saves as
@@ -1560,6 +1563,7 @@ accept one invitation from that name for 60 seconds. The leader needs to
 invite you or run a manager that understands `xp`. Use `/tank join status` to
 check the timer and `/tank join cancel` to stop accepting. For a longer wait,
 accept the invitation yourself. Tell the leader `remove` to leave their queue.
+No fellowship reaches a player of another world, so Tank never asks one.
 
 Turn off **Ignore Fellowship Requests** first. Leave **Automatically Accept
 Fellowship Requests** off to restrict automatic acceptance to that leader.
@@ -1601,7 +1605,8 @@ the fellowship's leader, it answers tells as VTank's fellow manager does, each l
 `[VT Fellow Manager] ... -v-`: `xp` (recruits the player: "I will recruit you in a moment. Please
 stand close to me."; one further than 20 m is told "You are too far away. I will wait 20 seconds
 and give you one more chance." and recruited then if near; with the fellowship full, put in line,
-and recruited when a place comes), `line` (the fellowship's count and who waits), `remove` (out of
+and recruited when a place comes; a player of another world is told "I can only recruit players of
+my own world."), `line` (the fellowship's count and who waits), `remove` (out of
 line), `leader`, `startvote giveleader <name>` (a vote called in the fellowship's chat, "To vote
 either tell me 'vote 1 yes' or 'vote 1 no'. You have 2 minutes.", its total said when it ends, and
 the lead handed on when most voted yes), `vote <n> yes|no` and `help` ("Available commands: xp,

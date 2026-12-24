@@ -251,6 +251,42 @@ fn the_selected_line_follows_the_stack_while_it_stays_selected() {
     );
 }
 
+/// Behaviour: presentation.other-worlds.a-name-keeps-its-address-with-the-world-set-apart
+/// The selected line dims the world half of the name of a player of another world, and draws a
+/// monster's in one color though the server gives it the same name.
+#[test]
+fn the_selected_line_dims_the_world_of_a_player_of_another_world_alone() {
+    const VISITOR: ObjectId = ObjectId(0x6000_0001);
+    const MONSTER: ObjectId = ObjectId(0x6000_0002);
+    #[derive(Debug)]
+    struct Named(ObjectId);
+    impl GameView for Named {
+        fn selection(&self) -> Option<ObjectId> {
+            Some(self.0)
+        }
+        fn name(&self, _: ObjectId) -> Option<&str> {
+            Some("Bob@coldeve")
+        }
+        fn is_from_another_world(&self, id: ObjectId) -> bool {
+            id == VISITOR
+        }
+    }
+    let (mut ui, mut s) = gameplay();
+    let line = s.toolbar_children.get("sel_object_name").expect("bound");
+    let mut alphas = |selected| -> Vec<u32> {
+        s.update_toolbar_selection(&mut ui, &Named(selected));
+        let line = ui.text_element_mut(line).expect("a line");
+        line.glyphs.glyphs.iter().map(|g| g.color >> 24).collect()
+    };
+    let monster = alphas(MONSTER);
+    assert_eq!(monster.len(), 11);
+    assert!(monster.iter().all(|a| *a == monster[0]), "{monster:?}");
+    let visitor = alphas(VISITOR);
+    assert_eq!(visitor[..3], monster[..3], "the name");
+    assert!(visitor[3..].iter().all(|a| *a < monster[0]), "{visitor:?}");
+    assert_eq!(alphas(MONSTER), monster, "the monster again");
+}
+
 /// Behaviour: toolbar.selection.the-four-selection-children-are-bound-and-driven
 /// **Group 2, this build's half — the station the `LAYOUT` entries cite.**
 ///

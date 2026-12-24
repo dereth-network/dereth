@@ -34,12 +34,13 @@ use dereth_network_protocol::web;
 use dereth_network_protocol::wire::{ErrorCode, MAX_MESSAGE_BYTES, PROTOCOL};
 use dereth_network_protocol::{
     Address, ChannelOp, ChannelOutcome, DirectoryMessage, Federation, Game, ListingOutcome,
-    ListingProfile, Message, OffBy, Outcome, PersonFriend, PersonOp, PersonOutcome, ReachMessage,
-    RoomsMessage, SayMessage, SayOutcome, WorldInfo,
+    ListingProfile, Message, OffBy, Outcome, PersonFriend, PersonOp, PersonOutcome, PhaseMessage,
+    ReachMessage, RoomsMessage, SayMessage, SayOutcome, WorldInfo,
 };
 
 use crate::bridge::{BridgeLine, Bridged};
 use crate::dms::{Carry, DISCORD_WORLD};
+use crate::phase::Phasing;
 use crate::rooms::GlobalSet;
 use serde::{Deserialize, Serialize};
 
@@ -244,6 +245,19 @@ pub trait Directory {
     /// digest is no longer this is closed (the key was rotated or revoked).
     fn key(&self, slug: &str) -> Option<String> {
         let _ = slug;
+        None
+    }
+
+    /// The phase group the hub's operator put the world `slug` in: two worlds phase only within
+    /// one group, and every world in none is in one together.
+    fn phase_group(&self, slug: &str) -> crate::phase::Group {
+        let _ = slug;
+        crate::phase::Group::None
+    }
+
+    /// What the hub's operator has set of phasing; none when that cannot be told now, and what was
+    /// known last holds.
+    fn phasing(&self) -> Option<crate::phase::Set> {
         None
     }
 
@@ -474,6 +488,8 @@ struct Link {
     rooms: BTreeSet<String>,
     /// The digest of the key the link was opened with, when the I/O names one.
     key: Option<String>,
+    /// The players its world last said it has online, when it said.
+    players: Option<u32>,
 }
 
 /// A tell forwarded to its target world, waiting for the answer. `origin` is [`DISCORD_WORLD`]
@@ -656,6 +672,10 @@ pub struct Hub {
     mirrors_changed: bool,
     /// Changes of where each world carries the Global room ([`GLOBAL_ROOM_CHANGES`]).
     global_buckets: HashMap<String, Bucket>,
+    /// The phase routing ([`Hub::receive_phase`], [`Hub::take_phase`]).
+    phasing: Phasing,
+    /// Each phasing world's game as the registry last said, and when it was read.
+    phase_games: HashMap<String, (f64, Game)>,
 }
 
 /// The identity keys a watch of `who` whose view is `view` names: `who`'s, and each handle's and
@@ -760,6 +780,8 @@ impl Hub {
             rooms_out: Vec::new(),
             mirrors_changed: false,
             global_buckets: HashMap::new(),
+            phasing: Phasing::new(limits.phase_per_world),
+            phase_games: HashMap::new(),
         }
     }
 
@@ -1000,6 +1022,109 @@ impl Hub {
             });
         }
         out
+    }
+
+    /// One of the phase messages from `slug`'s link (`docs/network/02-link-protocol.md` section
+    /// 11). They go to the phase routing, which hands them on at [`Hub::take_phase`]; one speaking
+    /// for another world's character goes nowhere and is answered `identity`, and one only the hub
+    /// sends `malformed`. None counts against the world's messages per world: phasing has paces of
+    /// its own. What this returns is the link's own (an error, a close).
+    pub fn receive_phase(
+        &mut self,
+        dir: &dyn Directory,
+        slug: &str,
+        m: PhaseMessage,
+        now: f64,
+    ) -> Vec<Out> {
+        let mut out = Vec::new();
+        let Some(link) = self.links.get(slug) else {
+            return out;
+        };
+        if !link.greeted {
+            self.links.remove(slug);
+            out.push(Self::error(slug, ErrorCode::Order, "hello first"));
+            out.push(Out::Close(slug.to_owned(), "spoke before hello"));
+            return out;
+        }
+        // A view goes with the world's game, and a world's first with its phase group, and needs
+        // the registry; a change of the group later takes hold at the tick. The rest, sent many
+        // times a second, needs neither. The game is read again once a second at most, however
+        // many views come, so that views sent without end cost the registry no more than that.
+        let mut game = Game::default();
+        if matches!(m, PhaseMessage::View { off: false, .. }) {
+            game = match self.phase_games.get(slug) {
+                Some(&(at, game)) if now - at < dereth_network_protocol::phase::VIEW_EVERY_SECS => {
+                    game
+                }
+                _ => {
+                    let game = dir.lookup(slug).map(|e| e.game).unwrap_or_default();
+                    self.phase_games.insert(slug.to_owned(), (now, game));
+                    game
+                }
+            };
+            if !self.phasing.phases(slug) && self.phasing.view_due(slug, now) {
+                self.set_phasing(dir, now);
+                self.phasing.set_group(slug, dir.phase_group(slug));
+            }
+        }
+        match self.phasing.receive(slug, game, m, now) {
+            Ok(()) => {}
+            Err(ErrorCode::Identity) => out.push(Self::error(
+                slug,
+                ErrorCode::Identity,
+                "a character of another world",
+            )),
+            Err(code) => out.push(Self::error(slug, code, "a message only the hub sends")),
+        }
+        out
+    }
+
+    /// What the hub's operator has set of phasing takes hold, as the registry has it now.
+    fn set_phasing(&mut self, dir: &dyn Directory, now: f64) {
+        if let Some(set) = dir.phasing() {
+            self.limits.phase_per_world = set.pace;
+            self.phasing.set(set, now);
+        }
+    }
+
+    /// The phase messages to send now, each with its world, in order. `room` says how many bytes
+    /// more of them a world's link takes now: what goes to one with none waits, the latest state
+    /// of each character replacing the one before.
+    pub fn take_phase(
+        &mut self,
+        now: f64,
+        room: &dyn Fn(&str) -> usize,
+    ) -> Vec<(String, PhaseMessage)> {
+        let links = &self.links;
+        self.phasing.take(now, &|slug| {
+            if links.get(slug).is_some_and(|l| l.greeted) {
+                room(slug)
+            } else {
+                0
+            }
+        })
+    }
+
+    /// Whether any phase message still waits for a world, or for its time.
+    #[must_use]
+    pub fn phase_waits(&self) -> bool {
+        self.phasing.waits()
+    }
+
+    /// Whether `slug` phases: its link sent a view.
+    #[must_use]
+    pub fn phases(&self, slug: &str) -> bool {
+        self.phasing.phases(slug)
+    }
+
+    /// Each phasing world, and what phasing carries for it now.
+    #[must_use]
+    pub fn phase_figures(&self) -> BTreeMap<String, crate::phase::Figures> {
+        let mut figures = self.phasing.figures();
+        for (slug, f) in &mut figures {
+            f.players = self.links.get(slug).and_then(|l| l.players);
+        }
+        figures
     }
 
     /// A person answered from Discord, as its character `from`, a tell `to` sent `from` that went
@@ -1390,6 +1515,7 @@ impl Hub {
                 greeted: false,
                 rooms: BTreeSet::new(),
                 key,
+                players: None,
             },
         );
         out
@@ -1443,6 +1569,8 @@ impl Hub {
                 out.extend(self.answer_origin(w.origin, w.origin_id, Outcome::Unavailable, None));
             }
         }
+        // It phases no more: what it said of its characters and what it was handed are forgotten.
+        self.phasing.link_down(slug, self.clock);
         // Its answers to the reach questions it was asked will not come, nor to the lines.
         self.asking.retain(|_, a| a.world != slug);
         let unsaid: Vec<String> = self
@@ -1751,6 +1879,7 @@ impl Hub {
                     online: true,
                 })
                 .collect();
+            self.phasing.welcomed(slug);
             out.extend(self.welcome(slug, worlds));
             out.extend(self.broadcast_except(
                 slug,
@@ -1816,11 +1945,16 @@ impl Hub {
             Message::Status {
                 state,
                 players_online,
-            } => out.push(Out::Heartbeat {
-                slug: slug.to_owned(),
-                state,
-                players_online,
-            }),
+            } => {
+                if let Some(link) = self.links.get_mut(slug) {
+                    link.players = players_online;
+                }
+                out.push(Out::Heartbeat {
+                    slug: slug.to_owned(),
+                    state,
+                    players_online,
+                });
+            }
             Message::Watch { owner, target, on } => {
                 if owner.world() != slug {
                     out.push(Self::error(slug, ErrorCode::Identity, "watch owner"));
@@ -2410,8 +2544,9 @@ impl Hub {
     }
 
     /// The passage of time: held tells and unanswered tells whose time is up are answered
-    /// `unavailable`; old ids and full buckets are forgotten; a linked world whose federation flag
-    /// is no longer on is closed.
+    /// `unavailable`; old ids and full buckets are forgotten; a phasing world's phase group is
+    /// read again, and a change of it takes hold; a linked world whose federation flag is no longer
+    /// on is closed.
     pub fn tick(&mut self, dir: &dyn Directory, now: f64) -> Vec<Out> {
         self.clock = self.clock.max(now);
         let out = self.time_passes(dir, now);
@@ -2513,6 +2648,10 @@ impl Hub {
                 || p.forth.back().is_some_and(|&t| now - t <= window)
                 || p.back.back().is_some_and(|&t| now - t <= window)
         });
+        // What the hub's operator set of phasing, and each world's phase group, as the registry has
+        // them now, take hold at once.
+        self.set_phasing(dir, now);
+        self.phasing.regroup(&|slug| dir.phase_group(slug));
         let off: Vec<String> = self
             .links
             .keys()
@@ -2954,6 +3093,45 @@ mod tests {
                 game: Game::default(),
             })
         }
+    }
+
+    /// A directory that counts how often a world is looked up in it.
+    struct Counting(Dir, std::cell::Cell<usize>);
+
+    impl Directory for Counting {
+        fn lookup(&self, slug: &str) -> Option<DirEntry> {
+            self.1.set(self.1.get() + 1);
+            self.0.lookup(slug)
+        }
+    }
+
+    /// Spec: hub: phasing: a world's views are taken in once a second at most; one that comes sooner
+    /// waits without reading the registry, however many a world sends, and turned off between them
+    /// or not.
+    #[test]
+    fn views_sent_without_end_read_the_registry_once_a_second() {
+        let mut h = hub_with(&["aa", "bb"]);
+        let d = Counting(dir(), std::cell::Cell::new(0));
+        let view = |off| PhaseMessage::View {
+            blocks: vec![3],
+            blocked: Vec::new(),
+            off,
+        };
+        for i in 0..100 {
+            h.receive_phase(&d, "aa", view(false), f64::from(i) * 0.01);
+        }
+        assert_eq!(d.1.get(), 1, "views alone");
+        for i in 0..100 {
+            let t = 2.0 + f64::from(i) * 0.01;
+            h.receive_phase(&d, "aa", view(i % 2 == 1), t);
+        }
+        assert_eq!(d.1.get(), 2, "views and views off");
+        // A view a little sooner than each second, for a while: the game is still read once a
+        // second, so that a change of it in the registry takes hold.
+        for i in 0..6 {
+            h.receive_phase(&d, "aa", view(false), 5.0 + f64::from(i) * 0.9);
+        }
+        assert_eq!(d.1.get(), 5, "read again at 5.0, 6.8 and 8.6");
     }
 
     fn dir() -> Dir {
@@ -3982,6 +4160,118 @@ mod tests {
         h.tick(&d, DEDUP_SECS + 1.0);
         let later = h.receive(&d, "aa", tell("t1", "Ann@aa", "Bob@bb"), DEDUP_SECS + 1.0);
         assert_eq!(sent_to(&later, "bb").len(), 1);
+    }
+
+    /// Spec: hub: phasing: nothing of phasing counts against its world's messages per world, so that
+    /// what its players say to other worlds never waits for its phantoms; and a line speaking for
+    /// another world's character is refused.
+    #[test]
+    fn phasing_spends_nothing_of_a_worlds_messages() {
+        use dereth_network_protocol::phase::{Look, Motion, PhaseState, Speech};
+        let d = dir();
+        let tight = Limits {
+            messages_per_world: dereth_network_protocol::limits::Rate {
+                burst: 8.0,
+                per_sec: 0.001,
+            },
+            ..Limits::DEFAULT
+        };
+        let mut h = hub_with_limits(&["aa", "bb"], tight);
+        let ann = a("Ann@aa");
+        for w in ["aa", "bb"] {
+            h.receive_phase(
+                &d,
+                w,
+                PhaseMessage::View {
+                    blocks: vec![3],
+                    blocked: Vec::new(),
+                    off: false,
+                },
+                0.0,
+            );
+        }
+        h.receive_phase(
+            &d,
+            "aa",
+            PhaseMessage::Look {
+                looks: vec![Look {
+                    who: ann.clone(),
+                    setup: 0x0200_0001,
+                    motion_table: 0x0900_0001,
+                    sound_table: None,
+                    effect_table: None,
+                    palette: None,
+                    subpalettes: Vec::new(),
+                    textures: Vec::new(),
+                    parts: Vec::new(),
+                    scale: None,
+                }],
+            },
+            0.0,
+        );
+        // The phase pace (a burst of 40) spent on states.
+        for i in 0..50u32 {
+            h.receive_phase(
+                &d,
+                "aa",
+                PhaseMessage::State {
+                    states: vec![PhaseState {
+                        who: ann.clone(),
+                        cell: 0x0003_0019,
+                        x: f64::from(i),
+                        y: 1.0,
+                        z: 1.0,
+                        heading: 0.0,
+                        motion: Motion::standing(),
+                        grounded: true,
+                        actions: Vec::new(),
+                        effects: Vec::new(),
+                        sounds: Vec::new(),
+                        jump: None,
+                        age: 0.0,
+                    }],
+                },
+                0.0,
+            );
+        }
+        h.take_phase(0.0, &|_| usize::MAX);
+        let line = |i: usize| PhaseMessage::Say {
+            who: ann.clone(),
+            how: Speech::Say,
+            text: format!("line {i}"),
+        };
+        for i in 0..10 {
+            assert!(h.receive_phase(&d, "aa", line(i), 0.1).is_empty());
+        }
+        let lines: Vec<PhaseMessage> = h
+            .take_phase(0.1, &|_| usize::MAX)
+            .into_iter()
+            .filter(|(s, m)| s == "bb" && matches!(m, PhaseMessage::Say { .. }))
+            .map(|(_, m)| m)
+            .collect();
+        assert_eq!(
+            lines,
+            (0..10).map(line).collect::<Vec<_>>(),
+            "more lines than the messages the world may send of the rest"
+        );
+        for i in 0..2 {
+            let out = h.receive(&d, "aa", tell(&format!("t{i}"), "Ann@aa", "Bob@bb"), 0.2);
+            assert_eq!(sent_to(&out, "bb").len(), 1, "tell {i}: {out:?}");
+        }
+        let out = h.receive_phase(
+            &d,
+            "aa",
+            PhaseMessage::Say {
+                who: a("Bob@bb"),
+                how: Speech::Say,
+                text: "not mine".into(),
+            },
+            0.2,
+        );
+        assert!(
+            matches!(sent_to(&out, "aa").as_slice(), [Message::Error { code, .. }] if code == "identity"),
+            "{out:?}"
+        );
     }
 
     /// Spec: hub: a channel line, and an invitation, is held to the paces a tell to its recipient

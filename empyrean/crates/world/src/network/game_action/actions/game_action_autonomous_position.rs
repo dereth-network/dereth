@@ -63,6 +63,8 @@ pub fn handle(w: &mut World, message: &mut Payload<'_>, session: SessionId) -> H
             player,
             m.0.timestamps.force_position,
         );
+        // Not ACE (V-phasing): whether it stands again after a jump, for the worlds that show it.
+        crate::federation::phase::reported(w, player, &position, last_contact);
     }
 
     Ok(())

@@ -591,6 +591,7 @@ impl<'a> Run<'a> {
                 Command::World(block) => self.world(*block),
                 Command::Position => self.position(),
                 Command::Settle(cap) => self.settle(*cap),
+                Command::Track { secs, period } => self.track(*secs, *period),
                 Command::Plugin(c) => self.plugin(c),
                 Command::Ui(c) => self.ui(c),
                 Command::Immediate(c) => self.immediate(c),
@@ -1016,6 +1017,76 @@ impl<'a> Run<'a> {
         let state = self.app.network_mut().map(|n| n.session_state());
         self.state = state;
         self.line(format!("run secs={secs} frames={frames} state={state:?}"))
+    }
+
+    /// `track <secs> <period>`: [`Self::run_for`], writing where the body and the players of other
+    /// worlds stand every `period` seconds.
+    fn track(&mut self, secs: f64, period: f64) -> Result<(), RunError> {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let frames = (secs / HEADLESS_STEP).ceil().max(0.0) as u64;
+        let start = std::time::Instant::now();
+        let mut next = 0.0;
+        for i in 0..frames {
+            #[allow(clippy::cast_precision_loss)]
+            let due = std::time::Duration::from_secs_f64(i as f64 * HEADLESS_STEP);
+            if let Some(wait) = due.checked_sub(start.elapsed()) {
+                std::thread::sleep(wait);
+            }
+            self.paced = true;
+            let r = self.frame();
+            self.paced = false;
+            r?;
+            if start.elapsed().as_secs_f64() >= next {
+                next += period;
+                for row in self.track_rows() {
+                    self.line(row)?;
+                }
+            }
+        }
+        self.line(format!("track secs={secs} frames={frames}"))
+    }
+
+    /// One `track` sample: the wall-clock time, the body, and each player of another world.
+    fn track_rows(&self) -> Vec<String> {
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        let at = |p: &dereth_client_sdk::primitives::Position| {
+            let o = p.frame.origin;
+            format!(
+                "cell={:#010X} origin={:.3},{:.3},{:.3} h={:.2}",
+                p.cell.0,
+                o.x,
+                o.y,
+                o.z,
+                dereth_client_sdk::primitives::frame::get_heading(&p.frame)
+            )
+        };
+        let mut rows = Vec::new();
+        let Some(w) = self.app.world.as_ref() else {
+            return rows;
+        };
+        if let Some(c) = w.character.as_ref() {
+            rows.push(format!(
+                "track t={t:.3} me {} contact={}",
+                at(&c.position()),
+                c.in_contact()
+            ));
+        }
+        let model = &self.app.objects().world;
+        for id in model.players_of_other_worlds() {
+            let Some(name) = model.weenie(*id).map(|n| &n.pwd.name) else {
+                continue;
+            };
+            if let Some(p) = w.objects.get(id).and_then(|o| o.sim.position.as_ref()) {
+                rows.push(format!(
+                    "track t={t:.3} obj=0x{:08X} {name} {}",
+                    id.0,
+                    at(p)
+                ));
+            }
+        }
+        rows
     }
 
     /// `run forever`: frames at the wall clock's pace until [`Options::stop`] is set, or the
@@ -2778,6 +2849,69 @@ mod tests {
             let summary = run.finish();
             assert_eq!(summary.frames, 0, "no frame ran");
         }
+    }
+
+    /// Behaviour: presentation.other-worlds.one-is-told-by-its-id-its-player-flag-and-its-address-together
+    /// What `track` writes is where the body stands and where each player of another world does. A
+    /// monster the server numbers in the same block and names with an `@` has no row.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn track_writes_where_the_body_and_each_player_of_another_world_stand_and_nobody_else() {
+        use dereth_client_sdk::protocol::objects::{ItemCreateObject, ObjectCreatePayload};
+        use dereth_client_sdk::protocol::types::{physicsdesc::flags, PhysicsDesc};
+        use dereth_client_sdk::protocol::types::{Frame, PositionWire, PublicWeenieDesc};
+        use dereth_client_sdk::rules::weenie::bitfield::{ATTACKABLE, PLAYER};
+        let opts = Options {
+            dat_dir: dereth_client_sdk::dat::testing::dat_dir(),
+            world: true,
+            ..Options::default()
+        };
+        let mut out: Vec<u8> = Vec::new();
+        let mut run = Run::new(&opts, &mut out).expect("a run builds without a server");
+        run.world(0xA9B4).expect("a world to stand in");
+        let body = run.app.world.as_ref().and_then(|w| w.character.as_ref());
+        let at = body.expect("a body").position();
+        for (id, name, bits) in [
+            (0x6000_0001, "Bob@coldeve", PLAYER),
+            (0x6000_0002, "Drudge@home", ATTACKABLE),
+        ] {
+            let create = ItemCreateObject(ObjectCreatePayload {
+                id: dereth_client_sdk::primitives::ObjectId(id),
+                physicsdesc: PhysicsDesc {
+                    bitfield: flags::SETUP | flags::POSITION,
+                    setup_id: Some(0x0200_0001),
+                    position: Some(PositionWire {
+                        objcell_id: at.cell.0,
+                        frame: Frame {
+                            origin: at.frame.origin.into(),
+                            orientation: at.frame.rotation.into(),
+                        },
+                    }),
+                    ..PhysicsDesc::default()
+                },
+                wdesc: PublicWeenieDesc {
+                    name: name.into(),
+                    bitfield: bits,
+                    ..PublicWeenieDesc::default()
+                },
+                ..Default::default()
+            });
+            let event = dereth_client_sdk::net::client_session::SessionEvent::WorldObject {
+                opcode: dereth_client_sdk::protocol::Opcode::ITEM_CREATE_OBJECT,
+                body: dereth_client_sdk::protocol::write_body(&create).expect("encode"),
+            };
+            let now = dereth_client_sdk::primitives::LocalTime(run.app.clock().local_time);
+            run.app.objects.apply_event(&event, now);
+        }
+        run.frame().expect("a frame");
+        let rows = run.track_rows();
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(rows[0].contains(" me cell=0xA9B4"), "{rows:?}");
+        let theirs = " obj=0x60000001 Bob@coldeve cell=0xA9B4";
+        assert!(rows[1].contains(theirs), "{rows:?}");
     }
 
     /// Behaviour: headless.a-run-connected-to-a-server-keeps-the-servers-time

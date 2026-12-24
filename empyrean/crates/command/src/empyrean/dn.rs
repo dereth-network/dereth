@@ -45,7 +45,7 @@ pub fn command_handlers() -> Vec<CommandHandlerInfo> {
                     AccessLevel::Player,
                     CommandHandlerFlag::None,
                     "The Dereth Network: tells, friends and channels with other worlds.",
-                    "on | off | friends [add|remove <Name@world>] | global <text> | squelch|unsquelch <world> | channel ... | link | unlink | help",
+                    "on | off | friends [add|remove <Name@world>] | global <text> | squelch|unsquelch <world> | phase [on|off] | channel ... | link | unlink | help",
                 ),
             }
         })

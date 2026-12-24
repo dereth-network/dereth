@@ -33,6 +33,10 @@ run forever             # until stopped (Ctrl+C) or the connection is lost
 termination request) stops it, or its connection is lost, which ends the script with an error.
 Ctrl+C stops the client at its next frame, and it logs out as it shuts down.
 
+`track <secs> [<period>]` runs as `run` does and writes a `track` line every `period` seconds (a
+tenth by default): the wall-clock time and where the body stands, and one for each player of
+another world the client holds, with its cell, place and heading.
+
 ## The daemon
 
 `--daemon` keeps a client in the world until it is stopped. The script is each connection's

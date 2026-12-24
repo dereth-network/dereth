@@ -144,6 +144,13 @@ pub fn handle_action_emote(w: &mut crate::World, this: empyrean_entity::ObjectGu
             crate::world_objects::world_object::LOCAL_BROADCAST_RANGE,
             None,
         );
+        // Not ACE (V-phasing): heard too where the worlds that show it show it.
+        crate::federation::phase::said(
+            w,
+            this,
+            dereth_network_protocol::phase::Speech::Emote,
+            message,
+        );
 
         on_talk(w, this, message);
     } else {
@@ -304,6 +311,11 @@ pub fn handle_action_force_obj_desc_send(
     this: empyrean_entity::ObjectGuid,
     item_guid: u32,
 ) {
+    // Not ACE (V-phasing): a phantom the player's client holds, a player of another world shown
+    // here, is shown to it afresh.
+    if crate::federation::phase::describe_again(w, this, item_guid) {
+        return;
+    }
     let Some((wo, from_known)) =
         known_object_to_describe(w, this, empyrean_entity::ObjectGuid::new(item_guid))
     else {
@@ -524,6 +536,13 @@ pub fn handle_action_soul_emote(
                 crate::world_objects::world_object::LOCAL_BROADCAST_RANGE,
                 None,
             );
+            // Not ACE (V-phasing): heard too where the worlds that show it show it.
+            crate::federation::phase::said(
+                w,
+                this,
+                dereth_network_protocol::phase::Speech::SoulEmote,
+                message,
+            );
         }
 
         on_talk(w, this, message);
@@ -547,6 +566,13 @@ pub fn handle_action_talk(w: &mut crate::World, this: empyrean_entity::ObjectGui
             &msg,
             crate::world_objects::world_object::LOCAL_BROADCAST_RANGE,
             Some(ChatMessageType::Speech),
+        );
+        // Not ACE (V-phasing): heard too where the worlds that show it show it.
+        crate::federation::phase::said(
+            w,
+            this,
+            dereth_network_protocol::phase::Speech::Say,
+            message,
         );
 
         on_talk(w, this, message);
@@ -2109,6 +2135,8 @@ pub fn handle_run_rate_update(w: &mut crate::World, this: empyrean_entity::Objec
 
     let o = w.objects.get_mut(this).expect("ACE: this is null");
     let movement_event = crate::network::game_messages::messages::game_message_update_motion::game_message_update_motion(o, &current_movement_data, numbering);
+    // Not ACE (V-phasing): its motion at its new run rate, as shown, goes to the worlds that show it.
+    crate::federation::phase::showed(w, this, &current_movement_data);
     if let Some(o) = w.objects.get_mut(this) {
         o.wo.world_object_properties.current_movement_data = current_movement_data;
     }

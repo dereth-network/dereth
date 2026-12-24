@@ -364,6 +364,7 @@ impl<S: Shell> App<S> {
             unowned_gate: crate::report_gate::ReportGate::default(),
             unowned_suppressed: 0,
             scripted_preferences: Vec::new(),
+            other_worlds_look: dereth_client_contract::options::other_worlds::Look::default(),
             scripted_actions: Vec::new(),
             frames_begun: 0,
             drew_last_frame: false,
@@ -653,6 +654,8 @@ impl<S: Shell> App<S> {
         if let (Some(start), false) = (render_scale, in_profile) {
             dereth_client_contract::options::render_scale::register(start);
         }
+        // What the profile holds is no change of the player's.
+        self.other_worlds_look = dereth_client_contract::options::other_worlds::Look::chosen();
         let start = interface::world_start(
             ini.as_ref(),
             self.cfg.world_slug.as_deref(),

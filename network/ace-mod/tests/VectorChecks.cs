@@ -21,6 +21,250 @@ internal static class VectorChecks
         Reach(c, Path.Combine(dir, "reach.json"));
         Say(c, Path.Combine(dir, "say.json"));
         Rooms(c, Path.Combine(dir, "rooms.json"));
+        Phase(c, Path.Combine(dir, "phase.json"));
+    }
+
+    /// <summary>
+    /// One field of a phase message, by its path (`states.0.motion.forward`): a list by its length,
+    /// but `blocks`, `blocked`, `worlds`, `who` and `jump`, which stand for the list itself.
+    /// </summary>
+    private static object? PhaseField(PhaseMessage m, string name)
+    {
+        static double? N(uint? v) => v;
+        var p = name.Split('.');
+        int At(int i) => int.Parse(p[i], System.Globalization.CultureInfo.InvariantCulture);
+        switch (m)
+        {
+            case PhaseView v when name == "blocks":
+                return Parse("[" + string.Join(",", v.Blocks) + "]");
+            case PhaseView v when name == "blocked":
+                return Parse("[" + string.Join(",", v.Blocked.Select(Json.Str)) + "]");
+            case PhaseView v when name == "off":
+                return v.Off;
+            case PhaseWatched w when name == "blocks":
+                return Parse("[" + string.Join(",", w.Blocks) + "]");
+            case PhaseWatched w when name == "worlds":
+                return Parse("[" + string.Join(",", w.Worlds.Select(Json.Str)) + "]");
+            case PhaseGone g when name == "who":
+                return Parse("[" + string.Join(",", g.Who.Select(a => Json.Str(a.ToString()))) + "]");
+            case PhaseStates s when p[0] == "states":
+            {
+                if (p.Length == 1)
+                    return (double)s.States.Count;
+                var st = s.States[At(1)];
+                return p[2..] switch
+                {
+                    ["who"] => st.Who.ToString(),
+                    ["cell"] => (double)st.Place.Cell,
+                    ["x"] => st.Place.X,
+                    ["y"] => st.Place.Y,
+                    ["z"] => st.Place.Z,
+                    ["heading"] => st.Place.Heading,
+                    ["motion", "stance"] => (double)st.Motion.Stance,
+                    ["motion", "forward"] => N(st.Motion.Forward),
+                    ["motion", "forward_speed"] => st.Motion.ForwardSpeed,
+                    ["motion", "side"] => N(st.Motion.Side),
+                    ["motion", "side_speed"] => st.Motion.SideSpeed,
+                    ["motion", "turn"] => N(st.Motion.Turn),
+                    ["motion", "turn_speed"] => st.Motion.TurnSpeed,
+                    ["actions"] => (double)st.Actions.Count,
+                    ["actions", _, "command"] => (double)st.Actions[At(3)].Command,
+                    ["actions", _, "speed"] => st.Actions[At(3)].Speed,
+                    ["grounded"] => st.Grounded,
+                    ["jump"] => st.Jump is { } j ? Parse("[" + Json.F64(j.X) + "," + Json.F64(j.Y) + "," + Json.F64(j.Z) + "]") : null,
+                    ["effects"] => (double)st.Effects.Count,
+                    ["effects", _, "script"] => (double)st.Effects[At(3)].Script,
+                    ["effects", _, "intensity"] => st.Effects[At(3)].Intensity,
+                    ["sounds"] => (double)st.Sounds.Count,
+                    ["sounds", _, "sound"] => (double)st.Sounds[At(3)].Sound,
+                    ["sounds", _, "volume"] => st.Sounds[At(3)].Volume,
+                    ["age"] => st.Age,
+                    _ => "(no such field)",
+                };
+            }
+            case PhaseDetailsMessage d when p[0] == "details":
+            {
+                if (p.Length == 1)
+                    return (double)d.Details.Count;
+                var x = d.Details[At(1)];
+                return p[2..] switch
+                {
+                    ["who"] => x.Who.ToString(),
+                    ["level"] => N(x.Level),
+                    ["heritage"] => N(x.Heritage),
+                    ["gender"] => N(x.Gender),
+                    ["title"] => x.Title,
+                    ["face", _] when x.Face is null => null,
+                    ["face", "eyes_texture"] => (double)x.Face!.Value.EyesTexture,
+                    ["face", "nose_texture"] => (double)x.Face!.Value.NoseTexture,
+                    ["face", "mouth_texture"] => (double)x.Face!.Value.MouthTexture,
+                    ["face", "eyes_palette"] => (double)x.Face!.Value.EyesPalette,
+                    ["face", "hair_palette"] => (double)x.Face!.Value.HairPalette,
+                    ["face", "skin_palette"] => (double)x.Face!.Value.SkinPalette,
+                    _ => "(no such field)",
+                };
+            }
+            case PhaseSay y:
+                return name switch
+                {
+                    "who" => y.Who.ToString(),
+                    "how" => y.How switch
+                    {
+                        PhaseSpeech.Say => "say",
+                        PhaseSpeech.Emote => "emote",
+                        _ => "soul_emote",
+                    },
+                    "text" => y.Text,
+                    _ => "(no such field)",
+                };
+            case PhaseLooks l when p[0] == "looks":
+            {
+                if (p.Length == 1)
+                    return (double)l.Looks.Count;
+                var lk = l.Looks[At(1)];
+                var a = lk.Appearance;
+                return p[2..] switch
+                {
+                    ["who"] => lk.Who.ToString(),
+                    ["setup"] => (double)a.Setup,
+                    ["motion_table"] => (double)a.MotionTable,
+                    ["sound_table"] => N(a.SoundTable),
+                    ["effect_table"] => N(a.EffectTable),
+                    ["palette"] => N(a.Palette),
+                    ["scale"] => a.Scale,
+                    ["subpalettes"] => (double)a.Subpalettes.Count,
+                    ["subpalettes", _, "id"] => (double)a.Subpalettes[At(3)].Id,
+                    ["subpalettes", _, "offset"] => (double)a.Subpalettes[At(3)].Offset,
+                    ["subpalettes", _, "length"] => (double)a.Subpalettes[At(3)].Length,
+                    ["textures"] => (double)a.Textures.Count,
+                    ["textures", _, "part"] => (double)a.Textures[At(3)].Part,
+                    ["textures", _, "old"] => (double)a.Textures[At(3)].Old,
+                    ["textures", _, "new"] => (double)a.Textures[At(3)].New,
+                    ["parts"] => (double)a.Parts.Count,
+                    ["parts", _, "part"] => (double)a.Parts[At(3)].Part,
+                    ["parts", _, "id"] => (double)a.Parts[At(3)].Id,
+                    _ => "(no such field)",
+                };
+            }
+            case PhaseHeldMessage h when p[0] == "held":
+            {
+                if (p.Length == 1)
+                    return (double)h.Held.Count;
+                var x = h.Held[At(1)];
+                if (p[2..] is ["who"])
+                    return x.Who.ToString();
+                if (p[2..] is ["items"])
+                    return (double)x.Items.Count;
+                if (p.Length < 5 || p[2] != "items")
+                    return "(no such field)";
+                var i = x.Items[At(3)];
+                return p[4..] switch
+                {
+                    ["location"] => (double)i.Location,
+                    ["placement"] => (double)i.Placement,
+                    ["setup"] => (double)i.Setup,
+                    ["palette"] => N(i.Palette),
+                    ["scale"] => i.Scale,
+                    ["translucency"] => i.Translucency,
+                    ["name"] => i.Name,
+                    ["subpalettes"] => (double)i.Subpalettes.Count,
+                    ["subpalettes", _, "id"] => (double)i.Subpalettes[At(5)].Id,
+                    ["subpalettes", _, "offset"] => (double)i.Subpalettes[At(5)].Offset,
+                    ["subpalettes", _, "length"] => (double)i.Subpalettes[At(5)].Length,
+                    ["textures"] => (double)i.Textures.Count,
+                    ["textures", _, "part"] => (double)i.Textures[At(5)].Part,
+                    ["textures", _, "old"] => (double)i.Textures[At(5)].Old,
+                    ["textures", _, "new"] => (double)i.Textures[At(5)].New,
+                    ["parts"] => (double)i.Parts.Count,
+                    ["parts", _, "part"] => (double)i.Parts[At(5)].Part,
+                    ["parts", _, "id"] => (double)i.Parts[At(5)].Id,
+                    _ => "(no such field)",
+                };
+            }
+        }
+        return "(no such field)";
+    }
+
+    /// <summary>
+    /// The phase messages, as <see cref="Rooms"/> holds the rooms messages: each `ok` frame reads as
+    /// its type, is written back holding every field it had and reads back unchanged, with the values
+    /// `expect` gives; each `partial` frame reads without its entries out of their bounds; each
+    /// `later` frame reads, leaving out what it adds; a reader of the phase messages alone skips each
+    /// `unknown` frame, and the other families' readers skip the phase messages; and each `malformed`
+    /// frame is refused.
+    /// </summary>
+    private static void Phase(Checks c, string path)
+    {
+        const string s = "vectors/phase";
+        using var doc = Load(c, s, path);
+        var root = doc.RootElement;
+        var count = 0;
+        foreach (var v in root.GetProperty("ok").EnumerateArray())
+        {
+            count++;
+            var type = v.GetProperty("type").GetString()!;
+            var frame = Expand(v.GetProperty("frame").GetString()!);
+            var r = PhaseWire.Read(frame);
+            if (r.Status != ReadStatus.Ok)
+            {
+                c.Fail(s, $"{type} frame reads ({r.Status}: {r.Why}): {(frame.Length > 200 ? frame[..200] + "..." : frame)}");
+                continue;
+            }
+            c.Check(s, r.Message!.Type == type, $"{type} frame reads as {type} (got {r.Message!.Type})");
+            var written = PhaseWire.Write(r.Message!);
+            var again = PhaseWire.Read(written);
+            c.Check(s, again.Status == ReadStatus.Ok && PhaseWire.Write(again.Message!) == written,
+                $"{type} survives a write and a read: {written}");
+            c.Check(s, Covers(Parse(written), Parse(frame)), $"{type}: every field of the vector is written with its value: {written}");
+            if (v.TryGetProperty("expect", out var expect))
+                foreach (var want in expect.EnumerateObject())
+                {
+                    var got = PhaseField(r.Message!, want.Name);
+                    c.Check(s, Same(got, want.Value), $"{type}: {want.Name} reads as {want.Value} (got {got})");
+                }
+            c.Check(s, Wire.Read(frame).Status == ReadStatus.Unknown && DirectoryWire.Read(frame).Status == ReadStatus.Unknown
+                && ReachWire.Read(frame).Status == ReadStatus.Unknown && SayWire.Read(frame).Status == ReadStatus.Unknown
+                && RoomsWire.Read(frame).Status == ReadStatus.Unknown,
+                $"the link's, the directory's, the reach, the say and the rooms messages' readers skip {type}");
+        }
+        foreach (var v in root.GetProperty("partial").EnumerateArray())
+        {
+            count++;
+            var type = v.GetProperty("type").GetString()!;
+            var note = v.GetProperty("note").GetString();
+            var r = PhaseWire.Read(Expand(v.GetProperty("frame").GetString()!));
+            c.Check(s, r.Status == ReadStatus.Ok && r.Message!.Type == type && r.Why != "",
+                $"{type} with {note} reads without that entry, and says why ({r.Status}: {r.Why})");
+            if (r.Message is null)
+                continue;
+            foreach (var want in v.GetProperty("expect").EnumerateObject())
+            {
+                var got = PhaseField(r.Message, want.Name);
+                c.Check(s, Same(got, want.Value), $"{type} with {note}: {want.Name} reads as {want.Value} (got {got})");
+            }
+        }
+        foreach (var v in root.GetProperty("later").EnumerateArray())
+        {
+            count++;
+            var frame = Expand(v.GetString()!);
+            var r = PhaseWire.Read(frame);
+            c.Check(s, r.Status == ReadStatus.Ok && PhaseWire.Write(r.Message!).Length < frame.Length,
+                $"a later version's frame reads, leaving out what it adds: {frame} ({r.Status}: {r.Why})");
+        }
+        foreach (var v in root.GetProperty("unknown").EnumerateArray())
+        {
+            count++;
+            var frame = Expand(v.GetString()!);
+            c.Check(s, PhaseWire.Read(frame).Status == ReadStatus.Unknown, $"{frame} is skipped as unknown");
+        }
+        foreach (var v in root.GetProperty("malformed").EnumerateArray())
+        {
+            count++;
+            var frame = Expand(v.GetString()!);
+            var r = PhaseWire.Read(frame);
+            c.Check(s, r.Status == ReadStatus.Malformed, $"{(frame.Length > 200 ? frame[..200] + "..." : frame)} is malformed (got {r.Status})");
+        }
+        c.Check(s, count > 0, $"{count} phase vectors ran");
     }
 
     /// <summary>One field of a rooms message, by its name.</summary>

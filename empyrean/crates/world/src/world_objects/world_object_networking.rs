@@ -2018,6 +2018,12 @@ pub fn enqueue_broadcast_motion(
     if ENQUEUE_BROADCAST_MOTION_PHYSICS && apply_physics {
         apply_physics_motion(w, this, motion);
     }
+
+    // Not ACE (V-phasing): a player's motion the world plays (a stance, an emote, a cast's gesture) goes
+    // at once, as shown, to the worlds that show it where it stands.
+    if obj(w, this).is_player() {
+        crate::federation::phase::showed(w, this, &movement_data);
+    }
 }
 
 // ACE: WorldObject.ApplyPhysicsMotion
@@ -2122,6 +2128,9 @@ fn broadcast_within_range(
     if o.phys.is_none() || o.current_landblock.is_none() {
         return;
     }
+    // Not ACE (V-phasing): an effect or a sound played on a player goes to the worlds that show it.
+    crate::federation::phase::played(w, std::slice::from_ref(msg));
+    let Some(o) = w.objects.get(this) else { return };
 
     let mut self_ = None;
     if o.is_player() {
@@ -2222,6 +2231,9 @@ fn enqueue_broadcast_to(
 
         return None;
     }
+    // Not ACE (V-phasing): an effect or a sound played on a player goes to the worlds that show it.
+    crate::federation::phase::played(w, msgs);
+    let o = w.objects.get(this)?;
 
     if send_self && o.is_player() {
         if let Some(session) = shims::player_session(w, this) {
@@ -2256,6 +2268,9 @@ pub fn enqueue_broadcast_excluding(
 ) -> Option<Vec<ObjectGuid>> {
     let o = w.objects.get(this)?;
     o.phys?;
+    // Not ACE (V-phasing): an effect or a sound played on a player goes to the worlds that show it.
+    crate::federation::phase::played(w, msgs);
+    let o = w.objects.get(this)?;
 
     if send_self && o.is_player() {
         if let Some(session) = shims::player_session(w, this) {

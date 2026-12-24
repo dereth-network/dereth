@@ -111,6 +111,9 @@ pub(crate) mod lua_layers;
 /// The lines an automation plugin reads, as the final retail client prints them.
 pub(crate) mod chat_lines;
 
+/// What a plugin is told of players of other worlds.
+pub(crate) mod other_worlds;
+
 dereth_testkit::scenarios! {
     scenario_a_record_still_being_read_answers_nil_and_pending_until_the_host_has_it => a_record_still_being_read_answers_nil_and_pending_until_the_host_has_it ["plugins.game.a-record-still-being-read-answers-nil-and-pending-until-the-host-has-it"],
     scenario_a_typed_line_is_read_as_its_verb_and_its_trimmed_arguments => a_typed_line_is_read_as_its_verb_and_its_trimmed_arguments ["plugins.commands.a-typed-line-is-read-as-its-verb-and-its-trimmed-arguments"],

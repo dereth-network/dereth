@@ -40,6 +40,8 @@ public sealed class Address : IEquatable<Address>
     public string Name { get; }
     public string World { get; }
 
+    private string? key;
+
     private Address(string name, string world)
     {
         Name = name;
@@ -53,7 +55,7 @@ public sealed class Address : IEquatable<Address>
     /// The identity key: the address in lower case. Two addresses that differ only in case name
     /// the same character.
     /// </summary>
-    public string Key => Name.ToLowerInvariant() + Separator + World;
+    public string Key => key ??= Name.ToLowerInvariant() + Separator + World;
 
     public bool Same(Address other) => Key == other.Key;
 

@@ -14,6 +14,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dereth_network_protocol::person::is_link_code;
+use dereth_network_protocol::phase::{
+    Details as PhaseDetails, Effect as PhaseEffect, Face as PhaseFace, Held as PhaseHeld, HeldItem,
+    Look as PhaseLook, Motion as PhaseMotion, PhaseMessage, PhaseState, Speech,
+};
 use dereth_network_protocol::wire::PROTOCOL;
 use dereth_network_protocol::{heartbeat, refusal, Game};
 use dereth_network_protocol::{
@@ -41,6 +45,35 @@ pub struct HubTarget {
     /// profile last changed, which only hours passing show. Without it those checks hold what one
     /// hour shows.
     pub clock: Option<HubClock>,
+    /// Puts a world in a phase group while the hub runs, as its operator would. Without it the
+    /// phase group checks are left out.
+    pub groups: Option<HubGroups>,
+}
+
+/// Puts a world (its slug) in a phase group, or in none (`None`).
+type SetGroup = dyn Fn(&str, Option<&str>) + Send + Sync;
+
+/// Puts a world in a phase group, or in none, on a running hub, as a hub's own tests can: the
+/// hub's operator's command, which a serving hub takes within a second.
+#[derive(Clone)]
+pub struct HubGroups(Arc<SetGroup>);
+
+impl HubGroups {
+    /// Groups that `set` puts each world in: `set(slug, Some(group))`, or `None` for none.
+    pub fn new(set: impl Fn(&str, Option<&str>) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(set))
+    }
+
+    /// Puts `slug` in `group`, or in none.
+    pub fn set(&self, slug: &str, group: Option<&str>) {
+        (self.0)(slug, group);
+    }
+}
+
+impl std::fmt::Debug for HubGroups {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HubGroups")
+    }
 }
 
 /// Lets a hub's time pass, as a hub's own tests can: the hour of the directory's listings, by the
@@ -94,6 +127,9 @@ pub struct Link {
     /// The rooms messages read while looking for something else, oldest first, for
     /// [`Link::expect_rooms`].
     rooms: std::collections::VecDeque<RoomsMessage>,
+    /// The phase messages read while looking for something else, oldest first, for
+    /// [`Link::expect_phase`].
+    phase: std::collections::VecDeque<PhaseMessage>,
 }
 
 impl std::fmt::Debug for Link {
@@ -161,6 +197,7 @@ impl Link {
                     reach: std::collections::VecDeque::new(),
                     says: std::collections::VecDeque::new(),
                     rooms: std::collections::VecDeque::new(),
+                    phase: std::collections::VecDeque::new(),
                 })
             }
             Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r))) => {
@@ -338,9 +375,41 @@ impl Link {
         self.rooms.drain(..).collect()
     }
 
+    /// Reads until a phase message `pick` takes, within `within` (other frames are let by), the
+    /// phase messages read while looking for other frames first.
+    ///
+    /// # Errors
+    /// When none came, or the link closed first.
+    pub fn expect_phase<T>(
+        &mut self,
+        within: Duration,
+        what: &str,
+        mut pick: impl FnMut(&PhaseMessage) -> Option<T>,
+    ) -> Result<T, String> {
+        let until = Instant::now() + within;
+        loop {
+            while let Some(m) = self.phase.pop_front() {
+                if let Some(t) = pick(&m) {
+                    return Ok(t);
+                }
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(format!("{}: no {what} within {within:?}", self.slug));
+            }
+            self.recv_frame(left.min(Duration::from_millis(50)))?;
+        }
+    }
+
+    /// The phase messages read so far and not yet taken, oldest first; none are kept after.
+    pub fn take_phase(&mut self) -> Vec<PhaseMessage> {
+        self.phase.drain(..).collect()
+    }
+
     /// The next frame of any kind within `within`; `Ok(None)` when none came. A reach message is
-    /// kept for [`Link::expect_reach`], a say message for [`Link::expect_say`], and a rooms
-    /// message for [`Link::expect_rooms`], at most 1,000 of each, the oldest let go past that.
+    /// kept for [`Link::expect_reach`], a say message for [`Link::expect_say`], a rooms message
+    /// for [`Link::expect_rooms`] and a phase message for [`Link::expect_phase`], at most 1,000 of
+    /// each, the oldest let go past that.
     ///
     /// # Errors
     /// When the link closed or failed.
@@ -372,6 +441,12 @@ impl Link {
                             self.rooms.pop_front();
                         }
                         self.rooms.push_back(m);
+                    }
+                    if let Ok(m) = PhaseMessage::from_json(&t) {
+                        if self.phase.len() >= 1_000 {
+                            self.phase.pop_front();
+                        }
+                        self.phase.push_back(m);
                     }
                 }
                 Ok(tungstenite::Message::Close(_)) => return Err("closed".into()),
@@ -532,6 +607,31 @@ fn open_greeted(t: &HubTarget, i: usize) -> Result<Link, String> {
     Ok(l)
 }
 
+/// Every phase message `l` is handed within `within`, with those read before and not yet taken.
+fn phase_within(l: &mut Link, within: Duration) -> Result<Vec<PhaseMessage>, String> {
+    let until = Instant::now() + within;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(l.take_phase());
+        }
+        l.recv_frame(left)?;
+    }
+}
+
+/// The identity keys of the characters of `among` that `m` hands a look or a state of.
+fn handed_of(m: &PhaseMessage, among: &[Address]) -> Vec<String> {
+    match m {
+        PhaseMessage::Look { .. } | PhaseMessage::State { .. } => m
+            .characters()
+            .into_iter()
+            .filter(|w| among.iter().any(|c| c.same(w)))
+            .map(Address::key)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// A listing of `who`, with the smallest profile when it is `on`.
 fn listing(id: &str, who: &Address, on: bool) -> DirectoryMessage {
     DirectoryMessage::Listing {
@@ -606,6 +706,10 @@ pub(super) fn as_game<T>(
 }
 
 const WAIT: Duration = Duration::from_secs(5);
+
+/// The most characters standing in one block a hub hands a world anew (`docs/network/05-hub.md`
+/// section 3).
+const MAX_PER_BLOCK: usize = 50;
 
 /// How long a change may take to show on the lists of worlds, which a hub answers from a snapshot
 /// a moment old: a guard against a hub that never shows it, not the time it is expected to take.
@@ -812,6 +916,1159 @@ pub fn run(t: &HubTarget) -> Vec<Check> {
             (code == "malformed")
                 .then_some(())
                 .ok_or_else(|| format!("code {code}"))
+        },
+    );
+    // Phasing: blocks at the map's corner, open sea in every era, which no world's players are
+    // likely to stand near while the suite runs.
+    let (b1, b2, b3) = (0x0102_u16, 0x0103_u16, 0x0104_u16);
+    let phase_view = |blocks: &[u16], blocked: &[&str]| PhaseMessage::View {
+        blocks: blocks.to_vec(),
+        blocked: blocked.iter().map(|s| (*s).to_owned()).collect(),
+        off: false,
+    };
+    let phase_state = |who: &Address, block: u16| PhaseState {
+        who: who.clone(),
+        cell: (u32::from(block) << 16) | 0x0019,
+        x: 84.25,
+        y: 12.5,
+        z: 0.0,
+        heading: 270.0,
+        motion: PhaseMotion {
+            forward: Some(0x4400_0007),
+            forward_speed: Some(2.5),
+            ..PhaseMotion::standing()
+        },
+        grounded: true,
+        actions: Vec::new(),
+        effects: Vec::new(),
+        sounds: Vec::new(),
+        jump: None,
+        age: 0.0,
+    };
+    let phase_look = |who: &Address| PhaseLook {
+        who: who.clone(),
+        setup: 0x0200_0001,
+        motion_table: 0x0900_0001,
+        sound_table: Some(0x2000_0001),
+        effect_table: Some(0x3400_0004),
+        palette: Some(0x0400_007E),
+        subpalettes: Vec::new(),
+        textures: Vec::new(),
+        parts: Vec::new(),
+        scale: None,
+    };
+    let phase_held = |who: &Address, setup: u32| PhaseHeld {
+        who: who.clone(),
+        items: vec![HeldItem {
+            location: 1,
+            placement: 1,
+            setup,
+            palette: Some(0x0400_007E),
+            subpalettes: Vec::new(),
+            textures: Vec::new(),
+            parts: Vec::new(),
+            scale: None,
+            translucency: None,
+            name: "Ebon Staff".into(),
+        }],
+    };
+    let watched = |l: &mut Link, what: &str, want: &dyn Fn(&[u16]) -> bool| {
+        l.expect_phase(WAIT, what, |m| match m {
+            PhaseMessage::Watched { blocks, .. } if want(blocks) => Some(()),
+            _ => None,
+        })
+    };
+    check(
+        "phase.a_world_watches_the_blocks_of_its_view_another_world_views",
+        &mut || {
+            let mut la = open_greeted(t, 0)?;
+            let mut lb = open_greeted(t, 1)?;
+            la.send_raw(&phase_view(&[b1, b2], &[]).to_json())?;
+            lb.send_raw(&phase_view(&[b2, b3], &[]).to_json())?;
+            watched(&mut la, "b2 watched", &|w| {
+                w.contains(&b2) && !w.contains(&b3)
+            })?;
+            lb.expect_phase(WAIT, "b2 watched, and a seen", |m| match m {
+                PhaseMessage::Watched { blocks, worlds }
+                    if blocks.contains(&b2) && !blocks.contains(&b1) && worlds.contains(&a) =>
+                {
+                    Some(())
+                }
+                _ => None,
+            })?;
+            la.close();
+            lb.close();
+            Ok(())
+        },
+    );
+    check(
+        "phase.a_world_that_phases_no_more_is_gone_for_the_others",
+        &mut || {
+            let mut la = open_greeted(t, 0)?;
+            let mut lb = open_greeted(t, 1)?;
+            la.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            lb.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            watched(&mut la, "b2 watched", &|w| w.contains(&b2))?;
+            let ann_a = addr(&ann, &a);
+            let shown = |la: &mut Link, lb: &mut Link| -> Result<(), String> {
+                la.send_raw(
+                    &PhaseMessage::Look {
+                        looks: vec![phase_look(&ann_a)],
+                    }
+                    .to_json(),
+                )?;
+                la.send_raw(
+                    &PhaseMessage::State {
+                        states: vec![phase_state(&ann_a, b2)],
+                    }
+                    .to_json(),
+                )?;
+                lb.expect_phase(WAIT, "Ann's state", |m| match m {
+                    PhaseMessage::State { states } if states.iter().any(|s| s.who.same(&ann_a)) => {
+                        Some(())
+                    }
+                    _ => None,
+                })
+            };
+            shown(&mut la, &mut lb)?;
+            // a phases no more, its link still up: its characters go. Its next view begins afresh.
+            la.send_raw(r#"{"type":"phase.view","blocks":[],"off":true}"#)?;
+            lb.expect_phase(WAIT, "Ann gone", |m| match m {
+                PhaseMessage::Gone { who } if who.iter().any(|w| w.same(&ann_a)) => Some(()),
+                _ => None,
+            })?;
+            la.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            watched(&mut la, "b2 watched again", &|w| w.contains(&b2))?;
+            shown(&mut la, &mut lb)?;
+            la.close();
+            lb.close();
+            Ok(())
+        },
+    );
+    check(
+        "phase.an_entry_out_of_its_bounds_is_left_out_and_the_rest_go_on",
+        &mut || {
+            let mut la = open_greeted(t, 0)?;
+            let mut lb = open_greeted(t, 1)?;
+            la.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            lb.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            watched(&mut la, "b2 watched", &|w| w.contains(&b2))?;
+            let (ann_a, bob_a) = (addr(&ann, &a), addr(&bob, &a));
+            let mut huge = phase_look(&bob_a);
+            huge.scale = Some(1_000.0);
+            la.send_raw(
+                &PhaseMessage::Look {
+                    looks: vec![huge, phase_look(&ann_a)],
+                }
+                .to_json(),
+            )?;
+            la.send_raw(
+                &PhaseMessage::State {
+                    states: vec![phase_state(&bob_a, b2), phase_state(&ann_a, b2)],
+                }
+                .to_json(),
+            )?;
+            let mut bob_handed = false;
+            lb.expect_phase(WAIT, "Ann's state", |m| {
+                bob_handed |= m.characters().iter().any(|w| w.same(&bob_a));
+                match m {
+                    PhaseMessage::State { states } if states.iter().any(|s| s.who.same(&ann_a)) => {
+                        Some(())
+                    }
+                    _ => None,
+                }
+            })?;
+            la.close();
+            lb.close();
+            if bob_handed {
+                return Err("a character whose look is out of its bounds was handed on".into());
+            }
+            Ok(())
+        },
+    );
+    check(
+        "phase.a_state_reaches_the_worlds_viewing_its_block_after_its_look",
+        &mut || {
+            let mut la = open_greeted(t, 0)?;
+            let mut lb = open_greeted(t, 1)?;
+            la.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            lb.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            watched(&mut la, "b2 watched", &|w| w.contains(&b2))?;
+            let ann_a = addr(&ann, &a);
+            la.send_raw(
+                &PhaseMessage::Look {
+                    looks: vec![phase_look(&ann_a)],
+                }
+                .to_json(),
+            )?;
+            let sent = phase_state(&ann_a, b2);
+            la.send_raw(
+                &PhaseMessage::State {
+                    states: vec![sent.clone()],
+                }
+                .to_json(),
+            )?;
+            let mut looked = false;
+            let got = lb.expect_phase(WAIT, "the state", |m| match m {
+                PhaseMessage::Look { looks } if looks.iter().any(|l| l.who.same(&ann_a)) => {
+                    looked = true;
+                    None
+                }
+                PhaseMessage::State { states } => states
+                    .iter()
+                    .find(|s| s.who.same(&ann_a))
+                    .map(|s| (s.clone(), looked)),
+                _ => None,
+            })?;
+            // As it was sent, but as old as its place is by now: the time the hub held it counts.
+            let as_sent = PhaseState {
+                age: sent.age,
+                ..got.0.clone()
+            };
+            if as_sent != sent || got.0.age < sent.age {
+                return Err(format!("handed {:?}, sent {sent:?}", got.0));
+            }
+            if !got.1 {
+                return Err("the state came before the look".into());
+            }
+            // Nothing of it goes back to its own world.
+            let _ = la.recv_frame(Duration::from_millis(500))?;
+            if la
+                .take_phase()
+                .iter()
+                .any(|m| m.characters().iter().any(|w| w.same(&ann_a)))
+            {
+                return Err("its own world was handed its character".into());
+            }
+            la.close();
+            lb.close();
+            Ok(())
+        },
+    );
+    check(
+        "phase.a_character_gone_or_out_of_view_is_gone_for_the_worlds_handed_it",
+        &mut || {
+            let mut la = open_greeted(t, 0)?;
+            let mut lb = open_greeted(t, 1)?;
+            la.send_raw(&phase_view(&[b2, b3], &[]).to_json())?;
+            lb.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            watched(&mut la, "b2 watched", &|w| w.contains(&b2))?;
+            let (ann_a, cara_a) = (addr(&ann, &a), addr(&format!("Cara{tg}"), &a));
+            la.send_raw(
+                &PhaseMessage::Look {
+                    looks: vec![phase_look(&ann_a), phase_look(&cara_a)],
+                }
+                .to_json(),
+            )?;
+            la.send_raw(
+                &PhaseMessage::State {
+                    states: vec![phase_state(&ann_a, b2), phase_state(&cara_a, b2)],
+                }
+                .to_json(),
+            )?;
+            lb.expect_phase(WAIT, "both states", |m| match m {
+                PhaseMessage::State { states } if states.iter().any(|s| s.who.same(&cara_a)) => {
+                    Some(())
+                }
+                _ => None,
+            })?;
+            // Ann's world says she is gone; Cara walks into a block b does not view.
+            la.send_raw(
+                &PhaseMessage::Gone {
+                    who: vec![ann_a.clone()],
+                }
+                .to_json(),
+            )?;
+            la.send_raw(
+                &PhaseMessage::State {
+                    states: vec![phase_state(&cara_a, b3)],
+                }
+                .to_json(),
+            )?;
+            let mut gone = (false, false);
+            lb.expect_phase(WAIT, "both gone", |m| {
+                if let PhaseMessage::Gone { who } = m {
+                    gone.0 |= who.iter().any(|w| w.same(&ann_a));
+                    gone.1 |= who.iter().any(|w| w.same(&cara_a));
+                }
+                (gone.0 && gone.1).then_some(())
+            })?;
+            la.close();
+            lb.close();
+            Ok(())
+        },
+    );
+    check(
+        "phase.a_world_cannot_speak_for_another_worlds_character",
+        &mut || {
+            let mut la = open_greeted(t, 0)?;
+            let mut lb = open_greeted(t, 1)?;
+            la.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            lb.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            watched(&mut la, "b2 watched", &|w| w.contains(&b2))?;
+            let bob_b = addr(&bob, &b);
+            la.send_raw(
+                &PhaseMessage::Look {
+                    looks: vec![phase_look(&addr(&ann, &a)), phase_look(&bob_b)],
+                }
+                .to_json(),
+            )?;
+            let code = la.expect(WAIT, "error", |m| match m {
+                Message::Error { code, .. } => Some(code.clone()),
+                _ => None,
+            })?;
+            if code != "identity" {
+                return Err(format!("code {code}"));
+            }
+            la.send_raw(
+                &PhaseMessage::State {
+                    states: vec![phase_state(&addr(&ann, &a), b2)],
+                }
+                .to_json(),
+            )?;
+            let _ = lb.recv_frame(Duration::from_millis(1_000))?;
+            if lb
+                .take_phase()
+                .iter()
+                .any(|m| matches!(m, PhaseMessage::Look { .. } | PhaseMessage::State { .. }))
+            {
+                return Err("a look of the message refused was handed on".into());
+            }
+            la.close();
+            lb.close();
+            Ok(())
+        },
+    );
+    check(
+        "phase.details_follow_the_look_to_the_worlds_handed_the_character",
+        &mut || {
+            let mut la = open_greeted(t, 0)?;
+            let mut lb = open_greeted(t, 1)?;
+            la.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            lb.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            watched(&mut la, "b2 watched", &|w| w.contains(&b2))?;
+            let ann_a = addr(&ann, &a);
+            let details = PhaseDetails {
+                who: ann_a.clone(),
+                level: Some(126),
+                heritage: Some(1),
+                gender: Some(2),
+                title: Some("the Bloodletter".into()),
+                face: Some(PhaseFace {
+                    eyes_texture: 0x0500_106C,
+                    nose_texture: 0x0500_1080,
+                    mouth_texture: 0x0500_10B5,
+                    eyes_palette: 0x0400_04AE,
+                    hair_palette: 0x0400_1FD8,
+                    skin_palette: 0x0400_02BA,
+                }),
+            };
+            la.send_raw(
+                &PhaseMessage::Look {
+                    looks: vec![phase_look(&ann_a)],
+                }
+                .to_json(),
+            )?;
+            la.send_raw(
+                &PhaseMessage::Details {
+                    details: vec![details.clone()],
+                }
+                .to_json(),
+            )?;
+            la.send_raw(
+                &PhaseMessage::State {
+                    states: vec![phase_state(&ann_a, b2)],
+                }
+                .to_json(),
+            )?;
+            let mut looked = false;
+            let got = lb.expect_phase(WAIT, "the details", |m| match m {
+                PhaseMessage::Look { looks } if looks.iter().any(|l| l.who.same(&ann_a)) => {
+                    looked = true;
+                    None
+                }
+                PhaseMessage::Details { details } => details
+                    .iter()
+                    .find(|d| d.who.same(&ann_a))
+                    .map(|d| (d.clone(), looked)),
+                _ => None,
+            })?;
+            if got.0 != details {
+                return Err(format!("handed {:?}, sent {details:?}", got.0));
+            }
+            if !got.1 {
+                return Err("the details came before the look".into());
+            }
+            la.close();
+            lb.close();
+            Ok(())
+        },
+    );
+    check(
+        "phase.a_local_line_reaches_only_the_worlds_shown_its_speaker",
+        &mut || {
+            let mut la = open_greeted(t, 0)?;
+            let mut lb = open_greeted(t, 1)?;
+            let mut lc = if t.worlds.len() > 2 {
+                Some(open_greeted(t, 2)?)
+            } else {
+                None
+            };
+            la.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            lb.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            if let Some(lc) = lc.as_mut() {
+                lc.send_raw(&phase_view(&[b3], &[]).to_json())?;
+            }
+            watched(&mut la, "b2 watched", &|w| w.contains(&b2))?;
+            let ann_a = addr(&ann, &a);
+            la.send_raw(
+                &PhaseMessage::Look {
+                    looks: vec![phase_look(&ann_a)],
+                }
+                .to_json(),
+            )?;
+            la.send_raw(
+                &PhaseMessage::State {
+                    states: vec![phase_state(&ann_a, b2)],
+                }
+                .to_json(),
+            )?;
+            lb.expect_phase(WAIT, "the state", |m| match m {
+                PhaseMessage::State { states } if states.iter().any(|s| s.who.same(&ann_a)) => {
+                    Some(())
+                }
+                _ => None,
+            })?;
+            let line = PhaseMessage::Say {
+                who: ann_a.clone(),
+                how: Speech::Emote,
+                text: "waves at the crowd.".into(),
+            };
+            la.send_raw(&line.to_json())?;
+            let got = lb.expect_phase(WAIT, "the line", |m| {
+                matches!(m, PhaseMessage::Say { .. }).then(|| m.clone())
+            })?;
+            if got != line {
+                return Err(format!("handed {got:?}, sent {line:?}"));
+            }
+            // Nothing of it goes back to its own world, nor to a world not viewing its block.
+            let _ = la.recv_frame(Duration::from_millis(500))?;
+            if la
+                .take_phase()
+                .iter()
+                .any(|m| matches!(m, PhaseMessage::Say { .. }))
+            {
+                return Err("its own world was handed its line".into());
+            }
+            if let Some(mut lc) = lc {
+                let _ = lc.recv_frame(Duration::from_millis(500))?;
+                if lc
+                    .take_phase()
+                    .iter()
+                    .any(|m| matches!(m, PhaseMessage::Say { .. }))
+                {
+                    return Err("a world not viewing the block was handed the line".into());
+                }
+                lc.close();
+            }
+            la.close();
+            lb.close();
+            Ok(())
+        },
+    );
+    check(
+        "phase.a_world_cannot_say_a_line_as_another_worlds_character",
+        &mut || {
+            let mut la = open_greeted(t, 0)?;
+            let mut lb = open_greeted(t, 1)?;
+            la.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            lb.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            watched(&mut lb, "b2 watched", &|w| w.contains(&b2))?;
+            let bob_b = addr(&bob, &b);
+            lb.send_raw(
+                &PhaseMessage::Look {
+                    looks: vec![phase_look(&bob_b)],
+                }
+                .to_json(),
+            )?;
+            lb.send_raw(
+                &PhaseMessage::State {
+                    states: vec![phase_state(&bob_b, b2)],
+                }
+                .to_json(),
+            )?;
+            la.expect_phase(WAIT, "Bob's state", |m| match m {
+                PhaseMessage::State { states } if states.iter().any(|s| s.who.same(&bob_b)) => {
+                    Some(())
+                }
+                _ => None,
+            })?;
+            // a speaks as b's Bob: refused, and no line of his reaches b.
+            la.send_raw(
+                &PhaseMessage::Say {
+                    who: bob_b.clone(),
+                    how: Speech::Say,
+                    text: "not mine to say".into(),
+                }
+                .to_json(),
+            )?;
+            let code = la.expect(WAIT, "error", |m| match m {
+                Message::Error { code, .. } => Some(code.clone()),
+                _ => None,
+            })?;
+            if code != "identity" {
+                return Err(format!("code {code}"));
+            }
+            let _ = lb.recv_frame(Duration::from_millis(1_000))?;
+            if lb
+                .take_phase()
+                .iter()
+                .any(|m| matches!(m, PhaseMessage::Say { .. }))
+            {
+                return Err("a line said as another world's character was handed on".into());
+            }
+            la.close();
+            lb.close();
+            Ok(())
+        },
+    );
+    check(
+        "phase.a_worlds_watched_message_is_refused_as_the_hubs_own",
+        &mut || {
+            let mut l = open_greeted(t, 0)?;
+            l.send_raw(r#"{"type":"phase.watched","blocks":[1]}"#)?;
+            let code = l.expect(WAIT, "error", |m| match m {
+                Message::Error { code, .. } => Some(code.clone()),
+                _ => None,
+            })?;
+            l.close();
+            (code == "malformed")
+                .then_some(())
+                .ok_or_else(|| format!("code {code}"))
+        },
+    );
+    check(
+        "phase.worlds_kept_apart_see_nothing_of_each_other",
+        &mut || {
+            let mut la = open_greeted(t, 0)?;
+            let mut lb = open_greeted(t, 1)?;
+            la.send_raw(&phase_view(&[b2], &[b.as_str()]).to_json())?;
+            lb.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            watched(&mut lb, "a view naming b2", &|w| !w.contains(&b2))?;
+            let ann_a = addr(&ann, &a);
+            la.send_raw(
+                &PhaseMessage::Look {
+                    looks: vec![phase_look(&ann_a)],
+                }
+                .to_json(),
+            )?;
+            la.send_raw(
+                &PhaseMessage::State {
+                    states: vec![phase_state(&ann_a, b2)],
+                }
+                .to_json(),
+            )?;
+            let _ = lb.recv_frame(Duration::from_millis(1_000))?;
+            if lb
+                .take_phase()
+                .iter()
+                .any(|m| m.characters().iter().any(|w| w.same(&ann_a)))
+            {
+                return Err("a world kept apart was handed a character".into());
+            }
+            la.close();
+            lb.close();
+            Ok(())
+        },
+    );
+    let state_of = |who: &Address| {
+        let who = who.clone();
+        move |m: &PhaseMessage| match m {
+            PhaseMessage::State { states } => states.iter().find(|s| s.who.same(&who)).cloned(),
+            _ => None,
+        }
+    };
+    if let Some(groups) = &t.groups {
+        let group = format!("g{}", &tg[..tg.len().min(10)]);
+        check(
+            "phase.worlds_in_two_phase_groups_see_nothing_of_each_other",
+            &mut || {
+                groups.set(&a, Some(group.as_str()));
+                groups.set(&b, None);
+                let result: Result<(), String> = (|| {
+                    let mut la = open_greeted(t, 0)?;
+                    let mut lb = open_greeted(t, 1)?;
+                    la.send_raw(&phase_view(&[b2], &[]).to_json())?;
+                    lb.send_raw(&phase_view(&[b2], &[]).to_json())?;
+                    watched(&mut lb, "b2 not watched across groups", &|w| {
+                        !w.contains(&b2)
+                    })?;
+                    let ann_a = addr(&ann, &a);
+                    la.send_raw(
+                        &PhaseMessage::Look {
+                            looks: vec![phase_look(&ann_a)],
+                        }
+                        .to_json(),
+                    )?;
+                    la.send_raw(
+                        &PhaseMessage::State {
+                            states: vec![phase_state(&ann_a, b2)],
+                        }
+                        .to_json(),
+                    )?;
+                    if phase_within(&mut lb, Duration::from_millis(1_000))?
+                        .iter()
+                        .any(|m| m.characters().iter().any(|w| w.same(&ann_a)))
+                    {
+                        return Err("a world in another phase group was handed a character".into());
+                    }
+                    // In one group, the two see each other as two in none do.
+                    groups.set(&b, Some(group.as_str()));
+                    watched(&mut lb, "b2 watched in one group", &|w| w.contains(&b2))?;
+                    lb.expect_phase(WAIT, "Ann's state in one group", state_of(&ann_a))?;
+                    la.close();
+                    lb.close();
+                    Ok(())
+                })();
+                groups.set(&a, None);
+                groups.set(&b, None);
+                result
+            },
+        );
+        check(
+            "phase.a_change_of_phase_group_takes_hold_for_linked_worlds",
+            &mut || {
+                let result: Result<(), String> = (|| {
+                    let mut la = open_greeted(t, 0)?;
+                    let mut lb = open_greeted(t, 1)?;
+                    la.send_raw(&phase_view(&[b2], &[]).to_json())?;
+                    lb.send_raw(&phase_view(&[b2], &[]).to_json())?;
+                    watched(&mut la, "b2 watched", &|w| w.contains(&b2))?;
+                    let ann_a = addr(&ann, &a);
+                    la.send_raw(
+                        &PhaseMessage::Look {
+                            looks: vec![phase_look(&ann_a)],
+                        }
+                        .to_json(),
+                    )?;
+                    la.send_raw(
+                        &PhaseMessage::State {
+                            states: vec![phase_state(&ann_a, b2)],
+                        }
+                        .to_json(),
+                    )?;
+                    lb.expect_phase(WAIT, "Ann's state", state_of(&ann_a))?;
+                    // a joins a group of its own: b is told Ann is gone.
+                    groups.set(&a, Some(group.as_str()));
+                    lb.expect_phase(WAIT, "Ann gone", |m| match m {
+                        PhaseMessage::Gone { who } if who.iter().any(|w| w.same(&ann_a)) => {
+                            Some(())
+                        }
+                        _ => None,
+                    })?;
+                    // Back in none: b is handed her again, look first.
+                    groups.set(&a, None);
+                    let mut looked = false;
+                    lb.expect_phase(WAIT, "Ann's look, then her state", |m| match m {
+                        PhaseMessage::Look { looks }
+                            if looks.iter().any(|l| l.who.same(&ann_a)) =>
+                        {
+                            looked = true;
+                            None
+                        }
+                        PhaseMessage::State { states }
+                            if looked && states.iter().any(|s| s.who.same(&ann_a)) =>
+                        {
+                            Some(())
+                        }
+                        _ => None,
+                    })?;
+                    la.close();
+                    lb.close();
+                    Ok(())
+                })();
+                groups.set(&a, None);
+                result
+            },
+        );
+    }
+    // A crowd of the first world's characters, named in the order they come.
+    let crowd = |n: usize| -> Vec<Address> {
+        let letter = |k: usize| char::from(b'a' + u8::try_from(k % 26).unwrap_or(0));
+        (0..n)
+            .map(|i| addr(&format!("Crowd{}{}{tg}", letter(i / 26), letter(i)), &a))
+            .collect()
+    };
+    // Their looks, then their states in `block`, in order.
+    let send_crowd = |l: &mut Link, who: &[Address], block: u16| -> Result<(), String> {
+        for part in who.chunks(26) {
+            l.send_raw(
+                &PhaseMessage::Look {
+                    looks: part.iter().map(&phase_look).collect(),
+                }
+                .to_json(),
+            )?;
+        }
+        for part in who.chunks(26) {
+            l.send_raw(
+                &PhaseMessage::State {
+                    states: part.iter().map(|w| phase_state(w, block)).collect(),
+                }
+                .to_json(),
+            )?;
+        }
+        Ok(())
+    };
+    // Reads until fifty of `who` have been handed to `l`, and answers those.
+    let fifty_of =
+        |l: &mut Link, who: &[Address]| -> Result<std::collections::BTreeSet<String>, String> {
+            let mut handed = std::collections::BTreeSet::new();
+            l.expect_phase(WAIT, "fifty of the crowd", |m| {
+                handed.extend(handed_of(m, who));
+                (handed.len() >= MAX_PER_BLOCK).then_some(())
+            })?;
+            Ok(handed)
+        };
+    check(
+        "phase.a_world_is_handed_at_most_fifty_characters_standing_in_one_block",
+        &mut || {
+            let mut la = open_greeted(t, 0)?;
+            let mut lb = open_greeted(t, 1)?;
+            la.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            lb.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            watched(&mut la, "b2 watched", &|w| w.contains(&b2))?;
+            let crowd = crowd(MAX_PER_BLOCK + 1);
+            send_crowd(&mut la, &crowd, b2)?;
+            let mut handed = fifty_of(&mut lb, &crowd)?;
+            for m in phase_within(&mut lb, Duration::from_millis(1_000))? {
+                handed.extend(handed_of(&m, &crowd));
+            }
+            la.close();
+            lb.close();
+            if handed.len() != MAX_PER_BLOCK || handed.contains(&crowd[MAX_PER_BLOCK].key()) {
+                return Err(format!(
+                    "handed {} of the crowd, the last to come {}among them",
+                    handed.len(),
+                    if handed.contains(&crowd[MAX_PER_BLOCK].key()) {
+                        ""
+                    } else {
+                        "not "
+                    }
+                ));
+            }
+            Ok(())
+        },
+    );
+    check(
+        "phase.a_full_block_holds_no_more_whoever_walks_in",
+        &mut || {
+            let mut la = open_greeted(t, 0)?;
+            let mut lb = open_greeted(t, 1)?;
+            la.send_raw(&phase_view(&[b2, b3], &[]).to_json())?;
+            lb.send_raw(&phase_view(&[b2, b3], &[]).to_json())?;
+            watched(&mut la, "b2 and b3 watched", &|w| {
+                w.contains(&b2) && w.contains(&b3)
+            })?;
+            let zed = addr(&format!("Zed{tg}"), &a);
+            la.send_raw(
+                &PhaseMessage::Look {
+                    looks: vec![phase_look(&zed)],
+                }
+                .to_json(),
+            )?;
+            la.send_raw(
+                &PhaseMessage::State {
+                    states: vec![phase_state(&zed, b3)],
+                }
+                .to_json(),
+            )?;
+            lb.expect_phase(WAIT, "Zed's state", state_of(&zed))?;
+            let crowd = crowd(MAX_PER_BLOCK);
+            send_crowd(&mut la, &crowd, b2)?;
+            fifty_of(&mut lb, &crowd)?;
+            // Zed walks into b2, which holds fifty handed to b already.
+            la.send_raw(
+                &PhaseMessage::State {
+                    states: vec![phase_state(&zed, b2)],
+                }
+                .to_json(),
+            )?;
+            let mut gone = std::collections::BTreeSet::new();
+            lb.expect_phase(WAIT, "Zed gone, the latest to come to b2", |m| {
+                if let PhaseMessage::Gone { who } = m {
+                    gone.extend(who.iter().map(Address::key));
+                }
+                gone.contains(&zed.key()).then_some(())
+            })?;
+            for m in phase_within(&mut lb, Duration::from_millis(500))? {
+                if let PhaseMessage::Gone { who } = m {
+                    gone.extend(who.iter().map(Address::key));
+                }
+            }
+            la.close();
+            lb.close();
+            if gone.len() > 1 {
+                return Err(format!("{} went for the one that came", gone.len()));
+            }
+            Ok(())
+        },
+    );
+    check(
+        "phase.the_longest_waiting_is_handed_when_a_place_frees",
+        &mut || {
+            let mut la = open_greeted(t, 0)?;
+            let mut lb = open_greeted(t, 1)?;
+            la.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            lb.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            watched(&mut la, "b2 watched", &|w| w.contains(&b2))?;
+            let crowd = crowd(MAX_PER_BLOCK + 2);
+            send_crowd(&mut la, &crowd, b2)?;
+            fifty_of(&mut lb, &crowd)?;
+            // The first of the crowd goes: the first waiting takes its place, look first.
+            la.send_raw(
+                &PhaseMessage::Gone {
+                    who: vec![crowd[0].clone()],
+                }
+                .to_json(),
+            )?;
+            let (first, second) = (&crowd[MAX_PER_BLOCK], &crowd[MAX_PER_BLOCK + 1]);
+            let (mut gone, mut looked) = (false, false);
+            lb.expect_phase(WAIT, "the first waiting handed", |m| match m {
+                PhaseMessage::Gone { who } => {
+                    gone |= who.iter().any(|w| w.same(&crowd[0]));
+                    None
+                }
+                PhaseMessage::Look { looks } => {
+                    looked |= looks.iter().any(|l| l.who.same(first));
+                    None
+                }
+                PhaseMessage::State { states } => {
+                    (looked && states.iter().any(|s| s.who.same(first))).then_some(())
+                }
+                _ => None,
+            })?;
+            let second_handed = phase_within(&mut lb, Duration::from_millis(1_000))?
+                .iter()
+                .any(|m| !handed_of(m, std::slice::from_ref(second)).is_empty());
+            la.close();
+            lb.close();
+            if !gone {
+                return Err("the one that went was not said to be gone".into());
+            }
+            if second_handed {
+                return Err("the second waiting was handed too, into a full block".into());
+            }
+            Ok(())
+        },
+    );
+    let held_of = |who: &Address| {
+        let who = who.clone();
+        move |m: &PhaseMessage| match m {
+            PhaseMessage::Held { held } => held.iter().find(|h| h.who.same(&who)).cloned(),
+            _ => None,
+        }
+    };
+    check(
+        "phase.held_items_follow_the_look_and_again_when_they_change",
+        &mut || {
+            let mut la = open_greeted(t, 0)?;
+            let mut lb = open_greeted(t, 1)?;
+            la.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            lb.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            watched(&mut la, "b2 watched", &|w| w.contains(&b2))?;
+            let ann_a = addr(&ann, &a);
+            // What she holds is said before her look: it is handed after it.
+            let sent = phase_held(&ann_a, 0x0200_0E00);
+            la.send_raw(
+                &PhaseMessage::Held {
+                    held: vec![sent.clone()],
+                }
+                .to_json(),
+            )?;
+            la.send_raw(
+                &PhaseMessage::Look {
+                    looks: vec![phase_look(&ann_a)],
+                }
+                .to_json(),
+            )?;
+            la.send_raw(
+                &PhaseMessage::State {
+                    states: vec![phase_state(&ann_a, b2)],
+                }
+                .to_json(),
+            )?;
+            let mut looked = false;
+            let got = lb.expect_phase(WAIT, "what she holds", |m| match m {
+                PhaseMessage::Look { looks } if looks.iter().any(|l| l.who.same(&ann_a)) => {
+                    looked = true;
+                    None
+                }
+                _ => held_of(&ann_a)(m).map(|h| (h, looked)),
+            })?;
+            if got.0 != sent {
+                return Err(format!("handed {:?}, sent {sent:?}", got.0));
+            }
+            if !got.1 {
+                return Err("what she holds came before her look".into());
+            }
+            // She wields another.
+            let changed = phase_held(&ann_a, 0x0200_0E01);
+            la.send_raw(
+                &PhaseMessage::Held {
+                    held: vec![changed.clone()],
+                }
+                .to_json(),
+            )?;
+            let got = lb.expect_phase(WAIT, "what she holds now", |m| {
+                held_of(&ann_a)(m).filter(|h| *h == changed)
+            });
+            la.close();
+            lb.close();
+            got.map(|_| ())
+        },
+    );
+    check("phase.held_items_go_with_their_character", &mut || {
+        let mut la = open_greeted(t, 0)?;
+        let mut lb = open_greeted(t, 1)?;
+        la.send_raw(&phase_view(&[b2], &[]).to_json())?;
+        lb.send_raw(&phase_view(&[b2], &[]).to_json())?;
+        watched(&mut la, "b2 watched", &|w| w.contains(&b2))?;
+        let ann_a = addr(&ann, &a);
+        let arrive = |la: &mut Link| -> Result<(), String> {
+            la.send_raw(
+                &PhaseMessage::Look {
+                    looks: vec![phase_look(&ann_a)],
+                }
+                .to_json(),
+            )?;
+            la.send_raw(
+                &PhaseMessage::State {
+                    states: vec![phase_state(&ann_a, b2)],
+                }
+                .to_json(),
+            )
+        };
+        arrive(&mut la)?;
+        la.send_raw(
+            &PhaseMessage::Held {
+                held: vec![phase_held(&ann_a, 0x0200_0E00)],
+            }
+            .to_json(),
+        )?;
+        lb.expect_phase(WAIT, "what she holds", held_of(&ann_a))?;
+        la.send_raw(
+            &PhaseMessage::Gone {
+                who: vec![ann_a.clone()],
+            }
+            .to_json(),
+        )?;
+        lb.expect_phase(WAIT, "Ann gone", |m| match m {
+            PhaseMessage::Gone { who } if who.iter().any(|w| w.same(&ann_a)) => Some(()),
+            _ => None,
+        })?;
+        // Back, her world saying nothing of what she holds: her look and state, nothing she held.
+        arrive(&mut la)?;
+        let mut held_again = false;
+        lb.expect_phase(WAIT, "Ann's state again", |m| {
+            held_again |= held_of(&ann_a)(m).is_some();
+            state_of(&ann_a)(m)
+        })?;
+        held_again |= phase_within(&mut lb, Duration::from_millis(500))?
+            .iter()
+            .any(|m| held_of(&ann_a)(m).is_some());
+        la.close();
+        lb.close();
+        if held_again {
+            return Err("what she held before she went was handed again".into());
+        }
+        Ok(())
+    });
+    check(
+        "phase.held_items_reach_a_character_the_fifty_held_back_with_its_look",
+        &mut || {
+            let mut la = open_greeted(t, 0)?;
+            let mut lb = open_greeted(t, 1)?;
+            la.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            lb.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            watched(&mut la, "b2 watched", &|w| w.contains(&b2))?;
+            let crowd = crowd(MAX_PER_BLOCK + 1);
+            let last = &crowd[MAX_PER_BLOCK];
+            let sent = phase_held(last, 0x0200_0E00);
+            la.send_raw(
+                &PhaseMessage::Held {
+                    held: vec![sent.clone()],
+                }
+                .to_json(),
+            )?;
+            send_crowd(&mut la, &crowd, b2)?;
+            let mut early = false;
+            let mut handed = std::collections::BTreeSet::new();
+            lb.expect_phase(WAIT, "fifty of the crowd", |m| {
+                early |= held_of(last)(m).is_some();
+                handed.extend(handed_of(m, &crowd));
+                (handed.len() >= MAX_PER_BLOCK).then_some(())
+            })?;
+            early |= phase_within(&mut lb, Duration::from_millis(500))?
+                .iter()
+                .any(|m| held_of(last)(m).is_some());
+            if early {
+                la.close();
+                lb.close();
+                return Err("what the fifty-first holds was handed before it was".into());
+            }
+            // One of the fifty goes: the fifty-first is handed, its look, then what it holds.
+            la.send_raw(
+                &PhaseMessage::Gone {
+                    who: vec![crowd[0].clone()],
+                }
+                .to_json(),
+            )?;
+            let mut looked = false;
+            let got = lb.expect_phase(WAIT, "what the fifty-first holds", |m| match m {
+                PhaseMessage::Look { looks } if looks.iter().any(|l| l.who.same(last)) => {
+                    looked = true;
+                    None
+                }
+                _ => held_of(last)(m).map(|h| (h, looked)),
+            });
+            la.close();
+            lb.close();
+            let got = got?;
+            if got.0 != sent {
+                return Err(format!("handed {:?}, sent {sent:?}", got.0));
+            }
+            if !got.1 {
+                return Err("what it holds came before its look".into());
+            }
+            Ok(())
+        },
+    );
+    check(
+        "phase.what_a_character_began_reaches_the_worlds_handed_it_whatever_follows",
+        &mut || {
+            let mut la = open_greeted(t, 0)?;
+            let mut lb = open_greeted(t, 1)?;
+            la.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            lb.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            watched(&mut la, "b2 watched", &|w| w.contains(&b2))?;
+            let ann_a = addr(&ann, &a);
+            la.send_raw(
+                &PhaseMessage::Look {
+                    looks: vec![phase_look(&ann_a)],
+                }
+                .to_json(),
+            )?;
+            la.send_raw(
+                &PhaseMessage::State {
+                    states: vec![phase_state(&ann_a, b2)],
+                }
+                .to_json(),
+            )?;
+            lb.expect_phase(WAIT, "Ann's state", state_of(&ann_a))?;
+            // Her look changes again and again, each change handed with her state, more than the
+            // pace hands at once: the states that follow may wait, and take each other's place.
+            for i in 0..25u32 {
+                la.send_raw(
+                    &PhaseMessage::Look {
+                        looks: vec![PhaseLook {
+                            palette: Some(0x0400_0080 + i % 2),
+                            ..phase_look(&ann_a)
+                        }],
+                    }
+                    .to_json(),
+                )?;
+            }
+            let played = PhaseEffect {
+                script: 138,
+                intensity: None,
+            };
+            let (cast, on) = (20.0, 21.0);
+            for (x, effects) in [(cast, vec![played.clone()]), (on, Vec::new())] {
+                la.send_raw(
+                    &PhaseMessage::State {
+                        states: vec![PhaseState {
+                            x,
+                            effects,
+                            ..phase_state(&ann_a, b2)
+                        }],
+                    }
+                    .to_json(),
+                )?;
+            }
+            let mut told = 0;
+            let got = lb.expect_phase(WAIT, "Ann's state where she went on to", |m| {
+                state_of(&ann_a)(m).and_then(|s| {
+                    told += s.effects.iter().filter(|e| **e == played).count();
+                    ((s.x - on).abs() < 1e-9).then_some(())
+                })
+            });
+            la.close();
+            lb.close();
+            got?;
+            if told != 1 {
+                return Err(format!("told {told} times of the effect played on her"));
+            }
+            Ok(())
+        },
+    );
+    check(
+        "phase.a_view_change_hands_only_what_came_into_the_view",
+        &mut || {
+            let mut la = open_greeted(t, 0)?;
+            let mut lb = open_greeted(t, 1)?;
+            la.send_raw(&phase_view(&[b2], &[]).to_json())?;
+            lb.send_raw(&phase_view(&[b2, b3], &[]).to_json())?;
+            watched(&mut la, "b2 watched", &|w| w.contains(&b2))?;
+            let (ann_a, bob_b) = (addr(&ann, &a), addr(&bob, &b));
+            let zed_b = addr(&format!("Zed{tg}"), &b);
+            la.send_raw(
+                &PhaseMessage::Look {
+                    looks: vec![phase_look(&ann_a)],
+                }
+                .to_json(),
+            )?;
+            la.send_raw(
+                &PhaseMessage::State {
+                    states: vec![phase_state(&ann_a, b2)],
+                }
+                .to_json(),
+            )?;
+            lb.send_raw(
+                &PhaseMessage::Look {
+                    looks: vec![phase_look(&bob_b), phase_look(&zed_b)],
+                }
+                .to_json(),
+            )?;
+            lb.send_raw(
+                &PhaseMessage::State {
+                    states: vec![phase_state(&bob_b, b2), phase_state(&zed_b, b3)],
+                }
+                .to_json(),
+            )?;
+            la.expect_phase(WAIT, "Bob's state", state_of(&bob_b))?;
+            lb.expect_phase(WAIT, "Ann's state", state_of(&ann_a))?;
+            // a's view takes in b3: it is handed Zed, and neither world anything it has already.
+            la.send_raw(&phase_view(&[b2, b3], &[]).to_json())?;
+            let mut bob_again = false;
+            la.expect_phase(WAIT, "Zed's state", |m| {
+                bob_again |= state_of(&bob_b)(m).is_some();
+                state_of(&zed_b)(m).map(|_| ())
+            })?;
+            bob_again |= phase_within(&mut la, Duration::from_millis(500))?
+                .iter()
+                .any(|m| state_of(&bob_b)(m).is_some());
+            let ann_again = phase_within(&mut lb, Duration::from_millis(500))?
+                .iter()
+                .any(|m| state_of(&ann_a)(m).is_some());
+            la.close();
+            lb.close();
+            if bob_again {
+                return Err("the world whose view changed was handed a state it had".into());
+            }
+            if ann_again {
+                return Err("the other world was handed a state it had".into());
+            }
+            Ok(())
         },
     );
     check("world.a_link_up_and_down_is_announced", &mut || {

@@ -5074,7 +5074,8 @@ pub static ROWS: &[Behaviour] = &[
         says: "The Buffbot sample, in a world that denies combat and allows support, answers help and \
                list tells and buffs each player who tells it a profile's name in turn: each family of \
                the profile at the highest level it knows, the player told its place in line, and Done \
-               when its buffs are cast.",
+               when its buffs are cast. A player of another world is told it can't be buffed, and \
+               takes no place in the line.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-BUFFBOT-TELLS"),
@@ -5614,8 +5615,8 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "plugins.samples.the-tank-casts-random-protections-on-players-nearby",
         says: "With VTank's RandomHelperBuffs on and nothing to fight, the Tank casts a \
-               protection it knows on a player nearby every RandomHelperIntervalSeconds; with it \
-               off, none.",
+               protection it knows on a player nearby every RandomHelperIntervalSeconds, but never \
+               on a player of another world, whom no spell reaches; with it off, none.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-HELPER-BUFFS"),
@@ -5827,7 +5828,7 @@ pub static ROWS: &[Behaviour] = &[
                from the selection (VTank's FC, /tank follow) or embedded in a meta: held within \
                NavCloseStopRange of it, straight at it, or with FollowAroundCorners along the \
                places it passed, round a wall a straight walk stops at; saved, it is VTank's follow \
-               route file.",
+               route file. A player of another world it never follows, nor asks to join.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-FOLLOW"),
@@ -6252,7 +6253,8 @@ pub static ROWS: &[Behaviour] = &[
         id: "plugins.samples.the-tank-recruits-on-xp-tells-and-answers-vtanks-fellowship-commands",
         says: "With VTank's AutoFellowManagement the Tank, leading a fellowship, recruits a player \
                who tells it xp and stands near, with VTank's own lines; tells one too far so and \
-               recruits it on its second chance once near; answers help with the commands; and \
+               recruits it on its second chance once near; tells a player of another world it \
+               recruits only players of its own world; answers help with the commands; and \
                answers nothing with the option off.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
@@ -6616,7 +6618,7 @@ pub static ROWS: &[Behaviour] = &[
                line to a monster beyond melee distance, the Tank walks round them along the \
                client's route before attacking: from there the attack would be a charge straight \
                at the monster, which their body stops short. Someone off the line does not hold \
-               the attack up.",
+               the attack up, nor does a player of another world on it, whom nothing runs into.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-CHARGE-BLOCKED"),

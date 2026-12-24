@@ -311,6 +311,8 @@ fn a_character_lists_at_most_the_clients_own_number_of_remote_friends() {
     for i in 0..federation::MAX_REMOTE_FRIENDS {
         let i = u32::try_from(i).expect("a count");
         add_friend(&mut net, "aa", "Ann", &format!("{}@bb", minted(i)));
+        // New names at the pace they may be added.
+        net.advance(2.0);
     }
     let ma = net.mark("aa", "Ann");
     add_friend(&mut net, "aa", "Ann", "OneTooMany@bb");
@@ -754,7 +756,8 @@ fn invented_friends_added_and_removed_leave_no_stand_in_id_once_unused_for_a_day
             ann,
             &dereth_protocol::social::SocialAddFriend { name: name.clone() },
         );
-        w.ts.advance(0.05);
+        // New names at the pace they may be added.
+        w.ts.advance(2.0);
         let id =
             w.ts.world
                 .federation
@@ -813,4 +816,56 @@ fn the_stand_in_table_keeps_at_most_its_cap_of_ids_nothing_names() {
         "the cap, and Bob, whom Ann lists"
     );
     assert!(f.store.stand_ins.get(&address("Bob@bb")).is_some());
+}
+
+/// Divergence: V448
+///
+/// A friend that gives a character of another world its first stand-in id is held to the pace of
+/// tells: ids are never given again, so a player adding and removing new names without end would
+/// use them up. Past the pace the player is told so and nothing is added; a name that has an id
+/// already is not held.
+#[test]
+fn friends_that_take_new_ids_are_held_to_a_pace() {
+    let mut net = two_worlds(false);
+    let name = |i: usize| {
+        let l = |k: usize| char::from(b'a' + u8::try_from(k % 26).expect("a letter"));
+        format!("New{}{}@bb", l(i / 26), l(i))
+    };
+    let mut refused = None;
+    for i in 0..40 {
+        let ma = net.mark("aa", "Ann");
+        add_friend(&mut net, "aa", "Ann", &name(i));
+        let lines = Net::lines(&net.since("aa", "Ann", ma));
+        if lines.iter().any(|l| l.contains("too quickly")) {
+            refused = Some(i);
+            break;
+        }
+    }
+    let at = refused.expect("a pace");
+    assert!(at >= 10, "at least the burst of ten first, refused at {at}");
+    let rows = federation::friend_rows(&mut net.world("aa").ts.world, ObjectGuid::new(0x5000_0001));
+    assert!(
+        rows.iter().all(|r| r.1 != name(at)),
+        "nothing added past the pace"
+    );
+    // A name with an id already goes at once: the first, taken off and added again.
+    let first = rows.iter().find(|r| r.1 == name(0)).expect("the first").0;
+    let w = net.world("aa");
+    let c = w.clients["Ann"];
+    w.ts.send_game_action(
+        c,
+        &SocialRemoveFriend {
+            friend_id: ObjectId(first),
+        },
+    );
+    net.advance(0.3);
+    let ma = net.mark("aa", "Ann");
+    add_friend(&mut net, "aa", "Ann", &name(0));
+    let lines = Net::lines(&net.since("aa", "Ann", ma));
+    assert!(
+        lines.iter().all(|l| !l.contains("too quickly")),
+        "{lines:?}"
+    );
+    let rows = federation::friend_rows(&mut net.world("aa").ts.world, ObjectGuid::new(0x5000_0001));
+    assert!(rows.iter().any(|r| r.1 == name(0)), "added again");
 }

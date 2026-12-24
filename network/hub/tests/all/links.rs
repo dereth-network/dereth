@@ -286,3 +286,94 @@ fn a_world_whose_frames_pile_up_is_dropped_at_the_bound() {
     );
     running.shutdown();
 }
+
+/// Spec: hub: a phase message that is not one is answered `malformed` with why, which says what is
+/// wrong and repeats nothing of the message; one with an entry out of its bounds is taken, without
+/// that entry.
+#[test]
+fn a_malformed_phase_message_is_answered_with_why() {
+    let (running, worlds, _) = super::conformance::hub();
+    let base = format!("ws://{}", running.local_addr());
+    let (aa, ka) = &worlds[0];
+    let mut la = Link::open(&base, aa, ka).expect("aa links");
+    la.greet().expect("aa is welcomed");
+    let state = |who: &str, x: f64| {
+        format!(
+            r#"{{"who":"{who}@{aa}","cell":2847146009,"x":{x:?},"y":1.0,"z":1.0,"heading":0.0,"motion":{{"stance":2147483709}}}}"#
+        )
+    };
+    let error = |la: &mut Link| {
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until {
+            if let Ok(Some(Message::Error { code, message })) = la.recv(Duration::from_millis(200))
+            {
+                return Some((code, message));
+            }
+        }
+        None
+    };
+    la.send_raw(&format!(
+        r#"{{"type":"phase.state","states":[{},{}]}}"#,
+        state("Bob", 1.0),
+        state("Ann", 90_000.0)
+    ))
+    .expect("sent");
+    la.send_raw(&format!(
+        r#"{{"type":"phase.state","states":[{}]}}"#,
+        state("Ann", 90_000.0)
+    ))
+    .expect("sent");
+    let (code, why) = error(&mut la).expect("the second is answered");
+    assert_eq!(code, "malformed");
+    assert!(why.contains("phase.state"), "{why}");
+    assert!(
+        why.contains("coordinate") && !why.contains("Ann") && !why.contains("90000"),
+        "{why}"
+    );
+    assert_eq!(
+        la.recv(Duration::from_millis(300)),
+        Ok(None),
+        "the first was taken"
+    );
+    running.shutdown();
+}
+
+/// Spec: hub: a world that sends faster than the hub routes waits, and nothing it sent is lost: the
+/// hub reads no more from its link while its frames wait to be routed.
+#[test]
+fn a_world_that_sends_faster_than_the_hub_routes_loses_nothing() {
+    let (running, worlds, _) = super::conformance::hub_with(HubConfig {
+        limits: roomy(),
+        ..HubConfig::default()
+    });
+    let base = format!("ws://{}", running.local_addr());
+    let (aa, ka) = &worlds[0];
+    let (bb, kb) = &worlds[1];
+    let mut la = Link::open(&base, aa, ka).expect("aa links");
+    la.greet().expect("aa is welcomed");
+    let mut lb = Link::open(&base, bb, kb).expect("bb links");
+    lb.greet().expect("bb is welcomed");
+    let from = Address::new("Ann", aa).expect("an address");
+    let to = Address::new("Bob", bb).expect("an address");
+    let tells = 2_000;
+    for n in 0..tells {
+        la.send(&Message::Tell {
+            id: format!("t{n}"),
+            from: from.clone(),
+            to: to.clone(),
+            text: format!("line {n}"),
+            friend: false,
+        })
+        .expect("sent");
+    }
+    let mut next = 0;
+    let until = Instant::now() + Duration::from_secs(60);
+    while next < tells && Instant::now() < until {
+        if let Ok(Some(Message::Tell { text, .. })) = lb.recv(Duration::from_millis(500)) {
+            assert_eq!(text, format!("line {next}"));
+            next += 1;
+        }
+    }
+    assert_eq!(next, tells, "every one came, in order");
+    running.shutdown();
+}

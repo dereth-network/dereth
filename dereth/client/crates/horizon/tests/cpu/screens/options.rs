@@ -314,7 +314,11 @@ fn the_client_page_sets_the_shared_preferences_and_tries_a_screen_size_before_ke
     // The interface choice: chosen from its dropdown's list, and switched to only on Apply,
     // which the shell then follows.
     scroll_to(&mut h, &state, "Interface");
-    let out = choose(&mut h, &state, "Interface", 1);
+    let classic = interface::Interface::ALL
+        .iter()
+        .position(|i| *i == interface::Interface::Classic)
+        .expect("Classic is a choice");
+    let out = choose(&mut h, &state, "Interface", classic);
     assert!(out.requests.is_empty(), "{:?}", out.requests);
     let out = click(&mut h, &state, "Apply");
     assert!(

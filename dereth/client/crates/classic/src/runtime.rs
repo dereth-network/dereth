@@ -1441,16 +1441,8 @@ impl ClassicUi {
             });
         self.classic.portraits.clear();
         for (id, object) in world.tables.weenies.iter() {
-            // A face comes from the object's own qualities (the player's) or, for anyone else,
-            // from their appraisal, which carries the face textures and palettes.
             let own = object.qualities.as_ref().and_then(|q| q.dids.as_ref());
-            let appraised = world.appraisal.get(id);
-            let did = |k: u32| {
-                own.and_then(|d| d.get(&k).map(|v| v.0)).or_else(|| {
-                    appraised.and_then(|p| dereth_client_model::appraisal_model::inq::data_id(p, k))
-                })
-            };
-            if let Some(portrait) = portrait_from(did) {
+            if let Some(portrait) = portrait_of(own, world.appraisal.get(id)) {
                 self.classic.portraits.insert(id, portrait);
             }
         }
@@ -3362,6 +3354,20 @@ mod house_profile_tests {
             });
         }
     }
+}
+
+/// An object's face, from its own qualities (the player's) or, for anyone else, from its
+/// appraisal, which carries the face textures and palettes (a player of another world's, from what
+/// its world shares).
+pub(crate) fn portrait_of(
+    own: Option<&std::collections::BTreeMap<u32, dereth_primitives::DataId>>,
+    appraised: Option<&dereth_protocol::types::AppraisalProfile>,
+) -> Option<ClassicPortrait> {
+    portrait_from(|k| {
+        own.and_then(|d| d.get(&k).map(|v| v.0)).or_else(|| {
+            appraised.and_then(|p| dereth_client_model::appraisal_model::inq::data_id(p, k))
+        })
+    })
 }
 
 /// A face from the face data ids: the eyes, nose and mouth textures (9, 10, 11) and the eyes,

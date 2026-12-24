@@ -849,6 +849,7 @@ pub fn a_re_create_of_a_held_object_moves_it_as_a_position_update_does() {
 
 // -------------------------------------------------------------------------------------------
 // movement.correction.a-nearby-correction-glides-the-body-over-the-following-frames
+// movement.correction.a-position-sent-again-brings-back-a-body-that-has-moved-since
 // movement.correction.a-correction-out-of-reach-is-taken-in-one-step-instead-of-a-glide
 // movement.correction.a-body-the-client-has-not-simulated-yet-is-put-straight-onto-the-shards-position
 // movement.correction.a-teleport-out-of-the-world-drops-a-glide-that-was-already-in-flight
@@ -989,6 +990,66 @@ pub fn a_nearby_correction_glides_the_body_over_the_following_frames() {
     client.assert_behaviour(
         "movement.correction.a-nearby-correction-glides-the-body-over-the-following-frames",
         move |_| queued_not_moved && finished && no_placement && creature_stops_it,
+    );
+}
+
+/// The place a body was sent to before, sent again once the body has moved off it, brings it back;
+/// one position taken already moves nothing more however often the bodies are brought up to date.
+pub fn a_position_sent_again_brings_back_a_body_that_has_moved_since() {
+    use dereth_physics::math::V3 as _;
+    use dereth_physics::pmanager::CLOSE_ENOUGH;
+    use dereth_primitives::{LocalTime, ObjectId};
+
+    const VICTIM: ObjectId = ObjectId(0x8000_114C);
+
+    let store = store();
+    let (mut c, mut stream, mut t, named) = glide_scene(&store, VICTIM, true);
+    let h = c.world.by_object_id(VICTIM).expect("the body exists");
+    let start = c.world.get(h).expect("the body exists").position;
+    let sent = |stamp| position_event(VICTIM, named.cell.raw(), named.frame.origin, stamp, 0, true);
+    let off = |c: &dereth_client_runtime::character::Character| {
+        body_origin(c, VICTIM)
+            .expect("the body is in a cell")
+            .sub(named.frame.origin)
+            .mag2()
+            .sqrt()
+    };
+    let glide = |c: &mut dereth_client_runtime::character::Character, t: &mut f64| {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let steps = (off(c) / STEP).ceil() as usize + 1;
+        for _ in 0..steps {
+            *t += DT;
+            c.update(LocalTime(*t));
+        }
+    };
+    stream.apply_event(&sent(1), LocalTime(t));
+    stream.sync_physics(&store, &mut c.world);
+    glide(&mut c, &mut t);
+    let there = off(&c) < CLOSE_ENOUGH && !c.world.is_interpolating(h);
+
+    // It moves off, and the server says nothing: it stays where it went.
+    assert!(
+        c.world.set_position(h, &start),
+        "the body cannot stand where it started"
+    );
+    stream.sync_physics(&store, &mut c.world);
+    let left_alone = off(&c) > 2.0 && !c.world.is_interpolating(h);
+
+    // The same place again, by a later event.
+    let arms = stream.physics.stats.interpolate_arm;
+    stream.apply_event(&sent(2), LocalTime(t));
+    stream.sync_physics(&store, &mut c.world);
+    stream.sync_physics(&store, &mut c.world);
+    let taken_once =
+        stream.physics.stats.interpolate_arm == arms + 1 && c.world.is_interpolating(h);
+    glide(&mut c, &mut t);
+    println!("sent again: the body is {:.6} m from the place", off(&c));
+    let back = off(&c) < CLOSE_ENOUGH && !c.world.is_interpolating(h);
+
+    let mut client = HeadlessClient::model();
+    client.assert_behaviour(
+        "movement.correction.a-position-sent-again-brings-back-a-body-that-has-moved-since",
+        move |_| there && left_alone && taken_once && back,
     );
 }
 

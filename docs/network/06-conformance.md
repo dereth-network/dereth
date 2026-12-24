@@ -9,7 +9,7 @@ stay the definition.
 
 ## 1. The vectors
 
-Nine JSON files in `network/conformance/vectors/`, readable from any language:
+Ten JSON files in `network/conformance/vectors/`, readable from any language:
 
 | file | pins |
 |---|---|
@@ -20,6 +20,7 @@ Nine JSON files in `network/conformance/vectors/`, readable from any language:
 | `reach.json` | the reach messages ([02](02-link-protocol.md) section 8): frames that must read, write back covering every field and read back unchanged, with the values some fields must read as; a later version's frames that must read, leaving out what they add; frames a reader of the reach messages alone skips, the other link messages and the directory's among them; and frames that must be refused, a channel in place of a character among them |
 | `say.json` | the say messages ([02](02-link-protocol.md) section 9): frames that must read, write back covering every field and read back unchanged, with the values some fields must read as, a reason this version does not name among them; a later version's frames that must read, leaving out what they add; frames a reader of the say messages alone skips, the room's marked lines and the reach messages among them; and frames that must be refused, a channel in place of a character, a mark that is not a word and a reason with `said` among them; and names a player gives with the mark a line said from Discord shows beside its speaker, each with the name it gives once the mark is off ([03](03-world-behaviour.md) section 1) |
 | `rooms.json` | the rooms messages ([02](02-link-protocol.md) section 10): frames that must read, write back covering every field and read back unchanged, with the values some fields must read as; a later version's frames that must read, leaving out what they add; frames a reader of the rooms messages alone skips, the other link messages among them; and frames that must be refused, a room that is none of a world's own, a mirrored room twice or carrying the Global room, and a seed that is not true or false among them |
+| `phase.json` | the phase messages ([02](02-link-protocol.md) section 11): frames that must read, write back covering every field and read back unchanged, with the values some fields must read as; a later version's frames that must read, leaving out what they add; frames with an entry out of its bounds (`partial`), which must read without it, the rest standing; frames a reader of the phase messages alone skips, the other link messages among them; and frames that must be refused, every bound of a state, a look, a character's details, what a character holds and a local line among them (a jump, an effect, a sound, `grounded`, a level, a heritage group, a gender, a title, a face short of one of its ids or with one of another kind, how many items, a holding place twice or out of its bounds, a placement, a held item's changes, scale, translucency and name, how a line was said and its length), a block or a character twice, an id of another kind than its field names, and a list empty or too long |
 | `web.json` | a world's web addresses ([02](02-link-protocol.md) section 2): `hello` frames that name them or not, which a hub must read with the values given (null: not named); and the WebSocket endpoints and status documents a hub keeps, and those it must not keep, every bound of the rule among them |
 | `challenge.json` | challenge datagrams ([05](05-hub.md) section 2.5), in hex: those that must read as their slug and nonce and be written again byte for byte from them, a later version's that must read ignoring what it appends, and those that must not read as a challenge (the status ping's magic, another kind, version 0, a size a packet could have, a datagram cut short, a slug that cannot be carried) |
 
@@ -32,7 +33,9 @@ plays two or three worlds against a running hub, each check over links of its ow
 its own. The directory's checks also read the hub's public routes ([05](05-hub.md) section 6.3)
 at the same address, as a page on another origin reads them, and take out every character they
 list before they end. A hub that answers a listing `unavailable` keeps no directory, and is not
-held to them.
+held to them. The phase group checks put the two worlds in phase groups while they run, and leave
+them in none: a hub's own tests give the suite a way to (the reference hub's do, through its
+registry); run from the command line, the suite leaves those checks out.
 
 | check | what it holds the hub to |
 |---|---|
@@ -47,6 +50,27 @@ held to them.
 | `rooms.a_world_is_told_its_rooms_after_its_welcome` | `rooms` follows `welcome` |
 | `rooms.a_worlds_global_room_is_set_and_a_seed_taken_only_while_none_is_held` | `rooms.global` is answered under its id with the room it set, never among those mirrored; a seed while the hub holds a room changes nothing (it leaves the first world carrying the Global room in LFG) |
 | `rooms.a_worlds_rooms_message_is_refused_as_the_hubs_own` | `error {malformed}` for a `rooms` a world sends |
+| `phase.a_world_watches_the_blocks_of_its_view_another_world_views` | `phase.watched` names a block of the world's view that the other world views too, and not one only the other views, and names the other world |
+| `phase.a_world_that_phases_no_more_is_gone_for_the_others` | a view with `off` takes a world's character away from the world handed it (`phase.gone`) while the link stays up; its next view begins afresh, and the character is handed again |
+| `phase.an_entry_out_of_its_bounds_is_left_out_and_the_rest_go_on` | of two looks in one message, one with a scale out of its bounds, the other reaches the world viewing the block, and nothing of the first does |
+| `phase.a_state_reaches_the_worlds_viewing_its_block_after_its_look` | a character's look, then its state, reach the other world viewing its block, the state as sent; nothing of it goes back to its own world |
+| `phase.a_character_gone_or_out_of_view_is_gone_for_the_worlds_handed_it` | `phase.gone` from a character's world, and a state in a block the other world does not view, are each a `phase.gone` for the world handed it |
+| `phase.a_world_cannot_speak_for_another_worlds_character` | `error {identity}` for a look naming another world's character, and none of it handed on |
+| `phase.details_follow_the_look_to_the_worlds_handed_the_character` | a character's details, its face among them, reach the other world viewing its block as sent, after its look |
+| `phase.a_local_line_reaches_only_the_worlds_shown_its_speaker` | a character's `phase.say` reaches the other world shown it, as sent; nothing of it goes back to its own world, nor (with a third world) to a world not viewing its block |
+| `phase.a_world_cannot_say_a_line_as_another_worlds_character` | `error {identity}` for a `phase.say` naming another world's character, and no line handed on |
+| `phase.a_worlds_watched_message_is_refused_as_the_hubs_own` | `error {malformed}` for a `phase.watched` a world sends |
+| `phase.worlds_kept_apart_see_nothing_of_each_other` | a world whose view keeps the other apart watches no block the other views, and none of its characters is handed to the other |
+| `phase.worlds_in_two_phase_groups_see_nothing_of_each_other` | with the first world in a phase group and the second in none, the second watches no block the first views and is handed none of its characters; once the second is in the same group, it watches the block and is handed the character (with a way to set groups) |
+| `phase.a_change_of_phase_group_takes_hold_for_linked_worlds` | a character handed to the second world is `phase.gone` for it once its world is put in a phase group of its own, and handed again, look first, once its world is back in none (with a way to set groups) |
+| `phase.a_world_is_handed_at_most_fifty_characters_standing_in_one_block` | of 51 characters that come to stand in one block, the other world is handed the first 50 and not the last |
+| `phase.a_full_block_holds_no_more_whoever_walks_in` | of a character handed in one block that walks into another where 50 of its world are handed already, `phase.gone`, and of no other |
+| `phase.the_longest_waiting_is_handed_when_a_place_frees` | of 52 characters in one block, once one of the 50 handed is gone, the first of the two waiting is handed, look first, and the second is not |
+| `phase.held_items_follow_the_look_and_again_when_they_change` | what a character holds, said before its look, reaches the other world viewing its block as sent, after its look; what it holds next reaches it too |
+| `phase.held_items_go_with_their_character` | a character handed again after its world said it is gone is handed its look and state and nothing it held before |
+| `phase.held_items_reach_a_character_the_fifty_held_back_with_its_look` | what the 51st character in a block holds reaches the other world only once that character is handed, after its look |
+| `phase.what_a_character_began_reaches_the_worlds_handed_it_whatever_follows` | of a state that begins an effect and a state right after it, sent while the other world's phase frames wait for their pace, the other world is told of the effect once, with the one or the other |
+| `phase.a_view_change_hands_only_what_came_into_the_view` | a world whose view takes in another block is handed the other world's character standing there, and neither world is handed again the state of a character it was handed already |
 | `identity.a_world_cannot_watch_say_or_ask_as_another_worlds_character` | `error {identity}` for a spoofed `watch.owner`, `room.say.from` and `channel.by`, and nothing forwarded |
 | `world.a_link_up_and_down_is_announced` | `world {online}` both ways |
 | `link.a_worlds_web_addresses_are_listed_only_while_its_link_is_up` | a world's `/v1/servers/<slug>` names the `websocketUrl` and `statusUrl` its `hello` named while its link is up, and `null` once it is down; a plain address to another machine is never named |
@@ -133,6 +157,25 @@ the vectors and to its own checks of the same behaviour, against a real hub. The
 | `listing.an_off_by_its_person_takes_the_character_off_the_network` | `listing.off` by `person` is answered with a listing that is not `on` and shows the player the line of section 10, at once or at its next login; the character is off the network: a tell to it is answered `offline`, `@dn` says it is off, and its next login lists nothing |
 | `listing.only_listed_patrons_and_monarchs_are_named` | a patron or monarch off the network is never named, and an allegiance its monarch did not name is sent with no name; once the patron goes on the network, its vassal's next listing names it, and once it goes off, no longer |
 | `listing.a_refusal_holds_the_character_out_until_its_next_login` | `taken_down` and `full` show their lines and send nothing more for the character until its next login; `rate_limited` sends the latest profile again a minute later |
+| `phase.the_view_goes_after_each_welcome` | a world that phases sends `phase.view`, naming the blocks around a character on the network, after `welcome`, and again after the next link's `welcome`; one that does not phase sends no phase message |
+| `phase.a_character_is_published_look_first_and_gone_when_it_stops` | once `phase.watched` names its blocks, a character's `phase.look` goes before its `phase.state`, of its own address, in a block of the view; `@dn phase off` sends `phase.gone` |
+| `phase.a_character_of_another_world_is_shown_where_it_stands_and_goes` | a look and a state of another world's character, where a character of the world stands, show that character's client an object under a stand-in id, named by the address; `phase.gone` deletes it |
+| `phase.what_the_world_shares_goes_after_the_look` | what a world shares of a character (its level among it) goes in `phase.details` after the character's `phase.look` |
+| `phase.a_characters_local_line_goes_to_the_hub` | what a character says aloud where it stands goes to the hub as `phase.say`, its own address, as said |
+| `phase.a_phantoms_line_is_heard_from_it` | a `phase.say` of another world's character shown to a character of the world is heard by that character's client from the phantom, named by the address |
+| `phase.examining_a_phantom_shows_an_items_page_naming_its_world` | examining a phantom is answered with a successful appraisal and no creature profile: titled with its character's name alone, its text *This player is on another world.* and its world, with the level, gender, title and face its world shares, and no heritage group's number |
+| `phase.an_effect_plays_on_the_phantom` | an effect in a state of another world's character plays on its phantom |
+| `phase.a_phantom_falls_and_is_held_at_edges_as_any_player_is` | a phantom is created with gravity and edge slide in its physics state; a state with a jump sets it moving (`Movement_VectorUpdate`), and neither that nor the next state on the ground changes its physics state |
+| `phase.a_phantom_holds_what_its_world_says_it_holds` | an item handed in `phase.held` is an object created under an id of the block kept for held objects, held by the phantom at its holding place; handed nothing held, it is deleted |
+| `phase.a_phantom_far_from_its_next_place_is_put_there` | a place fourteen meters ahead of a phantom standing still, farther than it walks, puts it there at once (a new teleport stamp), with no move-to |
+| `phase.a_phantom_that_stops_is_slid_and_a_walk_arrives_by_its_place` | a place that comes a second after a phantom stops, 1.7 meters on, is a position and no walk; three seconds later, a place three meters ahead of it standing still is a move-to arriving within 0.3 meters, measured from its place rather than the edge of its body |
+| `phase.a_jump_sets_the_phantom_flying` | a state with a jump sets its phantom moving at that velocity (`Movement_VectorUpdate`) |
+
+For the phasing checks the adapter also turns phasing on, as an operator would, carries the phase
+messages apart from the link's, and reports the objects a client is created and deleted under
+stand-in ids, and the physics states, positions and move-tos it is sent for them and the objects
+created in their hands; a world that does not phase answers that it cannot, and is held only to sending none
+of them.
 
 For the directory's checks the adapter also lets a character log out and in again, gain a level,
 set the six fields its "Allow others to see your …" options govern and those options, and swear

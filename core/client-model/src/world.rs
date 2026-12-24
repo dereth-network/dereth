@@ -20,6 +20,9 @@ pub struct World {
     /// The systems the world has, as its host last read them: what the model's own rules ask.
     pub era_features: dereth_primitives::EraFeatures,
     pub tables: ObjectTables,
+    /// The players of other worlds standing in this one, kept as each object is described
+    /// ([`crate::other_worlds`]).
+    pub(crate) other_world_players: crate::other_worlds::OtherWorldPlayers,
     physics_setups: std::collections::BTreeMap<u32, crate::objects::PhysicsSetupFacts>,
     /// Process-owned, already-normalized material-type names. Object notices live in
     /// the game model, while the retail DAT table is loaded by the client host; keeping the
@@ -294,6 +297,7 @@ impl World {
         Self {
             era_features: dereth_primitives::EraFeatures::default(),
             tables: ObjectTables::new(),
+            other_world_players: crate::other_worlds::OtherWorldPlayers::default(),
             physics_setups: std::collections::BTreeMap::new(),
             material_names: std::collections::BTreeMap::new(),
             vital_formulas: None,
@@ -914,6 +918,7 @@ impl World {
 
         w.pwd = d;
         w.determine_position_state();
+        self.other_world_players.described(w);
 
         let new_container = w.pwd.container_id.unwrap_or_default();
         let new_wielder = w.pwd.wielder_id.unwrap_or_default();
@@ -1496,6 +1501,7 @@ impl World {
         self.tables.weenies.remove(id);
         self.tables.null_weenies.remove(id);
         self.tables.inventories.remove(id);
+        self.other_world_players.gone(id);
         dispatch(self, Notice::ObjectDeleted(id));
     }
 

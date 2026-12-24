@@ -157,6 +157,9 @@ pub struct AppraisalCache {
     /// same profile being offered again on the next frame. This counter is that difference and
     /// nothing else; it is a seam artefact, declared rather than smuggled.
     deliveries: BTreeMap<ObjectId, u64>,
+    /// The player of another world each appraised object was, or was held by, when its answer
+    /// came. Kept with the answer, so the page it opened stays theirs after they walk away.
+    other_worlds: BTreeMap<ObjectId, ObjectId>,
     /// How many `0x00C9` this cache has taken, in total.
     pub delivered: u64,
     /// The id the player has just asked about and whose reply is still outstanding. Written only
@@ -203,9 +206,17 @@ impl AppraisalCache {
         self.deliveries.get(&id).copied().unwrap_or(0)
     }
 
+    /// The player of another world whose page the answer for `id` opens: the object itself, or
+    /// what held it when the answer came. `None` for anything else.
+    #[must_use]
+    pub fn player_of_another_world(&self, id: ObjectId) -> Option<ObjectId> {
+        self.other_worlds.get(&id).copied()
+    }
+
     pub fn clear(&mut self, id: ObjectId) {
         self.profiles.remove(&id);
         self.deliveries.remove(&id);
+        self.other_worlds.remove(&id);
     }
 
     /// The examination window's per-frame poll: while in combat mode and with a creature or character
@@ -353,6 +364,10 @@ impl World {
             self.magic.busy_count = self.magic.busy_count.saturating_sub(1);
         }
         self.appraisal.set(id, p);
+        match self.player_of_another_world(id) {
+            Some(player) => self.appraisal.other_worlds.insert(id, player),
+            None => self.appraisal.other_worlds.remove(&id),
+        };
         out.emit(Notice::AppraisalReady(id));
     }
 }

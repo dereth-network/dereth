@@ -1068,7 +1068,8 @@ fn on_off(w: &mut World, who: &Address, by: OffBy) {
 fn taken_off(w: &mut World, character: u32) {
     let was = listed(w, character);
     if let Some(r) = existing_record_mut(w, character) {
-        r.settings = dereth_network_protocol::CharacterSettings::OFF;
+        // Its phasing choice is kept for when it comes back on.
+        r.settings.on = false;
     }
     forget(w, character);
     if was {

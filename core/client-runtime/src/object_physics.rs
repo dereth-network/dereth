@@ -620,8 +620,8 @@ impl ObjectPhysics {
             // **This is the one reader of the wire's position, and it reads it as a
             // target.** Position-event handling keeps the received position on its stack and
             // hands it to move-or-teleport, then reads back only the body's position. So the
-            // destination below, the `placed` memo that suppresses a redundant second
-            // interpolation, and nothing else in this client may come from here —
+            // destination below, the `placed` memo that hands each position to the body once,
+            // and nothing else in this client may come from here —
             // `Presence::position` is the body's achieved pose and is what every *reader* sees.
             let Some(pos) = p.server_position else {
                 continue;
@@ -745,9 +745,9 @@ impl ObjectPhysics {
                 // The `Interpolated` arm does not move the body *here* either:
                 // Interpolation queues a position target on the object, and subsequent physics
                 // sub-steps walk the body onto it. The memo is still written, because it records the
-                // last position the server named and handed to physics — which is exactly what
-                // suppresses a redundant second interpolation to the same position — and not
-                // where the body is standing this frame.
+                // last position the server named and handed to physics, which is what keeps one
+                // position from being handed over again every frame, and not where the body is
+                // standing this frame.
                 if !arm.moved() {
                     continue;
                 }

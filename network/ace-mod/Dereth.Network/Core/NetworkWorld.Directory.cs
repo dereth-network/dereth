@@ -621,7 +621,7 @@ public sealed partial class NetworkWorld
     private void TakenOff(uint character)
     {
         var was = IsListed(character);
-        RecordMut(character).Settings = CharacterSettings.Off;
+        RecordMut(character).Settings = RecordMut(character).Settings with { On = false };
         ForgetListing(character);
         if (was)
             LinksChanged(character);

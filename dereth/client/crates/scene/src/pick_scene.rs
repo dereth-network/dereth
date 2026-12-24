@@ -7,7 +7,7 @@
 //! module's declaration in `lib.rs` -- the same gate `WorldScene` itself carries.
 
 use dereth_client_runtime::pick::{LocalBody, LocalBodyPart, PickScene};
-use dereth_primitives::{Frame, ObjectId};
+use dereth_primitives::{Frame, ObjectId, Vec3};
 
 use {
     crate::world_scene::SceneHalves, crate::world_scene::WorldScene,
@@ -68,6 +68,10 @@ macro_rules! impl_pick_scene {
                 // `driver.update_parts(&o.frame)` in the same statement that sets `o.frame` — so these are
                 // in the same viewer-block-relative space as `object_frame` and need no recomposition.
                 self.halves().0.server_object_part_frames(id)
+            }
+
+            fn in_plain_sight(&self, id: ObjectId, at: Vec3) -> bool {
+                self.halves().0.in_sight_of_the_camera(id, at)
             }
         }
     };
