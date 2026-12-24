@@ -60,7 +60,7 @@ pub fn read(dir: &Path, era: EraId, stamp: DotNetDateTime) -> R<Month> {
         let read = read_text(&text, era, stamp).map_err(|e| format!("{}: {e}", f.display()))?;
         Ok((*blake3::hash(text.as_bytes()).as_bytes(), read))
     };
-    for part in side_by_side(&files, one) {
+    for part in side_by_side(&files, |f| one(f)) {
         let (of, part) = part?;
         hash.update(&of);
         join(&mut content, part);
@@ -89,7 +89,7 @@ fn read_text(text: &str, era: EraId, stamp: DotNetDateTime) -> R<WorldContent> {
 }
 
 /// What `work` makes of each of `all`, in their order, on every processor.
-fn side_by_side<T: Send>(all: &[PathBuf], work: impl Fn(&Path) -> T + Sync) -> Vec<T> {
+pub(crate) fn side_by_side<A: Sync, T: Send>(all: &[A], work: impl Fn(&A) -> T + Sync) -> Vec<T> {
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     let next = AtomicUsize::new(0);
     let mut done: Vec<(usize, T)> = std::thread::scope(|s| {
@@ -118,7 +118,7 @@ fn side_by_side<T: Send>(all: &[PathBuf], work: impl Fn(&Path) -> T + Sync) -> V
 }
 
 /// `more` put after what `all` has.
-fn join(all: &mut WorldContent, more: WorldContent) {
+pub(crate) fn join(all: &mut WorldContent, more: WorldContent) {
     // Taken apart, so that a table that is new to a world can't be left behind.
     let WorldContent {
         weenies,

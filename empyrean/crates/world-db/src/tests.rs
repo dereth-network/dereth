@@ -324,6 +324,57 @@ fn numbering_by_rule_ignores_the_ids_and_order_a_dump_gave() {
 }
 
 #[test]
+fn a_world_read_in_pieces_has_its_rows_in_order_and_names_the_first_that_is_wrong() {
+    use crate::layers::{Folding, Layers, ROWS_AT_ONCE};
+
+    let name = |n: i32| format!("quest{n:06}");
+    let piece = i32::try_from(ROWS_AT_ONCE).expect("small");
+    let many = 3 * piece + 1;
+    let c = WorldContent {
+        quests: (0..many)
+            .rev()
+            .map(|n| Quest {
+                name: name(n),
+                max_solves: n,
+                last_modified: default_stamp(),
+                ..Default::default()
+            })
+            .collect(),
+        ..WorldContent::default()
+    };
+    let read = |base: BTreeMap<String, String>| {
+        let layers = Layers {
+            base,
+            ..Default::default()
+        };
+        Folding::new(layers, c.era, default_stamp())
+            .expect("read")
+            .content_at(0)
+    };
+    let mut base = write(&c, default_stamp()).expect("written");
+    let quests = read(base.clone()).expect("every row reads").quests;
+    let read_in_order: Vec<_> = quests
+        .iter()
+        .map(|q| (q.name.clone(), q.max_solves))
+        .collect();
+    assert_eq!(
+        read_in_order,
+        (0..many).map(|n| (name(n), n)).collect::<Vec<_>>()
+    );
+
+    // One wrong row in the last piece and one in the piece before it.
+    for n in [many - 1, 2 * piece + 5] {
+        let own = format!("max_solves = {n}\n");
+        let file = base.values_mut().find(|text| text.contains(&own));
+        let file = file.expect("the quest's file");
+        *file = file.replace(&own, "max_solves = \"often\"\n");
+    }
+    let e = read(base).expect_err("two rows are wrong");
+    assert!(e.contains(&name(2 * piece + 5)), "{e}");
+    assert!(!e.contains(&name(many - 1)), "{e}");
+}
+
+#[test]
 fn two_rows_of_one_item_are_refused_names_matching_without_case() {
     let mut c = sample();
     c.quests[1].name = "pickup/drop: skull".into();

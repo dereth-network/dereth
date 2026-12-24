@@ -35,6 +35,7 @@ use crate::files::{self, meta, read_dir, Meta};
 use crate::layers::{
     fold_layers, item_form, snapshot_of_content, CheckpointLayer, Folding, Layers, PatchLayer,
 };
+use crate::month::side_by_side;
 use crate::value::R;
 use dereth_pack::fold::Snapshot;
 use dereth_pack::records::Kinds;
@@ -291,14 +292,16 @@ fn read_layers(
     let mut spawns: Vec<u32> = Vec::new();
     // The era each layer folds in: the base's, until a checkpoint names another.
     let mut era = m.era;
-    for p in patches {
+    // No patch's files wait for another's.
+    let packs = side_by_side(patches, |p| if rows { packs_of(p) } else { Ok(Vec::new()) });
+    for (p, packs) in patches.iter().zip(packs) {
         let below = era;
         // A patch may start an era (its `features.toml`), and a checkpoint name its own.
         if let Some(name) = p.features.as_ref().and_then(|f| f.era.as_deref()) {
             era = EraId::parse(name)
                 .ok_or_else(|| format!("{}: features.toml: era {name:?} is not an era", p.id))?;
         }
-        let packs = if rows { packs_of(p)? } else { Vec::new() };
+        let packs = packs?;
         spawns.extend(spawns_in(&packs));
         let mut checkpoint = None;
         let mut pending = None;

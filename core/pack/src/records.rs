@@ -294,30 +294,41 @@ pub fn each_table(
     mut each: impl FnMut(&Entry<toml::Value>, &str, toml::Table),
 ) {
     for e in world.iter_by_name() {
-        let Some(kind) = kinds.get(&e.item.name) else {
-            continue;
-        };
-        let mut table = toml::Table::new();
-        for (name, f) in &e.fields {
-            match name
-                .split_once('.')
-                .filter(|(head, _)| game.is_map(kind, head))
-            {
-                Some((head, key)) => {
-                    let sub = table
-                        .entry(head.to_owned())
-                        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-                    if let toml::Value::Table(sub) = sub {
-                        sub.insert(key.to_owned(), f.value.clone());
-                    }
-                }
-                None => {
-                    table.insert(name.to_string(), f.value.clone());
+        if let Some((kind, table)) = table_of(game, e, kinds) {
+            each(e, kind, table);
+        }
+    }
+}
+
+/// The item `e` of a folded world as its table, and its kind; none for an item of no kind in
+/// `kinds`.
+#[must_use]
+pub fn table_of<'k>(
+    game: &dyn RowKinds,
+    e: &Entry<toml::Value>,
+    kinds: &'k Kinds,
+) -> Option<(&'k str, toml::Table)> {
+    let kind = kinds.get(&e.item.name)?;
+    let mut table = toml::Table::new();
+    for (name, f) in &e.fields {
+        match name
+            .split_once('.')
+            .filter(|(head, _)| game.is_map(kind, head))
+        {
+            Some((head, key)) => {
+                let sub = table
+                    .entry(head.to_owned())
+                    .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+                if let toml::Value::Table(sub) = sub {
+                    sub.insert(key.to_owned(), f.value.clone());
                 }
             }
+            None => {
+                table.insert(name.to_string(), f.value.clone());
+            }
         }
-        each(e, kind, table);
     }
+    Some((kind, table))
 }
 
 /// A piece of a pattern ([`parts`]): its own text, or a place for a field.

@@ -48,6 +48,7 @@ use toml::{Table, Value};
 
 use crate::files::{rows_only, PACK};
 use crate::kinds;
+use crate::month::{join, side_by_side};
 use crate::value::{id_of, R};
 use crate::world::Ac1World;
 
@@ -423,24 +424,32 @@ pub fn content_of(
     era: EraId,
     stamp: DotNetDateTime,
 ) -> R<WorldContent> {
-    let mut c = WorldContent {
+    let empty = || WorldContent {
         era,
         ..WorldContent::default()
     };
-    // One item at a time, its table dropped once it is read: never every table of the world at once.
-    let mut first: Option<String> = None;
-    records::each_table(&Ac1Rows, world, kinds, |e, kind, table| {
-        if first.is_none() {
-            if let Err(why) = row_into(&mut c, &e.item.name, kind, &table, stamp) {
-                first = Some(why);
+    // No item's row reads another's, so a few thousand at a time are read side by side and joined
+    // in their order. Each table is dropped once it is read: never every table of the world at once.
+    let items: Vec<_> = world.iter_by_name().collect();
+    let pieces: Vec<_> = items.chunks(ROWS_AT_ONCE).collect();
+    let mut c = empty();
+    for piece in side_by_side(&pieces, |piece| {
+        let mut c = empty();
+        for e in *piece {
+            if let Some((kind, table)) = records::table_of(&Ac1Rows, e, kinds) {
+                row_into(&mut c, &e.item.name, kind, &table, stamp)?;
             }
         }
-    });
-    match first {
-        Some(why) => Err(why),
-        None => Ok(c),
+        Ok::<_, String>(c)
+    }) {
+        join(&mut c, piece?);
     }
+    Ok(c)
 }
+
+/// How many items one thread reads before it takes the next: enough that the threads seldom meet,
+/// few enough that none is left with a long piece at the end.
+pub(crate) const ROWS_AT_ONCE: usize = 4096;
 
 /// The row `table` of the item `item`, of a kind called `kind`, put with what `c` has.
 ///
@@ -991,7 +1000,9 @@ impl Folding {
             dats: None,
         };
         let mut switches = Vec::with_capacity(layers.patches.len());
-        for p in layers.patches {
+        // No patch's rows are read by another's.
+        let deltas = side_by_side(&layers.patches, |p| delta_of(&p.packs, &p.overrides));
+        for (p, delta) in layers.patches.into_iter().zip(deltas) {
             let iterations = p.iterations;
             let era = match (p.era, p.features.as_ref().and_then(|f| f.era.as_deref())) {
                 (Some(e), _) => Some(e),
@@ -1004,8 +1015,7 @@ impl Folding {
             let migrations = p.migrations;
             let restore = p.restore;
             let written = p.written || p.checkpoint.is_some() || p.pending.is_some();
-            let (merge, k) =
-                delta_of(&p.packs, &p.overrides).map_err(|e| format!("{}: {e}", p.id))?;
+            let (merge, k) = delta.map_err(|e| format!("{}: {e}", p.id))?;
             if let Some(todo) = p.pending {
                 // Its snapshot is read when a fold comes to it.
                 f.push(
