@@ -5,7 +5,7 @@
 //! .NET `HashSet` with no removals enumerates in insertion order, so they are `Vec`s with a
 //! membership check here.
 
-use empyrean_common::era::{LootRules, LootTables};
+use empyrean_common::era::{EraRules, LootRules, LootTables};
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
 use empyrean_content::models::world::TreasureDeath;
 use empyrean_entity::enums::{CoverageMask, DamageType, Skill, SpellId, WieldRequirement};
@@ -225,6 +225,26 @@ fn roll_spell_levels(
     final_spells
 }
 
+/// The spell selection code of helmets.
+const HELMET_SPELLS: u8 = 10;
+
+/// Whether `roll` is head armor too light for the later cutoff that its own selection code still
+/// puts with helmets, in a world that rolls loot by the rules of February 2005.
+// DIVERGE: V387, the early leather cowl has only 20 armor.
+fn early_light_helmet(
+    era: &EraRules,
+    roll: &TreasureRoll,
+    covers: Option<CoverageMask>,
+    selection_code: Option<u8>,
+) -> bool {
+    era.loot == LootTables::PackOnly
+        && era.loot_rules == LootRules::Infiltration
+        && roll.is_armor()
+        && roll.base_armor_level <= 20
+        && covers == Some(CoverageMask::Head)
+        && selection_code == Some(HELMET_SPELLS)
+}
+
 /// Up to `numEnchantments` distinct spells from the item's spell selection code (three attempts
 /// per enchantment), at rolled levels.
 // ACE: LootGenerationFactory.RollEnchantments
@@ -244,15 +264,13 @@ fn roll_enchantments(
     // DIVERGE: V588 an item from a world's own pool entry that names a spell selection code takes
     // that code.
     let spell_selection_code = roll.spell_code.unwrap_or_else(|| {
-        // DIVERGE: V387, the early leather cowl has only 20 armor. Its own
-        // selection code puts it with helmets even below the later armor cutoff.
-        if w.era.loot == LootTables::PackOnly
-            && roll.is_armor()
-            && roll.base_armor_level <= 20
-            && wo.clothing_priority() == Some(CoverageMask::Head)
-            && wo.spell_selection_code() == Some(10)
-        {
-            return 10;
+        if early_light_helmet(
+            w.era,
+            roll,
+            wo.clothing_priority(),
+            wo.spell_selection_code(),
+        ) {
+            return HELMET_SPELLS.into();
         }
         get_spell_selection_code_dynamic(wo, roll)
     });
@@ -770,4 +788,31 @@ fn get_spell_code_dynamic_clothing_armor(wo: &WorldObject, roll: &TreasureRoll) 
         if is_armor { "True" } else { "False" }
     );
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use empyrean_common::era::{EraExt, EraId};
+
+    #[test]
+    fn only_early_worlds_give_a_20_armor_cowl_helmet_spells() {
+        let cowl = |armor| TreasureRoll {
+            armor_type: TreasureArmorType::Leather,
+            base_armor_level: armor,
+            ..TreasureRoll::new()
+        };
+        let helmet = |era: EraId, armor| {
+            early_light_helmet(
+                era.rules(),
+                &cowl(armor),
+                Some(CoverageMask::Head),
+                Some(HELMET_SPELLS),
+            )
+        };
+        assert!(helmet(EraId::Infiltration, 20));
+        assert!(!helmet(EraId::Infiltration, 21), "the later rule covers it");
+        assert!(!helmet(EraId::NewDereth, 20));
+        assert!(!helmet(EraId::Eor, 20));
+    }
 }
