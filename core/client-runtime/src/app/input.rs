@@ -588,6 +588,10 @@ impl<S: Shell> App<S> {
         let Some(c) = self.world.as_mut().and_then(|w| w.character.as_mut()) else {
             return;
         };
+        // A turn the mouse was giving the body stops as the orbit camera takes the mouse over.
+        if self.mouse_look && settings.is_some() && !c.camera.orbit_active {
+            c.camera.mouse_look_ended();
+        }
         c.camera.orbit_active = settings.is_some();
         c.drawn_between_ticks = crate::character::own_body_drawn_between_ticks(
             settings.is_some(),

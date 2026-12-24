@@ -384,6 +384,51 @@ fn letting_go_of_the_held_keys_leaves_a_server_approach_running() {
     }
 }
 
+/// Behaviour: movement.server-control.a-press-during-the-servers-hold-is-sent-and-a-release-is-not
+/// The same for a mouse button under the orbit camera, which turns the camera and never the body:
+/// with mouse turning on, looking round on the way and letting the button go leaves the walk
+/// going to its end.
+#[test]
+fn letting_go_of_a_mouse_button_under_the_orbit_camera_leaves_a_server_approach_running() {
+    let mut app = setup();
+    app.orbit = Some(dereth_client_runtime::orbit::OrbitSettings::default());
+    app.probe_mut()
+        .world_state_mut()
+        .unwrap()
+        .character
+        .as_mut()
+        .unwrap()
+        .camera
+        .prefs
+        .use_mouse_turning = true;
+    frames(&mut app, 2);
+    let goal = approach(&mut app, 12.0);
+    frames(&mut app, 20);
+    app.mouse_look_button(true);
+    app.cursor_moved(100.0, 100.0);
+    frames(&mut app, 1);
+    app.cursor_moved(160.0, 100.0);
+    frames(&mut app, 20);
+    app.mouse_look_button(false);
+    frames(&mut app, 600);
+    let c = app.world_state().unwrap().character.as_ref().unwrap();
+    assert_eq!(
+        c.stats.move_tos_failed, 0,
+        "the walk was cancelled, error {:#X}",
+        c.stats.last_move_to_error
+    );
+    let left = dereth_animation::motion::moveto::cylinder_distance(
+        c.radius(),
+        c.height(),
+        &c.position(),
+        0.0,
+        0.0,
+        &goal,
+    );
+    assert!(left <= 0.6, "stopped {left} m short");
+    app.shutdown();
+}
+
 /// Behaviour: movement.approach.a-replacement-ends-the-old-approach-before-the-new-one-is-installed
 /// A constructed, accepted `0xF74C` interpreted-motion update (movement type 0) travels the
 /// App's own path: object stream, then scene, then the local body's driver. READY and a moving
