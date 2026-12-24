@@ -14,6 +14,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+## 0.5.10 (2026-12-24)
+
 - AC1999: fixed attributes, health, stamina and mana showing too high.
 - AC1999: fixed snow and other patched art disappearing; the patch downloads once more.
 - AC1999: newly bought items can be used and counted.
