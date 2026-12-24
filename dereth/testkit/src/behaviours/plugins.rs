@@ -3513,7 +3513,8 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "plugins.net.requests-reach-only-the-listed-domains-over-https",
         says: "A plugin's HTTPS requests go out only when its manifest names net.http and lists \
-               the request's domain (its subdomains too), never over plain http; any other request \
+               the request's domain (its subdomains too), never over plain http, never to another \
+               site by a header and never to a private address, however it is written; any other request \
                fails its promise saying which is missing, and each settles with the answer or with \
                why it failed.",
         since: THIS_CLIENT,

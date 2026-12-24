@@ -55,9 +55,11 @@ port listed with it (443 when it names none), are allowed; a URL naming credenti
 rather than a host name is refused, and so is a manifest listing an address or a label that is a
 number (`127.0.0.1`, `10.0.0.1`, `0x7f.1`, `123.example.org`). A host name that resolves only to
 addresses of the player's own machine or a private network (loopback, private, shared and
-link-local ranges) is not reached: a host connects only to the public addresses a name resolves
+link-local ranges, however they are written) is not reached: a host connects only to the public addresses a name resolves
 to, and makes the connection itself, through no proxy. (A browser's own fetch resolves names
-itself; there the browser's protections apply.) At most four requests at a time
+itself; there the browser's protections apply.) `headers` may hold any header but those the client
+writes itself, which fail the call: `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`,
+`Keep-Alive`, `TE`, `Trailer`, `Upgrade` and `Expect`. At most four requests at a time
 per plugin, bodies at most 8 MiB, no redirects. The
 answer settles the promise at a later frame; a failure's reason is the transfer's.
 
