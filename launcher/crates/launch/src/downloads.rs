@@ -16,7 +16,7 @@ use crate::datset::{DatFileState, DatRole, SetKind};
 use crate::world::Game;
 
 /// The file that marks a set's folder as not yet whole: a folder holding it is never read as a set.
-pub const INCOMPLETE: &str = ".incomplete";
+pub use dereth_datfetch::INCOMPLETE;
 
 /// One set on offer, as a Library lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

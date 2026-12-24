@@ -40,6 +40,7 @@ pub mod contract_rows;
 pub mod creation_rows;
 pub mod creature_type_rows;
 pub mod dbobj;
+pub mod effect_numbering;
 pub mod encode;
 pub mod error;
 /// The escape pass every string-table row goes through before it is shown. Here, beside

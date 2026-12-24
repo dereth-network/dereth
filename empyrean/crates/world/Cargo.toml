@@ -47,6 +47,7 @@ dereth-pack.workspace = true
 # Not ACE: the Dereth Network's protocol (`src/federation/`), and the saved form of its records.
 dereth-network-protocol.workspace = true
 serde = { workspace = true, features = ["rc"] }
+serde_json.workspace = true
 # Not ACE: the random keys the network's directory knows allegiances by.
 getrandom.workspace = true
 
@@ -55,7 +56,6 @@ dereth-client-net = { workspace = true, features = ["test-support"] }
 # The Dereth client's patcher, to patch a client's overlay from what the server sends.
 dereth-client-runtime.workspace = true
 dereth-dat = { workspace = true, features = ["test-support"] }
-serde_json.workspace = true
 sha2.workspace = true
 dereth-client-model.workspace = true
 # The flat-land + synthetic-setup helper (`empyrean_testkit::land`). Integration tests only; a

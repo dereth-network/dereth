@@ -22,6 +22,7 @@ use crate::divine::{classify_cell_id, divine_type, DatKind, DbType};
 use crate::error::DatError;
 use crate::locate::{ClassicDat, ModernDat};
 
+mod id_table;
 pub(crate) mod shared;
 
 /// The four retail files behind one lookup.
@@ -88,6 +89,10 @@ struct DatCompanions {
     classic_portal: Option<Arc<DatFile>>,
     /// The last attached set's optional cell file, used only by interior views.
     cell: Option<Arc<DatFile>>,
+    /// In the interface's own view of a world with an overlay ([`RetailDatStore::interface_files`])
+    /// alone: the portal file beneath that overlay, for the pictures, the id tables' entries and the
+    /// options' properties the overlay takes away.
+    beneath_overlay: Option<Arc<DatFile>>,
 }
 
 impl RetailDatStore {
@@ -333,12 +338,58 @@ impl RetailDatStore {
     /// The files the modern interface's own screens read: their layouts, strings, fonts and art.
     /// Beside an older world these are the later files ([`Self::modern_companion_files`]), so a record both
     /// sets carry -- a panel's frame, a button's picture -- is the modern interface's and not the
-    /// older world's picture under the same id. Otherwise this store itself. The pictures a world
-    /// names (an item's icon, a spell's) stay this store's to answer.
+    /// older world's picture under the same id. The pictures a world names (an item's icon, a
+    /// spell's) stay this store's to answer.
+    ///
+    /// A later world with an overlay is the modern interface's own world at an earlier or a later
+    /// day, so a picture its overlay holds is the one that interface had there, and is read from
+    /// it. The layouts are the client's, though, and may name pictures the world's files never
+    /// had: a picture the overlay deletes is read from the file beneath it, and so are the
+    /// properties of the options its screens show, their captions and defaults. So are the entries
+    /// an earlier day's id table lacks, by which the screens find their layouts and words; the
+    /// entries it has stay its own. Nothing else the overlay deletes comes back.
+    ///
+    /// Otherwise this store itself.
     #[must_use]
     pub fn interface_files(self: &Arc<Self>) -> Arc<Self> {
-        self.modern_companion_files()
-            .map_or_else(|| Arc::clone(self), Arc::new)
+        if let Some(later) = self.modern_companion_files() {
+            return Arc::new(later);
+        }
+        let deletes = |l: &crate::overlay::Layer| !l.tombstones().is_empty();
+        if self.era() == ContainerEra::Modern && self.portal.layer().is_some_and(deletes) {
+            let mut view = Self::clone(self);
+            view.companions.beneath_overlay = Some(Arc::new(self.portal.without_overlay()));
+            return Arc::new(view);
+        }
+        Arc::clone(self)
+    }
+
+    /// The file beneath the world's overlay, when it answers the interface's read of `id`, a
+    /// picture, an id table or an option's properties: the overlay deleted it, and the file has it
+    /// ([`Self::interface_files`]).
+    fn deleted_beneath_overlay(&self, id: DataId) -> Option<&DatFile> {
+        let beneath = self.companions.beneath_overlay.as_deref()?;
+        (matches!(
+            divine_type(id),
+            Some(DbType::RenderSurface | DbType::DidMapper | DbType::DbProperties)
+        ) && !self.portal.contains(id)
+            && beneath.contains(id))
+        .then_some(beneath)
+    }
+
+    /// `own`, the world's record `id`, as the interface reads it: an id table with the entries it
+    /// lacks from the file beneath the overlay ([`Self::interface_files`]), anything else as it is.
+    fn for_interface(&self, id: DataId, own: Vec<u8>) -> Vec<u8> {
+        let Some(beneath) = self.companions.beneath_overlay.as_deref() else {
+            return own;
+        };
+        if divine_type(id) != Some(DbType::DidMapper) {
+            return own;
+        }
+        beneath
+            .read(id)
+            .and_then(|b| id_table::with_missing_entries(&own, &b))
+            .unwrap_or(own)
     }
 
     /// This store with a `portal.dat` from before Throne of Destiny beside it, for presentation
@@ -641,6 +692,7 @@ impl RetailDatStore {
             self.highres = lock;
         }
         self.overlay = None;
+        self.companions.beneath_overlay = None;
         self
     }
 
@@ -848,7 +900,10 @@ impl RetailDatStore {
                 return later.read(id);
             }
         }
-        self.portal.read(id)
+        if let Some(beneath) = self.deleted_beneath_overlay(id) {
+            return beneath.read(id);
+        }
+        Ok(self.for_interface(id, self.portal.read(id)?))
     }
 
     /// Read a cell-dat record.
@@ -873,6 +928,7 @@ impl RetailDatStore {
                         f.contains(id)
                             || self.highres.get().is_some_and(|h| h.contains(id))
                             || self.modern_companion_answers(id)
+                            || self.deleted_beneath_overlay(id).is_some()
                     }
                     _ => f.contains(id),
                 };
@@ -903,6 +959,11 @@ impl RetailDatStore {
                 if let Some(later) = &self.companions.modern_portal {
                     ids.extend(later.iter_ids().filter(|i| {
                         divine_type(*i) == Some(kind) && self.modern_companion_answers(*i)
+                    }));
+                }
+                if let Some(beneath) = &self.companions.beneath_overlay {
+                    ids.extend(beneath.iter_ids().filter(|i| {
+                        divine_type(*i) == Some(kind) && self.deleted_beneath_overlay(*i).is_some()
                     }));
                 }
                 ids

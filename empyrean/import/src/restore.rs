@@ -7,13 +7,17 @@
 //!     STEP: --whole <file> | --whole-removing <file> | --partial <file> | --adds <file>
 //!         | --up-to <iteration>
 //! empyrean-import restore --recipe <restore.toml> --dats <folder>... --captures <folder>
-//!     --out <dir> --world-key <name>
+//!     --out <dir> --world-key <name> [--previous <last overlay>]
 //! ```
 //!
 //! With `--recipe`, the month is a world's `restore.toml`: both its files built over the base pair
 //! it names, found among the data files in the `--dats` folders, with the captures it names, each
 //! in a folder of its id under `--captures` (`<captures>/<id>/<file>.dat`), into `--out`, as a host
-//! builds a release's restore.
+//! builds a release's restore. To update an existing world, keep the world key and pass the
+//! overlay it last served as `--previous`. The output must be a new folder. Each file keeps
+//! the revisions a returning player holds and puts only changes in a new revision. It prints the
+//! rooms, models and pictures the month's records named and lacked, and the file each came from
+//! ([`dereth_restore::fill`]).
 //!
 //! `--base` is one file of the base pair (the portal or the cell file, either layout); its name
 //! says which overlay container is written in `--out`. The steps run in the order given
@@ -41,13 +45,16 @@ use dereth_dat::overlay::OverlayDir;
 use dereth_dat::{ClassicDat, DatFile, ModernDat};
 use dereth_restore::Composer;
 
+/// What a build filled in each data file, by its name.
+type Fills = std::collections::BTreeMap<String, dereth_restore::fill::Fill>;
+
 fn usage() -> ExitCode {
     eprintln!(
         "usage: empyrean-import restore --base <file> --out <dir> --world-key <name> \
          (--whole <file> | --whole-removing <file> | --partial <file> | --adds <file> | \
          --up-to <iteration>)... [--held <file>...] [--verify <file>]\n       \
          empyrean-import restore --recipe <restore.toml> --dats <folder>... --captures <folder> \
-         --out <dir> --world-key <name>"
+         --out <dir> --world-key <name> [--previous <last overlay>]"
     );
     ExitCode::from(2)
 }
@@ -82,9 +89,108 @@ fn fail(what: impl std::fmt::Display) -> ExitCode {
     ExitCode::from(2)
 }
 
-/// `--recipe`: build a world's `restore.toml` into an overlay folder.
+/// Revise even a file the new month leaves out. Its old edits must turn back into the base
+/// records for a player who already has them. Follow only the same world over the same bases.
+fn after(
+    recipe: &dereth_restore::recipe::Recipe,
+    dats: &empyrean_world_db::closure::Dats,
+    capture: &dyn Fn(&str) -> Option<PathBuf>,
+    previous: &Path,
+    out: &Path,
+    key: &str,
+) -> Result<Fills, String> {
+    use crate::world::restores::Scratch;
+    use std::fs;
+
+    if out.try_exists().map_err(|e| e.to_string())? {
+        return Err(format!("--out must be a new folder: {}", out.display()));
+    }
+    let last = OverlayDir::new(previous)
+        .map_err(|e| e.to_string())?
+        .opened_once();
+    if last.world_key().as_deref() != Some(key) {
+        return Err(format!(
+            "{} has no previous overlay for world {key:?}",
+            previous.display()
+        ));
+    }
+    let mut bases = Vec::new();
+    for (name, target) in [
+        ("portal", ModernDat::Portal),
+        ("cell", ModernDat::Cell),
+        ("local", ModernDat::Local),
+    ] {
+        let file = if let Some(f) = recipe.files.get(name) {
+            let path = dats
+                .path(name, f.base)
+                .ok_or_else(|| format!("missing {name} base of iteration {}", f.base))?;
+            DatFile::open(path).map_err(|e| e.to_string())?
+        } else if last.holds(target) {
+            dats.paths_for(name)
+                .filter_map(|p| DatFile::open(p).ok())
+                .find(|f| last.made_against(target, f) == Some(true))
+                .ok_or_else(|| format!("missing the previous overlay's {name} base"))?
+        } else {
+            continue;
+        };
+        bases.push((target, file));
+    }
+    if last.containers().len() != bases.iter().filter(|(t, _)| last.holds(*t)).count() {
+        return Err(
+            "the previous restore must contain only portal, cell and local overlays".into(),
+        );
+    }
+    // Stage beside the destination. A failed build leaves both the served folder and the
+    // requested destination untouched, even if the last file is incompatible.
+    let parent = out.parent().ok_or("missing output folder name")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let dir = parent.join(format!(".empyrean-restore-{}", std::process::id()));
+    fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let stage = Scratch(dir);
+    let fresh = OverlayDir::new(&stage.0.join("month")).map_err(|e| e.to_string())?;
+    let next = OverlayDir::new(&stage.0.join("next")).map_err(|e| e.to_string())?;
+    let base = |name: &str, it| dats.path(name, it).map(Path::to_path_buf);
+    let fills = dereth_restore::recipe::build(recipe, &base, capture, fresh.path(), key)
+        .map_err(|e| e.to_string())?;
+    fs::create_dir(next.path()).map_err(|e| e.to_string())?;
+    let files = dereth_dat::revise::revise_folder(&bases, Some(&last), &fresh, &next, key)
+        .map_err(|e| e.to_string())?;
+    fs::rename(next.path(), out).map_err(|e| format!("{}: {e}", out.display()))?;
+    for (file, r) in files {
+        println!(
+            "{}: revisions {:?}, {} changed, {} deleted, {} kept",
+            file.file_name(),
+            r.revisions,
+            r.changed,
+            r.deleted,
+            r.kept
+        );
+    }
+    Ok(fills)
+}
+
+/// Build the requested month directly, or revise it against the last served files. `capture` finds
+/// the file of a capture by its id. Answers what was filled in each data file.
+pub(crate) fn build_month(
+    recipe: &dereth_restore::recipe::Recipe,
+    dats: &empyrean_world_db::closure::Dats,
+    capture: &dyn Fn(&str) -> Option<PathBuf>,
+    previous: Option<&Path>,
+    out: &Path,
+    key: &str,
+) -> Result<Fills, String> {
+    if let Some(last) = previous {
+        after(recipe, dats, capture, last, out, key)
+    } else {
+        let base = |name: &str, iteration: u32| dats.path(name, iteration).map(Path::to_path_buf);
+        dereth_restore::recipe::build(recipe, &base, capture, out, key).map_err(|e| e.to_string())
+    }
+}
+
+/// Build a month's overlay from its recipe.
 fn run_recipe(args: &[String]) -> ExitCode {
     let (mut recipe, mut captures, mut out, mut key) = (None, None, None, None);
+    let mut previous = None;
     let mut dats = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -93,6 +199,7 @@ fn run_recipe(args: &[String]) -> ExitCode {
         };
         match a.as_str() {
             "--recipe" => recipe = Some(PathBuf::from(v)),
+            "--previous" => previous = Some(PathBuf::from(v)),
             "--dats" => dats.push(PathBuf::from(v)),
             "--captures" => captures = Some(PathBuf::from(v)),
             "--out" => out = Some(PathBuf::from(v)),
@@ -114,10 +221,15 @@ fn run_recipe(args: &[String]) -> ExitCode {
         Ok(d) => d,
         Err(e) => return fail(e),
     };
-    let base = |name: &str, iteration: u32| dats.path(name, iteration).map(Path::to_path_buf);
     let capture = |id: &str| crate::world::restores::capture_file(&captures.join(id));
-    match dereth_restore::recipe::build(&parsed, &base, &capture, &out, &key) {
-        Ok(()) => {
+    let built = build_month(&parsed, &dats, &capture, previous.as_deref(), &out, &key);
+    match built {
+        Ok(fills) => {
+            for (name, f) in &fills {
+                for line in f.lines(name).into_iter().chain(f.lacks(name)) {
+                    println!("{line}");
+                }
+            }
             println!("{}'s month written in {}", recipe.display(), out.display());
             ExitCode::SUCCESS
         }
@@ -453,5 +565,135 @@ mod tests {
             cell.read(id(0x0101_FFFF)).ok().as_deref(),
             Some(&b"land, 1999"[..])
         );
+        // The new month has no cell steps. A returning player still needs to get the
+        // base's land back. Changing that base under the same key must be refused.
+        put(
+            "restore.toml",
+            b"[portal]\nbase = 2112\nsteps = [{ whole = \"portal-1999-10-09\", removes = true }]\n"
+                .to_vec(),
+        );
+        let mut update = args;
+        update[7] = arg("new");
+        update.extend(["--previous".to_owned(), arg("month")]);
+        assert_eq!(super::run(&update), ExitCode::SUCCESS);
+        let current = dereth_dat::overlay::OverlayDir::new(&root.join("new")).unwrap();
+        let back = current
+            .layer_over(ModernDat::Cell, &cell.base(), Some("launch"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(back.own_iterations().len(), 2);
+        assert_eq!(back.read(id(0x0101_FFFF)).unwrap(), b"land, later");
+        // A separate folder avoids writing into any open file.
+        put(
+            "other/portal.dat",
+            classic_container(0x400, 2112, &[rec(0x0100_0001, b"different base")]),
+        );
+        put(
+            "other/cell.dat",
+            classic_container(0x100, 1593, &[rec(0x0101_FFFF, b"land, later")]),
+        );
+        update[3] = arg("other");
+        update[7] = arg("refused");
+        assert_ne!(super::run(&update), ExitCode::SUCCESS);
+        assert!(!root.join("refused").exists());
+    }
+
+    /// A player who already has the last month's revision needs the changed records and
+    /// deletions. Rebuilding the same month must leave the revision numbers alone.
+    #[test]
+    fn a_month_after_another_keeps_unchanged_records_and_revises_the_rest() {
+        use dereth_dat::overlay::OverlayDir;
+        use dereth_dat::{DatFile, ModernDat};
+        use dereth_primitives::DataId;
+
+        let tmp = ScratchDir::new("restore-previous").expect("scratch");
+        let d = tmp.path();
+        let a = 0x0101_0100;
+        let b = a + 1;
+        let c = a + 2;
+        let x = a + 3;
+        let base = cell(d, "dats", &[(a, b"base"), (c, b"returned")]);
+        cell(
+            d,
+            "captures/first",
+            &[(a, b"same"), (b, b"gone"), (x, b"first")],
+        );
+        cell(
+            d,
+            "captures/second",
+            &[(a, b"same"), (c, b"returned"), (x, b"second")],
+        );
+        let build = |capture: &str, out: &str, last: Option<&str>, key: &str| {
+            let path = |p: &str| d.join(p).display().to_string();
+            std::fs::write(
+                d.join("restore.toml"),
+                format!(
+                    "[cell]\nbase = 1\nsteps = [{{ whole = \"{capture}\", removes = true }}]\n"
+                ),
+            )
+            .unwrap();
+            let mut args = vec![
+                "--recipe".into(),
+                path("restore.toml"),
+                "--dats".into(),
+                path("dats"),
+                "--captures".into(),
+                path("captures"),
+                "--world-key".into(),
+                key.into(),
+                "--out".into(),
+                path(out),
+            ];
+            if let Some(last) = last {
+                args.extend(["--previous".into(), path(last)]);
+            }
+            super::run(&args)
+        };
+        let key = "winter";
+        let ok = ExitCode::SUCCESS;
+        assert_eq!(build("first", "one", None, key), ok);
+        assert_eq!(build("second", "two", Some("one"), key), ok);
+        assert_eq!(build("second", "same", Some("two"), key), ok);
+        assert_eq!(build("first", "three", Some("same"), key), ok);
+        for (last, out, world) in [
+            ("missing", "no", key),
+            ("one", "other", "different"),
+            ("one", "one", key),
+            ("one", "two", key),
+        ] {
+            assert_ne!(build("second", out, Some(last), world), ok);
+        }
+        assert!(!d.join("no").exists() && !d.join("other").exists());
+        let base = DatFile::open(std::path::Path::new(&base)).unwrap();
+        let layer = |folder: &str| {
+            OverlayDir::new(&d.join(folder))
+                .unwrap()
+                .layer_over(ModernDat::Cell, &base, Some(key))
+                .unwrap()
+                .unwrap()
+        };
+        let first = layer("one");
+        let rev = first.own_iterations()[0];
+        assert!(first.hides(DataId(c)));
+        assert_eq!(first.read(DataId(x)).unwrap(), b"first");
+        for folder in ["two", "same"] {
+            let next = layer(folder);
+            assert_eq!(next.own_iterations(), [rev, rev + 1]);
+            assert_eq!(next.record(DataId(a)).unwrap().iteration, rev);
+            assert_eq!(next.record(DataId(x)).unwrap().iteration, rev + 1);
+            assert_eq!(next.read(DataId(x)).unwrap(), b"second");
+            assert_eq!(next.record(DataId(c)).unwrap().iteration, rev + 1);
+            // A previous family deletion may still cover the base. The revised record wins.
+            let view = base.clone().layered(std::sync::Arc::new(next));
+            assert!(view.read(DataId(b)).is_err());
+            assert_eq!(view.read(DataId(c)).unwrap(), b"returned");
+        }
+        let last = layer("three");
+        assert_eq!(last.own_iterations(), [rev, rev + 1, rev + 2]);
+        assert_eq!(last.read(DataId(b)).unwrap(), b"gone");
+        assert!(base
+            .layered(std::sync::Arc::new(last))
+            .read(DataId(c))
+            .is_err());
     }
 }

@@ -1227,6 +1227,7 @@ fn a_release_that_restores_the_month_builds_it_and_the_world_plays_it() {
             digest: "r1".into(),
             folder: month.clone(),
             dats: base_pair.clone(),
+            without: false,
         },
         builds: RefCell::new(0),
     };

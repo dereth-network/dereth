@@ -12,6 +12,7 @@ use std::collections::HashMap;
 
 use dereth_primitives::{Frame, Position as PPosition, Quat, Vec3};
 use empyrean_common::dotnet::numerics::{Quaternion, Vector3};
+use empyrean_common::era::LongRangePenalty;
 use empyrean_entity::enums::{
     CharacterOption, ChatMessageType, CombatMode, CombatStyle, MotionCommand, ParentLocation,
     PhysicsState, Placement, PlayScript, PlayerKillerStatus, PropertyAttribute, PropertyBool,
@@ -34,7 +35,7 @@ use crate::physics::{motion_table, phys_ext, trajectory, trajectory2};
 use crate::world_objects::creature_combat;
 use crate::world_objects::world_object::{self, CtorEnv, WorldObject};
 use crate::world_objects::{
-    creature_equipment, creature_vitals, player_combat, player_melee, player_networking,
+    creature_equipment, creature_vitals, player, player_combat, player_melee, player_networking,
     player_tracking, world_object_networking,
 };
 use crate::{dispatch, World};
@@ -333,11 +334,8 @@ pub fn launch_projectile(
     }
 
     // DIVERGE: V511, measured at release and not again in flight.
-    let launch_range_ratio = w
-        .era
-        .formulas
-        .long_range_missile_penalty
-        .then(|| launch_range_ratio(w, this, target));
+    let penalty = w.era.formulas.long_range_missile_penalty;
+    let launch_range = (penalty != LongRangePenalty::None).then(|| launch_range(w, this, target));
 
     let ammo_wcid = object(w, ammo).biota.weenie_class_id;
     let proj = create_new_world_object(w, ammo_wcid)
@@ -352,7 +350,7 @@ pub fn launch_projectile(
 
         links.launcher = weapon;
         links.ammo = Some(ammo);
-        links.launch_range_ratio = launch_range_ratio;
+        links.launch_range = launch_range;
     }
 
     let mut loc = location(w, this);
@@ -932,17 +930,56 @@ pub const MISSILE_RANGE_CAP: f32 = 85.0 / METERS_TO_YARDS; // 85 yards = ~77.697
                                                            // ACE: Creature.DefaultMaxVelocity
 pub const DEFAULT_MAX_VELOCITY: f32 = 20.0; // ?
 
-/// The distance to `target` over the shooter's reach, 0 to 1. A target with no place in the world is
-/// at no distance.
-fn launch_range_ratio(w: &mut World, this: ObjectGuid, target: ObjectGuid) -> f64 {
-    let Some(target_loc) = w.objects.get(target).and_then(WorldObject::location) else {
-        return 0.0;
-    };
-    let reach = get_max_missile_range(w, this);
-    if reach <= 0.0 {
-        return 0.0;
+/// How far a shot had to fly when it left the weapon.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LaunchRange {
+    /// To the target, in meters.
+    pub meters: f32,
+    /// What the shooter could reach, in meters.
+    pub reach: f32,
+}
+
+impl LaunchRange {
+    /// The distance over the reach, 0 to 1.
+    #[must_use]
+    pub fn share(self) -> f64 {
+        if self.reach <= 0.0 {
+            return 0.0;
+        }
+        f64::from(self.meters / self.reach).clamp(0.0, 1.0)
     }
-    f64::from(location(w, this).distance_to(&target_loc) / reach).clamp(0.0, 1.0)
+}
+
+/// The distance to `target` and the shooter's reach. A target with no place in the world is at no
+/// distance.
+fn launch_range(w: &mut World, this: ObjectGuid, target: ObjectGuid) -> LaunchRange {
+    let reach = get_max_missile_range(w, this);
+    let target_loc = w.objects.get(target).and_then(WorldObject::location);
+    LaunchRange {
+        meters: target_loc.map_or(0.0, |loc| location(w, this).distance_to(&loc)),
+        reach,
+    }
+}
+
+/// What a missile keeps of its attack skill over `range`, by the era's penalty.
+#[must_use]
+pub fn attack_skill_kept(penalty: LongRangePenalty, range: LaunchRange) -> f64 {
+    match penalty {
+        LongRangePenalty::None => 1.0,
+        LongRangePenalty::HalfAtReach => long_range_attack_mod(range.share()),
+        LongRangePenalty::Reduced => reduced_long_range_attack_mod(range.meters),
+    }
+}
+
+/// What a missile keeps of its attack skill from April 2003: all of it to half the outdoor radar's
+/// range, and four fifths at the furthest any missile goes. The April 2003 letter gives those two
+/// points; the straight line between them is Empyrean's. Both are distances, not shares of the
+/// weapon's own reach, so a weapon of short reach loses little or nothing.
+#[must_use]
+pub fn reduced_long_range_attack_mod(meters: f32) -> f64 {
+    let from = f64::from(player::MAX_RADAR_RANGE_OUTDOORS / 2.0);
+    let to = f64::from(MISSILE_RANGE_CAP);
+    1.0 - 0.2 * ((f64::from(meters) - from) / (to - from)).clamp(0.0, 1.0)
 }
 
 // Rules ported from ac1999 (Adam Plumb), AGPL-3.0: Server/Source/PhatSDK/Support/CombatFormulas.cpp.
@@ -1120,8 +1157,9 @@ pub fn missile_attack_skill_at_launch(
         let scale = 0.5 / f64::from(accuracy);
         skill = math::round(f64::from(skill) * scale).cs_cast();
     }
-    if w.era.formulas.long_range_missile_penalty {
-        let range_mod = long_range_attack_mod(launch_range_ratio(w, shooter, target));
+    let penalty = w.era.formulas.long_range_missile_penalty;
+    if penalty != LongRangePenalty::None {
+        let range_mod = attack_skill_kept(penalty, launch_range(w, shooter, target));
         skill = math::round(f64::from(skill) * range_mod).cs_cast();
     }
     skill

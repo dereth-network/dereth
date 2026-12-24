@@ -1,0 +1,1138 @@
+//! Behaviour: none (tooling: a month of a world of layers made ready to host in a folder: which month a person means, what it needs found or fetched, the server's configuration, and a folder moved on to a later month)
+//! Fixture: a small world of four months over two base pairs, its data files and captures written
+//! to a temporary folder, the captures under ids the archive's list offers; an archive's host
+//! answered in the test for what is downloaded.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs;
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::sync::Mutex;
+
+use dereth_dat::container::{CELL_DATFILE, PORTAL_DATFILE};
+use dereth_dat::overlay::OverlayDir;
+use dereth_dat::{DatFile, ModernDat};
+use dereth_datfetch::files::Answer;
+use dereth_datfetch::testing::{host as kept_by_the_archive, Hosted as Archived};
+use dereth_primitives::era::EraFeatureBits;
+use dereth_primitives::DataId;
+use empyrean_common::era::EraId;
+use empyrean_common::toml_config;
+use empyrean_content::PackContent;
+
+use super::*;
+use crate::world::tests::{append, dat_of, drawn, rows_in, world, Scratch};
+
+const FIRST: &str = "1999-12-sudden-season";
+const PLAIN: &str = "2000-01-dark-thaw";
+const OTHER_PAIR: &str = "2000-02-shadows-of-the-past";
+
+const SETUP: u32 = 0x0200_0001;
+const ICON: u32 = 0x0600_0001;
+const ADDED: u32 = 0x0600_0002;
+const ROOM: u32 = 0x0138_0100;
+
+/// An archive nothing may be asked of.
+struct NoArchive;
+
+impl Net for NoArchive {
+    fn post(&self, url: &str, _: &str, _: Option<&str>) -> Result<Answer, String> {
+        panic!("asked {url}")
+    }
+    fn get(&self, url: &str, _: &mut dyn FnMut(&mut [u8]) -> bool) -> Result<u16, String> {
+        panic!("asked {url}")
+    }
+}
+
+/// A world whose base and first patch are restored over one pair (portal 5, cell 4), whose second
+/// patch is that pair as it is, and whose third is another pair (portal 9, cell 8) as it is.
+struct Fixture {
+    dir: Scratch,
+    options: Options,
+    places: Places,
+}
+
+impl Fixture {
+    fn new(name: &str) -> Self {
+        let dir = Scratch::new(&format!("host-{name}"));
+        let root = dir.0.clone();
+        let toml = world(
+            &root.join("world"),
+            &drawn(),
+            &[
+                (FIRST, Some("[[weenie]]\nclass = 11\nint = { Value = 9 }\n")),
+                (PLAIN, None),
+                (OTHER_PAIR, None),
+            ],
+        );
+        append(&toml, "\n[base]\ndate = \"1999-11-23\"\n");
+        let patch = |id: &str, file: &str| root.join("world/patches").join(id).join(file);
+        append(&patch(FIRST, "patch.toml"), "status = \"written\"\n");
+        let restore = |portal: &str| {
+            format!(
+                "[portal]\nbase = 5\nsteps = [{{ whole = \"{portal}\" }}]\n\
+                 [cell]\nbase = 4\nsteps = [{{ whole = \"cell-1999-10-09\" }}]\n"
+            )
+        };
+        fs::write(
+            root.join("world/restore.toml"),
+            restore("portal-1999-10-09"),
+        )
+        .unwrap();
+        fs::write(patch(FIRST, "restore.toml"), restore("portal-1999-10-31")).unwrap();
+        append(
+            &patch(PLAIN, "patch.toml"),
+            "portal_iteration = 5\ncell_iteration = 4\n",
+        );
+        append(
+            &patch(OTHER_PAIR, "patch.toml"),
+            "portal_iteration = 9\ncell_iteration = 8\n",
+        );
+        for (pair, portal, cell) in [("pair", 5, 4), ("other", 9, 8)] {
+            let dir = root.join("dats").join(pair);
+            let portal_records = [(SETUP, b"plain".to_vec()), (ICON, b"plain".to_vec())];
+            dat_of(&dir, "portal.dat", PORTAL_DATFILE, portal, &portal_records);
+            let cell_records = [(ROOM, b"plain".to_vec())];
+            dat_of(&dir, "cell.dat", CELL_DATFILE, cell, &cell_records);
+        }
+        for (id, icon, added) in [
+            ("portal-1999-10-09", "launch", false),
+            ("portal-1999-10-31", "winter", true),
+        ] {
+            let mut records = vec![(SETUP, b"plain".to_vec()), (ICON, icon.into())];
+            if added {
+                records.push((ADDED, b"snow".to_vec()));
+            }
+            let dir = root.join("captures").join(id);
+            dat_of(&dir, "portal.dat", PORTAL_DATFILE, 3, &records);
+        }
+        dat_of(
+            &root.join("captures/cell-1999-10-09"),
+            "cell.dat",
+            CELL_DATFILE,
+            3,
+            &[(ROOM, b"old".to_vec())],
+        );
+        Self {
+            options: Options {
+                world: toml,
+                out: root.join("hosted"),
+                ..Options::default()
+            },
+            places: Places {
+                dats: vec![root.join("dats")],
+                captures: vec![root.join("captures")],
+                fetched: root.join("fetched"),
+                offline: true,
+                ..Places::default()
+            },
+            dir,
+        }
+    }
+
+    fn host(&self, month: &str) -> Result<String, String> {
+        let o = Options {
+            month: month.into(),
+            ..self.options.clone()
+        };
+        let said = host(&o, &self.places, &Catalogue::built_in(), &NoArchive);
+        said.map_err(|e| match e {
+            Stop::NewNames(why) | Stop::Why(why) => why,
+        })
+    }
+
+    fn out(&self, below: &str) -> PathBuf {
+        self.options.out.join(below)
+    }
+
+    /// The configuration, as the server reads it.
+    fn config(&self) -> empyrean_common::master_configuration::MasterConfiguration {
+        let text = fs::read_to_string(self.out(CONFIG)).unwrap();
+        let read = toml_config::from_toml_str(&text).unwrap();
+        assert!(read.unknown_keys.is_empty(), "{:?}", read.unknown_keys);
+        assert!(read.ignored.is_empty() && read.deprecated.is_empty());
+        read.config
+    }
+
+    fn record(&self) -> Record {
+        folder::read(&self.options.out).unwrap().unwrap().record
+    }
+
+    /// A shard, as the folder's server makes one, changed by `sql`.
+    fn played(&self, sql: &str) {
+        let shard = self.config().database.shard_db_path;
+        let db = empyrean_store::SqliteShard::open(self.out(&shard)).unwrap();
+        db.connection().execute_batch(sql).unwrap();
+    }
+
+    fn names(&self, below: &str) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(self.out(below))
+            .into_iter()
+            .flatten()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The portal's records a player reads through the overlay the folder serves, and how many
+    /// revisions it has over the pair in `pair`.
+    fn served(&self, pair: &str) -> (BTreeMap<u32, String>, usize) {
+        let base = self.dir.0.join("dats").join(pair).join("portal.dat");
+        let base = DatFile::open(&base).unwrap();
+        let overlay = OverlayDir::new(&self.out(&self.config().dat_overlay.path)).unwrap();
+        let over = overlay
+            .layer_over(ModernDat::Portal, &base, Some(&self.record().world_key))
+            .unwrap()
+            .expect("a portal overlay over the pair");
+        let read = [ICON, ADDED]
+            .into_iter()
+            .filter_map(|id| Some((id, over.read(DataId(id)).ok()?)))
+            .map(|(id, bytes)| (id, String::from_utf8(bytes.to_vec()).unwrap()))
+            .collect();
+        (read, over.own_iterations().len())
+    }
+}
+
+fn month(id: &str, title: &str, date: &str) -> Month {
+    Month {
+        id: id.into(),
+        title: title.into(),
+        date: date.into(),
+        state: "draft",
+        pair: None,
+        captures: Vec::new(),
+        images: Vec::new(),
+        recipe: None,
+        pins: Vec::new(),
+    }
+}
+
+fn some_months() -> Vec<Month> {
+    vec![
+        month("base", "Launch", "1999-11-23"),
+        month(
+            "2001-10-the-widening-gyre",
+            "The Widening Gyre",
+            "2001-10-16",
+        ),
+        month("2001-10-dark-majesty", "Dark Majesty", "2001-10-30"),
+        month(
+            "2001-11-the-gathering-storm",
+            "The Gathering Storm",
+            "2001-11-20",
+        ),
+        month("2003-06-heart-of-woe", "Heart of Woe", "2003-06-19"),
+        month("2003-07-a-swelling-tide", "A Swelling Tide", "2003-07-17"),
+        month("2003-12-heros-return", "Hero's Return", "2003-12-11"),
+        month(
+            "2005-07-throne-of-destiny",
+            "Throne of Destiny",
+            "2005-07-17",
+        ),
+    ]
+}
+
+#[test]
+fn a_month_is_found_by_its_date_its_layers_id_or_its_patchs_name() {
+    let months = some_months();
+    for (asked, id) in [
+        ("2003-06", "2003-06-heart-of-woe"),
+        ("2003-06-heart-of-woe", "2003-06-heart-of-woe"),
+        ("Heart of Woe", "2003-06-heart-of-woe"),
+        ("heart-of-woe", "2003-06-heart-of-woe"),
+        ("heros return", "2003-12-heros-return"),
+        ("Hero's Return", "2003-12-heros-return"),
+        ("base", "base"),
+        ("launch", "base"),
+        ("1999-11", "base"),
+        ("2001-10-dark-majesty", "2001-10-dark-majesty"),
+        ("dark majesty", "2001-10-dark-majesty"),
+        ("dm", "2001-10-dark-majesty"),
+        ("DM", "2001-10-dark-majesty"),
+        ("tod", "2005-07-throne-of-destiny"),
+        ("ToD", "2005-07-throne-of-destiny"),
+        ("2005-07", "2005-07-throne-of-destiny"),
+        // Two patches came that October: the month is the first.
+        ("2001-10", "2001-10-the-widening-gyre"),
+    ] {
+        assert_eq!(months::find(&months, asked).unwrap().id, id, "{asked}");
+    }
+}
+
+#[test]
+fn a_list_says_what_a_patch_is_called_for_short() {
+    let lines: Vec<String> = some_months().iter().map(Month::line).collect();
+    let short: Vec<&String> = lines.iter().filter(|l| l.contains(", or ")).collect();
+    assert_eq!(short.len(), 2, "{short:?}");
+    assert!(short[0].ends_with("2001-10-dark-majesty  (Dark Majesty, or dm)"));
+    assert!(short[1].ends_with("2005-07-throne-of-destiny  (Throne of Destiny, or tod)"));
+}
+
+#[test]
+fn a_month_that_is_none_names_the_nearest() {
+    let months = some_months();
+    let why = |asked: &str| months::find(&months, asked).unwrap_err();
+    let slip = why("hart of wo");
+    assert!(slip.contains("2003-06-heart-of-woe"), "{slip}");
+    assert!(!slip.contains("dark-majesty"), "{slip}");
+    assert!(why("storm").contains("2001-11-the-gathering-storm"));
+    let gap = why("2003-08");
+    assert!(gap.contains("2003-07-a-swelling-tide"), "{gap}");
+    assert!(!gap.contains("(Launch)"), "{gap}");
+    let none = why("zzzzzzzzzzzz");
+    assert!(!none.contains("nearest"), "{none}");
+    assert!(none.contains("--list"), "{none}");
+}
+
+#[test]
+fn every_month_is_listed_with_its_date_its_state_and_its_name() {
+    let f = Fixture::new("list");
+    let months = months::read(&f.options.world).unwrap();
+    let lines: Vec<String> = months.iter().map(Month::line).collect();
+    assert_eq!(lines.len(), 4);
+    for (line, [date, state, id]) in lines.iter().zip([
+        ["1999-11-23", "written", "base"],
+        ["1999-12-01", "written", FIRST],
+        ["2000-01-01", "draft", PLAIN],
+        ["2000-02-01", "draft", OTHER_PAIR],
+    ]) {
+        let words: Vec<&str> = line.split_whitespace().take(3).collect();
+        assert_eq!(words, [date, state, id]);
+    }
+    let pairs: Vec<_> = months.iter().map(|m| m.pair.unwrap()).collect();
+    let (pair, other) = (Pair { portal: 5, cell: 4 }, Pair { portal: 9, cell: 8 });
+    assert_eq!(pairs, [pair, pair, pair, other]);
+    assert_eq!(months[1].captures, ["cell-1999-10-09", "portal-1999-10-31"]);
+    assert!(months[2].captures.is_empty());
+
+    let elsewhere = months::read(&f.dir.0.join("world.toml")).unwrap_err();
+    assert!(elsewhere.contains("--world"), "{elsewhere}");
+}
+
+#[test]
+fn what_a_month_lacks_is_said_all_at_once_and_nothing_is_built() {
+    let mut f = Fixture::new("missing");
+    let none = f.dir.0.join("none");
+    f.places.captures = vec![none.clone()];
+    fs::create_dir_all(&none).unwrap();
+    fs::rename(f.dir.0.join("dats/pair"), f.dir.0.join("elsewhere")).unwrap();
+    let why = f.host(FIRST).unwrap_err();
+    for part in [
+        "portal 5, cell 4",
+        "--dats",
+        "The capture cell-1999-10-09 is not",
+        "The capture portal-1999-10-31 is not",
+        "--captures",
+    ] {
+        assert!(why.contains(part), "{part}: {why}");
+    }
+    assert_eq!(why.lines().count(), 4, "a line each: {why}");
+    assert!(!f.options.out.exists());
+
+    // Without a folder named, the pair is only wrong in not being offered.
+    f.places.dats.clear();
+    let why = f.host(FIRST).unwrap_err();
+    assert!(why.contains("doesn't offer"), "{why}");
+    f.places.dumps = Some(f.dir.0.join("no-dumps"));
+    let why = f.host(FIRST).unwrap_err();
+    assert!(why.contains("There is no folder"), "{why}");
+    assert!(!f.options.out.exists());
+}
+
+#[test]
+fn a_world_database_that_is_not_here_is_fetched_or_when_offline_missing() {
+    let f = Fixture::new("dumps");
+    let mut asked = months::read(&f.options.world).unwrap().remove(0);
+    let sixteen = &empyrean_common::world_release::SIXTEEN_PY;
+    let pin = empyrean_world_db::checkpoint::Pin {
+        world: sixteen,
+        source: "a release".into(),
+        tag: "v0.0.1".into(),
+        dataset_id: String::new(),
+        era: None,
+    };
+    asked.pins.push(pin.clone());
+    let look = |places: &Places| files::look(&asked, places, &Catalogue::built_in());
+    let mut places = f.places.clone();
+    let why = look(&places).unwrap_err().join("\n");
+    assert!(why.contains(&sixteen.sql_name("v0.0.1")), "{why}");
+    places.offline = false;
+    assert_eq!(look(&places).unwrap().dumps, [pin]);
+    // A folder named for them is where they are, or they are missing.
+    let dumps = f.dir.0.join("dumps");
+    fs::create_dir_all(&dumps).unwrap();
+    places.dumps = Some(dumps.clone());
+    assert!(look(&places).is_err());
+    fs::write(dumps.join(sixteen.sql_name("v0.0.1")), "").unwrap();
+    assert!(look(&places).unwrap().dumps.is_empty());
+}
+
+#[test]
+fn files_are_found_in_the_launchers_library_and_where_downloads_are_kept() {
+    let f = Fixture::new("found");
+    let root = &f.dir.0;
+    let launcher = root.join("launcher");
+    fs::create_dir_all(&launcher).unwrap();
+    let library = root.join("my library");
+    let state = serde_json::json!({
+        "dat_sets": [{ "id": "a", "path": root.join("dats/pair"), "kind": "classic" }],
+        "settings": { "library_dir": library },
+    });
+    fs::write(launcher.join("launcher-state.json"), state.to_string()).unwrap();
+    let env: BTreeMap<&str, OsString> = [
+        ("DERETH_STATE_DIR", launcher.clone().into()),
+        ("LOCALAPPDATA", root.join("cache").into()),
+        ("HOME", root.join("cache").into()),
+    ]
+    .into();
+    let here = Places::here(&|name| env.get(name).cloned()).unwrap();
+    assert!(here.fetched.starts_with(root.join("cache")));
+    let pair = Pair { portal: 5, cell: 4 };
+    assert_eq!(here.pair(pair), Some(root.join("dats/pair")));
+    assert_eq!(here.pair(Pair { portal: 5, cell: 8 }), None);
+
+    // The captures: one in the launcher's library, one downloaded before.
+    let months = months::read(&f.options.world).unwrap();
+    let put = |id: &str, to: &Path| {
+        fs::create_dir_all(to.join("captures")).unwrap();
+        fs::rename(root.join("captures").join(id), to.join("captures").join(id)).unwrap();
+    };
+    put("portal-1999-10-31", &library);
+    put("cell-1999-10-09", &here.fetched);
+    let needs = files::look(&months[1], &here, &Catalogue::built_in()).unwrap();
+    assert_eq!(needs.pair, Need::Here(root.join("dats/pair")));
+    let at = |to: &Path, id: &str, file: &str| Need::Here(to.join("captures").join(id).join(file));
+    assert_eq!(
+        needs.captures["portal-1999-10-31"],
+        at(&library, "portal-1999-10-31", "portal.dat")
+    );
+    assert_eq!(
+        needs.captures["cell-1999-10-09"],
+        at(&here.fetched, "cell-1999-10-09", "cell.dat")
+    );
+    // One a download left unfinished isn't here.
+    let unfinished = library
+        .join("captures/portal-1999-10-31")
+        .join(".incomplete");
+    fs::write(unfinished, "").unwrap();
+    let needs = files::look(&months[1], &here, &Catalogue::built_in()).unwrap();
+    assert!(matches!(needs.captures["portal-1999-10-31"], Need::Get(_)));
+}
+
+/// The archive's host as the test runs it, keeping one file.
+struct OneArchive {
+    file: Archived,
+    asked: Mutex<usize>,
+}
+
+impl Net for OneArchive {
+    fn post(&self, _: &str, _: &str, _: Option<&str>) -> Result<Answer, String> {
+        *self.asked.lock().unwrap() += 1;
+        Ok(Answer::Body(self.file.api_reply("https://a.example/f")))
+    }
+    fn get(&self, url: &str, piece: &mut dyn FnMut(&mut [u8]) -> bool) -> Result<u16, String> {
+        let (from, to) = url.rsplit('/').next().unwrap().split_once('-').unwrap();
+        let (from, to): (usize, usize) = (from.parse().unwrap(), to.parse().unwrap());
+        piece(&mut self.file.cipher[from..=to].to_vec());
+        Ok(200)
+    }
+}
+
+#[test]
+fn a_capture_that_is_not_here_is_downloaded_once_and_the_month_is_hosted() {
+    use std::io::Write as _;
+    let mut f = Fixture::new("download");
+    let id = "portal-1999-10-31";
+    let file = f.dir.0.join("captures").join(id).join("portal.dat");
+    let bytes = fs::read(&file).unwrap();
+    fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file("portal.dat", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(&bytes).unwrap();
+    let zip = zip.finish().unwrap().into_inner();
+    let net = OneArchive {
+        file: kept_by_the_archive("AbCdEfGh", "a.zip", &zip, 3),
+        asked: Mutex::new(0),
+    };
+    let mut list = serde_json::to_value(Catalogue::built_in()).unwrap();
+    let captures = list["captures"].as_array_mut().unwrap();
+    let listed = captures.iter_mut().find(|c| c["id"] == id).unwrap();
+    listed["archives"] = serde_json::json!([{
+        "format": "zip",
+        "size": zip.len(),
+        "mirrors": [{ "link": net.file.link() }],
+        "files": [{
+            "name": "portal.dat",
+            "size": bytes.len(),
+            "sha256": crate::fetch::sha256_of(&bytes),
+        }]
+    }]);
+    let list = Catalogue::parse(&list.to_string()).unwrap();
+    f.places.offline = false;
+    f.options.month = FIRST.into();
+    host(&f.options, &f.places, &list, &net).unwrap();
+    assert_eq!(*net.asked.lock().unwrap(), 1);
+    assert_eq!(f.served("pair").0[&ICON], "winter");
+    let kept = f
+        .places
+        .fetched
+        .join("captures")
+        .join(id)
+        .join("portal.dat");
+    assert_eq!(fs::read(kept).unwrap(), bytes);
+
+    // The next time it is here.
+    f.options.out = f.dir.0.join("again");
+    host(&f.options, &f.places, &list, &NoArchive).unwrap();
+}
+
+/// An address the test answers for: a status, and a body sent a piece at a time.
+struct OneFile {
+    status: u16,
+    body: Vec<u8>,
+    asked: Mutex<Vec<String>>,
+}
+
+impl OneFile {
+    fn new(status: u16, body: &[u8]) -> Self {
+        Self {
+            status,
+            body: body.to_vec(),
+            asked: Mutex::default(),
+        }
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.lock().unwrap().len()
+    }
+}
+
+impl Net for OneFile {
+    fn post(&self, url: &str, _: &str, _: Option<&str>) -> Result<Answer, String> {
+        panic!("asked {url}")
+    }
+    fn get(&self, url: &str, piece: &mut dyn FnMut(&mut [u8]) -> bool) -> Result<u16, String> {
+        self.asked.lock().unwrap().push(url.to_owned());
+        for part in self.body.chunks(1 << 20) {
+            if !piece(&mut part.to_vec()) {
+                break;
+            }
+        }
+        Ok(self.status)
+    }
+}
+
+#[test]
+fn an_image_file_is_got_once_and_only_the_one_named_is_kept() {
+    use dereth_datfetch::files::{image, image_held};
+    let dir = Scratch::new("host-image");
+    let captures = dir.0.join("captures");
+    let (file, url) = (b"a picture".as_slice(), "https://a.example/a.jpg");
+    let named = crate::fetch::sha256_of(file);
+    // Refused before anything is asked: no HTTPS, or a name that is no SHA-256.
+    for (url, named) in [
+        ("http://a.example/a.jpg", named.as_str()),
+        ("file:///etc/passwd", &named),
+        (url, "../../elsewhere"),
+        (url, ""),
+    ] {
+        assert!(
+            image(&captures, url, named, &NoArchive).is_err(),
+            "{url} {named}"
+        );
+    }
+    // Answered with something else, nothing is kept.
+    let large = vec![0; 40 << 20];
+    for (net, why) in [
+        (OneFile::new(404, b"gone"), "404"),
+        (OneFile::new(200, b"another"), "not the one named"),
+        (OneFile::new(200, &large), "too large"),
+    ] {
+        let e = image(&captures, url, &named, &net).unwrap_err();
+        assert!(e.contains(why), "{e}");
+        assert_eq!(net.asked(), 1, "asked once, never again by itself");
+        assert!(!captures.exists());
+    }
+    let path = image(&captures, url, &named, &OneFile::new(200, file)).unwrap();
+    assert_eq!(path, captures.join(&named).join("image.jpg"));
+    assert_eq!(fs::read(&path).unwrap(), file);
+    assert_eq!(image(&captures, url, &named, &NoArchive), Ok(path.clone()));
+    // One changed since is not the file, and is got again.
+    fs::write(&path, b"spoiled").unwrap();
+    assert_eq!(image_held(&captures, &named), None);
+    assert_eq!(
+        image(&captures, url, &named, &OneFile::new(200, file)),
+        Ok(path)
+    );
+}
+
+#[test]
+fn a_month_is_hosted_without_a_picture_that_cannot_be_got() {
+    let mut f = Fixture::new("picture");
+    let root = f.dir.0.clone();
+    let named = crate::fetch::sha256_of(b"a picture");
+    let logo = [ADDED.to_le_bytes(), 6u32.to_le_bytes()].concat();
+    let records = [
+        (SETUP, b"plain".to_vec()),
+        (ICON, b"winter".to_vec()),
+        (ADDED, logo),
+    ];
+    let capture = root.join("captures/portal-1999-10-31");
+    dat_of(&capture, "portal.dat", PORTAL_DATFILE, 3, &records);
+    fs::write(
+        root.join("world/patches").join(FIRST).join("restore.toml"),
+        format!(
+            "[portal]\nbase = 5\nsteps = [{{ whole = \"portal-1999-10-31\" }}, \
+             {{ image = {ICON}, url = \"https://a.example/a.jpg\", sha256 = \"{named}\", or = {ADDED} }}]\n\
+             [cell]\nbase = 4\nsteps = [{{ whole = \"cell-1999-10-09\" }}]\n"
+        ),
+    )
+    .unwrap();
+    // Offline it isn't asked for, and isn't missing.
+    f.host(FIRST).unwrap();
+    f.places.offline = false;
+    f.options.month = FIRST.into();
+    for (out, net) in [
+        ("gone", OneFile::new(404, b"")),
+        // This one is the file named, but no picture.
+        ("here", OneFile::new(200, b"a picture")),
+    ] {
+        f.options.out = root.join(out);
+        host(&f.options, &f.places, &Catalogue::built_in(), &net).unwrap();
+        assert_eq!(*net.asked.lock().unwrap(), ["https://a.example/a.jpg"]);
+        let shown = &f.served("pair").0[&ICON];
+        assert!(
+            shown.starts_with('\u{1}'),
+            "the other picture, under this one's id"
+        );
+    }
+    // Kept now, so the next setup asks for nothing.
+    f.options.out = root.join("again");
+    host(&f.options, &f.places, &Catalogue::built_in(), &NoArchive).unwrap();
+}
+
+/// A server that sends every request on to `to`, over a connection that is never made.
+mod sent_on {
+    use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
+    use ureq::unversioned::transport::{
+        Buffers, ConnectionDetails, Connector, LazyBuffers, NextTimeout, Transport,
+    };
+    use ureq::Error;
+
+    #[derive(Debug)]
+    pub(super) struct To(pub(super) &'static str);
+
+    pub(super) struct Line {
+        buffers: LazyBuffers,
+        answer: Option<String>,
+    }
+
+    impl std::fmt::Debug for Line {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("Line")
+        }
+    }
+
+    impl Connector for To {
+        type Out = Line;
+        fn connect(&self, to: &ConnectionDetails, _: Option<()>) -> Result<Option<Line>, Error> {
+            assert_eq!(to.uri.scheme_str(), Some("https"), "asked {}", to.uri);
+            Ok(Some(Line {
+                buffers: LazyBuffers::new(4096, 4096),
+                answer: Some(format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\n\r\n",
+                    self.0
+                )),
+            }))
+        }
+    }
+
+    impl Transport for Line {
+        fn buffers(&mut self) -> &mut dyn Buffers {
+            &mut self.buffers
+        }
+        fn transmit_output(&mut self, _: usize, _: NextTimeout) -> Result<(), Error> {
+            Ok(())
+        }
+        fn await_input(&mut self, _: NextTimeout) -> Result<bool, Error> {
+            let Some(answer) = self.answer.take() else {
+                return Ok(false);
+            };
+            self.buffers.input_append_buf()[..answer.len()].copy_from_slice(answer.as_bytes());
+            self.buffers.input_appended(answer.len());
+            Ok(true)
+        }
+        fn is_open(&mut self) -> bool {
+            false
+        }
+        fn is_tls(&self) -> bool {
+            true
+        }
+    }
+
+    /// Every name is this computer's.
+    #[derive(Debug)]
+    pub(super) struct Here;
+
+    impl Resolver for Here {
+        fn resolve(
+            &self,
+            _: &ureq::http::Uri,
+            _: &ureq::config::Config,
+            _: NextTimeout,
+        ) -> Result<ResolvedSocketAddrs, Error> {
+            let mut all = self.empty();
+            all.push(([127, 0, 0, 1], 9).into());
+            Ok(all)
+        }
+    }
+}
+
+#[test]
+fn a_request_sent_on_to_another_scheme_goes_no_further() {
+    for to in ["http://a.example/b.jpg", "ftp://a.example/b.jpg"] {
+        let agent = ureq::Agent::with_parts(files::Https::config(), sent_on::To(to), sent_on::Here);
+        let e = agent.get("https://a.example/a.jpg").call().unwrap_err();
+        assert!(matches!(e, ureq::Error::RequireHttpsOnly(_)), "{to}: {e:?}");
+    }
+}
+
+#[test]
+fn a_hosted_month_is_a_folder_its_server_starts_from() {
+    let mut f = Fixture::new("folder");
+    f.options.listen = Some("127.0.0.1:9040".parse().unwrap());
+    let said = f.host("sudden season").unwrap();
+    assert!(said.contains("empyrean-server --config"), "{said}");
+    assert!(said.contains("127.0.0.1:9040"), "{said}");
+
+    let c = f.config();
+    assert_eq!(c.server.world_name, format!("Dereth: {FIRST}"));
+    assert_eq!(c.server.network.host, "127.0.0.1");
+    assert_eq!(c.server.network.port, 9040);
+    assert_eq!(c.server.status_address, "127.0.0.1:9140");
+    assert_eq!(c.era.profile, EraId::Launch);
+    let pair = f.dir.0.join("dats").join("pair");
+    assert_eq!(Path::new(&c.server.dat_files_directory), pair);
+    let pack = PackContent::open(&f.out(&c.server.world_pack_path)).unwrap();
+    assert!(pack.get_landblock_instance_by_guid(0x7A9B_4001).is_some());
+
+    // Its files are the month's, over the pair, under a key of its own.
+    let (icons, revisions) = f.served("pair");
+    assert_eq!(icons[&ICON], "winter");
+    assert_eq!(icons[&ADDED], "snow");
+    assert_eq!(revisions, 1);
+
+    let readme = fs::read_to_string(f.out(README)).unwrap();
+    let bits = EraFeatureBits::of(EraId::Launch.features());
+    let classic = format!("--classic-dat-dir {}", pair.display());
+    for part in [
+        "-h 127.0.0.1 -p 9040",
+        "--connect 127.0.0.1:9040",
+        &format!("this month's are in\n{}\n", pair.display()),
+        &classic,
+        &format!("--era launch --era-features {bits}"),
+    ] {
+        assert!(readme.contains(part), "{part}: {readme}");
+    }
+    assert_eq!(f.names(""), [README, CONFIG, folder::MAKING, MONTHS]);
+}
+
+/// The client's classic interface is drawn from the files of February 2005 whatever the month, so
+/// a month drawn from the later files names them too, when they are on this computer.
+#[test]
+fn a_month_drawn_from_the_later_files_names_the_2005_files_to_its_client() {
+    let f = Fixture::new("classic-files");
+    let world = f.dir.0.join("world/patches").join(OTHER_PAIR);
+    fs::write(world.join("features.toml"), "era = \"eor\"\n").unwrap();
+    f.host(OTHER_PAIR).unwrap();
+    let readme = || fs::read_to_string(f.out(README)).unwrap();
+    assert!(readme().contains("--era eor "), "{}", readme());
+    assert!(!readme().contains("--classic-dat-dir"), "{}", readme());
+
+    let older = f.dir.0.join("dats").join("2005");
+    dat_of(&older, "portal.dat", PORTAL_DATFILE, 2112, &[]);
+    dat_of(&older, "cell.dat", CELL_DATFILE, 1593, &[]);
+    f.host(OTHER_PAIR).unwrap();
+    let named = format!("--classic-dat-dir {} --era eor ", older.display());
+    assert_eq!(readme().matches(&named).count(), 2, "{}", readme());
+}
+
+#[test]
+fn folders_named_from_where_a_person_stands_are_known_from_anywhere() {
+    let ask = |line: &str| {
+        let args: Vec<String> = line.split(' ').map(Into::into).collect();
+        let mut places = Places::default();
+        asked(&args, &mut places).map(|a| (a, places))
+    };
+    let (Asked::Host(o), places) = ask("2003-06 --out hosted --dats old --dats dats").unwrap()
+    else {
+        panic!("asked for the list")
+    };
+    let here = std::env::current_dir().unwrap();
+    assert_eq!((o.month.as_str(), o.out), ("2003-06", here.join("hosted")));
+    assert_eq!(places.dats, [here.join("old"), here.join("dats")]);
+    assert_eq!(o.world, Path::new("world.toml"));
+    assert!(matches!(ask("--list"), Ok((Asked::List(_), _))));
+    for wrong in [
+        "2003-06",
+        "--out x",
+        "2003-06 2003-07 --out x",
+        "2003-06 --out x --dat y",
+    ] {
+        assert!(ask(wrong).unwrap_err().starts_with("usage"), "{wrong}");
+    }
+}
+
+#[test]
+fn two_hosted_worlds_never_share_a_key() {
+    let mut f = Fixture::new("keys");
+    f.host("base").unwrap();
+    let one = f.record().world_key;
+    f.options.out = f.dir.0.join("another");
+    f.host("base").unwrap();
+    assert_ne!(f.record().world_key, one);
+}
+
+#[test]
+fn a_world_moves_on_with_its_characters_copied_aside_and_its_settings_kept() {
+    let mut f = Fixture::new("move");
+    f.options.name = Some("My Dereth".into());
+    f.host("base").unwrap();
+    f.options.name = None;
+    assert_eq!(f.served("pair").0[&ICON], "launch");
+    let key = f.record().world_key;
+    f.played("CREATE TABLE marker (a); INSERT INTO marker VALUES (1);");
+    let text = fs::read_to_string(f.out(CONFIG)).unwrap();
+    let text = text
+        .replace("port = 9000", "port = 9050 # mine")
+        .replace("/overlay\"", "/overlay\" # its files")
+        + "\n[server.accounts]\nallow_auto_account_creation = false\n";
+    fs::write(f.out(CONFIG), &text).unwrap();
+
+    let said = f.host(FIRST).unwrap();
+    assert!(said.contains("Moved on from base"), "{said}");
+    let c = f.config();
+    assert_eq!(c.server.world_name, "My Dereth");
+    assert_eq!(c.server.network.port, 9050);
+    assert!(!c.server.accounts.allow_auto_account_creation);
+    let now = fs::read_to_string(f.out(CONFIG)).unwrap();
+    assert!(now.contains("port = 9050 # mine"), "{now}");
+    let files = format!("path = \"months/{FIRST}/overlay\" # its files\n");
+    assert!(now.contains(&files), "{now}");
+    assert!(now.contains(&format!("months/{FIRST}/world.pack")), "{now}");
+    // The client's files go on from those it has: the same key, one revision more.
+    assert_eq!(f.record().world_key, key);
+    let (icons, revisions) = f.served("pair");
+    assert_eq!((icons[&ICON].as_str(), revisions), ("winter", 2));
+    let backups = f.names(BACKUPS);
+    assert_eq!(backups.len(), 1);
+    let copy = f.out(BACKUPS).join(&backups[0]);
+    assert_eq!(markers(&copy), 1, "the characters are in the copy");
+    assert_eq!(f.names(MONTHS), [FIRST, "base"]);
+
+    // The same month again takes in what changed in it, and only one month back is kept.
+    let said = f.host(FIRST).unwrap();
+    assert!(said.contains("Made again."), "{said}");
+    let again = format!("{FIRST}-2");
+    assert_eq!(f.names(MONTHS), [FIRST, again.as_str()]);
+    // The pair as it is takes back what the months changed.
+    f.host(PLAIN).unwrap();
+    assert_eq!(f.names(MONTHS), [again.as_str(), PLAIN]);
+    let (icons, _) = f.served("pair");
+    assert_eq!(icons[&ICON], "plain");
+    assert_eq!(icons.get(&ADDED), None);
+    assert_eq!(f.record().world_key, key);
+}
+
+#[test]
+fn a_month_whose_rows_are_given_is_hosted_with_them_and_keeps_its_files_when_made_again() {
+    let mut f = Fixture::new("rows");
+    let world = f.options.world.clone();
+    let month = || crate::world::content(&world, Some(FIRST), None, &[], None).unwrap();
+    let rows = |name: &str, value: i32| {
+        let mut c = month();
+        let apple = c.weenies.iter_mut().find(|w| w.class_id == 11).unwrap();
+        apple.weenie_properties_int[0].value = value;
+        let to = f.dir.0.join(name);
+        rows_in(&to, &c);
+        Some(to)
+    };
+    let (one, two) = (rows("one", 21), rows("two", 22));
+    let worth = |f: &Fixture| {
+        let pack = PackContent::open(&f.out(&f.config().server.world_pack_path)).unwrap();
+        let apple = pack.get_weenie(11).unwrap();
+        apple.weenie_properties_int[0].value
+    };
+    f.options.rows = one;
+    f.options.json = true;
+    // The first line says which month it is, the last what a program needs: the rest is for people.
+    let said: serde_json::Value = serde_json::from_str(&f.host(FIRST).unwrap()).unwrap();
+    assert_eq!(said["config"], f.out(CONFIG).to_str().unwrap());
+    assert_eq!(
+        (&said["host"], &said["port"]),
+        (&"127.0.0.1".into(), &9000.into())
+    );
+    let pair = f.dir.0.join("dats").join("pair");
+    let bits = EraFeatureBits::of(EraId::Launch.features()).to_string();
+    let switches = [
+        "--classic-dat-dir",
+        pair.to_str().unwrap(),
+        "--era",
+        "launch",
+        "--era-features",
+        &bits,
+    ];
+    assert_eq!(said["client"], serde_json::json!(switches));
+    assert_eq!(said["end_of_retail"], false, "none is on this computer");
+    assert_eq!(worth(&f), 21);
+    assert_eq!(f.served("pair").0[&ICON], "winter");
+
+    // Made again: other rows, the same files, and no revision more for a player to be sent.
+    let of_files = |f: &Fixture| f.out(&f.config().dat_overlay.path);
+    fs::write(of_files(&f).join("mark"), "").unwrap();
+    f.options.rows = two;
+    f.host(FIRST).unwrap();
+    assert_eq!(worth(&f), 22);
+    assert!(
+        of_files(&f).join("mark").exists(),
+        "they are taken as they were"
+    );
+    let (icons, revisions) = f.served("pair");
+    assert_eq!((icons[&ICON].as_str(), revisions), ("winter", 1));
+
+    // Files that are to be made otherwise are made anew.
+    let recipe = f
+        .dir
+        .0
+        .join("world/patches")
+        .join(FIRST)
+        .join("restore.toml");
+    let text = fs::read_to_string(&recipe).unwrap();
+    fs::write(
+        &recipe,
+        text.replace("portal-1999-10-31", "portal-1999-10-09"),
+    )
+    .unwrap();
+    f.host(FIRST).unwrap();
+    assert!(!of_files(&f).join("mark").exists());
+    assert_eq!(f.served("pair").0[&ICON], "launch");
+}
+
+/// How many rows the marker table of the database at `path` has.
+fn markers(path: &Path) -> i64 {
+    let db = empyrean_store::SqliteShard::open(path).unwrap();
+    db.connection()
+        .query_row("SELECT COUNT(*) FROM marker", [], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn a_month_over_another_pair_starts_under_a_key_of_its_own() {
+    let f = Fixture::new("pairs");
+    f.host(FIRST).unwrap();
+    let was = f.record();
+    assert_eq!(f.config().server.world_name, format!("Dereth: {FIRST}"));
+    f.played("");
+    f.host(OTHER_PAIR).unwrap();
+    let c = f.config();
+    assert_ne!(f.record().world_key, was.world_key);
+    assert_eq!(c.dat_overlay.path, "", "the pair as it is needs no overlay");
+    assert_eq!(
+        Path::new(&c.server.dat_files_directory),
+        f.dir.0.join("dats/other")
+    );
+    assert_eq!(c.server.world_name, format!("Dereth: {OTHER_PAIR}"));
+}
+
+#[test]
+fn characters_never_go_back_to_an_earlier_month() {
+    let f = Fixture::new("back");
+    f.host(PLAIN).unwrap();
+    // With no characters yet, any month may take the folder.
+    f.host(FIRST).unwrap();
+    f.played("");
+    let before = fs::read_to_string(f.out(CONFIG)).unwrap();
+    let why = f.host("base").unwrap_err();
+    assert!(why.contains("can't go back"), "{why}");
+    assert_eq!(fs::read_to_string(f.out(CONFIG)).unwrap(), before);
+    assert!(!f.out(BACKUPS).exists());
+}
+
+#[test]
+fn a_move_that_fails_leaves_the_folder_serving_the_month_it_did() {
+    let f = Fixture::new("refused");
+    f.host("base").unwrap();
+    f.played(
+        "CREATE TABLE IF NOT EXISTS world_numbering (id INTEGER PRIMARY KEY CHECK (id = 1), checkpoint TEXT NOT NULL);
+         INSERT INTO world_numbering (id, checkpoint) VALUES (1, 'a checkpoint');
+         INSERT INTO biota (id, weenie_Class_Id, weenie_Type) VALUES (0x70009005, 9621, 53);",
+    );
+    // A folder where the new configuration is written first, so that it can't be.
+    let next = f.out(&format!("{CONFIG}.new"));
+    fs::create_dir_all(&next).unwrap();
+    let before = (fs::read_to_string(f.out(CONFIG)).unwrap(), f.names(""));
+    let unchanged = |why: &str| {
+        let now = (fs::read_to_string(f.out(CONFIG)).unwrap(), f.names(""));
+        assert_eq!(now, before, "{why}");
+        assert_eq!(f.names(MONTHS), ["base"], "{why}");
+        assert_eq!(f.served("pair").0[&ICON], "launch");
+    };
+    // A saved house that is no placement of the new month's world.
+    let why = f.host(FIRST).unwrap_err();
+    assert!(why.contains("0x70009005"), "{why}");
+    unchanged(&why);
+    // A configuration that can't be written, with the new month built.
+    f.played("DELETE FROM biota;");
+    let why = f.host(FIRST).unwrap_err();
+    assert!(why.contains(CONFIG), "{why}");
+    unchanged(&why);
+    // A capture that isn't the data file it is listed as.
+    let capture = f.dir.0.join("captures/portal-1999-10-31/portal.dat");
+    fs::write(capture, "not one").unwrap();
+    let why = f.host(FIRST).unwrap_err();
+    assert!(!why.contains("0x70009005"), "{why}");
+    unchanged(&why);
+}
+
+#[test]
+fn a_running_server_and_a_folder_of_something_else_are_left_alone() {
+    let f = Fixture::new("others");
+    fs::create_dir_all(&f.options.out).unwrap();
+    f.host("base").expect("an empty folder is a new one");
+    let channel = f.out("admin-channel.json");
+    // Whoever answers `says` there, once it was told the secret.
+    let there = |says: &'static str| {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let said = serde_json::json!({
+            "address": server.local_addr().unwrap().to_string(), "secret": "a secret", "pid": 1
+        });
+        fs::write(&channel, said.to_string()).unwrap();
+        std::thread::spawn(move || {
+            let (mut to, _) = server.accept().unwrap();
+            let mut told = String::new();
+            BufReader::new(to.try_clone().unwrap())
+                .read_line(&mut told)
+                .unwrap();
+            assert_eq!(told, "a secret\n");
+            to.write_all(says.as_bytes()).unwrap();
+        })
+    };
+    let server = there("{\"hello\": \"empyrean\", \"world\": \"Mine\"}\n");
+    let why = f.host(FIRST).unwrap_err();
+    assert!(why.contains("is running"), "{why}");
+    server.join().unwrap();
+    assert!(channel.exists());
+    // Nobody listens there any more: a server that didn't stop cleanly left it, and it goes.
+    f.host(FIRST).unwrap();
+    assert!(!channel.exists());
+    // Another program does since.
+    let other = there("HTTP/1.1 400 Bad Request\r\n\r\n");
+    f.host(FIRST).unwrap();
+    other.join().unwrap();
+    assert!(!channel.exists());
+
+    fs::remove_file(f.out(CONFIG)).unwrap();
+    assert!(f.host("base").unwrap_err().contains("something else"));
+    fs::write(f.out(CONFIG), "[server]\nworld_name = \"Mine\"\n").unwrap();
+    assert!(f.host("base").unwrap_err().contains("something else"));
+}
+
+#[test]
+fn a_making_that_was_stopped_leaves_nothing_the_next_one_minds() {
+    let f = Fixture::new("stopped");
+    let half = f.out(&format!("{MONTHS}/.empyrean-month-1/ready"));
+    fs::create_dir_all(&half).unwrap();
+    // Months of something else, for all anyone knows.
+    assert!(f.host("base").unwrap_err().contains("something else"));
+    assert!(half.is_dir());
+    assert!(!f.out(folder::MAKING).exists());
+    // The command that made them held the folder.
+    fs::write(f.out(folder::MAKING), "").unwrap();
+    f.host("base").unwrap();
+    assert_eq!(f.names(MONTHS), ["base"]);
+    // Stopped once more, when the folder serves a month already.
+    fs::create_dir_all(&half).unwrap();
+    f.host(FIRST).unwrap();
+    assert!(!half.exists());
+}
+
+#[test]
+fn two_commands_never_make_a_month_in_one_folder_at_once() {
+    let f = Fixture::new("two");
+    let other = folder::hold(&f.options.out).unwrap();
+    let why = f.host("base").unwrap_err();
+    assert!(why.contains("Another command is making"), "{why}");
+    drop(other);
+    // It came to nothing, and left nothing.
+    assert!(!f.options.out.exists());
+    f.host("base").unwrap();
+    let other = folder::hold(&f.options.out).unwrap();
+    assert!(f.host(FIRST).unwrap_err().contains("Another command"));
+    drop(other);
+    f.host(FIRST).unwrap();
+}
+
+#[test]
+fn the_server_listens_on_this_computer_alone_unless_told_where() {
+    let at = |text: &str| folder::listen(text).map(|a| a.to_string());
+    assert_eq!(at("0.0.0.0").unwrap(), "0.0.0.0:9000");
+    assert_eq!(at("192.168.1.5:9010").unwrap(), "192.168.1.5:9010");
+    for bad in [
+        "",
+        "9000",
+        "0.0.0.0:0",
+        "0.0.0.0:65535",
+        "0.0.0.0:99999",
+        "here",
+    ] {
+        assert!(at(bad).unwrap_err().contains("--listen"), "{bad}");
+    }
+    let mut f = Fixture::new("listen");
+    f.host("base").unwrap();
+    assert_eq!(f.config().server.network.host, "127.0.0.1");
+    let readme = || fs::read_to_string(f.out(README)).unwrap();
+    assert!(readme().contains("Only this computer"));
+    f.options.listen = Some("0.0.0.0:9000".parse().unwrap());
+    f.host("base").unwrap();
+    assert_eq!(f.config().server.network.host, "0.0.0.0");
+    let text = fs::read_to_string(f.out(README)).unwrap();
+    assert!(
+        text.contains("Open UDP 9000 and 9001 and TCP 9000"),
+        "{text}"
+    );
+    assert!(text.contains("--connect 127.0.0.1:9000"), "{text}");
+}
+
+/// A month whose rows name what it doesn't have is hosted and lists them; with the rows as they
+/// were, one the change brought in refuses it, and the folder still hosts what it did.
+#[test]
+fn a_hosted_month_lists_what_it_lacks_and_refuses_what_a_change_adds_to_it() {
+    let mut f = Fixture::new("names");
+    let world = f.options.world.clone();
+    let rows = |name: &str, wares: &[u32]| {
+        let mut c = crate::world::content(&world, Some(FIRST), None, &[], None).unwrap();
+        crate::world::tests::sells(&mut c, wares);
+        let to = f.dir.0.join(name);
+        rows_in(&to, &c);
+        Some(to)
+    };
+    let (before, after) = (rows("before", &[4001]), rows("after", &[4002, 4001]));
+    f.options.rows.clone_from(&before);
+    f.host(FIRST).unwrap();
+    let list = |f: &Fixture| {
+        let month = &f.names(MONTHS)[0];
+        fs::read_to_string(f.out(MONTHS).join(month).join(names::LIST)).unwrap()
+    };
+    assert!(list(&f).contains("class 4001 is in no weenie"));
+
+    f.options.rows = after;
+    f.options.unchanged.clone_from(&before);
+    let held = f.names(MONTHS);
+    let why = f.host(FIRST).unwrap_err();
+    assert!(why.contains("4002") && !why.contains("4001"), "{why}");
+    assert_eq!(f.names(MONTHS), held);
+    f.options.rows = before;
+    f.host(FIRST).unwrap();
+}

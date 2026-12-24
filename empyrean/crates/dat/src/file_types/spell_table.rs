@@ -210,12 +210,16 @@ pub fn name_the_only_formula_version(table: &mut SpellTable) {
 
 /// Not ACE: puts a table's caster, target and fizzle scripts into the later numbering every other
 /// script the server names is in; a message puts them back as it goes out.
-pub fn renumber_effects(table: &mut SpellTable, era: dereth_primitives::ContainerEra) {
-    use dereth_world_data::effect_numbering::script_from_files;
+pub fn renumber_effects(
+    table: &mut SpellTable,
+    from: dereth_assets::effect_numbering::EffectNumbering,
+) {
+    use dereth_assets::effect_numbering::EffectNumbering;
+    if from == EffectNumbering::LATER {
+        return;
+    }
     for spell in table.spells.values_mut() {
-        spell.caster_effect = script_from_files(era, spell.caster_effect);
-        spell.target_effect = script_from_files(era, spell.target_effect);
-        spell.fizzle_effect = script_from_files(era, spell.fizzle_effect);
+        from.renumber_spell(spell, EffectNumbering::LATER);
     }
 }
 

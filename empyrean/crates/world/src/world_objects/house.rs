@@ -17,7 +17,7 @@
 use std::sync::Arc;
 
 use empyrean_common::dotnet::{CsCast, DotNetDict, TimeSpan};
-use empyrean_content::models::world::HousePortal as DbHousePortal;
+use empyrean_content::models::world::{HousePortal as DbHousePortal, LandblockInstance};
 use empyrean_entity::enums::{
     HookGroupType, HouseStatus, HouseType, MotionCommand, MotionStance, PhysicsState, PlayScript,
     PositionType, PropertyBool, PropertyDataId, PropertyInstanceId, PropertyInt, PropertyString,
@@ -50,6 +50,9 @@ pub const MAX_GUESTS: usize = 128;
 /// Non-property fields declared in `House.cs`.
 #[derive(Debug, Default)]
 pub struct HouseFields {
+    /// Another house in this block already placed the same exit. Use its
+    /// position without treating it as one of this house's owned objects.
+    shared_boot_spot: Option<ObjectGuid>,
     // TODO now that the new biota model uses a dictionary for this, see if we can remove this duplicate dictionary
     // ACE: House.Guests
     pub guests: DotNetDict<ObjectGuid, bool>,
@@ -200,10 +203,46 @@ pub fn storage_access(w: &World, this: ObjectGuid) -> Vec<ObjectGuid> {
         .collect()
 }
 
+/// Two houses can name the very same exit. Keep one placement in the
+/// block and keep it out of the second house's ownership updates.
+pub(super) fn share_boot_spot(w: &mut World, parent: ObjectGuid, link: &LandblockInstance) -> bool {
+    let guid = ObjectGuid::new(link.guid);
+    let Some(spot) = w.objects.get(guid) else {
+        return false;
+    };
+    if spot.biota.weenie_type != WeenieType::BootSpot
+        || spot.biota.weenie_class_id != link.weenie_class_id
+        || !link.landblock_instance_link.is_empty()
+        || !is_house(w, parent)
+    {
+        return false;
+    }
+    let Some(first) = spot.wo.world_object_links.parent_link else {
+        return false;
+    };
+    if first == parent
+        || !is_house(w, first)
+        || !obj(w, first)
+            .wo
+            .world_object_links
+            .linked_instances
+            .contains(link)
+    {
+        return false;
+    }
+    fields_mut(w, parent).shared_boot_spot = Some(guid);
+    true
+}
+
 // ACE: House.BootSpot
 #[must_use]
 pub fn boot_spot(w: &World, this: ObjectGuid) -> Option<ObjectGuid> {
-    child_links(w, this).into_iter().find(|&l| {
+    let shared = w
+        .objects
+        .get(this)
+        .filter(|o| o.is_house())
+        .and_then(|_| fields(w, this).shared_boot_spot);
+    child_links(w, this).into_iter().chain(shared).find(|&l| {
         w.objects
             .get(l)
             .is_some_and(|o| o.biota.weenie_type == WeenieType::BootSpot)
@@ -773,12 +812,12 @@ pub fn has_permission(w: &World, this: ObjectGuid, player: ObjectGuid, storage: 
     }
 
     // handle allegiance permissions
-    // DIVERGE: allegiance storage goes with apartments (`EraFeatures::apartments`); in a world
-    // without them an allegiance's storage access opens no chest (V420).
+    // DIVERGE: in a world from before allegiance storage (`EraFeatures::allegiance_storage`) an
+    // allegiance's storage access opens no chest (V420).
     if let Some(monarch_id) = h.monarch_id() {
         if player_house::allegiance::monarch_id(w, player) == Some(monarch_id) {
             if storage {
-                if w.era.features.apartments
+                if w.era.features.allegiance_storage
                     && storage_access(w, this).contains(&ObjectGuid::new(monarch_id))
                 {
                     return true;

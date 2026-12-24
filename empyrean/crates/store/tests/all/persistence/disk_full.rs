@@ -294,6 +294,57 @@ fn a_disk_full_batch_tries_each_job_once_alone_and_reports_the_ones_that_still_f
     }
 }
 
+/// Not ACE: writes made together are one job, so when one of them finds the disk full none is
+/// written, though the others would fit.
+#[test]
+fn writes_made_together_are_all_undone_when_one_finds_the_disk_full() {
+    struct Server {
+        shard: ShardHandle<Server>,
+        log: Vec<String>,
+    }
+    let note = |tag: &'static str| -> Option<Callback<Server, bool>> {
+        Some(Box::new(move |s, ok| s.log.push(format!("{tag} {ok}"))))
+    };
+    for statement_journal in [false, true] {
+        let folder = Folder::new(if statement_journal {
+            "together-statement"
+        } else {
+            "together-transaction"
+        });
+        let disk = Arc::new(Disk {
+            statement_journal,
+            ..Disk::default()
+        });
+        let clock = Arc::new(VirtualClock::default());
+        let mut s = Server {
+            shard: ShardHandle::synchronous(on_disk(&folder, &disk), clock),
+            log: Vec::new(),
+        };
+        s.shard.save_biota(small(1), None);
+        for full in [true, false] {
+            disk.full.store(full, Ordering::SeqCst);
+            ShardHandle::together(
+                &mut s,
+                |s| &s.shard,
+                |s| {
+                    s.shard.remove_biota(ID + 1, note("1"));
+                    s.shard.save_biota(large(2), note("2"));
+                    s.shard.save_biota(small(3), note("3"));
+                },
+            );
+            for c in s.shard.take_completed() {
+                c(&mut s);
+            }
+            let ok = !full;
+            assert_eq!(s.log, ["1", "2", "3"].map(|n| format!("{n} {ok}")));
+            s.log.clear();
+            let there: &[u32] = if full { &[1] } else { &[2, 3] };
+            let there: Vec<_> = there.iter().map(|n| (ID + n, 1)).collect();
+            assert_eq!(folder.visible(), there);
+        }
+    }
+}
+
 #[test]
 fn a_save_that_fails_on_a_full_disk_logs_aces_two_failure_lines_and_nothing_more() {
     for statement_journal in [false, true] {

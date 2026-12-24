@@ -31,6 +31,7 @@ fn the_allowlist_is_the_binaries_the_documents_and_the_notices() {
             "ACE-BUGS.md",
             "DIVERGENCES.md",
             "LICENSE",
+            "MONTHS.md",
             "NOTICE.txt",
             "README.md",
             "SETUP.md",

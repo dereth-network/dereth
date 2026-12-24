@@ -1,6 +1,6 @@
 //! What a world names that it doesn't have: a placement's class, a create list's, a generator's,
 //! an emote's, a recipe's result, a cook book's recipe, a spell a weenie knows or an emote casts,
-//! a placement's linked child, a weenie's death or wielded treasure type, a treasure generator's
+//! a placement's links in either direction, a weenie's death or wielded treasure type, a treasure generator's
 //! treasure type, a class in one of the world's own loot pools; and the scripts its loot is made
 //! with.
 //!
@@ -12,7 +12,7 @@
 //! treasure profiles as another ([`LootRules::moved_profile`]): the profile it rolls is the one
 //! the world must have, since the one it names is never looked up as death treasure.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use empyrean_common::era::{EraExt, LootRules};
 use empyrean_content::models::world::Weenie;
@@ -29,20 +29,20 @@ fn loot_rules(c: &WorldContent) -> LootRules {
         .loot_rules
 }
 
+/// The types of weenie whose death treasure is always the profile they name, whatever the loot
+/// rules move ([`LootRules::moved_profile`]): what drops as they die is their own.
+pub(crate) const ROLL_THEIR_OWN: [WeenieType; 5] = [
+    WeenieType::Creature,
+    WeenieType::Vendor,
+    WeenieType::Cow,
+    WeenieType::Pet,
+    WeenieType::CombatPet,
+];
+
 /// The death treasure profile `w` rolls for `id` under `rules`: what a creature, a vendor, a cow
 /// or a pet drops is its own, and anything else's may be moved.
 fn rolled(rules: LootRules, w: &Weenie, id: u32) -> u32 {
-    let creature = u32::try_from(w.r#type).is_ok_and(|t| {
-        [
-            WeenieType::Creature,
-            WeenieType::Vendor,
-            WeenieType::Cow,
-            WeenieType::Pet,
-            WeenieType::CombatPet,
-        ]
-        .contains(&WeenieType(t))
-    });
-    if creature {
+    if u32::try_from(w.r#type).is_ok_and(|t| ROLL_THEIR_OWN.contains(&WeenieType(t))) {
         id
     } else {
         rules.moved_profile(id)
@@ -56,18 +56,38 @@ fn treasure_generator(where_create: u32) -> bool {
 
 /// Every reference in `c` to something `c` doesn't have.
 #[must_use]
-#[allow(clippy::too_many_lines)] // one check per kind of reference, in the content's own order
 pub fn dangling(c: &WorldContent) -> Vec<String> {
+    let (mut problems, children) = for_layer(c);
+    problems.extend(children);
+    problems
+}
+
+/// An unwritten layer may still need to add the parent of a linked child.
+/// Keep those separate from explicit references to missing rows.
+#[allow(clippy::too_many_lines)] // one check per kind of reference, in the content's own order
+pub(crate) fn for_layer(c: &WorldContent) -> (Vec<String>, Vec<String>) {
     let classes: BTreeSet<u32> = c.weenies.iter().map(|w| w.class_id).collect();
     let spells: BTreeSet<u32> = c.spells.iter().map(|s| s.id).collect();
     let recipes: BTreeSet<u32> = c.recipes.iter().map(|r| r.id).collect();
-    let guids: BTreeSet<u32> = c.landblock_instances.iter().map(|i| i.guid).collect();
     let mut out = Vec::new();
     let mut class = |by: String, id: u32| {
         if id != 0 && !classes.contains(&id) {
             out.push(format!("{by}: class {id} is in no weenie"));
         }
     };
+    if let Some(rules) = &c.rules {
+        for &id in &rules.one_time_drops {
+            class("rules one_time_drops".to_owned(), id);
+        }
+        for (tier, classes) in &rules.rares {
+            for &id in classes {
+                class(format!("rules rares.{tier}"), id);
+            }
+        }
+        for item in &rules.starter_items {
+            class("rules starter_items".to_owned(), item.class);
+        }
+    }
     for w in &c.weenies {
         let me = format!("weenie {}", w.class_id);
         for (i, r) in w.weenie_properties_create_list.iter().enumerate() {
@@ -236,17 +256,56 @@ pub fn dangling(c: &WorldContent) -> Vec<String> {
             ));
         }
     }
-    for i in &c.landblock_instances {
-        for l in &i.landblock_instance_link {
-            if !guids.contains(&l.child_guid) {
-                out.push(format!(
-                    "spawn {:#010X}: its link {:#010X} is in no placement",
-                    i.guid, l.child_guid
-                ));
+    let children = placement_links(c, &mut out);
+    (out, children)
+}
+
+/// The server creates the direct placements of one landblock, then follows their links.
+/// A child with no path from one of those placements can never appear.
+fn placement_links(c: &WorldContent, out: &mut Vec<String>) -> Vec<String> {
+    let rows = &c.landblock_instances;
+    let by_guid: BTreeMap<_, _> = rows.iter().map(|i| (i.guid, i)).collect();
+    let mut reached = BTreeSet::new();
+    let mut pending: Vec<_> = rows
+        .iter()
+        .filter(|i| !i.is_link_child && !i.landblock_instance_link.is_empty())
+        .collect();
+    while let Some(parent) = pending.pop() {
+        for link in &parent.landblock_instance_link {
+            let Some(&child) = by_guid.get(&link.child_guid) else {
+                continue;
+            };
+            if child.is_link_child
+                && child.obj_cell_id >> 16 == parent.obj_cell_id >> 16
+                && reached.insert(child.guid)
+            {
+                pending.push(child);
             }
         }
     }
-    out
+    let mut children = Vec::new();
+    for i in rows {
+        if i.is_link_child && !reached.contains(&i.guid) {
+            children.push(format!(
+                "spawn {:#010X}: no link from a direct placement reaches this child in its landblock",
+                i.guid
+            ));
+        }
+        for link in &i.landblock_instance_link {
+            let problem = match by_guid.get(&link.child_guid) {
+                None => "in no placement",
+                Some(child) if child.obj_cell_id >> 16 != i.obj_cell_id >> 16 => {
+                    "in another landblock"
+                }
+                Some(_) => continue,
+            };
+            out.push(format!(
+                "spawn {:#010X}: its link {:#010X} is {problem}",
+                i.guid, link.child_guid
+            ));
+        }
+    }
+    children
 }
 
 /// Not ACE: what's wrong with the scripts a world's own loot is made with: a script of its own that
@@ -254,7 +313,8 @@ pub fn dangling(c: &WorldContent) -> Vec<String> {
 /// skill and type name a script neither the world nor ACE has.
 #[must_use]
 pub fn loot_scripts(c: &WorldContent) -> Vec<String> {
-    use empyrean_common::era::{EraExt as _, LootTables};
+    use empyrean_common::era::LootTables;
+    use empyrean_common::world_rules::Loot;
     use empyrean_entity::enums::PropertyInt;
     use empyrean_world::entity::mutations::mutation_cache::{has_script, parse_script};
     use empyrean_world::factories::loot_generation_factory_melee::melee_scripts;
@@ -279,7 +339,10 @@ pub fn loot_scripts(c: &WorldContent) -> Vec<String> {
                 .map(|p| (w.class_id, p.value))
         })
         .collect();
-    let pack_only = c.era.rules().loot == LootTables::PackOnly;
+    let pack_only = c.rules.as_ref().and_then(|r| r.loot).map_or_else(
+        || c.era.rules().loot == LootTables::PackOnly,
+        |loot| loot == Loot::PackOnly,
+    );
     for p in &c.loot_pools {
         for (i, e) in p.entries.iter().enumerate() {
             let Some(t) = e

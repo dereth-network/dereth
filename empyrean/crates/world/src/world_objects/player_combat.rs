@@ -17,6 +17,7 @@
 
 use empyrean_common::dotnet::datetime::{DotNetDateTime, TimeSpan};
 use empyrean_common::dotnet::{math, CsCast};
+use empyrean_common::era::{PkBattleRecalls, PkLogoff};
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
 use empyrean_entity::enums::{
     AttackConditions, AttackType, ChatMessageType, CombatMode, CoverageMask, DamageType, EquipMask,
@@ -692,8 +693,10 @@ pub fn on_evade(w: &mut World, this: ObjectGuid, attacker: ObjectGuid, attack_ty
     if creature_combat::combat_mode(w, this) != CombatMode::NonCombat {
         // DIVERGE: a trained defense's free evades are an Endurance benefit
         // (`EraFeatures::endurance_benefits`, V470).
+        // Before December 2003 it needs no training (V-early-evades-without-training).
         if w.era.features.endurance_benefits
-            && defense_skill.advancement_class(w) >= SkillAdvancementClass::Trained
+            && (w.era.formulas.untrained_evades_save_stamina
+                || defense_skill.advancement_class(w) >= SkillAdvancementClass::Trained)
         {
             let endurance_base: i32 =
                 attribute_base(w, this, PropertyAttribute::Endurance).cs_cast();
@@ -837,12 +840,14 @@ pub fn get_power_mod(w: &World, this: ObjectGuid, weapon: Option<ObjectGuid>) ->
     }
 }
 
-/// Returns 0.6-1.6 for bow attacks, from the accuracy bar.
+/// Returns 0.6-1.6 for bow attacks, from the accuracy bar (0.5-1.5 before May 2004).
 // ACE: Player.GetAccuracyMod
 #[must_use]
 pub fn get_accuracy_mod(w: &World, this: ObjectGuid, weapon: Option<ObjectGuid>) -> f32 {
     if weapon.is_some_and(|g| object(w, g).is_ranged()) {
-        player_missile::accuracy_level(w, this) + 0.6
+        // DIVERGE: V-early-missile-speed-penalty, 50% before May 2004.
+        let penalty = w.era.formulas.missile_speed_penalty_percent;
+        player_missile::accuracy_level(w, this) + (100 - penalty) as f32 / 100.0
     } else {
         1.0
     }
@@ -1704,9 +1709,23 @@ pub fn pk_timer_active(w: &World, this: ObjectGuid) -> bool {
 // ACE: Player.PKLogoutActive
 #[must_use]
 pub fn pk_logout_active(w: &World, this: ObjectGuid) -> bool {
-    is_pk_type(w, this)
-        && unix_time(w) - object(w, this).last_pk_attack_timestamp()
-            < pk_logoff_timer().total_seconds()
+    // DIVERGE: V-early-player-killers-leave, another rule before October 2002.
+    match w.era.formulas.pk_logoff {
+        PkLogoff::DelayedAfterBattle => {
+            is_pk_type(w, this)
+                && unix_time(w) - object(w, this).last_pk_attack_timestamp()
+                    < pk_logoff_timer().total_seconds()
+        }
+        PkLogoff::AlwaysDelayed => is_pk(w, this),
+        PkLogoff::Undelayed => false,
+    }
+}
+
+/// Whether a battle is too recent for a player to take a portal or be sent by a spell.
+// DIVERGE: V-early-player-killers-leave, never before October 2002.
+#[must_use]
+pub fn pk_battle_bars_portals(w: &World, this: ObjectGuid) -> bool {
+    w.era.formulas.pk_battle_recalls != PkBattleRecalls::Open && pk_timer_active(w, this)
 }
 
 // ACE: Player.IsPKType

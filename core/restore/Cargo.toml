@@ -13,6 +13,8 @@ autotests = false
 dereth-assets.workspace = true
 dereth-dat.workspace = true
 dereth-primitives.workspace = true
+# `image.rs` only: the decoder the client reads its own JPEG pictures with.
+dereth-render-cpu.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 

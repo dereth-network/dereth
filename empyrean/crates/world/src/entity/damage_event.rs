@@ -724,14 +724,15 @@ impl DamageEvent {
                 math::round(f64::from(self.effective_attack_skill) * scale).cs_cast();
         }
 
-        // DIVERGE: V511, a shot from near the limit of the weapon's reach has less skill behind it.
-        if let Some(ratio) = w
+        // DIVERGE: V511, a shot from far away has less skill behind it.
+        let penalty = w.era.formulas.long_range_missile_penalty;
+        if let Some(range) = w
             .objects
             .get(self.damage_source)
             .and_then(|o| o.projectile)
-            .and_then(|p| p.launch_range_ratio)
+            .and_then(|p| p.launch_range)
         {
-            let range_mod = creature_missile::long_range_attack_mod(ratio);
+            let range_mod = creature_missile::attack_skill_kept(penalty, range);
             #[allow(clippy::cast_possible_truncation)] // C#'s `(float)`, as the accuracy bar's
             let accuracy = range_mod as f32;
             self.accuracy_mod *= accuracy;

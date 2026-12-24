@@ -23,6 +23,17 @@ impl<S: Shell> App<S> {
                 }
             });
         self.hud.sync(&self.objects, viewer);
+        if !self.interaction.era_features.still_creatures_on_radar {
+            // Walking, or in the middle of any other motion: a turn, a swing, a spell.
+            let world = self.world.as_ref();
+            let objects = &self.objects;
+            self.hud.leave_out_still_monsters(|id| {
+                objects.presence(id).and_then(|p| p.moving) == Some(true)
+                    || world
+                        .and_then(|w| w.objects.get(&id))
+                        .is_some_and(|o| o.sim.driver.borrow().movement.motions_pending())
+            });
+        }
         // Every interface's map and radar read it here, so none shows it only once another has
         // run.
         self.hud.game_date_time = self

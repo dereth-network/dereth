@@ -13,6 +13,7 @@ use empyrean_entity::enums::PropertyInt;
 use empyrean_entity::Biota;
 use empyrean_store::models::shard::Biota as DbBiota;
 use empyrean_store::models::shard::Character;
+use empyrean_store::serialized_shard_database::Callback;
 use empyrean_store::shard_database::{BiotaQuery, CharacterQuery, PopulatedCollectionFlags};
 use empyrean_store::{MemShard, ShardDatabase, ShardHandle, SqliteShard, StoreError};
 
@@ -110,6 +111,142 @@ fn callbacks_run_on_the_world_in_order() {
     );
     assert_eq!(h.queue_count(), 0);
     assert!(h.base_database().get_biota(0x8000_0003, false).is_none());
+}
+
+/// The world of the tests of writes made together: it holds the handle, as the server's does.
+struct Holder {
+    shard: ShardHandle<Holder>,
+    log: Vec<String>,
+}
+
+const OLD: u32 = 0x8000_0001;
+const NEW: u32 = 0x8000_0002;
+
+impl Holder {
+    /// With [`OLD`] in the shard.
+    fn new(threaded: bool) -> Self {
+        let db = Box::new(SqliteShard::open_in_memory().unwrap());
+        let clock = Arc::new(VirtualClock::default());
+        let mut shard = if threaded {
+            ShardHandle::new(db, clock)
+        } else {
+            ShardHandle::synchronous(db, clock)
+        };
+        shard.start();
+        shard.save_biota(biota(OLD, 1), None);
+        Self {
+            shard,
+            log: Vec::new(),
+        }
+    }
+
+    fn has(&self, id: u32) -> bool {
+        self.shard.base_database().get_biota(id, false).is_some()
+    }
+
+    /// Runs what has called back; answers how many jobs that was.
+    fn drain(&mut self) -> usize {
+        let done = self.shard.take_completed();
+        let jobs = done.len();
+        for c in done {
+            c(self);
+        }
+        jobs
+    }
+
+    /// [`OLD`] replaced by [`NEW`], with a read between.
+    fn replace(&mut self) {
+        self.shard.remove_biota(OLD, note("remove"));
+        self.shard.get_max_guid_found_in_range(
+            OLD,
+            OLD + 9,
+            Some(Box::new(|h: &mut Self, id| {
+                h.log.push(format!("read {id:x}"))
+            })),
+        );
+        self.shard.save_biota(biota(NEW, 1), note("save"));
+    }
+}
+
+fn note(tag: &'static str) -> Option<Callback<Holder, bool>> {
+    Some(Box::new(move |h, ok| h.log.push(format!("{tag} {ok}"))))
+}
+
+/// Not ACE: writes made together are one job, whatever it is batched with, so a server that stops
+/// has written all of them or none. A read isn't kept back.
+#[test]
+fn writes_made_together_reach_the_shard_as_one_job() {
+    let mut h = Holder::new(false);
+    h.drain();
+    let answer = ShardHandle::together(
+        &mut h,
+        |h| &h.shard,
+        |h| {
+            // One within another is part of it.
+            ShardHandle::together(h, |h| &h.shard, Holder::replace);
+            assert!(h.has(OLD) && !h.has(NEW));
+            assert_eq!(h.drain(), 1, "the read");
+            h.shard.confirm(note("all").unwrap());
+            7
+        },
+    );
+    assert_eq!(answer, 7);
+    assert!(!h.has(OLD) && h.has(NEW));
+    assert_eq!(h.drain(), 1);
+    assert_eq!(
+        h.log,
+        ["read 80000001", "remove true", "save true", "all true"]
+    );
+
+    // None made is no job.
+    ShardHandle::together(&mut h, |h| &h.shard, |_| ());
+    assert_eq!(h.drain(), 0);
+}
+
+/// Not ACE: the writes of one that panics are refused, as a stopped writer refuses them, and the
+/// shard takes the next.
+#[test]
+fn a_panic_among_writes_made_together_drops_them_and_the_shard_goes_on() {
+    let mut h = Holder::new(false);
+    h.drain();
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ShardHandle::together(
+            &mut h,
+            |h| &h.shard,
+            |h| {
+                h.replace();
+                panic!("halfway");
+            },
+        );
+    }));
+    let panic = ended.expect_err("the panic goes on");
+    assert_eq!(panic.downcast_ref::<&str>(), Some(&"halfway"));
+    h.drain();
+    assert_eq!(h.log, ["read 80000001", "remove false", "save false"]);
+    assert!(h.has(OLD) && !h.has(NEW));
+
+    h.shard.save_biota(biota(NEW, 2), note("next"));
+    h.drain();
+    assert_eq!(h.log[3..], ["next true"]);
+    assert!(h.has(NEW));
+}
+
+/// Not ACE: a shard stopped among them has written none of them, nor any that come after.
+#[test]
+fn stopping_the_shard_among_writes_made_together_writes_none_of_them() {
+    let mut h = Holder::new(true);
+    ShardHandle::together(
+        &mut h,
+        |h| &h.shard,
+        |h| {
+            h.shard.remove_biota(OLD, note("remove"));
+            h.shard.stop();
+            h.shard.save_biota(biota(NEW, 1), note("save"));
+        },
+    );
+    h.drain();
+    assert_eq!(h.log, ["remove false", "save false"]);
+    assert!(h.has(OLD) && !h.has(NEW));
 }
 
 #[test]

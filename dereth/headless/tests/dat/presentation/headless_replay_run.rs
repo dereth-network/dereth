@@ -25,6 +25,37 @@ fn go(script: &str) -> (Vec<String>, dereth_headless::Summary) {
     (text.lines().map(str::to_owned).collect(), summary)
 }
 
+/// Behaviour: none (the era command reports the script's configured game view)
+#[test]
+fn the_era_command_reads_the_same_systems_from_named_settings_and_the_launcher_bitfield() {
+    use dereth_client_sdk::primitives::{EraFeatureBits, EraId};
+    let profile = EraId::Eor;
+    let mut features = profile.features();
+    features.spell_tabs = false;
+    features.trade = false;
+    let bits = EraFeatureBits::of(features).to_string();
+    let commands = parse("era\nquit").expect("era command");
+    for settings in ["spell_tabs=false,trade=false", &bits] {
+        let opts = Options {
+            era: Some(profile),
+            era_features: Some(settings.into()),
+            ..options()
+        };
+        let mut out = Vec::new();
+        run(&commands, &opts, &mut out).expect("a headless client starts");
+        let text = String::from_utf8(out).unwrap();
+        let line = text
+            .lines()
+            .find_map(|s| s.strip_prefix("era profile=eor "))
+            .expect("era line");
+        let expected: Vec<_> = features
+            .iter()
+            .map(|(name, on)| format!("{name}={on}"))
+            .collect();
+        assert_eq!(line, expected.join(" "));
+    }
+}
+
 /// Behaviour: presentation.headless.a-recorded-session-drives-the-real-app-to-character-select-and-into-the-world
 /// **The acceptance.** `dereth-headless --script scripts/first-login-walk-jump-login.script` replays
 /// `first-login-walk-jump`'s login to the character-select screen and prints the fourteen frame

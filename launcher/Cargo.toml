@@ -31,7 +31,7 @@ dereth-launch = { path = "crates/launch" }
 dereth-places = { path = "../tools/places", default-features = false }
 # The Library's downloads: the steps of getting a data set from the community's archive.
 dereth-dat = { path = "../core/dat" }
-dereth-datfetch = { path = "../core/datfetch" }
+dereth-datfetch = { path = "../core/datfetch", features = ["files"] }
 dereth-restore = { path = "../core/restore" }
 # A hosted world's world repository: its newest release's manifest, and what it asks of the world.
 dereth-world-release = { path = "../core/world-release" }

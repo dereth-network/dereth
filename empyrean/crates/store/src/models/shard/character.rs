@@ -45,8 +45,9 @@ pub struct Character {
     pub hair_texture: u32,
     // ACE: Character.DefaultHairTexture
     pub default_hair_texture: u32,
-    /// Not ACE: the last layer of its world whose migrations of characters' things it has had
-    /// (`empyrean_content::world_migrations`); `None` when none is recorded.
+    /// Not ACE: the layer of its world it last entered and the migrations it has had
+    /// (`empyrean_content::world_migrations`), as the world writes them; `None` for a character
+    /// that has entered no world of layers.
     pub world_migrated: Option<String>,
     // ACE: Character.CharacterPropertiesContractRegistry
     pub character_properties_contract_registry: Vec<CharacterPropertiesContractRegistry>,

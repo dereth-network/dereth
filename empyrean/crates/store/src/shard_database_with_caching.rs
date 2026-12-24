@@ -223,6 +223,9 @@ impl<S: ShardDatabase> ShardDatabase for ShardDatabaseWithCaching<S> {
     fn delete_character(&mut self, id: u32) -> Result<(), StoreError> {
         self.base.delete_character(id)
     }
+    fn claim_one_time_drop(&mut self, class: u32) -> Result<bool, StoreError> {
+        self.base.claim_one_time_drop(class)
+    }
     fn cache_retention_times(&mut self) -> Option<CacheRetentionTimes<'_>> {
         Some(CacheRetentionTimes {
             player_biota_retention_time: &mut self.player_biota_retention_time,

@@ -9,6 +9,7 @@ use empyrean_tables::logic::spells::scroll_spells;
 use crate::factories::entity::treasure_roll::TreasureRoll;
 use crate::factories::loot_generation_factory::tables_logic::tables::scroll_level_chance;
 use crate::factories::loot_generation_factory::world_object_factory_create_new_world_object;
+use crate::factories::loot_generation_factory_spells::has_loot_spell;
 use crate::world_objects::world_object::WorldObject;
 use crate::World;
 
@@ -64,12 +65,17 @@ fn scroll_of(
     // DIVERGE: under the era's `LootTables::PackOnly` rule a spell whose scroll the world database
     // lacks is picked again (ACE drops nothing).
     if w.era.loot == empyrean_common::era::LootTables::PackOnly {
-        for _ in 0..PACK_ONLY_SCROLL_PICKS {
-            if w.content.get_scroll_weenie(spell_id.0).is_some() {
-                break;
+        for attempt in 0..=PACK_ONLY_SCROLL_PICKS {
+            if has_loot_spell(w, spell_id) {
+                if let Some(weenie) = w.content.get_scroll_weenie(spell_id.0) {
+                    return world_object_factory_create_new_world_object(w, weenie.weenie_class_id);
+                }
             }
-            spell_id = pick();
+            if attempt < PACK_ONLY_SCROLL_PICKS {
+                spell_id = pick();
+            }
         }
+        return None;
     }
 
     let Some(weenie) = w.content.get_scroll_weenie(spell_id.0) else {

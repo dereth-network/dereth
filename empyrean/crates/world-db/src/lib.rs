@@ -54,6 +54,8 @@ pub mod kinds;
 pub mod layers;
 pub mod library;
 pub mod loot;
+pub mod meaning;
+pub mod month;
 pub mod names;
 pub mod parity;
 pub mod refs;

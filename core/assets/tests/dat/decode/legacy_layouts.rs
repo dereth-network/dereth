@@ -1,7 +1,7 @@
 //! Behaviour: none (checks formats, geometry, numeric contracts or repository tools)
 //! The tables whose layouts changed over the life of the game read, in each held capture, into
 //! the values its own client read: the October 1999 character generation and spell tables, the
-//! spell records' three endings, the four character-generation layouts and the two sky-object
+//! spell records' endings, the four character-generation layouts and the two sky-object
 //! layouts of the later files, the quest table, and the ids only the older files type.
 //! Fixture: the historical dat captures (`DERETH_TEST_DAT_CAPTURES_DIR`).
 
@@ -163,10 +163,10 @@ fn the_october_1999_spell_table_has_1635_spells_ending_after_the_recovery_fields
     assert_components_resolve(&f, &t);
 }
 
-/// From late 2002 a spell ends with its display order; from 2004 also its target type and
-/// per-target mana, the ending the later files keep.
+/// The October 2002 table ends at display order. January 2004 has both the target
+/// type and per-target mana, the ending the later files keep.
 #[test]
-fn the_spell_records_gain_the_display_order_in_2002_and_the_target_type_in_2004() {
+fn the_spell_records_end_at_display_order_in_october_2002_and_at_mana_in_january_2004() {
     let f = capture("2002-10-21", "portal.dat");
     let t: SpellTable = read(&f, 0x0E00_000E);
     assert_eq!(t.spells[&1].name, "Strength Other I");
@@ -184,6 +184,7 @@ fn the_spell_records_gain_the_display_order_in_2002_and_the_target_type_in_2004(
         (s.display_order, s.non_component_target_type, s.mana_mod),
         (0x123E, 0x10, 0)
     );
+    assert_eq!(t.spells[&2981].mana_mod, 5);
     assert_components_resolve(&f, &t);
 }
 

@@ -515,6 +515,42 @@ fn a_player_killer_in_battle_gets_the_delayed_log_out() {
     assert!(player::log_out(&mut w, g, false, false));
 }
 
+/// Divergence: V-early-player-killers-leave
+/// In August and September 2002 a player killer always waits 20 seconds to log out, and before
+/// that never. Since October 2002 only after a battle.
+#[test]
+fn a_world_can_say_when_a_player_killer_waits_to_log_out() {
+    use empyrean_common::era::PkLogoff;
+    use empyrean_entity::enums::PlayerKillerStatus;
+    for (rule, killer, fought, waits) in [
+        (PkLogoff::DelayedAfterBattle, true, true, true),
+        (PkLogoff::DelayedAfterBattle, true, false, false),
+        (PkLogoff::AlwaysDelayed, true, true, true),
+        (PkLogoff::AlwaysDelayed, true, false, true),
+        (PkLogoff::AlwaysDelayed, false, false, false),
+        (PkLogoff::Undelayed, true, true, false),
+    ] {
+        let (mut w, _) = world();
+        let mut rules = *w.era;
+        rules.formulas.pk_logoff = rule;
+        w.era = Box::leak(Box::new(rules));
+        let g = object(&mut w, PLAYER, Class::Player, WeenieType::Creature);
+        let status = if killer {
+            PlayerKillerStatus::PK
+        } else {
+            PlayerKillerStatus::NPK
+        };
+        o(&mut w, g).set_property(PropertyInt::PlayerKillerStatus, status.0.cast_signed());
+        let now = w.now.unix_time;
+        if fought {
+            o(&mut w, g).set_property(PropertyFloat::LastPkAttackTimestamp, now - 60.0);
+        }
+        o(&mut w, g).player.as_mut().unwrap().player.character = Some(Default::default());
+        let left = player::log_out(&mut w, g, false, false);
+        assert_eq!(left, !waits, "{rule:?}, killer {killer}, fought {fought}");
+    }
+}
+
 // ---- WorldObject_Links -------------------------------------------------------------------------
 
 fn instance(guid: u32, wcid: u32, x: f32, children: &[u32]) -> LandblockInstance {
@@ -572,6 +608,61 @@ fn activate_links_turns_a_generators_links_into_profiles() {
         w.objects.len(),
         count,
         "no objects: the generator spawns them"
+    );
+}
+
+/// Divergence: V-house-boot-spots
+/// An apartment wing uses one exit. Ownership changes in either apartment
+/// must leave the other apartment's links and owner alone.
+#[test]
+fn two_houses_share_a_boot_spot_without_sharing_storage_or_ownership() {
+    use empyrean_world::world_objects::house;
+
+    let (mut w, _) = world();
+    w.content = Arc::new(
+        empyrean_content::MemContent::new()
+            .weenie(empyrean_content::models::world::Weenie::new(
+                70,
+                "boot spot",
+                WeenieType::BootSpot,
+            ))
+            .weenie(empyrean_content::models::world::Weenie::new(
+                71,
+                "chest",
+                WeenieType::Storage,
+            )),
+    );
+    let first = object(&mut w, 0x7A9B_4001, Class::House, WeenieType::House);
+    let second = object(&mut w, 0x7A9B_4002, Class::House, WeenieType::House);
+    let spot = instance(0x7A9B_4003, 70, 4.0, &[]);
+    let boot = ObjectGuid::new(spot.guid);
+    for (parent, owner, guid) in [
+        (first, PLAYER, 0x7A9B_4004),
+        (second, PLAYER + 1, 0x7A9B_4005),
+    ] {
+        let chest = instance(guid, 71, 6.0, &[]);
+        let source = [spot.clone(), chest];
+        o(&mut w, parent).set_house_owner_prop(Some(owner));
+        o(&mut w, parent).wo.world_object_links.linked_instances = source.to_vec();
+        links::activate_links(&mut w, parent, &source, &[], None);
+        assert_eq!(house::boot_spot(&w, parent), Some(boot));
+        assert_eq!(house::storage(&w, parent), [ObjectGuid::new(guid)]);
+    }
+    o(&mut w, second).set_house_owner_prop(Some(PLAYER + 2));
+    links::update_links(&mut w, second);
+    assert_eq!(o(&mut w, boot).house_owner(), Some(PLAYER));
+    assert_eq!(
+        o(&mut w, boot).wo.world_object_links.parent_link,
+        Some(first)
+    );
+    assert_eq!(o(&mut w, boot).location().unwrap().pos().x, 4.0);
+    assert_eq!(
+        o(&mut w, ObjectGuid::new(0x7A9B_4004)).house_owner(),
+        Some(PLAYER)
+    );
+    assert_eq!(
+        o(&mut w, ObjectGuid::new(0x7A9B_4005)).house_owner(),
+        Some(PLAYER + 2)
     );
 }
 

@@ -637,8 +637,69 @@ and swap:
 Without your own content, steps 2 and 3 reduce to building `world-new.pack` and, if you like,
 `empyrean-import --check world.pack world-new.pack` to see what changed.
 
-Existing characters keep the items they already hold: a world change reaches new objects, not
-copies already in the shard.
+Existing characters keep their items unless a layer names a migration. Check a layered pack
+against a backup of the shard with `empyrean-import world cutover --pack world-new.pack --shard
+shard-backup.db` before switching.
+
+#### Comparing a run of patches
+
+To test the packs from the base through a particular patch, give the build a new
+folder. Without `--layer` it includes the entire lineage.
+
+```text
+empyrean-import world build --world world.toml --each months --layer 2000-01-dark-thaw
+```
+
+Open `months/base/world.pack` or `months/<layer>/world.pack` for any included patch.
+This includes drafts and months with no changed rows. A month can have its own
+character migrations even when the world looks the same. The checks and optional
+data files are the same as for a single pack. A failed build leaves the folder
+absent. For a running shard, prepare the matching client files and check a backup
+before changing packs.
+
+#### Preparing a restored month
+
+`empyrean-import world host` does all of this for you, from a copy of the empyrean-world repository:
+see [MONTHS.md](MONTHS.md). By hand:
+
+For a layer with a `restore.toml`, build the world and client files together in a **new**
+folder. Use a stable world key for the whole run on one base pair. For example, to start
+with the base layer and then move to the next patch, run each build when you need it.
+
+```text
+empyrean-import world build --world world.toml --layer base --stage launch --world-key winter --dats <base-folder> --captures <captures>
+empyrean-import world build --world world.toml --layer 1999-12-sudden-season --stage december --world-key winter --dats <base-folder> --captures <captures> --previous launch/overlay --shard <shard-backup.db>
+```
+
+Each folder holds `world.pack` and the `overlay` the build checked it against.
+`--previous` points to the overlay the server actually served, even if you skipped a patch.
+Keep using it when the new layer names both base files and has no `restore.toml`.
+The new overlay sends the originals back to returning players and removes earlier additions.
+The optional `--shard` checks a backup for saved placements the new pack would renumber.
+If either check fails, the build leaves the destination absent. The command does not change
+the running server, its configuration or the shard.
+
+Stop the server and back up the databases before switching. Point `server.world_pack_path`
+and `dat_overlay.path` at the two outputs together. Keep the previous folder and matching
+backup. Starting on an older pack does not undo item migrations. A change of base pair
+needs a new key and an initial build. Keep the files local.
+
+#### Updating only the restored client files
+
+Keep the world's key and the last overlay the server actually served. Clients remember which
+revisions of each data file they have for that key. Building two months independently gives
+both the same first revision over the base, so a returning client can miss the second month.
+
+```text
+empyrean-import restore --recipe <next-month/restore.toml> --dats <base-folder> --captures <captures> --world-key <same-key> --previous <served-overlay> --out <new-overlay>
+```
+
+The first month omits `--previous`. For each update, use a new output folder. The command
+checks the key and base files, keeps unchanged records in their previous revisions, and
+assigns new revisions to changes and deletions. It also works when returning to a previous
+month. Use that month's recipe with the currently served overlay as `--previous`.
+
+Use the corresponding pack for that layer and follow the same backup and switch procedure.
 
 ### 6.2 A new server release
 
@@ -1166,7 +1227,10 @@ The overlay holds records from the game's files, so never share or publish it. W
 applies the spell changes itself and a Banderling casts standing still. `dereth/empyrean/import/AC1999.md`
 says what each patch does, and which it leaves out unless `--with-events` asks for them.
 
-**Not done.** Character migration: use fresh characters, since a shard from a later era keeps what its
-characters have. The original 1999 wire protocol is the Dereth client's connection to ac1999's own
-servers; Empyrean speaks the end-of-retail protocol. No launch world has been played through end to
-end.
+**Existing characters.** Start Launch with a fresh shard. Characters brought back from a later
+era keep their items and skills. Moving forward within a layered world applies the item migrations
+the world names. Check a backup first, especially when changing eras. This does not convert
+every character to the new rules.
+
+Empyrean speaks the end-of-retail protocol even at Launch. Dereth uses the 1999 protocol when
+connecting to ac1999's own servers.

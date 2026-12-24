@@ -1,11 +1,14 @@
 //! Behaviour: none (the launcher's download of a data set, or the retail client's install, from
 //! the community's archive: tooling around the client, run against a host made in the test).
 
+use std::io::Write as _;
+use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
 use dereth_datfetch::testing::{host, Hosted};
 use sha2::{Digest, Sha256};
 
+use super::downloads::INCOMPLETE;
 use super::*;
 
 /// The archive's host as the test runs it: one file, its API answer and its bytes, with how many

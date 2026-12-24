@@ -1,6 +1,6 @@
 //! Behaviour: none (checks formats, geometry, numeric contracts or repository tools)
 //! The game tables whose layouts changed over the life of the game read each layout from what the
-//! record holds: the three ways a spell record ends, a spell table without a set table, the older
+//! record holds: the four ways a spell record ends, a spell table without a set table, the older
 //! quality filter's seven lists, the quest table, and the ids only the older files type.
 //! Fixture: records built byte by byte in the test.
 
@@ -47,9 +47,8 @@ fn table(spells: &[Vec<u8>]) -> Vec<u8> {
     b
 }
 
-/// The oldest spell record ends after its recovery fields, the next adds the display order and
-/// the later one the target type and per-target mana; each table reads in the ending it holds,
-/// and a name whose length counts its terminating NUL reads without it.
+/// After recovery, display order, target type and per-target mana arrive one at a time.
+/// A name whose length counts its terminating NUL reads without it.
 #[test]
 fn an_older_spell_table_reads_in_whichever_ending_its_spells_have() {
     let id = DataId(0x0E00_000E);
@@ -69,6 +68,18 @@ fn an_older_spell_table_reads_in_whichever_ending_its_spells_have() {
     );
     assert_eq!(t.spells[&2].non_component_target_type, 0);
 
+    let mut targets = table(&[
+        spell(1, b"Bolt", &[40, 0x10]),
+        spell(2, b"Arc", &[41, 0x40]),
+    ]);
+    let t = read(&targets);
+    assert_eq!(t.spells[&1].non_component_target_type, 0x10);
+    let s = &t.spells[&2];
+    assert_eq!(
+        (s.display_order, s.non_component_target_type, s.mana_mod),
+        (41, 0x40, 0)
+    );
+
     let t = read(&table(&[spell(1, b"Bolt", &[40, 0x10, 5])]));
     let s = &t.spells[&1];
     assert_eq!(
@@ -77,11 +88,13 @@ fn an_older_spell_table_reads_in_whichever_ending_its_spells_have() {
     );
     assert!(t.spellsets.is_empty());
 
-    // A table whose spells end in none of the three ways is refused.
+    // Neither a partial field nor an extra word is a valid ending.
+    targets.pop();
+    assert!(SpellTable::decode_payload_in(ContainerEra::Classic, id, &targets).is_err());
     assert!(SpellTable::decode_payload_in(
         ContainerEra::Classic,
         id,
-        &table(&[spell(1, b"Bolt", &[40, 0x10])])
+        &table(&[spell(1, b"Bolt", &[40, 0x10, 5, 6])])
     )
     .is_err());
 }

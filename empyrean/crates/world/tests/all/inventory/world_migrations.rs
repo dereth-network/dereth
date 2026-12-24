@@ -1,13 +1,14 @@
 //! Divergence: V-layer-migrations
-//! A character entering the world has every layer's migrations its world's pack carries after the
-//! last it has had applied, once, in order, to what it holds and to its spellbook, and the newest
-//! layer recorded: a thing that becomes another is made anew as it (in the pack, keeping its stack
-//! up to the new class's most and its enchantments), a thing taken away is refunded in pyreals for
-//! each one of a stack, and a spell becomes the new spell on its spell bars too. A character with
-//! a layer recorded has only the later ones applied; one whose layer the pack doesn't carry has
-//! none.
+//! A character entering the world has every line of its world's layers it hasn't had applied, in
+//! order, to what it holds and to its spellbook: a thing that becomes another is made anew as it
+//! (in the pack, keeping its stack up to the new class's most and its enchantments), a thing taken
+//! away is refunded in pyreals for each one of a stack, and a spell becomes the new spell on its
+//! spell bars too. A line is applied once, however its file changes, and one added later to a
+//! layer the character has had still reaches it. Saved places move past the layers after the one
+//! it last entered.
 //! Fixture: synthetic weenies and migrations in memory, isolated world state.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,8 +17,12 @@ use empyrean_common::dotnet::datetime::DotNetDateTime;
 use empyrean_content::models::world::Weenie as ContentWeenie;
 use empyrean_content::world_migrations::{Held, LayerMigrations, Migration};
 use empyrean_content::MemContent;
+use empyrean_dat::file_types::LandblockInfo;
 use empyrean_dat::FakeDats;
 use empyrean_entity::enums::{EquipMask, PropertyDataId, PropertyInt, PropertyString, WeenieType};
+use empyrean_entity::enums::{
+    HeritageGroup, PropertyBool, Skill, SkillAdvancementClass as Sac, WeaponType,
+};
 use empyrean_entity::models::PropertiesEnchantmentRegistry;
 use empyrean_entity::ObjectGuid;
 use empyrean_net::SessionId;
@@ -27,6 +32,7 @@ use empyrean_world::dispatch::Class;
 use empyrean_world::managers::guid_manager;
 use empyrean_world::network::game_messages::game_message::{start_capture, take_sent};
 use empyrean_world::sessions::SessionData;
+use empyrean_world::world_objects::player_skills;
 use empyrean_world::world_objects::world_object::{CtorEnv, WorldObject};
 use empyrean_world::world_objects::{
     container, creature_equipment, player_inventory, player_migrations, player_spells,
@@ -41,6 +47,8 @@ const NEW_SWORD: u32 = 5;
 const APPLE: u32 = 6;
 const PIE: u32 = 7;
 const GEM: u32 = 8;
+const CHARM: u32 = 9;
+const NOTHING: [&str; 0] = [];
 const S: SessionId = SessionId {
     client_id: 1,
     generation: 1,
@@ -107,6 +115,11 @@ fn layers() -> [LayerMigrations; 2] {
 }
 
 fn world(migrations: &[LayerMigrations]) -> World {
+    world_with_rooms(migrations, &[])
+}
+
+/// [`world`], each block of `rooms` having that many rooms.
+fn world_with_rooms(migrations: &[LayerMigrations], rooms: &[(u32, u32)]) -> World {
     let now = ClockSnapshot {
         portal_year_ticks: 1000.0,
         unix_time: 1_767_225_600.0,
@@ -115,10 +128,36 @@ fn world(migrations: &[LayerMigrations]) -> World {
     };
     let mut w = World::new(
         now,
-        empyrean_testkit::dats::with_stat_tables(FakeDats::new())
+        rooms
+            .iter()
+            .fold(
+                empyrean_testkit::dats::with_stat_tables(FakeDats::new()),
+                |dats, &(block, num_cells)| {
+                    let id = block << 16 | 0xFFFE;
+                    dats.with_cell(
+                        id,
+                        LandblockInfo {
+                            id: dereth_primitives::DataId(id),
+                            num_cells,
+                            objects: Vec::new(),
+                            pack_mask: 0,
+                            buildings: Vec::new(),
+                            restrictions: None,
+                        },
+                    )
+                },
+            )
+            .with_xp_table(empyrean_dat::fake::sample::xp_table())
             .build()
             .expect("fake dats"),
     );
+    w.content = Arc::new(content(migrations));
+    guid_manager::initialize(&mut w, &mut EmptyShard);
+    w
+}
+
+/// The test's classes, with `migrations`.
+fn content(migrations: &[LayerMigrations]) -> MemContent {
     let mut content = MemContent::new()
         .weenie(
             ContentWeenie::new(PLAYER, "human", WeenieType::Creature)
@@ -138,13 +177,33 @@ fn world(migrations: &[LayerMigrations]) -> World {
         .weenie(sword(NEW_SWORD, "New Sword"))
         .weenie(stack(APPLE, "Apple", 100))
         .weenie(stack(PIE, "Pie", 10))
-        .weenie(stack(GEM, "Gem", 50));
+        .weenie(stack(GEM, "Gem", 50))
+        .weenie(stack(CHARM, "Charm", 50));
     for l in migrations {
         content = content.migrations(l.clone());
     }
-    w.content = Arc::new(content);
-    guid_manager::initialize(&mut w, &mut EmptyShard);
-    w
+    content
+}
+
+/// What a character keeps once it has entered `layers`' world: the last of them, and each line.
+fn record(layers: &[LayerMigrations]) -> String {
+    let lines: BTreeMap<&str, BTreeSet<String>> = layers
+        .iter()
+        .map(|l| {
+            let things = l.migrations.iter().map(|m| m.item);
+            let things = things.filter(|t| !matches!(t, Held::Rooms(_)));
+            (l.layer.as_str(), things.map(|t| t.to_string()).collect())
+        })
+        .filter(|(_, things): &(_, BTreeSet<_>)| !things.is_empty())
+        .collect();
+    let at = &layers.last().expect("a layer").layer;
+    serde_json::json!({ "at": at, "lines": lines }).to_string()
+}
+
+/// `layers` up to the one named `last`.
+fn until<'a>(layers: &'a [LayerMigrations], last: &str) -> &'a [LayerMigrations] {
+    let n = layers.iter().position(|l| l.layer == last);
+    &layers[..=n.expect("the layer")]
 }
 
 fn spawn(w: &mut World, class: u32) -> ObjectGuid {
@@ -175,8 +234,9 @@ fn character(w: &World, player: ObjectGuid) -> &Character {
 }
 
 /// A player who wields an enchanted old sword and holds 25 apples in a sack, 3 gems in its pack
-/// and spells 10 and 12, both on its first spell bar; with `recorded` as its last migrated layer.
+/// and spells 10 and 12, both on its first spell bar; it last entered its world at `recorded`.
 fn player(w: &mut World, recorded: Option<&str>) -> ObjectGuid {
+    let recorded = recorded.map(|id| record(until(&w.content.get_world_migrations(), id)));
     let weenie = w.content.get_cached_weenie(PLAYER).expect("test weenie");
     let guid = ObjectGuid::new(0x5000_0001);
     let mut o = CtorEnv::with_world(w, |env| {
@@ -191,7 +251,7 @@ fn player(w: &mut World, recorded: Option<&str>) -> ObjectGuid {
     o.player.as_mut().expect("a player").player.character = Some(Character {
         id: guid.full(),
         name: "Migrant".into(),
-        world_migrated: recorded.map(str::to_owned),
+        world_migrated: recorded,
         character_properties_spell_bar: [(1, 10), (2, 12)]
             .into_iter()
             .map(|(index, spell_id)| CharacterPropertiesSpellBar {
@@ -297,6 +357,552 @@ fn spell_bar(w: &World, player: ObjectGuid) -> Vec<(u32, u32)> {
         .collect()
 }
 
+fn training_world(heritage: HeritageGroup, logins: i32) -> (World, ObjectGuid) {
+    let transition = LayerMigrations {
+        layer: "2012-02-weapons".into(),
+        migrations: vec![migrate(
+            Held::IndividualSkills,
+            Some(Held::ConsolidatedSkills),
+            0,
+            "New weapon skills.",
+        )],
+    };
+    let mut w = world(&[transition]);
+    let p = player(&mut w, None);
+    let o = w.objects.get_mut(p).unwrap();
+    o.player
+        .as_mut()
+        .unwrap()
+        .player
+        .character
+        .as_mut()
+        .unwrap()
+        .total_logins = logins;
+    o.set_heritage_group(heritage);
+    o.set_total_skill_credits(Some(65));
+    o.set_available_skill_credits(Some(3));
+    o.set_available_experience(Some(555));
+    o.set_total_experience(Some(50000));
+    (w, p)
+}
+
+fn investment(w: &mut World, p: ObjectGuid, skill: Skill, class: Sac, xp: u32) {
+    let o = w.objects.get_mut(p).unwrap();
+    let s = o.get_creature_skill(skill, true).unwrap();
+    s.set_advancement_class(o, class);
+    s.set_ranks(o, 7);
+    s.set_init_level(o, 5);
+    s.set_experience_spent(o, xp);
+}
+
+fn training(o: &WorldObject, skill: Skill) -> (Sac, u32, u16, u32) {
+    let s = o.biota.get_skill(skill).unwrap();
+    (s.sac, s.pp, s.level_from_pp, s.init_level)
+}
+
+#[test]
+fn the_weapon_change_refunds_paid_training_and_experience_once_and_keeps_other_skills() {
+    let (mut w, p) = training_world(HeritageGroup::Aluvian, 3);
+    for (id, class, xp) in [
+        (Skill::Dagger, Sac::Trained, 10),
+        (Skill::Sword, Sac::Specialized, 20),
+        (Skill::Crossbow, Sac::Trained, 30),
+        (Skill::AssessPerson, Sac::Specialized, 40),
+        (Skill::ArcaneLore, Sac::Specialized, 50),
+        (Skill::Gearcraft, Sac::Specialized, 60),
+        (Skill::TwoHandedCombat, Sac::Trained, 70),
+        (Skill::Healing, Sac::Specialized, 80),
+    ] {
+        investment(&mut w, p, id, class, xp);
+    }
+    start_capture();
+    player_migrations::migrate_on_login(&mut w, p);
+    let lines = chat_lines();
+    assert!(
+        lines
+            .iter()
+            .any(|s| s.contains("New weapon skills.") && s.contains("110")),
+        "{lines:?}"
+    );
+    for _ in 0..2 {
+        let o = obj(&w, p);
+        // Sword to Heavy returns four credits. Crossbow to Missile breaks even.
+        // Assess Person returns two, Arcane Lore four, Gearcraft two, plus two at creation.
+        assert_eq!(o.available_skill_credits(), Some(17));
+        assert_eq!(o.total_skill_credits(), Some(67));
+        assert_eq!(o.available_experience(), Some(665));
+        assert_eq!(o.total_experience(), Some(50000));
+        for skill in [
+            Skill::Dagger,
+            Skill::Sword,
+            Skill::Crossbow,
+            Skill::Gearcraft,
+        ] {
+            assert_eq!(training(o, skill), (Sac::Inactive, 0, 0, 0));
+        }
+        assert_eq!(training(o, Skill::AssessPerson), (Sac::Untrained, 0, 0, 0));
+        assert_eq!(
+            training(o, Skill::HeavyWeapons),
+            (Sac::Specialized, 20, 7, 5)
+        );
+        assert_eq!(training(o, Skill::MissileWeapons), (Sac::Trained, 30, 7, 5));
+        assert_eq!(training(o, Skill::ArcaneLore), (Sac::Specialized, 50, 7, 5));
+        assert_eq!(
+            training(o, Skill::TwoHandedCombat),
+            (Sac::Trained, 70, 7, 5)
+        );
+        assert_eq!(training(o, Skill::Healing), (Sac::Specialized, 80, 7, 5));
+        assert_eq!(o.melee_mastery(), WeaponType::Dagger.0);
+        assert_eq!(o.ranged_mastery(), WeaponType::Bow.0);
+        for flag in [
+            PropertyBool::SkillTemplesTimerReset,
+            PropertyBool::FreeSkillResetRenewed,
+            PropertyBool::FreeAttributeResetRenewed,
+        ] {
+            assert_eq!(o.get_property(flag), Some(true));
+        }
+        assert_eq!(
+            character(&w, p).world_migrated,
+            Some(record(until(
+                &w.content.get_world_migrations(),
+                "2012-02-weapons"
+            )))
+        );
+        start_capture();
+        player_migrations::migrate_on_login(&mut w, p);
+        assert!(chat_lines().is_empty());
+    }
+    assert!(!player_skills::handle_action_train_skill(
+        &mut w,
+        p,
+        Skill::Dagger,
+        0
+    ));
+}
+
+#[test]
+fn free_heritage_training_returns_only_the_paid_upgrade_and_grants_arcane_lore() {
+    for (heritage, skill, upgrade) in [
+        (HeritageGroup::Aluvian, Skill::Dagger, 4),
+        (HeritageGroup::Gharundim, Skill::Staff, 4),
+        (HeritageGroup::Sho, Skill::UnarmedCombat, 6),
+        (HeritageGroup::Gearknight, Skill::Mace, 6),
+        (HeritageGroup::Undead, Skill::Alchemy, 6),
+        (HeritageGroup::Shadowbound, Skill::Deception, 0),
+        (HeritageGroup::Tumerok, Skill::AssessCreature, 0),
+    ] {
+        let (mut w, p) = training_world(heritage, 2);
+        investment(&mut w, p, skill, Sac::Specialized, 72);
+        player_migrations::migrate_on_login(&mut w, p);
+        let o = obj(&w, p);
+        assert_eq!(
+            o.available_skill_credits(),
+            Some(5 + upgrade),
+            "{heritage:?}"
+        );
+        assert_eq!(o.available_experience(), Some(627));
+        for id in [
+            Skill::HeavyWeapons,
+            Skill::LightWeapons,
+            Skill::FinesseWeapons,
+        ] {
+            assert!(!o.biota.get_skill(id).is_some_and(|s| s.sac >= Sac::Trained));
+        }
+        assert_eq!(training(o, Skill::ArcaneLore), (Sac::Trained, 0, 0, 0));
+    }
+}
+
+#[test]
+fn only_one_paid_melee_skill_survives_in_heavy_finesse_light_order_and_missiles_are_separate() {
+    for (skills, chosen, cost) in [
+        (
+            &[Skill::Axe, Skill::Dagger, Skill::Sword][..],
+            Skill::HeavyWeapons,
+            6,
+        ),
+        (&[Skill::Axe, Skill::Dagger][..], Skill::FinesseWeapons, 4),
+        (&[Skill::Axe][..], Skill::LightWeapons, 4),
+    ] {
+        let (mut w, p) = training_world(HeritageGroup::Gharundim, 3);
+        let mut paid = 0;
+        let mut xp = 0;
+        for &id in skills {
+            let price = match id {
+                Skill::Axe => 6,
+                Skill::Dagger => 4,
+                _ => 8,
+            };
+            paid += price;
+            xp += price * 10;
+            investment(
+                &mut w,
+                p,
+                id,
+                Sac::Trained,
+                u32::try_from(price * 10).unwrap(),
+            );
+        }
+        investment(&mut w, p, Skill::Bow, Sac::Trained, 700);
+        investment(&mut w, p, Skill::ThrownWeapon, Sac::Specialized, 330);
+        player_migrations::migrate_on_login(&mut w, p);
+        let o = obj(&w, p);
+        let kept = match chosen {
+            Skill::HeavyWeapons => 80,
+            Skill::FinesseWeapons => 40,
+            _ => 60,
+        };
+        assert_eq!(training(o, chosen), (Sac::Trained, kept, 7, 5));
+        for id in [
+            Skill::HeavyWeapons,
+            Skill::LightWeapons,
+            Skill::FinesseWeapons,
+        ] {
+            if id != chosen {
+                assert!(!o.biota.get_skill(id).is_some_and(|s| s.sac >= Sac::Trained));
+            }
+        }
+        assert_eq!(
+            training(o, Skill::MissileWeapons),
+            (Sac::Specialized, 330, 7, 5)
+        );
+        assert_eq!(
+            o.available_experience(),
+            Some(555 + 700 + i64::from(xp) - i64::from(kept))
+        );
+        assert_eq!(o.available_skill_credits(), Some(3 + 2 + 8 + paid - cost));
+    }
+}
+
+#[test]
+fn consolidation_leaves_a_new_character_and_an_import_with_masteries_as_they_are() {
+    for logins in [1, 4] {
+        let (mut w, p) = training_world(HeritageGroup::Aluvian, logins);
+        if logins > 1 {
+            w.objects
+                .get_mut(p)
+                .unwrap()
+                .set_melee_mastery(WeaponType::Axe.0);
+        }
+        investment(&mut w, p, Skill::AssessPerson, Sac::Trained, 112);
+        start_capture();
+        player_migrations::migrate_on_login(&mut w, p);
+        assert!(chat_lines().is_empty());
+        let o = obj(&w, p);
+        assert_eq!(training(o, Skill::AssessPerson), (Sac::Trained, 112, 7, 5));
+        assert_eq!(o.available_skill_credits(), Some(3));
+        assert_eq!(o.total_skill_credits(), Some(65));
+        assert_eq!(o.available_experience(), Some(555));
+        assert_eq!(
+            character(&w, p).world_migrated,
+            Some(record(until(
+                &w.content.get_world_migrations(),
+                "2012-02-weapons"
+            )))
+        );
+    }
+}
+
+#[test]
+fn each_saved_location_moves_once_per_layer_even_when_two_dungeons_trade_places() {
+    use empyrean_entity::enums::PositionType as Pt;
+    use empyrean_entity::position::Position;
+    let movement = |from: &str, to: &str| {
+        migrate(
+            Held::parse(from).expect(from),
+            Some(Held::parse(to).expect(to)),
+            0,
+            "rooms moved",
+        )
+    };
+    let moves = [
+        LayerMigrations {
+            layer: "base".into(),
+            migrations: Vec::new(),
+        },
+        LayerMigrations {
+            layer: "first".into(),
+            migrations: vec![movement(
+                "rooms 00070110-00070114",
+                "rooms 00070120-00070124 shift 0 -20 0",
+            )],
+        },
+        LayerMigrations {
+            layer: "second".into(),
+            migrations: vec![
+                movement("rooms 00070100-000702F1", "rooms 8A040100-8A0402F1"),
+                movement(
+                    "rooms 8A040150-8A040159",
+                    "rooms 00070110-00070119 shift -10 10 0",
+                ),
+                movement("rooms 8A040167", "rooms 00070143 at 70 -60 0"),
+            ],
+        },
+    ];
+    for (visits, already) in [
+        (1, Some("base")),
+        (4, Some("base")),
+        (4, None),
+        (4, Some("first")),
+        (4, Some("second")),
+    ] {
+        let mut w = world_with_rooms(&moves, &[(0x0007, 0x200), (0x8A04, 0x200)]);
+        let p = player(&mut w, already);
+        let o = w.objects.get_mut(p).unwrap();
+        o.player
+            .as_mut()
+            .unwrap()
+            .player
+            .character
+            .as_mut()
+            .unwrap()
+            .total_logins = visits;
+        let positions = [
+            (Pt::Location, 0x00070111),
+            (Pt::Sanctuary, 0x8A040152),
+            (Pt::LastPortal, 0x8A040167),
+            (Pt::Instantiation, 0x00070011),
+            (Pt::LinkedPortalOne, 0x00080111),
+            (Pt::RelativeDestination, 0x00070111),
+        ];
+        for (kind, cell) in positions {
+            o.set_position(
+                kind,
+                Some(Position::from_components(
+                    cell, 35.25, -41.0, 12.5, 0.0, 0.0, 1.0, 0.0, true,
+                )),
+            );
+        }
+        for _ in 0..2 {
+            player_migrations::migrate_on_login(&mut w, p);
+            let o = obj(&w, p);
+            for (kind, cell) in positions {
+                let pos = o.get_position(kind).unwrap();
+                let expected = match (kind, visits, already) {
+                    // One with nothing kept comes from the world it enters.
+                    (_, 1, _) | (_, _, None | Some("second")) => (cell, 35.25, -41.0, 12.5),
+                    (Pt::Location, _, Some("base")) => (0x8A040121, 35.25, -61.0, 12.5),
+                    (Pt::Location, _, _) => (0x8A040111, 35.25, -41.0, 12.5),
+                    (Pt::Sanctuary, _, _) => (0x00070112, 25.25, -31.0, 12.5),
+                    (Pt::LastPortal, _, _) => (0x00070143, 70.0, -60.0, 0.0),
+                    _ => (cell, 35.25, -41.0, 12.5),
+                };
+                assert_eq!(
+                    (pos.cell(), pos.position_x, pos.position_y, pos.position_z),
+                    expected,
+                    "{kind:?}"
+                );
+                assert_eq!((pos.rotation_w, pos.rotation_z), (0.0, 1.0));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_room_move_added_later_applies_only_to_a_place_whose_room_is_gone() {
+    use empyrean_entity::enums::PositionType as Pt;
+    use empyrean_entity::position::Position;
+    let layer = |name: &str, moves: &[(&str, &str)]| LayerMigrations {
+        layer: name.into(),
+        migrations: moves
+            .iter()
+            .map(|(from, to)| migrate(Held::parse(from).unwrap(), Held::parse(to), 0, name))
+            .collect(),
+    };
+    // The vault lost its last rooms in "first" and shifted; the hall moved in "second".
+    let had = [
+        layer("first", &[]),
+        layer("second", &[("rooms 00080100", "rooms 00090101")]),
+        layer("third", &[]),
+    ];
+    let mut now = had.clone();
+    now[0] = layer(
+        "first",
+        &[
+            (
+                "rooms 00070100-0007010F",
+                "rooms 00070100-0007010F shift 10 0 0",
+            ),
+            ("rooms 00070110", "rooms 00080100 at 1 2 3"),
+        ],
+    );
+    let mut w = world_with_rooms(&now, &[(0x0007, 0x10), (0x0008, 0), (0x0009, 2)]);
+    let p = player(&mut w, Some("third"));
+    let o = w.objects.get_mut(p).unwrap();
+    let player = &mut o.player.as_mut().unwrap().player;
+    player.character.as_mut().unwrap().total_logins = 4;
+    let places = [
+        (Pt::Location, 0x0007_0105, (0x0007_0105, 5.0)),
+        (Pt::Sanctuary, 0x0007_0110, (0x0009_0101, 1.0)),
+        (Pt::LastPortal, 0x0007_0111, (0x0007_0111, 5.0)),
+        (Pt::Save1, 0x0007_0001, (0x0007_0001, 5.0)),
+    ];
+    for (kind, cell, _) in places {
+        let at = Position::from_components(cell, 5.0, 5.0, 5.0, 0.0, 0.0, 0.0, 1.0, false);
+        o.set_position(kind, Some(at));
+    }
+    assert_eq!(enter(&mut w, p, &now), ["first", "second"]);
+    for (kind, _, expected) in places {
+        let at = obj(&w, p).get_position(kind).unwrap();
+        assert_eq!((at.cell(), at.position_x), expected, "{kind:?}");
+    }
+}
+
+fn classic_world(
+    heritage: HeritageGroup,
+    recorded: Option<&str>,
+    logins: i32,
+) -> (World, ObjectGuid) {
+    let layers = [
+        ("appraisal", "skills appraisal", "skills tinkering"),
+        (
+            "bonus",
+            "skills specialization-xp",
+            "skills specialization-ranks",
+        ),
+        ("salvaging", "skills without-salvaging", "skills salvaging"),
+    ]
+    .map(|(name, from, to)| LayerMigrations {
+        layer: name.to_owned(),
+        migrations: vec![migrate(
+            Held::parse(from).unwrap(),
+            Held::parse(to),
+            0,
+            name,
+        )],
+    });
+    let mut w = world(&layers);
+    let p = player(&mut w, recorded);
+    let o = w.objects.get_mut(p).unwrap();
+    o.player
+        .as_mut()
+        .unwrap()
+        .player
+        .character
+        .as_mut()
+        .unwrap()
+        .total_logins = logins;
+    o.set_heritage_group(heritage);
+    o.set_available_skill_credits(Some(3));
+    o.set_total_skill_credits(Some(65));
+    o.set_available_experience(Some(10));
+    o.set_total_experience(Some(5000));
+    (w, p)
+}
+
+#[test]
+fn appraisal_returns_all_investments_and_only_the_gharundim_keep_item_tinkering() {
+    for (heritage, credits, item) in [
+        (HeritageGroup::Aluvian, 22, Sac::Untrained),
+        (HeritageGroup::Gharundim, 20, Sac::Trained),
+    ] {
+        let (mut w, p) = classic_world(heritage, None, 4);
+        for (id, class, xp) in [
+            (Skill::ItemTinkering, Sac::Specialized, 684),
+            (Skill::ArmorTinkering, Sac::Trained, 200),
+            (Skill::WeaponTinkering, Sac::Specialized, 900),
+            (Skill::MagicItemTinkering, Sac::Specialized, 800),
+        ] {
+            investment(&mut w, p, id, class, xp);
+        }
+        investment(&mut w, p, Skill::Healing, Sac::Trained, 400);
+        for _ in 0..2 {
+            player_migrations::migrate_on_login(&mut w, p);
+            let o = obj(&w, p);
+            assert_eq!(o.total_skill_credits(), Some(65));
+            assert_eq!(o.available_skill_credits(), Some(credits + 3));
+            assert_eq!(o.available_experience(), Some(2594));
+            assert_eq!(o.total_experience(), Some(5000));
+            assert_eq!(training(o, Skill::ItemTinkering), (item, 0, 0, 0));
+            for skill in [
+                Skill::ArmorTinkering,
+                Skill::WeaponTinkering,
+                Skill::MagicItemTinkering,
+            ] {
+                assert_eq!(training(o, skill), (Sac::Untrained, 0, 0, 0));
+            }
+            assert_eq!(training(o, Skill::Healing), (Sac::Trained, 400, 7, 5));
+            assert_eq!(training(o, Skill::Salvaging), (Sac::Trained, 0, 0, 0));
+            assert_eq!(
+                character(&w, p).world_migrated,
+                Some(record(until(
+                    &w.content.get_world_migrations(),
+                    "salvaging"
+                )))
+            );
+        }
+    }
+}
+
+#[test]
+fn conversion_subtracts_only_the_original_specialization_grant_and_recalculates_ranks() {
+    let (mut w, p) = classic_world(HeritageGroup::Aluvian, Some("appraisal"), 4);
+    for (id, xp) in [
+        (Skill::MeleeDefense, 671),
+        (Skill::Healing, 711),
+        (Skill::Sword, 1000),
+    ] {
+        investment(&mut w, p, id, Sac::Specialized, xp);
+        let o = w.objects.get_mut(p).unwrap();
+        o.get_creature_skill(id, true).unwrap().set_init_level(o, 0);
+    }
+    investment(&mut w, p, Skill::ItemTinkering, Sac::Trained, 526);
+    player_migrations::migrate_on_login(&mut w, p);
+    let o = obj(&w, p);
+    assert_eq!(
+        training(o, Skill::MeleeDefense),
+        (Sac::Specialized, 0, 0, 10)
+    );
+    assert_eq!(training(o, Skill::Healing), (Sac::Specialized, 40, 1, 10));
+    assert_eq!(training(o, Skill::Sword), (Sac::Specialized, 329, 2, 10));
+    assert_eq!(training(o, Skill::ItemTinkering), (Sac::Trained, 526, 7, 5));
+    assert_eq!(o.available_experience(), Some(10));
+    assert_eq!(o.available_skill_credits(), Some(3));
+}
+
+#[test]
+fn a_new_character_or_one_already_trained_in_salvaging_keeps_later_investments() {
+    for logins in [1, 2] {
+        let (mut w, p) = classic_world(HeritageGroup::Aluvian, None, logins);
+        investment(&mut w, p, Skill::ItemTinkering, Sac::Specialized, 990);
+        investment(&mut w, p, Skill::Salvaging, Sac::Trained, 120);
+        start_capture();
+        player_migrations::migrate_on_login(&mut w, p);
+        let o = obj(&w, p);
+        assert_eq!(
+            training(o, Skill::ItemTinkering),
+            (Sac::Specialized, 990, 7, 5)
+        );
+        assert_eq!(training(o, Skill::Salvaging), (Sac::Trained, 120, 7, 5));
+        assert!(chat_lines().is_empty());
+    }
+}
+
+#[test]
+fn the_gearcraft_augmentation_cost_is_returned_once_even_if_the_skill_was_reset() {
+    for trained in [false, true] {
+        let (mut w, p) = training_world(HeritageGroup::Aluvian, 4);
+        let o = w.objects.get_mut(p).unwrap();
+        o.set_property(PropertyInt::AugmentationSpecializeGearcraft, 1);
+        o.set_total_experience(Some(2_000_000_000));
+        if trained {
+            investment(&mut w, p, Skill::Gearcraft, Sac::Specialized, 42);
+        }
+        for _ in 0..2 {
+            player_migrations::migrate_on_login(&mut w, p);
+            let o = obj(&w, p);
+            assert_eq!(
+                o.get_property(PropertyInt::AugmentationSpecializeGearcraft),
+                None
+            );
+            assert_eq!(
+                o.available_experience(),
+                Some(1_000_000_555 + if trained { 42 } else { 0 })
+            );
+            assert_eq!(o.total_experience(), Some(2_000_000_000));
+        }
+    }
+}
+
 #[test]
 fn a_character_entering_the_world_has_its_worlds_later_migrations_applied_once() {
     let mut w = world(&layers());
@@ -340,8 +946,11 @@ fn a_character_entering_the_world_has_its_worlds_later_migrations_applied_once()
     assert_eq!(spells(&w, p), [11]);
     assert_eq!(spell_bar(&w, p), [(1, 11)]);
     assert_eq!(
-        character(&w, p).world_migrated.as_deref(),
-        Some("2000-02-second")
+        character(&w, p).world_migrated,
+        Some(record(until(
+            &w.content.get_world_migrations(),
+            "2000-02-second"
+        )))
     );
 
     // Once: entering again changes nothing.
@@ -352,7 +961,7 @@ fn a_character_entering_the_world_has_its_worlds_later_migrations_applied_once()
 }
 
 #[test]
-fn a_character_has_only_the_layers_after_its_own_and_none_from_a_layer_the_pack_lacks() {
+fn a_character_has_only_the_lines_it_has_not_had_whichever_world_it_last_entered() {
     // Its first layer had: only the second's.
     let mut w = world(&layers());
     let p = player(&mut w, Some("2000-01-first"));
@@ -368,27 +977,220 @@ fn a_character_has_only_the_layers_after_its_own_and_none_from_a_layer_the_pack_
     );
     assert_eq!(spells(&w, p), [11]);
     assert_eq!(
-        character(&w, p).world_migrated.as_deref(),
-        Some("2000-02-second")
+        character(&w, p).world_migrated,
+        Some(record(until(
+            &w.content.get_world_migrations(),
+            "2000-02-second"
+        )))
     );
 
-    // A layer the pack doesn't carry: nothing, and the record is kept.
+    // One that last entered another world: this one's lines, each once.
     let mut w = world(&layers());
-    let p = player(&mut w, Some("2001-01-elsewhere"));
+    let p = player(&mut w, None);
+    keep(
+        &mut w,
+        p,
+        r#"{"at":"2001-01-elsewhere","lines":{"2001-01-elsewhere":["weenie 6"]}}"#,
+    );
+    player_migrations::migrate_on_login(&mut w, p);
+    assert_eq!(classes(&w, p), [SIDE, COIN, NEW_SWORD, PIE]);
     let before = held(&w, p);
     player_migrations::migrate_on_login(&mut w, p);
     assert_eq!(held(&w, p), before);
-    assert_eq!(spells(&w, p), [10, 12]);
-    assert_eq!(
-        character(&w, p).world_migrated.as_deref(),
-        Some("2001-01-elsewhere")
-    );
 
-    // A world without migrations: nothing, and none recorded.
+    // A world without layers: nothing, and nothing kept.
     let mut w = world(&[]);
     let p = player(&mut w, None);
     let before = held(&w, p);
     player_migrations::migrate_on_login(&mut w, p);
     assert_eq!(held(&w, p), before);
     assert_eq!(character(&w, p).world_migrated, None);
+}
+
+fn keep(w: &mut World, p: ObjectGuid, kept: &str) {
+    let o = w.objects.get_mut(p).expect("live");
+    let player = &mut o.player.as_mut().expect("a player").player;
+    player
+        .character
+        .as_mut()
+        .expect("a character")
+        .world_migrated = Some(kept.into());
+}
+
+fn classes(w: &World, p: ObjectGuid) -> Vec<u32> {
+    held(w, p).into_iter().map(|(class, _, _)| class).collect()
+}
+
+/// `count` more of `class` in the player's pack.
+fn give(w: &mut World, p: ObjectGuid, class: u32, count: i32) {
+    let g = spawn(w, class);
+    let o = w.objects.get_mut(g).expect("live");
+    o.set_stack_size(Some(count));
+    assert!(container::try_add_to_inventory(w, p, g, 0, false, false));
+}
+
+/// The player enters `layers`' world and is told this.
+fn enter(w: &mut World, p: ObjectGuid, layers: &[LayerMigrations]) -> Vec<String> {
+    w.content = Arc::new(content(layers));
+    start_capture();
+    player_migrations::migrate_on_login(w, p);
+    chat_lines()
+}
+
+#[test]
+fn a_line_added_later_reaches_a_character_that_had_the_layer_and_no_line_is_given_twice() {
+    let mut now = layers();
+    let mut w = world(&now);
+    let p = player(&mut w, None);
+    give(&mut w, p, CHARM, 2);
+    assert_eq!(enter(&mut w, p, &now).len(), 5);
+    assert_eq!(enter(&mut w, p, &now), NOTHING, "the same world again");
+
+    // Gems got since stay, though their line now comes first and another is gone.
+    give(&mut w, p, GEM, 4);
+    now[1].migrations.reverse();
+    now[1].migrations.remove(0);
+    now[0]
+        .migrations
+        .insert(0, migrate(Held::Weenie(CHARM), None, 5, "charms are gone"));
+    let gone = ["Your Charm was taken away, and you were given 10 pyreals: charms are gone"];
+    assert_eq!(enter(&mut w, p, &now), gone);
+    assert_eq!(obj(&w, p).coin_value(), Some(310));
+    assert!(classes(&w, p).contains(&GEM));
+    give(&mut w, p, CHARM, 1);
+    assert_eq!(enter(&mut w, p, &now), NOTHING, "once");
+    assert_eq!(obj(&w, p).coin_value(), Some(310));
+}
+
+#[test]
+fn a_character_away_for_several_releases_has_every_line_in_order() {
+    let line = |from, to, why| migrate(Held::Weenie(from), Some(Held::Weenie(to)), 0, why);
+    let had = [LayerMigrations {
+        layer: "2000-01-first".into(),
+        migrations: vec![line(OLD_SWORD, NEW_SWORD, "new")],
+    }];
+    // Two releases on: a line more in the layer it had, and two layers after it.
+    let mut now = had.to_vec();
+    now[0].migrations.push(line(APPLE, PIE, "baked"));
+    for (layer, m) in [
+        ("2000-02-second", line(PIE, GEM, "jeweled")),
+        (
+            "2000-03-third",
+            migrate(Held::Weenie(GEM), None, 100, "sold"),
+        ),
+    ] {
+        now.push(LayerMigrations {
+            layer: layer.into(),
+            migrations: vec![m],
+        });
+    }
+    let mut w = world(&had);
+    let p = player(&mut w, None);
+    enter(&mut w, p, &had);
+    // 25 apples are 10 pies, then 10 gems, sold with the 3 it had.
+    assert_eq!(
+        enter(&mut w, p, &now),
+        [
+            "Your Apple is now Pie: baked",
+            "Your Pie is now Gem: jeweled",
+            "Your Gem was taken away, and you were given 1300 pyreals: sold",
+        ]
+    );
+    assert_eq!(classes(&w, p), [SIDE, COIN, NEW_SWORD]);
+}
+
+#[test]
+fn what_a_later_line_makes_follows_the_lines_the_character_has_already_had() {
+    let line = |from, to: Option<u32>, refund, why| {
+        migrate(Held::Weenie(from), to.map(Held::Weenie), refund, why)
+    };
+    let had = [
+        LayerMigrations {
+            layer: "2000-01-first".into(),
+            migrations: Vec::new(),
+        },
+        LayerMigrations {
+            layer: "2000-02-second".into(),
+            migrations: vec![line(PIE, None, 7, "stale")],
+        },
+    ];
+    let mut now = had.clone();
+    now[0].migrations.push(line(APPLE, Some(PIE), 0, "baked"));
+    let mut w = world(&had);
+    let p = player(&mut w, None);
+    enter(&mut w, p, &had);
+    assert_eq!(
+        enter(&mut w, p, &now),
+        ["Your Apple was taken away, and you were given 175 pyreals: baked"]
+    );
+    assert!(!classes(&w, p).contains(&PIE));
+}
+
+#[test]
+fn a_thing_whose_new_class_the_world_lacks_stays_until_a_world_has_it() {
+    let becomes = |to| {
+        [LayerMigrations {
+            layer: "2000-01-first".into(),
+            migrations: vec![migrate(
+                Held::Weenie(APPLE),
+                Some(Held::Weenie(to)),
+                0,
+                "baked",
+            )],
+        }]
+    };
+    let mut w = world(&becomes(999));
+    let p = player(&mut w, None);
+    assert_eq!(enter(&mut w, p, &becomes(999)), NOTHING);
+    assert!(classes(&w, p).contains(&APPLE));
+    assert_eq!(
+        enter(&mut w, p, &becomes(PIE)),
+        ["Your Apple is now Pie: baked"]
+    );
+}
+
+/// The things and the record are written to the shard together: a server that stops before the
+/// write has the character as it was, to change at its next login, and one that stops after it has
+/// it changed.
+#[test]
+fn all_a_login_changes_is_one_write_to_the_shard() {
+    let mut w = world(&layers());
+    let p = player(&mut w, None);
+    empyrean_world::world_objects::player_database::save_player_to_database(&mut w, p);
+    drop(w.shard.take_completed());
+    let kept = |w: &World| {
+        let mut all: Vec<u32> = w
+            .shard
+            .base_database()
+            .get_possessed_biotas_in_parallel(p.full())
+            .inventory
+            .iter()
+            .map(|b| b.weenie_class_id)
+            .collect();
+        all.sort_unstable();
+        all
+    };
+    assert!(kept(&w).contains(&GEM), "{:?}", kept(&w));
+    player_migrations::migrate_on_login(&mut w, p);
+    assert_eq!(w.shard.take_completed().len(), 1);
+    assert_eq!(kept(&w), [SIDE, COIN, NEW_SWORD, PIE]);
+}
+
+/// Divergence: V-heritage-training
+/// The augmentation answers for Gearcraft only while the old weapon skills are in use. At the end
+/// of retail the skill is an ordinary one, whatever property a character still has.
+#[test]
+fn gearcraft_is_an_augmentations_skill_only_until_the_weapon_skills_are_consolidated() {
+    use empyrean_common::era::{EraExt as _, EraId};
+    let (mut w, p) = training_world(HeritageGroup::Aluvian, 2);
+    let o = w.objects.get_mut(p).unwrap();
+    o.set_property(PropertyInt::AugmentationSpecializeGearcraft, 1);
+    for (era, by_augmentation) in [(EraId::Infiltration, true), (EraId::Eor, false)] {
+        w.era = era.rules();
+        assert_eq!(
+            player_skills::is_skill_specialized_via_augmentation(&w, obj(&w, p), Skill::Gearcraft),
+            (by_augmentation, by_augmentation),
+            "{era:?}"
+        );
+    }
 }

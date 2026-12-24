@@ -27,8 +27,9 @@
 //! directly (landblock loads, houses, allegiances). It takes the same lock as the database thread,
 //! so it waits for at most the batch in progress.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -75,6 +76,40 @@ struct Job<W> {
     run: JobFn<W>,
     /// The callback with `false`, for a write refused by a stopped writer.
     refuse: Option<Completed<W>>,
+}
+
+/// The completion that runs each of `all`, in order.
+fn each<W: 'static>(all: Vec<Completed<W>>) -> Completed<W> {
+    Box::new(move |w: &mut W| {
+        for c in all {
+            c(w);
+        }
+    })
+}
+
+/// The writes `jobs` as one, in order: one transaction takes them all, whatever batch they fall in.
+fn as_one<W: 'static>(mut jobs: Vec<Job<W>>) -> Job<W> {
+    let refuse = each(jobs.iter_mut().filter_map(|j| j.refuse.take()).collect());
+    Job {
+        is_write: true,
+        run: Box::new(move |db| {
+            let (mut done, mut undone) = (Vec::new(), Vec::new());
+            for job in &mut jobs {
+                match (job.run)(&mut *db) {
+                    Outcome::Read(c) => done.extend(c),
+                    Outcome::Write { ok, failed } => {
+                        done.extend(ok);
+                        undone.extend(failed);
+                    }
+                }
+            }
+            Outcome::Write {
+                ok: Some(each(done)),
+                failed: Some(each(undone)),
+            }
+        }),
+        refuse: Some(refuse),
+    }
 }
 
 /// A callback waiting for its job's result; taken by whichever completion is delivered.
@@ -141,6 +176,8 @@ pub struct ShardHandle<W: 'static> {
     clock: Arc<dyn Clock>,
     shared: Arc<Shared>,
     mode: Mode<W>,
+    /// The writes [`ShardHandle::together`] keeps back; `None` outside it.
+    held: RefCell<Option<Vec<Job<W>>>>,
     done_tx: Sender<Completed<W>>,
     done_rx: Receiver<Completed<W>>,
 }
@@ -327,6 +364,7 @@ impl<W: 'static> ShardHandle<W> {
             clock,
             shared,
             mode,
+            held: RefCell::new(None),
             done_tx,
             done_rx,
         }
@@ -371,7 +409,12 @@ impl<W: 'static> ShardHandle<W> {
 
     // ACE: SerializedShardDatabase.Stop
     /// Finishes the queued jobs and stops the thread.
+    ///
+    /// Not ACE: writes [`Self::together`] still keeps back are refused, since not all of them have
+    /// come.
     pub fn stop(&mut self) {
+        let held = self.held.get_mut().as_mut().map(std::mem::take);
+        self.refuse(held.unwrap_or_default());
         if let Mode::Threaded { tx, worker } = &mut self.mode {
             tx.take(); // _queue.CompleteAdding();
             if let Some(w) = worker.take() {
@@ -417,7 +460,58 @@ impl<W: 'static> ShardHandle<W> {
         lock(&self.db)
     }
 
+    /// Not ACE: runs `f` and queues the writes it makes as one job, so a server that stops has
+    /// written all of them or none. Its reads are queued as they come. If `f` panics, its writes
+    /// are refused as a stopped writer refuses them, and the panic goes on. `shard` is where `w`
+    /// has this handle. A call inside another adds to that one's job.
+    ///
+    /// # Panics
+    /// When `f` does.
+    pub fn together<R>(w: &mut W, shard: fn(&W) -> &Self, f: impl FnOnce(&mut W) -> R) -> R {
+        if shard(w).held.borrow().is_some() {
+            return f(w);
+        }
+        *shard(w).held.borrow_mut() = Some(Vec::new());
+        let ended = catch_unwind(AssertUnwindSafe(|| f(&mut *w)));
+        let shard = shard(w);
+        let held = shard.held.borrow_mut().take().unwrap_or_default();
+        match ended {
+            Ok(r) => {
+                if !held.is_empty() {
+                    shard.enqueue(as_one(held));
+                }
+                r
+            }
+            Err(panic) => {
+                shard.refuse(held);
+                resume_unwind(panic)
+            }
+        }
+    }
+
+    /// Not ACE: calls back whether the job this is queued in ([`Self::together`]) was written.
+    pub fn confirm(&self, callback: Callback<W, bool>) {
+        self.write(|_| true, Some(callback));
+    }
+
+    /// Runs none of `jobs`; their callbacks get `false`.
+    fn refuse(&self, jobs: Vec<Job<W>>) {
+        if jobs.is_empty() {
+            return;
+        }
+        log::error!("[DATABASE] {} writes were dropped unfinished", jobs.len());
+        for refused in jobs.into_iter().filter_map(|j| j.refuse) {
+            let _ = self.done_tx.send(refused);
+        }
+    }
+
     fn enqueue(&self, job: Job<W>) {
+        if job.is_write {
+            if let Some(held) = self.held.borrow_mut().as_mut() {
+                held.push(job);
+                return;
+            }
+        }
         self.shared.queue_count.fetch_add(1, Ordering::SeqCst);
         match &self.mode {
             Mode::Synchronous => {

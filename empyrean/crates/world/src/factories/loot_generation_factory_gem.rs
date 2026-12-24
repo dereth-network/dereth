@@ -17,6 +17,7 @@ use crate::factories::loot_generation_factory::{
     world_object_factory_create_new_world_object,
 };
 use crate::factories::loot_generation_factory_magic::roll_item_max_mana;
+use crate::factories::loot_generation_factory_spells::loot_spell_at_level;
 use crate::world_objects::world_object::WorldObject;
 use crate::World;
 
@@ -61,9 +62,10 @@ pub(crate) fn mutate_gem(
     // item color
     mutate_color(w, wo);
 
-    if is_magical {
-        assign_magic_gem(w, wo, profile, roll);
-
+    if is_magical
+        && (assign_magic_gem(w, wo, profile, roll)
+            || w.era.loot != empyrean_common::era::LootTables::PackOnly)
+    {
         wo.set_ui_effects(Some(UiEffects::Magical));
         wo.set_item_useable(Some(Usable::Contained));
     } else {
@@ -115,7 +117,9 @@ fn assign_magic_gem(
         return false;
     };
 
-    let final_spell_id = spell_levels[usize::try_from(spell_level - 1).expect("levels 1-8")];
+    let Some(final_spell_id) = loot_spell_at_level(w, spell_levels, spell_level) else {
+        return false;
+    };
 
     wo.set_spell_did(Some(final_spell_id.0));
 

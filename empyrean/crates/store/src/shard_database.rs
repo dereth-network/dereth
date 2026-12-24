@@ -241,6 +241,16 @@ pub trait ShardDatabase: Send {
     /// Abandons the batch transaction (after a failed commit or a panic).
     fn rollback_batch(&mut self);
 
+    /// Records a trophy before it drops. Only the first claim on this shard succeeds.
+    ///
+    /// # Errors
+    /// A backend unable to record the drop must refuse it.
+    fn claim_one_time_drop(&mut self, _class: u32) -> Result<bool, StoreError> {
+        Err(StoreError::Constraint(
+            "one-time drops are not supported by this backend".to_owned(),
+        ))
+    }
+
     /// Deletes the `character` row and (by cascade) its property rows and the allegiance rows that
     /// name it (for the offline tools). The default refuses (a backend without it).
     ///

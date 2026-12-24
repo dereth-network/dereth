@@ -267,6 +267,15 @@ impl Spell {
                 crate::entity::launch_spell_fixes::apply(base);
             }
         }
+        // DIVERGE: V-streaks-skip-windup, before the table marked them itself.
+        if w.era.formulas.streaks_skip_windup {
+            if let Some(base) = self.spell_base.as_mut() {
+                let category = SpellCategory(base.category);
+                if (SpellCategory::AcidStreak..=SpellCategory::SlashingStreak).contains(&category) {
+                    base.bitfield |= SpellFlags::FastCast.0.cast_unsigned();
+                }
+            }
+        }
         // DIVERGE: V505, the rules read later numbers; stacking keeps the table's.
         self.rules_category = self
             .spell_base

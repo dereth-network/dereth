@@ -247,6 +247,13 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut all = Vec::new();
     let mut said = String::new();
     for (name, f) in &recipe.files {
+        if name == "local" {
+            let _ = writeln!(
+                said,
+                "local: not compared, the world names none of its records"
+            );
+            continue;
+        }
         let (file, target) = if name == "cell" {
             (File::Cell, ModernDat::Cell)
         } else {

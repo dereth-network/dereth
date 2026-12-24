@@ -995,7 +995,7 @@ fn a_session_that_hangs_up_while_its_character_loads_enters_no_player() {
 }
 
 /// A character whose world's pack migrates a thing it holds enters with the new thing in its
-/// place and is told why; the shard holds the new thing, not the old, and the layer it has had.
+/// place and is told why; the shard holds the new thing, not the old, and the line it has had.
 #[test]
 fn a_character_enters_with_what_its_worlds_layers_made_of_its_things_and_the_shard_keeps_it() {
     use empyrean_content::world_migrations::{Held, LayerMigrations, Migration};
@@ -1037,7 +1037,7 @@ fn a_character_enters_with_what_its_worlds_layers_made_of_its_things_and_the_sha
             .get_character(PLAYER)
             .and_then(|c| c.world_migrated)
             .as_deref(),
-        Some("2000-01-first")
+        Some(r#"{"at":"2000-01-first","lines":{"2000-01-first":["weenie 50"]}}"#)
     );
     let held: Vec<u32> = shard
         .get_possessed_biotas_in_parallel(PLAYER)
@@ -1046,4 +1046,205 @@ fn a_character_enters_with_what_its_worlds_layers_made_of_its_things_and_the_sha
         .map(|b| b.weenie_class_id)
         .collect();
     assert_eq!(held, [52]);
+}
+
+/// The world of [`knows_spell_10`]'s character: its layer makes the spell another and takes the
+/// thing it holds away for 100 pyreals. With no coins in it, the change panics once both are done.
+fn refund(coins: bool) -> Arc<MemContent> {
+    use empyrean_content::world_migrations::{Held, LayerMigrations, Migration};
+    let mut content = content().migrations(LayerMigrations {
+        layer: "2000-01-first".into(),
+        migrations: vec![
+            Migration {
+                item: Held::Spell(10),
+                to: Some(Held::Spell(11)),
+                refund_pyreals: 0,
+                reason: "spell 10 is 11".into(),
+            },
+            Migration {
+                item: Held::Weenie(50),
+                to: None,
+                refund_pyreals: 100,
+                reason: "the signs are gone".into(),
+            },
+        ],
+    });
+    if coins {
+        content = content.weenie(
+            Weenie::new(273, "coinstack", WeenieType::Coin)
+                .with_string(PropertyString::Name, "Pyreal")
+                .with_did(PropertyDataId::Setup, land::TEST_SETUP)
+                .with_int(PropertyInt::ItemType, 0x40)
+                .with_int(PropertyInt::MaxStackSize, 25_000)
+                .with_int(PropertyInt::StackSize, 1),
+        );
+    }
+    Arc::new(content)
+}
+
+/// The seeded character learns spell 10.
+fn knows_spell_10(w: &mut empyrean_world::World) {
+    let offline = w.player_manager.offline_players.get_mut(&PLAYER);
+    let biota = &mut offline.expect("seeded").biota;
+    let known = biota.properties_spell_book.get_or_insert_default();
+    known.insert(10, 2.0);
+    assert!(w.shard.base_database().save_biota(biota, false));
+}
+
+/// What the shard has of a character.
+#[derive(Debug, PartialEq)]
+struct InShard {
+    /// The classes it holds.
+    held: Vec<u32>,
+    spells: Vec<i32>,
+    had: Option<String>,
+}
+
+fn in_shard(ts: &TestServer) -> InShard {
+    let mut shard = ts.shard();
+    let held = shard.get_possessed_biotas_in_parallel(PLAYER).inventory;
+    let biota = shard.get_biota(PLAYER, false).expect("the character");
+    let spells = &biota.biota_properties_spell_book;
+    InShard {
+        held: held.iter().map(|b| b.weenie_class_id).collect(),
+        spells: spells.iter().map(|s| s.spell).collect(),
+        had: shard.get_character(PLAYER).unwrap().world_migrated,
+    }
+}
+
+/// [`in_shard`] before any change.
+fn unchanged() -> InShard {
+    InShard {
+        held: vec![50],
+        spells: vec![10],
+        had: None,
+    }
+}
+
+/// The character's next login, in a world that has the coins, has the change it was turned away
+/// without.
+fn enters_with_its_refund(ts: &mut TestServer) {
+    ts.world.content = refund(true);
+    let id = ts.connect(ACCOUNT, "pw");
+    ts.advance(1.0);
+    let from = enter_seeded(ts, id);
+    let lines = chat_lines(ts, id, from);
+    for told in [
+        "Your spell 10 is now 11: spell 10 is 11",
+        "Your Item 80000010 was taken away, and you were given 100 pyreals: the signs are gone",
+    ] {
+        assert!(lines.contains(&told.to_owned()), "{lines:?}");
+    }
+    let now = in_shard(ts);
+    assert_eq!((now.held, now.spells), (vec![273], vec![11]));
+    assert!(now.had.is_some());
+}
+
+/// A login whose change panics halfway leaves the shard as it was and the server saving: the next
+/// player's things are written, and the character has the change at a later login.
+#[test]
+fn a_panic_in_a_logins_migration_costs_the_character_nothing_and_stops_no_other_save() {
+    const A: u32 = 0x8000_0010;
+    const B: u32 = 0x8000_0099;
+    let (mut ts, id, session) = seeded_server_in(
+        Some(pos(0xA9B4_0019, 84.0, 7.1, 94.005)),
+        None,
+        None,
+        vec![item(A, WeenieType::Generic, Some(PLAYER), None)],
+        0,
+        |w| {
+            knows_spell_10(w);
+            w.content = refund(false);
+        },
+    );
+    assert_eq!(in_shard(&ts), unchanged());
+    enter_seeded(&mut ts, id);
+    assert_eq!(ts.world.world_manager.action_queue.act_exceptions(), 1);
+    for guid in [PLAYER, A] {
+        assert!(ts.world.objects.get(ObjectGuid::new(guid)).is_none());
+    }
+    assert_eq!(
+        guid_manager::recycled_guids_total(&ts.world),
+        0,
+        "the shard still has the thing under its guid"
+    );
+
+    let saved = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let told = Arc::clone(&saved);
+    ts.world.shard.save_biota(
+        item(B, WeenieType::Generic, Some(PLAYER + 1), None),
+        Some(Box::new(move |_, ok| {
+            told.store(ok, std::sync::atomic::Ordering::SeqCst);
+        })),
+    );
+    assert!(
+        ts.run_until(10.0, |ts| ts.world.net.session(session).is_none()),
+        "the session ends"
+    );
+    assert!(saved.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(ts.shard().get_biota(B, false).is_some());
+    assert_eq!(in_shard(&ts), unchanged());
+    enters_with_its_refund(&mut ts);
+}
+
+/// A login whose changes find the disk full is ended with nothing of them written, though the disk
+/// has room again by the time the character is logged off.
+#[test]
+fn a_character_whose_migration_could_not_be_written_is_logged_off_as_it_was() {
+    use empyrean_store::{MemShard, ShardDatabase as _, ShardHandle};
+    const A: u32 = 0x8000_0010;
+    let mut disk = None;
+    let (mut ts, id, session) = seeded_server_in(
+        Some(pos(0xA9B4_0019, 84.0, 7.1, 94.005)),
+        None,
+        None,
+        vec![item(A, WeenieType::Generic, Some(PLAYER), None)],
+        0,
+        |w| {
+            knows_spell_10(w);
+            w.content = refund(true);
+            // The seeded shard, on a disk that can fill.
+            let mut on_disk = MemShard::new();
+            {
+                let mut seeded = w.shard.base_database();
+                let mut biotas = seeded.get_possessed_biotas_in_parallel(PLAYER).inventory;
+                biotas.push(seeded.get_biota(PLAYER, false).expect("seeded"));
+                for biota in &mut biotas {
+                    assert!(on_disk.do_save_biota(biota));
+                }
+                let character = seeded.get_character(PLAYER).expect("seeded");
+                assert!(on_disk.save_character(&character));
+            }
+            disk = Some(on_disk.disk_full());
+            let clock = Arc::new(empyrean_common::clock::VirtualClock::default());
+            w.shard = ShardHandle::synchronous(Box::new(on_disk), clock);
+        },
+    );
+    let disk = disk.expect("a disk");
+    assert_eq!(in_shard(&ts), unchanged());
+    let refused = |ts: &mut TestServer| {
+        let player = ts.world.objects.get(ObjectGuid::new(PLAYER));
+        let player = player.and_then(|o| o.player.as_ref());
+        player.is_some_and(|p| p.player_database.unmigrated.is_some())
+    };
+    ts.send_message(id, NetQueue::Logon, &LoginSendEnterWorldRequest);
+    ts.advance(0.1);
+    disk.store(true, std::sync::atomic::Ordering::SeqCst);
+    ts.send_message(
+        id,
+        NetQueue::Logon,
+        &LoginSendEnterWorld {
+            character: ObjectId(PLAYER),
+            account: ACCOUNT.to_owned(),
+        },
+    );
+    assert!(ts.run_until(1.0, refused), "the write is refused");
+    disk.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        ts.run_until(20.0, |ts| ts.world.net.session(session).is_none()
+            && ts.world.objects.get(ObjectGuid::new(PLAYER)).is_none()),
+        "it is logged off"
+    );
+    assert_eq!(in_shard(&ts), unchanged());
+    enters_with_its_refund(&mut ts);
 }

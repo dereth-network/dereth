@@ -632,7 +632,7 @@ pub fn calculate_death_items(
         return Vec::new();
     }
 
-    let num_items_dropped = get_num_items_dropped(w, this, corpse);
+    let mut num_items_dropped = get_num_items_dropped(w, this, corpse);
 
     let num_coins_dropped = get_num_coins_dropped(w, this);
 
@@ -643,6 +643,17 @@ pub fn calculate_death_items(
 
     // get all items in inventory
     let mut inventory = player_get_all_possessions(w, this);
+
+    // DIVERGE: Before January 2000 each guaranteed drop used one normal loss
+    // (V-slippery-death-items). All slippery items still go to the corpse below.
+    if w.era.formulas.slippery_items_count_toward_loss {
+        let slippery = inventory
+            .iter()
+            .filter(|&&g| obj(w, g).bonded() == Some(BondedStatus::Slippery))
+            .count();
+        num_items_dropped =
+            (num_items_dropped - i32::try_from(slippery).unwrap_or(i32::MAX)).max(0);
+    }
 
     // exclude pyreals from randomized death item calculation
     inventory.retain(|i| obj(w, *i).biota.weenie_class_id != COIN_STACK_WCID);

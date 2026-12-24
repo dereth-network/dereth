@@ -543,8 +543,8 @@ impl WorldDatabaseBase {
     pub fn get_world_table_rows(&self) -> Vec<crate::world_tables::TableRows> {
         self.all(TableId::TABLE_ROWS)
     }
-    /// Not ACE: what becomes of characters' things the world's layers remove or rename, each
-    /// layer's that says any, in lineage order; none for a world without them.
+    /// Not ACE: what becomes of characters' things the world's layers remove or rename: the
+    /// layers in lineage order, each with its lines or none; none for a world without layers.
     pub fn get_world_migrations(&self) -> Vec<crate::world_migrations::LayerMigrations> {
         self.all(TableId::MIGRATIONS)
     }

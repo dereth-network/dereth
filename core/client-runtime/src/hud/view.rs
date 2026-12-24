@@ -1998,8 +1998,9 @@ impl GameView for HudView<'_> {
         let sum = xp.map_or(0, |t| f.experience_proportion_sum(t));
         // The share is held as an `f32` (the panel stores it single precision before the multiply),
         // then widened: that is what makes six members read 44% rather than 45%.
-        let even = f64::from(dereth_rules::fellowship::even_split_xp_percentage(
+        let even = f64::from(dereth_rules::fellowship::evenly_shared_xp(
             f.members.len(),
+            self.era_features().fellowship_bonus,
         ));
         let members = f
             .members

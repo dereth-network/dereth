@@ -471,11 +471,29 @@ pub fn send_login_allegiance_update_done(w: &mut crate::World, this: empyrean_en
     send_allegiance_update_done(w, this);
 }
 
+/// Ends the session of a player who can't be saved, `reason` saying what failed.
+pub(crate) fn disconnect_unsaved(
+    w: &mut crate::World,
+    session: empyrean_net::SessionId,
+    reason: empyrean_net::enums::SessionTerminationReason,
+) {
+    //Session.SendCharacterError(CharacterError.AccountLogin); // forces client to error screen
+    let msg = crate::network::game_messages::messages::game_message_character_error::game_message_character_error(empyrean_net::enums::CharacterError::AccountLogin);
+    let now = w.now;
+    w.net.terminate(
+        session,
+        reason,
+        Some(msg.into_outbound()),
+        String::new(),
+        now,
+    );
+}
+
 /// The head of `Player_Tick`: a player whose Character or Biota save failed is booted (unless it
 /// is logging out) and the flag cleared; either way the tick ends there. Answers
 /// whether it ended the tick.
 fn save_failed_boot(w: &mut crate::World, this: empyrean_entity::ObjectGuid) -> bool {
-    use empyrean_net::enums::{CharacterError, SessionTerminationReason};
+    use empyrean_net::enums::SessionTerminationReason;
 
     let Some(p) = w.objects.get(this).and_then(|o| o.player.as_ref()) else {
         return false;
@@ -514,18 +532,9 @@ fn save_failed_boot(w: &mut crate::World, this: empyrean_entity::ObjectGuid) -> 
             "{name} | 0x{this} | Account: {account} - disconnected for {}",
             reason.1
         );
-        //Session.SendCharacterError(CharacterError.AccountLogin); // forces client to error screen
         let session = crate::world_objects::world_object_networking::shims::player_session(w, this)
             .expect("ACE: Player.Session is null (NullReferenceException)");
-        let msg = crate::network::game_messages::messages::game_message_character_error::game_message_character_error(CharacterError::AccountLogin);
-        let now = w.now;
-        w.net.terminate(
-            session,
-            reason.0,
-            Some(msg.into_outbound()),
-            String::new(),
-            now,
-        );
+        disconnect_unsaved(w, session, reason.0);
         //Session.LogOffPlayer(true);
         let p = &mut w
             .objects

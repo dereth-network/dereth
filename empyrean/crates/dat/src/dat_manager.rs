@@ -82,7 +82,7 @@ macro_rules! portal_tables {
         /// ACE's `PortalDatDatabase`: the portal dat plus the tables ACE reads at load.
         ///
         /// Each table has two accessors: the plain one, which ACE-shaped call sites use and which
-        /// panics if the table is absent (only possible with a `FakeDats` that did not insert it),
+        /// panics if the table is absent (including on worlds that predate that table),
         /// and a `try_` one answering `None`.
         #[derive(Debug)]
         pub struct PortalDatDatabase {
@@ -106,8 +106,12 @@ macro_rules! portal_tables {
             /// The up-front tables that are absent, by ACE name.
             #[must_use]
             pub fn missing_tables(&self) -> Vec<&'static str> {
+                self.absent().into_iter().map(|(_, name)| name).collect()
+            }
+
+            fn absent(&self) -> Vec<(u32, &'static str)> {
                 let mut v = Vec::new();
-                $( if self.$field.is_none() { v.push($name); } )*
+                $( if self.$field.is_none() { v.push((file_id::$id, $name)); } )*
                 v
             }
         }
@@ -285,6 +289,15 @@ pub struct DatManager {
     language_dat: LanguageDatDatabase,
 }
 
+/// Later worlds can explicitly remove tables introduced after Throne of Destiny.
+fn expected_absence(id: u32, classic: bool, hidden: bool) -> bool {
+    match id {
+        file_id::CONTRACT_TABLE | file_id::TABOO_TABLE => classic || hidden,
+        file_id::MASTER_PROPERTY | file_id::NAME_FILTER_TABLE => classic,
+        _ => false,
+    }
+}
+
 impl DatManager {
     /// Open the dats from `source` and read the up-front tables, logging what ACE logs.
     ///
@@ -325,13 +338,12 @@ impl DatManager {
             Arc::clone(&source),
         ))?;
         log_opened(&portal_dat, expected_portal);
-        for name in portal_dat.missing_tables() {
-            if pre_tod {
-                // The contract, property, name-filter and taboo tables began at Throne of Destiny.
-                log::info!(
-                    "{} has no {name} (a table the dats before Throne of Destiny do not have)",
-                    portal_dat.file_path()
-                );
+        for (id, name) in portal_dat.absent() {
+            let hidden = portal_dat
+                .overlay()
+                .is_some_and(|layer| layer.hides(dereth_primitives::DataId(id)));
+            if expected_absence(id, pre_tod, hidden) {
+                log::info!("This world does not use {name}");
             } else {
                 log::error!("{} has no {name}", portal_dat.file_path());
             }
@@ -471,4 +483,31 @@ pub fn iteration_warning(db: &DatDatabase, expected: i32) -> Option<String> {
             db.file_path()
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    //! Divergence: V391
+    use super::{expected_absence, file_id};
+
+    #[test]
+    fn only_explicitly_hidden_optional_tables_are_expected_to_be_absent_on_modern_worlds() {
+        use file_id::{
+            CONTRACT_TABLE, MASTER_PROPERTY, NAME_FILTER_TABLE, SPELL_TABLE, TABOO_TABLE,
+        };
+        for table in [CONTRACT_TABLE, TABOO_TABLE] {
+            assert!(expected_absence(table, false, true));
+            assert!(!expected_absence(table, false, false));
+            assert!(expected_absence(table, true, false));
+        }
+        for table in [MASTER_PROPERTY, NAME_FILTER_TABLE] {
+            assert!(expected_absence(table, true, false));
+            assert!(!expected_absence(table, false, true));
+        }
+        for classic in [true, false] {
+            for hidden in [true, false] {
+                assert!(!expected_absence(SPELL_TABLE, classic, hidden));
+            }
+        }
+    }
 }

@@ -1585,6 +1585,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "radar.filter.an-early-world-leaves-out-monsters-that-stand-still",
+        says: "On a world announced as from before March 2002 a monster is on the radar and the \
+               minimap only while it moves: walking, turning, swinging or casting. Players, people \
+               and things stay on it. Every other world, and one that says nothing, shows monsters \
+               standing still.",
+        since: THIS_CLIENT,
+        divergence: "CD-era-action-availability",
+        evidence: Evidence::Private("AC-EVID-1964-EARLY-RADAR"),
+        station: "dereth-client-runtime::lib::hud::tests::an_early_worlds_radar_leaves_out_the_monsters_that_stand_still",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "radar.filter.is-the-difference-between-a-crowded-radar-and-a-readable-one",
         says: "The same recorded scene drawn with nothing filtered out puts far more on the radar \
                than the client does, in every recording -- which is the difference between a ring \

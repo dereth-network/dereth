@@ -2865,7 +2865,11 @@ pub fn check_weapon_collision(
     let player_name = name(w, this);
     let conflicts = |g: ObjectGuid| {
         let o = obj(w, g);
-        o.is_two_handed() || o.is_caster_weapon() || o.is_ammo_launcher()
+        o.is_two_handed()
+            || o.is_caster_weapon()
+            || o.is_ammo_launcher()
+            // DIVERGE: V-early-thrown-weapons-without-shield, not before December 2001.
+            || (w.era.formulas.thrown_weapons_exclude_shields && o.is_thrown_weapon())
     };
 
     if let (Some(item), Some(wielded_location)) = (item, wielded_location) {
@@ -2891,8 +2895,11 @@ pub fn check_weapon_collision(
             EquipMask::MissileWeapon => {
                 // Should not have any items in either hand for ammo launchers (bows, atlatls)
                 // Thrown weapons (ie. phials) can have a shield
-                if let Some(offhand) = creature_equipment::get_equipped_off_hand(w, this)
-                    .filter(|_| i.is_ammo_launcher())
+                // DIVERGE: V-early-thrown-weapons-without-shield, not before December 2001.
+                if let Some(offhand) =
+                    creature_equipment::get_equipped_off_hand(w, this).filter(|_| {
+                        i.is_ammo_launcher() || w.era.formulas.thrown_weapons_exclude_shields
+                    })
                 {
                     log::warn!("'{player_name}' tried to wield '{item_name}' ({item}) in slot {wielded_location:?}, which conflicts with '{}'", name(w, offhand));
                     return false;
@@ -5185,6 +5192,34 @@ fn give_object_to_npc(
 
             crate::world_objects::player_house::handle_action_abandon_house(w, this);
 
+            return;
+        }
+
+        // DIVERGE: V-early-people-keep-gifts, before November 2001 one who takes gifts keeps what
+        // they have no answer for.
+        if w.era.formulas.people_keep_unwanted_items
+            && obj(w, target).allow_give()
+            && !obj(w, target).is_player()
+            && !dispatch::is_sticky_attuned_or_contains_sticky_attuned::is_sticky_attuned_or_contains_sticky_attuned(w, item)
+        {
+            if let Some(Some(given)) = remove_item_for_give(w, this, item, from, amount, false) {
+                if item == given {
+                    if let Some(m) = contain_id(w, this, item, target) {
+                        send(w, this, m);
+                    }
+                }
+                let stack_size = obj(w, given).stack_size().unwrap_or(1);
+                let stack_msg = if stack_size != 1 {
+                    format!("{} ", format_n0(stack_size))
+                } else {
+                    String::new()
+                };
+                let item_name = shims::get_name_with_material(w, given, Some(stack_size));
+                let message = format!("You give {} {stack_msg}{item_name}.", name(w, target));
+                system_chat(w, this, &message, ChatMessageType::Broadcast);
+                broadcast_sound(w, target, Sound::ReceiveItem);
+                destroy(w, given);
+            }
             return;
         }
 

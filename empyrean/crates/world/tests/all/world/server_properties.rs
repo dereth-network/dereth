@@ -2,7 +2,7 @@
 //! PropertyManager default tables and ConfigurationEntry behaviour replay ACE properties vectors.
 //! Fixture: ACE vectors and explicit expected values, synthetic dats, isolated world state.
 
-use empyrean_common::era::EraExt as _;
+use empyrean_common::era::{EraExt as _, EraId};
 use std::time::Duration;
 
 use empyrean_common::clock::ClockSnapshot;
@@ -427,6 +427,55 @@ fn an_eras_property_defaults_replace_aces_and_the_database_still_wins() {
     assert!(b(&w, "corpse_destroy_pyreals"));
 }
 
+/// Divergence: V574, V-only-changed-settings-are-stored
+/// A world's decimal default is the property's default: it is not stored, a stored row that
+/// matches it is dropped, and a value an operator set wins. A whole number for a decimal property
+/// sets nothing.
+#[test]
+fn a_worlds_decimal_default_replaces_aces_and_the_operators_value_still_wins() {
+    use empyrean_common::world_rules::{Properties, WorldRules};
+    const KEY: &str = "rare_drop_rate_percent";
+    let start = |config: &ShardConfigHandle, properties: Properties| {
+        let mut w = world_at(1000);
+        w.era = WorldRules {
+            properties,
+            ..WorldRules::default()
+        }
+        .apply(w.era)
+        .unwrap();
+        pm::install_shard_config(&mut w, config.clone());
+        pm::initialize(&mut w, true);
+        w
+    };
+    let rate = |w: &World| pm::get_double(w, KEY, -1.0, true).item;
+    let none = || Properties {
+        double: [(KEY.to_owned(), 0.0)].into(),
+        ..Properties::default()
+    };
+    let fresh = || shard_config_handle(Box::new(MemShard::new()));
+    let same = |a: f64, b: f64| assert!((a - b).abs() < 1e-12, "{a} is not {b}");
+
+    let config = fresh();
+    let mut w = start(&config, none());
+    same(rate(&w), 0.0);
+    pm::resync_variables(&mut w);
+    assert!(db(&config).get_double(KEY).is_none());
+
+    db(&config).add_double(KEY, 0.0, None);
+    same(rate(&start(&config, none())), 0.0);
+    assert!(db(&config).get_double(KEY).is_none(), "the default again");
+
+    db(&config).add_double(KEY, 2.5, None);
+    same(rate(&start(&config, none())), 2.5);
+
+    same(rate(&start(&fresh(), Properties::default())), 0.04);
+    let whole = Properties {
+        long: [(KEY.to_owned(), 0)].into(),
+        ..Properties::default()
+    };
+    same(rate(&start(&fresh(), whole)), 0.04);
+}
+
 /// Divergence: V550, V-only-changed-settings-are-stored
 /// A new shard starts with the own-position heartbeat on and stores nothing; a shard an older
 /// release stored its old default (off) in starts with it on too, and its row, now the default, is
@@ -514,23 +563,23 @@ fn a_launch_world_has_no_first_login_welcome_unless_the_operator_writes_one() {
 
 /// Divergence: V496
 #[test]
-fn a_launch_account_holds_five_characters_unless_the_operator_says_otherwise() {
+fn an_account_holds_eleven_characters_in_every_era_unless_the_operator_says_otherwise() {
     let limit = |w: &World| pm::get_long(w, "max_chars_per_account", 0, true).item;
-    let launch = |config: &ShardConfigHandle| {
+    let of = |era: EraId, config: &ShardConfigHandle| {
         let mut w = world_at(1000);
-        w.era = empyrean_common::era::EraId::Launch.rules();
+        w.era = era.rules();
         pm::install_shard_config(&mut w, config.clone());
         pm::initialize(&mut w, true);
         w
     };
+    let launch = |config: &ShardConfigHandle| of(EraId::Launch, config);
 
-    let w = launch(&shard_config_handle(Box::new(MemShard::new())));
-    assert_eq!(limit(&w), 5, "the era's own");
-    pm::apply_configured_character_limit(&w, None);
-    assert_eq!(limit(&w), 5, "no setting leaves it");
-
-    let other = started(&shard_config_handle(Box::new(MemShard::new())));
-    assert_eq!(limit(&other), 11, "other eras keep ACE's");
+    for era in EraId::ALL {
+        let w = of(era, &shard_config_handle(Box::new(MemShard::new())));
+        assert_eq!(limit(&w), 11, "{era:?}");
+        pm::apply_configured_character_limit(&w, None);
+        assert_eq!(limit(&w), 11, "{era:?}: no setting leaves it");
+    }
 
     let config = shard_config_handle(Box::new(MemShard::new()));
     db(&config).add_long("max_chars_per_account", 8, None);

@@ -1,7 +1,6 @@
 //! Vectors: fixtures/vectors/spellcasting/
 //! Player cast flow (Player_Magic, Player_Spells, MagicState) and SpellProjectile follow ACE.
 //! Fixture: ACE vectors and explicit expected values, synthetic dats, isolated world state.
-//! Divergence: V403
 
 use empyrean_common::era::EraExt as _;
 use std::collections::BTreeMap;
@@ -3115,82 +3114,15 @@ mod mana_and_cast_records {
     }
 }
 
-/// Divergence: V403
-/// The same bolt, with the same draws, does half its base damage from a creature (not a player)
-/// in an era whose creature projectiles are halved, and the same from a player.
-#[test]
-fn an_era_halves_a_creatures_war_projectile() {
-    let mut h = H::new();
-    h.player(100.0, 100.0);
-    h.target(100.0, 110.0);
-    h.w.objects
-        .get_mut(PLAYER)
-        .unwrap()
-        .set_spell_components_required(false);
-    let _ = take_local();
-    player_magic::handle_action_cast_targeted_spell(
-        &mut h.w,
-        PLAYER,
-        MONSTER.full(),
-        FLAME_BOLT,
-        None,
-    );
-    let projectile = |w: &World| {
-        let lb = w
-            .landblock_manager
-            .landblocks
-            .get(LandblockId::new(LB | 0xFFFF))
-            .expect("the landblock");
-        lb.get_all_world_objects_for_diagnostics()
-            .into_iter()
-            .find(|&g| {
-                w.objects
-                    .get(g)
-                    .is_some_and(WorldObject::is_spell_projectile)
-            })
-    };
-    assert!(h.run_until(1.0, |h| projectile(&h.w).is_some()));
-    let sp = projectile(&h.w).unwrap();
-
-    let hit = |w: &mut World, source: ObjectGuid, target: ObjectGuid, seed: u64| {
-        ThreadSafeRandom::seed(seed);
-        let (mut critical, mut defended, mut overpower) = (false, false, false);
-        spell_projectile::calculate_damage(
-            w,
-            sp,
-            Some(source),
-            target,
-            &mut critical,
-            &mut defended,
-            &mut overpower,
-        )
-        .map(|d| (d, critical))
-    };
-    let mut halved = 0;
-    for seed in 1..40u64 {
-        let eor_creature = hit(&mut h.w, MONSTER, PLAYER, seed);
-        let eor_player = hit(&mut h.w, PLAYER, MONSTER, seed);
-        h.w.era = empyrean_common::era::EraId::Infiltration.rules();
-        let old_creature = hit(&mut h.w, MONSTER, PLAYER, seed);
-        let old_player = hit(&mut h.w, PLAYER, MONSTER, seed);
-        h.w.era = empyrean_common::era::EraId::Eor.rules();
-        assert_eq!(old_player, eor_player, "a player's bolt is unchanged");
-        if let (Some((eor, false)), Some((old, false))) = (eor_creature, old_creature) {
-            assert!(old < eor && old >= eor * 0.4, "seed {seed}: {old} of {eor}");
-            halved += 1;
-        }
-    }
-    assert!(halved > 0, "some creature bolt landed without a critical");
-}
-
 mod launch_projectiles {
     //! Divergence: V464
     //! Synthetic War, Life and Void projectiles with fixed base damage and forced critical odds.
     //! The production damage path runs for players and monsters without physics or live traffic.
     use super::*;
-    use empyrean_common::era::EraId;
+    use empyrean_common::era::{EraId, EraRules, MagicCriticals};
     use empyrean_content::WorldDatabase as _;
     use empyrean_world::world_objects::world_object::ProjectileLinks;
+    use empyrean_world::world_objects::world_object_weapon::{self, SkillOf};
 
     const PROJECTILE: ObjectGuid = ObjectGuid::new(0x7000_0040);
     const WAND: ObjectGuid = ObjectGuid::new(0x7000_0041);
@@ -3309,16 +3241,9 @@ mod launch_projectiles {
             let mut h = fixture(school, true);
             for player in [true, false] {
                 assert_eq!(hit(&mut h, EraId::Launch, player), (40.0, false, false));
-                assert_eq!(hit(&mut h, EraId::Eor, player), (60.0, true, false));
-                let older = if !player && school == MagicSchool::WarMagic {
-                    40.0
-                } else {
-                    60.0
-                };
-                assert_eq!(
-                    hit(&mut h, EraId::Infiltration, player),
-                    (older, true, false)
-                );
+                for era in [EraId::Eor, EraId::Infiltration] {
+                    assert_eq!(hit(&mut h, era, player), (60.0, true, false));
+                }
             }
         }
     }
@@ -3334,12 +3259,8 @@ mod launch_projectiles {
             for era in [EraId::Eor, EraId::Infiltration] {
                 assert_eq!(hit(&mut h, era, true), (40.0 + bonus, false, false));
             }
-            for (era, base) in [
-                (EraId::Launch, 40.0),
-                (EraId::Eor, 40.0),
-                (EraId::Infiltration, 20.0),
-            ] {
-                assert_eq!(hit(&mut h, era, false), (base, false, false));
+            for era in [EraId::Launch, EraId::Eor, EraId::Infiltration] {
+                assert_eq!(hit(&mut h, era, false), (40.0, false, false));
             }
         }
     }
@@ -3351,14 +3272,244 @@ mod launch_projectiles {
         power(&mut h, current - 100);
         for era in [EraId::Launch, EraId::Eor, EraId::Infiltration] {
             assert_eq!(hit(&mut h, era, true), (64.0, true, false));
+            assert_eq!(hit(&mut h, era, false), (60.0, true, false));
         }
-        for (era, damage) in [
-            (EraId::Launch, 60.0),
-            (EraId::Eor, 60.0),
-            (EraId::Infiltration, 40.0),
+    }
+
+    /// The rules a world plays with `criticals` on, over the end of retail's.
+    fn with_criticals(criticals: MagicCriticals) -> &'static EraRules {
+        let mut rules = *EraId::Eor.rules();
+        rules.formulas.magic_criticals = criticals;
+        Box::leak(Box::new(rules))
+    }
+
+    /// Divergence: V-magic-criticals-by-month
+    /// A critical hit of a spell that does 40 to 80 adds 20 before July 2004, half the least; from
+    /// then on 40, half the most, except against another player.
+    #[test]
+    fn a_war_spells_critical_adds_half_its_least_damage_until_july_2004() {
+        let mut h = fixture(MagicSchool::WarMagic, true);
+        let spell = spell_projectile::fields_mut(&mut h.w, PROJECTILE);
+        let db = Arc::make_mut(spell.spell.as_mut().unwrap().spell.as_mut().unwrap());
+        db.variance = Some(40);
+        let mut bonus = |criticals| {
+            h.w.era = with_criticals(criticals);
+            let mut damage = |chance: f64| {
+                h.w.objects
+                    .get_mut(WAND)
+                    .unwrap()
+                    .set_property(PropertyFloat::CriticalFrequency, chance);
+                ThreadSafeRandom::seed(7);
+                let (mut critical, mut defended, mut overpower) = (false, false, false);
+                spell_projectile::calculate_damage(
+                    &mut h.w,
+                    PROJECTILE,
+                    Some(PLAYER),
+                    MONSTER,
+                    &mut critical,
+                    &mut defended,
+                    &mut overpower,
+                )
+                .expect("a hit")
+            };
+            damage(1.0) - damage(0.0)
+        };
+        assert_eq!(bonus(MagicCriticals::TwoPercent), 20.0);
+        assert_eq!(bonus(MagicCriticals::FivePercent), 20.0);
+        assert_eq!(bonus(MagicCriticals::EndOfRetail), 40.0);
+    }
+
+    /// Divergence: V-early-spells-without-slayer
+    /// A wand made to slay the target's kind doubles a spell's damage, and adds nothing to it before
+    /// August 2002.
+    #[test]
+    fn a_world_can_leave_the_slayer_bonus_out_of_spells() {
+        let mut h = fixture(MagicSchool::WarMagic, false);
+        let kind = h.w.objects.get(MONSTER).unwrap().creature_type();
+        let kind = kind.unwrap_or(empyrean_entity::enums::CreatureType::Drudge);
+        h.w.objects
+            .get_mut(MONSTER)
+            .unwrap()
+            .set_property(PropertyInt::CreatureType, kind.0.cast_signed());
+        let wand = h.w.objects.get_mut(WAND).unwrap();
+        wand.set_property(PropertyInt::SlayerCreatureType, kind.0.cast_signed());
+        wand.set_property(PropertyFloat::SlayerDamageBonus, 2.0);
+        let mut damage = |without| {
+            let mut rules = *EraId::Eor.rules();
+            rules.formulas.spells_miss_slayer_bonus = without;
+            h.w.era = Box::leak(Box::new(rules));
+            ThreadSafeRandom::seed(7);
+            let (mut critical, mut defended, mut overpower) = (false, false, false);
+            spell_projectile::calculate_damage(
+                &mut h.w,
+                PROJECTILE,
+                Some(PLAYER),
+                MONSTER,
+                &mut critical,
+                &mut defended,
+                &mut overpower,
+            )
+            .expect("a hit")
+        };
+        let (with, without) = (damage(false), damage(true));
+        assert!(without > 0.0);
+        assert_eq!(with, without * 2.0);
+    }
+
+    /// Divergence: V-early-resisted-spells-train
+    /// A spell the target resists trains its caster's skill before March 2000, whether it flies to
+    /// the target or not. Since then only one that lands does.
+    #[test]
+    fn a_world_can_train_the_caster_of_a_resisted_spell() {
+        use empyrean_entity::enums::SpellFlags;
+        use empyrean_world::world_objects::player_magic;
+        for trains in [false, true] {
+            for flies in [false, true] {
+                let mut h = if flies {
+                    fixture(MagicSchool::WarMagic, false)
+                } else {
+                    let mut h = H::new();
+                    h.player(100.0, 100.0);
+                    h.target(100.0, 110.0);
+                    h
+                };
+                let mut rules = *EraId::Eor.rules();
+                rules.formulas.resisted_spells_train = trains;
+                h.w.era = Box::leak(Box::new(rules));
+                h.set_skill(Skill::WarMagic, 50);
+                h.set_skill(Skill::LifeMagic, 50);
+                let monster = h.w.objects.get_mut(MONSTER).unwrap();
+                monster.biota.properties_skill = Some(DotNetDict::from_iter([(
+                    Skill::MagicDefense,
+                    PropertiesSkill {
+                        init_level: 1000,
+                        sac: SkillAdvancementClass::Trained,
+                        ..PropertiesSkill::default()
+                    },
+                )]));
+                ThreadSafeRandom::seed(7);
+                let school = if flies {
+                    let spell = spell_projectile::fields_mut(&mut h.w, PROJECTILE);
+                    let base = spell.spell.as_mut().unwrap().spell_base.as_mut().unwrap();
+                    base.bitfield = SpellFlags::Resistable.0.cast_unsigned();
+                    base.power = 1;
+                    let (mut critical, mut defended, mut overpower) = (false, false, false);
+                    let damage = spell_projectile::calculate_damage(
+                        &mut h.w,
+                        PROJECTILE,
+                        Some(PLAYER),
+                        MONSTER,
+                        &mut critical,
+                        &mut defended,
+                        &mut overpower,
+                    );
+                    assert_eq!(damage, None, "resisted");
+                    Skill::WarMagic
+                } else {
+                    let mut spell = Spell::new(&h.w, DRAIN_HEALTH, true);
+                    let base = spell.spell_base.as_mut().unwrap();
+                    base.bitfield = SpellFlags::Resistable.0.cast_unsigned();
+                    let formula = spell.formula.as_mut().unwrap();
+                    formula.get_player_formula(&h.w, PLAYER);
+                    let pos = phys_ext::position(&h.w, h.o(PLAYER).phys.unwrap()).unwrap();
+                    player_magic::fields_mut(&mut h.w, PLAYER).start_pos = Some(pos);
+                    player_magic::do_cast_spell_inner(
+                        &mut h.w,
+                        PLAYER,
+                        &spell,
+                        None,
+                        5,
+                        Some(MONSTER),
+                        CastingPreCheckStatus::Success,
+                        false,
+                    );
+                    Skill::LifeMagic
+                };
+                let skills = h.o(PLAYER).biota.properties_skill.as_ref().unwrap();
+                let used = skills.get(&school).unwrap().last_used_time > 0.0;
+                assert_eq!(used, trains, "flies {flies}");
+            }
+        }
+    }
+
+    /// Divergence: V-magic-criticals-by-month
+    /// With nothing to raise it, 2 spells in 100 are critical hits in August 2002, and 5 from November.
+    #[test]
+    fn a_bare_spells_critical_chance_is_2_percent_then_5() {
+        let mut h = fixture(MagicSchool::WarMagic, false);
+        for (criticals, chance) in [
+            (MagicCriticals::TwoPercent, 0.02),
+            (MagicCriticals::FivePercent, 0.05),
+            (MagicCriticals::EndOfRetail, 0.05),
         ] {
-            assert_eq!(hit(&mut h, era, false), (damage, true, false));
+            h.w.era = with_criticals(criticals);
+            let bare = world_object_weapon::get_weapon_magic_crit_frequency(
+                &mut h.w, None, PLAYER, None, MONSTER,
+            );
+            assert_eq!(bare, chance);
         }
+    }
+
+    /// Divergence: V-magic-criticals-by-month
+    /// Before July 2004 a caster's imbues grow in a straight line from 150 base skill to 400:
+    /// Critical Strike from the bare chance to 25%, Crippling Blow from once to twice what a
+    /// critical adds, a rend from nothing to its cap. A melee weapon's are ACE's throughout.
+    #[test]
+    fn a_casters_imbues_grow_from_150_skill_to_400_until_july_2004() {
+        let mut h = fixture(MagicSchool::WarMagic, false);
+        for (base, strike, blow, rend) in [
+            (149, 0.05, 1.0, 1.0),
+            (150, 0.05, 1.0, 1.0),
+            (275, 0.15, 1.5, 1.75),
+            (400, 0.25, 2.0, 2.5),
+            (500, 0.25, 2.0, 2.5),
+        ] {
+            h.set_skill(Skill::WarMagic, base);
+            let war = SkillOf::get(&mut h.w, PLAYER, Skill::WarMagic);
+            assert_eq!(war.base(&h.w), base);
+            let war = Some(war);
+            h.w.era = with_criticals(MagicCriticals::FivePercent);
+            let close = |got: f32, want: f32| assert!((got - want).abs() < 1e-5, "{base}: {got}");
+            for pvp in [false, true] {
+                close(
+                    world_object_weapon::get_critical_strike_mod(&h.w, war, pvp),
+                    strike,
+                );
+            }
+            close(world_object_weapon::get_crippling_blow_mod(&h.w, war), blow);
+            close(world_object_weapon::get_rending_mod(&h.w, war), rend);
+        }
+        h.set_skill(Skill::Sword, 400);
+        let sword = Some(SkillOf::get(&mut h.w, PLAYER, Skill::Sword));
+        assert_eq!(
+            world_object_weapon::get_crippling_blow_mod(&h.w, sword),
+            6.0
+        );
+        assert_eq!(
+            world_object_weapon::get_critical_strike_mod(&h.w, sword, false),
+            0.5
+        );
+    }
+
+    /// Divergence: V-skill-bonus-of-damage-rolled
+    /// A caster 100 skill over a spell's difficulty does a tenth more: of what the spell rolled
+    /// through February 2005, of the spell's least at the end of retail.
+    #[test]
+    fn the_war_skill_bonus_is_a_share_of_the_damage_rolled_through_february_2005() {
+        let mut h = fixture(MagicSchool::WarMagic, false);
+        let current = skill(&mut h, MagicSchool::WarMagic);
+        let spell = spell_projectile::fields_mut(&mut h.w, PROJECTILE);
+        let db = Arc::make_mut(spell.spell.as_mut().unwrap().spell.as_mut().unwrap());
+        db.variance = Some(60);
+        power(&mut h, i32::MAX.cast_unsigned());
+        let rolled = hit(&mut h, EraId::Eor, true).0;
+        assert!(rolled > 40.0, "a roll over the least tells the two apart");
+        power(&mut h, current - 100);
+        assert_eq!(hit(&mut h, EraId::Eor, true).0, rolled + 4.0);
+        assert_eq!(
+            hit(&mut h, EraId::Infiltration, true).0,
+            rolled + rolled * 0.1
+        );
     }
 
     #[test]

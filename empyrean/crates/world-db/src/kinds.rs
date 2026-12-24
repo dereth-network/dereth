@@ -1629,6 +1629,24 @@ impl Names {
     }
 }
 
+/// Translate just the names in a world's starting kit. A shared item has no heritage field.
+fn starter_names(row: &mut serde_json::Map<String, serde_json::Value>, write: bool) -> R<()> {
+    if let Some(serde_json::Value::Array(items)) = row.get_mut("starter_items") {
+        for (field, names) in [("skill", Names::skills()), ("heritage", Names::heritages())] {
+            for item in &mut *items {
+                if let Some(v) = item.get_mut(field) {
+                    *v = if write {
+                        names.name(v.as_u64().ok_or("missing starter item id")?)
+                    } else {
+                        names.id(v)?.into()
+                    };
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The world's rules as their row: skills and heritages by name, every property in one table.
 pub fn rules_row(r: &WorldRules) -> R<Row> {
     Ok(json_row(&rules_json(r)?))
@@ -1638,6 +1656,7 @@ pub fn rules_row(r: &WorldRules) -> R<Row> {
 pub fn rules_json(r: &WorldRules) -> R<serde_json::Map<String, serde_json::Value>> {
     let mut v = serde_json::to_value(r).map_err(|e| e.to_string())?;
     let m = v.as_object_mut().ok_or("the rules are not a table")?;
+    starter_names(m, true)?;
     for (key, names) in [
         ("creation_skills", Names::skills()),
         ("training_skills", Names::skills()),
@@ -1674,6 +1693,7 @@ pub fn rules_of(t: &Table) -> R<WorldRules> {
     let mut v = toml_json(&Value::Table(t.clone()));
     let m = v.as_object_mut().ok_or("the rules are not a table")?;
     m.remove("prov");
+    starter_names(m, false)?;
     for (key, names) in [
         ("creation_skills", Names::skills()),
         ("training_skills", Names::skills()),
@@ -1685,15 +1705,16 @@ pub fn rules_of(t: &Table) -> R<WorldRules> {
         }
     }
     if let Some(serde_json::Value::Object(flat)) = m.remove("properties") {
-        let mut p = serde_json::json!({ "bool": {}, "long": {}, "string": {} });
+        let mut p = serde_json::json!({ "bool": {}, "long": {}, "double": {}, "string": {} });
         for (k, x) in flat {
             let kind = match &x {
                 serde_json::Value::Bool(_) => "bool",
                 serde_json::Value::Number(n) if n.is_i64() => "long",
+                serde_json::Value::Number(n) if n.is_f64() => "double",
                 serde_json::Value::String(_) => "string",
                 _ => {
                     return Err(format!(
-                        "property {k} is a switch, a whole number or text, not {x}"
+                        "property {k} is a switch, a number or text, not {x}"
                     ))
                 }
             };

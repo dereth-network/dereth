@@ -289,6 +289,15 @@ pub struct PalShift {
     pub textures: Vec<PalShiftTexture>,
 }
 
+/// What an id a region's land surface gives a terrain type is, for [`Region::map_classic_terrain`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TerrainEntry {
+    /// The palette `texture` is shifted to ([`PalShift`]).
+    Palette { texture: DataId },
+    /// The terrain type's own texture ([`TexMerge`]).
+    Texture,
+}
+
 /// `LandSurf`.
 ///
 /// `type == 0` is texture merging, the only kind from Throne of Destiny on; `type == 1` is the
@@ -369,6 +378,36 @@ impl Decode for Region {
     }
 }
 
+impl Region {
+    /// Copy a classic region, changing only the ids that draw its terrain types, as `map` says.
+    /// It receives what the id is, the terrain type and the current id, for each entry of the
+    /// region's land surface.
+    /// Preserve even the original string encodings and padding.
+    ///
+    /// # Errors
+    /// A malformed record or a different record id.
+    pub fn map_classic_terrain(
+        id: DataId,
+        bytes: &[u8],
+        mut map: impl FnMut(TerrainEntry, u32, DataId) -> DataId,
+    ) -> Result<Vec<u8>, AssetError> {
+        let mut c = Cursor::new(bytes);
+        let mut out = bytes.to_vec();
+        let region = read_region(
+            &mut c,
+            ContainerEra::Classic,
+            false,
+            &mut |at, entry, terrain, old| {
+                let new = map(entry, terrain, old);
+                out[at..at + 4].copy_from_slice(&new.raw().to_le_bytes());
+            },
+        )?;
+        c.expect_end()?;
+        crate::check_id_echo(id, region.id)?;
+        Ok(out)
+    }
+}
+
 /// Where a region record's `parts_mask` word lies in its bytes, past the name and the calendar,
 /// whose lengths vary. `None` when the bytes end before it.
 #[must_use]
@@ -391,6 +430,15 @@ fn decode_region(
     era: ContainerEra,
     sky_particles: bool,
 ) -> Result<Region, AssetError> {
+    read_region(c, era, sky_particles, &mut |_, _, _, _| {})
+}
+
+fn read_region(
+    c: &mut Cursor<'_>,
+    era: ContainerEra,
+    sky_particles: bool,
+    terrain: &mut dyn FnMut(usize, TerrainEntry, u32, DataId),
+) -> Result<Region, AssetError> {
     let id = c.data_id()?;
     let region_number = c.u32()?;
     let version = c.u32()?;
@@ -410,7 +458,7 @@ fn decode_region(
 
     let terrain_types = read_terrain_types(c)?;
 
-    let mut land_surf = read_land_surface(c, era)?;
+    let mut land_surf = read_land_surface(c, era, terrain)?;
     if let Some(tm) = &mut land_surf.tex_merge {
         tm.roads_across_cells = parts_mask & ROADS_ACROSS_CELLS != 0;
     }
@@ -623,7 +671,11 @@ fn read_terrain_types(c: &mut Cursor<'_>) -> Result<Vec<TerrainType>, AssetError
     Ok(terrain_types)
 }
 
-fn read_land_surface(c: &mut Cursor<'_>, era: ContainerEra) -> Result<LandSurf, AssetError> {
+fn read_land_surface(
+    c: &mut Cursor<'_>,
+    era: ContainerEra,
+    visit: &mut dyn FnMut(usize, TerrainEntry, u32, DataId),
+) -> Result<LandSurf, AssetError> {
     let pre_tod = era == ContainerEra::Classic;
     let surf_type = c.u32()?;
     let tex_merge = if surf_type == 0 {
@@ -642,9 +694,13 @@ fn read_land_surface(c: &mut Cursor<'_>, era: ContainerEra) -> Result<LandSurf, 
         let road_maps = code_tex(c)?;
         let n = c.u32()? as usize;
         let terrain_desc = read_n(c, n, |c| {
+            let terrain_type = c.u32()?;
+            let at = c.position();
+            let tex_gid = c.data_id()?;
+            visit(at, TerrainEntry::Texture, terrain_type, tex_gid);
             Ok(TerrainDesc {
-                terrain_type: c.u32()?,
-                tex_gid: c.data_id()?,
+                terrain_type,
+                tex_gid,
                 tex_tiling: c.u32()?,
                 max_vert_bright: c.u32()?,
                 min_vert_bright: c.u32()?,
@@ -688,7 +744,13 @@ fn read_land_surface(c: &mut Cursor<'_>, era: ContainerEra) -> Result<LandSurf, 
                     })
                 })?;
                 let t = c.u32()? as usize;
-                let terrain_palettes = read_n(c, t, |c| Ok((c.u32()?, c.data_id()?)))?;
+                let terrain_palettes = read_n(c, t, |c| {
+                    let terrain = c.u32()?;
+                    let at = c.position();
+                    let id = c.data_id()?;
+                    visit(at, TerrainEntry::Palette { texture: tex_gid }, terrain, id);
+                    Ok((terrain, id))
+                })?;
                 Ok(PalShiftTexture {
                     tex_gid,
                     sub_palettes,

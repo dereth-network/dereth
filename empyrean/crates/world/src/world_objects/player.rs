@@ -1624,6 +1624,10 @@ pub fn release_logged_off_player(w: &mut crate::World, this: empyrean_entity::Ob
         offline.biota = biota;
         offline.changes_detected = true;
     }
+    let unmigrated = player_data_mut(w, this).and_then(|p| p.player_database.unmigrated.take());
+    if let Some(before) = unmigrated {
+        crate::world_objects::player_migrations::put_back(w, this, *before);
+    }
 
     let mut guids = crate::world_objects::player_database::player_get_all_possessions(w, this);
     guids.push(this);

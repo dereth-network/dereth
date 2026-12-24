@@ -893,76 +893,12 @@ impl WeenieSQLWriter {
                 );
             }
 
-            let mut stat_label = String::new();
-            if let Some(stat) = a.stat {
-                match EmoteType(a.r#type.cs_cast()) {
-                    EmoteType::AwardLevelProportionalSkillXP
-                    | EmoteType::AwardSkillPoints
-                    | EmoteType::AwardSkillXP
-                    | EmoteType::InqSkillStat
-                    | EmoteType::InqRawSkillStat
-                    | EmoteType::InqSkillTrained
-                    | EmoteType::InqSkillSpecialized
-                    | EmoteType::UntrainSkill => {
-                        stat_label = format!(" /* Skill.{} */", Skill(stat).to_dotnet_string());
-                    }
-
-                    EmoteType::DecrementIntStat
-                    | EmoteType::IncrementIntStat
-                    | EmoteType::InqIntStat
-                    | EmoteType::SetIntStat => {
-                        stat_label = format!(
-                            " /* PropertyInt.{} */",
-                            PropertyInt(stat.cs_cast()).to_dotnet_string()
-                        );
-                    }
-
-                    EmoteType::InqAttributeStat | EmoteType::InqRawAttributeStat => {
-                        stat_label = format!(
-                            " /* PropertyAttribute.{} */",
-                            PropertyAttribute(stat.cs_cast()).to_dotnet_string()
-                        );
-                    }
-
-                    EmoteType::InqBoolStat | EmoteType::SetBoolStat => {
-                        stat_label = format!(
-                            " /* PropertyBool.{} */",
-                            PropertyBool(stat.cs_cast()).to_dotnet_string()
-                        );
-                    }
-
-                    EmoteType::InqFloatStat | EmoteType::SetFloatStat => {
-                        stat_label = format!(
-                            " /* PropertyFloat.{} */",
-                            PropertyFloat(stat.cs_cast()).to_dotnet_string()
-                        );
-                    }
-
-                    EmoteType::InqInt64Stat | EmoteType::SetInt64Stat => {
-                        stat_label = format!(
-                            " /* PropertyInt64.{} */",
-                            PropertyInt64(stat.cs_cast()).to_dotnet_string()
-                        );
-                    }
-
-                    EmoteType::InqSecondaryAttributeStat
-                    | EmoteType::InqRawSecondaryAttributeStat => {
-                        stat_label = format!(
-                            " /* PropertyAttribute2nd.{} */",
-                            PropertyAttribute2nd(stat.cs_cast()).to_dotnet_string()
-                        );
-                    }
-
-                    EmoteType::InqStringStat => {
-                        stat_label = format!(
-                            " /* PropertyString.{} */",
-                            PropertyString(stat.cs_cast()).to_dotnet_string()
-                        );
-                    }
-
-                    _ => {}
-                }
-            }
+            let stat_label = a
+                .stat
+                .zip(EmoteType(a.r#type.cs_cast()).stat_enum())
+                .map_or_else(String::new, |(stat, e)| {
+                    format!(" /* {}.{} */", e.type_name(), e.text(stat.into()))
+                });
 
             let mut amount_label = String::new();
             if let Some(amount) = a.amount {

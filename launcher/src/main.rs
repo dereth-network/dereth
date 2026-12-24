@@ -1258,9 +1258,16 @@ fn main() {
                 };
                 let catalogue = dereth_datfetch::Catalogue::built_in();
                 let net = downloads::Https::new();
-                release_restore::build(&library, &sets, restore, &|id| {
-                    downloads::get_capture(&library, &catalogue, id, &net)
-                })
+                release_restore::build(
+                    &library,
+                    &sets,
+                    restore,
+                    &|id| downloads::get_capture(&library, &catalogue, id, &net),
+                    &|image| {
+                        let captures = library.join(dereth_datfetch::files::CAPTURES);
+                        dereth_datfetch::files::image(&captures, &image.url, &image.sha256, &net)
+                    },
+                )
             }));
             // New Dereth's newest release's land recipe, read at start, so the Library says when
             // the data set is to be built again.

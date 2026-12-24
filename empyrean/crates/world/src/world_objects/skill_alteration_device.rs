@@ -170,17 +170,36 @@ pub fn act_on_use(w: &mut World, this: ObjectGuid, activator: ObjectGuid, confir
                 );
             }
             SkillAlterationType::Lower => {
-                let from_to = if skill.advancement_class(object(w, player))
-                    == SkillAdvancementClass::Specialized
-                {
-                    "specialized to trained"
+                use crate::world_objects::player_skills;
+                let o = object(w, player);
+                let specialized = skill.advancement_class(o) == SkillAdvancementClass::Specialized;
+                let keep = if specialized {
+                    player_skills::free_specialization(w, o.heritage(), skill.skill)
+                        || player_skills::is_skill_specialized_via_augmentation(w, o, skill.skill).1
                 } else {
-                    "trained to untrained"
+                    !player_skills::can_untrain(w, o.heritage(), skill.skill)
                 };
-                msg += &format!(
-                    "lower your {} skill from {from_to} and refund the skill credits and experience invested in this skill.",
-                    skill.skill.to_sentence()
-                );
+                if !w.era.features.consolidated_weapon_skills && keep {
+                    let level = if specialized {
+                        "specialized"
+                    } else {
+                        "trained"
+                    };
+                    msg += &format!(
+                        "refund the experience invested in your {} skill. It will stay {level}.",
+                        skill.skill.to_sentence()
+                    );
+                } else {
+                    let from_to = if specialized {
+                        "specialized to trained"
+                    } else {
+                        "trained to untrained"
+                    };
+                    msg += &format!(
+                        "lower your {} skill from {from_to} and refund the skill credits and experience invested in this skill.",
+                        skill.skill.to_sentence()
+                    );
+                }
             }
             _ => {}
         }
@@ -242,11 +261,14 @@ pub fn verify_requirements(
                 return false;
             }
 
-            // ensure player won't exceed limit of 70 specialized credits after operation
+            // DIVERGE: V-specialization-limit. Count the entire investment,
+            // including the price of training, against this world's limit.
             let specialized_cost =
                 heritage_specialized_cost(w, player, skill.skill, skill_base.specialized_cost);
 
-            if get_total_specialized_credits(w, player).wrapping_add(specialized_cost) > 70 {
+            if get_total_specialized_credits(w, player).wrapping_add(specialized_cost)
+                > w.era.formulas.specialization_credit_limit
+            {
                 send_error_with_string(
                     w,
                     player,
@@ -358,10 +380,16 @@ pub fn alter_skill(
             if advancement_class == SkillAdvancementClass::Specialized {
                 let (specialized, player_has_augmentation) =
                     player_skills::is_skill_specialized_via_augmentation(
+                        w,
                         object(w, player),
                         skill.skill,
                     );
                 let specialized_via_augmentation = specialized && player_has_augmentation;
+                let free = player_skills::free_specialization(
+                    w,
+                    object(w, player).heritage(),
+                    skill.skill,
+                );
 
                 if player_skills::unspecialize_skill(
                     w,
@@ -371,6 +399,8 @@ pub fn alter_skill(
                 ) {
                     let msg = if specialized_via_augmentation {
                         WeenieErrorWithString::YouSucceededRecoveringXPFromSkill_AugmentationNotUntrainable
+                    } else if free {
+                        WeenieErrorWithString::CannotUntrain_SkillButRecoveredXP
                     } else {
                         WeenieErrorWithString::YouHaveSucceededUnspecializing_Skill
                     };
@@ -381,7 +411,8 @@ pub fn alter_skill(
             // in the case of skills which can't be untrained,
             // keep trained, but recover the xp spent
             else if advancement_class == SkillAdvancementClass::Trained {
-                let untrainable = player_skills::is_skill_untrainable(skill.skill);
+                let untrainable =
+                    player_skills::can_untrain(w, object(w, player).heritage(), skill.skill);
 
                 if player_skills::untrain_skill(w, player, skill.skill, skill_base.trained_cost) {
                     let msg = if untrainable {
@@ -406,16 +437,9 @@ fn get_total_specialized_credits(w: &World, player: ObjectGuid) -> i32 {
     let skills: Vec<(Skill, CreatureSkill)> = o.skills().iter().map(|(k, v)| (*k, *v)).collect();
     for (key, value) in skills {
         if value.advancement_class(o) == SkillAdvancementClass::Specialized {
-            match key {
-                // exclude None/Undef skill
-                Skill::None
-                // exclude aug specs
-                | Skill::ArmorTinkering
-                | Skill::ItemTinkering
-                | Skill::MagicItemTinkering
-                | Skill::WeaponTinkering
-                | Skill::Salvaging => continue,
-                _ => {}
+            if key == Skill::None || crate::world_objects::player_skills::augmentation_skill(w, key)
+            {
+                continue;
             }
 
             let skill = skill_base(w, key);

@@ -1437,3 +1437,82 @@ fn a_thing_the_client_could_not_put_in_the_world_is_not_on_the_radar() {
     assert!(shown(OPEN), "the portal in the world is on the radar");
     assert!(!shown(WALLED), "the portal in no cell is on the radar");
 }
+
+/// Behaviour: radar.filter.an-early-world-leaves-out-monsters-that-stand-still
+/// On a world from before March 2002 a monster is on the radar only while it moves. Players, people
+/// and things are on it standing still.
+#[test]
+fn an_early_worlds_radar_leaves_out_the_monsters_that_stand_still() {
+    use dereth_client_contract::radar::{bitfield, radar_enum, showable};
+    let entry = |id: u32, creature: bool, bits: u32| RadarEntry {
+        id: ObjectId(id),
+        in_world: true,
+        radar_enum: radar_enum::SHOW_ALWAYS,
+        is_attackable: creature,
+        is_player: bits & bitfield::PLAYER != 0,
+        bitfield: bits,
+        ..Default::default()
+    };
+    let mut hud = Hud::new();
+    hud.radar = vec![
+        entry(1, true, bitfield::ATTACKABLE),
+        entry(2, true, bitfield::ATTACKABLE),
+        entry(3, true, bitfield::ATTACKABLE | bitfield::PLAYER),
+        entry(4, true, 0),
+        entry(5, false, 0),
+    ];
+    hud.leave_out_still_monsters(|id| id == ObjectId(2));
+    let shown: Vec<u32> = hud
+        .radar
+        .iter()
+        .filter(|e| showable(e))
+        .map(|e| e.id.0)
+        .collect();
+    assert_eq!(shown, [2, 3, 4, 5]);
+}
+
+/// Behaviour: radar.filter.an-early-world-leaves-out-monsters-that-stand-still
+/// Every era a server can name has still monsters on its radar, and so has a server that says
+/// nothing or has an older table of systems.
+#[test]
+fn a_world_that_says_nothing_of_the_radar_shows_still_monsters() {
+    use dereth_primitives::era::{EraFeatures, EraId};
+    for era in EraId::ALL {
+        assert!(era.features().still_creatures_on_radar, "{era}");
+    }
+    assert!(EraFeatures::default().still_creatures_on_radar);
+    assert!(
+        crate::interaction::Interaction::new()
+            .era_features
+            .still_creatures_on_radar
+    );
+}
+
+/// Behaviour: fellowship.panel.an-early-world-shows-an-even-part-of-the-experience
+#[test]
+fn an_early_worlds_fellowship_panel_shows_an_even_part_of_the_experience() {
+    use dereth_rules::fellowship::{Fellow, Fellowship};
+    for (bonus, percent) in [(true, 75), (false, 50)] {
+        let mut hud = Hud::new();
+        assert!(hud.era.announced_features.set("fellowship_bonus", bonus));
+        let mut world = dereth_client_model::World::new();
+        world.fellowship = Some(Fellowship {
+            members: [1, 2].map(|id| (ObjectId(id), Fellow::default())).into(),
+            share_xp: true,
+            even_xp_split: true,
+            ..Fellowship::default()
+        });
+        let view = HudView {
+            hud: &hud,
+            world: &world,
+        };
+        let shares: Vec<i32> = view
+            .fellowship()
+            .expect("a fellowship")
+            .members
+            .iter()
+            .map(|m| m.xp_percent)
+            .collect();
+        assert_eq!(shares, [percent, percent]);
+    }
+}

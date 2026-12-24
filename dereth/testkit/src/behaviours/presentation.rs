@@ -115,6 +115,23 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "presentation.era.a-picture-a-world-took-away-is-still-drawn-by-the-interface",
+        says: "Over a world whose overlay deletes pictures from the installed files, as one of an \
+               earlier month does, the interface draws a deleted picture its screens name from \
+               the installed file. A picture the overlay replaces or adds is the overlay's. The \
+               id tables by which the screens find their layouts and words keep the world's \
+               entries and get the installed file's for the keys they lack, and a deleted \
+               property of an option comes back too, so the chat options keep their labels in \
+               a month from before them. Nothing else comes back, and the world's own store \
+               still has none of them. Without an overlay the interface reads the world's \
+               files as before.",
+        since: THIS_CLIENT,
+        divergence: "CD-interface-pictures-beneath-a-world",
+        evidence: Evidence::Private("AC-EVID-LATER-SPELLS"),
+        station: "dereth-dat::cpu::container::overlay_layers::the_interface_reads_the_worlds_pictures_and_the_installed_ones_the_world_deleted",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "presentation.era.a-spell-learned-on-the-create-spell-page-brings-up-the-spells-tab",
         says: "A spell learned while the retail interface's magic window is open on its Create \
                Spell page brings up the Spells tab, where the spellbook selects the new spell, as \
@@ -234,12 +251,12 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
-        id: "presentation.era.house-recalls-follow-the-apartments",
-        says: "The house recalls follow the apartments, as on the server: a world with houses and no apartments refuses @hr, @hom and the two @house recalls and leaves them out of help, while the rest of @house and @hslist stay with the houses.",
+        id: "presentation.era.house-commands-follow-their-months",
+        says: "The house commands follow the months they came in, as on the server: a world with houses refuses the mansion recall and the list of houses for sale until it has them and leaves them out of help, while @house recall and the rest of @house stay with the houses.",
         since: THIS_CLIENT,
         divergence: "CD-era-action-availability",
         evidence: Evidence::Private("AC-EVID-ERA-UI-HOUSE-RECALLS"),
-        station: "dereth-client-model::lib::cmd::world_commands::tests::the_house_recalls_follow_the_apartments_and_the_rest_follows_the_houses",
+        station: "dereth-client-model::lib::cmd::world_commands::tests::the_house_commands_follow_the_months_they_came_in",
         tier: Tier::Cpu,
     },
     behaviour! {

@@ -11,6 +11,9 @@ mod augmentation_type;
 mod character_option;
 mod chat_message_type;
 mod damage_type;
+mod emote_type;
+mod enchantment_type_flags;
+mod enum_names;
 mod environ_change_type;
 mod faction_bits;
 mod heritage_group;
@@ -29,6 +32,7 @@ mod usable;
 
 pub use augmentation_type::aug_type_helper;
 pub use character_option::character_option_extensions;
+pub use enum_names::EnumNames;
 pub use motion_command::motion_command_helper;
 pub use movement_params::movement_params_extensions;
 pub use properties::{assessment_properties, ephemeral_properties, send_on_login_properties};

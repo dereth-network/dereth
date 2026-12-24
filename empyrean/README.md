@@ -21,6 +21,7 @@ asks, and the Dereth client's screens follow the server's list.
 
 - [SETUP.md](SETUP.md): setting up a server, running it, keeping it up to date and moving over
   from ACE.
+- [MONTHS.md](MONTHS.md): hosting any month of Asheron's Call, from launch to the last patch.
 - [DIVERGENCES.md](DIVERGENCES.md): where Empyrean deliberately differs from ACE, and why. The code
   names its rows by id: a number for the first ones (`V336`), `V-` and a short name for every later
   one. The list is generated from the table in `testkit/src/divergences.rs`.

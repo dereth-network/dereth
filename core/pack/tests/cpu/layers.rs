@@ -85,6 +85,7 @@ fn ack(n: u32, field: Option<&str>, take: Take) -> Ack {
         item: format!("class {n}"),
         field: field.map(str::to_owned),
         layer: None,
+        pack: None,
         take,
         note: None,
         at: at("drift.toml", 1),
@@ -194,17 +195,24 @@ fn a_lineage_folds_each_layer_on_the_one_before_and_a_checkpoint_takes_only_what
 /// A layer's acknowledgement gives the snapshot every drift that layer made: the field it set, the
 /// item it made that the snapshot lacks, and the item it took away that the snapshot keeps; an
 /// item's own acknowledgement still comes first, a drift another layer made is still a finding,
-/// and a layer that made none is a stale acknowledgement.
+/// and a layer that made none is a stale acknowledgement. A pack's does the same for that pack's
+/// own rows, and comes before its layer's.
 #[test]
 fn a_layers_acknowledgement_gives_the_snapshot_every_drift_that_layer_made() {
-    let layer = |id: &str| Ack {
-        item: format!("layer {id}"),
+    let whole = |layer: Option<&str>, pack: Option<&str>, take: Take| Ack {
+        item: match (layer, pack) {
+            (Some(l), _) => format!("layer {l}"),
+            (None, p) => format!("pack {}", p.unwrap_or_default()),
+        },
         field: None,
-        layer: Some(id.to_owned()),
-        take: Take::Snapshot,
+        layer: layer.map(str::to_owned),
+        pack: pack.map(str::to_owned),
+        take,
         note: None,
         at: at("drift.toml", 3),
     };
+    let layer = |id: &str| whole(Some(id), None, Take::Snapshot);
+    let pack = |name: &str, take: Take| whole(None, Some(name), take);
     let lineage = |acks: Vec<Ack>| {
         let launch = snapshot(
             "r1",
@@ -264,6 +272,24 @@ fn a_layers_acknowledgement_gives_the_snapshot_every_drift_that_layer_made() {
         .filter(|x| matches!(x, Finding::StaleAck { .. }))
         .collect();
     assert_eq!(stale.len(), 1, "{stale:?}");
+    // One pack of a layer: its own drift alone, whatever its layer's says.
+    let f = fold(lineage(vec![
+        pack("fixes", Take::Keep),
+        layer("base"),
+        pack("herd", Take::Snapshot),
+    ]));
+    assert!(f.is_clean(), "{:?}", f.errors().collect::<Vec<_>>());
+    assert_eq!(value(&f, 1, "use"), Some("fixed"));
+    assert_eq!(value(&f, 2, "name"), Some("cow"));
+    assert_eq!(names(&f), ["class 1", "class 2", "class 3"]);
+    let stale: Vec<String> = f.layers[2]
+        .findings
+        .iter()
+        .filter(|x| matches!(x, Finding::StaleAck { .. }))
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(stale.len(), 1, "{stale:?}");
+    assert!(stale[0].contains("layer base"), "{stale:?}");
 }
 
 /// The values of a folded world, item by item and field by field.
@@ -444,6 +470,72 @@ fn a_layer_s_packs_merge_field_by_field_and_conflict_only_on_one_field_set_diffe
         &[],
     );
     assert!(matches!(&m.findings[..], [Finding::Conflict(c)] if c.what == "class 1 name"));
+}
+
+#[test]
+fn a_pack_said_to_win_over_the_one_that_removes_an_item_keeps_it() {
+    let base = || {
+        let rows = [1, 2].map(|n| row(n, "a", 1, &[("name", "x"), ("use", "old")]));
+        Input::delta("base", merged(&rows, &[]))
+    };
+    let kept = [row(1, "c", 3, &[("use", "new")])];
+    let gone = [removal(1, "b", 7), removal(2, "b", 8)];
+    let over = |items: Option<Vec<Scope>>| Override {
+        pack: "c".into(),
+        over: "b".into(),
+        items,
+        at: at("w", 1),
+    };
+    let layer = |over: &[Override]| Input::delta("2000-01-p", merge_layer(&kept, &gone, over));
+    // Without a word, the removal stands.
+    assert!(names(&fold([base(), layer(&[])])).is_empty());
+    for items in [None, Some(vec![Scope::Item("class 1".into())])] {
+        let f = fold([base(), layer(&[over(items)])]);
+        assert_eq!(names(&f), ["class 1"]);
+        assert_eq!(value(&f, 1, "use"), Some("new"));
+        assert_eq!(value(&f, 1, "name"), Some("x"));
+        assert!(f.is_clean());
+        let said: Vec<String> = f.layers[1]
+            .overridden
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].starts_with("class 1"), "{said:?}");
+    }
+    // One about another item, or the other way round, keeps nothing.
+    let other = over(Some(vec![Scope::Item("class 2".into())]));
+    assert!(names(&fold([base(), layer(&[other])])).is_empty());
+    let turned = Override {
+        pack: "b".into(),
+        over: "c".into(),
+        ..over(None)
+    };
+    assert!(names(&fold([base(), layer(&[turned])])).is_empty());
+}
+
+#[test]
+fn a_removal_of_what_an_earlier_layer_took_away_does_no_harm() {
+    let take = |id: &str, pack: &str| Input::delta(id, merged(&[], &[removal(1, pack, 4)]));
+    let f = fold([
+        Input::delta("base", merged(&[row(1, "a", 1, &[("name", "x")])], &[])),
+        take("2000-01-p", "b"),
+        take("2000-02-q", "c"),
+    ]);
+    assert!(f.is_clean());
+    let said: Vec<String> = f.layers[2]
+        .findings
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        said,
+        [format!(
+            "{}: remove: 2000-01-p takes class 1 away already",
+            at("c/rows.toml", 4)
+        )]
+    );
+    assert_eq!(f.layers[2].findings[0].severity(), Severity::Report);
 }
 
 #[test]
@@ -842,7 +934,17 @@ fn a_patch_is_named_by_its_month_comes_after_the_one_before_it_and_is_dated_in_i
     bad(
         "patches/2005-02-later/drift.toml",
         "[[drift]]\nitem = \"class 1\"\nlayer = \"1999-12-thaw\"\ntake = \"snapshot\"\n",
-        "an item or a layer",
+        "an item, a layer or a pack",
+    );
+    bad(
+        "patches/2005-02-later/drift.toml",
+        "[[drift]]\npack = \"nothing\"\ntake = \"snapshot\"\n",
+        "is no pack of a layer before this checkpoint",
+    );
+    bad(
+        "patches/2005-02-later/drift.toml",
+        "[[drift]]\npack = \"thaw\"\nfield = \"use\"\ntake = \"snapshot\"\n",
+        "a pack's drift names no field",
     );
     bad(
         "patches/2005-02-later/checkpoint.toml",
@@ -1026,6 +1128,12 @@ base = 2112
 steps = [
   { whole = \"portal-1999-10-09\" },
   { records = [0x13000000, 0x050025F2], from = \"portal-2002-01-03\" },
+  { terrain_palettes = [0, 9], from = \"portal-2002-01-30\" },
+  { terrain_textures = [1, 21], from = \"portal-2002-01-30\" },
+  { add_spells = [21, 38], from = \"portal-2006-01-01\" },
+  { take_spells = [47, 48], from = \"portal-2002-06-28\" },
+  { take_sets = [84], from = \"portal-2012-03-01\" },
+  { image = 0x06006EBC, url = \"https://a.example/a.jpg\", sha256 = \"8171b799cadda13d9bace0819c97d7ada35855895fd6ff609ce2d672e4074d54\", cut = [80, 60, 640, 480], or = 0x0600610F },
 ]
 
 [cell]
@@ -1035,7 +1143,12 @@ steps = [
   { partial = \"cell-1999-10-31\" },
   { adds = \"cell-2000-02-29\" },
   { up_to = 52, held = [\"cell-2005-08-17\"] },
+  { landblocks = [0x7200, 0x7300], from = \"cell-2003-08-15\" },
 ]
+
+[local]
+base = 994
+steps = [{ layout = 0x21000001, picture = 0x06006EBC, becomes = 0x0600610E }]
 ",
     )
     .unwrap();
@@ -1056,6 +1169,33 @@ steps = [
                 ids: vec![0x1300_0000, 0x0500_25F2],
                 from: "portal-2002-01-03".into()
             },
+            RestoreStep::TerrainPalettes {
+                types: vec![0, 9],
+                from: "portal-2002-01-30".into()
+            },
+            RestoreStep::TerrainTextures {
+                types: vec![1, 21],
+                from: "portal-2002-01-30".into()
+            },
+            RestoreStep::AddSpells {
+                ids: vec![21, 38],
+                from: "portal-2006-01-01".into()
+            },
+            RestoreStep::TakeSpells {
+                ids: vec![47, 48],
+                from: "portal-2002-06-28".into()
+            },
+            RestoreStep::TakeSets {
+                ids: vec![84],
+                from: "portal-2012-03-01".into()
+            },
+            RestoreStep::Image {
+                id: 0x0600_6EBC,
+                url: "https://a.example/a.jpg".into(),
+                sha256: "8171b799cadda13d9bace0819c97d7ada35855895fd6ff609ce2d672e4074d54".into(),
+                cut: Some([80, 60, 640, 480]),
+                or: 0x0600_610F,
+            },
         ]
     );
     assert_eq!(
@@ -1071,7 +1211,19 @@ steps = [
                 iteration: 52,
                 held: vec!["cell-2005-08-17".into()]
             },
+            RestoreStep::Landblocks {
+                blocks: vec![0x7200, 0x7300],
+                from: "cell-2003-08-15".into()
+            },
         ]
+    );
+    assert_eq!(
+        r.files["local"].steps,
+        [RestoreStep::LayoutPicture {
+            layout: 0x2100_0001,
+            picture: 0x0600_6EBC,
+            becomes: 0x0600_610E
+        }]
     );
     assert_eq!(
         r.captures().into_iter().collect::<Vec<_>>(),
@@ -1079,9 +1231,14 @@ steps = [
             "cell-1999-10-09",
             "cell-1999-10-31",
             "cell-2000-02-29",
+            "cell-2003-08-15",
             "cell-2005-08-17",
             "portal-1999-10-09",
-            "portal-2002-01-03"
+            "portal-2002-01-03",
+            "portal-2002-01-30",
+            "portal-2002-06-28",
+            "portal-2006-01-01",
+            "portal-2012-03-01",
         ]
     );
 
@@ -1099,7 +1256,7 @@ steps = [
     bad("[cell]\nbase = 1\nsteps = []\n", "has no steps");
     bad(
         "[cell]\nbase = 1\nsteps = [{ whole = \"a\", adds = \"b\" }]\n",
-        "one of whole, partial, adds, up_to or records",
+        "one of whole, partial, adds, up_to",
     );
     bad(
         "[portal]\nbase = 1\nsteps = [{ records = [1] }]\n",
@@ -1112,6 +1269,125 @@ steps = [
     bad(
         "[portal]\nbase = 1\nsteps = [{ records = [], from = \"a\" }]\n",
         "names each record once",
+    );
+    let named = "8171b799cadda13d9bace0819c97d7ada35855895fd6ff609ce2d672e4074d54";
+    let image = |table: &str, id: u32, url: &str, sha256: &str, or: u32, more: &str, why: &str| {
+        let step = format!("image = {id}, url = \"{url}\", sha256 = \"{sha256}\", or = {or}{more}");
+        bad(
+            &format!("[{table}]\nbase = 1\nsteps = [{{ {step} }}]\n"),
+            why,
+        );
+    };
+    let (own, logo, url) = (0x0600_6EBC, 0x0600_610F, "https://a.example/a.jpg");
+    image(
+        "cell",
+        own,
+        url,
+        named,
+        logo,
+        "",
+        "image goes only in portal",
+    );
+    image("portal", 0x0500_0001, url, named, logo, "", "are pictures");
+    image("portal", own, url, named, 0x0500_0001, "", "are pictures");
+    image(
+        "portal",
+        own,
+        "http://a.example/a.jpg",
+        named,
+        logo,
+        "",
+        "https url",
+    );
+    image(
+        "portal",
+        own,
+        url,
+        &named.to_uppercase(),
+        logo,
+        "",
+        "lowercase hex",
+    );
+    image("portal", own, url, "../..", logo, "", "lowercase hex");
+    image("portal", own, url, named, logo, ", from = \"a\"", "no from");
+    bad(
+        "[portal]\nbase = 1\nsteps = [{ adds = \"a\", or = 1 }]\n",
+        "url, sha256, cut and or go with image",
+    );
+    for (table, step, why) in [
+        (
+            "portal",
+            "layout = 1, picture = 2, becomes = 3",
+            "layout goes only in local",
+        ),
+        (
+            "local",
+            "layout = 1, picture = 2",
+            "layout needs picture and becomes",
+        ),
+        (
+            "local",
+            "layout = 1, picture = 2, becomes = 3, from = \"a\"",
+            "and no from",
+        ),
+        (
+            "local",
+            "adds = \"a\", picture = 2",
+            "picture and becomes go with layout",
+        ),
+    ] {
+        bad(
+            &format!("[{table}]\nbase = 1\nsteps = [{{ {step} }}]\n"),
+            why,
+        );
+    }
+    for step in ["terrain_palettes", "terrain_textures"] {
+        bad(
+            &format!("[portal]\nbase = 1\nsteps = [{{ {step} = [1, 1], from = \"a\" }}]\n"),
+            &format!("{step} needs from and each terrain type once"),
+        );
+        bad(
+            &format!("[cell]\nbase = 1\nsteps = [{{ {step} = [0], from = \"a\" }}]\n"),
+            &format!("{step} goes only in portal"),
+        );
+    }
+    for step in ["add_spells", "take_spells", "take_sets"] {
+        bad(
+            &format!("[cell]\nbase = 1\nsteps = [{{ {step} = [2], from = \"a\" }}]\n"),
+            &format!("{step} goes only in portal"),
+        );
+        bad(
+            &format!("[portal]\nbase = 1\nsteps = [{{ {step} = [2, 2], from = \"a\" }}]\n"),
+            &format!("{step} needs from and distinct"),
+        );
+    }
+    for ids in ["", "1,1"] {
+        bad(
+            &format!("[cell]\nbase = 1\nsteps = [{{ landblocks = [{ids}], from = \"a\" }}]\n"),
+            "distinct landblocks",
+        );
+    }
+    bad(
+        "[portal]\nbase = 1\nsteps = [{ landblocks = [2], from = \"a\" }]\n",
+        "only in cell",
+    );
+    bad(
+        "[cell]\nbase = 1\nsteps = [{ landblocks = [2] }]\n",
+        "needs from",
+    );
+    bad(
+        "[cell]\nbase = 1\nsteps = [{ landblocks = [1], records = [2], from = \"a\" }]\n",
+        "one of",
+    );
+    for ids in ["", "0", "1,1"] {
+        bad(
+            &format!("[portal]\nbase = 1\nsteps = [{{ add_spells = [{ids}], from = \"a\" }}]\n"),
+            "distinct nonzero ids",
+        );
+    }
+    bad(
+        "[portal]\nbase = 1\nsteps = [{ add_spells = [3] }]\n",
+        "needs from",
     );
     bad(
         "[cell]\nbase = 1\nsteps = [{ adds = \"b\", removes = true }]\n",

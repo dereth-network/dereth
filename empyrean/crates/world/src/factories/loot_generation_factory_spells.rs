@@ -5,7 +5,7 @@
 //! .NET `HashSet` with no removals enumerates in insertion order, so they are `Vec`s with a
 //! membership check here.
 
-use empyrean_common::era::LootRules;
+use empyrean_common::era::{LootRules, LootTables};
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
 use empyrean_content::models::world::TreasureDeath;
 use empyrean_entity::enums::{CoverageMask, DamageType, Skill, SpellId, WieldRequirement};
@@ -163,6 +163,34 @@ pub fn spell_levels(w: &World, spell: SpellId) -> Option<Vec<SpellId>> {
     spell_level_progression::get_spell_levels(spell).map(<[SpellId]>::to_vec)
 }
 
+/// The spell has both a client definition and the world record needed to cast it.
+pub(crate) fn has_loot_spell(w: &World, id: SpellId) -> bool {
+    id != SpellId::Undef
+        && w.dats
+            .portal_dat()
+            .try_spell_table()
+            .is_some_and(|t| t.spells.contains_key(&id.0))
+        && w.content.get_cached_spell(id.0).is_some()
+}
+
+/// The rolled level, or the nearest earlier level of that family the world can use.
+/// A pack-only world can predate an entire spell family.
+#[must_use]
+pub fn loot_spell_at_level(w: &World, levels: &[SpellId], level: i32) -> Option<SpellId> {
+    let candidates = levels.get(..usize::try_from(level).ok()?)?;
+    // DIVERGE: V387, both halves of the spell must exist before it can contribute
+    // to the item's mana, skill requirements or value.
+    if w.era.loot == LootTables::PackOnly {
+        candidates
+            .iter()
+            .rev()
+            .copied()
+            .find(|&s| has_loot_spell(w, s))
+    } else {
+        candidates.last().copied()
+    }
+}
+
 /// Each spell's level-1 id to a rolled level.
 ///
 /// # Panics
@@ -191,7 +219,7 @@ fn roll_spell_levels(
             continue;
         }
 
-        final_spells.push(spell_levels[usize::try_from(spell_level - 1).expect("levels 1-8")]);
+        final_spells.extend(loot_spell_at_level(w, &spell_levels, spell_level));
     }
 
     final_spells
@@ -215,9 +243,19 @@ fn roll_enchantments(
     // test method: determine spell selection code dynamically
     // DIVERGE: V588 an item from a world's own pool entry that names a spell selection code takes
     // that code.
-    let spell_selection_code = roll
-        .spell_code
-        .unwrap_or_else(|| get_spell_selection_code_dynamic(wo, roll));
+    let spell_selection_code = roll.spell_code.unwrap_or_else(|| {
+        // DIVERGE: V387, the early leather cowl has only 20 armor. Its own
+        // selection code puts it with helmets even below the later armor cutoff.
+        if w.era.loot == LootTables::PackOnly
+            && roll.is_armor()
+            && roll.base_armor_level <= 20
+            && wo.clothing_priority() == Some(CoverageMask::Head)
+            && wo.spell_selection_code() == Some(10)
+        {
+            return 10;
+        }
+        get_spell_selection_code_dynamic(wo, roll)
+    });
 
     if spell_selection_code == 0 {
         return None;
@@ -422,8 +460,7 @@ fn roll_cantrips(
                 );
                 continue;
             }
-            final_cantrips
-                .push(cantrip_levels[usize::try_from(cantrip_level - 1).expect("levels 1-2")]);
+            final_cantrips.extend(loot_spell_at_level(w, &cantrip_levels, cantrip_level));
             continue;
         }
 
@@ -438,11 +475,9 @@ fn roll_cantrips(
             continue;
         }
 
-        final_cantrips
-            .push(cantrip_levels[usize::try_from(cantrip_level - 1).expect("levels 1-4")]);
-
-        if cantrip_level == 4 {
-            has_legendary = true;
+        if let Some(spell) = loot_spell_at_level(w, &cantrip_levels, cantrip_level) {
+            final_cantrips.push(spell);
+            has_legendary |= cantrip_level == 4 && spell == cantrip_levels[3];
         }
     }
 
@@ -556,7 +591,12 @@ fn roll_cantrip_difficulty(w: &World, cantrip_ids: &[SpellId]) -> f32 {
     for &cantrip_id in cantrip_ids {
         let cantrip_levels = spell_levels(w, cantrip_id);
 
-        let Some(cantrip_levels) = cantrip_levels.filter(|l| l.len() == 4) else {
+        let Some(cantrip_levels) = cantrip_levels.filter(|l| {
+            // Retired weapon skills have no legendary cantrip. The early rules
+            // still use the first two levels for both rolls and difficulty.
+            l.len() == 4
+                || (w.era.loot_rules == LootRules::Infiltration && matches!(l.len(), 2 | 3))
+        }) else {
             log::error!("RollCantripDifficulty({cantrip_id}) - unknown cantrip");
             continue;
         };

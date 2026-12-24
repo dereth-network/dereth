@@ -23,7 +23,8 @@ pub fn handler_available(features: &EraFeatures, handler: CommandHandler) -> boo
         H::Sepaku => !Gate::LifestoneRecall.available(features),
         H::HouseRecall => Gate::HouseRecall.available(features),
         H::MansionRecall => Gate::MansionRecall.available(features),
-        H::House | H::Hslist => features.housing,
+        H::House => features.housing,
+        H::Hslist => Gate::HouseAvailable.available(features),
         H::Corpse => features.corpse_command,
         H::Permit | H::Consent => features.corpse_permissions,
         H::Log => features.chat_log,
@@ -93,8 +94,8 @@ pub fn allegiance_command_available(features: &EraFeatures, args: &[String]) -> 
                 .is_none_or(|chat| allegiance_chat_subcommand_available(features, chat)))
 }
 
-/// Whether the world has what an `@house` subcommand (its first word) asks for: the recalls came
-/// with the apartments, the rest with the houses.
+/// Whether the world has what an `@house` subcommand (its first word) asks for: the
+/// mansion recall and the list of houses for sale came later than the houses.
 #[must_use]
 pub fn house_subcommand_available(features: &EraFeatures, sub: &str) -> bool {
     let eq = |lit: &str| sub.eq_ignore_ascii_case(lit);
@@ -102,6 +103,8 @@ pub fn house_subcommand_available(features: &EraFeatures, sub: &str) -> bool {
         Gate::HouseRecall.available(features)
     } else if eq("mansion_recall") || eq("alleg_recall") || eq("ma") {
         Gate::MansionRecall.available(features)
+    } else if eq("available") {
+        Gate::HouseAvailable.available(features)
     } else {
         true
     }
@@ -155,7 +158,7 @@ impl HelpScope {
             .into_iter()
             .filter(|sub| !allegiance_chat_subcommand_available(features, sub))
             .collect();
-        let hidden_house = ["recall", "mansion_recall", "alleg_recall"]
+        let hidden_house = ["recall", "mansion_recall", "alleg_recall", "available"]
             .into_iter()
             .filter(|sub| !house_subcommand_available(features, sub))
             .collect();
@@ -366,29 +369,33 @@ mod tests {
         assert!(!HelpScope::of(&EraFeatures::ALL, interp.entries()).hides("speaker"));
     }
 
-    /// Behaviour: presentation.era.house-recalls-follow-the-apartments
-    /// The recalls came with the apartments: a world with houses and no apartments has `@house`
-    /// and `@hslist` but no recall, by either name.
+    /// Behaviour: presentation.era.house-commands-follow-their-months
+    /// `@house recall` came with the houses; `@house mansion_recall` and the list of houses for sale
+    /// came later, and a world without them has neither, by any name.
     #[test]
-    fn the_house_recalls_follow_the_apartments_and_the_rest_follows_the_houses() {
+    fn the_house_commands_follow_the_months_they_came_in() {
         let interp = CommandInterp::new();
-        let houses_only = EraFeatures {
+        let first_houses = EraFeatures {
             apartments: false,
+            mansion_recall: false,
+            house_available: false,
             ..EraFeatures::ALL
         };
-        let scope = HelpScope::of(&houses_only, interp.entries());
-        for name in ["hr", "hom", "hor", "hoa"] {
+        let scope = HelpScope::of(&first_houses, interp.entries());
+        for name in ["hom", "hoa", "hslist"] {
             assert!(scope.hides(name), "{name}");
         }
-        for name in ["house", "hslist"] {
+        for name in ["house", "hr", "hor"] {
             assert!(!scope.hides(name), "{name}");
         }
-        for sub in ["recall", "RE", "mansion_recall", "alleg_recall", "ma"] {
-            assert!(!house_subcommand_available(&houses_only, sub), "{sub}");
+        for sub in ["mansion_recall", "alleg_recall", "ma", "available"] {
+            assert!(!house_subcommand_available(&first_houses, sub), "{sub}");
             assert!(house_subcommand_available(&EraFeatures::ALL, sub), "{sub}");
         }
-        assert!(house_subcommand_available(&houses_only, "open"));
-        assert!(scope.hides_line("@house recall - Teleports you to your house.\n"));
+        for sub in ["recall", "RE", "open"] {
+            assert!(house_subcommand_available(&first_houses, sub), "{sub}");
+        }
+        assert!(!scope.hides_line("@house recall - Teleports you to your house.\n"));
         assert!(scope.hides_line("@house mansion_recall - Teleports you.\n"));
         assert!(!scope.hides_line("@house open - Creates an open house.\n"));
         let no_houses = EraFeatures {

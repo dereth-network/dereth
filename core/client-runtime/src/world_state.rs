@@ -536,14 +536,18 @@ impl WorldState {
         )
     }
 
+    /// How the world's files number scripts and sounds; the later way before they are open.
+    fn effect_numbering(&self) -> dereth_world_data::effect_numbering::EffectNumbering {
+        self.anim_assets
+            .as_ref()
+            .map_or_else(Default::default, |a| a.effect_numbering())
+    }
+
     /// [`Self::play_script_type`] for a script the client names itself, in the later numbering: it
     /// plays the row the world's files give that script. What the server sends is played as sent.
     pub fn play_own_script(&mut self, id: ObjectId, later: u32, intensity: f32) -> bool {
-        let era = self
-            .anim_assets
-            .as_ref()
-            .map_or(dereth_primitives::ContainerEra::Modern, |a| a.store().era());
-        dereth_world_data::effect_numbering::script_in_files(era, later)
+        self.effect_numbering()
+            .script_in_files(later)
             .is_some_and(|script| self.play_script_type(id, script, intensity))
     }
 
@@ -554,11 +558,7 @@ impl WorldState {
     /// moment it enters until the unhide fades it in. Script effects the server sends keep their
     /// cell test ([`Self::play_script_type`]).
     pub fn play_hidden_script(&mut self, id: ObjectId, later: u32) -> bool {
-        let era = self
-            .anim_assets
-            .as_ref()
-            .map_or(dereth_primitives::ContainerEra::Modern, |a| a.store().era());
-        let Some(script) = dereth_world_data::effect_numbering::script_in_files(era, later) else {
+        let Some(script) = self.effect_numbering().script_in_files(later) else {
             return false;
         };
         if self.player_object == Some(id) {

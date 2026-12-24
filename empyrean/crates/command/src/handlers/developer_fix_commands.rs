@@ -824,14 +824,7 @@ pub fn handle_verify_skill_credits(
 
             if sac == SkillAdvancementClass::Specialized {
                 // these can only be speced through augs, they have >= 999 in the spec data
-                if matches!(
-                    skill,
-                    Skill::ArmorTinkering
-                        | Skill::ItemTinkering
-                        | Skill::MagicItemTinkering
-                        | Skill::WeaponTinkering
-                        | Skill::Salvaging
-                ) {
+                if player_skills::augmentation_skill(w, skill) {
                     continue;
                 }
 
@@ -860,13 +853,15 @@ pub fn handle_verify_skill_credits(
             continue;
         }
 
-        if spec_credits_spent > 70 {
+        // DIVERGE: V-specialization-limit. Use the same limit as the temples.
+        let limit = w.era.formulas.specialization_credit_limit;
+        if spec_credits_spent > limit {
             // if the player has already spent more skill credits than they should have,
             // unfortunately this situation requires a partial reset..
 
             console_write_line(&format!(
-                "{player_name} (0x{player}) has spent {spec_credits_spent} skill credits on specialization, {} over the limit of 70. To fix this situation, specialized skill reset will need to be applied{fix_str}",
-                spec_credits_spent - 70
+                "{player_name} (0x{player}) has spent {spec_credits_spent} skill credits on specialization, {} over the limit of {limit}. To fix this situation, specialized skill reset will need to be applied{fix_str}",
+                spec_credits_spent - limit
             ));
             found_issues = true;
 
@@ -956,6 +951,9 @@ fn untrain_skills(w: &mut World, player: ObjectGuid, mut target_credits: i32) {
             continue;
         };
 
+        if !player_skills::can_untrain(w, offline(w, player).heritage(), skill) {
+            continue;
+        }
         let Some(value) = biota_mut(w, player)
             .properties_skill
             .as_mut()
@@ -965,7 +963,7 @@ fn untrain_skills(w: &mut World, player: ObjectGuid, mut target_credits: i32) {
         };
         let sac = value.sac;
 
-        if sac != SkillAdvancementClass::Trained || !player_skills::is_skill_untrainable(skill) {
+        if sac != SkillAdvancementClass::Trained {
             continue;
         }
 
@@ -1000,8 +998,7 @@ fn untrain_skills(w: &mut World, player: ObjectGuid, mut target_credits: i32) {
 }
 
 // ACE: DeveloperFixCommands.UnspecializeSkills
-/// This method is only required if the player is found to be over the spec skill limit of 70
-/// credits.
+/// Used when a player exceeds the world's specialization limit.
 fn unspecialize_skills(w: &mut World, player: ObjectGuid) {
     let mut refund_xp: i64 = 0;
 
@@ -1024,6 +1021,11 @@ fn unspecialize_skills(w: &mut World, player: ObjectGuid) {
             continue;
         };
 
+        if player_skills::augmentation_skill(w, skill)
+            || player_skills::free_specialization(w, offline(w, player).heritage(), skill)
+        {
+            continue;
+        }
         let Some(value) = biota_mut(w, player)
             .properties_skill
             .as_mut()
@@ -1033,9 +1035,7 @@ fn unspecialize_skills(w: &mut World, player: ObjectGuid) {
         };
         let sac = value.sac;
 
-        if sac != SkillAdvancementClass::Specialized
-            || player_skills::AUG_SPEC_SKILLS.contains(&skill)
-        {
+        if sac != SkillAdvancementClass::Specialized {
             continue;
         }
 

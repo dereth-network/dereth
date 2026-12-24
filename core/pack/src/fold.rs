@@ -6,7 +6,8 @@
 //! differently conflict unless the layer's `[[override]]` says which wins ([`crate::conflict`]),
 //! the item named as `<item> <field>` in the report. One pack setting an item twice is the pack's
 //! to put right. A layer's `[[remove]]` rows take items away last, so an item a layer both sets
-//! and removes is gone from it.
+//! and removes is gone from it, unless an `[[override]]` says a pack that sets it wins over the
+//! one that removes it.
 //!
 //! **Across layers**, a later layer wins by order: its fields replace those below, the rest come
 //! from below. An item keeps its place where it was first set; a new one comes after; one removed
@@ -19,8 +20,8 @@
 //! takes it. Then the folded world and the snapshot are compared, and every field (or item) where
 //! they disagree is **drift**: acknowledged in the checkpoint's `drift.toml` to keep the folded
 //! world's or take the snapshot's ([`crate::lineage::Ack`]), item by item or for every drift one
-//! earlier layer made (the layer that set the folded field, or unset it or took the item away), or
-//! an error. Last, the checkpoint's own packs apply, its corrections, as a delta's do.
+//! earlier layer, or one pack of it, made (the one that set the folded field, or unset it or took the
+//! item away), or an error. Last, the checkpoint's own packs apply, its corrections, as a delta's do.
 //!
 //! **What a fold holds.** While nothing has changed the world since the last checkpoint, the
 //! world is that checkpoint's snapshot, value for value, and stands in for it: the next
@@ -33,7 +34,8 @@
 //! What a fold finds, layer by layer ([`Finding`]): conflicts, an item set twice in one pack, a
 //! removal of an item not there (a stale tombstone) and unacknowledged drift, which are errors; an
 //! acknowledgement of no drift and a change to the value already below, warnings; and an edit a
-//! later layer sets again, so it never reaches the last layer, reported.
+//! later layer sets again, so it never reaches the last layer, and a removal of what an earlier
+//! layer took away already, reported.
 //!
 //! The fold knows no game: an item is its name as reports and overrides say it
 //! ([`crate::conflict::Item`]), a field a name, and a value whatever the game's builder holds
@@ -46,7 +48,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::sync::Arc;
 
-use crate::conflict::{settle, Claim, Conflict, Item, Overridden, Override, Settled};
+use crate::conflict::{covers, settle, Claim, Conflict, Item, Overridden, Override, Settled};
 use crate::error::Loc;
 use crate::lineage::{Ack, Take};
 use crate::provenance::Provenance;
@@ -455,8 +457,9 @@ fn claimed<V: Value>(value: Option<&V>) -> String {
 }
 
 /// Merge a layer's `rows` (in load order) and `removals` field by field, two packs that set one
-/// field differently settled by `overrides`. A conflicted field takes its last row's value, so
-/// the world can still be shown; the conflict is a finding.
+/// field differently settled by `overrides`, and a pack that removes what another sets. A
+/// conflicted field takes its last row's value, so the world can still be shown; the conflict is
+/// a finding.
 #[must_use]
 pub fn merge_layer<V: Value>(
     rows: &[Row<V>],
@@ -486,12 +489,26 @@ pub fn merge_layer<V: Value>(
     let mut settled = Settled::default();
     let mut edits = Vec::new();
     let mut shared = Shared::default();
+    let mut removals = removals.to_vec();
     for name in order {
         let rows = &by[name];
         let mut item = rows[0].item.clone();
         for r in &rows[1..] {
             item.landblocks.extend(r.item.landblocks.iter().copied());
         }
+        removals.retain(|r| {
+            let wins = |w: &&&Row<V>| covers(overrides, &w.pack, &r.pack, &item).is_some();
+            let Some(w) = rows.iter().rev().find(wins).filter(|_| r.item == name) else {
+                return true;
+            };
+            settled.overridden.push(Overridden {
+                what: name.to_owned(),
+                landblocks: item.landblocks.clone(),
+                winner: Claim::new(&w.pack, &w.at, "keeps it", ""),
+                over: vec![Claim::new(&r.pack, &r.at, "removes it", "")],
+            });
+            false
+        });
         let fields: BTreeSet<&String> = rows
             .iter()
             .flat_map(|r| r.set.keys().chain(&r.unset))
@@ -547,10 +564,7 @@ pub fn merge_layer<V: Value>(
     }
     findings.extend(settled.conflicts.into_iter().map(Finding::Conflict));
     Merge {
-        change: Change {
-            edits,
-            removals: removals.to_vec(),
-        },
+        change: Change { edits, removals },
         findings,
         overridden: settled.overridden,
     }
@@ -842,6 +856,13 @@ pub enum Finding {
     },
     /// A removal of an item the layer neither has from below nor sets.
     StaleRemoval { item: String, at: Loc },
+    /// A removal of an item an earlier layer took away.
+    GoneAlready {
+        item: String,
+        at: Loc,
+        /// The layer that did.
+        since: String,
+    },
     /// Drift at a checkpoint that its `drift.toml` does not acknowledge.
     Drift(Drift),
     /// An acknowledgement of drift there is not.
@@ -877,7 +898,7 @@ impl Finding {
             | Self::StaleRemoval { .. }
             | Self::Drift(_) => Severity::Error,
             Self::StaleAck { .. } | Self::NoOp { .. } => Severity::Warning,
-            Self::Shadowed { .. } => Severity::Report,
+            Self::GoneAlready { .. } | Self::Shadowed { .. } => Severity::Report,
         }
     }
 
@@ -888,6 +909,7 @@ impl Finding {
             Self::Conflict(c) => c.claims.last().map(|c| &c.at),
             Self::SetTwice { at, .. }
             | Self::StaleRemoval { at, .. }
+            | Self::GoneAlready { at, .. }
             | Self::StaleAck { at, .. }
             | Self::NoOp { at, .. }
             | Self::Shadowed { at, .. } => Some(at),
@@ -918,6 +940,9 @@ impl fmt::Display for Finding {
                     f,
                     "{at}: remove: nothing below or in this layer sets {item}"
                 )
+            }
+            Self::GoneAlready { item, at, since } => {
+                write!(f, "{at}: remove: {since} takes {item} away already")
             }
             Self::Drift(d) => {
                 let side = |v: &Option<String>| v.clone().unwrap_or_else(|| "nothing".to_owned());
@@ -1002,16 +1027,36 @@ struct Folding<V> {
     world: Resolved<V>,
     ids: Vec<String>,
     reports: Vec<LayerReport>,
-    /// What a layer's rows took away and nothing has set since, by item: the layer that took the
-    /// item away, and each field's that unset it; the cause of a drift where the world has none.
+    /// What a layer's rows took away and nothing has set since, by item: what took the item away,
+    /// and what unset each field; the cause of a drift where the world has none.
     gone: HashMap<String, Gone>,
+}
+
+/// What made something of the world as it is: a layer, and the pack of it whose row did.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Cause {
+    layer: usize,
+    pack: String,
+}
+
+impl Cause {
+    /// The row at `origin` of layer `layer`; `None` for a snapshot, which causes no drift.
+    fn of(layer: usize, origin: &Origin) -> Option<Self> {
+        match origin {
+            Origin::Pack(r) => Some(Self {
+                layer,
+                pack: r.pack.clone(),
+            }),
+            Origin::Snapshot => None,
+        }
+    }
 }
 
 /// What layers' rows took away of one item ([`Folding::gone`]).
 #[derive(Default)]
 struct Gone {
-    item: Option<usize>,
-    fields: BTreeMap<String, usize>,
+    item: Option<Cause>,
+    fields: BTreeMap<String, Cause>,
 }
 
 impl<V: Value> Folding<V> {
@@ -1075,12 +1120,12 @@ impl<V: Value> Folding<V> {
         };
         match entry.fields.remove(field) {
             Some(old) => {
-                if matches!(origin, Origin::Pack(_)) {
+                if let Some(cause) = Cause::of(n, origin) {
                     self.gone
                         .entry(name.to_owned())
                         .or_default()
                         .fields
-                        .insert(field.to_owned(), n);
+                        .insert(field.to_owned(), cause);
                 }
                 self.shadow(name, Some(field), &old, n, origin);
             }
@@ -1101,8 +1146,8 @@ impl<V: Value> Folding<V> {
         let Some(old) = self.world.remove(name) else {
             return false;
         };
-        if matches!(by, Origin::Pack(_)) {
-            self.gone.entry(name.to_owned()).or_default().item = Some(n);
+        if let Some(cause) = Cause::of(n, by) {
+            self.gone.entry(name.to_owned()).or_default().item = Some(cause);
         }
         // One report for each layer below whose edits the removal takes away.
         let mut seen = BTreeSet::new();
@@ -1136,9 +1181,18 @@ impl<V: Value> Folding<V> {
             {
                 removed.insert(r.item);
             } else {
-                self.reports[n].findings.push(Finding::StaleRemoval {
-                    item: r.item,
-                    at: r.at,
+                let gone = self.gone.get(&r.item).and_then(|g| g.item.as_ref());
+                let since = gone.map(|c| self.ids[c.layer].clone());
+                self.reports[n].findings.push(match since {
+                    Some(since) => Finding::GoneAlready {
+                        item: r.item,
+                        at: r.at,
+                        since,
+                    },
+                    None => Finding::StaleRemoval {
+                        item: r.item,
+                        at: r.at,
+                    },
                 });
             }
         }
@@ -1223,24 +1277,32 @@ impl<V: Value> Folding<V> {
             });
         }
         let drifted = !drifts.is_empty();
-        // Each drift's causes, the layers whose rows made it, while the world is as they left it.
-        let causes: Vec<BTreeSet<usize>> = drifts.iter().map(|d| self.causes(d)).collect();
+        // Each drift's causes, whose rows made it, while the world is as they left it.
+        let causes: Vec<BTreeSet<Cause>> = drifts.iter().map(|d| self.causes(d)).collect();
         let mut used = vec![false; acks.len()];
+        let named = |a: &Ack| a.layer.is_none() && a.pack.is_none();
         for (d, causes) in drifts.into_iter().zip(causes) {
             let ack = acks
                 .iter()
                 .position(|a| {
-                    a.layer.is_none() && a.item == d.item && a.field.is_some() && a.field == d.field
+                    named(a) && a.item == d.item && a.field.is_some() && a.field == d.field
                 })
                 .or_else(|| {
                     acks.iter()
-                        .position(|a| a.layer.is_none() && a.item == d.item && a.field.is_none())
+                        .position(|a| named(a) && a.item == d.item && a.field.is_none())
+                })
+                .or_else(|| {
+                    acks.iter().position(|a| {
+                        a.pack
+                            .as_ref()
+                            .is_some_and(|p| causes.iter().any(|c| c.pack == *p))
+                    })
                 })
                 .or_else(|| {
                     acks.iter().position(|a| {
                         a.layer
                             .as_ref()
-                            .is_some_and(|l| causes.iter().any(|&c| self.ids[c] == *l))
+                            .is_some_and(|l| causes.iter().any(|c| self.ids[c.layer] == *l))
                     })
                 });
             let Some(i) = ack else {
@@ -1280,11 +1342,11 @@ impl<V: Value> Folding<V> {
         drifted
     }
 
-    /// The layers whose rows made drift `d`: the one that set the world's field, or that unset it
-    /// or took the item away where the world has none; for an item the snapshot lacks, every
-    /// layer that set a field of it.
-    fn causes(&self, d: &Drift) -> BTreeSet<usize> {
-        let by_rows = |f: &Field<V>| matches!(f.origin, Origin::Pack(_)).then_some(f.layer);
+    /// Whose rows made drift `d`: the one that set the world's field, or that unset it or took the
+    /// item away where the world has none; for an item the snapshot lacks, every one that set a
+    /// field of it.
+    fn causes(&self, d: &Drift) -> BTreeSet<Cause> {
+        let by_rows = |f: &Field<V>| Cause::of(f.layer, &f.origin);
         let gone = self.gone.get(d.item.as_str());
         match (&d.field, d.folded.is_some()) {
             (Some(field), true) => self
@@ -1296,7 +1358,7 @@ impl<V: Value> Folding<V> {
                 .collect(),
             (Some(field), false) => gone
                 .and_then(|g| g.fields.get(field))
-                .copied()
+                .cloned()
                 .into_iter()
                 .collect(),
             (None, true) => self
@@ -1304,7 +1366,7 @@ impl<V: Value> Folding<V> {
                 .get(&d.item)
                 .map(|e| e.fields.values().filter_map(by_rows).collect())
                 .unwrap_or_default(),
-            (None, false) => gone.and_then(|g| g.item).into_iter().collect(),
+            (None, false) => gone.and_then(|g| g.item.clone()).into_iter().collect(),
         }
     }
 

@@ -580,6 +580,43 @@ fn adjust_stack_updates_the_stack_its_container_and_its_root() {
 
 // ------------------------------------------------------------------ hand-derived: checks
 
+/// Divergence: V-early-thrown-weapons-without-shield
+/// Until December 2001 a thrown weapon and a shield can't be held together, whichever comes first.
+#[test]
+fn a_world_can_keep_thrown_weapons_and_shields_apart() {
+    for apart in [false, true] {
+        let mut w = world();
+        let mut rules = *w.era;
+        rules.formulas.thrown_weapons_exclude_shields = apart;
+        w.era = Box::leak(Box::new(rules));
+        let shield = spawn(&mut w, SHIELD);
+        let axe = spawn(&mut w, SWORD);
+        w.objects
+            .get_mut(axe)
+            .unwrap()
+            .set_property(PropertyInt::DefaultCombatStyle, CombatStyle::ThrownWeapon.0);
+        assert!(obj(&w, axe).is_thrown_weapon());
+        let fits = |w: &World, item, slot| {
+            pi::check_weapon_collision(w, player(), Some(item), Some(slot), None)
+        };
+        assert!(ce::try_equip_object(
+            &mut w,
+            player(),
+            shield,
+            EquipMask::Shield
+        ));
+        assert_eq!(fits(&w, axe, EquipMask::MissileWeapon), !apart);
+        assert!(ce::try_dequip_object(&mut w, player(), shield).is_some());
+        assert!(ce::try_equip_object(
+            &mut w,
+            player(),
+            axe,
+            EquipMask::MissileWeapon
+        ));
+        assert_eq!(fits(&w, shield, EquipMask::Shield), !apart);
+    }
+}
+
 /// `CheckWeaponCollision` for a new item: a shield beside a two-handed weapon or a caster, a
 /// missile launcher beside anything, a two-hander beside anything, ammo of another type.
 #[test]

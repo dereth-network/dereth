@@ -98,7 +98,22 @@ pub fn get_mutation(w: &World, filename: &str) -> Option<Arc<MutationFilter>> {
 
 /// For recipes -- mutation script id + custom filename. Cached under the id's decimal string.
 pub fn get_mutation_by_id(w: &World, mutation_id: u32) -> Option<Arc<MutationFilter>> {
-    let mutation_id_str = mutation_id.to_string();
+    // DIVERGE: V-first-tinkering-effects, the same scripts with July 2002's numbers.
+    // DIVERGE: V-moonstone-mana, the same script with the world's number.
+    let formulas = &w.era.formulas;
+    let earlier = match mutation_id {
+        MOONSTONE if formulas.moonstone_mana != ACE_MOONSTONE_MANA => {
+            Some(format!("ItemMaxMana += {}", formulas.moonstone_mana))
+        }
+        _ if formulas.first_tinkering_effects => {
+            first_tinkering_effect(mutation_id).map(str::to_owned)
+        }
+        _ => None,
+    };
+    let mutation_id_str = match &earlier {
+        Some(effect) => format!("{mutation_id} as {effect}"),
+        None => mutation_id.to_string(),
+    };
     let cache = &w.mutation_cache.t_sys_mutation_filters;
 
     if let Some(t_sys_mutation_filter) = cache
@@ -109,7 +124,17 @@ pub fn get_mutation_by_id(w: &World, mutation_id: u32) -> Option<Arc<MutationFil
         return Some(Arc::clone(t_sys_mutation_filter));
     }
 
-    let t_sys_mutation_filter = build_mutation_by_id(mutation_id).map(Arc::new);
+    let t_sys_mutation_filter = match &earlier {
+        Some(effect) => build_mutation_from(
+            &mutation_id_str,
+            read_lines(&format!(
+                "0x{mutation_id:08X} Mutation #1:\n\nTier chances: 1\n\n    - Chance: 100%:\n{effect}\n\
+                 NumTimesTinkered (>= 1 ? add : set) 1\n"
+            )),
+        ),
+        None => build_mutation_by_id(mutation_id),
+    }
+    .map(Arc::new);
 
     if let Some(filter) = &t_sys_mutation_filter {
         cache
@@ -119,6 +144,30 @@ pub fn get_mutation_by_id(w: &World, mutation_id: u32) -> Option<Arc<MutationFil
             .or_insert_with(|| Arc::clone(filter));
     }
     t_sys_mutation_filter
+}
+
+/// Moonstone's script, and what ACE's adds.
+const MOONSTONE: u32 = 0x3800_002F;
+const ACE_MOONSTONE_MANA: i32 = 500;
+
+/// Not ACE: what a tinkering script did from July to September 2002, for the ones October 2002
+/// raised. The others began as they are.
+fn first_tinkering_effect(mutation_id: u32) -> Option<&'static str> {
+    Some(match mutation_id {
+        0x3800_0012 => "ArmorModVsAcid += 0.1",
+        0x3800_0013 => "ArmorModVsBludgeon += 0.1",
+        0x3800_0014 => "ArmorModVsCold += 0.1",
+        0x3800_0015 => "ArmorModVsElectric += 0.1",
+        0x3800_0016 => "ArmorModVsFire += 0.1",
+        0x3800_0017 => "ArmorModVsPierce += 0.1",
+        0x3800_0018 => "ArmorModVsSlash += 0.1",
+        0x3800_0019 => "EncumbranceVal *= 0.9",
+        0x3800_001C => "DamageVariance -= 0.2\nDamageVariance (>= 0.0 ? add : set) 0.0",
+        0x3800_001D => "WeaponTime -= 5\nWeaponTime (>= 0 ? add : set) 0",
+        0x3800_001E => "Value *= 0.9",
+        0x3800_001F => "Value *= 1.1",
+        _ => return None,
+    })
 }
 
 /// `BuildMutation(uint mutationId)`: the script named by `mutationIdToFilename`.

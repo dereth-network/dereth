@@ -635,7 +635,7 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "CD-era-action-availability",
         title: "Commands follow the world's era",
-        change: "Commands for systems the world announces it lacks (the Marketplace and PK arena recalls, PK Lite, @die, housing, @corpse, corpse permits, @log, the later allegiance commands) are refused locally, and help leaves them out. Where @lifestone is no recall, as at launch, it asks whether to kill the character, sends only on a Yes, and its help says so. A world without spell tabs keeps one bar of favorites. Navigation only offers the recalls the world has.",
+        change: "Commands for systems the world announces it lacks (the Marketplace and PK arena recalls, PK Lite, @die, housing, @corpse, corpse permits, @log, the later allegiance commands) are refused locally, and help leaves them out. Where @lifestone is no recall, as at launch, it asks whether to kill the character, sends only on a Yes, and its help says so. A world without spell tabs keeps one bar of favorites. Navigation only offers the recalls the world has. On a world announced as from before March 2002, a monster is on the radar only while it moves, and players and people are on it always. On one from before November 2001 the fellowship panel gives fellows who share evenly an even part of the experience each.",
         why: "A client that visits different eras should offer actions the current world supports and explain unavailable commands without sending them.",
     },
     Divergence {
@@ -676,6 +676,17 @@ pub static DIVERGENCES: &[Divergence] = &[
                  neither option.",
         why: "Horizon keeps its own look, and a player who wants the bars to read as they always \
               did can have them.",
+    },
+    Divergence {
+        id: "CD-interface-pictures-beneath-a-world",
+        title: "Pictures an earlier month never had are drawn from the installed files",
+        change: "On a world whose overlay deletes pictures the final client's screens name, such \
+                 as the health bars and the indicators on a world of an earlier month, the \
+                 screens draw those from the installed files, and find the words and layouts \
+                 the month had no entry for by the installed files' entries. Every picture the \
+                 world has, changed or not, is drawn as the world has it.",
+        why: "Each month's client had screens to fit its pictures. Every month is played here \
+              under the final client's screens, which would have gaps.",
     },
     Divergence {
         id: "CD-land-reaches-its-draw-distance",

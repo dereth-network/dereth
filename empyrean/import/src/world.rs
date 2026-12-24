@@ -4,12 +4,22 @@
 //! ```text
 //! empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]... [--captures <folder>] [--land <folder> [--report <file>]]
 //! empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]... [--captures <folder>]
+//! empyrean-import world build --world <world.toml> --layer <id> --rows <folder> [--unchanged <folder>] --out <world.pack> [--sql <folder>]
+//! empyrean-import world build --world <world.toml> [--layer <id>] --each <new folder> [--dumps <folder>] [--dats <folder>]... [--captures <folder>]
+//! empyrean-import world build --world <world.toml> --layer <id> --stage <new folder> --world-key <name> --dats <folder>... --captures <folder> [--previous <served overlay>] [--shard <shard backup>] [--dumps <folder>]
 //! empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]... [--captures <folder>]
 //! empyrean-import world plan --world <world.toml> [--previous <manifest.json>]
 //! empyrean-import world diff --world <world.toml> --against <world.toml> [--dumps <folder>]
 //! empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>
 //! empyrean-import world cutover --pack <world.pack> --shard <shard database>
+//! empyrean-import world host <month> --out <folder> | --list
 //! ```
+//!
+//! `--rows` names a folder with every row of the world as it is at the layer
+//! ([`empyrean_world_db::month`]), folded and changed by another program (the world editor): they are
+//! taken as they are, the layers' own rows neither read nor checked. What they name that the month
+//! doesn't have is listed beside the pack; with `--unchanged`, the same month's rows as they were
+//! before the change, a name missing only now refuses the build ([`names`]).
 //!
 //! `--dumps` names the folder a checkpoint's pinned dump is read from; without it, the folder
 //! `EMPYREAN_WORLD_DUMPS` names, else the per-user cache `empyrean-import fetch` fills.
@@ -53,7 +63,8 @@
 //! removals, changes that change nothing, edits a later layer hides), the references to nothing
 //! the layer makes, its loot (the swap from the source's loot to ACE's is all three of its parts
 //! at once, and is reported where it happens) and, with `--dats`, the records it names that its
-//! data files lack (a room is there when its landblock's info claims it) and the rooms it names
+//! data files lack (a room is there when its landblock's info claims it and the
+//! files hold it) and the rooms it names
 //! that its files give another shape or place than the files below did: a placed portal's
 //! destination outside its room now is an error, and every such room is reported by landblock. It
 //! fails on any error. What a snapshot brings, the base's or a checkpoint's, is its source's:
@@ -65,6 +76,9 @@
 //! `error`, `warning` or `report`, `text` as the plain check says it, and `item`, `file` and `line`
 //! when it is known), then one of the counts (`layers`, `quiet`, `errors`): what a world editor
 //! reads to list them.
+//!
+//! `--each` produces a pack for every layer up through the one requested in a single fold.
+//! It includes drafts. A layer with the same rows can still introduce a migration.
 //!
 //! `build` folds the world up to `--layer` (the last, when left out), checks the layers up to it as
 //! `check` does and refuses on any error, numbers it by rule and writes its pack, the same bytes
@@ -88,6 +102,9 @@
 //! it refuses when a saved house, or a house permission, is under a guid the world's newest
 //! checkpoint up to the layer re-keys ([`cutover`]). With `--pack` it checks against a built pack,
 //! as the server starting on it does. The file is only read.
+//!
+//! `host` makes a folder a server hosts one month from, with everything the month needs found or
+//! fetched, and moves such a folder on to a later month ([`host`]).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -116,15 +133,12 @@ pub fn content(
     dats: &[PathBuf],
     captures: Option<&Path>,
 ) -> Result<WorldContent, String> {
-    let f = open_with(world, dumps, dats, captures)?;
-    let n = match layer {
-        None => f.len() - 1,
-        Some(id) => f
-            .ids
-            .iter()
-            .position(|l| l == id)
-            .ok_or_else(|| format!("{}: no layer {id}", world.display()))?,
-    };
+    let f = empyrean_world_db::world::open_through(world, dumps, layer)?;
+    checked(prepare(f, dats, captures)?)
+}
+
+fn checked(f: Folding) -> Result<WorldContent, String> {
+    let n = f.len() - 1;
     let mut c = f.checked_content_at(n)?;
     empyrean_world_db::number(&mut c);
     Ok(c)
@@ -149,7 +163,14 @@ pub fn open_with(
     dats: &[PathBuf],
     captures: Option<&Path>,
 ) -> Result<Folding, String> {
-    let f = empyrean_world_db::world::open(world, dumps)?;
+    prepare(
+        empyrean_world_db::world::open(world, dumps)?,
+        dats,
+        captures,
+    )
+}
+
+fn prepare(f: Folding, dats: &[PathBuf], captures: Option<&Path>) -> Result<Folding, String> {
     let given = if dats.is_empty() {
         None
     } else {
@@ -203,7 +224,26 @@ pub fn pack_keyed(
     migrations: &[LayerMigrations],
 ) -> Result<Vec<u8>, String> {
     let files = empyrean_world_db::write(c, default_stamp())?;
-    c.to_pack_keyed(dataset_of(&files), keys, calendar, table_rows, migrations)
+    pack_of_id(
+        c,
+        dataset_of(&files),
+        keys,
+        calendar,
+        table_rows,
+        migrations,
+    )
+}
+
+/// [`pack_keyed`], its rows known by the id `dataset`.
+fn pack_of_id(
+    c: &WorldContent,
+    dataset: [u8; 16],
+    keys: Option<&WorldKeys>,
+    calendar: Option<&WorldCalendar>,
+    table_rows: &[TableRows],
+    migrations: &[LayerMigrations],
+) -> Result<Vec<u8>, String> {
+    c.to_pack_keyed(dataset, keys, calendar, table_rows, migrations)
         .map(|(bytes, _)| bytes)
         .map_err(|e| e.to_string())
 }
@@ -386,6 +426,7 @@ fn item_found(x: &dereth_pack::fold::Finding) -> Option<String> {
         F::Drift(d) => Some(d.item.clone()),
         F::SetTwice { item, .. }
         | F::StaleRemoval { item, .. }
+        | F::GoneAlready { item, .. }
         | F::StaleAck { item, .. }
         | F::NoOp { item, .. }
         | F::Shadowed { item, .. } => Some(item.clone()),
@@ -821,10 +862,34 @@ fn standing_said(s: &standing::Said) -> Vec<Said> {
         .collect()
 }
 
+/// The pack of the world at layer `at`, whose rows `c` holds, known by the id `dataset` or by one
+/// made from all of them.
+fn pack_at(
+    world: &Path,
+    at: &str,
+    c: &WorldContent,
+    dataset: Option<[u8; 16]>,
+) -> Result<Pack, String> {
+    let keys = cutover::keys_at(world, at)?.and_then(|(_, k)| k);
+    let calendar = calendar_of(world, c.era)?;
+    let table_rows = table_rows_of(world, Some(at))?;
+    let migrations = empyrean_world_db::world::migrations_at(world, at)?;
+    let (keys, calendar) = (keys.as_ref(), calendar.as_ref());
+    let bytes = match dataset {
+        Some(id) => pack_of_id(c, id, keys, calendar, &table_rows, &migrations)?,
+        None => pack_keyed(c, keys, calendar, &table_rows, &migrations)?,
+    };
+    Pack::from_bytes(bytes).map_err(|e| e.to_string())
+}
+
 fn run_build(args: &[String]) -> Result<bool, String> {
     let mut world: Option<PathBuf> = None;
     let mut layer: Option<String> = None;
     let mut out: Option<PathBuf> = None;
+    let (mut folder, mut key, mut previous, mut shard) = (None, None, None, None);
+    let mut each = None;
+    let mut rows: Option<PathBuf> = None;
+    let mut unchanged: Option<PathBuf> = None;
     let mut sql: Option<PathBuf> = None;
     let mut dumps: Option<PathBuf> = None;
     let mut dats: Vec<PathBuf> = Vec::new();
@@ -842,21 +907,90 @@ fn run_build(args: &[String]) -> Result<bool, String> {
             "--captures" => captures = Some(value()?.into()),
             "--layer" => layer = Some(value()?),
             "--out" => out = Some(value()?.into()),
+            "--stage" => folder = Some(value()?.into()),
+            "--each" => each = Some(value()?.into()),
+            "--rows" => rows = Some(value()?.into()),
+            "--unchanged" => unchanged = Some(value()?.into()),
+            "--world-key" => key = Some(value()?),
+            "--previous" => previous = Some(value()?.into()),
+            "--shard" => shard = Some(value()?.into()),
             "--sql" => sql = Some(value()?.into()),
             "--dumps" => dumps = Some(value()?.into()),
             _ => return Err(USAGE.into()),
         }
     }
-    let (Some(world), Some(out)) = (world, out) else {
-        return Err(USAGE.into());
+    let world = world.ok_or(USAGE)?;
+    if unchanged.is_some() && rows.is_none() {
+        return Err("--unchanged needs --rows".into());
+    }
+    if let Some(destination) = each {
+        if out.is_some()
+            || sql.is_some()
+            || folder.is_some()
+            || key.is_some()
+            || previous.is_some()
+            || shard.is_some()
+            || rows.is_some()
+        {
+            return Err(
+                "--each cannot be combined with --out, --sql, --rows or staging options".into(),
+            );
+        }
+        let folding =
+            empyrean_world_db::world::open_through(&world, dumps.as_deref(), layer.as_deref())?;
+        return series::build(
+            &world,
+            prepare(folding, &dats, captures.as_deref())?,
+            destination,
+        );
+    }
+    let mut missing = None;
+    let (c, stage) = if let Some(rows) = rows {
+        let (Some(id), Some(_), None) = (layer.as_deref(), &out, folder) else {
+            return Err("--rows needs --layer and --out".into());
+        };
+        let c = names::month(&world, id, &rows)?;
+        let before = unchanged
+            .as_ref()
+            .map(|rows| || names::month(&world, id, rows));
+        match names::Missing::of(&c, before) {
+            Ok(m) => missing = Some(m),
+            Err(names::Stop::NewNames(said)) => {
+                eprintln!("{said}");
+                return Ok(false);
+            }
+            Err(names::Stop::Why(why)) => return Err(why),
+        }
+        (c, None)
+    } else if let Some(dir) = folder {
+        let (Some(id), Some(key), Some(captures)) = (layer.as_deref(), key, captures.as_deref())
+        else {
+            return Err("--stage needs --layer, --world-key, --dats and --captures".into());
+        };
+        if out.is_some() || sql.is_some() || dats.is_empty() {
+            return Err("--stage needs --dats and cannot be combined with --out or --sql".into());
+        }
+        let stage = stage::Stage::new(dir, key, previous, shard)?;
+        let c = stage.content(&world, id, dumps.as_deref(), &dats, captures)?;
+        (c, Some(stage))
+    } else {
+        if key.is_some() || previous.is_some() || shard.is_some() {
+            return Err("--world-key, --previous and --shard require --stage".into());
+        }
+        if out.is_none() {
+            return Err(USAGE.into());
+        }
+        (
+            content(
+                &world,
+                layer.as_deref(),
+                dumps.as_deref(),
+                &dats,
+                captures.as_deref(),
+            )?,
+            None,
+        )
     };
-    let c = content(
-        &world,
-        layer.as_deref(),
-        dumps.as_deref(),
-        &dats,
-        captures.as_deref(),
-    )?;
     let at = match layer {
         Some(l) => l,
         None => open(&world, None, &[])?
@@ -865,19 +999,14 @@ fn run_build(args: &[String]) -> Result<bool, String> {
             .cloned()
             .ok_or_else(|| format!("{}: no layers", world.display()))?,
     };
-    let keys = cutover::keys_at(&world, &at)?.and_then(|(_, k)| k);
-    let calendar = calendar_of(&world, c.era)?;
-    let table_rows = table_rows_of(&world, Some(&at))?;
-    let migrations = empyrean_world_db::world::migrations_at(&world, &at)?;
-    let bytes = pack_keyed(
-        &c,
-        keys.as_ref(),
-        calendar.as_ref(),
-        &table_rows,
-        &migrations,
-    )?;
-    std::fs::write(&out, &bytes).map_err(|e| format!("{}: {e}", out.display()))?;
-    let p = Pack::from_bytes(bytes).map_err(|e| e.to_string())?;
+    let p = pack_at(&world, &at, &c, None)?;
+    let out = if let Some(stage) = stage {
+        stage.publish(p.bytes())?
+    } else {
+        let out = out.ok_or(USAGE)?;
+        std::fs::write(&out, p.bytes()).map_err(|e| format!("{}: {e}", out.display()))?;
+        out
+    };
     let hash: String = p
         .header()
         .content_hash
@@ -885,6 +1014,17 @@ fn run_build(args: &[String]) -> Result<bool, String> {
         .map(|b| format!("{b:02x}"))
         .collect();
     println!("{}: content hash {hash}", out.display());
+    if let Some(missing) = missing {
+        let at = out.with_extension(names::LIST);
+        let said = |e: std::io::Error| format!("{}: {e}", at.display());
+        if let Some(list) = missing.list(&c) {
+            std::fs::write(&at, list).map_err(said)?;
+            println!("{}", missing.said(&c, &at));
+        } else if at.exists() {
+            // Of a build before this one.
+            std::fs::remove_file(&at).map_err(said)?;
+        }
+    }
     if let Some(dir) = sql {
         let s = crate::world_sql::write(&c)?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -897,7 +1037,7 @@ fn run_build(args: &[String]) -> Result<bool, String> {
     Ok(true)
 }
 
-const USAGE: &str = "usage: empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]... [--captures <folder>] [--land <folder> [--report <file>]]\n       empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]... [--captures <folder>]\n       empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]... [--captures <folder>]\n       empyrean-import world plan --world <world.toml> [--previous <manifest.json>]\n       empyrean-import world diff --world <world.toml> --against <world.toml> [--dumps <folder>]\n       empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>\n       empyrean-import world cutover --pack <world.pack> --shard <shard database>";
+const USAGE: &str = "usage: empyrean-import world check --world <world.toml> [--json] [--dumps <folder>] [--dats <folder>]... [--captures <folder>] [--land <folder> [--report <file>]]\n       empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>] [--dats <folder>]... [--captures <folder>]\n       empyrean-import world build --world <world.toml> --layer <id> --rows <folder> [--unchanged <folder>] --out <world.pack> [--sql <folder>]\n       empyrean-import world build --world <world.toml> [--layer <id>] --each <new folder> [--dumps <folder>] [--dats <folder>]... [--captures <folder>]\n       empyrean-import world build --world <world.toml> --layer <id> --stage <new folder> --world-key <name> --dats <folder>... --captures <folder> [--previous <served overlay>] [--shard <shard backup>] [--dumps <folder>]\n       empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>] [--dumps <folder>] [--dats <folder>]... [--captures <folder>]\n       empyrean-import world plan --world <world.toml> [--previous <manifest.json>]\n       empyrean-import world diff --world <world.toml> --against <world.toml> [--dumps <folder>]\n       empyrean-import world known --world <world.toml> --out <folder> [--layer <id>] [--dumps <folder>]\n       empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>\n       empyrean-import world cutover --pack <world.pack> --shard <shard database>\n       empyrean-import world host <month> --out <folder> | --list";
 
 /// `empyrean-import world ...`.
 pub fn run(args: &[String]) -> ExitCode {
@@ -907,7 +1047,9 @@ pub fn run(args: &[String]) -> ExitCode {
         Some("release") => release::run(&args[1..]),
         Some("plan") => release::run_plan(&args[1..]),
         Some("diff") => diff::run(&args[1..]),
+        Some("known") => known::run(&args[1..]),
         Some("cutover") => cutover::run(&args[1..]),
+        Some("host") => host::run(&args[1..]),
         _ => Err(USAGE.into()),
     };
     match result {
@@ -923,8 +1065,13 @@ pub fn run(args: &[String]) -> ExitCode {
 pub mod cutover;
 pub mod diff;
 pub mod digest;
+mod host;
+pub mod known;
+mod names;
 pub mod release;
 pub mod restores;
+mod series;
+mod stage;
 pub mod standing;
 
 #[cfg(test)]

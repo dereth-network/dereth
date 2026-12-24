@@ -359,6 +359,9 @@ fn checkpoints(at: &Path, fresh: bool, dumps: Option<&Path>) -> Result<bool, Str
                 F::Conflict(c) => format!("conflicts, {}", word(&c.what)),
                 F::SetTwice { item, .. } => format!("set twice in one pack, {}", word(item)),
                 F::StaleRemoval { item, .. } => format!("stale removals, {}", word(item)),
+                F::GoneAlready { item, .. } => {
+                    format!("removals of what is gone already, {}", word(item))
+                }
                 F::StaleAck { item, .. } => format!("acknowledgements of no drift, {}", word(item)),
                 F::NoOp { item, .. } => format!("changes to nothing, {}", word(item)),
                 F::Shadowed { item, .. } => format!("edits a later layer changes, {}", word(item)),

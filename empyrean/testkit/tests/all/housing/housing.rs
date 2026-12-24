@@ -1203,10 +1203,11 @@ fn house_select_keeps_one_house_and_writes_nothing_to_the_console() {
 
 /// Divergence: V420
 /// A world without housing shows no house profile at the slumlord and refuses buying the cottage
-/// (the pyreals stay, nobody owns it); one with housing but no apartments sells the cottage but
-/// refuses the house recall, which goes with apartments. Each refusal tells the player why.
+/// (the pyreals stay, nobody owns it); one with housing sells the cottage and recalls its owner
+/// there, but refuses the mansion recall and the list of houses for sale until it has them. Each
+/// refusal tells the player why.
 #[test]
-fn a_world_without_housing_refuses_the_cottage_and_one_without_apartments_the_recall() {
+fn a_world_without_housing_refuses_the_cottage_and_an_early_one_the_later_house_commands() {
     use empyrean_common::era::{with_features, EraExt as _, EraFeatures, EraId};
     let mut ts = server();
     let owner = login(&mut ts, "owneracct", OWNER);
@@ -1252,11 +1253,14 @@ fn a_world_without_housing_refuses_the_cottage_and_one_without_apartments_the_re
         None
     );
 
-    // Housing without apartments: the cottage sells, the recall is refused.
+    // The first houses: the cottage sells and the recall works; the later commands are refused.
     ts.world.era = with_features(
         eor,
         EraFeatures {
             apartments: false,
+            mansion_recall: false,
+            house_available: false,
+            allegiance_storage: false,
             ..eor.features
         },
     );
@@ -1278,10 +1282,33 @@ fn a_world_without_housing_refuses_the_cottage_and_one_without_apartments_the_re
     );
     step_away(&mut ts, OWNER);
     let from = mark(&ts, owner);
-    assert!(!recalls_home(&mut ts, OWNER));
-    assert_eq!(chat(&ts, owner, from), ["This world has no house recall."]);
+    empyrean_world::world_objects::player_location::handle_action_tele_to_mansion(
+        &mut ts.world,
+        guid(OWNER),
+    );
+    empyrean_world::world_objects::player_house::handle_action_list_available(
+        &mut ts.world,
+        guid(OWNER),
+        empyrean_entity::enums::HouseType::Cottage,
+    );
+    empyrean_world::world_objects::player_house::handle_action_modify_allegiance_storage_permission(
+        &mut ts.world,
+        guid(OWNER),
+        true,
+    );
+    ts.advance(0.1);
+    assert_eq!(
+        chat(&ts, owner, from),
+        [
+            "This world has no mansion recall.",
+            "This world has no list of houses for sale.",
+            "This world has no allegiance storage."
+        ]
+    );
+    assert!(recalls_home(&mut ts, OWNER));
 
-    // February 2005 had apartments and their recalls.
+    // February 2005 had them all.
+    step_away(&mut ts, OWNER);
     ts.world.era = EraId::Infiltration.rules();
     assert!(recalls_home(&mut ts, OWNER));
 }

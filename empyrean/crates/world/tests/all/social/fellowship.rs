@@ -1650,6 +1650,72 @@ fn a_sender_squelched_by_fellows_gets_one_fellow_echo() {
     assert_eq!(events_to(&msgs, sd), [0x0147], "Delta hears it");
 }
 
+/// Divergence: V-early-fellowship-without-bonus
+/// Until November 2001 fellows who share evenly split what one of them earns, 50% for two and 11%
+/// for nine. Since then two take 75% each.
+#[test]
+fn a_world_can_split_experience_evenly_among_fellows() {
+    for bonus in [false, true] {
+        let mut h = H::small();
+        let mut rules = *h.w.era;
+        rules.features.fellowship_bonus = bonus;
+        // Without the bonus the share of nine is an even part, whatever this says.
+        rules.formulas.nine_fellows_share_thirty = !bonus;
+        h.w.era = Box::leak(Box::new(rules));
+        let guids: Vec<ObjectGuid> = (0..9).map(|i| ObjectGuid::new(A.full() + i)).collect();
+        for g in &guids {
+            h.player(*g, "Fellow", 5);
+        }
+        let f = fellowship::new(&mut h.w, guids[0], "Company", true);
+        let mut shares = Vec::new();
+        for g in &guids {
+            f.get_mut(&mut h.w).fellowship_members.try_add(g.full(), *g);
+            player_fellowship::set_fellowship(&mut h.w, *g, Some(f));
+            let percent = fellowship::get_member_share_percent(&mut h.w, &f);
+            #[allow(clippy::cast_possible_truncation)]
+            shares.push((percent * 100.0).round() as i32);
+        }
+        let expected = if bonus {
+            [100, 75, 60, 55, 50, 45, 40, 35, 31]
+        } else {
+            [100, 50, 33, 25, 20, 17, 14, 13, 11]
+        };
+        assert_eq!(shares, expected);
+    }
+}
+
+/// Divergence: V-early-nine-fellows-share
+/// From November 2001 to February 2002 nine fellows each take 30% of what one of them earns, and
+/// since then 31%.
+/// Any other number of them takes the same share in both.
+#[test]
+fn a_world_can_share_thirty_percent_among_nine() {
+    for early in [false, true] {
+        let mut h = H::small();
+        let mut rules = *h.w.era;
+        rules.formulas.nine_fellows_share_thirty = early;
+        h.w.era = Box::leak(Box::new(rules));
+        let guids: Vec<ObjectGuid> = (0..9).map(|i| ObjectGuid::new(A.full() + i)).collect();
+        for g in &guids {
+            h.player(*g, "Fellow", 5);
+        }
+        let f = fellowship::new(&mut h.w, guids[0], "Company", true);
+        for (n, g) in guids.iter().enumerate() {
+            f.get_mut(&mut h.w).fellowship_members.try_add(g.full(), *g);
+            player_fellowship::set_fellowship(&mut h.w, *g, Some(f));
+            let percent = fellowship::get_member_share_percent(&mut h.w, &f);
+            match n + 1 {
+                8 => assert!((percent - 0.35).abs() < 1e-6, "{percent}"),
+                9 => {
+                    let share = if early { 0.30 } else { 0.311 };
+                    assert!((percent - share).abs() < 1e-3, "{percent}");
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 /// Fellowships live in the world store while referenced.
 #[test]
 fn fellowships_live_in_the_world_store_while_referenced() {
@@ -1677,4 +1743,161 @@ fn fellowships_live_in_the_world_store_while_referenced() {
     assert_ne!(first, second);
     assert_eq!(h.w.fellowships.len(), 1, "the disbanded one is gone");
     assert_eq!(second.get(&h.w).fellowship_name, "Second");
+}
+
+/// The era with a change made to its rules.
+fn with_rules(h: &mut H, change: impl FnOnce(&mut empyrean_common::era::EraRules)) {
+    let mut rules = *h.w.era;
+    change(&mut rules);
+    h.w.era = Box::leak(Box::new(rules));
+}
+
+/// Divergence: V-early-fellowship-distance
+/// Before January 2004 fellows share all of what one earns to 8 map units and half at 48, in two
+/// dungeons as well as outdoors. Since then nothing past 5, and nothing between two dungeons.
+/// Rewards share by distance before February 2004, and since then in full.
+#[test]
+fn a_world_can_share_fellowship_experience_far_and_between_dungeons() {
+    let mut h = H::small();
+    h.player(A, "Alpha", 3);
+    h.player(B, "Bravo", 3);
+    let place = |h: &mut H, g: ObjectGuid, block: u32, cell: u32| {
+        h.o_mut(g).set_location(Some(Position::from_components(
+            block << 16 | cell,
+            12.0,
+            12.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            false,
+        )));
+    };
+    // A landblock is 192 m, 0.8 of a map unit: 10 are 8 units, 60 are 48 and 110 are 88.
+    for (blocks, cell, far, near) in [
+        (3, 1, 1.0, 1.0),
+        (10, 1, 1.0, 0.0),
+        (60, 1, 0.5, 0.0),
+        (110, 1, 0.0, 0.0),
+        (120, 1, 0.0, 0.0),
+        (10, 0x0100, 1.0, 0.0),
+        (60, 0x0100, 0.5, 0.0),
+    ] {
+        place(&mut h, A, 0x1010, cell);
+        place(&mut h, B, 0x1010 + (blocks << 8), cell);
+        for (early, kill) in [(true, far), (false, near)] {
+            for by_distance in [false, true] {
+                with_rules(&mut h, |r| {
+                    r.formulas.fellowship_shares_far = early;
+                    r.formulas.fellowship_rewards_by_distance = by_distance;
+                });
+                let share = |kind| fellowship::get_distance_scalar(&h.w, Some(A), Some(B), kind);
+                assert!(
+                    (share(XpType::Kill) - kill).abs() < 1e-9,
+                    "{blocks} blocks, cell {cell:#x}, early {early}: {}",
+                    share(XpType::Kill)
+                );
+                let reward = if by_distance { kill } else { 1.0 };
+                assert!((share(XpType::Quest) - reward).abs() < 1e-9);
+            }
+        }
+    }
+}
+
+/// Divergence: V-early-fellowship-distance
+/// The flat share of a reward is cut by distance as well, and only where a world says so.
+#[test]
+fn a_reward_reaches_a_distant_fellow_unless_the_world_shares_it_by_distance() {
+    for (by_distance, expected) in [(false, 500), (true, 0)] {
+        let mut h = H::small();
+        h.player(A, "Alpha", 3);
+        h.player(B, "Bravo", 3);
+        auto_accept(&mut h, B);
+        with_rules(&mut h, |r| {
+            r.formulas.fellowship_rewards_by_distance = by_distance;
+        });
+        player_fellowship::fellowship_create(&mut h.w, A, "Company", true);
+        player_fellowship::fellowship_recruit(&mut h.w, A, Some(B));
+        let far =
+            Position::from_components(0x1010_0001, 12.0, 12.0, 0.0, 0.0, 0.0, 0.0, 1.0, false);
+        h.o_mut(B).set_location(Some(far));
+        let f = h.fellowship(A).unwrap();
+        fellowship::split_xp(&mut h.w, &f, 1_000, XpType::Quest, ShareType::Fellowship, A);
+        h.tick();
+        let earned = |g| {
+            h.o(g)
+                .get_property(PropertyInt64::TotalExperience)
+                .unwrap_or(0)
+        };
+        assert_eq!((earned(A), earned(B)), (500, expected));
+    }
+}
+
+/// Divergence: V491
+/// Before October 2003 a fellowship ends for everyone when its leader leaves, and goes on when
+/// anyone else does.
+#[test]
+fn a_fellowship_ends_with_its_leader_before_leadership_could_pass_on() {
+    let mut h = H::small();
+    let sa = h.player(A, "Alpha", 3);
+    let sb = h.player(B, "Bravo", 4);
+    h.player(C, "Charlie", 2);
+    auto_accept(&mut h, B);
+    auto_accept(&mut h, C);
+    with_rules(&mut h, |r| r.features.fellowship_open = false);
+    player_fellowship::fellowship_create(&mut h.w, A, "Company", true);
+    player_fellowship::fellowship_recruit(&mut h.w, A, Some(B));
+    player_fellowship::fellowship_recruit(&mut h.w, A, Some(C));
+    let f = h.fellowship(A).unwrap();
+    player_fellowship::fellowship_quit(&mut h.w, C, false);
+    assert_eq!(h.members(&f), [A, B]);
+    player_fellowship::fellowship_new_leader(&mut h.w, A, B.full());
+    assert_eq!(f.leader_guid(&h.w), A.full(), "it can't be handed over");
+
+    start_capture();
+    player_fellowship::fellowship_quit(&mut h.w, A, false);
+    let msgs = sent();
+    for s in [sa, sb] {
+        assert_eq!(events_to(&msgs, s), [GameEventType::FellowshipDisband.0]);
+    }
+    assert!(h.fellowship(A).is_none() && h.fellowship(B).is_none());
+}
+
+/// Divergence: V485
+/// Before December 2000 a fellowship shares by level however near its members' levels are, and
+/// takes nobody more than ten levels from its leader's. Since then it shares evenly within five
+/// levels, or when everyone is 50 or above, and takes anyone.
+#[test]
+fn an_early_fellowship_shares_by_level_and_takes_those_within_ten_levels() {
+    for options in [false, true] {
+        for (leader, fellow, joins_early, even_since) in [
+            (20, 20, true, true),
+            (20, 30, true, false),
+            (20, 31, false, false),
+            (31, 20, false, false),
+            (55, 60, true, true),
+            (55, 90, false, true),
+        ] {
+            let mut h = H::new(vec![1_000; 128]);
+            let sa = h.player(A, "Alpha", leader);
+            h.player(B, "Bravo", fellow);
+            auto_accept(&mut h, B);
+            with_rules(&mut h, |r| r.features.fellowship_options = options);
+            player_fellowship::fellowship_create(&mut h.w, A, "Company", true);
+            start_capture();
+            player_fellowship::fellowship_recruit(&mut h.w, A, Some(B));
+            let refused = sent()
+                .iter()
+                .any(|m| m.0 == sa && m.2 == GameEventType::WeenieError.0);
+            let f = h.fellowship(A).unwrap();
+            let joined = h.members(&f).len() == 2;
+            assert_eq!(joined, options || joins_early, "{leader} and {fellow}");
+            assert_eq!(refused, !joined, "the leader is told");
+            if joined {
+                let even = f.get(&h.w).even_share;
+                assert_eq!(even, options && even_since, "{leader} and {fellow}");
+            }
+        }
+    }
 }

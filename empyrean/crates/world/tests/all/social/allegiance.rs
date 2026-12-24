@@ -2800,3 +2800,144 @@ mod bindstone {
         );
     }
 }
+
+/// The era with a change made to its formulas.
+fn with_formulas(w: &mut World, change: impl FnOnce(&mut empyrean_common::era::EraFormulas)) {
+    let mut rules = *w.era;
+    change(&mut rules.formulas);
+    w.era = Box::leak(Box::new(rules));
+}
+
+/// Divergence: V-early-mansion-owners-swear
+/// From December 2002 the owner of a mansion has to give it up before swearing to someone else.
+#[test]
+fn a_world_can_let_a_mansion_owner_swear() {
+    for allowed in [false, true] {
+        let mut w = world();
+        with_formulas(&mut w, |f| f.mansion_owners_may_swear = allowed);
+        let (house, slumlord) = (guid(0x7A9B_4001), guid(0x7A9B_4002));
+        let mut lord = WorldObject::allocate(Class::SlumLord);
+        lord.guid = slumlord;
+        lord.set_property(PropertyBool::HouseRequiresMonarch, true);
+        w.objects.insert(lord).unwrap();
+        let mut mansion = WorldObject::allocate(Class::House);
+        mansion.guid = house;
+        mansion.set_property(PropertyInstanceId::HouseOwner, V);
+        mansion.wo.world_object_links.child_links = vec![slumlord];
+        w.objects.insert(mansion).unwrap();
+        empyrean_world::world_objects::player_house::set_house(&mut w, guid(V), Some(house));
+        if allowed {
+            swear(&mut w, V, M);
+            assert!(allegiance_of(&w, V).is_some());
+        } else {
+            let sent = capture(&mut w, |w| {
+                pa::swear_allegiance(w, guid(V), M, true, false);
+            });
+            assert_eq!(
+                errors(&sent, SV),
+                [we(WeenieError::CannotSwearAllegianceWhileOwningMansion)]
+            );
+            assert_eq!(allegiance_of(&w, V), None);
+        }
+    }
+}
+
+/// Divergence: V-early-mansion-recall-without-villas
+/// The mansion recall reaches a monarch's villa from June 2003.
+#[test]
+fn a_world_can_keep_the_mansion_recall_from_villas() {
+    use empyrean_entity::enums::HouseType;
+    let mut w = world();
+    let house = guid(0x7A9B_4001);
+    let mut o = WorldObject::allocate(Class::House);
+    o.guid = house;
+    w.objects.insert(o).unwrap();
+    for skips in [false, true] {
+        with_formulas(&mut w, |f| f.mansion_recall_skips_villas = skips);
+        for (kind, reached) in [
+            (HouseType::Mansion, true),
+            (HouseType::Villa, !skips),
+            (HouseType::Cottage, false),
+        ] {
+            w.objects
+                .get_mut(house)
+                .unwrap()
+                .set_property(PropertyInt::HouseType, kind.0);
+            assert_eq!(
+                empyrean_world::world_objects::player_location::mansion_recall_reaches(&w, house),
+                reached,
+                "{kind:?}, skips {skips}"
+            );
+        }
+    }
+}
+
+/// Divergence: V-early-chain-passup
+/// Before February 2004 a vassal gives 8.9% and up of what it earns, and a patron passes on from
+/// 30% to 94% of what it receives, the figures of January 2004's letter. Ten days of play sworn
+/// double Loyalty; twelve vassals sworn for five double Leadership.
+#[test]
+fn a_chain_of_patrons_passes_most_experience_on_before_february_2004() {
+    let sworn = |days: f64| allegiance_manager::SwornDays {
+        real_days: days,
+        game_hours: days * 24.0,
+    };
+    let part = |loyalty, leadership, vassals, direct, days: f64| {
+        let f = allegiance_manager::chain_passup_factors(
+            loyalty,
+            leadership,
+            vassals,
+            direct,
+            sworn(days),
+            sworn(days),
+        );
+        f64::from(f.generated) * f64::from(f.received)
+    };
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 0.002, "{a} and {b}");
+    // The least and the most a patron passes on, and no more past the limits.
+    near(part(0, 0, 1, false, 0.0), 0.306);
+    near(part(88, 83, 12, false, 10.0), 0.9375);
+    near(part(400, 400, 12, false, 30.0), 0.9375);
+    // A vassal's own experience: 8.9% of it before the patron's Leadership, and no limit above.
+    let own = |loyalty| {
+        allegiance_manager::chain_passup_factors(loyalty, 0, 1, true, sworn(0.0), sworn(0.0))
+            .generated
+    };
+    near(f64::from(own(0)), 0.089);
+    near(f64::from(own(175)), 0.15);
+    assert!(own(400) > own(300));
+    // Time sworn and the number of vassals each count.
+    assert!(part(80, 80, 1, true, 5.0) > part(80, 80, 1, true, 0.0));
+    assert!(part(80, 80, 12, true, 5.0) > part(80, 80, 1, true, 5.0));
+}
+
+/// Divergence: V-early-chain-passup
+/// Three links up a chain get more than half of what the first patron did before February 2004, and
+/// next to nothing since.
+#[test]
+fn a_world_can_pass_experience_far_up_a_chain() {
+    let reach = |chain: bool| {
+        const P: u32 = 0x5000_0002;
+        const X: u32 = 0x5000_0003;
+        let (mut w, a) = sworn_world(&[
+            (M, None, 0, 200, 0, 0),
+            (P, Some(M), 200, 200, 2000 * DAY, 800 * 3_600),
+            (X, Some(P), 200, 0, 2000 * DAY, 800 * 3_600),
+        ]);
+        with_formulas(&mut w, |f| f.chain_passup = chain);
+        let vassal = NodeRef {
+            allegiance: a,
+            player: guid(X),
+        };
+        allegiance_manager::do_pass_xp(&mut w, vassal, 1_000_000, true);
+        let got = |g| {
+            empyrean_world::entity::i_player::allegiance_xp_cached(&w, IPlayer::Offline(guid(g)))
+        };
+        (got(P), got(M))
+    };
+    let (patron, monarch) = reach(true);
+    assert!((200_000..440_000).contains(&patron), "{patron}");
+    assert!(monarch > patron / 2, "{monarch} of {patron}");
+    let (patron, monarch) = reach(false);
+    assert!(monarch < patron / 10, "{monarch} of {patron}");
+}

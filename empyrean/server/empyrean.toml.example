@@ -515,9 +515,8 @@ imminent_seconds = 60
 profile = "eor"
 
 # default: the profile's (Empyrean only)
-# The characters an account may hold, up to 20. Left out, the era's own: 5 on a Launch
-# world, 11 otherwise. Characters already over the limit keep playing; only creating a
-# new one is refused.
+# The characters an account may hold, up to 20. Left out, 11, whatever the era. Characters
+# already over the limit keep playing; only creating a new one is refused.
 # max_characters_per_account = 11
 
 # default: the profile's (Empyrean only)
@@ -860,6 +859,26 @@ profile = "eor"
 # default: the profile's (Empyrean only)
 # The Summoning skill.
 # summoning = true
+
+# default: the profile's (Empyrean only)
+# @house mansion_recall, to the monarch's villa or mansion. Also needs housing.
+# mansion_recall = true
+
+# default: the profile's (Empyrean only)
+# @house available, the list of houses for sale. Also needs housing.
+# house_available = true
+
+# default: the profile's (Empyrean only)
+# Opening a house's storage to an allegiance. Also needs housing.
+# allegiance_storage = true
+
+# default: the profile's (Empyrean only)
+# A creature that stands still shows on the radar.
+# still_creatures_on_radar = true
+
+# default: the profile's (Empyrean only)
+# Fellows who share evenly each take more than an even part of the experience.
+# fellowship_bonus = true
 
 # default: false (Empyrean only)
 # Start even when the data files are not the ones the era expects (a Launch world on

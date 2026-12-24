@@ -152,6 +152,18 @@ pub fn even_split_xp_percentage(member_count: usize) -> f32 {
     }
 }
 
+/// The part of what one fellow earns that each of `member_count` fellows takes when they share
+/// evenly: [`even_split_xp_percentage`]'s with the `bonus` of a fellowship, else an even part.
+#[must_use]
+pub fn evenly_shared_xp(member_count: usize, bonus: bool) -> f32 {
+    if bonus || member_count == 0 {
+        return even_split_xp_percentage(member_count);
+    }
+    #[allow(clippy::cast_precision_loss)] // a fellowship has nine members at most
+    let members = member_count as f32;
+    1.0 / members
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,11 +221,25 @@ mod tests {
                 f32::to_bits(v),
                 "{n} members"
             );
+            assert_eq!(evenly_shared_xp(n, true).to_bits(), f32::to_bits(v));
         }
         assert_eq!(even_split_xp_percentage(0), 0.0);
         assert_eq!(even_split_xp_percentage(11), 0.0);
         // Nine members: the literal's f32, not 2.8 / 9's.
         assert_eq!(even_split_xp_percentage(9).to_bits(), 0x3E9F_49F4);
+    }
+
+    /// Without the bonus each fellow takes an even part, which is what the letter that brought the
+    /// bonus gives as the shares until then.
+    #[test]
+    fn without_the_bonus_each_fellow_takes_an_even_part() {
+        #[allow(clippy::cast_possible_truncation)]
+        let percent = |n| (evenly_shared_xp(n, false) * 100.0).round() as i32;
+        assert_eq!(
+            [1, 2, 3, 4, 5, 6, 7, 8, 9].map(percent),
+            [100, 50, 33, 25, 20, 17, 14, 13, 11]
+        );
+        assert_eq!(evenly_shared_xp(0, false), 0.0);
     }
 
     /// The panel's percent is the `f32` share times 100, truncated, at double precision: six members

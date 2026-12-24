@@ -225,7 +225,7 @@ pub fn check_use_requirements(
     }
 
     let portal = w.objects.get(this).expect("ACE: this is null");
-    if crate::world_objects::player_move::pk_timer_active(w, activator)
+    if crate::world_objects::player_combat::pk_battle_bars_portals(w, activator)
         && !portal.portal_ignores_pk_attack_timer()
     {
         return refuse(w, activator, WeenieError::YouHaveBeenInPKBattleTooRecently);

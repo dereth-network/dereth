@@ -52,7 +52,19 @@ pub struct DecodedJpeg {
 /// The three-channel check is the client's own: anything but three channels fails. A greyscale or
 /// CMYK JPEG is rejected rather than converted, because the client rejects it.
 pub fn decode(bytes: &[u8]) -> Result<DecodedJpeg, RenderError> {
-    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::BGR);
+    decode_within(bytes, 1 << 14)
+}
+
+/// [`decode`], refusing by its header an image wider or higher than `most` pixels: a small file can
+/// say it is an enormous one.
+///
+/// # Errors
+/// As [`decode`], and an image too large.
+pub fn decode_within(bytes: &[u8], most: usize) -> Result<DecodedJpeg, RenderError> {
+    let options = DecoderOptions::default()
+        .jpeg_set_out_colorspace(ColorSpace::BGR)
+        .set_max_width(most)
+        .set_max_height(most);
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
     decoder
         .decode_headers()

@@ -40,11 +40,13 @@
 //!             --against <folder> [--world <world.toml> [--layer <id>]] [--out <differences.tsv>]
 //! empyrean-import world check --world <world.toml> [--dumps <folder>]
 //! empyrean-import world build --world <world.toml> [--layer <id>] --out <world.pack> [--sql <folder>] [--dumps <folder>]
+//! empyrean-import world build --world <world.toml> [--layer <id>] --each <new folder> [--dumps <folder>] [--dats <folder>]... [--captures <folder>]
 //! empyrean-import world release --world <world.toml> --version <x.y.z>|next --out <folder> [--previous <manifest.json>] [--builder <commit>]
 //! empyrean-import world plan --world <world.toml> [--previous <manifest.json>]
 //! empyrean-import world diff --world <world.toml> --against <world.toml> [--dumps <folder>]
 //! empyrean-import world cutover --world <world.toml> --layer <id> --shard <shard database>
 //! empyrean-import world cutover --pack <world.pack> --shard <shard database>
+//! empyrean-import world host <month> --out <folder> [--world <world.toml>] | --list
 //! empyrean-import gdle --sql <dump.sql> --patches <dir|file>... [--now <YYYY-MM-DD HH:MM:SS>] --out <dir>
 //! empyrean-import --sql <dump.sql> [--patches …] [--json …] [--era <era>] --overlay <overlay.sqlite>
 //!             [--overlay-journal <dir>] --out <world.pack> [--report <report.json>]

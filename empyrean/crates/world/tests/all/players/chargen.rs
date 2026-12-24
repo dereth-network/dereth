@@ -2117,6 +2117,50 @@ fn an_infiltration_character_gets_the_eras_starter_gear_and_no_innate_augmentati
     assert_eq!(int(&b, PropertyInt::MeleeMastery), None);
 }
 
+/// Divergence: V-starter-items
+#[test]
+fn a_world_can_change_the_starting_kit_and_equip_an_older_weapon_skill() {
+    use empyrean_common::world_rules::{GearSet, StarterGrant, WorldRules};
+    for set in [GearSet::Launch, GearSet::EndOfRetail] {
+        let mut w = world();
+        let item = |skill, heritage, class, count| StarterGrant {
+            skill,
+            heritage,
+            class,
+            count,
+        };
+        let rules = WorldRules {
+            starter_gear: Some(set),
+            starter_items: vec![
+                item(22, None, 273, 500),
+                item(22, Some(1), 30988, 1),
+                item(22, Some(2), 259, 1),
+                item(11, Some(1), 535, 1),
+                item(10, None, 5084, 1),
+            ],
+            ..Default::default()
+        };
+        w.era = rules.apply(w.era).unwrap();
+        w.content = Arc::new(content().weenie(generic(535, WeenieType::MeleeWeapon)));
+        let skills = sacs(&[
+            (21, TRAINED),
+            (22, TRAINED),
+            (24, TRAINED),
+            (6, SPECIALIZED),
+            (11, TRAINED),
+        ]);
+        let sent = send(&mut w, &request("Aldric", 1, ABILITIES, skills));
+        assert_eq!(sent.codes(), [Cgvr::Ok]);
+        let (inventory, _) = possessions(&w, FIRST_PLAYER);
+        let mut classes: Vec<_> = inventory.iter().map(|b| b.weenie_class_id).collect();
+        classes.sort_unstable();
+        // Healing keeps its usual kit. Jump grants the common and Aluvian rows. Staff is untrained.
+        assert_eq!(classes, [273, 535, 628, 30988]);
+        let coins = inventory.iter().find(|b| b.weenie_class_id == 273).unwrap();
+        assert_eq!(int(coins, PropertyInt::StackSize), Some(500));
+    }
+}
+
 /// Divergence: V391
 #[test]
 fn an_infiltration_starter_area_named_as_a_listed_area_starts_exactly_there() {
@@ -2458,8 +2502,8 @@ mod real_content {
 
     /// The classes the wizard starts `heritage`'s skills at on the world's own tables (a skill
     /// that costs nothing to train trained, specialized when specializing costs nothing too),
-    /// within the era's skill set and leaving out the retired weapon skills only the server's
-    /// table holds, with `set` over them.
+    /// within the era's skill set and leaving out the retired weapon skills that are absent
+    /// from the wizard's table, with `set` over them.
     fn starting_sacs(w: &World, heritage: u32, set: &[(usize, i32)]) -> Vec<i32> {
         let char_gen = w.dats.portal_dat().char_gen();
         let skills = w.dats.portal_dat().skill_table();
@@ -2468,7 +2512,11 @@ mod real_content {
                 let retired = empyrean_entity::enums::ext::skill_extensions::RETIRED_WEAPONS
                     .iter()
                     .any(|r| u32::try_from(r.0).ok() == Some(id));
-                if retired || w.era.creation_skills.is_some_and(|s| !s.contains(&id)) {
+                if (retired
+                    && (w.era.features.consolidated_weapon_skills
+                        || skills.skills.get(&id).is_none_or(|row| row.name.is_empty())))
+                    || w.era.creation_skills.is_some_and(|s| !s.contains(&id))
+                {
                     return INACTIVE;
                 }
                 match dereth_rules::chargen::default_skill_class(char_gen, skills, heritage, id) {
@@ -2987,6 +3035,34 @@ fn a_create_that_leaves_a_free_skill_below_trained_is_refused() {
         create(&mut eor, &without).0,
         CreateResult::InvalidSkillRequested
     );
+}
+
+/// Divergence: V-heritage-training
+#[test]
+fn a_heritage_weapon_is_required_until_the_old_weapon_skills_retire() {
+    use empyrean_common::era::EraId;
+    let mut table = skill_table();
+    table.skills.insert(4, skill(4, 8));
+    let mut cg = char_gen();
+    cg.heritage_groups
+        .get_mut(&1)
+        .unwrap()
+        .skills
+        .push((4, 0, 4));
+    let dats = dats_builder()
+        .with_char_gen(cg)
+        .with_skill_table(table)
+        .build()
+        .unwrap();
+    for (era, result) in [
+        (EraId::Launch, CreateResult::InvalidSkillRequested),
+        (EraId::Eor, CreateResult::Success),
+    ] {
+        let mut w = world_with(dats.clone());
+        w.era = era.rules();
+        let omit = request("Aldric", 1, ABILITIES, sacs(&[(4, INACTIVE)]));
+        assert_eq!(create(&mut w, &omit).0, result);
+    }
 }
 
 /// Divergence: V461

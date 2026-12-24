@@ -95,6 +95,7 @@ fn housing_commands_follow_the_announced_feature() {
         inter.era_features = dereth_primitives::era::EraFeatures {
             housing,
             apartments: housing,
+            house_available: housing,
             ..dereth_primitives::era::EraId::Launch.features()
         };
         for command in ["@hr", "@hslist Cottage"] {
@@ -1044,11 +1045,11 @@ fn an_option_key_does_nothing_where_the_world_leaves_its_row_out() {
     assert_eq!(inter.stats.option_actions_toggled, 1);
 }
 
-/// Behaviour: presentation.era.house-recalls-follow-the-apartments
+/// Behaviour: presentation.era.house-commands-follow-their-months
 /// `@house recall` on a world with houses and no apartments answers here and sends nothing, as
 /// `@hr` does; `@house open` is the houses' and still goes out.
 #[test]
-fn a_house_recall_is_refused_locally_without_apartments() {
+fn a_house_command_is_refused_locally_on_a_world_without_it() {
     use dereth_primitives::era::EraFeatures;
     let run = |features: EraFeatures, line: &str| {
         let mut game = dereth_client_model::World::new();
@@ -1064,15 +1065,19 @@ fn a_house_recall_is_refused_locally_without_apartments() {
         inter.run_ui_requests(&mut game, false, ServerTime(1.0));
         inter.take_pending_requests().len()
     };
-    let houses_only = EraFeatures {
-        apartments: false,
+    let first_houses = EraFeatures {
+        mansion_recall: false,
+        house_available: false,
         ..EraFeatures::ALL
     };
-    for line in ["@house recall", "@hr", "@hom", "@house mansion_recall"] {
-        assert_eq!(run(houses_only, line), 0, "{line}");
+    for line in ["@hom", "@house mansion_recall"] {
+        assert_eq!(run(first_houses, line), 0, "{line}");
         assert_eq!(run(EraFeatures::ALL, line), 1, "{line}");
     }
-    assert_eq!(run(houses_only, "@house open"), 1);
+    assert_eq!(run(first_houses, "@house available cottages"), 0);
+    for line in ["@house recall", "@hr", "@house open"] {
+        assert_eq!(run(first_houses, line), 1, "{line}");
+    }
 }
 
 #[test]

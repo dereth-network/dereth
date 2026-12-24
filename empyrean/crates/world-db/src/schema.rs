@@ -32,7 +32,7 @@
 //! `{ "property": <type> }` (a property's name in the schema's `properties`),
 //! `{ "name": <enum> }`, `"int"` (a number) or `"text"`. A field left out is at its default. A
 //! kind marked `"open": true` is a serde model whose fields this doesn't list (the ac1999 world's
-//! source loot inputs).
+//! source loot inputs); a map of such a kind says its `key` alone.
 //!
 //! A kind's `maps` and `tables` fold key by key across layers, each key a field of its own
 //! (`int.ItemType`); every list, and every other field, is one field, replaced whole
@@ -380,19 +380,185 @@ fn recipe() -> Value {
     })
 }
 
+/// A field of the rules row that chooses among names: which field, what the schema calls the enum
+/// of them, and each with the words for it.
+pub(crate) struct Choice {
+    pub field: &'static str,
+    pub of: &'static str,
+    pub names: &'static [(&'static str, &'static str)],
+}
+
+/// The fields of the rules row that choose among names.
+pub(crate) const CHOICES: &[Choice] = &[
+    Choice {
+        field: "start",
+        of: "CharacterStart",
+        names: &[
+            ("chargen", "In the town the player chose"),
+            ("world", "At the world's own starting places"),
+        ],
+    },
+    Choice {
+        field: "loot",
+        of: "RandomLoot",
+        names: &[
+            ("tables", "All that the tables name"),
+            ("pack-only", "Only what the world has"),
+        ],
+    },
+    Choice {
+        field: "loot_rules",
+        of: "LootTables",
+        names: &[
+            ("eor", "End of retail"),
+            ("infiltration", "Infiltration"),
+            ("ac1999", "Launch"),
+        ],
+    },
+    Choice {
+        field: "starter_gear",
+        of: "StarterGear",
+        names: &[
+            ("eor", "End of retail"),
+            ("infiltration", "Infiltration"),
+            ("launch", "Launch"),
+        ],
+    },
+    Choice {
+        field: "formulas.vitae",
+        of: "VitaeRecovery",
+        names: &[
+            ("eor", "End of retail"),
+            ("before-tod", "Before Throne of Destiny"),
+        ],
+    },
+    Choice {
+        field: "formulas.monster_corpses",
+        of: "MonsterCorpses",
+        names: &[
+            ("eor", "The loot goes with the corpse"),
+            ("ninety-seconds", "90 seconds and the loot stays"),
+            (
+                "ninety-seconds-lock-30",
+                "90 seconds and 30 for the killer alone",
+            ),
+            (
+                "five-minutes-lock-30",
+                "5 minutes and 30 seconds for the killer alone",
+            ),
+            (
+                "five-minutes-lock-90",
+                "5 minutes and 90 seconds for the killer alone",
+            ),
+        ],
+    },
+    Choice {
+        field: "formulas.long_range_missile_penalty",
+        of: "LongRangePenalty",
+        names: &[
+            ("none", "No penalty"),
+            ("launch", "Half at the weapon's reach"),
+            ("reduced", "Reduced"),
+        ],
+    },
+    Choice {
+        field: "formulas.magic_criticals",
+        of: "MagicCriticals",
+        names: &[
+            ("two-percent", "2 percent"),
+            ("five-percent", "5 percent"),
+            ("eor", "End of retail"),
+        ],
+    },
+    Choice {
+        field: "formulas.pk_logoff",
+        of: "PkLogoff",
+        names: &[
+            ("after-battle", "20 seconds longer after a battle"),
+            ("always", "20 seconds longer"),
+            ("none", "As anyone does"),
+        ],
+    },
+    Choice {
+        field: "formulas.pk_battle_recalls",
+        of: "PkBattleRecalls",
+        names: &[
+            ("blocked", "No portals and no recalls"),
+            ("commands-open", "Recall commands only"),
+            ("open", "All of them"),
+        ],
+    },
+];
+
+/// A property of the server's, whose default a world may set: its type, its value where neither the
+/// world nor the era says another, and what it is.
+pub(crate) struct ServerProperty {
+    pub name: &'static str,
+    pub of: &'static str,
+    pub plain: Value,
+    pub about: String,
+}
+
+/// The server's properties.
+pub(crate) fn server_properties() -> impl Iterator<Item = ServerProperty> {
+    use empyrean_world::managers::property_manager::{default_property_manager as all, Property};
+    fn one<T: Clone + Into<Value>>(
+        of: &'static str,
+        name: &'static str,
+        p: &Property<T>,
+    ) -> ServerProperty {
+        ServerProperty {
+            name,
+            of,
+            plain: p.item.clone().into(),
+            about: p.description.clone().unwrap_or_default(),
+        }
+    }
+    let switches = all::DEFAULT_BOOLEAN_PROPERTIES.iter();
+    let whole = all::DEFAULT_LONG_PROPERTIES.iter();
+    let real = all::DEFAULT_DOUBLE_PROPERTIES.iter();
+    let text = all::DEFAULT_STRING_PROPERTIES.iter();
+    switches
+        .map(|(n, p)| one("bool", n, p))
+        .chain(whole.map(|(n, p)| one("int", n, p)))
+        .chain(real.map(|(n, p)| one("float", n, p)))
+        .chain(text.map(|(n, p)| one("text", n, p)))
+}
+
+/// The type of the rules row's `field`: a choice's enum, or what the eras' own rules hold there.
+fn rule_type(field: &str) -> Value {
+    if let Some(c) = CHOICES.iter().find(|c| c.field == field) {
+        return name(c.of);
+    }
+    match field {
+        // A number, or `false` for none.
+        "formulas.player_corpse_limit" | "formulas.unassigned_xp_cap" | "formulas.total_xp_cap" => {
+            json!({ "either": ["int", "bool"] })
+        }
+        "formulas.death_items_level_divisor"
+        | "formulas.specialization_credit_limit"
+        | "formulas.missile_speed_penalty_percent"
+        | "formulas.moonstone_mana"
+        | "formulas.health_regeneration_percent"
+        | "formulas.stamina_regeneration_percent" => "int".into(),
+        _ => {
+            match server_properties().find(|p| field.strip_prefix("properties.") == Some(p.name)) {
+                Some(p) => p.of.into(),
+                None => "bool".into(),
+            }
+        }
+    }
+}
+
 /// What a world's rules row can say beyond its fields' kinds: every era's own rules as the row
 /// writes them (`profiles`, by era name), the systems by name with what each is (`features`), the
-/// formula settings' names (`formulas`), and the names a field chooses among (`choices`, by the
-/// field: `start`, `formulas.vitae`).
+/// formula settings' names (`formulas`), the names a field chooses among (`choices`, by the field:
+/// `start`, `formulas.vitae`), and what the server's properties are where neither a world nor its
+/// era says (`properties`).
 #[must_use]
 pub fn rules() -> Value {
     use empyrean_common::era::{EraExt, EraFeatures, EraId};
-    use empyrean_common::world_rules::{GearSet, Loot, LootSet, Start, WorldRules, FORMULAS};
-    fn names<T: serde::Serialize>(all: &[T]) -> Value {
-        all.iter()
-            .filter_map(|v| serde_json::to_value(v).ok())
-            .collect()
-    }
+    use empyrean_common::world_rules::{WorldRules, FORMULAS};
     let profiles: Map<String, Value> = EraId::ALL
         .iter()
         .filter_map(|e| {
@@ -402,21 +568,25 @@ pub fn rules() -> Value {
         .collect();
     let features: Vec<Value> = EraFeatures::NAMES
         .iter()
-        .zip(EraFeatures::DOCS)
-        .map(|(name, doc)| {
-            let about = doc.lines().map(str::trim).collect::<Vec<_>>().join(" ");
-            json!({ "name": name, "about": about })
+        .map(|name| json!({ "name": name, "about": crate::meaning::about_system(name) }))
+        .collect();
+    let choices: Map<String, Value> = CHOICES
+        .iter()
+        .map(|c| {
+            let names = c.names.iter().map(|(n, _)| Value::from(*n)).collect();
+            (c.field.to_owned(), names)
         })
         .collect();
-    let choices = json!({
-        "start": names(&[Start::CharGen, Start::World]),
-        "loot": names(&[Loot::Tables, Loot::PackOnly]),
-        "loot_rules": names(&[LootSet::EndOfRetail, LootSet::Infiltration, LootSet::Ac1999]),
-        "starter_gear": names(&[GearSet::EndOfRetail, GearSet::Infiltration, GearSet::Launch]),
-        "formulas.vitae": ["eor", "before-tod"],
-        "formulas.monster_corpses": ["eor", "ninety-seconds"],
-    });
-    json!({ "profiles": profiles, "features": features, "formulas": FORMULAS, "choices": choices })
+    let properties: Map<String, Value> = server_properties()
+        .map(|p| (p.name.to_owned(), p.plain))
+        .collect();
+    json!({
+        "profiles": profiles,
+        "features": features,
+        "formulas": FORMULAS,
+        "choices": choices,
+        "properties": properties,
+    })
 }
 
 /// The kinds of row a world holds, by their table's name (`[[weenie]]`).
@@ -644,7 +814,6 @@ pub fn rows() -> Value {
             "grouped-treasure {treasure_type}",
             vec!["treasure_type"],
         ),
-        ("loot_policy", "loot_policy.toml", "loot-policy", vec![]),
         (
             "name_table",
             "name_table/{heritage:file}.toml",
@@ -657,7 +826,21 @@ pub fn rows() -> Value {
             json!({ "file": file, "item": item, "key": key, "open": true }),
         );
     }
+    kinds.insert(
+        "loot_policy".into(),
+        json!({
+            "file": "loot_policy.toml",
+            "item": "loot-policy",
+            "key": [],
+            "open": true,
+            "maps": { "pools": { "key": "text" }, "tiers": { "key": "int" } },
+        }),
+    );
     let allowed = json!({ "either": ["text", { "list": { "name": "Skill" } }] });
+    let ruled = |table: &str, names: &[&str]| -> Map<String, Value> {
+        let of = |n: &&str| ((*n).to_owned(), rule_type(&format!("{table}.{n}")));
+        names.iter().map(of).collect()
+    };
     kinds.insert(
         "rules".into(),
         json!({
@@ -666,21 +849,33 @@ pub fn rows() -> Value {
             "key": [],
             "fields": {
                 "max_level": "int",
-                "start": "text",
+                "start": rule_type("start"),
                 "account_has_tod": "bool",
-                "loot": "text",
-                "loot_rules": "text",
-                "starter_gear": "text",
+                "loot": rule_type("loot"),
+                "loot_rules": rule_type("loot_rules"),
+                "starter_gear": rule_type("starter_gear"),
                 "placements_on_own_land": "bool",
                 "welcome_letter": "int",
+                "one_time_drops": { "list": "int" },
+                "starter_items": { "list": { "fields": {
+                    "skill": { "name": "Skill" },
+                    "heritage": { "name": "HeritageGroup" },
+                    "class": "int",
+                    "count": "int"
+                } } },
                 "creation_skills": allowed,
                 "training_skills": allowed,
                 "heritages": { "either": ["text", { "list": { "name": "HeritageGroup" } }] },
             },
+            "tables": {
+                "features": ruled("features", &empyrean_common::era::EraFeatures::NAMES),
+                "formulas": ruled("formulas", empyrean_common::world_rules::FORMULAS),
+                "properties": server_properties()
+                    .map(|p| (p.name.to_owned(), p.of.into()))
+                    .collect::<Map<String, Value>>(),
+            },
             "maps": {
-                "features": { "key": "text", "value": "bool" },
-                "formulas": { "key": "text", "value": { "either": ["bool", "int", "text"] } },
-                "properties": { "key": "text", "value": { "either": ["bool", "int", "text"] } },
+                "rares": { "key": "int", "value": { "list": "int" } },
             },
         }),
     );

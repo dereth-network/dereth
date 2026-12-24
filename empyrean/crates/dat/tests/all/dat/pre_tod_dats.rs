@@ -57,7 +57,7 @@ fn the_february_2005_dats_open_with_their_header_iterations_and_era_tables() {
     assert!(skills[&11].trained_cost > 0, "Sword has its own cost");
     assert_eq!(portal.xp_table().level_xp.len(), 127);
     assert_eq!(portal.spell_table().spells.len(), 3737);
-    // The tables that began at Throne of Destiny are absent, and nothing asks for them.
+    // These tables arrived with Throne of Destiny or later.
     assert_eq!(
         portal.missing_tables(),
         [

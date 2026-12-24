@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use dereth_assets::effect_numbering::EffectNumbering;
 use dereth_assets::{self as assets, Decode};
 use dereth_primitives::{ContainerEra, DataId};
 use dereth_world_data::command_numbering::{self as numbering, CommandNumbering};
@@ -82,6 +83,12 @@ pub trait DatFileType: Any + Send + Sync + Sized {
     /// numbering of the files it was read from. Only the three record types that name commands
     /// (motion tables, combat manoeuvre tables, the spell component table) have any.
     fn renumber(&mut self, from: CommandNumbering) {
+        let _ = from;
+    }
+
+    /// Not ACE: put the physics scripts the object names into the later numbering, from the
+    /// numbering of the files it was read from. Only the spell table has any that go to clients.
+    fn renumber_effects(&mut self, from: EffectNumbering) {
         let _ = from;
     }
 }
@@ -187,8 +194,10 @@ impl DatFileType for assets::SpellTable {
         let mut table = <Self as Decode>::decode_payload_in(era, DataId(file_id), bytes)?;
         crate::file_types::spell_table::fill_target_types_from_formulas(&mut table);
         crate::file_types::spell_table::name_the_only_formula_version(&mut table);
-        crate::file_types::spell_table::renumber_effects(&mut table, era);
         Ok(table)
+    }
+    fn renumber_effects(&mut self, from: EffectNumbering) {
+        crate::file_types::spell_table::renumber_effects(self, from);
     }
 }
 
@@ -204,6 +213,9 @@ pub struct DatDatabase {
     /// Not ACE: the numbering the file's records name motion commands in, told from its human
     /// motion table on first use.
     command_numbering: OnceLock<CommandNumbering>,
+    /// Not ACE: how the file numbers physics scripts and sounds, told from its human tables on
+    /// first use.
+    effect_numbering: OnceLock<EffectNumbering>,
 }
 
 impl fmt::Debug for DatDatabase {
@@ -226,6 +238,7 @@ impl DatDatabase {
             source,
             file_cache: Mutex::new(HashMap::new()),
             command_numbering: OnceLock::new(),
+            effect_numbering: OnceLock::new(),
         }
     }
 
@@ -260,6 +273,22 @@ impl DatDatabase {
                     .ok()
                 })
                 .map_or(CommandNumbering::Final, |t| numbering::of_human_table(&t))
+        })
+    }
+
+    /// Not ACE: how this file's records number physics scripts and sounds, which is also how the
+    /// world's clients look up what they are sent. The server's logic works in the later numbers
+    /// ACE's enums have; a spell table is put into them as it is read
+    /// ([`DatFileType::renumber_effects`]).
+    #[must_use]
+    pub fn effect_numbering(&self) -> EffectNumbering {
+        *self.effect_numbering.get_or_init(|| {
+            if self.database_type != DatDatabaseType::Portal {
+                return EffectNumbering::LATER;
+            }
+            EffectNumbering::read(self.source.container_era(), |id| {
+                self.source.read(self.database_type, id.0)
+            })
         })
     }
 
@@ -362,6 +391,7 @@ impl DatDatabase {
         match T::unpack_in(self.source.container_era(), file_id, &bytes) {
             Ok(mut t) => {
                 t.renumber(self.command_numbering());
+                t.renumber_effects(self.effect_numbering());
                 Some(Arc::new(t) as CachedObject)
             }
             Err(e) => {

@@ -157,17 +157,18 @@ the same in every region.
   2005); it reads widened. The other five lists are unchanged.
 - **SpellTable (`0x0E00000E`)**: the spells alone (the `u16` count and bucket header, then each
   key and spell), with **no spell-set table** after them. A spell is the later layout up to and
-  including its recovery amount; what follows grew twice:
+  including its recovery amount. Three later fields appear one at a time.
 
   | files | a spell ends with |
   |---|---|
-  | October 1999 to January 2002 | the recovery amount |
-  | late 2002 | the display order |
+  | October 1999 through June 2002 | the recovery amount |
+  | August 2002 through September 15, 2003 | the display order |
+  | September 25 and November 10, 2003 | the display order and non-component target type |
   | January 2004 on, and the later files | the display order, the non-component target type and the per-target mana |
 
   Nothing in the table says which. The table is read with each ending, the later first, and the
   one that ends exactly on the record's end is taken; exactly one does for every table held. A
-  field a spell does not carry reads as zero. The meta-spell types run 1 to 8 in these files, with
+  field a spell does not carry reads as zero. The meta-spell types reach 14 in these files, with
   the payloads of the later layout. The October 1999 table has 1,635 spells; February 2005, 3,737.
 - **CharGen (`0x0E000002`)** is a different, pack-style layout: counts are full `u32`s, strings are a
   `u32` length and the bytes, **padded to four** (or, when the first word is above `0xFFFF`, a padded

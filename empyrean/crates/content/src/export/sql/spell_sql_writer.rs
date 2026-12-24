@@ -89,27 +89,11 @@ impl SpellSQLWriter {
 
             if let Some(smt) = input.stat_mod_type {
                 let smt = EnchantmentTypeFlags(smt.cs_cast());
-
-                if smt.contains(EnchantmentTypeFlags::Skill) {
-                    if Skill(key.cs_cast()).is_defined() {
-                        value += &format!(" /* {} */", s(gn::<Skill>(key)));
-                    }
-                } else if smt.contains(EnchantmentTypeFlags::Attribute) {
-                    if PropertyAttribute(key.cs_cast()).is_defined() {
-                        value += &format!(" /* {} */", s(gn::<PropertyAttribute>(key)));
-                    }
-                } else if smt.contains(EnchantmentTypeFlags::SecondAtt) {
-                    if PropertyAttribute2nd(key.cs_cast()).is_defined() {
-                        value += &format!(" /* {} */", s(gn::<PropertyAttribute2nd>(key)));
-                    }
-                } else if smt.contains(EnchantmentTypeFlags::Int) {
-                    if PropertyInt(key.cs_cast()).is_defined() {
-                        value += &format!(" /* {} */", s(gn::<PropertyInt>(key)));
-                    }
-                } else if smt.contains(EnchantmentTypeFlags::Float)
-                    && PropertyFloat(key.cs_cast()).is_defined()
-                {
-                    value += &format!(" /* {} */", s(gn::<PropertyFloat>(key)));
+                let read_as = EnchantmentTypeFlags::STAT_KEYS
+                    .iter()
+                    .find(|(kind, _)| smt.contains(*kind));
+                if let Some(name) = read_as.and_then(|(_, e)| e.name(key.into())) {
+                    value += &format!(" /* {name} */");
                 }
             }
             l.add("stat_Mod_Key", value);

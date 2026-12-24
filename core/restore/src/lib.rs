@@ -2,18 +2,18 @@
 //! together from the captures that witness the month, written as an overlay over the base.
 //!
 //! **Depends on** `dereth-dat`, whose files it reads and whose overlay writer
-//! ([`dereth_dat::decompose`]) it writes with, `dereth-assets` for the landblock infos it looks
-//! into, `dereth-primitives`, and `serde_json` for a recipe as a release carries it
-//! ([`recipe`]). **Used by** `empyrean-import`, whose `restore` runs the steps from a command line
+//! ([`dereth_dat::decompose`]) it writes with, `dereth-assets` for landblock infos, regions and spells,
+//! `dereth-primitives`, `dereth-render-cpu` for the JPEG decoder the client reads its pictures with
+//! ([`image`]), and `serde_json` for a recipe as a release carries it ([`recipe`]). **Used by** `empyrean-import`, whose `restore` runs the steps from a command line
 //! and whose world check builds each layer's recipe, and the launcher, which builds the recipe of
 //! a world it hosts.
 //!
-//! **Must never** fetch or name a capture itself: the files arrive opened, and which ones make a
+//! **Must never** fetch a capture or an image itself, or name one: the files arrive opened, and which ones make a
 //! month is the caller's recipe. It reads files and writes the overlay; it touches no network and
 //! keeps no clock.
 //!
 //! A month's data files are put together from the files that witness it, step by step, over one
-//! base file (the portal or the cell file of a base pair). Each step is one of four:
+//! base file (the portal or the cell file of a base pair, or the language file beside a later one). A recipe can use these steps.
 //!
 //! - **Whole** ([`Composer::whole`]): a capture of the whole file. The month's records are its
 //!   records; with `removes`, a record the base holds and the capture doesn't is gone that month.
@@ -32,6 +32,25 @@
 //!   record no version of which is that early is gone that month. Files from Throne of Destiny on
 //!   date each record's version by its entry's iteration; files before it don't, so this step is
 //!   for the later files.
+//! - **Records** ([`Composer::records`]) takes specific records from a capture.
+//! - **Landblocks** ([`Composer::landblocks`]) takes whole blocks of a cell capture: each one's
+//!   land, info and rooms, and drops the rooms the capture lacks.
+//! - **Add spells** ([`Composer::add_spells`]) takes specific missing spells from a
+//!   modern portal capture without changing the month's other spells or spell sets.
+//! - **Take spells** ([`Composer::take_spells`]) takes named spells, new or changed, from a classic
+//!   portal capture into the month's own table.
+//! - **Terrain palettes** ([`Composer::terrain_palettes`]) takes the colors for selected
+//!   classic terrain types from a capture. Supply missing palette records first.
+//! - **Terrain textures** ([`Composer::terrain_textures`]) takes the textures of the same types in
+//!   the second region of a classic file, the one drawn with 3D hardware. Supply missing texture
+//!   records first.
+//! - **Layout picture** ([`Composer::layout_picture`]) has one of the language file's layouts show
+//!   another picture, such as the month's own login picture.
+//! - **Image** ([`Composer::image`]) makes a picture no capture holds from an image file, or shows
+//!   the month's picture it names instead when the file isn't to hand.
+//!
+//! After the last step, a recipe's build fills the rooms, models and pictures the month's records
+//! name and it lacks, from the same files ([`fill`]).
 //!
 //! Records a step doesn't decide stay as the steps before it left them, and a record no step
 //! decides is the base's. The month's files then read as an overlay over the base: what differs
@@ -42,6 +61,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
+use dereth_assets::effect_numbering::EffectNumbering;
 use dereth_assets::{Decode as _, LandblockInfo};
 use dereth_dat::decompose::{self, Diff, Iterations, WorldRecords};
 use dereth_dat::overlay::{self, record_hash, OverlayError};
@@ -55,12 +75,28 @@ pub enum RestoreError {
     Dat(#[from] DatError),
     #[error(transparent)]
     Overlay(#[from] OverlayError),
-    /// A landblock info an adds step had to look into will not decode.
+    /// A landblock info required by a restore step will not decode.
     #[error("landblock info {id}: {why}")]
     Info { id: DataId, why: String },
     /// A record a records step names that its capture doesn't hold.
     #[error("{id}: not in the capture")]
     Lacks { id: DataId },
+    /// A named landblock is incomplete or cannot be used in this file.
+    #[error("landblocks: {0}")]
+    Landblocks(String),
+    /// An incompatible region, unknown terrain type or missing palette or texture.
+    #[error("terrain: {0}")]
+    Terrain(String),
+    /// A layout that doesn't name the picture to change exactly once.
+    #[error("layout {id}: names picture {picture} {times} times, not once")]
+    Layout {
+        id: DataId,
+        picture: DataId,
+        times: usize,
+    },
+    /// An incompatible spell table or a spell that cannot be added.
+    #[error("spell table: {0}")]
+    Spells(String),
 }
 
 /// What one step did.
@@ -78,12 +114,21 @@ pub struct Step {
     pub flagged: usize,
 }
 
+/// A modern spell table's record. A `bare` one with no sets ends after its spells.
+fn modern_table(table: &dereth_assets::tables::SpellTable, bare: bool) -> Vec<u8> {
+    let mut out = table.encode();
+    if bare && table.spellsets.is_empty() {
+        out.truncate(out.len() - 4);
+    }
+    out
+}
+
 /// What a record is in the month, as the steps decided it.
 #[derive(Debug, Clone)]
 enum Held {
     /// The version file `file` (an index into the composer's files) holds.
     From { file: usize, hash: [u8; 32] },
-    /// Bytes made here: a land record with its flag for an info set.
+    /// A record built here, such as a land record with its flag for an info set.
     Made {
         entry: BtEntry,
         bytes: Vec<u8>,
@@ -305,6 +350,446 @@ impl<'a> Composer<'a> {
         Ok(step)
     }
 
+    /// Replace the terrain, info and contiguous indoor cells of each selected block.
+    /// Old rooms past the new count disappear, including rooms added by earlier steps.
+    ///
+    /// # Errors
+    /// A repeated block, incompatible file or incomplete capture. Validate the whole
+    /// selection before changing the month.
+    pub fn landblocks(&mut self, file: &'a DatFile, blocks: &[u16]) -> Result<Step, RestoreError> {
+        use dereth_assets::{CellLandblock, EnvCell};
+        use RestoreError::Landblocks;
+
+        let selected: BTreeSet<_> = blocks.iter().map(|&b| u32::from(b) << 16).collect();
+        if !self.cell
+            || self.base.era() != file.era()
+            || blocks.is_empty()
+            || selected.len() != blocks.len()
+        {
+            return Err(Landblocks(
+                "expected distinct blocks from a matching cell file".into(),
+            ));
+        }
+        let mut next = BTreeMap::new();
+        let mut take = |raw| -> Result<_, RestoreError> {
+            let id = DataId(raw);
+            if bookkeeping(id) || file.base_entry(id).is_none() {
+                return Err(RestoreError::Lacks { id });
+            }
+            let bytes = file.read(id)?;
+            next.insert(raw, record_hash(&bytes));
+            Ok(bytes)
+        };
+        for &start in &selected {
+            let id = DataId(start | 0xFFFF);
+            let terrain = CellLandblock::decode_payload_in(file.era(), id, &take(id.raw())?)
+                .map_err(|e| Landblocks(format!("{id}: {e}")))?;
+            if terrain.lbi_exists == 0 {
+                return Err(Landblocks(format!("{id} has no info flag")));
+            }
+            let id = DataId(start | 0xFFFE);
+            let info = LandblockInfo::decode_payload_in(file.era(), id, &take(id.raw())?).map_err(
+                |e| RestoreError::Info {
+                    id,
+                    why: e.to_string(),
+                },
+            )?;
+            if info.num_cells > 0xFFFE - 0x100 {
+                return Err(Landblocks(format!("{id} has too many rooms")));
+            }
+            for index in 0..info.num_cells {
+                let id = DataId(start | (0x100 + index));
+                EnvCell::decode_payload_in(file.era(), id, &take(id.raw())?)
+                    .map_err(|e| Landblocks(format!("{id}: {e}")))?;
+            }
+        }
+        let stale: BTreeSet<_> = self
+            .base
+            .base_entries()
+            .map(|(id, _)| id.raw())
+            .chain(self.held.keys().copied())
+            .filter(|raw| {
+                (0x100..0xFFFE).contains(&(raw & 0xFFFF))
+                    && selected.contains(&(raw & 0xFFFF_0000))
+                    && !bookkeeping(DataId(*raw))
+                    && !next.contains_key(raw)
+                    && self.holds(*raw)
+            })
+            .collect();
+        let step = Step {
+            taken: next.len(),
+            removed: stale.len(),
+            ..Step::default()
+        };
+        let at = self.add_file(file);
+        for (raw, hash) in next {
+            self.note_version(raw, hash);
+            self.held.insert(raw, Held::From { file: at, hash });
+        }
+        for raw in stale {
+            self.held.insert(raw, Held::Gone);
+        }
+        Ok(step)
+    }
+
+    /// Fill gaps in a modern spell table from a capture that still has the spells.
+    /// The month keeps its spells, their levels and costs, and every spell set.
+    ///
+    /// # Errors
+    /// An incompatible table, an unknown or already present spell, or a missing icon.
+    pub fn add_spells(&mut self, file: &DatFile, ids: &[u32]) -> Result<Step, RestoreError> {
+        use RestoreError::Spells;
+
+        let (bare, [mut table, mut source]) = self.modern_spells(file)?;
+        if ids.is_empty()
+            || ids.contains(&0)
+            || table.spells.len().saturating_add(ids.len()) > usize::from(u16::MAX)
+        {
+            return Err(Spells(
+                "expected nonzero spell ids that fit the table".into(),
+            ));
+        }
+        for key in ids {
+            if table.spells.contains_key(key) {
+                return Err(Spells(format!("spell {key} already present")));
+            }
+            let spell = source
+                .spells
+                .remove(key)
+                .ok_or_else(|| Spells(format!("spell {key} missing from capture")))?;
+            if spell.icon != 0 && !self.holds(spell.icon) {
+                return Err(Spells(format!(
+                    "spell {key} needs icon {:#010X}",
+                    spell.icon
+                )));
+            }
+            table.spells.insert(*key, spell);
+        }
+        self.make_spells(modern_table(&table, bare))
+    }
+
+    /// The month's modern spell table as it stands, and a capture's; and whether the month's ends
+    /// after its spells, as the first ones do, with no place for sets.
+    fn modern_spells(
+        &self,
+        file: &DatFile,
+    ) -> Result<(bool, [dereth_assets::tables::SpellTable; 2]), RestoreError> {
+        use dereth_assets::tables::SpellTable;
+        use RestoreError::Spells;
+
+        let (id, era) = (DataId(0x0E00_000E), dereth_dat::ContainerEra::Modern);
+        if self.cell || self.base.era() != era || file.era() != era {
+            return Err(Spells("requires modern portal files".into()));
+        }
+        let current = self.current(id.raw())?.ok_or(DatError::NotFound(id))?;
+        let decode = |bytes: &[u8]| {
+            SpellTable::decode_payload_in(era, id, bytes).map_err(|e| Spells(e.to_string()))
+        };
+        let table = decode(&current)?;
+        let bare = [false, true]
+            .into_iter()
+            .find(|&bare| modern_table(&table, bare) == current)
+            .ok_or_else(|| Spells("cannot preserve the original table layout".into()))?;
+        let mut source = decode(&file.read(id)?)?;
+        // Each table names its spells' effects as the script tables of its own files do.
+        let theirs = EffectNumbering::read(era, |id| file.read(id).ok());
+        let ours = self.effect_numbering();
+        if !theirs.numbers_scripts_as(ours) {
+            for spell in source.spells.values_mut() {
+                theirs.renumber_spell(spell, ours);
+            }
+        }
+        Ok((bare, [table, source]))
+    }
+
+    /// How the month's files, as they stand, number scripts and sounds.
+    fn effect_numbering(&self) -> EffectNumbering {
+        EffectNumbering::read(self.base.era(), |id| self.current(id.raw()).ok().flatten())
+    }
+
+    /// Put the spells' effects in the numbers of the month's own script tables, where its spell
+    /// table is an older or newer file's than they are and that file numbers them otherwise.
+    fn match_spell_effects(&mut self) -> Result<(), RestoreError> {
+        let id = DataId(0x0E00_000E);
+        let from = match self.held.get(&id.raw()) {
+            Some(Held::From { file, .. }) => self.files[*file],
+            None => self.base,
+            Some(Held::Made { .. } | Held::Gone) => return Ok(()),
+        };
+        if self.cell || self.base.era() != dereth_dat::ContainerEra::Modern || !self.holds(id.raw())
+        {
+            return Ok(());
+        }
+        let theirs = EffectNumbering::read(from.era(), |id| from.read(id).ok());
+        let ours = self.effect_numbering();
+        if theirs.numbers_scripts_as(ours) {
+            return Ok(());
+        }
+        let (bare, [mut table, _]) = self.modern_spells(from)?;
+        for spell in table.spells.values_mut() {
+            theirs.renumber_spell(spell, ours);
+        }
+        self.make_spells(modern_table(&table, bare)).map(|_| ())
+    }
+
+    /// Put `bytes` in the month as its spell table.
+    fn make_spells(&mut self, bytes: Vec<u8>) -> Result<Step, RestoreError> {
+        let id = DataId(0x0E00_000E);
+        let entry = self.entry(id).ok_or(DatError::NotFound(id))?;
+        let hash = record_hash(&bytes);
+        self.note_version(id.raw(), hash);
+        self.held
+            .insert(id.raw(), Held::Made { entry, bytes, hash });
+        Ok(Step {
+            taken: 1,
+            ..Step::default()
+        })
+    }
+
+    /// Take the named spell sets into a modern spell table as a capture has them, new or changed.
+    /// The spells and every other set stay the month's.
+    ///
+    /// # Errors
+    /// An incompatible table, a set the capture lacks, or one of a spell the month lacks.
+    pub fn take_sets(&mut self, file: &DatFile, ids: &[u32]) -> Result<Step, RestoreError> {
+        use RestoreError::Spells;
+
+        let (bare, [mut table, mut source]) = self.modern_spells(file)?;
+        if bare {
+            table.spellset_bucket_index = source.spellset_bucket_index;
+        }
+        if table.spellsets.len().saturating_add(ids.len()) > usize::from(u16::MAX) {
+            return Err(Spells("expected spell sets that fit the table".into()));
+        }
+        for key in ids {
+            let set = source
+                .spellsets
+                .remove(key)
+                .ok_or_else(|| Spells(format!("spell set {key} missing from capture")))?;
+            let mut spells = set.tiers.values().flatten();
+            if let Some(spell) = spells.find(|s| !table.spells.contains_key(s)) {
+                return Err(Spells(format!("spell set {key} needs spell {spell}")));
+            }
+            if table.spellsets.insert(*key, set).is_none() {
+                table.spellset_order.push(*key);
+            }
+        }
+        self.make_spells(table.encode())
+    }
+
+    /// Take the named spells into the month's spell table as a capture has them: a spell the month
+    /// lacks is added and one it has is replaced. Every other spell keeps its bytes, and the spell
+    /// sets stay the month's.
+    ///
+    /// # Errors
+    /// An incompatible table, a spell the capture lacks, or a missing icon.
+    pub fn take_spells(&mut self, file: &DatFile, ids: &[u32]) -> Result<Step, RestoreError> {
+        use dereth_assets::tables::SpellTable;
+        use dereth_dat::ContainerEra;
+        use RestoreError::Spells;
+
+        let id = DataId(0x0E00_000E);
+        let era = ContainerEra::Classic;
+        if file.era() == ContainerEra::Modern {
+            let (bare, [mut table, mut source]) = self.modern_spells(file)?;
+            for key in ids {
+                let spell = source
+                    .spells
+                    .remove(key)
+                    .ok_or_else(|| Spells(format!("spell {key} missing from capture")))?;
+                if spell.icon != 0 && !self.holds(spell.icon) {
+                    return Err(Spells(format!(
+                        "spell {key} needs icon {:#010X}",
+                        spell.icon
+                    )));
+                }
+                table.spells.insert(*key, spell);
+            }
+            if table.spells.len() > usize::from(u16::MAX) {
+                return Err(Spells("expected spells that fit the table".into()));
+            }
+            return self.make_spells(modern_table(&table, bare));
+        }
+        if self.cell || file.era() != era {
+            return Err(Spells("requires a portal capture".into()));
+        }
+        let current = self.current(id.raw())?.ok_or(DatError::NotFound(id))?;
+        let bytes = SpellTable::with_classic_spells(&current, &file.read(id)?, ids)
+            .map_err(|e| Spells(e.to_string()))?;
+        let made =
+            SpellTable::decode_payload_in(era, id, &bytes).map_err(|e| Spells(e.to_string()))?;
+        for key in ids {
+            let icon = made.spells[key].icon;
+            if icon != 0 && !self.holds(icon) {
+                return Err(Spells(format!("spell {key} needs icon {icon:#010X}")));
+            }
+        }
+        self.make_spells(bytes)
+    }
+
+    /// Take the named terrain types' palettes from another classic region by texture id.
+    /// The sky, scenery, roads and other terrain types keep their current values.
+    ///
+    /// # Errors
+    /// A missing or incompatible region, texture, terrain type or palette record.
+    pub fn terrain_palettes(
+        &mut self,
+        file: &DatFile,
+        types: &[u32],
+    ) -> Result<Step, RestoreError> {
+        self.terrain(file, types, DataId(0x1300_0000))
+    }
+
+    /// Take the named terrain types' textures from another classic file's region for 3D
+    /// hardware, the one beside the region [`Self::terrain_palettes`] changes. Everything else
+    /// in it keeps its current value.
+    ///
+    /// # Errors
+    /// A missing or incompatible region, terrain type or texture record.
+    pub fn terrain_textures(
+        &mut self,
+        file: &DatFile,
+        types: &[u32],
+    ) -> Result<Step, RestoreError> {
+        self.terrain(file, types, DataId(0x130F_0000))
+    }
+
+    /// Take what draws the named terrain types in region `id` from `file`'s: palettes in the
+    /// region for software, textures in the one for 3D hardware.
+    fn terrain(&mut self, file: &DatFile, types: &[u32], id: DataId) -> Result<Step, RestoreError> {
+        use dereth_assets::region::TerrainEntry;
+        use dereth_assets::Region;
+        use dereth_dat::ContainerEra;
+        use RestoreError::Terrain;
+
+        if self.cell
+            || self.base.era() != ContainerEra::Classic
+            || file.era() != ContainerEra::Classic
+        {
+            return Err(Terrain("requires classic portal files".into()));
+        }
+        let current = self.current(id.raw())?.ok_or(DatError::NotFound(id))?;
+        let entry = self.entry(id).ok_or(DatError::NotFound(id))?;
+        let mut source: BTreeMap<(TerrainEntry, u32), DataId> = BTreeMap::new();
+        let mut twice = None;
+        Region::map_classic_terrain(id, &file.read(id)?, |what, kind, new| {
+            if types.contains(&kind) && source.insert((what, kind), new).is_some() {
+                twice = Some(format!("duplicate type {kind} for {what:?}"));
+            }
+            new
+        })
+        .map_err(|e| Terrain(e.to_string()))?;
+        if let Some(why) = twice {
+            return Err(Terrain(why));
+        }
+        let mut changed = BTreeSet::new();
+        let mut missing = None;
+        let bytes = Region::map_classic_terrain(id, &current, |what, kind, old| {
+            if !types.contains(&kind) {
+                return old;
+            }
+            if let Some(&new) = source.get(&(what, kind)) {
+                if !self.holds(new.raw()) {
+                    missing = Some(format!("{new} absent from the month"));
+                }
+                changed.insert(kind);
+                new
+            } else {
+                missing = Some(format!("no type {kind} for {what:?} in the source"));
+                old
+            }
+        })
+        .map_err(|e| Terrain(e.to_string()))?;
+        if let Some(why) = missing {
+            return Err(Terrain(why));
+        }
+        if changed.is_empty() || changed.len() != types.len() {
+            return Err(Terrain(format!("expected {types:?}, found {changed:?}")));
+        }
+        let hash = record_hash(&bytes);
+        self.note_version(id.raw(), hash);
+        self.held
+            .insert(id.raw(), Held::Made { entry, bytes, hash });
+        Ok(Step {
+            taken: 1,
+            ..Step::default()
+        })
+    }
+
+    /// Layout `layout` of the language file shows the picture `becomes` where it showed `picture`.
+    /// Everything else in it stays.
+    ///
+    /// # Errors
+    /// A missing layout, or one that doesn't name `picture` exactly once.
+    pub fn layout_picture(
+        &mut self,
+        layout: u32,
+        picture: u32,
+        becomes: u32,
+    ) -> Result<Step, RestoreError> {
+        let id = DataId(layout);
+        let mut bytes = self.current(layout)?.ok_or(DatError::NotFound(id))?;
+        let entry = self.entry(id).ok_or(DatError::NotFound(id))?;
+        // A layout's fields have no alignment, so the id may begin at any byte.
+        let named: Vec<usize> = bytes
+            .windows(4)
+            .enumerate()
+            .filter_map(|(at, w)| (w == picture.to_le_bytes()).then_some(at))
+            .collect();
+        let &[at] = named.as_slice() else {
+            return Err(RestoreError::Layout {
+                id,
+                picture: DataId(picture),
+                times: named.len(),
+            });
+        };
+        bytes[at..at + 4].copy_from_slice(&becomes.to_le_bytes());
+        let hash = record_hash(&bytes);
+        self.note_version(layout, hash);
+        self.held.insert(layout, Held::Made { entry, bytes, hash });
+        Ok(Step {
+            taken: 1,
+            ..Step::default()
+        })
+    }
+
+    /// Make `image`'s picture record from its file at `path`, or, without the file, from the
+    /// month's own picture it names for that. Answers the line that says so, when it went without.
+    ///
+    /// # Errors
+    /// A month without the picture shown instead.
+    pub fn image(
+        &mut self,
+        image: &image::Image,
+        path: Option<&Path>,
+    ) -> Result<Option<String>, RestoreError> {
+        let or = DataId(image.or);
+        let entry = self.entry(or).ok_or(DatError::NotFound(or))?;
+        let mut instead = self.current(image.or)?.ok_or(DatError::NotFound(or))?;
+        // A picture record is its id, its category, then what draws it.
+        let category = instead
+            .get(4..8)
+            .and_then(|b| b.try_into().ok())
+            .map(u32::from_le_bytes)
+            .ok_or(DatError::NotFound(or))?;
+        let (bytes, said) = match image.record(path, category) {
+            Ok(bytes) => (bytes, None),
+            Err(why) => {
+                instead[..4].copy_from_slice(&image.id.to_le_bytes());
+                (instead, Some(image.without(&why)))
+            }
+        };
+        let hash = record_hash(&bytes);
+        self.note_version(image.id, hash);
+        let entry = BtEntry {
+            id: image.id,
+            ..entry
+        };
+        self.held
+            .insert(image.id, Held::Made { entry, bytes, hash });
+        Ok(said)
+    }
+
     /// Set the flag for an info in the land record `land`, when the month holds it without; whether
     /// it was set.
     fn flag_land(&mut self, land: u32) -> Result<bool, DatError> {
@@ -326,11 +811,13 @@ impl<'a> Composer<'a> {
 
     /// Every record at its newest version, among the base's and those of `files`, whose entry
     /// iteration is `iteration` or earlier; of two of one iteration, the later file's. A record
-    /// with no version that early is gone. It decides every record any of them holds.
+    /// with no version that early is gone. It decides every record any of them holds. The newest
+    /// spell table can be older than the script tables beside it; its spells then name their
+    /// effects in the numbers of those.
     ///
     /// # Errors
     /// A record that will not read.
-    pub fn up_to(&mut self, files: &[&'a DatFile], iteration: u32) -> Result<Step, DatError> {
+    pub fn up_to(&mut self, files: &[&'a DatFile], iteration: u32) -> Result<Step, RestoreError> {
         let first = self.files.len();
         for f in files {
             self.add_file(f);
@@ -384,6 +871,7 @@ impl<'a> Composer<'a> {
                 }
             }
         }
+        self.match_spell_effects()?;
         Ok(step)
     }
 
@@ -476,6 +964,8 @@ impl WorldRecords for Composer<'_> {
     }
 }
 
+pub mod fill;
+pub mod image;
 pub mod recipe;
 
 #[cfg(test)]

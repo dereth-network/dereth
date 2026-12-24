@@ -524,11 +524,13 @@ pub fn stale_removals(folded: &Folded<Located>, nothing: &str) -> Vec<Problem> {
         .iter()
         .flat_map(|l| &l.findings)
         .filter_map(|f| match f {
-            Finding::StaleRemoval { item, at } => Some(Problem::new(
-                &at.file.to_string_lossy(),
-                at.line,
-                format!("remove: {nothing} {item}"),
-            )),
+            Finding::StaleRemoval { item, at } | Finding::GoneAlready { item, at, .. } => {
+                Some(Problem::new(
+                    &at.file.to_string_lossy(),
+                    at.line,
+                    format!("remove: {nothing} {item}"),
+                ))
+            }
             _ => None,
         })
         .collect()

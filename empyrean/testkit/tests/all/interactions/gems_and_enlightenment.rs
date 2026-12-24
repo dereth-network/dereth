@@ -6,6 +6,165 @@ mod uses {
     //! ACE: Source/ACE.Server/WorldObjects/SkillAlterationDevice.cs::SkillAlterationDevice
     use crate::support::creature_and_item_world::*;
 
+    /// Divergence: V-heritage-training
+    #[test]
+    fn a_gem_and_a_full_reset_leave_the_skills_the_heritage_starts_with() {
+        use empyrean_common::era::EraExt as _;
+        use empyrean_dat::fake::sample;
+        use empyrean_world::world_objects::{player_skills, skill_alteration_device};
+        use SkillAdvancementClass as Sac;
+
+        for reset in [false, true] {
+            // The two prices, the heritage override, both training levels and the refund.
+            for (skill, price, grant, level, left, refund) in [
+                (
+                    Skill::Dagger,
+                    (4, 8),
+                    Some((0, 4)),
+                    Sac::Trained,
+                    Sac::Trained,
+                    0,
+                ),
+                (
+                    Skill::Dagger,
+                    (4, 8),
+                    Some((0, 4)),
+                    Sac::Specialized,
+                    Sac::Trained,
+                    4,
+                ),
+                (
+                    Skill::Loyalty,
+                    (0, 2),
+                    Some((0, 0)),
+                    Sac::Specialized,
+                    Sac::Specialized,
+                    0,
+                ),
+                (
+                    Skill::ArcaneLore,
+                    (4, 6),
+                    None,
+                    Sac::Trained,
+                    Sac::Untrained,
+                    4,
+                ),
+                (
+                    Skill::Gearcraft,
+                    (2, 1001),
+                    None,
+                    Sac::Specialized,
+                    if reset {
+                        Sac::Untrained
+                    } else {
+                        Sac::Specialized
+                    },
+                    if reset { 2 } else { 0 },
+                ),
+            ] {
+                let (mut ts, _) = server();
+                let gem = in_pack(&mut ts, GEM_WCID);
+                let mut cg = sample::char_gen();
+                let mut table = sample::skill_table();
+                let mut row = table.skills[&6].clone();
+                let id = skill.0.cast_unsigned();
+                (row.trained_cost, row.specialized_cost) = price;
+                table.skills.insert(id, row);
+                let skills = &mut cg.heritage_groups.get_mut(&1).unwrap().skills;
+                skills.clear();
+                if let Some((t, s)) = grant {
+                    skills.push((id, t, s));
+                }
+                let w = &mut ts.world;
+                w.dats = dats::with_stat_tables(FakeDats::new())
+                    .with_char_gen(cg)
+                    .with_skill_table(table)
+                    .with_xp_table(sample::xp_table())
+                    .build()
+                    .unwrap();
+                w.era = empyrean_common::era::EraId::Infiltration.rules();
+                let g = w.objects.get_mut(gem).unwrap();
+                g.set_property(PropertyInt::TypeOfAlteration, 2);
+                g.set_skill_to_be_altered(skill);
+                let o = w.objects.get_mut(PLAYER).unwrap();
+                o.set_available_skill_credits(Some(10));
+                o.set_available_experience(Some(5));
+                if skill == Skill::Gearcraft {
+                    o.set_property(PropertyInt::AugmentationSpecializeGearcraft, 1);
+                }
+                let cs = o.get_creature_skill(skill, true).unwrap();
+                cs.set_advancement_class(o, level);
+                cs.set_ranks(o, 5);
+                cs.set_experience_spent(o, 526);
+                if reset {
+                    assert!(player_skills::reset_skill(w, PLAYER, skill, true));
+                } else {
+                    skill_alteration_device::act_on_use(w, gem, PLAYER, true);
+                }
+                let o = obj(&ts, PLAYER);
+                assert_eq!(cs.advancement_class(o), left, "{skill:?}, reset {reset}");
+                assert_eq!(
+                    o.available_skill_credits(),
+                    Some(10 + refund),
+                    "{skill:?}, reset {reset}"
+                );
+                assert_eq!(
+                    (
+                        o.available_experience(),
+                        cs.experience_spent(o),
+                        cs.ranks(o)
+                    ),
+                    (Some(531), 0, 0)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_gem_counts_the_full_specialization_against_the_worlds_limit() {
+        use empyrean_common::world_rules::{Setting, WorldRules};
+
+        // Melee Defense costs ten to train and another ten to specialize.
+        for (limit, allowed) in [(19, false), (20, true)] {
+            let (mut ts, client) = server();
+            let mut rules = WorldRules::default();
+            rules
+                .formulas
+                .insert("specialization_credit_limit".into(), Setting::Number(limit));
+            ts.world.era = rules.apply(ts.world.era).expect("credit limit");
+            let gem = in_pack(&mut ts, GEM_WCID);
+            let o = ts.world.objects.get_mut(PLAYER).unwrap();
+            o.get_creature_skill(Skill::MeleeDefense, true)
+                .unwrap()
+                .set_advancement_class(o, SkillAdvancementClass::Trained);
+            o.set_available_skill_credits(Some(30));
+            let from = ts.received_raw(client).len();
+            dispatch::act_on_use::act_on_use(&mut ts.world, gem, PLAYER);
+            ts.advance(0.1);
+            let o = obj(&ts, PLAYER);
+            let pending = o
+                .player
+                .as_ref()
+                .unwrap()
+                .player
+                .confirmation_manager
+                .get(ConfirmationType::AlterSkill)
+                .is_some();
+            assert_eq!(pending, allowed, "limit {limit}");
+            assert_eq!(o.available_skill_credits(), Some(30));
+            assert!(ts.world.objects.get(gem).is_some());
+            let refused = got(&ts, client, from)
+                .iter()
+                .filter(|m| m.kind == WEENIE_ERROR_STR)
+                .any(|m| {
+                    m.decode::<CommunicationWeenieErrorWithString>().error_type
+                        == u32::try_from(WeenieErrorWithString::TooManyCreditsInSpecializedSkills.0)
+                            .unwrap()
+                });
+            assert_eq!(refused, !allowed, "limit {limit}");
+        }
+    }
+
     /// A skill alteration gem specializes a skill.
     #[test]
     fn a_skill_alteration_gem_specializes_a_skill() {

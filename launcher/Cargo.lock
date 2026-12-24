@@ -1056,6 +1056,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dereth-render-cpu"
+version = "0.0.0"
+dependencies = [
+ "dereth-primitives",
+ "dereth-render-params",
+ "glam",
+ "thiserror 2.0.21",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "dereth-render-params"
 version = "0.0.0"
 dependencies = [
@@ -1070,6 +1081,7 @@ dependencies = [
  "dereth-assets",
  "dereth-dat",
  "dereth-primitives",
+ "dereth-render-cpu",
  "serde_json",
  "thiserror 2.0.21",
 ]
@@ -6431,6 +6443,21 @@ dependencies = [
  "crc32fast",
  "log",
  "simd-adler32",
+]
+
+[[package]]
+name = "zune-core"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3514e5fd6f1c692bc739bae3db0800e91556c305919b06c4d757f69be1da4453"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6eb1cee40a2340f6da285a47e41ff72a40a3a62b23ded56a1612683014489165"
+dependencies = [
+ "zune-core",
 ]
 
 [[package]]

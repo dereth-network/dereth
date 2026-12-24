@@ -1007,7 +1007,8 @@ pub fn is_pledgable(w: &mut World, this: ObjectGuid, target: ObjectGuid) -> bool
     }
 
     // ensure this player doesn't own a monarch-only house
-    if player_owns_monarch_only_house(w, this) {
+    // DIVERGE: V-early-mansion-owners-swear, before December 2002 they can swear all the same.
+    if !w.era.formulas.mansion_owners_may_swear && player_owns_monarch_only_house(w, this) {
         //Console.WriteLine(Name + "monarch tried to pledge allegiance, already owns a mansion");
         //Session.Network.EnqueueSend(new GameMessageSystemChat($"You cannot swear allegiance while owning a mansion.", ChatMessageType.Broadcast));
         send_error(

@@ -269,11 +269,11 @@ impl Pack {
             }
         }
         // Not ACE: a world's migrations each read, keyed from 1 in order.
-        for (n, (key, _)) in result
-            .all::<crate::world_migrations::LayerMigrations>(TableId::MIGRATIONS)?
-            .into_iter()
-            .enumerate()
-        {
+        let migrations =
+            result.all::<crate::world_migrations::LayerMigrations>(TableId::MIGRATIONS)?;
+        crate::world_migrations::LayerMigrations::check_sequence(migrations.iter().map(|(_, m)| m))
+            .map_err(PackError::InvalidMigrations)?;
+        for (n, (key, _)) in migrations.into_iter().enumerate() {
             if key != n as u64 + 1 {
                 return Err(PackError::InvalidMigrations(format!(
                     "migrations under key {key}, not {}",

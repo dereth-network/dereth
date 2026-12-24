@@ -715,6 +715,8 @@ pub struct ObjectStream {
     /// The numbering the server's motion commands arrive in: the world files', as the client of
     /// their day numbered its messages. The final numbering without a store.
     command_numbering: dereth_world_data::command_numbering::CommandNumbering,
+    /// The numbering the server's sounds and scripts arrive in: the world files' too.
+    effect_numbering: dereth_world_data::effect_numbering::EffectNumbering,
 }
 
 /// Calls accepted for the local body. This is a Rust ownership seam, not a new wire message.
@@ -822,6 +824,7 @@ impl ObjectStream {
             stats: ObjectStats::default(),
             physics: crate::object_physics::ObjectPhysics::new(),
             command_numbering: dereth_world_data::command_numbering::CommandNumbering::Final,
+            effect_numbering: dereth_world_data::effect_numbering::EffectNumbering::LATER,
         }
     }
 
@@ -830,6 +833,9 @@ impl ObjectStream {
     pub fn with_store(store: Arc<RetailDatStore>) -> Self {
         Self {
             command_numbering: dereth_world_data::command_numbering::of_store(&store),
+            effect_numbering: dereth_world_data::effect_numbering::EffectNumbering::of_store(
+                &store,
+            ),
             store: Some(store),
             ..Self::new()
         }
@@ -838,6 +844,8 @@ impl ObjectStream {
     /// Read the data files through `store` from here on: the files reopened after a patch.
     pub fn set_store(&mut self, store: Arc<RetailDatStore>) {
         self.command_numbering = dereth_world_data::command_numbering::of_store(&store);
+        self.effect_numbering =
+            dereth_world_data::effect_numbering::EffectNumbering::of_store(&store);
         self.store = Some(store);
     }
 
@@ -2180,12 +2188,9 @@ impl ObjectStream {
                 }
                 // The server names the row in the world's own files; this is the client's own
                 // reading of that row.
-                let locked = dereth_world_data::effect_numbering::sound_in_files(
-                    self.store
-                        .as_ref()
-                        .map_or(dereth_primitives::ContainerEra::Modern, |s| s.era()),
-                    SOUND_OPEN_FAIL_DUE_TO_LOCK.cast_unsigned(),
-                );
+                let locked = self
+                    .effect_numbering
+                    .sound_in_files(SOUND_OPEN_FAIL_DUE_TO_LOCK.cast_unsigned());
                 if m.sound_type.cast_unsigned() == locked {
                     self.lock_answers.push(m.id);
                     self.hook_lock_answers.push(m.id);
@@ -3403,6 +3408,59 @@ mod tests {
         assert!(objects.take_lock_answers().is_empty(), "drained");
         // Both are still sounds to play.
         assert_eq!(objects.take_sound_events().len(), 2);
+    }
+
+    /// The later files kept the older sound numbers until July 2012, and their own human sound
+    /// table says so: the kind of file does not.
+    /// Behaviour: plugins.nav.a-door-that-will-not-open-ends-the-journey-and-says-so
+    #[test]
+    fn on_later_files_with_the_older_sounds_the_locked_sound_is_heard_by_the_older_number() {
+        use dereth_assets::audio::{SoundTable, SoundTableNode};
+        use dereth_assets::effect_numbering::HUMAN_SOUND_TABLE;
+        use dereth_dat::write::DatWriter;
+
+        let scratch = dereth_dat::testing::ScratchDir::new("older-sounds").expect("a folder");
+        let file = |name: &str, set: u32, records: &[(DataId, Vec<u8>)]| {
+            let path = scratch.path().join(name);
+            let mut w = DatWriter::create(&path, 0x400, set, 0, 0x400 * 17).expect("a file");
+            for (id, bytes) in records {
+                w.save(*id, bytes, 1, 1, 1).expect("a record");
+            }
+            drop(w);
+            dereth_dat::DatFile::open(&path).expect("it opens")
+        };
+        let heard = |row: u32| {
+            let table = SoundTable {
+                id: HUMAN_SOUND_TABLE,
+                nodes: vec![SoundTableNode {
+                    key: row,
+                    data: Vec::new(),
+                    children: Vec::new(),
+                }],
+            };
+            let name = |what: &str| format!("{what}-{row:x}");
+            let store = RetailDatStore::open_with(
+                file(&name("portal"), 1, &[(HUMAN_SOUND_TABLE, table.encode())]),
+                file(&name("cell"), 2, &[]),
+                file(&name("local"), 3, &[]),
+                None,
+            );
+            let mut objects = ObjectStream::with_store(Arc::new(store));
+            for (id, sound_type) in [(1, 0x94), (2, 0x7F)] {
+                let sound = write_body(&EffectsSoundEvent {
+                    id: ObjectId(id),
+                    sound_type,
+                    volume: 1.0,
+                });
+                objects.apply_event(
+                    &ev(Opcode::EFFECTS_SOUND_EVENT, sound.expect("encode")),
+                    LocalTime(1.0),
+                );
+            }
+            objects.take_lock_answers()
+        };
+        assert_eq!(heard(0x76), [ObjectId(2)], "the older numbers");
+        assert_eq!(heard(0x8B), [ObjectId(1)], "the later numbers");
     }
 
     /// A world on older files names the locked sound by those files' own number, and the travel

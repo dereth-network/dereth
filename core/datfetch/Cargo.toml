@@ -25,6 +25,8 @@ flate2.workspace = true
 lzma-rust2 = { version = "0.21", default-features = false, features = ["std"] }
 
 [features]
+# The steps run on a computer, for a front end with a disk and threads: its requests are its own.
+files = []
 # A file kept as the archive's host keeps one, for a front end's tests.
 testing = []
 

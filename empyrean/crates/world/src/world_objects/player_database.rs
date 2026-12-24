@@ -28,6 +28,23 @@ pub struct PlayerDatabaseFields {
     /// Set to true when SaveBiotaToDatabase() returns a failure.
     // ACE: Player.BiotaSaveFailed
     pub biota_save_failed: bool,
+    /// Not ACE: the character as it was before its login's migrations, when the shard doesn't have
+    /// what they made of it. Nothing of the character is saved from then on, and it is this that
+    /// it next enters the world as.
+    pub unmigrated: Option<Box<Unmigrated>>,
+}
+
+/// Not ACE: a character before its login's migrations.
+#[derive(Debug, Clone)]
+pub struct Unmigrated {
+    pub biota: empyrean_entity::Biota,
+    /// What it held.
+    pub things: Vec<ObjectGuid>,
+}
+
+fn is_unmigrated(w: &World, this: ObjectGuid) -> bool {
+    let player = w.objects.get(this).and_then(|o| o.player.as_ref());
+    player.is_some_and(|p| p.player_database.unmigrated.is_some())
 }
 
 /// Default to 5 minutes.
@@ -97,6 +114,9 @@ pub fn rush_next_player_save(w: &mut World, this: ObjectGuid, seconds: i32) {
 /// in ACE's order (the player, then each changed possession) and saved as one batch.
 // ACE: Player.SavePlayerToDatabase
 pub fn save_player_to_database(w: &mut World, this: ObjectGuid) {
+    if is_unmigrated(w, this) {
+        return;
+    }
     if w.objects
         .get(this)
         .and_then(|o| o.player.as_ref())
@@ -158,6 +178,9 @@ pub fn save_player_to_database(w: &mut World, this: ObjectGuid) {
 /// Saves the player's `Character` row (a snapshot of it).
 // ACE: Player.SaveCharacterToDatabase
 pub fn save_character_to_database(w: &mut World, this: ObjectGuid) {
+    if is_unmigrated(w, this) {
+        return;
+    }
     let utc_now = w.now.utc;
     let Some(o) = w.objects.get_mut(this) else {
         return;

@@ -313,6 +313,62 @@ fn using_an_npc_runs_its_use_emotes_in_order_and_in_time() {
     assert!(!emote_manager::is_busy(&ts.world, npc), "the set is done");
 }
 
+/// Divergence: V-early-people-keep-gifts
+/// Until November 2001 someone who takes gifts keeps an item they have no answer for; since, the
+/// player keeps it. Someone who takes none never does.
+#[test]
+fn a_world_can_let_people_keep_what_they_have_no_answer_for() {
+    for (keeps, takes_gifts) in [(true, true), (false, true), (true, false)] {
+        let mut ts = server();
+        let mut rules = *ts.world.era;
+        rules.formulas.people_keep_unwanted_items = keeps;
+        ts.world.era = Box::leak(Box::new(rules));
+        let (id, session) = join(&mut ts, "alpha", ALPHA, "Alpha", at(20.0, 20.0));
+        let answer = vec![act(EmoteType::Tell, 0.0, "A fine gem.")];
+        let npc = guard(
+            &mut ts,
+            at(20.5, 20.0),
+            vec![set(EmoteCategory::Give, Some(GEM), answer)],
+        );
+        ts.world
+            .objects
+            .get_mut(npc)
+            .unwrap()
+            .set_property(PropertyBool::AllowGive, takes_gifts);
+        let sword = new_object(&mut ts, SWORD);
+        assert!(container::try_add_to_inventory(
+            &mut ts.world,
+            ObjectGuid::new(ALPHA),
+            sword,
+            0,
+            false,
+            true
+        ));
+        ts.advance(0.1);
+        let (_, g) = exchange(&mut ts, id, session, 0.3, |ts| {
+            ts.send_game_action(
+                id,
+                &InventoryGiveObjectRequest {
+                    target: ObjectId(npc.full()),
+                    item: ObjectId(sword.full()),
+                    amount: 1,
+                },
+            );
+        });
+        let held = container::inventory_values(&ts.world, ObjectGuid::new(ALPHA));
+        if keeps && takes_gifts {
+            let said: CommunicationTextboxString = first(&g, CHAT).decode();
+            assert_eq!(said.text, "You give Guard Sword.");
+            assert!(held.is_empty());
+            assert!(ts.world.objects.get(sword).is_none(), "it is gone");
+        } else {
+            let failed: CharacterServerSaysAttemptFailed = first(&g, SAVE_FAILED).decode();
+            assert_eq!(failed.object.0, sword.full());
+            assert_eq!(held, vec![sword]);
+        }
+    }
+}
+
 /// Giving an item to an NPC (`GiveObjectToNPC`): with a Give emote for the item's wcid (and
 /// `AllowGive`), the NPC takes it ("You give Guard Gem.", the NPC's ReceiveItem sound), runs the
 /// Give set (a Tell, then an emote Give of 5 Pyreals: "Guard gives you 5 Pyreals."), and the gem

@@ -492,6 +492,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "fellowship.panel.an-early-world-shows-an-even-part-of-the-experience",
+        says: "On a world announced as from before November 2001 the fellowship panel gives each \
+               fellow who shares evenly an even part of the experience, 50% each for two. Every \
+               other world, and one that says nothing, gives two 75% each.",
+        since: THIS_CLIENT,
+        divergence: "CD-era-action-availability",
+        evidence: Evidence::Private("AC-EVID-1964-EARLY-FELLOWSHIP"),
+        station: "dereth-client-runtime::lib::hud::tests::an_early_worlds_fellowship_panel_shows_an_even_part_of_the_experience",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "fellowship.subscription.the-social-page-opening-is-not-the-tab-opening",
         says: "The fellowship tab shares its page with the allegiance tab, and the page opens on the \
                other one -- so opening the page asks the shard for nothing. It is bringing this tab \

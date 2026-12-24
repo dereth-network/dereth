@@ -70,6 +70,10 @@ pub fn activate_links(
 
     let linked_instances = o.wo.world_object_links.linked_instances.clone();
     for link in &linked_instances {
+        // DIVERGE: a shared house exit has one placement in the block (V-house-boot-spots).
+        if crate::world_objects::house::share_boot_spot(w, parent, link) {
+            continue;
+        }
         let biota = biotas.iter().find(|b| b.id == link.guid);
         let wo = match biota {
             None => CtorEnv::with_world(w, |env| {

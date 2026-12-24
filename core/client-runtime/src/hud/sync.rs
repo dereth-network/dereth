@@ -3,6 +3,23 @@
 use super::*;
 
 impl Hud {
+    /// Leave the monsters that stand still off the radar just rebuilt, as it was before March 2002
+    /// ("almost all creatures were only visible on radar when moving in some way"). Players and
+    /// people who can't be attacked stay on it. Only for a world that asks for it.
+    pub fn leave_out_still_monsters(
+        &mut self,
+        moves: impl Fn(dereth_primitives::ObjectId) -> bool,
+    ) {
+        for e in &mut self.radar {
+            let monster = e.is_attackable
+                && !e.is_player
+                && e.bitfield & dereth_client_contract::radar::bitfield::ATTACKABLE != 0;
+            if monster && !moves(e.id) {
+                e.radar_enum = radar_enum_value::UNDEF;
+            }
+        }
+    }
+
     /// Rebuild the derived per-frame values: the radar list, the coordinates and the heading.
     ///
     /// The radar's regeneration walks every live weenie and adds each one; this is that walk,

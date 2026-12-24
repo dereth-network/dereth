@@ -65,11 +65,16 @@
 //! [[drift]]
 //! layer = "1999-11-launch"       # in place of an item: every drift an earlier layer made
 //! take = "snapshot"
+//!
+//! [[drift]]
+//! pack = "launch-edits"          # or one of its packs: every drift that pack made
+//! take = "snapshot"
 //! ```
 //!
 //! A layer's acknowledgement covers each drift that layer is the cause of: a field it set, a field it
-//! unset or an item it took away, and an item it set a field of that the snapshot doesn't have. An
-//! item's own acknowledgement comes before it.
+//! unset or an item it took away, and an item it set a field of that the snapshot doesn't have. A
+//! pack's covers those that pack's rows are the cause of, and comes before its layer's; an item's own
+//! comes before both.
 //!
 //! A patch's **systems** are the game's later systems, actions and rules it turns on or off, by the
 //! names the game gives them; a game reads them as its builder says ([`Features`]). The systems of
@@ -106,7 +111,20 @@
 //! A layer's **restore** (a patch's `restore.toml` in its folder, the base's beside the world file)
 //! says how its month's data files are made when the game's files of that month aren't a base
 //! pair's: from the base pair's file of an iteration, with records of captures of
-//! that month and those around it laid over it, step by step, as a host builds it. Each data file
+//! that month and those around it laid over it, step by step, as a host builds it.
+//! In a cell file, `{ landblocks = [0x7200], from = "cell-2003-08-15" }`
+//! takes the block's terrain, info and complete set of rooms together.
+//! In the language file, `[local]`,
+//! `{ layout = 0x21000001, picture = 0x06006EBC, becomes = 0x0600610E }` has a layout show another
+//! picture, one the month's portal holds.
+//! In a portal file, `{ image = 0x06006EBC, url = "https://...", sha256 = "...", or = 0x0600610F }`
+//! makes a picture no capture holds from an image file a host fetches, `cut = [80, 60, 640, 480]`
+//! taking a part of it. Without the file the month's picture `or` is shown there.
+//! In a modern portal file, `{ add_spells = [21], from = "portal-2006-01-01" }`
+//! fills a gap in the month's spell table without replacing its existing spells, and
+//! `{ take_sets = [84], from = "portal-2012-03-01" }` takes the named spell sets, whose spells the
+//! month must have. In any portal file, `{ take_spells = [47, 2644], from = "portal-2002-06-28" }`
+//! takes the named spells as the capture has them, new or changed. Each data file
 //! it restores is a table; a file it names none of is the one `patch.toml` names, as without a
 //! restore. Captures are named by their ids in the archive's list of captures.
 //!
@@ -116,7 +134,9 @@
 //! base = 2112                                    # the base pair's file of this iteration
 //! steps = [
 //!   { whole = "portal-1999-10-09" },             # a whole capture: the month's records are its
-//!   { records = [0x13000000], from = "portal-2002-01-03" }, # these, as that capture holds them
+//!   { records = [0x040010A8, 0x040010A9], from = "portal-2002-01-03" },
+//!   { terrain_palettes = [0, 1, 3, 9, 21], from = "portal-2002-01-03" }, # keep the early roads and sky
+//!   { terrain_textures = [0, 1, 3, 9, 21], from = "portal-2002-01-03" }, # the same with 3D hardware
 //! ]
 //!
 //! [cell]
@@ -214,11 +234,38 @@ pub enum RestoreStep {
     /// The named records as the capture `from` holds them, whatever their version: a state the
     /// month's own captures don't hold, such as a season, from the nearest capture that does.
     Records { ids: Vec<u32>, from: String },
+    /// Whole landblocks including their terrain, info and rooms.
+    Landblocks { blocks: Vec<u16>, from: String },
+    /// Only these classic terrain types' palettes, keeping the month's own scenes and sky.
+    TerrainPalettes { types: Vec<u32>, from: String },
+    /// Those terrain types' textures, in the region a classic file draws with 3D hardware.
+    TerrainTextures { types: Vec<u32>, from: String },
+    /// The portal's picture `id` is the image file at `url` with this SHA-256, or its part `cut`
+    /// (left, top, width, height). A build without the file shows the month's picture `or` there.
+    Image {
+        id: u32,
+        url: String,
+        sha256: String,
+        cut: Option<[u32; 4]>,
+        or: u32,
+    },
+    /// The language file's layout shows the picture `becomes` where it showed `picture`.
+    LayoutPicture {
+        layout: u32,
+        picture: u32,
+        becomes: u32,
+    },
+    /// Missing spells supplied individually by a modern portal capture.
+    AddSpells { ids: Vec<u32>, from: String },
+    /// Named spells, new or changed.
+    TakeSpells { ids: Vec<u32>, from: String },
+    /// Named spell sets of a modern table, new or changed.
+    TakeSets { ids: Vec<u32>, from: String },
 }
 
 impl Restore {
     /// The data files it restores, by name.
-    pub const FILES: &'static [&'static str] = &["portal", "cell"];
+    pub const FILES: &'static [&'static str] = &["portal", "cell", "local"];
 
     /// The `restore.toml` at `path`, read and checked as a layer's is; `None` when there is no
     /// such file.
@@ -242,7 +289,14 @@ impl Restore {
                         out.insert(capture.as_str());
                     }
                     RestoreStep::UpTo { held, .. } => out.extend(held.iter().map(String::as_str)),
-                    RestoreStep::Records { from, .. } => {
+                    RestoreStep::LayoutPicture { .. } | RestoreStep::Image { .. } => {}
+                    RestoreStep::Records { from, .. }
+                    | RestoreStep::Landblocks { from, .. }
+                    | RestoreStep::AddSpells { from, .. }
+                    | RestoreStep::TakeSpells { from, .. }
+                    | RestoreStep::TakeSets { from, .. }
+                    | RestoreStep::TerrainPalettes { from, .. }
+                    | RestoreStep::TerrainTextures { from, .. } => {
                         out.insert(from.as_str());
                     }
                 }
@@ -387,6 +441,20 @@ struct RestoreStepRow {
     up_to: Option<u32>,
     held: Option<Vec<String>>,
     records: Option<Vec<u32>>,
+    landblocks: Option<Vec<u16>>,
+    terrain_palettes: Option<Vec<u32>>,
+    terrain_textures: Option<Vec<u32>>,
+    layout: Option<u32>,
+    picture: Option<u32>,
+    becomes: Option<u32>,
+    image: Option<u32>,
+    url: Option<String>,
+    sha256: Option<String>,
+    cut: Option<[u32; 4]>,
+    or: Option<u32>,
+    add_spells: Option<Vec<u32>>,
+    take_spells: Option<Vec<u32>>,
+    take_sets: Option<Vec<u32>>,
     from: Option<String>,
 }
 
@@ -428,15 +496,18 @@ pub enum Take {
 }
 
 /// One acknowledged drift of a checkpoint: an item, or one field of it, or every drift an earlier
-/// layer made, and which side stands.
+/// layer or one of its packs made, and which side stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ack {
-    /// The item, in the one form reports name it; for a layer's acknowledgement, `layer <id>`.
+    /// The item, in the one form reports name it; for a layer's acknowledgement, `layer <id>`, and
+    /// for a pack's, `pack <name>`.
     pub item: String,
     /// One field; `None` for the whole item, every field of it.
     pub field: Option<String>,
     /// The layer whose every drift this acknowledges, in place of an item.
     pub layer: Option<String>,
+    /// The pack whose every drift this acknowledges, in place of an item.
+    pub pack: Option<String>,
     pub take: Take,
     pub note: Option<String>,
     /// Where `drift.toml` says it.
@@ -500,6 +571,7 @@ struct DriftFile {
 struct DriftRow {
     item: Option<String>,
     layer: Option<String>,
+    pack: Option<String>,
     field: Option<String>,
     take: Take,
     note: Option<String>,
@@ -758,6 +830,14 @@ impl Lineage {
                             format!("layer {l:?} is no layer before this checkpoint"),
                         ));
                     }
+                    let packs = || layers.iter().flat_map(|d| &d.packs);
+                    let before = |p: &str| packs().any(|d| d.file_name().is_some_and(|n| n == p));
+                    if let Some(p) = a.pack.as_ref().filter(|p| !before(p)) {
+                        return Err(Error::source(
+                            &a.at,
+                            format!("pack {p:?} is no pack of a layer before this checkpoint"),
+                        ));
+                    }
                 }
                 drift
             } else {
@@ -901,18 +981,141 @@ fn read_restore<D: Dialect>(
                 s.adds.is_some(),
                 s.up_to.is_some(),
                 s.records.is_some(),
+                s.landblocks.is_some(),
+                s.terrain_palettes.is_some(),
+                s.terrain_textures.is_some(),
+                s.layout.is_some(),
+                s.image.is_some(),
+                s.add_spells.is_some(),
+                s.take_spells.is_some(),
+                s.take_sets.is_some(),
             ];
             let n = k + 1;
             if one.iter().filter(|b| **b).count() != 1 {
                 return Err(Error::source(
                     &whole,
-                    format!("[{name}] step {n}: one of whole, partial, adds, up_to or records"),
+                    format!("[{name}] step {n}: one of whole, partial, adds, up_to, records, landblocks, terrain_palettes, terrain_textures, layout, image, add_spells, take_spells or take_sets"),
                 ));
             }
-            if s.from.is_some() != s.records.is_some() {
+            if let Some(blocks) = &s.landblocks {
+                if name != "cell" {
+                    return Err(Error::source(
+                        &whole,
+                        format!("[{name}] step {n}: landblocks goes only in cell"),
+                    ));
+                }
+                if s.from.is_none()
+                    || blocks.is_empty()
+                    || blocks
+                        .iter()
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                        != blocks.len()
+                {
+                    return Err(Error::source(
+                        &whole,
+                        format!("[{name}] step {n}: landblocks needs from and distinct landblocks"),
+                    ));
+                }
+            } else if let Some((step, types)) = [
+                ("terrain_palettes", &s.terrain_palettes),
+                ("terrain_textures", &s.terrain_textures),
+            ]
+            .into_iter()
+            .find_map(|(step, types)| Some((step, types.as_ref()?)))
+            {
+                if name != "portal" {
+                    return Err(Error::source(
+                        &whole,
+                        format!("[{name}] step {n}: {step} goes only in portal"),
+                    ));
+                }
+                if s.from.is_none()
+                    || types.is_empty()
+                    || types
+                        .iter()
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                        != types.len()
+                {
+                    return Err(Error::source(
+                        &whole,
+                        format!("[{name}] step {n}: {step} needs from and each terrain type once, at least one"),
+                    ));
+                }
+            } else if let Some((step, ids)) = [
+                ("add_spells", &s.add_spells),
+                ("take_spells", &s.take_spells),
+                ("take_sets", &s.take_sets),
+            ]
+            .into_iter()
+            .find_map(|(step, ids)| Some((step, ids.as_ref()?)))
+            {
+                if name != "portal" {
+                    return Err(Error::source(
+                        &whole,
+                        format!("[{name}] step {n}: {step} goes only in portal"),
+                    ));
+                }
+                if s.from.is_none()
+                    || ids.is_empty()
+                    || ids.contains(&0)
+                    || ids.iter().collect::<std::collections::BTreeSet<_>>().len() != ids.len()
+                {
+                    return Err(Error::source(
+                        &whole,
+                        format!("[{name}] step {n}: {step} needs from and distinct nonzero ids"),
+                    ));
+                }
+            } else if s.layout.is_some() {
+                if name != "local" {
+                    return Err(Error::source(
+                        &whole,
+                        format!("[{name}] step {n}: layout goes only in local"),
+                    ));
+                }
+                if s.picture.is_none() || s.becomes.is_none() || s.from.is_some() {
+                    return Err(Error::source(
+                        &whole,
+                        format!("[{name}] step {n}: layout needs picture and becomes, and no from"),
+                    ));
+                }
+            } else if s.image.is_some() {
+                if name != "portal" {
+                    return Err(Error::source(
+                        &whole,
+                        format!("[{name}] step {n}: image goes only in portal"),
+                    ));
+                }
+                let https = s.url.as_ref().is_some_and(|u| u.starts_with("https://"));
+                let sha256 = s.sha256.as_ref().is_some_and(|h| {
+                    h.len() == 64 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                });
+                let picture = |id: Option<u32>| id.is_some_and(|i| i >> 24 == 0x06);
+                if !picture(s.image) || !picture(s.or) || !https || !sha256 || s.from.is_some() {
+                    return Err(Error::source(
+                        &whole,
+                        format!("[{name}] step {n}: image and or are pictures, with an https url and its sha256 in lowercase hex, and no from"),
+                    ));
+                }
+            } else if s.from.is_some() != s.records.is_some() {
                 return Err(Error::source(
                     &whole,
                     format!("[{name}] step {n}: records and from go together"),
+                ));
+            }
+            if s.layout.is_none() && (s.picture.is_some() || s.becomes.is_some()) {
+                return Err(Error::source(
+                    &whole,
+                    format!("[{name}] step {n}: picture and becomes go with layout"),
+                ));
+            }
+            if s.image.is_none()
+                && (s.url.is_some() || s.sha256.is_some() || s.cut.is_some() || s.or.is_some())
+            {
+                return Err(Error::source(
+                    &whole,
+                    format!("[{name}] step {n}: url, sha256, cut and or go with image"),
                 ));
             }
             if let Some(ids) = &s.records {
@@ -936,8 +1139,70 @@ fn read_restore<D: Dialect>(
                     format!("[{name}] step {n}: held goes with up_to"),
                 ));
             }
+            if let (Some(blocks), Some(from)) = (s.landblocks, &s.from) {
+                steps.push(RestoreStep::Landblocks {
+                    blocks,
+                    from: id(from)?,
+                });
+                continue;
+            }
+            if let (Some(id), Some(url), Some(sha256), Some(or)) =
+                (s.image, &s.url, &s.sha256, s.or)
+            {
+                steps.push(RestoreStep::Image {
+                    id,
+                    url: url.clone(),
+                    sha256: sha256.clone(),
+                    cut: s.cut,
+                    or,
+                });
+                continue;
+            }
+            if let (Some(layout), Some(picture), Some(becomes)) = (s.layout, s.picture, s.becomes) {
+                steps.push(RestoreStep::LayoutPicture {
+                    layout,
+                    picture,
+                    becomes,
+                });
+                continue;
+            }
+            if let (Some(types), Some(from)) = (s.terrain_palettes, &s.from) {
+                steps.push(RestoreStep::TerrainPalettes {
+                    types,
+                    from: id(from)?,
+                });
+                continue;
+            }
+            if let (Some(types), Some(from)) = (s.terrain_textures, &s.from) {
+                steps.push(RestoreStep::TerrainTextures {
+                    types,
+                    from: id(from)?,
+                });
+                continue;
+            }
             if let (Some(ids), Some(from)) = (s.records, &s.from) {
                 steps.push(RestoreStep::Records {
+                    ids,
+                    from: id(from)?,
+                });
+                continue;
+            }
+            if let (Some(ids), Some(from)) = (s.take_spells, &s.from) {
+                steps.push(RestoreStep::TakeSpells {
+                    ids,
+                    from: id(from)?,
+                });
+                continue;
+            }
+            if let (Some(ids), Some(from)) = (s.take_sets, &s.from) {
+                steps.push(RestoreStep::TakeSets {
+                    ids,
+                    from: id(from)?,
+                });
+                continue;
+            }
+            if let (Some(ids), Some(from)) = (s.add_spells, &s.from) {
+                steps.push(RestoreStep::AddSpells {
                     ids,
                     from: id(from)?,
                 });
@@ -1105,8 +1370,8 @@ fn read_drift<D: Dialect>(store: &dyn SourceStore, path: &Path) -> Result<Vec<Ac
     for row in file.drift {
         let at = Loc::at(path, &text, row.span().start);
         let r = row.into_inner();
-        let item = match (&r.item, &r.layer) {
-            (Some(item), None) => {
+        let item = match (&r.item, &r.layer, &r.pack) {
+            (Some(item), None, None) => {
                 match Scope::parse::<D>(item).map_err(|why| Error::source(&at, why))? {
                     Scope::Item(name) => name,
                     Scope::Landblock(_) => {
@@ -1117,14 +1382,18 @@ fn read_drift<D: Dialect>(store: &dyn SourceStore, path: &Path) -> Result<Vec<Ac
                     }
                 }
             }
-            (None, Some(layer)) if r.field.is_none() => format!("layer {layer}"),
-            (None, Some(_)) => {
+            (None, Some(layer), None) if r.field.is_none() => format!("layer {layer}"),
+            (None, None, Some(pack)) if r.field.is_none() => format!("pack {pack}"),
+            (None, Some(_), None) => {
                 return Err(Error::source(&at, "a layer's drift names no field"));
+            }
+            (None, None, Some(_)) => {
+                return Err(Error::source(&at, "a pack's drift names no field"));
             }
             _ => {
                 return Err(Error::source(
                     &at,
-                    "a drift names an item or a layer, one of them",
+                    "a drift names an item, a layer or a pack, one of them",
                 ));
             }
         };
@@ -1138,6 +1407,7 @@ fn read_drift<D: Dialect>(store: &dyn SourceStore, path: &Path) -> Result<Vec<Ac
             item,
             field: r.field,
             layer: r.layer,
+            pack: r.pack,
             take: r.take,
             note: r.note,
             at,

@@ -432,6 +432,18 @@ pub fn vital_heart_beat(w: &mut World, this: ObjectGuid, vital_key: PropertyAttr
             crate::world_objects::player_tick::health_regen_scale(heart_beat_obj(w, this));
     }
 
+    // DIVERGE: V-early-player-regeneration, a player's before November 2001.
+    if heart_beat_obj(w, this).is_player() {
+        let percent = match vital_key {
+            PropertyAttribute2nd::MaxHealth => w.era.formulas.health_regeneration_percent,
+            PropertyAttribute2nd::MaxStamina => w.era.formulas.stamina_regeneration_percent,
+            _ => 100,
+        };
+        if percent != 100 {
+            current_tick *= f64::from(percent) / 100.0;
+        }
+    }
+
     // add in partially accumulated / rounded vitals from previous tick(s)
     let total_tick = current_tick + vital.partial_regen;
 

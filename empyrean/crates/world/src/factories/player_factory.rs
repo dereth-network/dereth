@@ -635,21 +635,27 @@ pub fn create(
             // Not ACE's (retail captures): a skill the wizard starts trained, one that costs
             // nothing to train for the heritage (specialized when specializing is free too), is
             // refused below that, as the wizard never lowers it; ACE takes any class. A skill
-            // outside the era's skill set is left to the check below, and the retired weapon
-            // skills, which the server's table holds at no cost and the wizard's never does, are
-            // not asked for.
+            // outside the era's skill set is left to the check below. Dagger and the other
+            // original weapons can be free heritage skills until weapon consolidation.
             let floor = dereth_rules::chargen::default_skill_class(
                 char_gen,
                 skill_table,
                 heritage_key,
                 i_u32,
             );
+            // The server fills in missing weapons with just a formula. Those zero prices
+            // do not give a character free training or specialization.
+            let retired = empyrean_entity::enums::ext::skill_extensions::RETIRED_WEAPONS
+                .contains(&Skill(i_u32.cs_cast()))
+                && (w.era.features.consolidated_weapon_skills
+                    || skill_table.skills.get(&i_u32).is_some_and(|s| {
+                        s.name.is_empty() && s.trained_cost == 0 && s.specialized_cost == 0
+                    }));
             if floor as u8 >= dereth_rules::chargen::SkillAdvancementClass::Trained as u8
                 && (shared_class(sac) as u8) < floor as u8
                 && w.era.creation_skills.is_none_or(|s| s.contains(&i_u32))
                 && w.era.features.has_skill(i_u32)
-                && !empyrean_entity::enums::ext::skill_extensions::RETIRED_WEAPONS
-                    .contains(&Skill(i_u32.cs_cast()))
+                && !retired
             {
                 return (CreateResult::InvalidSkillRequested, Some(p));
             }
@@ -662,6 +668,10 @@ pub fn create(
                 // (`EraFeatures::has_skill`, V583).
                 if sac != SkillAdvancementClass::Untrained
                     && (w.era.creation_skills.is_some_and(|s| !s.contains(&i_u32))
+                        || crate::world_objects::player_migrations::retired(
+                            w,
+                            Skill(i_u32.cs_cast()),
+                        )
                         || !w.era.features.has_skill(i_u32))
                 {
                     return (CreateResult::InvalidSkillRequested, Some(p));
@@ -765,9 +775,31 @@ pub fn create(
             .get_skill(Skill::DualWield)
             .is_some_and(|s| s.sac > SkillAdvancementClass::Untrained);
 
+        // DIVERGE (V-starter-items): a world can supply particular skills' starting items. A matching
+        // heritage gets both the shared items and its own. Other skills keep the era's table.
+        let heritage = CsCast::<u16>::cs_cast(character_create_info.heritage.0);
+        let launch = w.era.starter_gear == empyrean_common::era::StarterGearSet::Launch;
+        let kit: Vec<_> = w
+            .era
+            .starter_items
+            .iter()
+            .copied()
+            .filter(|item| {
+                let skill = Skill(i32::from(item.skill));
+                item.heritage.is_none_or(|id| id == heritage)
+                    && ((launch && skill == Skill::Jump)
+                        || p.player.biota.get_skill(skill).is_some_and(|s| {
+                            matches!(
+                                s.sac,
+                                SkillAdvancementClass::Trained | SkillAdvancementClass::Specialized
+                            )
+                        }))
+            })
+            .collect();
+
         // DIVERGE: Launch provisions its basic kit whatever is trained (V467).
-        if w.era.starter_gear == empyrean_common::era::StarterGearSet::Launch {
-            if let Err(reason) = launch_starters::grant(w, &mut p, account_id) {
+        if launch {
+            if let Err(reason) = launch_starters::grant(w, &mut p, account_id, &kit) {
                 log::error!("Launch starter provisioning failed: {reason}");
                 return (CreateResult::StarterProvisioningFailed, Some(p));
             }
@@ -794,25 +826,27 @@ pub fn create(
             if char_skill_sac == SkillAdvancementClass::Trained
                 || char_skill_sac == SkillAdvancementClass::Specialized
             {
-                grant_starter_items(
-                    w,
-                    &mut p,
-                    skill_gear.gear,
-                    &mut granted_weenies,
-                    is_dual_wield_trained_or_specialized,
-                );
-
-                let heritage_loot = skill_gear.heritage.iter().find(|h| {
-                    h.heritage_id == CsCast::<u16>::cs_cast(character_create_info.heritage.0)
-                });
-                if let Some(heritage_loot) = heritage_loot {
+                if !kit.iter().any(|item| item.skill == skill_gear.skill_id) {
                     grant_starter_items(
                         w,
                         &mut p,
-                        heritage_loot.gear,
+                        skill_gear.gear,
                         &mut granted_weenies,
                         is_dual_wield_trained_or_specialized,
                     );
+                    if let Some(loot) = skill_gear
+                        .heritage
+                        .iter()
+                        .find(|h| h.heritage_id == heritage)
+                    {
+                        grant_starter_items(
+                            w,
+                            &mut p,
+                            loot.gear,
+                            &mut granted_weenies,
+                            is_dual_wield_trained_or_specialized,
+                        );
+                    }
                 }
 
                 for spell in skill_gear.spells {
@@ -827,6 +861,21 @@ pub fn create(
                         });
                     }
                 }
+            }
+        }
+        // The world may equip skills the era's table doesn't list.
+        if !launch {
+            for item in kit {
+                grant_starter_items(
+                    w,
+                    &mut p,
+                    &[starter_gear_factory::StarterItem {
+                        weenie_id: item.class,
+                        stack_size: item.count,
+                    }],
+                    &mut granted_weenies,
+                    is_dual_wield_trained_or_specialized,
+                );
             }
         }
     } else {

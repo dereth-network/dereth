@@ -10,7 +10,7 @@ use empyrean_common::clock::{ClockSnapshot, VirtualClock};
 use empyrean_common::era::{EraExt, EraId};
 use empyrean_dat::dat_manager::file_id;
 use empyrean_dat::FakeDats;
-use empyrean_entity::enums::SpellFlags;
+use empyrean_entity::enums::{SpellCategory, SpellFlags};
 use empyrean_world::entity::spell::Spell;
 use empyrean_world::World;
 
@@ -243,4 +243,49 @@ fn a_launch_world_leaves_the_table_it_read_alone() {
     let held = &w.dats.portal_dat().spell_table().spells[&IMPERIL_OTHER_I];
     assert_eq!(held.duration, Some((60.0, 0.0, 0.0)));
     assert_eq!(held.bitfield, 0x12);
+}
+
+/// Divergence: V-streaks-skip-windup
+/// On a world that says so, the seven kinds of streak are cast with no wind-up; a bolt, and the
+/// categories on either side of the streaks, keep theirs. No era says so.
+#[test]
+fn a_world_can_cast_its_streaks_without_a_windup() {
+    let mut w = world(EraId::Infiltration);
+    let fast = |w: &World, category: u32| {
+        let table = SpellTable {
+            id: DataId(file_id::SPELL_TABLE),
+            spell_buckets: 64,
+            spells: BTreeMap::from([(
+                1796,
+                SpellBase {
+                    category,
+                    ..spell("Flame Streak I", WAR, 2)
+                },
+            )]),
+            spellset_bucket_index: 1,
+            spellsets: BTreeMap::new(),
+            spellset_order: Vec::new(),
+        };
+        let dats = empyrean_testkit::dats::with_stat_tables(FakeDats::new())
+            .with_spell_table(table)
+            .build()
+            .expect("fake dats");
+        let mut one = World::new(ClockSnapshot::take(&VirtualClock::default(), 0.0), dats);
+        one.era = w.era;
+        Spell::new(&one, 1796, false)
+            .flags()
+            .contains(SpellFlags::FastCast)
+    };
+    let streaks = SpellCategory::AcidStreak.0..=SpellCategory::SlashingStreak.0;
+    for era in EraId::ALL {
+        w.era = era.rules();
+        assert!(!fast(&w, *streaks.start()), "{era:?}");
+    }
+    let mut rules = *EraId::Infiltration.rules();
+    rules.formulas.streaks_skip_windup = true;
+    w.era = Box::leak(Box::new(rules));
+    for category in streaks.clone() {
+        assert!(fast(&w, category), "{category}");
+    }
+    assert!(!fast(&w, streaks.start() - 1) && !fast(&w, streaks.end() + 1));
 }

@@ -1527,6 +1527,45 @@ fn a_players_regeneration_tick_updates_health_through_the_player_override() {
     assert!(same_f64(o.health().partial_regen, tick - 3.0));
 }
 
+/// Divergence: V-early-player-regeneration
+/// Until November 2001 a player's health and stamina come back slower, each at its own rate. Mana
+/// is not touched.
+#[test]
+fn a_world_can_slow_a_players_regeneration() {
+    let gained = |health: i32, stamina: i32, vital: PropertyAttribute2nd| {
+        let mut w = player_world();
+        let mut rules = *w.era;
+        rules.formulas.health_regeneration_percent = health;
+        rules.formulas.stamina_regeneration_percent = stamina;
+        w.era = Box::leak(Box::new(rules));
+        let g = ObjectGuid::new(PLAYER);
+        let v = p(&w).vitals().get(&vital).copied().unwrap();
+        dispatch::update_vital::update_vital(&mut w, g, v, 1);
+        w.objects.get_mut(g).unwrap().vital_mut(vital).regen_rate = 6.0;
+        creature_vitals::vital_heart_beat(&mut w, g, vital);
+        let o = p(&w);
+        let v = o.vitals().get(&vital).copied().unwrap();
+        f64::from(v.current(o)) - 1.0 + v.partial_regen
+    };
+    for vital in [
+        PropertyAttribute2nd::MaxHealth,
+        PropertyAttribute2nd::MaxStamina,
+        PropertyAttribute2nd::MaxMana,
+    ] {
+        let share = match vital {
+            PropertyAttribute2nd::MaxHealth => 0.33,
+            PropertyAttribute2nd::MaxStamina => 0.9,
+            _ => 1.0,
+        };
+        let (usual, early) = (gained(100, 100, vital), gained(33, 90, vital));
+        assert!(usual > 1.0, "{vital:?} {usual}");
+        assert!(
+            (early - usual * share).abs() < 1e-6,
+            "{vital:?} {early} {usual}"
+        );
+    }
+}
+
 // ---- Health regeneration: the player's one 4-6 s tick ----
 
 /// Runs the player's heartbeat `n` times on its own schedule from `t0`; answers the beat times.

@@ -141,15 +141,34 @@ pub struct SpellBase {
     pub mana_mod: i32,
 }
 
-/// How a spell record ends. The record grew twice before Throne of Destiny: the oldest ends after
-/// the recovery fields, the next adds the display order, and the later one (kept from then on) adds
-/// the non-component target type and the per-target mana as well. A field a record does not carry
-/// reads as zero.
+/// Spell records gained display order, non-component target type and per-target
+/// mana in separate updates. Each field reads as zero until it appears.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SpellTail {
     Recovery,
     DisplayOrder,
+    TargetType,
     Full,
+}
+
+impl SpellTail {
+    /// Every layout, the later first, the order a table is tried in.
+    const ALL: [Self; 4] = [
+        Self::Full,
+        Self::TargetType,
+        Self::DisplayOrder,
+        Self::Recovery,
+    ];
+
+    /// The bytes a spell has beyond the earliest layout: each update added one field at the end.
+    fn added(self) -> usize {
+        match self {
+            Self::Recovery => 0,
+            Self::DisplayOrder => 4,
+            Self::TargetType => 8,
+            Self::Full => 12,
+        }
+    }
 }
 
 fn read_spell_base(c: &mut Cursor<'_>, tail: SpellTail) -> Result<SpellBase, AssetError> {
@@ -224,7 +243,10 @@ fn read_spell_base(c: &mut Cursor<'_>, tail: SpellTail) -> Result<SpellBase, Ass
         } else {
             c.i32()?
         },
-        non_component_target_type: if tail == SpellTail::Full { c.u32()? } else { 0 },
+        non_component_target_type: match tail {
+            SpellTail::Recovery | SpellTail::DisplayOrder => 0,
+            SpellTail::TargetType | SpellTail::Full => c.u32()?,
+        },
         mana_mod: if tail == SpellTail::Full { c.i32()? } else { 0 },
     })
 }
@@ -271,18 +293,14 @@ impl Decode for SpellTable {
         Some(self.id)
     }
     /// Before Throne of Destiny the table is the spells alone: there are no spell sets. Its spell
-    /// records end in one of three ways ([`SpellTail`]) and nothing in the table says which, so the
+    /// records end in one of four ways ([`SpellTail`]) and nothing in the table says which, so the
     /// table is read with each in turn, the later first, and the one whose reading ends exactly on
     /// the record's end is taken. Exactly one does for each table shipped.
     fn decode_classic(c: &mut Cursor<'_>) -> Result<Self, AssetError> {
         let id = c.data_id()?;
         let start = c.position();
         let mut first_error = None;
-        for tail in [
-            SpellTail::Full,
-            SpellTail::DisplayOrder,
-            SpellTail::Recovery,
-        ] {
+        for tail in SpellTail::ALL {
             c.seek(start)?;
             let outcome = read_spells(c, tail).and_then(|spells| {
                 c.expect_end()?;
@@ -375,6 +393,111 @@ fn read_spells(
         spells.insert(k, read_spell_base(c, tail)?);
     }
     Ok((buckets, spells))
+}
+
+/// The spells of a table from before Throne of Destiny as the record stores them, for a table made
+/// of two: each spell's own bytes, and what the two must agree on.
+struct ClassicSpells<'a> {
+    buckets: u32,
+    tail: SpellTail,
+    names_versions: bool,
+    /// Each spell's bytes, and where in them its formula version is.
+    spells: BTreeMap<u32, (&'a [u8], usize)>,
+}
+
+impl<'a> ClassicSpells<'a> {
+    fn read(record: &'a [u8]) -> Result<Self, AssetError> {
+        let mut first_error = None;
+        for tail in SpellTail::ALL {
+            match Self::read_as(record, tail) {
+                Ok(read) => return Ok(read),
+                Err(e) => first_error.get_or_insert(e),
+            };
+        }
+        Err(first_error.unwrap_or(AssetError::Unsupported {
+            what: "spell table layout",
+            value: 0,
+        }))
+    }
+
+    fn read_as(record: &'a [u8], tail: SpellTail) -> Result<Self, AssetError> {
+        let mut c = Cursor::new(record);
+        c.data_id()?;
+        let (n, buckets) = count_then_buckets(&mut c)?;
+        let mut spells = BTreeMap::new();
+        let mut names_versions = false;
+        for _ in 0..n {
+            let id = c.u32()?;
+            let start = c.position();
+            names_versions |= read_spell_base(&mut c, tail)?.formula_version != 0;
+            let end = c.position();
+            // The version follows the name, the description and nine numbers.
+            c.seek(start)?;
+            obfuscated_string_bytes(&mut c)?;
+            obfuscated_string_bytes(&mut c)?;
+            let version = c.position() - start + 9 * 4;
+            c.seek(end)?;
+            spells.insert(id, (&record[start..end], version));
+        }
+        c.expect_end()?;
+        Ok(Self {
+            buckets,
+            tail,
+            names_versions,
+            spells,
+        })
+    }
+}
+
+impl SpellTable {
+    /// The record `table` with each spell of `ids` as the record `source` has it, whether or not
+    /// `table` has one by that id. Both are from before Throne of Destiny. Every other spell keeps
+    /// its bytes, but for one change: where only one of the two names formula versions, the spells of
+    /// the other are given the first, which is what a table that names none means by it. A spell from
+    /// a later layout loses the fields `table`'s has no place for.
+    ///
+    /// # Errors
+    /// A record that doesn't read, a `source` whose spells lack fields `table`'s have, or a spell
+    /// `source` lacks.
+    pub fn with_classic_spells(
+        table: &[u8],
+        source: &[u8],
+        ids: &[u32],
+    ) -> Result<Vec<u8>, AssetError> {
+        let mut into = ClassicSpells::read(table)?;
+        let from = ClassicSpells::read(source)?;
+        let extra = from.tail.added().checked_sub(into.tail.added());
+        let Some(extra) = extra else {
+            return Err(AssetError::Unsupported {
+                what: "spell from an earlier layout than the table's",
+                value: 0,
+            });
+        };
+        for &id in ids {
+            let spell = from.spells.get(&id).ok_or(AssetError::Unsupported {
+                what: "spell the source table lacks",
+                value: id,
+            })?;
+            into.spells
+                .insert(id, (&spell.0[..spell.0.len() - extra], spell.1));
+        }
+        let mixed = into.names_versions != from.names_versions;
+        let count = u16::try_from(into.spells.len()).map_err(|_| AssetError::Unsupported {
+            what: "spell count",
+            value: u32::from(u16::MAX),
+        })?;
+        let mut out = table[..4].to_vec();
+        out.extend((u32::from(count) | (into.buckets << 16)).to_le_bytes());
+        for (id, (spell, version)) in &into.spells {
+            out.extend(id.to_le_bytes());
+            let at = out.len() + version;
+            out.extend(*spell);
+            if mixed && out[at..at + 4] == [0; 4] {
+                out[at] = 1;
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// One spell component.

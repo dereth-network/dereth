@@ -117,6 +117,38 @@ pub fn restore_of(r: &dereth_pack::lineage::Restore) -> RestoreRecipe {
                     json!({ "up_to": iteration, "held": held })
                 }
                 RestoreStep::Records { ids, from } => json!({ "records": ids, "from": from }),
+                RestoreStep::Landblocks { blocks, from } => {
+                    json!({ "landblocks": blocks, "from": from })
+                }
+                RestoreStep::Image {
+                    id,
+                    url,
+                    sha256,
+                    cut,
+                    or,
+                } => {
+                    let mut step = json!({ "image": id, "url": url, "sha256": sha256, "or": or });
+                    if let Some(cut) = cut {
+                        step["cut"] = json!(cut);
+                    }
+                    step
+                }
+                RestoreStep::LayoutPicture {
+                    layout,
+                    picture,
+                    becomes,
+                } => json!({ "layout": layout, "picture": picture, "becomes": becomes }),
+                RestoreStep::AddSpells { ids, from } => json!({ "add_spells": ids, "from": from }),
+                RestoreStep::TakeSpells { ids, from } => {
+                    json!({ "take_spells": ids, "from": from })
+                }
+                RestoreStep::TakeSets { ids, from } => json!({ "take_sets": ids, "from": from }),
+                RestoreStep::TerrainPalettes { types, from } => {
+                    json!({ "terrain_palettes": types, "from": from })
+                }
+                RestoreStep::TerrainTextures { types, from } => {
+                    json!({ "terrain_textures": types, "from": from })
+                }
             })
             .collect();
         files.insert(name.clone(), json!({ "base": f.base, "steps": steps }));

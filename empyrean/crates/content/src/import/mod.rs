@@ -303,15 +303,10 @@ impl WorldContent {
             r.check().map_err(|e| ImportError::Refused(vec![e]))?;
             w.add(TableId::TABLE_ROWS, n as u64 + 1, r)?;
         }
-        let mut layers = std::collections::BTreeSet::new();
+        crate::world_migrations::LayerMigrations::check_sequence(migrations)
+            .map_err(|e| ImportError::Refused(vec![e]))?;
         for (n, m) in migrations.iter().enumerate() {
             m.check().map_err(|e| ImportError::Refused(vec![e]))?;
-            if !layers.insert(m.layer.as_str()) {
-                return Err(ImportError::Refused(vec![format!(
-                    "{}: migrations twice",
-                    m.layer
-                )]));
-            }
             w.add(TableId::MIGRATIONS, n as u64 + 1, m)?;
         }
         w.finish()

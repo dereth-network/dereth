@@ -183,9 +183,12 @@ pub enum Command {
     Dump(Dump),
     /// `snapshot` -- `GameSnapshot::from_view` over the HUD's view, as text.
     Snapshot,
-    /// `near [<n>]` -- the `n` objects nearest the player (20 when not given), nearest first:
+    /// `era` reports the systems in effect, including the world's overrides.
+    Era,
+    /// `near [<n> [offsets]]` -- the `n` objects nearest the player (20 when not given), nearest first:
     /// each one's id, distance, kind and name.
-    Near(usize),
+    /// With `offsets`, each line ends in where the object stands from the player: right, ahead and up.
+    Near { count: usize, offsets: bool },
     /// `shop` -- the open shop's stock: each item's id, name, price and amount.
     Shop,
     /// `world <landblock>` -- load a world offline, with a body, at the middle of the landblock
@@ -548,14 +551,22 @@ fn parse_args(n: usize, verb: &str, args: &[&str]) -> Result<Command, ScriptErro
         ("settle", _) => Err(err(n, "settle takes <cap seconds>")),
         ("position", _) => Err(err(n, "position takes no arguments")),
         ("snapshot", []) => Ok(Command::Snapshot),
+        ("era", []) => Ok(Command::Era),
+        ("era", _) => Err(err(n, "era takes no arguments")),
         ("shop", []) => Ok(Command::Shop),
         ("shop", _) => Err(err(n, "shop takes no arguments")),
-        ("near", []) => Ok(Command::Near(20)),
-        ("near", [count]) => count
+        ("near", []) => Ok(Command::Near {
+            count: 20,
+            offsets: false,
+        }),
+        ("near", [count] | [count, "offsets"]) => count
             .parse()
-            .map(Command::Near)
+            .map(|count| Command::Near {
+                count,
+                offsets: args.len() == 2,
+            })
             .map_err(|_| err(n, format!("near takes a count, not {count:?}"))),
-        ("near", _) => Err(err(n, "near takes at most a count")),
+        ("near", _) => Err(err(n, "near takes at most a count and `offsets`")),
         ("snapshot", _) => Err(err(n, "snapshot takes no arguments")),
         ("quit", []) => Ok(Command::Quit),
         ("quit", _) => Err(err(n, "quit takes no arguments")),
@@ -1053,15 +1064,18 @@ quit
     }
 
     #[test]
-    fn near_takes_an_optional_count() {
+    fn near_takes_an_optional_count_and_offsets() {
         assert_eq!(
             parse(
                 "near
 near 5
+near 5 offsets
 "
             )
             .expect("parses"),
-            vec![Command::Near(20), Command::Near(5)]
+            [(20, false), (5, false), (5, true)]
+                .map(|(count, offsets)| Command::Near { count, offsets })
+                .to_vec()
         );
         assert!(parse(
             "near five

@@ -717,9 +717,8 @@ pub const SECTIONS: &[Section] = &[
                 toml: "max_characters_per_account",
                 ace: "MaxCharactersPerAccount",
                 in_ace: false,
-                help: "The characters an account may hold, up to 20. Left out, the era's own: 5 on a Launch\n\
-                       world, 11 otherwise. Characters already over the limit keep playing; only creating a\n\
-                       new one is refused.",
+                help: "The characters an account may hold, up to 20. Left out, 11, whatever the era. Characters\n\
+                       already over the limit keep playing; only creating a new one is refused.",
                 unset: "11",
                 written: true,
             },
@@ -1097,6 +1096,31 @@ pub const SECTIONS: &[Section] = &[
                 "summoning",
                 "Summoning",
                 "The Summoning skill.",
+            ),
+            system(
+                "mansion_recall",
+                "MansionRecall",
+                "@house mansion_recall, to the monarch's villa or mansion. Also needs housing.",
+            ),
+            system(
+                "house_available",
+                "HouseAvailable",
+                "@house available, the list of houses for sale. Also needs housing.",
+            ),
+            system(
+                "allegiance_storage",
+                "AllegianceStorage",
+                "Opening a house's storage to an allegiance. Also needs housing.",
+            ),
+            system(
+                "still_creatures_on_radar",
+                "StillCreaturesOnRadar",
+                "A creature that stands still shows on the radar.",
+            ),
+            system(
+                "fellowship_bonus",
+                "FellowshipBonus",
+                "Fellows who share evenly each take more than an even part of the experience.",
             ),
             e(
                 "any_dat_files",

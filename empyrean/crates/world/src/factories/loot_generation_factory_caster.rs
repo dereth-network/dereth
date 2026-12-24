@@ -21,6 +21,7 @@ use crate::factories::loot_generation_factory::{
     world_object_factory_create_new_world_object,
 };
 use crate::factories::loot_generation_factory_magic::assign_magic;
+use crate::factories::loot_generation_factory_spells::loot_spell_at_level;
 use crate::world_objects::world_object::WorldObject;
 use crate::World;
 
@@ -173,10 +174,14 @@ fn mutate_caster_spell_did(w: &World, wo: &mut WorldObject, profile: &TreasureDe
     let spell_level =
         crate::factories::loot_generation_factory_spells::roll_spell_level(w, profile.tier);
 
-    let spell_did = spell_levels[usize::try_from(spell_level - 1).expect("levels 1-8")].0;
-    wo.set_spell_did(Some(spell_did));
+    let Some(id) = loot_spell_at_level(w, spell_levels, spell_level) else {
+        wo.set_spell_did(None);
+        wo.set_item_mana_cost(None);
+        return;
+    };
+    wo.set_spell_did(Some(id.0));
 
-    let spell = Spell::new(w, spell_did, true);
+    let spell = Spell::from_spell_id(w, id, true);
 
     let castable_mod = if caster_slot_spells::is_orb(wo) {
         5.0f32

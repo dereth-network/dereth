@@ -67,7 +67,12 @@ pub fn get_armor_mod(w: &World, armor: ObjectGuid, damage_type: DamageType) -> f
     // TODO: this would be a good place to test with client values
     //if (effectiveRL > 2.0f)
     //effectiveRL = 2.0f;
-    effective_rl = math_clamp(effective_rl, -2.0, 2.0);
+    // DIVERGE: V-early-banes-without-ceiling, only the floor before August 2002.
+    effective_rl = if w.era.formulas.banes_without_ceiling {
+        effective_rl.max(-2.0)
+    } else {
+        math_clamp(effective_rl, -2.0, 2.0)
+    };
 
     effective_rl
 }

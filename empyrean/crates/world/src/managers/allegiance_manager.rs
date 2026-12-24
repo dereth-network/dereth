@@ -373,6 +373,48 @@ pub fn passup_factors(
     }
 }
 
+/// The factors before February 2004, when experience went far up a chain of patrons.
+///
+/// Time and vassals raise the skills to at most twice themselves: Loyalty over 10 days of play
+/// sworn to one patron, Leadership by 90% for 12 vassals and 10% for their 5 days on average. The
+/// vassal gives 8.9% of what it earns, and 15% at an effective Loyalty of 175 with no limit past it;
+/// of what its own vassals gave it, 45% to 75% at 175. The patron receives 68% to 125% of that, the
+/// most at an effective Leadership of 165. A patron so passes on 30% to 94%, as the letter of
+/// January 2004 has it. The shares at the ends are the 1999 guide's, the limits the letter's, and
+/// the straight lines between them are inferred.
+#[must_use]
+#[allow(clippy::cast_possible_truncation)] // the fractions are kept as `f32`
+pub fn chain_passup_factors(
+    current_loyalty: u32,
+    current_leadership: u32,
+    patron_total_vassals: i32,
+    direct: bool,
+    vassal_time: SwornDays,
+    vassals_avg_time: SwornDays,
+) -> PassupFactors {
+    const LOYALTY_LIMIT: f64 = 175.0;
+    const LEADERSHIP_LIMIT: f64 = 165.0;
+    let part = |value: f64, whole: f64| (value / whole).clamp(0.0, 1.0);
+
+    let loyalty = f64::from(current_loyalty) * (1.0 + part(vassal_time.game_hours, 240.0));
+    let leadership = f64::from(current_leadership)
+        * (1.0
+            + 0.9 * part(f64::from(patron_total_vassals), 12.0)
+            + 0.1 * part(vassals_avg_time.game_hours, 120.0));
+
+    let generated = if direct {
+        0.089 + 0.061 * loyalty / LOYALTY_LIMIT
+    } else {
+        0.45 + 0.30 * part(loyalty, LOYALTY_LIMIT)
+    };
+    let received = 0.68 + 0.57 * part(leadership, LEADERSHIP_LIMIT);
+
+    PassupFactors {
+        generated: generated as f32,
+        received: received as f32,
+    }
+}
+
 /// `amount * fraction`, at double precision and rounded to the nearest whole XP.
 ///
 /// Not ACE's (retail, V285): ACE multiplies in `float` and truncates.
@@ -496,7 +538,13 @@ pub fn do_pass_xp(w: &mut World, vassal_node: NodeRef, amount: u64, direct: bool
         .collect();
     let vassals_avg_time = sworn_average(&vassals_times);
 
-    let factors = passup_factors(
+    // DIVERGE: V-early-chain-passup, another formula before February 2004.
+    let formula = if w.era.formulas.chain_passup {
+        chain_passup_factors
+    } else {
+        passup_factors
+    };
+    let factors = formula(
         current_loyalty,
         current_leadership,
         patron_total_vassals,

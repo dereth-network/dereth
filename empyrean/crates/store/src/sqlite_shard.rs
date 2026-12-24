@@ -25,11 +25,13 @@ use crate::upgrade::{self, Schema, UpgradePolicy, Versioning};
 /// Schema migrations, applied in order; `PRAGMA user_version` records how many have run (see
 /// [`crate::upgrade`]). Version 1 is the schema Empyrean 0.1.0 shipped; version 2 turns on
 /// `player_own_position_heartbeat` where a shard stored its old default (off); version 3 records
-/// the last layer of its world whose migrations each character has had.
+/// the last layer of its world whose migrations each character has had. Version 4 remembers
+/// one-time drops shared by every character on the shard.
 pub const SHARD_MIGRATIONS: &[&str] = &[
     include_str!("schema/shard_v001.sql"),
     include_str!("schema/shard_v002.sql"),
     include_str!("schema/shard_v003.sql"),
+    include_str!("schema/shard_v004.sql"),
 ];
 
 /// The shard schema: [`SHARD_MIGRATIONS`], versioned in `PRAGMA user_version`.
@@ -736,6 +738,16 @@ impl ShardDatabase for SqliteShard {
         if !self.conn.is_autocommit() {
             let _ = self.conn.execute_batch("ROLLBACK");
         }
+    }
+
+    fn claim_one_time_drop(&mut self, class: u32) -> Result<bool, StoreError> {
+        self.batch_write(|c| {
+            let inserted = c.execute(
+                "INSERT INTO one_time_drop (class_Id) VALUES (?1) ON CONFLICT(class_Id) DO NOTHING",
+                [class],
+            )?;
+            Ok(inserted == 1)
+        })
     }
 
     fn delete_character(&mut self, id: u32) -> Result<(), StoreError> {

@@ -26,10 +26,10 @@ use empyrean_world_db::files::{default_stamp, set_source};
 use super::{check_lines, content, pack_of, run_check};
 
 /// A folder of its own under the temporary folder, removed when dropped.
-struct Scratch(PathBuf);
+pub(super) struct Scratch(pub(super) PathBuf);
 
 impl Scratch {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let p = std::env::temp_dir().join(format!("empyrean-world-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         Self(p)
@@ -155,7 +155,7 @@ fn sample() -> WorldContent {
 
 /// `c` as a world's base in `dir`, with a patch of each of `patches` (its id, and its one pack's
 /// rows, or none), and the world's own classes from 1,000,000.
-fn world(dir: &Path, c: &WorldContent, patches: &[(&str, Option<&str>)]) -> PathBuf {
+pub(super) fn world(dir: &Path, c: &WorldContent, patches: &[(&str, Option<&str>)]) -> PathBuf {
     let mut files = empyrean_world_db::write(c, default_stamp()).expect("written");
     set_source(&mut files, "test-world", "r1").expect("a source");
     empyrean_world_db::write_dir(&dir.join("base"), &files).expect("base");
@@ -426,6 +426,155 @@ fn each_layer_has_the_systems_its_patches_dates_give_it() {
     );
 }
 
+/// `c`'s rows in the new folder `dir`, as a program that folds the layers itself hands them over:
+/// the systems a month has by its date aren't among them.
+pub(super) fn rows_in(dir: &Path, c: &WorldContent) {
+    let mut c = c.clone();
+    if let Some(rules) = &mut c.rules {
+        rules.features.clear();
+    }
+    c.rules = c.rules.filter(|r| *r != Default::default());
+    let files = empyrean_world_db::write(&c, default_stamp()).expect("written");
+    empyrean_world_db::write_dir(dir, &files).expect("rows");
+}
+
+/// A month given as its rows makes the pack its layers make, to the last byte, with the systems
+/// the months have switched by then; rows that aren't any, or are none, are refused.
+#[test]
+fn a_month_given_as_its_rows_is_the_month_its_layers_make() {
+    let dir = Scratch::new("given-rows");
+    let apple = "[[weenie]]\nclass = 11\nint = { Value = 9 }\n";
+    let ids = [
+        "2000-09-twilights-gleaming",
+        "2005-07-throne-of-destiny",
+        "2008-05-introductions",
+    ];
+    let world = world(
+        &dir.0,
+        &drawn(),
+        &[
+            (ids[0], Some(apple)),
+            (ids[1], None),
+            (ids[2], Some("[rules]\nformulas = { vitae = \"none\" }\n")),
+        ],
+    );
+    let switched = |id: &str, text: &str| {
+        let file = dir.0.join("patches").join(id).join("features.toml");
+        std::fs::write(file, text).expect("written");
+    };
+    switched(ids[0], "features_on = [\"trade\"]\n");
+    switched(ids[1], "era = \"eor\"\n");
+    let given = |layer: &str, rows: &Path| {
+        let f = empyrean_world_db::world::open_bare(&world, layer).expect("read");
+        f.given(rows).map(|mut m| {
+            empyrean_world_db::number(&mut m.content);
+            m
+        })
+    };
+    for layer in ["base", ids[0], ids[1]] {
+        let folded = content(&world, Some(layer), None, &[], None).expect("builds");
+        let rows = dir.0.join("rows").join(layer);
+        rows_in(&rows, &folded);
+        let given = given(layer, &rows).expect("read").content;
+        let (given, folded) = (pack_of(&given).unwrap(), pack_of(&folded).unwrap());
+        if given != folded {
+            let read = |bytes| Pack::from_bytes(bytes).expect("reads");
+            panic!("{layer}: {:?}", differences(&read(given), &read(folded)));
+        }
+    }
+    let rows = dir.0.join("none");
+    std::fs::create_dir_all(rows.join("weenie")).expect("a folder");
+    let why = given("base", &rows).unwrap_err();
+    assert!(why.contains("no rows"), "{why}");
+    std::fs::write(rows.join("weenie/one.toml"), "[[wienie]]\nclass = 1\n").expect("written");
+    let why = given("base", &rows).unwrap_err();
+    assert!(why.contains("one.toml") && why.contains("wienie"), "{why}");
+}
+
+/// Has the first weenie of `c` sell `wares`, under a name of its own.
+pub(super) fn sells(c: &mut WorldContent, wares: &[u32]) {
+    use empyrean_content::models::world::{WeeniePropertiesCreateList, WeeniePropertiesString};
+    let shop = &mut c.weenies[0];
+    shop.weenie_properties_string = vec![WeeniePropertiesString {
+        r#type: empyrean_entity::enums::PropertyString::Name.0,
+        value: "Shopkeeper".into(),
+        ..Default::default()
+    }];
+    let list = wares.iter().map(|&ware| WeeniePropertiesCreateList {
+        weenie_class_id: ware,
+        ..Default::default()
+    });
+    shop.weenie_properties_create_list = list.collect();
+}
+
+/// Rows that name what the month doesn't have are built and listed beside the pack; with the rows
+/// as they were before a change, what the change added refuses the build, by the shop's name, and
+/// what was missing already is counted. Rows without any make the pack they always did.
+#[test]
+fn rows_that_name_what_isnt_there_are_listed_and_refused_when_a_change_brought_it() {
+    use super::{names, pack_at, run_build};
+    let dir = Scratch::new("missing-names");
+    let world = world(&dir.0, &drawn(), &[]);
+    let whole = content(&world, Some("base"), None, &[], None).expect("builds");
+    assert!(empyrean_world_db::refs::dangling(&whole).is_empty());
+    let rows = |name: &str, wares: &[u32]| {
+        let mut c = whole.clone();
+        if !wares.is_empty() {
+            sells(&mut c, wares);
+        }
+        let to = dir.0.join(name);
+        rows_in(&to, &c);
+        to
+    };
+    let (none, one, two) = (
+        rows("none", &[]),
+        rows("one", &[4001]),
+        rows("two", &[4002, 4001]),
+    );
+    let pack = dir.0.join("world.pack");
+    let list = dir.0.join("world.missing-names.txt");
+    let build = |rows: &Path, unchanged: Option<&Path>| {
+        let mut args = vec!["--world", world.to_str().unwrap(), "--layer", "base"];
+        args.extend(["--rows", rows.to_str().unwrap()]);
+        args.extend(["--out", pack.to_str().unwrap()]);
+        if let Some(unchanged) = unchanged {
+            args.extend(["--unchanged", unchanged.to_str().unwrap()]);
+        }
+        run_build(&args.into_iter().map(str::to_owned).collect::<Vec<_>>())
+    };
+
+    assert_eq!(build(&two, None), Ok(true));
+    let listed = std::fs::read_to_string(&list).expect("a list");
+    assert_eq!(listed.lines().count(), 2, "{listed}");
+    assert!(listed.contains("(Shopkeeper) create_list[0]: class 4002 is in no weenie"));
+
+    assert_eq!(build(&none, None), Ok(true));
+    assert!(!list.exists(), "nothing is missing any more");
+    let layers = pack_at(&world, "base", &whole, None).unwrap();
+    assert_eq!(std::fs::read(&pack).unwrap(), layers.bytes());
+
+    std::fs::remove_file(&pack).unwrap();
+    assert_eq!(build(&two, Some(&one)), Ok(false));
+    assert!(!pack.exists() && !list.exists());
+    // What was there before and only moved down the shop's list isn't new.
+    let read = |rows: &Path| names::month(&world, "base", rows);
+    let missing = |rows: &Path| names::Missing::of(&read(rows).unwrap(), Some(|| read(&one)));
+    let Err(names::Stop::NewNames(said)) = missing(&two) else {
+        panic!("not refused");
+    };
+    assert_eq!(said.matches("is in no weenie").count(), 1, "{said}");
+    assert!(
+        said.contains("(Shopkeeper) create_list[0]: class 4002"),
+        "{said}"
+    );
+    assert!(said.contains("1 more was missing before"), "{said}");
+    assert_eq!(build(&one, Some(&one)), Ok(true));
+    let c = read(&one).unwrap();
+    let said = missing(&one).ok().unwrap().said(&c, &list);
+    assert!(said.contains("as they did before"), "{said}");
+    assert!(build(&one, Some(&dir.0.join("nowhere"))).is_err());
+}
+
 /// A patch's `features.toml` names only era systems, and switches each to what it isn't: a name
 /// that is no system's and a system turned on that is on already are refused, naming the patch. A
 /// world with no `features.toml` keeps every layer at its era's table.
@@ -685,7 +834,7 @@ fn a_checkpoints_own_references_to_nothing_are_its_sources_and_a_patchs_are_erro
 }
 
 /// `text` added to the end of the file at `path`.
-fn append(path: &Path, text: &str) {
+pub(super) fn append(path: &Path, text: &str) {
     let mut s = std::fs::read_to_string(path).expect("read");
     s.push_str(text);
     std::fs::write(path, s).expect("written");
@@ -1113,7 +1262,13 @@ fn dat(dir: &Path, name: &str, data_set: u32, iteration: u32, ids: &[u32]) {
 }
 
 /// A data file of `data_set` in `dir`, named `name`, at `iteration`, holding `records`.
-fn dat_of(dir: &Path, name: &str, data_set: u32, iteration: u32, records: &[(u32, Vec<u8>)]) {
+pub(super) fn dat_of(
+    dir: &Path,
+    name: &str,
+    data_set: u32,
+    iteration: u32,
+    records: &[(u32, Vec<u8>)],
+) {
     use dereth_dat::{DatWriter, MemoryFile, ITERATION_LIST};
     use dereth_primitives::DataId;
     std::fs::create_dir_all(dir).expect("a folder");
@@ -1147,7 +1302,7 @@ fn dat_of(dir: &Path, name: &str, data_set: u32, iteration: u32, records: &[(u32
 }
 
 /// `sample()` with its chest drawn by a setup and an icon.
-fn drawn() -> WorldContent {
+pub(super) fn drawn() -> WorldContent {
     use empyrean_content::models::world::WeeniePropertiesDID;
     use empyrean_entity::enums::PropertyDataId;
     let mut c = sample();
@@ -1264,6 +1419,102 @@ fn a_layer_naming_a_record_its_data_files_lack_fails_and_a_layer_whose_files_are
     content(&path, None, None, &[], None).expect("builds");
     let e = content(&path, None, None, &given, None).expect_err("refused");
     assert!(e.contains("2000-01-dark-thaw: portal 0x06000001"), "{e}");
+}
+
+/// A portal file's spell table of `spells` and the sets `sets`, each set of the first spell.
+fn spell_table(spells: &[u32], sets: &[u32]) -> Vec<u8> {
+    let count = |n: usize| u32::try_from(n).expect("few");
+    let mut words = vec![0x0E00_000E, 0x0020_0000 | count(spells.len())];
+    for &id in spells {
+        words.extend([id, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 8, id]);
+        words.extend([0; 17]);
+    }
+    words.push(0x0300_0000 | count(sets.len()));
+    for &set in sets {
+        words.extend([set, 1, 2, 1, spells[0]]);
+    }
+    words.into_iter().flat_map(u32::to_le_bytes).collect()
+}
+
+/// A portal file's skill table of `skills`, none of them with a name.
+fn skill_table(skills: &[u32]) -> Vec<u8> {
+    let count = u32::try_from(skills.len()).expect("few");
+    let mut words = vec![0x0E00_0004, 0x0020_0000 | count];
+    for &id in skills {
+        words.push(id);
+        words.extend([0; 20]);
+    }
+    words.into_iter().flat_map(u32::to_le_bytes).collect()
+}
+
+/// A month's spell and skill tables have the spells its things cast, the sets its armor is of and
+/// the skills its weapons use: one they lack is said once, in the month that first names it.
+#[test]
+fn a_layer_naming_a_spell_a_set_or_a_skill_its_months_tables_lack_says_who_names_it() {
+    use dereth_dat::container::PORTAL_DATFILE;
+    let dir = Scratch::new("closure-spells");
+    let path = world(
+        &dir.0,
+        &drawn(),
+        &[
+            (
+                "1999-12-sudden-season",
+                Some(
+                    "[[spell]]\nid = 8\nname = \"Bolt\"\n\n\
+                     [[weenie]]\nclass = 12\ndid = { Spell = 7, ItemSkillLimit = 45 }\n\
+                     int = { WeaponSkill = 44, EquipmentSetId = 5, WieldRequirements = 2, \
+                     WieldSkillType = 46 }\nspell_book = { 8 = 2.0 }\n\n\
+                     [[weenie]]\nclass = 1000013\nname = \"sword\"\ntype = \"MeleeWeapon\"\ndid = { Spell = 1 }\n\
+                     int = { WeaponSkill = 34, EquipmentSetId = 4, WieldRequirements = 7, \
+                     WieldSkillType = 1 }\n",
+                ),
+            ),
+            ("2000-01-dark-thaw", None),
+        ],
+    );
+    append(&path, "\n[land]\nportal_iteration = 1\n");
+    for id in ["1999-12-sudden-season", "2000-01-dark-thaw"] {
+        append(
+            &dir.0.join("patches").join(id).join("patch.toml"),
+            "status = \"written\"\nportal_iteration = 1\n",
+        );
+    }
+    let dats = dir.0.join("dats");
+    let portal = |records: &[(u32, Vec<u8>)]| {
+        let drawn = [0x0200_0001, 0x0600_0001].map(|id| (id, b"a record".to_vec()));
+        let all = [&drawn[..], records].concat();
+        dat_of(&dats, "client_portal.dat", PORTAL_DATFILE, 1, &all);
+        super::open(&path, None, std::slice::from_ref(&dats))
+            .expect("opened")
+            .check()
+    };
+    let checks = portal(&[
+        (0x0E00_0004, skill_table(&[34])),
+        (0x0E00_000E, spell_table(&[1, 2], &[4])),
+    ]);
+    let lacks = |what: &str, by: &str| {
+        format!("{what}: not in the portal file of iteration 1 (named by weenie 12 {by})")
+    };
+    assert_eq!(
+        checks[1].errors(),
+        [
+            lacks("spell 7", "did.Spell"),
+            lacks("spell 8", "spell_book and 1 more"),
+            lacks("spell set 5", "int.EquipmentSetId"),
+            lacks("skill 44", "int.WeaponSkill"),
+            lacks("skill 45", "did.ItemSkillLimit"),
+            lacks("skill 46", "int.WieldSkillType"),
+        ]
+    );
+    assert!(checks[2].errors().is_empty(), "{:?}", checks[2].errors());
+    // With all it names, or without the tables, there is nothing to say.
+    let whole = portal(&[
+        (0x0E00_0004, skill_table(&[34, 44, 45, 46])),
+        (0x0E00_000E, spell_table(&[1, 7, 8], &[4, 5])),
+    ]);
+    assert!(whole[1].errors().is_empty(), "{:?}", whole[1].errors());
+    let none = portal(&[]);
+    assert!(none[1].errors().is_empty(), "{:?}", none[1].errors());
 }
 
 /// A world served on a land names no iterations: given the land's overlay, every layer is checked
@@ -1801,8 +2052,9 @@ fn a_room_is_there_by_its_landblocks_claimed_count_and_a_partial_files_whole_rec
         );
     }
     let dats = dir.0.join("dats");
-    // Whole: the landblock claims two rooms, and holds the record of neither.
-    cell_file(&dats.join("1"), 1, true, vec![info(0xA9B4, 2)]);
+    // Whole: the landblock claims two rooms, and the file holds the second.
+    let second = || room(0xA9B4_0101, [0.0; 3]);
+    cell_file(&dats.join("1"), 1, true, vec![info(0xA9B4, 2), second()]);
     // Partial, and nothing of the landblock in it: it can't say.
     cell_file(
         &dats.join("2"),
@@ -1860,6 +2112,41 @@ fn a_room_is_there_by_its_landblocks_claimed_count_and_a_partial_files_whole_rec
         ["cell 0xA9B40101: not among the 1 rooms landblock A9B4's info claims in the cell file of iteration 3 (named by spawn 0x7A9B4002); not an error until the layer is written"]
     );
     content(&path, None, None, &[dats], None).expect("builds");
+}
+
+/// A room its landblock's info claims and a whole file doesn't hold is a gap in the file, an error
+/// where the world names the room.
+#[test]
+fn a_room_claimed_by_its_landblock_and_missing_from_a_whole_file_is_the_layers_error() {
+    let dir = Scratch::new("rooms-gap");
+    let mut c = sample();
+    c.landblock_instances
+        .push(placed(0x7A9B_4002, 11, 0xA9B4_0101, [5.0, 5.0, 1.0]));
+    empyrean_world_db::number(&mut c);
+    let path = world(&dir.0, &c, &[("1999-12-sudden-season", None)]);
+    append(&path, "\n[land]\ncell_iteration = 1\n");
+    let patch = dir.0.join("patches").join("1999-12-sudden-season");
+    append(
+        &patch.join("patch.toml"),
+        "status = \"written\"\ncell_iteration = 2\n",
+    );
+    let dats = dir.0.join("dats");
+    let rooms = |n: u32| room(0xA9B4_0100 + n, [0.0; 3]);
+    cell_file(
+        &dats.join("1"),
+        1,
+        true,
+        vec![info(0xA9B4, 2), rooms(0), rooms(1)],
+    );
+    cell_file(&dats.join("2"), 2, true, vec![info(0xA9B4, 2), rooms(0)]);
+    let checks = super::open(&path, None, std::slice::from_ref(&dats))
+        .expect("opened")
+        .check();
+    assert!(checks[0].errors().is_empty() && checks[0].inherited.is_empty());
+    assert_eq!(
+        checks[1].errors(),
+        ["cell 0xA9B40101: landblock A9B4's info claims it, and its room is missing from the cell file of iteration 2 (named by spawn 0x7A9B4002)"]
+    );
 }
 
 /// A world checked on its land is checked on the land as the server serves it: an AC1 dungeon the
@@ -2332,8 +2619,9 @@ fn a_release_packs_the_written_layers_once_and_its_manifest_names_every_layers_w
     // Each pack is what `world build` makes at its layer: its bytes, its hash and its dataset id.
     for (n, layer) in [(0, "base"), (3, "2000-02-shadows")] {
         let bytes = std::fs::read(first.join(format!("{layer}.pack"))).expect("the pack");
-        let built =
-            pack_of(&content(&path, Some(layer), None, &[], None).expect("builds")).expect("packs");
+        let c = content(&path, Some(layer), None, &[], None).expect("builds");
+        let layers = empyrean_world_db::world::migrations_at(&path, layer).expect("reads");
+        let built = super::pack_keyed(&c, None, None, &[], &layers).expect("packs");
         assert!(
             bytes == built,
             "{layer}: the pack is what world build makes"
@@ -4636,7 +4924,7 @@ fn a_pack_that_comes_to_carry_its_table_rows_is_released_again() {
         &|_| Ok(None),
         &|_| Ok(None),
         &|_| Ok(Vec::new()),
-        &|_| Ok(Vec::new()),
+        &|l| empyrean_world_db::world::migrations_at(&path, l),
         &release_of(&inputs, "v0.1.0", None),
         &dir.0.join("v0.1.0"),
     )
@@ -4867,7 +5155,7 @@ fn a_worlds_creation_rows_ride_in_its_pack() {
 
 /// A release's pack carries what becomes of characters' things up to its layer, so a layer that
 /// only migrates them has a pack of its own while its world is the one below; that pack is the one
-/// `world build` makes at the layer, and a pack below it carries none.
+/// `world build` makes at the layer, and a pack below it carries none of its lines.
 #[test]
 fn a_layer_that_only_migrates_characters_things_has_a_pack_of_its_own() {
     use empyrean_content::pack::TableId;
@@ -4896,8 +5184,7 @@ fn a_layer_that_only_migrates_characters_things_has_a_pack_of_its_own() {
     assert_eq!(m.layers[1].dataset_id, m.layers[2].dataset_id);
     assert_eq!(pack(1), pack(0));
     assert_ne!(pack(2).asset, pack(0).asset);
-    assert_eq!(pack(0).migrations, None);
-    assert!(pack(2).migrations.is_some());
+    assert_ne!(pack(2).migrations, pack(0).migrations);
     let carried = |asset: &str| {
         Pack::open(&out.join(asset))
             .expect("reads")
@@ -4907,18 +5194,25 @@ fn a_layer_that_only_migrates_characters_things_has_a_pack_of_its_own() {
             .map(|(_, m)| m)
             .collect::<Vec<_>>()
     };
-    assert_eq!(carried(&pack(0).asset), []);
+    let base = LayerMigrations {
+        layer: "base".into(),
+        migrations: Vec::new(),
+    };
+    assert_eq!(carried(&pack(0).asset), std::slice::from_ref(&base));
     assert_eq!(
         carried(&pack(2).asset),
-        [LayerMigrations {
-            layer: "2000-01-dark-thaw".into(),
-            migrations: vec![Migration {
-                item: Held::Weenie(11),
-                to: Some(Held::Weenie(12)),
-                refund_pyreals: 0,
-                reason: "Apples are pies now".into(),
-            }],
-        }]
+        [
+            base,
+            LayerMigrations {
+                layer: "2000-01-dark-thaw".into(),
+                migrations: vec![Migration {
+                    item: Held::Weenie(11),
+                    to: Some(Held::Weenie(12)),
+                    refund_pyreals: 0,
+                    reason: "Apples are pies now".into(),
+                }],
+            }
+        ]
     );
     let built = dir.0.join("built.pack");
     let args: Vec<String> = [
@@ -4937,6 +5231,45 @@ fn a_layer_that_only_migrates_characters_things_has_a_pack_of_its_own() {
         std::fs::read(&built).expect("built"),
         std::fs::read(out.join(&pack(2).asset)).expect("released")
     );
+}
+
+/// A build ends at the requested month. Neither the next month's packs nor its restore
+/// contribute to the bytes of this one. A full check still reads the later month.
+#[test]
+fn building_a_month_does_not_read_later_packs_or_prepare_later_restores() {
+    let dir = Scratch::new("build-through");
+    let first = "1999-12-sudden-season";
+    let next = "2000-01-dark-thaw";
+    let patch = "[[weenie]]\nclass = 11\nint = { Value = 5 }\n";
+    let path = world(
+        &dir.0,
+        &drawn(),
+        &[(first, Some(patch)), (next, Some(patch))],
+    );
+    let last = dir.0.join("patches").join(next);
+    std::fs::write(
+        last.join("restore.toml"),
+        "[portal]\nbase = 5\nsteps = [{ whole = \"portal-1999-10-09\" }]\n",
+    )
+    .unwrap();
+    let fold = super::open(&path, None, &[]).unwrap();
+    assert_eq!(fold.restores().len(), 1);
+    let early = empyrean_world_db::world::open_through(&path, None, Some(first)).unwrap();
+    assert!(early.restores().is_empty());
+    assert_eq!(early.ids, ["base", first]);
+    let mut expected = fold.checked_content_at(1).unwrap();
+    empyrean_world_db::number(&mut expected);
+    let expected = super::pack_of(&expected).unwrap();
+    let build = || {
+        let c = super::content(&path, Some(first), None, &[], None).unwrap();
+        super::pack_of(&c).unwrap()
+    };
+    assert_eq!(build(), expected);
+    std::fs::write(last.join("packs/fixes/rows.toml"), "[[broken").unwrap();
+    assert_eq!(build(), expected);
+    assert!(super::open(&path, None, &[]).is_err());
+    assert!(super::content(&path, Some(next), None, &[], None).is_err());
+    assert!(super::content(&path, Some("imaginary"), None, &[], None).is_err());
 }
 
 /// A world whose patch's month is restored: the base names portal iteration 1, and the patch
@@ -4958,6 +5291,380 @@ fn restored_world_with(dir: &Path, capture: &str, rows: Option<&str>) -> PathBuf
     )
     .expect("restore.toml");
     path
+}
+
+/// A staging build publishes a single month's pack and restored files together.
+/// The next build revises those files for returning players. A bad recipe or an
+/// incompatible previous world must leave no pair for the operator to mistake for a build.
+#[test]
+fn staging_a_month_checks_and_writes_its_pack_and_the_overlay_it_was_checked_on() {
+    use dereth_dat::container::PORTAL_DATFILE;
+    use dereth_dat::overlay::OverlayDir;
+    use dereth_dat::{DatFile, ModernDat};
+    use dereth_primitives::DataId;
+    use std::fs;
+
+    let dir = Scratch::new("stage-month");
+    let root = &dir.0;
+    let path = restored_world_with(
+        root,
+        "portal-1999-10-09",
+        Some("[[weenie]]\nclass = 11\nint = { Value = 9 }\n"),
+    );
+    let dats = root.join("dats");
+    let captures = root.join("captures");
+    let setup = 0x0200_0001;
+    let icon = 0x0600_0001;
+    let other = icon + 1;
+    dat(
+        &dats.join("own"),
+        "portal.dat",
+        PORTAL_DATFILE,
+        1,
+        &[setup, icon],
+    );
+    dat(
+        &dats.join("base"),
+        "portal.dat",
+        PORTAL_DATFILE,
+        5,
+        &[setup],
+    );
+    let capture = |ids: &[u32]| {
+        dat(
+            &captures.join("portal-1999-10-09"),
+            "portal.dat",
+            PORTAL_DATFILE,
+            3,
+            ids,
+        )
+    };
+    let to = |p: &Path| p.display().to_string();
+    let common = [
+        "--world".to_owned(),
+        to(&path),
+        "--layer".to_owned(),
+        "1999-12-sudden-season".to_owned(),
+        "--dats".to_owned(),
+        to(&dats),
+        "--captures".to_owned(),
+        to(&captures),
+    ];
+    let build = |folder: &str, key: &str, previous: Option<&str>| {
+        let mut args = common.to_vec();
+        args.extend([
+            "--stage".into(),
+            to(&root.join(folder)),
+            "--world-key".into(),
+            key.into(),
+        ]);
+        if let Some(last) = previous {
+            args.extend(["--previous".into(), to(&root.join(last).join("overlay"))]);
+        }
+        super::run_build(&args)
+    };
+    capture(&[setup, icon]);
+    assert!(build("first", "snow", None).expect("first month"));
+    let mut args = common.to_vec();
+    args.extend(["--out".into(), to(&root.join("plain.pack"))]);
+    assert!(super::run_build(&args).unwrap());
+    let original = fs::read(root.join("first/world.pack")).unwrap();
+    assert_eq!(original, fs::read(root.join("plain.pack")).unwrap());
+    capture(&[setup, icon, other]);
+    assert!(build("second", "snow", Some("first")).expect("next month"));
+    let base = DatFile::open(&dats.join("base/portal.dat")).unwrap();
+    let portal = |name: &str| {
+        OverlayDir::new(&root.join(name).join("overlay"))
+            .unwrap()
+            .layer_over(ModernDat::Portal, &base, Some("snow"))
+            .unwrap()
+            .unwrap()
+    };
+    let first = portal("first");
+    assert!(first.read(DataId(icon)).is_ok());
+    assert!(first.read(DataId(other)).is_err());
+    let second = portal("second");
+    assert!(second.read(DataId(other)).is_ok());
+    assert_eq!(
+        second.own_iterations().len(),
+        first.own_iterations().len() + 1
+    );
+    assert!(build("second", "snow", None).is_err());
+    assert!(build("wrong", "other", Some("first")).is_err());
+    assert!(!root.join("wrong").exists());
+    capture(&[setup]);
+    assert!(build("broken", "snow", None).is_err());
+    assert!(!root.join("broken").exists());
+    assert_eq!(fs::read(root.join("first/world.pack")).unwrap(), original);
+}
+
+/// A world can finish on the unmodified pair. A player returning from a month that
+/// changed or added records must get the originals and the deletions in a new revision.
+#[test]
+fn staging_the_plain_pair_undoes_the_preceding_month_for_returning_players() {
+    use dereth_dat::container::{CELL_DATFILE, PORTAL_DATFILE};
+    use dereth_dat::overlay::OverlayDir;
+    use dereth_dat::{DatFile, ModernDat};
+    use dereth_primitives::DataId;
+    use std::fs;
+
+    let dir = Scratch::new("stage-return");
+    let root = &dir.0;
+    let path = world(root, &drawn(), &[("2000-01-dark-thaw", None)]);
+    let patch = root.join("patches/2000-01-dark-thaw/patch.toml");
+    append(&patch, "portal_iteration = 5\nstatus = \"written\"\n");
+    let dats = root.join("dats");
+    let captures = root.join("captures");
+    let setup = 0x0200_0001;
+    let icon = 0x0600_0001;
+    let added = icon + 1;
+    let room = 0x0138_0100;
+    dat(&dats, "portal.dat", PORTAL_DATFILE, 5, &[setup, icon]);
+    dat(&dats, "cell.dat", CELL_DATFILE, 4, &[room]);
+    dat_of(
+        &captures.join("portal-1999-10-09"),
+        "portal.dat",
+        PORTAL_DATFILE,
+        3,
+        &[
+            (setup, b"first".to_vec()),
+            (icon, b"second".to_vec()),
+            (added, b"winter".to_vec()),
+        ],
+    );
+    dat_of(
+        &captures.join("cell-1999-10-09"),
+        "cell.dat",
+        CELL_DATFILE,
+        3,
+        &[(room, b"winter".to_vec())],
+    );
+    fs::write(
+        root.join("restore.toml"),
+        "[portal]\nbase = 5\nsteps = [{ whole = \"portal-1999-10-09\" }]\n\
+         [cell]\nbase = 4\nsteps = [{ whole = \"cell-1999-10-09\" }]\n",
+    )
+    .unwrap();
+
+    let build = |target: &str, layer: &str, previous: bool| {
+        let mut args = vec![
+            "--world".into(),
+            path.display().to_string(),
+            "--layer".into(),
+            layer.into(),
+            "--stage".into(),
+            root.join(target).display().to_string(),
+            "--world-key".into(),
+            "winter".into(),
+            "--dats".into(),
+            dats.display().to_string(),
+            "--captures".into(),
+            captures.display().to_string(),
+        ];
+        if previous {
+            args.extend([
+                "--previous".into(),
+                root.join("start/overlay").display().to_string(),
+            ]);
+        }
+        super::run_build(&args)
+    };
+    assert!(build("start", "base", false).unwrap());
+    let last = "2000-01-dark-thaw";
+    assert!(build("partial", last, true).is_err());
+    assert!(!root.join("partial").exists());
+    append(&patch, "cell_iteration = 4\n");
+    assert!(build("end", last, true).expect("staging the plain pair"));
+    let end = OverlayDir::new(&root.join("end/overlay")).unwrap();
+    for (kind, name, id, history) in [
+        (ModernDat::Portal, "portal.dat", icon, [6, 7]),
+        (ModernDat::Cell, "cell.dat", room, [5, 6]),
+    ] {
+        let base = DatFile::open(&dats.join(name)).unwrap();
+        let over = end
+            .layer_over(kind, &base, Some("winter"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(over.own_iterations(), history);
+        assert_eq!(over.read(DataId(id)).unwrap(), b"a record");
+        assert_eq!(over.record(DataId(id)).unwrap().iteration, history[1]);
+        if kind == ModernDat::Portal {
+            assert!(over.hides(DataId(added)));
+        }
+    }
+}
+
+#[test]
+fn staging_refuses_a_pack_that_would_orphan_a_house_and_leaves_the_backup_alone() {
+    let dir = Scratch::new("stage-refusal");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let shard = dir.0.join("backup.db");
+    let keys = empyrean_common::world_keys::WorldKeys::of(
+        "2005-02-infiltration",
+        [(0x7000_9001, 0x7000_9005)],
+    )
+    .unwrap();
+    {
+        let db = empyrean_store::SqliteShard::open(&shard).unwrap();
+        assert!(
+            empyrean_store::saved_placements::take_world_keys(db.connection(), &keys)
+                .unwrap()
+                .is_empty()
+        );
+        db.connection().execute_batch(
+            "INSERT INTO biota (id, weenie_Class_Id, weenie_Type) VALUES (0x70009005, 9621, 53);",
+        ).unwrap();
+    }
+    let before = std::fs::read(&shard).unwrap();
+    let target = dir.0.join("staged");
+    let stage = super::stage::Stage::new(target.clone(), "realm".into(), None, Some(shard.clone()))
+        .unwrap();
+    let why = stage
+        .publish(&pack_of(&drawn()).unwrap())
+        .expect_err("refused");
+    assert!(why.contains("no placement 0x70009005"), "{why}");
+    assert!(!target.exists());
+    assert_eq!(std::fs::read(&shard).unwrap(), before);
+}
+
+#[test]
+fn building_each_layer_matches_single_builds_even_when_only_the_migrations_change() {
+    let dir = Scratch::new("each-pack");
+    let path = world(
+        &dir.0,
+        &sample(),
+        &[
+            (
+                "1999-12-sudden-season",
+                Some("[[weenie]]\nclass = 11\nint = { Value = 5 }\n"),
+            ),
+            ("2000-01-dark-thaw", None),
+            ("2000-02-shadows", None),
+            (
+                "2000-03-darkness",
+                Some("[[weenie]]\nclass = 12\nint = { Value = 17 }\n"),
+            ),
+            ("2000-04-thorns", None),
+        ],
+    );
+    std::fs::write(
+        dir.0.join("patches/2000-01-dark-thaw/migrations.toml"),
+        "[[migrate]]\nitem = \"weenie 11\"\nto = \"weenie 12\"\nreason = \"Apples are pies now\"\n",
+    )
+    .unwrap();
+    let together = dir.0.join("together");
+    let args = ["--world".into(), path.display().to_string()];
+    let mut each = args.to_vec();
+    each.extend(["--each".into(), together.display().to_string()]);
+    assert!(super::run_build(&each).expect("all packs"));
+    let ids = [
+        "base",
+        "1999-12-sudden-season",
+        "2000-01-dark-thaw",
+        "2000-02-shadows",
+        "2000-03-darkness",
+        "2000-04-thorns",
+    ];
+    let one = dir.0.join("one.pack");
+    let mut packs = Vec::new();
+    for id in ids {
+        let mut single = args.to_vec();
+        single.extend([
+            "--layer".into(),
+            id.into(),
+            "--out".into(),
+            one.display().to_string(),
+        ]);
+        assert!(super::run_build(&single).expect("individual pack"));
+        let bytes = std::fs::read(together.join(id).join("world.pack")).unwrap();
+        assert!(bytes == std::fs::read(&one).unwrap(), "{id}");
+        packs.push(bytes);
+    }
+    for (pair, different) in packs.windows(2).zip([true, true, false, true, false]) {
+        assert_eq!(pair[0] != pair[1], different);
+    }
+    assert!(super::run_build(&each).unwrap_err().contains("new folder"));
+    assert_eq!(std::fs::read_dir(&together).unwrap().count(), ids.len());
+}
+
+#[test]
+fn building_each_layer_stops_at_the_requested_month_and_publishes_nothing_on_error() {
+    let dir = Scratch::new("each-refused");
+    let path = world(
+        &dir.0,
+        &sample(),
+        &[
+            ("1999-12-sudden-season", None),
+            ("2000-01-dark-thaw", Some("[[placement]]\nguid = 0x7A9B4002\nclass = 4000\ncell = 0xA9B40021\nat = [1.0, 2.0, 3.0]\nrotation = [1.0, 0.0, 0.0, 0.0]\n")),
+        ],
+    );
+    let dest = dir.0.join("packs");
+    let mut args = vec![
+        "--world".into(),
+        path.display().to_string(),
+        "--each".into(),
+        dest.display().to_string(),
+    ];
+    let error = super::run_build(&args).expect_err("missing placement class");
+    assert!(
+        error.contains("2000-01-dark-thaw") && error.contains("4000"),
+        "{error}"
+    );
+    assert!(!dest.exists());
+    for option in [
+        "--out",
+        "--sql",
+        "--stage",
+        "--previous",
+        "--world-key",
+        "--shard",
+    ] {
+        let mut bad = args.clone();
+        bad.extend([option.into(), "unused".into()]);
+        assert!(super::run_build(&bad).unwrap_err().contains("--each"));
+        assert!(!dest.exists());
+    }
+    args.extend(["--layer".into(), "1999-12-sudden-season".into()]);
+    assert!(super::run_build(&args).expect("two layers"));
+    assert!(dest.join("base/world.pack").is_file());
+    assert!(dest.join("1999-12-sudden-season/world.pack").is_file());
+    assert_eq!(std::fs::read_dir(dest).unwrap().count(), 2);
+}
+
+#[test]
+fn a_staged_build_needs_one_restored_layer_and_an_unambiguous_destination() {
+    let dir = Scratch::new("stage-options");
+    let world = restored_world(&dir.0, "portal-1999-10-09");
+    let run = |extra: &[&str]| {
+        let mut args = vec!["--world".to_owned(), world.display().to_string()];
+        args.extend(extra.iter().map(|s| (*s).to_owned()));
+        super::run_build(&args).expect_err("incomplete or conflicting options")
+    };
+    let target = dir.0.join("staged");
+    let name = target.to_str().unwrap();
+    assert!(run(&["--stage", name]).contains("--layer"));
+    for option in ["--previous", "--world-key", "--shard"] {
+        assert!(run(&["--out", name, option, name]).contains("--stage"));
+    }
+    let full = [
+        "--layer",
+        "base",
+        "--stage",
+        name,
+        "--world-key",
+        "realm",
+        "--dats",
+        name,
+        "--captures",
+        name,
+    ];
+    for option in ["--out", "--sql"] {
+        let mut args = full.to_vec();
+        args.extend([option, name]);
+        assert!(run(&args).contains(option));
+    }
+    assert!(run(&full).contains("base has no restore.toml"));
+    assert!(!target.exists());
 }
 
 /// A restored layer's closure is checked on its month's files: the base pair's with its restore
@@ -5037,6 +5744,120 @@ fn a_restored_layer_is_checked_on_its_base_with_its_restore_over_it() {
             "{id}: {:?}",
             checks[1].errors()
         );
+    }
+}
+
+/// A restored month whose files claim a room and drop it: the check says the file the build filled
+/// it from, and where none of the restore's files holds it, that is the layer's error.
+#[test]
+fn a_restored_layer_says_the_rooms_its_build_filled_and_errs_on_one_no_file_holds() {
+    use dereth_dat::container::CELL_DATFILE;
+    let dir = Scratch::new("restored-rooms");
+    let path = world(&dir.0, &sample(), &[("1999-12-sudden-season", None)]);
+    append(&path, "\n[land]\ncell_iteration = 1\n");
+    let patch = dir.0.join("patches").join("1999-12-sudden-season");
+    append(&patch.join("patch.toml"), "status = \"written\"\n");
+    std::fs::write(
+        patch.join("restore.toml"),
+        "[cell]\nbase = 5\nsteps = [{ up_to = 5, held = [\"cell-2010-06-09\"] }]\n",
+    )
+    .expect("restore.toml");
+    // The block's land, its flag for an info set.
+    let mut land = vec![0u8; 252];
+    land[0..4].copy_from_slice(&0xA9B4_FFFFu32.to_le_bytes());
+    land[4..8].copy_from_slice(&1u32.to_le_bytes());
+    let block = || vec![info(0xA9B4, 1), (0xA9B4_FFFF, land.clone())];
+    let dats = dir.0.join("dats");
+    cell_file(&dats.join("1"), 1, true, block());
+    cell_file(&dats.join("5"), 5, true, block());
+    let captures = dir.0.join("captures");
+    let check = |held: (u32, Vec<u8>)| {
+        // A later file: `up_to` drops its records.
+        dat_of(
+            &captures.join("cell-2010-06-09"),
+            "client_cell_1.dat",
+            CELL_DATFILE,
+            7,
+            &[info(0xA9B4, 1), held],
+        );
+        super::open_with(&path, None, std::slice::from_ref(&dats), Some(&captures))
+            .expect("opened")
+            .check()
+    };
+    let checks = check(room(0xA9B4_0100, [0.0; 3]));
+    assert!(checks[1].errors().is_empty(), "{:?}", checks[1].errors());
+    assert_eq!(
+        checks[1].reports,
+        ["cell: 1 missing room filled from cell-2010-06-09: A9B4"]
+    );
+    let checks = check(room(0xA9B5_0100, [0.0; 3]));
+    assert_eq!(
+        checks[1].errors(),
+        ["cell: 1 missing room in none of the restore's files: A9B4"]
+    );
+}
+
+/// Months restored side by side each keep their own files: of more months than are built at once,
+/// every other one's capture holds the icon, and only the rest lack it.
+#[test]
+fn months_restored_side_by_side_each_keep_their_own_files() {
+    use dereth_dat::container::PORTAL_DATFILE;
+    use dereth_dat::overlay::OverlayDir;
+    use dereth_dat::{DatFile, ModernDat};
+    use dereth_datfetch::Catalogue;
+    use dereth_primitives::DataId;
+    use empyrean_world_db::closure::Dats;
+    use empyrean_world_db::layers::Restored;
+
+    let dir = Scratch::new("side-by-side");
+    let with_icon = "portal-1999-10-09";
+    let without = "portal-1999-10-31";
+    let restore = |capture: &str| {
+        let world = restored_world(&dir.0.join(capture), capture);
+        let opened = super::open(&world, None, &[]).expect("opened");
+        opened.restores().remove(0).1
+    };
+    let dats = dir.0.join("dats");
+    let captures = dir.0.join("captures");
+    let icon = 0x0600_0001;
+    dat(&dats, "portal.dat", PORTAL_DATFILE, 5, &[0x0200_0001]);
+    for (id, ids) in [
+        (with_icon, &[0x0200_0001, icon][..]),
+        (without, &[0x0200_0001][..]),
+    ] {
+        dat(&captures.join(id), "portal.dat", PORTAL_DATFILE, 3, ids);
+    }
+    let (a, b) = (restore(with_icon), restore(without));
+    let months: Vec<_> = (0..20)
+        .map(|n| {
+            (
+                format!("month-{n:02}"),
+                if n % 2 == 0 { a.clone() } else { b.clone() },
+            )
+        })
+        .collect();
+    let out = dir.0.join("out");
+    let base = DatFile::open(&dats.join("portal.dat")).expect("base");
+    let built = super::restores::build(
+        &months,
+        &Catalogue::built_in(),
+        Some(&Dats::scan(std::slice::from_ref(&dats)).expect("dats")),
+        Some(&captures),
+        &out,
+    );
+    assert_eq!(built.len(), months.len());
+    for (n, (layer, _)) in months.iter().enumerate() {
+        let Restored::Built { dir: folder, .. } = &built[layer] else {
+            panic!("{layer}: not built");
+        };
+        assert_eq!(folder, &out.join(layer));
+        let month = OverlayDir::new(folder)
+            .expect("an overlay folder")
+            .layer_over(ModernDat::Portal, &base, Some(&format!("restore {layer}")))
+            .expect("readable")
+            .expect("a portal overlay");
+        let has_icon = month.record(DataId(icon)).is_some();
+        assert_eq!(has_icon, n % 2 == 0, "{layer}");
     }
 }
 
@@ -5143,6 +5964,135 @@ fn a_restored_base_is_checked_on_its_month_and_named_in_its_digest() {
         !checks[0].reports.iter().any(|r| r.contains("restore")),
         "{:?}",
         checks[0].reports
+    );
+}
+
+/// The host receives the checked block numbers and must use a cell capture.
+#[test]
+fn a_release_keeps_the_landblocks_and_checks_the_capture_kind() {
+    let dir = Scratch::new("restore-landblocks");
+    let path = restored_world(&dir.0, "portal-1999-10-09");
+    let file = dir.0.join("patches/1999-12-sudden-season/restore.toml");
+    for (capture, valid) in [("cell-2003-08-15", true), ("portal-2003-08-15", false)] {
+        std::fs::write(
+            &file,
+            format!(
+                "[cell]\nbase = 5\nsteps = [{{ landblocks = [0x7200,0x7300], from = \"{capture}\" }}]\n"
+            ),
+        )
+        .unwrap();
+        let inputs = super::digest::inputs_of(&path).expect("inputs");
+        let r = inputs.layers[1].restore.as_ref().expect("restore");
+        assert_eq!(
+            r.recipe["cell"]["steps"][0],
+            serde_json::json!({"landblocks":[0x7200,0x7300], "from":capture})
+        );
+        let checked = super::open(&path, None, &[]).expect("opened").check();
+        let errors = checked[1].errors();
+        assert_eq!(errors.is_empty(), valid, "{errors:?}");
+        if !valid {
+            assert!(errors.iter().any(|e| e.contains(capture)), "{errors:?}");
+        }
+    }
+}
+
+/// A host builds the same step the world checked, using the named portal capture.
+#[test]
+fn a_release_keeps_the_ids_a_step_names_and_checks_the_capture_kind() {
+    let dir = Scratch::new("restore-spells");
+    let path = restored_world(&dir.0, "portal-1999-10-09");
+    let file = dir.0.join("patches/1999-12-sudden-season/restore.toml");
+    for (step, capture, valid) in [
+        ("add_spells", "portal-2010-02-22", true),
+        ("add_spells", "cell-2010-02-22", false),
+        ("take_spells", "portal-2010-02-22", true),
+        ("take_sets", "portal-2010-02-22", true),
+        ("terrain_textures", "portal-2002-01-03", true),
+    ] {
+        std::fs::write(
+            &file,
+            format!("[portal]\nbase = 5\nsteps = [{{ {step} = [7, 9], from = \"{capture}\" }}]\n"),
+        )
+        .unwrap();
+        let inputs = super::digest::inputs_of(&path).expect("inputs");
+        let r = inputs.layers[1].restore.as_ref().expect("restore");
+        assert_eq!(
+            r.recipe["portal"]["steps"][0],
+            serde_json::json!({step:[7,9], "from":capture})
+        );
+        let checked = super::open(&path, None, &[]).expect("opened").check();
+        let errors = checked[1].errors();
+        assert_eq!(errors.is_empty(), valid, "{errors:?}");
+        if !valid {
+            assert!(errors.iter().any(|e| e.contains(capture)), "{errors:?}");
+        }
+    }
+}
+
+/// A month's own pictures go into the release's recipe as the layer has them.
+#[test]
+fn a_release_keeps_the_pictures_a_months_layouts_show() {
+    let dir = Scratch::new("restore-layouts");
+    let path = restored_world(&dir.0, "portal-1999-10-09");
+    let file = dir.0.join("patches/1999-12-sudden-season/restore.toml");
+    let step = "{ layout = 0x21000001, picture = 0x06006EBC, becomes = 0x0600610E }";
+    std::fs::write(&file, format!("[local]\nbase = 994\nsteps = [{step}]\n")).unwrap();
+    let inputs = super::digest::inputs_of(&path).expect("inputs");
+    assert_eq!(
+        inputs.layers[1].restore.as_ref().expect("restore").recipe,
+        serde_json::json!({"local": {"base": 994, "steps": [
+            {"layout": 0x2100_0001, "picture": 0x0600_6EBC, "becomes": 0x0600_610E}
+        ]}})
+    );
+    let checked = super::open(&path, None, &[]).expect("opened").check();
+    assert!(checked[1].errors().is_empty(), "{:?}", checked[1].errors());
+}
+
+/// A picture's image file that isn't given holds no check up, and is said; the picture shown
+/// instead must be one the month holds, whether or not the file is there.
+#[test]
+fn a_picture_without_its_file_is_reported_and_one_with_nothing_to_show_instead_is_an_error() {
+    use dereth_dat::container::PORTAL_DATFILE;
+    let dir = Scratch::new("restore-image");
+    let path = restored_world(&dir.0, "portal-1999-10-09");
+    let (dats, captures) = (dir.0.join("dats"), dir.0.join("captures"));
+    let ids = [0x0200_0001, 0x0600_0001];
+    dat(&dats.join("own"), "portal.dat", PORTAL_DATFILE, 1, &ids);
+    dat(&dats.join("base"), "portal.dat", PORTAL_DATFILE, 5, &ids);
+    let capture = captures.join("portal-1999-10-09");
+    dat(&capture, "portal.dat", PORTAL_DATFILE, 3, &ids);
+    let file = dir.0.join("patches/1999-12-sudden-season/restore.toml");
+    let check = |or: &str| {
+        let sha256 = "0".repeat(64);
+        let step = format!(
+            "{{ image = 0x06000002, url = \"https://a.example/a.jpg\", sha256 = \"{sha256}\", or = {or} }}"
+        );
+        let whole = "{ whole = \"portal-1999-10-09\" }";
+        std::fs::write(
+            &file,
+            format!("[portal]\nbase = 5\nsteps = [{whole}, {step}]\n"),
+        )
+        .unwrap();
+        let mut checks =
+            super::open_with(&path, None, std::slice::from_ref(&dats), Some(&captures))
+                .expect("opened")
+                .check();
+        checks.remove(1)
+    };
+    let held = check("0x06000001");
+    assert!(held.errors().is_empty(), "{:?}", held.errors());
+    let said = |r: &String| r.contains("isn't to hand") && r.contains("https://a.example/a.jpg");
+    assert_eq!(
+        held.reports.iter().filter(|r| said(r)).count(),
+        1,
+        "{:?}",
+        held.reports
+    );
+    let lacked = check("0x06000099");
+    assert!(
+        lacked.errors().iter().any(|e| e.contains("06000099")),
+        "{:?}",
+        lacked.errors()
     );
 }
 

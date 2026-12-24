@@ -1,10 +1,10 @@
-//! Divergence: V550
+//! Divergence: V550, V-layer-migrations, V-one-time-drops
 //! The shard's own data migrations: a shard an older release started stored that release's
 //! default for `player_own_position_heartbeat` (off), and opening it turns the stored value on
 //! (with the old default's description replaced). A stored true, an operator's own description, a
 //! shard that never stored the key and the other options are left as they were; a new shard has
 //! nothing to migrate. A character from before version 3 has no layer of its world's migrations
-//! recorded, and one recorded is kept.
+//! recorded, and one recorded is kept. A shard remembers which one-time drops it has made.
 //! Fixture: temporary SQLite shard files brought to schema 1 with the store's first migration.
 
 use std::path::{Path, PathBuf};
@@ -177,7 +177,7 @@ fn a_character_from_before_version_3_has_no_migrated_layer_and_one_recorded_is_k
     let mut shard = SqliteShard::open(&file).unwrap();
     assert_eq!(
         upgrade::version(shard.connection(), &SHARD_SCHEMA).unwrap(),
-        3
+        SHARD_SCHEMA.current()
     );
     let mut old = shard.get_character(0x5000_0001).expect("kept");
     assert_eq!(old.world_migrated, None);
@@ -195,4 +195,45 @@ fn a_character_from_before_version_3_has_no_migrated_layer_and_one_recorded_is_k
         Some("2000-01-dark-thaw")
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_drop_is_claimed_once_across_connections_and_restarts_of_an_upgraded_shard() {
+    use empyrean_store::ShardDatabase as _;
+    let dir = scratch("one-time-drops");
+    let file = dir.join("shard.db");
+    let v3 = Schema {
+        migrations: SHARD_MIGRATIONS.split_at(3).0,
+        ..SHARD_SCHEMA
+    };
+    drop(upgrade::open(&file, &v3, &UpgradePolicy::default()).unwrap());
+    {
+        let mut a = SqliteShard::open(&file).unwrap();
+        let mut b = SqliteShard::open(&file).unwrap();
+        assert!(a.claim_one_time_drop(42).unwrap());
+        assert!(!b.claim_one_time_drop(42).unwrap());
+        assert!(b.claim_one_time_drop(43).unwrap());
+    }
+    {
+        let mut reopened = SqliteShard::open(&file).unwrap();
+        assert!(!reopened.claim_one_time_drop(42).unwrap());
+        assert!(!reopened.claim_one_time_drop(43).unwrap());
+        let mut other = SqliteShard::open_in_memory().unwrap();
+        assert!(other.claim_one_time_drop(42).unwrap());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rolling_back_a_batch_leaves_a_one_time_drop_available() {
+    use empyrean_store::{MemShard, ShardDatabase};
+    fn check(db: &mut dyn ShardDatabase) {
+        db.begin_batch().unwrap();
+        assert!(db.claim_one_time_drop(42).unwrap());
+        db.rollback_batch();
+        assert!(db.claim_one_time_drop(42).unwrap());
+        assert!(!db.claim_one_time_drop(42).unwrap());
+    }
+    check(&mut MemShard::new());
+    check(&mut SqliteShard::open_in_memory().unwrap());
 }

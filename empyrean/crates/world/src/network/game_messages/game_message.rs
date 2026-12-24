@@ -12,6 +12,7 @@
 
 use std::cell::RefCell;
 
+use dereth_assets::effect_numbering::EffectNumbering;
 use empyrean_entity::ObjectGuid;
 use empyrean_net::extensions;
 use empyrean_net::{GameMessageGroup, OutboundMessage, SessionId};
@@ -251,7 +252,7 @@ pub fn transport_messages() -> empyrean_net::TransportMessages {
 /// `session.Network.EnqueueSend(params GameMessage[] messages)` with one message: hands the
 /// message's group and bytes to the session's transport, in call order.
 pub fn enqueue_send(w: &mut World, session: SessionId, mut msg: GameMessage) {
-    if !effect_in_world_files(w.dats.portal_dat().container_era(), &mut msg) {
+    if !effect_in_world_files(w.dats.portal_dat().effect_numbering(), &mut msg) {
         return;
     }
     send_bytes(w, session, msg.group, msg.data);
@@ -261,12 +262,11 @@ pub fn enqueue_send(w: &mut World, session: SessionId, mut msg: GameMessage) {
 /// is not the number the server works in on older files; the client looks up what it receives as
 /// sent. False when those files have no such row, which leaves nothing to send. Both messages hold
 /// the number after their opcode and the object.
-fn effect_in_world_files(era: dereth_primitives::ContainerEra, msg: &mut GameMessage) -> bool {
-    use dereth_world_data::effect_numbering::{script_in_files, sound_in_files};
+fn effect_in_world_files(files: EffectNumbering, msg: &mut GameMessage) -> bool {
     const NUMBER: std::ops::Range<usize> = 8..12;
-    let in_files: fn(dereth_primitives::ContainerEra, u32) -> Option<u32> = match msg.opcode {
-        GameMessageOpcode::PlayEffect => script_in_files,
-        GameMessageOpcode::Sound => |era, n| Some(sound_in_files(era, n)),
+    let in_files: fn(EffectNumbering, u32) -> Option<u32> = match msg.opcode {
+        GameMessageOpcode::PlayEffect => EffectNumbering::script_in_files,
+        GameMessageOpcode::Sound => |files, n| Some(files.sound_in_files(n)),
         _ => return true,
     };
     let Some(number) = msg
@@ -277,7 +277,7 @@ fn effect_in_world_files(era: dereth_primitives::ContainerEra, msg: &mut GameMes
     else {
         return true;
     };
-    let Some(number) = in_files(era, number) else {
+    let Some(number) = in_files(files, number) else {
         return false;
     };
     msg.data[NUMBER].copy_from_slice(&number.to_le_bytes());

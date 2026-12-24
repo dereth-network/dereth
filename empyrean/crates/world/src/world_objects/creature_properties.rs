@@ -86,6 +86,7 @@ fn resistance_mod_over(
         || attacker.is_some_and(|g| object(w, g).ignore_magic_resist());
 
     // hollow weapons also ignore player natural resistances
+    // DIVERGE: V-natural-resistance-by-month, but not in the first two months.
     #[allow(clippy::float_cmp)]
     if ignore_magic_resist
         && (!attacker.is_some_and(|g| object(w, g).is_player())
@@ -99,6 +100,9 @@ fn resistance_mod_over(
             .item
                 == 1.0)
     {
+        if w.era.formulas.natural_resistances_resist_hollow && object(w, this).is_player() {
+            return weapon_resistance_mod * natural_resist_mod;
+        }
         return weapon_resistance_mod;
     }
 
@@ -216,6 +220,10 @@ pub fn get_resistance_mod(
         }
         ResistanceType::StaminaDrain => {
             let r = object(w, this).resist_stamina_drain().unwrap_or(1.0);
+            // DIVERGE: V-natural-resistance-by-month.
+            if w.era.formulas.drain_resistance_is_for_health {
+                return r;
+            }
             return r * f64::from(get_natural_resistance(w, this, DamageType::Stamina));
         }
         ResistanceType::ManaBoost => {
@@ -224,6 +232,10 @@ pub fn get_resistance_mod(
         }
         ResistanceType::ManaDrain => {
             let r = object(w, this).resist_mana_drain().unwrap_or(1.0);
+            // DIVERGE: V-natural-resistance-by-month.
+            if w.era.formulas.drain_resistance_is_for_health {
+                return r;
+            }
             return r * f64::from(get_natural_resistance(w, this, DamageType::Mana));
         }
         _ => return 1.0,

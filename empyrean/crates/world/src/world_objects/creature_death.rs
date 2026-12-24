@@ -874,8 +874,7 @@ pub fn create_corpse(
     } else {
         crate::world_objects::corpse::set_is_monster(w, corpse, true);
 
-        // DIVERGE: an era's monster corpse lifetime (`EraFormulas::monster_corpses`, V476): 90
-        // seconds before November 2002, the corpse's own rot time after.
+        // DIVERGE: early worlds set monster corpse lifetimes to 90 or 300 seconds (V476).
         if let Some(seconds) = w.era.formulas.monster_corpses.seconds() {
             obj_mut(w, corpse).set_time_to_rot(Some(seconds));
         }
@@ -1063,6 +1062,14 @@ fn generate_treasure(
 
         for item in selected {
             if let Some(wo) = create_new_world_object_from_create_list(w, &item) {
+                // DIVERGE: V-one-time-drops. Claim only after a successful roll and creation,
+                // before the item can be seen on a corpse or on the ground.
+                if w.era.one_time_drops.contains(&item.weenie_class_id)
+                    && !claim_one_time_drop(w, item.weenie_class_id)
+                {
+                    crate::world_objects::world_object::drop_unreferenced(w, wo);
+                    continue;
+                }
                 if let Some(corpse) = corpse {
                     container_try_add_to_inventory(w, corpse, wo);
                 } else {
@@ -1073,6 +1080,18 @@ fn generate_treasure(
     }
 
     dropped_items
+}
+
+/// A queued save could let a player take the item before the shard recorded it. Only a
+/// one-time trophy waits for the database. The insert also decides between competing claims.
+fn claim_one_time_drop(w: &World, class: u32) -> bool {
+    match w.shard.base_database().claim_one_time_drop(class) {
+        Ok(claimed) => claimed,
+        Err(error) => {
+            log::error!("Could not record one-time drop {class}, withholding it: {error}");
+            false
+        }
+    }
 }
 
 // ACE: Creature.GenerateTreasure_Olthoi

@@ -129,8 +129,8 @@ A reader takes only the systems its own table and the writer's version both have
 
 The same bitfield is what the Dereth client's `--era-features` takes, in text: the version in
 decimal, a colon, and the bytes in hex, first byte first. The end of retail is
-`8:ffff5ffffffffff2ffff07`; the February 2005 world is `8:0000dff7fefff700000f00`, and Launch
-`8:0000a0000000000d000000`. Their first three bytes are what version 1 wrote for them (`ffff5f`,
+`9:ffff5ffffffffff2ffffff`; the February 2005 world is `9:0000dff7fefff700000ff8`, and Launch
+`9:0000a0000000000d0000c0`. Their first three bytes are what version 1 wrote for them (`ffff5f`,
 `0000df`).
 
 ## 5. Limits and the switch

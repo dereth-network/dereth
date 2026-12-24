@@ -277,6 +277,15 @@ pub fn fellowship_recruit(w: &mut World, this: ObjectGuid, new_player: Option<Ob
 
 // ACE: Player.FellowshipNewLeader
 pub fn fellowship_new_leader(w: &mut World, this: ObjectGuid, new_leader_guid: u32) {
+    // DIVERGE: V491, before October 2003 a fellowship's leader can't hand it to another.
+    if !crate::world_objects::era_gates::has(
+        w,
+        this,
+        w.era.features.fellowship_open,
+        "fellowship leadership transfer",
+    ) {
+        return;
+    }
     let Some(fellowship) = fellowship(w, this) else {
         return;
     };

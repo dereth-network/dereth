@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
+use dereth_pack::conflict::Override;
 use dereth_pack::lineage::{LayerDef, Lineage};
 use dereth_pack::store::DiskStore;
 use dereth_pack::symbol::{Numbering, SymbolKind};
@@ -84,7 +85,7 @@ impl Dialect for Ac1World {
          material-base <code> <tier> <material>, material-color <material> <color> <palette>, \
          material-group <group> <tier>, loot-policy, loot-pool <tier> <kind>, \
          loot-mix <number> <group>, loot-spells <code>, loot-cantrips <kind>, loot-mutation <name>, \
-         version, or \
+         skills <training>, rooms <range>, version, or \
          landblock <XXYY>";
     const NAMES_LINEAGE: bool = true;
     type Kind = Kind;
@@ -97,7 +98,9 @@ impl Dialect for Ac1World {
     }
 
     fn item(text: &str, _words: &[&str]) -> Option<String> {
-        item_form(text)
+        item_form(text).or_else(|| {
+            empyrean_content::world_migrations::Held::parse(text).map(|held| held.to_string())
+        })
     }
 }
 
@@ -143,7 +146,7 @@ pub fn layers_of(
     keys: KeysFrom,
     dumps: Option<&Path>,
 ) -> R<(Layers, Meta, Vec<Checkpoint>)> {
-    read_layers(world_toml, keys, dumps, false)
+    read_layers(world_toml, keys, dumps, Reads::All, None)
 }
 
 /// A checkpoint whose world is read only when a fold comes to it ([`Folding`]): its pin, the dump
@@ -195,15 +198,41 @@ pub fn read_checkpoint(
     Ok((snapshot, kinds, keys))
 }
 
-/// [`layers_of`], each checkpoint read now, or (`lazy`) left for the fold to read.
+/// What of a world's rows is read with its layers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reads {
+    /// All of them.
+    All,
+    /// All but a checkpoint's, which are left for the fold to read.
+    Lazy,
+    /// None: the layers alone, with the systems, eras and data files they name.
+    Nothing,
+}
+
+/// [`layers_of`], as much of the rows read as `reads` says.
 fn read_layers(
     world_toml: &Path,
     keys: KeysFrom,
     dumps: Option<&Path>,
-    lazy: bool,
+    reads: Reads,
+    through: Option<&str>,
 ) -> R<(Layers, Meta, Vec<Checkpoint>)> {
-    let lineage =
+    let mut lineage =
         Lineage::read_world_file::<Ac1World>(&DiskStore, world_toml).map_err(|e| e.to_string())?;
+    let mut later_features = Vec::new();
+    if let Some(id) = through {
+        let end = lineage
+            .layers
+            .iter()
+            .position(|l| l.id == id)
+            .ok_or_else(|| format!("{}: no layer {id}", world_toml.display()))?;
+        for layer in lineage.layers.drain(end + 1..) {
+            if let Some(features) = layer.features {
+                later_features.push((layer.id, features));
+            }
+        }
+    }
+    check_layer_changes(&lineage.layers)?;
     let text = std::fs::read_to_string(world_toml).map_err(|e| e.to_string())?;
     let file: toml::Table = toml::from_str(&text).map_err(|e| e.to_string())?;
     let authored_classes = match file.get("ids").and_then(|i| i.get("classes")) {
@@ -230,7 +259,15 @@ fn read_layers(
         .packs
         .first()
         .ok_or("world.toml: the base has no pack of rows (packs = [\"base\"])")?;
-    let base_files = read_dir(first)?;
+    let rows = reads != Reads::Nothing;
+    let base_files = if rows {
+        read_dir(first)?
+    } else {
+        let path = first.join(files::META);
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        BTreeMap::from([(files::META.to_owned(), text)])
+    };
     let m = meta(&base_files).map_err(|e| format!("{}: {e}", first.display()))?;
     // The placements of the world before each checkpoint, by their source's guids and their keys,
     // and every key the lineage has given.
@@ -239,12 +276,12 @@ fn read_layers(
     let mut keying = Keying { known, used };
     let mut layers = Layers {
         base: base_files,
-        base_packs: base.packs[1..]
-            .iter()
+        base_packs: (base.packs[1..].iter().filter(|_| rows))
             .map(|p| pack_of(p))
             .collect::<R<_>>()?,
-        base_overrides: base.overrides.clone(),
+        base_overrides: overrides_of(base, rows),
         patches: Vec::new(),
+        later_features,
         authored_classes,
         keying: Keying::default(),
         base_iterations,
@@ -261,13 +298,17 @@ fn read_layers(
             era = EraId::parse(name)
                 .ok_or_else(|| format!("{}: features.toml: era {name:?} is not an era", p.id))?;
         }
-        let packs = packs_of(p)?;
+        let packs = if rows { packs_of(p)? } else { Vec::new() };
         spawns.extend(spawns_in(&packs));
         let mut checkpoint = None;
         let mut pending = None;
         if let Some(pin) = &p.checkpoint {
             let pin = checkpoint::pin_of(pin).map_err(|e| format!("{}: {e}", p.id))?;
             era = pin.era.unwrap_or(era);
+            if !rows {
+                layers.patches.push(patch_of(p, below, era));
+                continue;
+            }
             let dump = pin.dump(dumps).map_err(|e| format!("{}: {e}", p.id))?;
             let keys_path = p.dir.join("keys.toml");
             let file_keys = match (keys, keys_path.is_file()) {
@@ -287,7 +328,7 @@ fn read_layers(
                 era,
                 stamp: m.stamp,
             };
-            if lazy {
+            if reads == Reads::Lazy {
                 pending = Some(Box::new(todo));
             } else {
                 let (snapshot, kinds, keys) =
@@ -305,29 +346,12 @@ fn read_layers(
             }
         }
         layers.patches.push(PatchLayer {
-            id: p.id.clone(),
-            era: (era != below).then_some(era),
             packs,
-            overrides: p.overrides.clone(),
+            overrides: overrides_of(p, rows),
             checkpoint,
             pending,
             drift: p.drift.clone(),
-            iterations: {
-                // A file the patch's month restores is the base pair's of the restore's iteration.
-                let mut its = p
-                    .patch
-                    .as_ref()
-                    .map(|x| x.iterations.clone())
-                    .unwrap_or_default();
-                for (name, f) in p.restore.iter().flat_map(|r| &r.files) {
-                    its.insert(name.clone(), f.base);
-                }
-                its
-            },
-            written: p.patch.as_ref().is_some_and(|x| x.written),
-            features: p.features.clone(),
-            migrations: p.migrations.clone(),
-            restore: p.restore.clone(),
+            ..patch_of(p, below, era)
         });
     }
     layers.keying = keying;
@@ -411,6 +435,57 @@ pub fn checkpoint_of(
     Ok(Some((pin, dump, keys_in(&l.dir)?)))
 }
 
+/// Checkpoint `layer`'s known world as the files its rows would be ([`crate::files::write`]): its
+/// dump converted for the era the layer is in, its placements given their keys. `None` for a
+/// layer that is no checkpoint.
+///
+/// # Errors
+/// What [`checkpoint_of`] finds, a dump that isn't the pin's, and a checkpoint without a
+/// `keys.toml`, whose placements only a fold of the layers below it can key.
+pub fn known_files(
+    world_toml: &Path,
+    layer: &str,
+    dumps: Option<&Path>,
+) -> R<Option<BTreeMap<String, String>>> {
+    let Some((pin, dump, keys)) = checkpoint_of(world_toml, layer, dumps)? else {
+        return Ok(None);
+    };
+    let keys = keys.ok_or_else(|| {
+        format!("{layer}: it has no keys.toml, so only a fold can key its placements")
+    })?;
+    let lineage =
+        Lineage::read_world_file::<Ac1World>(&DiskStore, world_toml).map_err(|e| e.to_string())?;
+    let first = lineage.layers[0]
+        .packs
+        .first()
+        .ok_or("world.toml: the base has no pack of rows (packs = [\"base\"])")?;
+    let path = first.join(files::META);
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let m = meta(&BTreeMap::from([(files::META.to_owned(), text)]))?;
+    // The era the layer folds in, as reading the whole lineage finds it.
+    let mut era = m.era;
+    for l in &lineage.layers {
+        if let Some(name) = l.features.as_ref().and_then(|f| f.era.as_deref()) {
+            era = EraId::parse(name)
+                .ok_or_else(|| format!("{}: features.toml: era {name:?} is not an era", l.id))?;
+        }
+        if let Some(p) = &l.checkpoint {
+            era = checkpoint::pin_of(p)
+                .map_err(|e| format!("{}: {e}", l.id))?
+                .era
+                .unwrap_or(era);
+        }
+        if l.id == layer {
+            break;
+        }
+    }
+    let mut c = checkpoint::ingest(&pin, &dump, era)?;
+    apply_keys(&mut c, &keys.map);
+    let mut out = files::write(&c, m.stamp)?;
+    files::set_source(&mut out, &pin.source, &pin.tag)?;
+    Ok(Some(out))
+}
+
 /// The keys a checkpoint's folder gives (its `keys.toml`), if it has one.
 fn keys_in(dir: &Path) -> R<Option<Keys>> {
     let path = dir.join("keys.toml");
@@ -448,13 +523,48 @@ pub fn checkpoint_keys_at(world_toml: &Path, layer: &str) -> R<Option<(String, O
     }
 }
 
-/// What becomes of characters' things, as a pack built at layer `layer` carries it: each layer's
-/// `migrations.toml` up to it that says any, in lineage order. No dump is read, and nothing is
-/// checked against the world ([`crate::layers::Folding::check`] does that).
+/// A room moves once in a patch. A change to training goes with its switch.
+fn check_layer_changes(layers: &[LayerDef]) -> R<()> {
+    use empyrean_content::world_migrations::{check_room_sources, Held};
+    let mut seen = std::collections::BTreeSet::new();
+    for layer in layers {
+        check_room_sources(layer.migrations.iter().filter_map(|m| Held::parse(&m.item)))
+            .map_err(|e| format!("{}: {e}", layer.id))?;
+        for m in &layer.migrations {
+            let Some((_, feature, enable)) = Held::parse(&m.item).and_then(Held::training_change)
+            else {
+                continue;
+            };
+            if !seen.insert(feature) {
+                return Err(format!("{}: {} migrated twice", layer.id, m.item));
+            }
+            let switches = layer.features.as_ref().is_some_and(|f| {
+                let names = if enable { &f.on } else { &f.off };
+                names.iter().any(|x| x == feature)
+            });
+            if !switches {
+                let field = if enable {
+                    "features_on"
+                } else {
+                    "features_off"
+                };
+                return Err(format!(
+                    "{}: {} needs {feature} in {field}",
+                    layer.id, m.item
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What becomes of characters' things, as a pack built at layer `layer` carries it: each layer up
+/// to it that changes anything, in lineage order, with its `migrations.toml`'s lines or none. The
+/// layers with none say how far a character has come. No dump is read, and nothing is checked
+/// against the world ([`crate::layers::Folding::check`] does that).
 ///
 /// # Errors
-/// A world file that doesn't read, a layer it doesn't have, and an entry for anything but a weenie
-/// or a spell, or with a refund in anything but pyreals.
+/// A world file that doesn't read, an unknown layer or an invalid migration.
 pub fn migrations_at(
     world_toml: &Path,
     layer: &str,
@@ -469,16 +579,28 @@ pub fn migrations_at(
         .position(|l| l.id == layer)
         .ok_or_else(|| format!("{}: no layer {layer}", world_toml.display()))?;
     let mut out = Vec::new();
+    check_layer_changes(&lineage.layers[..=n])?;
     for l in &lineage.layers[..=n] {
-        if l.migrations.is_empty() {
+        let empty = l.packs.is_empty()
+            && l.overrides.is_empty()
+            && l.migrations.is_empty()
+            && l.checkpoint.is_none()
+            && l.features.is_none()
+            && l.restore.is_none();
+        // A draft with nothing in it is the world below, and shares its pack.
+        if l.patch.is_some() && empty {
             continue;
         }
         let mut migrations = Vec::with_capacity(l.migrations.len());
         for m in &l.migrations {
             let at = || format!("{}: migrations.toml line {}: {}", l.id, m.at.line, m.item);
             let held = |text: &str| {
-                Held::parse(text)
-                    .ok_or_else(|| format!("{}: only a weenie or a spell is migrated", at()))
+                Held::parse(text).ok_or_else(|| {
+                    format!(
+                        "{}: expected a weenie, a spell, a skill change or rooms",
+                        at()
+                    )
+                })
             };
             let (to, refund_pyreals) = match &m.to {
                 MigrateTo::Item(to) => (Some(held(to)?), 0),
@@ -489,8 +611,11 @@ pub fn migrations_at(
                     (None, refund.get("pyreals").copied().unwrap_or(0))
                 }
             };
+            let item = held(&m.item)?;
+            item.check_target(to)
+                .map_err(|e| format!("{}: {e}", at()))?;
             migrations.push(Migration {
-                item: held(&m.item)?,
+                item,
                 to,
                 refund_pyreals,
                 reason: m.reason.clone(),
@@ -510,6 +635,60 @@ pub fn migrations_at(
 /// # Errors
 /// What [`layers_of`] finds.
 pub fn open(world_toml: &Path, dumps: Option<&Path>) -> R<Folding> {
-    let (layers, m, _) = read_layers(world_toml, KeysFrom::Files, dumps, true)?;
+    open_through(world_toml, dumps, None)
+}
+
+/// Read the lineage, but only load packs and prepare checkpoints through the requested
+/// layer. Later feature dates still decide what's available at that layer.
+/// With no layer, read the whole world.
+///
+/// # Errors
+/// As [`open`], or a layer outside the lineage.
+pub fn open_through(world_toml: &Path, dumps: Option<&Path>, layer: Option<&str>) -> R<Folding> {
+    let (layers, m, _) = read_layers(world_toml, KeysFrom::Files, dumps, Reads::Lazy, layer)?;
     Folding::new(layers, m.era, m.stamp)
+}
+
+/// The world's layers up to `layer` without any of their rows: the systems, the era and the data
+/// files of a month whose rows are given ([`Folding::given`]).
+///
+/// # Errors
+/// A world that doesn't read, and a layer it doesn't have.
+pub fn open_bare(world_toml: &Path, layer: &str) -> R<Folding> {
+    let (layers, m, _) = read_layers(
+        world_toml,
+        KeysFrom::Files,
+        None,
+        Reads::Nothing,
+        Some(layer),
+    )?;
+    Folding::new(layers, m.era, m.stamp)
+}
+
+/// The layer `p` without its rows, in `era`, over a world in `below`.
+fn patch_of(p: &LayerDef, below: EraId, era: EraId) -> PatchLayer {
+    let mut iterations = (p.patch.as_ref()).map_or_else(BTreeMap::new, |x| x.iterations.clone());
+    // A file the patch's month restores is the base pair's of the restore's iteration.
+    for (name, f) in p.restore.iter().flat_map(|r| &r.files) {
+        iterations.insert(name.clone(), f.base);
+    }
+    PatchLayer {
+        id: p.id.clone(),
+        era: (era != below).then_some(era),
+        iterations,
+        written: p.patch.as_ref().is_some_and(|x| x.written),
+        features: p.features.clone(),
+        migrations: p.migrations.clone(),
+        restore: p.restore.clone(),
+        ..PatchLayer::default()
+    }
+}
+
+/// Which of the packs of `layer` wins, when their `rows` are read.
+fn overrides_of(layer: &LayerDef, rows: bool) -> Vec<Override> {
+    if rows {
+        layer.overrides.clone()
+    } else {
+        Vec::new()
+    }
 }

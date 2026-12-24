@@ -2346,7 +2346,7 @@ mod launch_corpse_decay {
 
 mod launch_death_rules {
     //! Divergence: V474, V475, V476
-    //! The November 1999 death and corpse rules: what a death loses, how many corpses a character
+    //! The early death and corpse rules: what a death loses, how many corpses a character
     //! keeps in the world, and how long monster and empty corpses lie.
     //! Fixture: the death harness's flat landblock, its memory shard and seeded draws.
     use super::*;
@@ -2459,6 +2459,43 @@ mod launch_death_rules {
                 assert_eq!(h.o(corpse).time_to_rot(), Some(300.0));
             } else {
                 assert!(lost.is_empty(), "{lost:?}");
+            }
+        }
+    }
+
+    /// Divergence: V-slippery-death-items
+    /// Before January 2000 a key that always drops uses a normal death loss slot.
+    /// Extra keys still drop even when they outnumber the slots.
+    #[test]
+    fn a_slippery_key_counts_toward_death_loss_until_dark_thaw() {
+        use empyrean_common::world_rules::{Setting, WorldRules};
+        for (thaw, keys) in [(false, 1), (false, 2), (true, 1), (true, 2)] {
+            let mut h = launch_player(1);
+            if thaw {
+                let mut patch = WorldRules::default();
+                patch.formulas.insert(
+                    "slippery_items_count_toward_loss".into(),
+                    Setting::Switch(false),
+                );
+                h.w.era = patch.apply(h.w.era).expect("the January rule");
+            }
+            let gem = h.item(0x8000_0200, "Gem", ItemType::Gem, 1000);
+            assert!(creature_death::container_try_add_to_inventory(
+                &mut h.w, P1, gem
+            ));
+            for n in 1..=keys {
+                let key = h.item(0x8000_0200 + n, "Key", ItemType::Key, 1);
+                h.o_mut(key).set_bonded(Some(BondedStatus::Slippery));
+                assert!(creature_death::container_try_add_to_inventory(
+                    &mut h.w, P1, key
+                ));
+            }
+            creature_death::create_corpse(&mut h.w, P1, None, false);
+            let corpse = h.find_corpse().expect("a corpse");
+            let lost = creature_death::container_inventory(&h.w, corpse);
+            assert_eq!(lost.contains(&gem), thaw, "ordinary loss with {keys} keys");
+            for n in 1..=keys {
+                assert!(lost.contains(&ObjectGuid::new(0x8000_0200 + n)));
             }
         }
     }
@@ -2663,6 +2700,62 @@ mod launch_death_rules {
             height >= 0.125,
             "unscaled center below the floor at {height}"
         );
+    }
+
+    /// The killer has thirty seconds to loot before and after November 2002, which keeps the
+    /// corpse longer but destroys anything left in it, and ninety from January 2003.
+    #[test]
+    fn the_thirty_second_lock_outlasts_the_change_to_five_minute_corpses_and_then_triples() {
+        use empyrean_common::world_rules::{formula, Setting, WorldRules};
+
+        for (mode, duration, lock, on_ground) in [
+            ("ninety-seconds-lock-30", 90.0, 30.0, true),
+            ("five-minutes-lock-30", 300.0, 30.0, false),
+            ("five-minutes-lock-90", 300.0, 90.0, false),
+        ] {
+            let mut h = H::new();
+            let mut rules = WorldRules::default();
+            let key = "monster_corpses";
+            let setting = Setting::Name(mode.into());
+            rules.formulas.insert(key.into(), setting.clone());
+            h.w.era = rules.apply(EraId::Launch.rules()).unwrap();
+            assert_eq!(formula(&h.w.era.formulas, key), Some(setting));
+            h.player(P1, S1, "Tester", 10, 0);
+            h.player(P2, S2, "Helper", 10, 0);
+            h.creature(Class::Creature, MONSTER, "Drudge", 100);
+            h.o_mut(MONSTER).set_level(Some(1));
+            h.place(MONSTER);
+            let killer = h.info(P1);
+            creature_death::create_corpse(&mut h.w, MONSTER, Some(&killer), false);
+            let corpse = h.find_corpse().unwrap();
+            let loot = h.item(0x8000_0200, "Loot", ItemType::Gem, 10);
+            h.o_mut(loot)
+                .set_property(PropertyDataId::Setup, land::TEST_SETUP);
+            assert!(creature_death::container_try_add_to_inventory(
+                &mut h.w, corpse, loot
+            ));
+            assert_eq!(h.o(corpse).time_to_rot(), Some(duration), "{mode}");
+            world_object_decay::decay(&mut h.w, corpse, TimeSpan::from_seconds(lock - 1.0));
+            assert!(corpse::has_permission(&mut h.w, corpse, P1), "{mode}");
+            assert!(!corpse::has_permission(&mut h.w, corpse, P2), "{mode}");
+            world_object_decay::decay(&mut h.w, corpse, TimeSpan::from_seconds(2.0));
+            assert!(corpse::has_permission(&mut h.w, corpse, P2), "{mode}");
+            world_object_decay::decay(
+                &mut h.w,
+                corpse,
+                TimeSpan::from_seconds(duration - lock - 2.0),
+            );
+            assert!(!world_object_decay::decay_completed(h.o(corpse)), "{mode}");
+            world_object_decay::decay(&mut h.w, corpse, TimeSpan::from_seconds(1.0));
+            assert!(world_object_decay::decay_completed(h.o(corpse)), "{mode}");
+            assert_eq!(
+                h.w.objects
+                    .get(loot)
+                    .is_some_and(|o| o.current_landblock.is_some()),
+                on_ground,
+                "{mode}"
+            );
+        }
     }
 
     /// Before June 2000 a monster's corpse was its killer's for its first 15 seconds, then

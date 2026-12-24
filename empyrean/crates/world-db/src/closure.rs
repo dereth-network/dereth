@@ -15,6 +15,12 @@
 //! | a weenie's `palette`, `texture_map` and `anim_part` rows | their palette, both textures, the part's object | portal |
 //! | a placement's cell, a weenie's positions, a generator row's or an emote action's cell | the cell's landblock (`LLLLFFFF`), and for a room (`LLLL0100` and up) the room | cell |
 //! | an encounter | its landblock | cell |
+//! | a `spell` row, a weenie's `did.Spell`, `spell_book` rows and emote actions' spells | the spell | the portal's spell table |
+//! | a weenie's `int.EquipmentSetId` | the spell set | the portal's spell table |
+//! | a weenie's weapon skill, and the skills it needs to wield or activate it | the skill | the portal's skill table |
+//!
+//! A portal file with no spell (or skill) table says nothing of the spells (or skills) a world names,
+//! and one from before Throne of Destiny, which has no sets, nothing of the sets.
 //!
 //! **A world served on a converted land** (source format 2) names no iterations: its land is the
 //! AC1 files it was built over with the land's overlay laid over them. Given the overlay
@@ -27,9 +33,10 @@
 //! many more do. A layer whose files are unknown (it names no iteration of a file, or no folder
 //! given holds that iteration) is not checked, and says so in one line.
 //!
-//! **Rooms.** A room is in a cell file when its landblock's info (`LLLLFFFE`) claims it: its index
-//! (`LLLL0100` is the first) is below the room count the info gives. A room record no info claims
-//! is a leftover, not a room.
+//! **Rooms.** A room is in a cell file when its landblock's info (`LLLLFFFE`) claims it, its index
+//! (`LLLL0100` is the first) below the room count the info gives, and the file holds the room's own
+//! record. A room record no info claims is a leftover, not a room. A room claimed without a record
+//! is a gap in the file: the game can't draw it or walk into it.
 //!
 //! **Whole and partial cell files.** A cell file a player's client saved holds only what that
 //! player visited. A whole one holds the land of every landblock, 255 by 255; one that doesn't is
@@ -61,30 +68,43 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use dereth_assets::tables::{SkillTable, SpellTable};
 use dereth_assets::{Decode, EnvCell, Environment, Plane};
 use dereth_dat::container::{CELL_DATFILE, LOCAL_DATFILE, PORTAL_DATFILE};
-use dereth_dat::DatFile;
+use dereth_dat::{ContainerEra, DatFile};
 use dereth_primitives::{DataId, Frame, Quat, Vec3};
+use empyrean_content::models::world::Weenie;
 use empyrean_content::WorldContent;
-use empyrean_entity::enums::{EmoteType, PositionType, PropertyDataId, WeenieType};
+use empyrean_entity::enums::{
+    EmoteType, PositionType, PropertyDataId, PropertyInt, WeenieType, WieldRequirement,
+};
 
 use crate::names::{self, Kind};
 use crate::value::R;
 
-/// The data file a record a world names is in.
+/// Where a record a world names is: a data file, or a table in the portal file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum File {
     Portal,
     Cell,
+    /// A spell, by its number in the portal file's spell table.
+    Spell,
+    /// A set of armor or cloaks, by its number in the portal file's spell table.
+    SpellSet,
+    /// A skill, by its number in the portal file's skill table.
+    Skill,
 }
 
 impl File {
-    /// Its name, as a layer's `<name>_iteration` says it.
+    /// Its name, as a layer's `<name>_iteration` says a data file's.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Self::Portal => "portal",
             Self::Cell => "cell",
+            Self::Spell => "spell",
+            Self::SpellSet => "spell set",
+            Self::Skill => "skill",
         }
     }
 }
@@ -97,6 +117,10 @@ impl fmt::Display for File {
 
 /// The high-resolution portal's name: a portal file whose header names a subset.
 pub const HIGHRES: &str = "highres";
+
+/// The portal file's spell table and skill table.
+const SPELLS: u32 = 0x0E00_000E;
+const SKILLS: u32 = 0x0E00_0004;
 
 /// How many landblocks a whole cell file holds the land of: 255 by 255.
 pub const LANDBLOCKS: usize = 255 * 255;
@@ -141,6 +165,16 @@ pub struct Namer {
     pub first: String,
     pub more: u32,
     pub only_unplaced: bool,
+}
+
+impl Namer {
+    /// Who names it, as a line ends with it.
+    fn said(&self) -> String {
+        match self.more {
+            0 => format!(" (named by {})", self.first),
+            m => format!(" (named by {} and {m} more)", self.first),
+        }
+    }
 }
 
 /// What a point the world names in a room is.
@@ -280,6 +314,78 @@ impl Named {
         }
     }
 
+    /// The spells `w` casts or holds, and the skills a player's client shows for it: its weapon
+    /// skill, and those it needs to wield or activate it.
+    fn spells_and_skills(&mut self, w: &Weenie) {
+        let me = w.class_id;
+        for d in &w.weenie_properties_did {
+            let file = match d.r#type {
+                t if t == PropertyDataId::Spell.0 => File::Spell,
+                t if t == PropertyDataId::ItemSkillLimit.0 => File::Skill,
+                _ => continue,
+            };
+            self.add(file, d.value, false, || {
+                format!(
+                    "weenie {me} did.{}",
+                    names::of(Kind::Did).name(i64::from(d.r#type))
+                )
+            });
+        }
+        for s in &w.weenie_properties_spell_book {
+            if let Ok(id) = u32::try_from(s.spell) {
+                self.add(File::Spell, id, false, || format!("weenie {me} spell_book"));
+            }
+        }
+        for (i, e) in w.weenie_properties_emote.iter().enumerate() {
+            for (j, a) in e.weenie_properties_emote_action.iter().enumerate() {
+                if let Some(id) = a.spell_id.and_then(|s| u32::try_from(s).ok()) {
+                    self.add(File::Spell, id, false, || {
+                        format!("weenie {me} emote[{i}].action[{j}]")
+                    });
+                }
+            }
+        }
+        let int = |p: PropertyInt| {
+            w.weenie_properties_int
+                .iter()
+                .find(|i| i.r#type == p.0)
+                .map(|i| i.value)
+        };
+        let by_skill = [
+            WieldRequirement::Skill,
+            WieldRequirement::RawSkill,
+            WieldRequirement::Training,
+        ];
+        let wields = [
+            (PropertyInt::WieldRequirements, PropertyInt::WieldSkillType),
+            (
+                PropertyInt::WieldRequirements2,
+                PropertyInt::WieldSkillType2,
+            ),
+            (
+                PropertyInt::WieldRequirements3,
+                PropertyInt::WieldSkillType3,
+            ),
+            (
+                PropertyInt::WieldRequirements4,
+                PropertyInt::WieldSkillType4,
+            ),
+        ]
+        .into_iter()
+        .filter(|(kind, _)| int(*kind).is_some_and(|k| by_skill.iter().any(|b| b.0 == k)))
+        .map(|(_, skill)| skill);
+        for p in std::iter::once(PropertyInt::WeaponSkill).chain(wields) {
+            if let Some(id) = int(p).and_then(|v| u32::try_from(v).ok()) {
+                self.add(File::Skill, id, false, || {
+                    format!(
+                        "weenie {me} int.{}",
+                        names::of(Kind::Int).name(i64::from(p.0))
+                    )
+                });
+            }
+        }
+    }
+
     /// The records `c` names.
     #[must_use]
     pub fn of(c: &WorldContent) -> Self {
@@ -306,6 +412,17 @@ impl Named {
                         format!("weenie {me} did.{}", did.name(i64::from(d.r#type)))
                     });
                 }
+            }
+            n.spells_and_skills(w);
+            if let Some(set) = w
+                .weenie_properties_int
+                .iter()
+                .find(|i| i.r#type == PropertyInt::EquipmentSetId.0)
+                .and_then(|i| u32::try_from(i.value).ok())
+            {
+                n.add(File::SpellSet, set, false, || {
+                    format!("weenie {} int.EquipmentSetId", w.class_id)
+                });
             }
             for (i, p) in w.weenie_properties_palette.iter().enumerate() {
                 n.add(File::Portal, p.sub_palette_id, false, || {
@@ -380,6 +497,9 @@ impl Named {
                 By::Spawn(i.guid),
             );
         }
+        for s in &c.spells {
+            n.add(File::Spell, s.id, false, || format!("spell {}", s.id));
+        }
         for e in &c.encounters {
             #[allow(clippy::cast_sign_loss)]
             let lb = (e.landblock as u32) & 0xFFFF;
@@ -438,6 +558,18 @@ impl Dats {
         Ok(d)
     }
 
+    /// The data files at `paths` alone, each known as [`Dats::scan`] knows one.
+    ///
+    /// # Errors
+    /// A file that isn't a data file.
+    pub fn of_files(paths: &[PathBuf]) -> R<Self> {
+        let mut d = Self::default();
+        for p in paths {
+            d.add(p.clone())?;
+        }
+        Ok(d)
+    }
+
     fn scan_dir(&mut self, dir: &Path, depth: usize) -> R<()> {
         let read = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut paths: Vec<PathBuf> = read.filter_map(|e| e.ok().map(|e| e.path())).collect();
@@ -449,31 +581,30 @@ impl Dats {
                 }
                 continue;
             }
-            let is_dat = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dat"));
-            if !is_dat {
-                continue;
-            }
-            let it = DatFile::read_iterations(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-            let Some(name) = name_of(it.data_set, it.data_subset) else {
-                continue;
-            };
-            let key = (name.to_owned(), it.highest);
-            match self.files.get(&key) {
-                None => {
-                    self.files.insert(key, p);
-                }
-                Some(first) => {
-                    let count = |p: &Path| {
-                        DatFile::open(p)
-                            .map(|f| f.len())
-                            .map_err(|e| format!("{}: {e}", p.display()))
-                    };
-                    if count(&p)? > count(first)? {
-                        self.files.insert(key, p);
-                    }
-                }
+            if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dat")) {
+                self.add(p)?;
             }
         }
+        Ok(())
+    }
+
+    fn add(&mut self, p: PathBuf) -> R<()> {
+        let it = DatFile::read_iterations(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let Some(name) = name_of(it.data_set, it.data_subset) else {
+            return Ok(());
+        };
+        let key = (name.to_owned(), it.highest);
+        if let Some(first) = self.files.get(&key) {
+            let count = |p: &Path| {
+                DatFile::open(p)
+                    .map(|f| f.len())
+                    .map_err(|e| format!("{}: {e}", p.display()))
+            };
+            if count(&p)? <= count(first)? {
+                return Ok(());
+            }
+        }
+        self.files.insert(key, p);
         Ok(())
     }
 
@@ -521,6 +652,13 @@ impl Dats {
         self.files
             .get(&(name.to_owned(), iteration))
             .map(PathBuf::as_path)
+    }
+
+    /// Each available base for a file whose iteration a new month no longer names.
+    pub fn paths_for<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Path> {
+        self.files
+            .iter()
+            .filter_map(move |((file, _), path)| (file == name).then_some(path.as_path()))
     }
 }
 
@@ -582,6 +720,28 @@ impl Opened {
         self.dat.read(DataId(id)).ok()
     }
 
+    /// The numbers of the spells, spell sets and skills the file's tables have, each where it has
+    /// the table.
+    fn tables(&self) -> R<BTreeMap<File, BTreeSet<u32>>> {
+        let era = self.dat.era();
+        let say = |e: &dyn fmt::Display| format!("{}: {e}", self.which());
+        let mut out = BTreeMap::new();
+        if self.holds(SPELLS) {
+            let b = self.dat.read(DataId(SPELLS)).map_err(|e| say(&e))?;
+            let t = SpellTable::decode_payload_in(era, DataId(SPELLS), &b).map_err(|e| say(&e))?;
+            out.insert(File::Spell, t.spells.into_keys().collect());
+            if era == ContainerEra::Modern {
+                out.insert(File::SpellSet, t.spellsets.into_keys().collect());
+            }
+        }
+        if self.holds(SKILLS) {
+            let b = self.dat.read(DataId(SKILLS)).map_err(|e| say(&e))?;
+            let t = SkillTable::decode_payload_in(era, DataId(SKILLS), &b).map_err(|e| say(&e))?;
+            out.insert(File::Skill, t.skills.into_keys().collect());
+        }
+        Ok(out)
+    }
+
     /// `name iteration`, `(partial)` for a partial cell file, and `with the land` under a land's
     /// overlay.
     fn label(&self) -> String {
@@ -610,6 +770,8 @@ enum Why {
     NotHeld,
     /// The room's landblock info claims fewer rooms.
     Unclaimed(u32),
+    /// The room's landblock info claims it, and the file lacks its record.
+    Gap,
     /// The room's landblock has no info.
     NoInfo,
 }
@@ -639,6 +801,7 @@ impl Claims {
             };
         }
         match (self.of(f, id), f.whole) {
+            (Some(n), true) if (id & 0xFFFF) - 0x0100 < n && !f.holds(id) => Is::Lacked(Why::Gap),
             (Some(n), _) if (id & 0xFFFF) - 0x0100 < n => Is::Held,
             (Some(n), _) => Is::Lacked(Why::Unclaimed(n)),
             (None, true) => Is::Lacked(Why::NoInfo),
@@ -1122,6 +1285,19 @@ pub struct Checker {
 }
 
 impl Checker {
+    /// The first room of `target` the layer's files lack. A character can log in anywhere in the
+    /// range.
+    pub(crate) fn missing_room(
+        &self,
+        target: empyrean_content::world_migrations::Rooms,
+    ) -> Option<u32> {
+        let file = self.cell.as_ref()?;
+        let mut claims = Claims::default();
+        target
+            .cells()
+            .find(|&cell| matches!(claims.is(file, cell), Is::Lacked(_)))
+    }
+
     /// A check of the layers' records in `dats`.
     #[must_use]
     pub fn new(dats: Dats) -> Self {
@@ -1295,16 +1471,16 @@ impl Checker {
                             "closure of {file} records not checked: no {file} file among the data files given lies under the land"
                         ));
                     }
-                    match file {
-                        File::Portal => self.portal = None,
-                        File::Cell => self.cell = None,
+                    if file == File::Portal {
+                        self.portal = None;
+                    } else {
+                        self.cell = None;
                     }
                     continue;
                 };
-                let extra = match file {
-                    File::Portal => land.get(HIGHRES).cloned(),
-                    File::Cell => None,
-                };
+                let extra = (file == File::Portal)
+                    .then(|| land.get(HIGHRES).cloned())
+                    .flatten();
                 files.push((file, f.clone(), extra));
             }
         } else {
@@ -1322,9 +1498,10 @@ impl Checker {
                         "closure of {file} records not checked: no {file} file of iteration {n} among the data files given"
                     ));
                     // The layer's own files aren't known: nothing below stands for them.
-                    match file {
-                        File::Portal => self.portal = None,
-                        File::Cell => self.cell = None,
+                    if file == File::Portal {
+                        self.portal = None;
+                    } else {
+                        self.cell = None;
                     }
                     continue;
                 };
@@ -1340,6 +1517,19 @@ impl Checker {
             }
         }
         for (file, f, extra) in files {
+            if file == File::Portal {
+                for (table, held) in f.tables()? {
+                    out.checked.insert(table);
+                    for ((_, id), by) in named.records.range((table, 0)..=(table, u32::MAX)) {
+                        if !held.contains(id) {
+                            out.missing.insert(
+                                (table, *id),
+                                format!("{table} {id}: not in the {}{}", f.which(), by.said()),
+                            );
+                        }
+                    }
+                }
+            }
             out.checked.insert(file);
             let mut claims = Claims::default();
             let mut unknown = 0u32;
@@ -1353,7 +1543,7 @@ impl Checker {
                             Is::Lacked(Why::NotHeld)
                         }
                     }
-                    File::Cell => claims.is(&f, *id),
+                    _ => claims.is(&f, *id),
                 };
                 let why = match is {
                     Is::Held => continue,
@@ -1364,10 +1554,6 @@ impl Checker {
                     }
                     Is::Lacked(why) => why,
                 };
-                let more = match by.more {
-                    0 => String::new(),
-                    m => format!(" and {m} more"),
-                };
                 let lb = id >> 16;
                 let which = f.which();
                 let lacks = match why {
@@ -1375,11 +1561,14 @@ impl Checker {
                     Why::Unclaimed(c) => format!(
                         "not among the {c} rooms landblock {lb:04X}'s info claims in the {which}"
                     ),
+                    Why::Gap => format!(
+                        "landblock {lb:04X}'s info claims it, and its room is missing from the {which}"
+                    ),
                     Why::NoInfo => format!("landblock {lb:04X} has no rooms in the {which}"),
                 };
                 out.missing.insert(
                     (file, *id),
-                    format!("{file} {id:#010X}: {lacks} (named by {}{more})", by.first),
+                    format!("{file} {id:#010X}: {lacks}{}", by.said()),
                 );
             }
             if unknown > 0 {
@@ -1388,9 +1577,10 @@ impl Checker {
                     f.which()
                 ));
             }
-            match file {
-                File::Portal => self.portal = Some(f),
-                File::Cell => self.cell = Some(f),
+            if file == File::Portal {
+                self.portal = Some(f);
+            } else {
+                self.cell = Some(f);
             }
         }
         Ok(out)
@@ -1406,6 +1596,57 @@ mod tests {
         Spell, Weenie, WeeniePropertiesDID, WeeniePropertiesEmote, WeeniePropertiesEmoteAction,
         WeeniePropertiesPosition,
     };
+
+    #[test]
+    fn world_migrations_check_every_room_of_a_destination_against_the_months_files() {
+        use dereth_dat::folder::MemoryFile;
+        use dereth_dat::write::DatWriter;
+        use empyrean_content::world_migrations::Held;
+
+        let bytes = MemoryFile::default();
+        let path = PathBuf::from("cell.dat");
+        {
+            let mut w = DatWriter::create_in(
+                path.clone(),
+                Box::new(bytes.clone()),
+                0x100,
+                CELL_DATFILE,
+                1,
+                0x4400,
+            )
+            .unwrap();
+            // Three rooms claimed. The middle one is absent, and a fourth is unclaimed.
+            w.save(DataId(0x0700_FFFE), &[0, 0, 0, 0, 3, 0, 0, 0], 1, 5, 1)
+                .unwrap();
+            for id in [0x0700_0100, 0x0700_0102, 0x0700_0103] {
+                w.save(DataId(id), b"room", 1, 5, 1).unwrap();
+            }
+        }
+        let rooms = |s| match Held::parse(s).unwrap() {
+            Held::Rooms(r) => r,
+            _ => unreachable!(),
+        };
+        let mut check = Checker::default();
+        let range = rooms("rooms 07000100-07000102 shift 0 20 0");
+        assert_eq!(check.missing_room(range), None);
+        let file = Opened::of(
+            "cell",
+            1,
+            DatFile::from_storage(path, Box::new(bytes)).unwrap(),
+            false,
+        );
+        check.cell = Some(Arc::new(file));
+        assert_eq!(check.missing_room(range), None);
+        let last = rooms("rooms 07000103 at 0 5 0");
+        assert_eq!(check.missing_room(last), Some(0x0700_0103));
+        Arc::get_mut(check.cell.as_mut().unwrap()).unwrap().whole = true;
+        assert_eq!(check.missing_room(range), Some(0x0700_0101));
+        assert_eq!(check.missing_room(rooms("rooms 07000102")), None);
+        assert_eq!(
+            check.missing_room(rooms("rooms 08000100")),
+            Some(0x0800_0100)
+        );
+    }
 
     /// Whether the destination `Named::of` finds in room `cell` is a placed portal's.
     fn destination_placed(c: &WorldContent, cell: u32) -> Option<bool> {

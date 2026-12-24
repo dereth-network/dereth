@@ -4,20 +4,17 @@
 //! empyrean-import schema [--out <schema.json>]
 //! ```
 //!
-//! It writes `--out` (default `schema.json`): an object with three members.
+//! It writes `--out` (default `schema.json`): an object with these members.
 //! - `properties`: for each property type (`int`, `int64`, `bool`, `float`, `string`, `did`,
 //!   `iid`, `position`), each property id the server knows and its name.
-//! - `enums`: for each enum a weenie's form shows (the weenie, item and creature types, the
-//!   attributes and skills, the palettes, the emote categories and actions, the motions and
-//!   stances an emote plays, the vendors' kinds, the create-list destinations, the generators'
-//!   when and where and what becomes of what they made, the combat styles, attacks, weapon types
-//!   and equipment sets, how a creature picks and tolerates its targets, genders, heritages and
-//!   player killer statuses, the radar's colors and when it shows a thing, and the house hooks a
-//!   thing hangs on, the body parts), and the treasure kinds, groups, weapon and armor types and
-//!   heritages a world's own loot pools and kind mixes name, each value and its name.
+//! - `enums`: for each enum a row writes by name or a number of a row's is of, each value and its
+//!   name; `flags`: which of them are sets of flags.
 //! - `rows`: each kind of row a world repository holds, the file it lives in, the item it sets,
-//!   and its fields, maps and lists with what each is written as
-//!   ([`empyrean_world_db::schema`]).
+//!   and its fields, maps and lists with what each is written as; `rules`: the eras' own rules, the
+//!   systems and what a rule chooses among ([`empyrean_world_db::schema`]).
+//! - `meanings`, `titles`, `words`, `called`, `noted`, `about`, `exists`, `given`, `made`, `echoes`,
+//!   `scores`, `stands`, `places`: what the values in the rows say, which name what, and what a person calls them
+//!   ([`empyrean_world_db::meaning`]).
 //!
 //! The names are the server's own, so a form names what the server reads. An enum's aliases are
 //! written once, by the first name the server gives the value.
@@ -30,15 +27,13 @@ use empyrean_tables::enums::{
     TreasureWeaponType,
 };
 
+use empyrean_entity::enums::ext::EnumNames;
 use empyrean_entity::enums::{
-    AceEnum, AttackType, CombatBodyPart, CombatStyle, CreatureType, DestinationType, EmoteCategory,
-    EmoteType, EquipmentSet, Gender, GeneratorDestruct, HeritageGroup, HookType, ItemType,
-    MotionCommand, MotionStance, PaletteTemplate, PlayerKillerStatus, PositionType,
-    PropertyAttribute, PropertyAttribute2nd, PropertyBool, PropertyDataId, PropertyFloat,
-    PropertyInstanceId, PropertyInt, PropertyInt64, PropertyString, RadarBehavior, RadarColor,
-    RegenLocationType, RegenerationType, Skill, TargetingTactic, Tolerance, VendorType, WeaponType,
-    WeenieType,
+    CombatBodyPart, EmoteCategory, EmoteType, PositionType, PropertyAttribute,
+    PropertyAttribute2nd, PropertyBool, PropertyDataId, PropertyFloat, PropertyInstanceId,
+    PropertyInt, PropertyInt64, PropertyString, WeenieType,
 };
+use empyrean_world_db::meaning;
 
 /// `schema`'s options.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,86 +56,85 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
     Ok(Options { out })
 }
 
-/// Each value of `E` and its name, the first name of a value with aliases. A value no unsigned
+/// Each value of `of` and its name, the first name of a value with aliases. A value no unsigned
 /// 32-bit number holds (an enum's `-1` for nothing) is left out: no row or form names it, and an
 /// editor reads the values as such numbers.
-fn names<E: AceEnum>() -> BTreeMap<String, String> {
+fn names(of: &EnumNames) -> BTreeMap<String, &'static str> {
     let mut out = BTreeMap::new();
-    for (m, n) in E::MEMBERS.iter().zip(E::MEMBER_NAMES) {
-        let key = m.key().to_string();
-        if key.parse::<u32>().is_ok() {
-            out.entry(key).or_insert_with(|| (*n).to_owned());
+    for (value, name) in of.members() {
+        if u32::try_from(value).is_ok() {
+            out.entry(value.to_string()).or_insert(name);
         }
     }
     out
 }
 
+/// The enums, by what the schema calls them: those a number of a row's is of, and those a row
+/// writes by name alone.
+fn enums() -> BTreeMap<&'static str, EnumNames> {
+    let mut all = meaning::enums();
+    for e in [
+        EnumNames::of::<CombatBodyPart>(),
+        EnumNames::of::<EmoteCategory>(),
+        EnumNames::of::<EmoteType>(),
+        EnumNames::of::<PropertyAttribute>(),
+        EnumNames::of::<PropertyAttribute2nd>(),
+        EnumNames::of::<TreasureArmorType>(),
+        EnumNames::of::<TreasureHeritageGroup>(),
+        EnumNames::of::<TreasureItemCategory>(),
+        EnumNames::of::<TreasureItemType>(),
+        EnumNames::of::<TreasureWeaponType>(),
+        EnumNames::of::<WeenieType>(),
+    ] {
+        all.insert(meaning::key(&e), e);
+    }
+    all
+}
+
 /// The schema as a JSON value.
 #[must_use]
 pub fn schema() -> serde_json::Value {
-    let mut properties = serde_json::Map::new();
-    for (key, table) in [
-        ("int", names::<PropertyInt>()),
-        ("int64", names::<PropertyInt64>()),
-        ("bool", names::<PropertyBool>()),
-        ("float", names::<PropertyFloat>()),
-        ("string", names::<PropertyString>()),
-        ("did", names::<PropertyDataId>()),
-        ("iid", names::<PropertyInstanceId>()),
-        ("position", names::<PositionType>()),
-    ] {
-        properties.insert(
-            key.to_owned(),
-            serde_json::to_value(table).unwrap_or_default(),
-        );
-    }
-    let mut enums = serde_json::Map::new();
-    for (key, table) in [
-        ("WeenieType", names::<WeenieType>()),
-        ("ItemType", names::<ItemType>()),
-        ("CreatureType", names::<CreatureType>()),
-        ("Attribute", names::<PropertyAttribute>()),
-        ("Vital", names::<PropertyAttribute2nd>()),
-        ("Skill", names::<Skill>()),
-        ("PaletteTemplate", names::<PaletteTemplate>()),
-        ("EmoteCategory", names::<EmoteCategory>()),
-        ("EmoteType", names::<EmoteType>()),
-        ("DestinationType", names::<DestinationType>()),
-        ("RegenerationType", names::<RegenerationType>()),
-        ("RegenLocationType", names::<RegenLocationType>()),
-        ("MotionCommand", names::<MotionCommand>()),
-        ("MotionStance", names::<MotionStance>()),
-        ("VendorType", names::<VendorType>()),
-        ("GeneratorDestruct", names::<GeneratorDestruct>()),
-        ("CombatStyle", names::<CombatStyle>()),
-        ("AttackType", names::<AttackType>()),
-        ("WeaponType", names::<WeaponType>()),
-        ("EquipmentSet", names::<EquipmentSet>()),
-        ("TargetingTactic", names::<TargetingTactic>()),
-        ("Tolerance", names::<Tolerance>()),
-        ("Gender", names::<Gender>()),
-        ("HeritageGroup", names::<HeritageGroup>()),
-        ("PlayerKillerStatus", names::<PlayerKillerStatus>()),
-        ("RadarBehavior", names::<RadarBehavior>()),
-        ("RadarColor", names::<RadarColor>()),
-        ("HookType", names::<HookType>()),
-        ("BodyPart", names::<CombatBodyPart>()),
-        ("TreasureItemType", names::<TreasureItemType>()),
-        ("TreasureItemCategory", names::<TreasureItemCategory>()),
-        ("TreasureWeaponType", names::<TreasureWeaponType>()),
-        ("TreasureArmorType", names::<TreasureArmorType>()),
-        ("TreasureHeritageGroup", names::<TreasureHeritageGroup>()),
-    ] {
-        enums.insert(
-            key.to_owned(),
-            serde_json::to_value(table).unwrap_or_default(),
-        );
+    let properties: BTreeMap<&str, _> = [
+        ("int", names(&EnumNames::of::<PropertyInt>())),
+        ("int64", names(&EnumNames::of::<PropertyInt64>())),
+        ("bool", names(&EnumNames::of::<PropertyBool>())),
+        ("float", names(&EnumNames::of::<PropertyFloat>())),
+        ("string", names(&EnumNames::of::<PropertyString>())),
+        ("did", names(&EnumNames::of::<PropertyDataId>())),
+        ("iid", names(&EnumNames::of::<PropertyInstanceId>())),
+        ("position", names(&EnumNames::of::<PositionType>())),
+    ]
+    .into();
+    let enums = enums();
+    let flags: Vec<&str> = enums
+        .iter()
+        .filter(|(_, e)| e.is_flags())
+        .map(|(name, _)| *name)
+        .collect();
+    let mut enums: BTreeMap<&str, _> = enums.iter().map(|(name, e)| (*name, names(e))).collect();
+    for (of, all) in meaning::choices() {
+        let there = enums.insert(of, all);
+        debug_assert!(there.is_none(), "two enums are called {of}");
     }
     serde_json::json!({
         "properties": properties,
         "enums": enums,
+        "flags": flags,
         "rows": empyrean_world_db::schema::rows(),
         "rules": empyrean_world_db::schema::rules(),
+        "meanings": meaning::meanings(),
+        "titles": meaning::titles(),
+        "words": meaning::words(),
+        "called": meaning::called(),
+        "noted": meaning::noted(),
+        "about": meaning::about(),
+        "exists": meaning::exists(),
+        "given": meaning::given(),
+        "made": meaning::made(),
+        "echoes": meaning::echoes(),
+        "scores": meaning::scores(),
+        "stands": meaning::stands(),
+        "places": meaning::places(),
     })
 }
 
@@ -204,5 +198,47 @@ mod tests {
             .as_array()
             .is_some_and(|f| f.iter().any(|n| n == "vitae")));
         assert_eq!(s["rows"]["weenie"]["maps"]["int"]["key"]["property"], "int");
+    }
+
+    /// Each member called `name` anywhere in `v`.
+    fn each<'a>(v: &'a serde_json::Value, name: &str, out: &mut Vec<&'a str>) {
+        match v {
+            serde_json::Value::Object(m) => {
+                out.extend(m.get(name).and_then(serde_json::Value::as_str));
+                m.values().for_each(|v| each(v, name, out));
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|v| each(v, name, out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn every_enum_a_row_or_a_meaning_names_is_in_the_schema() {
+        let s = schema();
+        let mut named = Vec::new();
+        for kind in s["rows"].as_object().unwrap().values() {
+            for part in ["fields", "maps", "tables", "lists"] {
+                each(&kind[part], "name", &mut named);
+            }
+        }
+        // A field of a row's own called `name` holds text.
+        named.retain(|n| *n != "text");
+        each(&s["meanings"], "enum", &mut named);
+        assert!(named.len() > 150, "{}", named.len());
+        for e in named {
+            assert!(s["enums"].get(e).is_some(), "{e}");
+        }
+        let of = |kind: &str, path: &str| {
+            let all = s["meanings"][kind].as_array().unwrap();
+            all.iter().find(|m| m["path"] == path).unwrap()["enum"].clone()
+        };
+        assert_eq!(of("weenie", "int.WeaponSkill"), "Skill");
+        assert_eq!(s["enums"]["Skill"]["47"], "MissileWeapons");
+        assert_eq!(of("weenie", "int.DamageType"), "DamageType");
+        let flags = s["flags"].as_array().unwrap();
+        assert!(flags.iter().any(|f| f == "DamageType") && !flags.iter().any(|f| f == "Skill"));
+        for f in flags {
+            assert!(s["enums"].get(f.as_str().unwrap()).is_some(), "{f}");
+        }
     }
 }

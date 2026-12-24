@@ -1849,7 +1849,7 @@ pub fn handle_cast_spell_portal_recall(
     let tp = || target_player.expect("ACE: targetPlayer is null (NullReferenceException)");
 
     if let Some(player) = player {
-        if player_pk_timer_active(w, player) {
+        if crate::world_objects::player_combat::pk_battle_bars_portals(w, player) {
             send_weenie_error_event(w, player, WeenieError::YouHaveBeenInPKBattleTooRecently);
             return;
         }
@@ -1999,7 +1999,7 @@ pub fn handle_cast_spell_portal_summon(
             return;
         }
 
-        if player_pk_timer_active(w, player) {
+        if crate::world_objects::player_combat::pk_battle_bars_portals(w, player) {
             send_weenie_error_event(w, player, WeenieError::YouHaveBeenInPKBattleTooRecently);
             return;
         }
@@ -2167,7 +2167,7 @@ pub fn handle_cast_spell_portal_sending(
     item_caster: Option<ObjectGuid>,
 ) {
     if let Some(target_player) = as_player(w, target_creature) {
-        if player_pk_timer_active(w, target_player) {
+        if crate::world_objects::player_combat::pk_battle_bars_portals(w, target_player) {
             send_weenie_error_event(
                 w,
                 target_player,
@@ -2224,7 +2224,7 @@ pub fn handle_cast_spell_fellow_portal_sending(
         return false;
     }
 
-    if player_pk_timer_active(w, target_player) {
+    if crate::world_objects::player_combat::pk_battle_bars_portals(w, target_player) {
         send_weenie_error_event(
             w,
             target_player,

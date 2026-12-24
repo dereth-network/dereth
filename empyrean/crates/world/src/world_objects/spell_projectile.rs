@@ -16,6 +16,7 @@
 //! crate's missile-ignore test reads (A11).
 
 use empyrean_common::dotnet::{math, to_string, CsCast, Vector3};
+use empyrean_common::era::MagicCriticals;
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
 use empyrean_entity::enums::properties::PropertyBool;
 use empyrean_entity::enums::{
@@ -801,6 +802,10 @@ pub fn calculate_damage(
     let resisted =
         world_object_magic::try_resist_spell(w, source, Some(target), &spell, resist_source, true);
     if resisted && !*overpower {
+        // DIVERGE: V-early-resisted-spells-train, before March 2000.
+        if let Some(player) = source_player.filter(|_| w.era.formulas.resisted_spells_train) {
+            proficiency_on_success_use(w, player, spell.get_magic_skill(), spell.power_mod());
+        }
         return None;
     }
 
@@ -895,8 +900,12 @@ pub fn calculate_damage(
     );
 
     // Possible 2x + damage bonus for the slayer property
-    let slayer_mod =
-        weapon::get_weapon_creature_slayer_modifier(w, weapon, source_creature, Some(target));
+    // DIVERGE: V-early-spells-without-slayer, before August 2002.
+    let slayer_mod = if w.era.formulas.spells_miss_slayer_bonus {
+        1.0
+    } else {
+        weapon::get_weapon_creature_slayer_modifier(w, weapon, source_creature, Some(target))
+    };
 
     let life_projectile_damage = fields(w, this).life_projectile_damage;
 
@@ -973,7 +982,9 @@ pub fn calculate_damage(
 
             let (min, max): (f32, f32) =
                 (spell.min_damage().cs_cast(), spell.max_damage().cs_cast());
-            crit_damage_bonus = if is_pvp {
+            // DIVERGE: V-magic-criticals-by-month, everywhere before July 2004.
+            let of_least = is_pvp || w.era.formulas.magic_criticals != MagicCriticals::EndOfRetail;
+            crit_damage_bonus = if of_least {
                 // PvP: 50% of the MIN damage added to normal damage roll
                 min * 0.5
             } else {
@@ -999,6 +1010,7 @@ pub fn calculate_damage(
          */
         // DIVERGE: `EraFeatures::war_magic_skill_damage_bonus` (V464) gates only the War Magic
         // bonus; later schools keep theirs.
+        let mut percentage_bonus = 0.0f32;
         if let Some(source_player) = source_player.filter(|_| {
             w.era.features.war_magic_skill_damage_bonus || spell.school() != MagicSchool::WarMagic
         }) {
@@ -1015,21 +1027,19 @@ pub fn calculate_damage(
             if magic_skill > spell.power() {
                 // `(magicSkill - Spell.Power) / 1000.0f`: the uint difference, then float
                 let diff: f32 = (magic_skill - spell.power()).cs_cast();
-                let percentage_bonus = diff / 1000.0f32;
-
-                let min: f32 = spell.min_damage().cs_cast();
-                skill_bonus = min * percentage_bonus;
+                percentage_bonus = diff / 1000.0f32;
             }
         }
         base_damage = ThreadSafeRandom::next(spell.min_damage(), spell.max_damage());
 
-        // DIVERGE: in an era whose creature projectiles do half damage
-        // (`EraFormulas::creature_projectiles_halved`), any source but a player (a creature or a
-        // trap) does half (ClassicACE's `CalculateDamage` at its Infiltration ruleset).
-        // Rules ported from ClassicACE (bDekaru), AGPL-3.0: Source/ACE.Server/WorldObjects/SpellProjectile.cs
-        if w.era.formulas.creature_projectiles_halved && source_player.is_none() {
-            base_damage /= 2;
-        }
+        // DIVERGE: V-skill-bonus-of-damage-rolled, a share of the roll: the September 2002 letter
+        // corrects August's, which ACE follows.
+        let share_of: f32 = if w.era.formulas.skill_bonus_of_damage_rolled {
+            base_damage.cs_cast()
+        } else {
+            spell.min_damage().cs_cast()
+        };
+        skill_bonus = share_of * percentage_bonus;
 
         weapon_resistance_mod = weapon::get_weapon_resistance_modifier(
             w,

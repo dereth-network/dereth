@@ -42,6 +42,16 @@ pub(crate) fn init_rares() {
     LazyLock::force(&RARE_WCIDS);
 }
 
+/// Not ACE (V-world-rares): the world's own classes for a rare of `tier`, where its rules have
+/// them (`EraRules::rares`).
+fn world_rares(w: &World, tier: i32) -> Option<&'static [u32]> {
+    w.era
+        .rares
+        .iter()
+        .find(|(t, _)| i32::from(*t) == tier)
+        .map(|(_, classes)| *classes)
+}
+
 fn rare_wcids(tier: i32) -> &'static [i32] {
     RARE_WCIDS
         .iter()
@@ -102,24 +112,28 @@ pub fn try_create_rare(w: &mut World, luck: i32) -> Option<WorldObject> {
         return None;
     }
 
-    let tier_rares = rare_wcids(tier);
+    // DIVERGE (V-world-rares): a world's own list for the tier is picked from in place of ACE's,
+    // and an empty one drops nothing.
+    let own = world_rares(w, tier);
+    if own.is_some_and(<[u32]>::is_empty) {
+        return None;
+    }
+    let count = own.map_or_else(|| rare_wcids(tier).len(), <[u32]>::len);
 
-    let rng = ThreadSafeRandom::next(0, i32::try_from(tier_rares.len()).expect("small") - 1);
+    let rng = ThreadSafeRandom::next(0, i32::try_from(count).expect("small") - 1);
 
-    let rare_wcid = tier_rares[usize::try_from(rng).expect("in range")];
+    let pick = usize::try_from(rng).expect("in range");
+    let rare_wcid = own.map_or_else(|| rare_wcids(tier)[pick].cast_unsigned(), |own| own[pick]);
 
     // DIVERGE: under the era's `LootTables::PackOnly` rule, a rare the world database lacks is not
     // dropped (ACE fails creating it and logs an error).
     if w.era.loot == empyrean_common::era::LootTables::PackOnly
-        && !crate::factories::loot_generation_factory::world_has_weenie(
-            w,
-            rare_wcid.cast_unsigned(),
-        )
+        && !crate::factories::loot_generation_factory::world_has_weenie(w, rare_wcid)
     {
         return None;
     }
 
-    let wo = world_object_factory_create_new_world_object(w, rare_wcid.cast_unsigned());
+    let wo = world_object_factory_create_new_world_object(w, rare_wcid);
 
     if wo.is_none() {
         log::error!(
@@ -131,13 +145,20 @@ pub fn try_create_rare(w: &mut World, luck: i32) -> Option<WorldObject> {
 }
 
 /// Returns the tier for a rare wcid (0 if it is not a rare).
+///
+/// DIVERGE (V-world-rares): the tier the world lists it in, or else ACE's among the tiers the world
+/// leaves alone.
 // ACE: LootGenerationFactory.GetRareTier
 #[must_use]
-pub fn get_rare_tier(rare_wcid: u32) -> i32 {
+pub fn get_rare_tier(w: &World, rare_wcid: u32) -> i32 {
+    if let Some((tier, _)) = w.era.rares.iter().find(|(_, v)| v.contains(&rare_wcid)) {
+        return i32::from(*tier);
+    }
+
     let wcid: i32 = rare_wcid.cast_signed();
 
     for (tier, wcids) in RARE_WCIDS.iter() {
-        if wcids.contains(&wcid) {
+        if world_rares(w, *tier).is_none() && wcids.contains(&wcid) {
             return *tier;
         }
     }

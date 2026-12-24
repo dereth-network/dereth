@@ -2032,6 +2032,14 @@ fn create_player_spell_on(
 
             if world_object_magic::try_resist_spell(w, this, target, spell, item_caster, false) {
                 resisted_or_immune = true;
+                // DIVERGE: V-early-resisted-spells-train, before March 2000.
+                if w.era.formulas.resisted_spells_train {
+                    if let Some(tc) = target_creature.filter(|_| spell.is_harmful()) {
+                        let difficulty =
+                            get_creature_skill(w, tc, Skill::MagicDefense).current(w, tc);
+                        proficiency_on_success_use(w, this, spell.get_magic_skill(), difficulty);
+                    }
+                }
             } else if let Some(tc) =
                 target_creature.filter(|&tc| obj(w, tc).non_projectile_magic_immune())
             {

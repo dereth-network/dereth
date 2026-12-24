@@ -533,6 +533,52 @@ fn a_world_file_folds_its_base_pack_and_each_patch_in_its_lineage() {
 }
 
 #[test]
+fn a_patch_can_change_one_loot_pool_and_one_tier_without_losing_the_others() {
+    use crate::layers::{delta_of, snapshot_of, Ac1Rows};
+    use dereth_pack::fold::{fold, merge_layer, Input};
+    use dereth_pack::records::tables;
+
+    let rows = |text: &str| BTreeMap::from([("loot_policy.toml".to_owned(), text.to_owned())]);
+    let (base, kinds) = snapshot_of(&rows(
+        r#"
+        [[loot_policy]]
+        [loot_policy.pools]
+        armor = [{ category = "leather" }, { category = "plate" }]
+        scrolls = [{ category = "magic" }]
+        [loot_policy.tiers.1]
+        armorBaseTierWeights = [10, 0]
+        [loot_policy.tiers.2]
+        armorBaseTierWeights = [7, 3]
+        "#,
+    ))
+    .expect("base");
+    let patch = rows(
+        r#"
+        [[loot_policy]]
+        [loot_policy.pools]
+        armor = [{ category = "chain" }]
+        [loot_policy.tiers.2]
+        armorBaseTierWeights = [5, 5]
+        "#,
+    );
+    let (edits, _) = delta_of(&[("armor".into(), patch)], &[]).expect("patch");
+    let folded = fold([
+        Input::checkpoint("base", base, vec![], merge_layer(&[], &[], &[])),
+        Input::delta("new-armor", edits),
+    ]);
+    assert!(folded.is_clean());
+    let result = tables(&Ac1Rows, &folded.world, &kinds);
+    let policy = &result["loot-policy"].table;
+    let pools = &policy["pools"];
+    assert_eq!(pools["scrolls"][0]["category"].as_str(), Some("magic"));
+    assert_eq!(pools["armor"].as_array().expect("armor").len(), 1);
+    assert_eq!(pools["armor"][0]["category"].as_str(), Some("chain"));
+    let tiers = &policy["tiers"];
+    assert_eq!(tiers["1"]["armorBaseTierWeights"][0].as_integer(), Some(10));
+    assert_eq!(tiers["2"]["armorBaseTierWeights"][0].as_integer(), Some(5));
+}
+
+#[test]
 fn a_base_row_that_says_nothing_of_its_source_is_the_snapshots() {
     use dereth_pack::provenance::Source;
     let mut c = sample();
@@ -598,6 +644,144 @@ fn spot(guid: u32, class: u32, x: f32, y: f32) -> LandblockInstance {
         angles_w: 1.0,
         last_modified: default_stamp(),
         ..Default::default()
+    }
+}
+
+#[test]
+fn a_link_child_needs_a_path_from_a_direct_placement_in_its_landblock() {
+    let placed = |guid, child, links: &[u32]| LandblockInstance {
+        is_link_child: child,
+        landblock_instance_link: links
+            .iter()
+            .map(|&child_guid| LandblockInstanceLink {
+                parent_guid: guid,
+                child_guid,
+                ..Default::default()
+            })
+            .collect(),
+        ..spot(guid, 509, 10.0, 10.0)
+    };
+    let mut c = WorldContent {
+        weenies: vec![Weenie {
+            class_id: 509,
+            ..Weenie::default()
+        }],
+        landblock_instances: vec![
+            placed(1, false, &[2]),
+            placed(2, true, &[3]),
+            placed(3, true, &[]),
+        ],
+        ..WorldContent::default()
+    };
+    assert!(crate::refs::dangling(&c).is_empty());
+    c.landblock_instances[0].landblock_instance_link.clear();
+    let missing = crate::refs::dangling(&c);
+    assert_eq!(missing.len(), 2);
+    assert!(missing[0].starts_with("spawn 0x00000002:"));
+    assert!(missing[1].starts_with("spawn 0x00000003:"));
+    // A cycle disconnected from every directly placed object has no way to appear either.
+    c.landblock_instances[2] = placed(3, true, &[2]);
+    assert_eq!(crate::refs::dangling(&c), missing);
+    c.landblock_instances[2] = placed(3, true, &[]);
+    c.landblock_instances[0] = placed(1, false, &[2]);
+    c.landblock_instances[0].obj_cell_id = 0xA9B5_0001;
+    let remote = crate::refs::dangling(&c);
+    assert_eq!(remote.len(), 3);
+    assert!(remote[0].contains("another landblock"));
+    assert_eq!(remote[1..], missing);
+}
+
+#[test]
+fn a_placement_can_move_within_its_required_cell_without_a_redundant_edit_warning() {
+    use crate::layers::{Folding, Layers, PatchLayer};
+    use dereth_pack::fold::Finding;
+
+    let c = WorldContent {
+        weenies: sample().weenies,
+        landblock_instances: vec![spot(0x7A9B_4001, 509, 1.0, 2.0)],
+        ..WorldContent::default()
+    };
+    let mut base = write(&c, default_stamp()).expect("written");
+    base.remove(crate::files::META);
+    let change = |id: &str, cell: &str| {
+        let row =
+            format!("[[placement]]\nguid = 0x7A9B4001\ncell = {cell}\nat = [5.0, 2.0, 0.0]\n");
+        PatchLayer {
+            id: id.into(),
+            packs: vec![(
+                "move".into(),
+                BTreeMap::from([("landblock/A9B4.toml".into(), row)]),
+            )],
+            ..Default::default()
+        }
+    };
+    let layers = Layers {
+        base,
+        patches: vec![
+            change("2000-01-along", "0xA9B40001"),
+            change("2000-02-across", "0xA9B40002"),
+        ],
+        ..Default::default()
+    };
+    let checks = Folding::new(layers, c.era, default_stamp())
+        .expect("read")
+        .check();
+    assert_eq!(checks.len(), 3);
+    assert!(!checks[1]
+        .findings
+        .iter()
+        .any(|f| matches!(f, Finding::NoOp { .. })));
+    // Repeating an optional field and replacing the cell are both still reported.
+    assert!(checks[2]
+        .findings
+        .iter()
+        .any(|f| matches!(f, Finding::NoOp { field, .. } if field == "at")));
+    assert!(checks[1]
+        .findings
+        .iter()
+        .any(|f| matches!(f, Finding::Shadowed { field: Some(field), .. } if field == "cell")));
+}
+
+#[test]
+fn a_draft_can_introduce_a_child_before_its_parent_but_never_a_broken_link() {
+    use crate::layers::{Folding, Layers, PatchLayer};
+
+    let c = WorldContent {
+        weenies: sample().weenies,
+        ..WorldContent::default()
+    };
+    let mut base = write(&c, default_stamp()).expect("written");
+    base.remove(crate::files::META);
+    let row = "[[placement]]\nguid = 0x7A9B4001\nclass = 509\ncell = 0xA9B40001\n\
+        at = [1.0, 2.0, 3.0]\nrotation = [1.0, 0.0, 0.0, 0.0]\n\
+        link_child = true\nlinks = [0x7A9B4002]\n";
+    for written in [false, true] {
+        let layers = Layers {
+            base: base.clone(),
+            patches: vec![PatchLayer {
+                id: "2000-01-child".into(),
+                packs: vec![(
+                    "child".into(),
+                    BTreeMap::from([("landblock/A9B4.toml".into(), row.into())]),
+                )],
+                written,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let checks = Folding::new(layers, c.era, default_stamp())
+            .expect("read")
+            .check();
+        let layer = &checks[1];
+        assert!(layer.problems.iter().any(|p| p.contains("in no placement")));
+        assert_eq!(
+            layer.problems.iter().any(|p| p.contains("no link from")),
+            written
+        );
+        assert_eq!(
+            layer.warnings.iter().any(|p| p.contains("no link from")),
+            !written
+        );
     }
 }
 
@@ -798,6 +982,7 @@ message = "A fixed flag"
         item: "quest pickup/drop: skull".into(),
         field: Some("message".into()),
         layer: None,
+        pack: None,
         take: Take::Keep,
         note: None,
         at: dereth_pack::Loc::new(std::path::Path::new("drift.toml"), 1),
@@ -1038,6 +1223,141 @@ heritages = ["aluvian", "Gharu'ndim"]
     )
     .expect_err("no such system");
     assert!(e.contains("cow_tipping"), "{e}");
+}
+
+fn fold_rule_patches(lines: &[&str]) -> Result<WorldContent, String> {
+    use crate::layers::{fold_layers, Layers, PatchLayer};
+    let mut c = sample();
+    number(&mut c);
+    let mut base = write(&c, default_stamp()).expect("written");
+    base.remove(crate::files::META);
+    let patches = lines
+        .iter()
+        .enumerate()
+        .map(|(i, line)| PatchLayer {
+            id: format!("2027-0{}-event", i + 1),
+            packs: vec![(
+                "rules".into(),
+                BTreeMap::from([("rules.toml".into(), format!("[[rules]]\n{line}\n"))]),
+            )],
+            ..Default::default()
+        })
+        .collect();
+    fold_layers(
+        Layers {
+            base,
+            patches,
+            ..Default::default()
+        },
+        c.era,
+        default_stamp(),
+    )
+}
+
+#[test]
+fn a_patch_can_replace_starter_items_for_named_skills_and_heritages() {
+    use empyrean_common::era::EOR;
+    let items = r#"starter_items = [
+        {skill = "Jump", class = 509, count = 2},
+        {skill = "Sword", heritage = "Aluvian", class = 509},
+    ]"#;
+    let during = fold_rule_patches(&[items]).expect("named starter items");
+    let rules = during.rules.as_ref().unwrap().apply(&EOR).unwrap();
+    assert_eq!(rules.starter_items.len(), 2);
+    let [jump, sword] = rules.starter_items else {
+        unreachable!()
+    };
+    assert_eq!(
+        (jump.skill, jump.heritage, jump.class, jump.count),
+        (22, None, 509, 2)
+    );
+    assert_eq!((sword.skill, sword.heritage, sword.count), (11, Some(1), 1));
+    let rows = write(&during, default_stamp()).unwrap();
+    for name in ["Jump", "Sword", "Aluvian"] {
+        assert!(rows["rules.toml"].contains(name));
+    }
+    let after = fold_rule_patches(&[items, r#"remove_fields = ["starter_items"]"#]).unwrap();
+    assert!(after.rules.unwrap_or_default().starter_items.is_empty());
+    for bad in [
+        items.replace("Jump", "Invalid"),
+        items.replace("Aluvian", "Invalid"),
+        items.replace("509", "0"),
+        items.replace("count = 2", "count = 0"),
+        items
+            .replace("Sword", "Jump")
+            .replace("heritage = \"Aluvian\",", ""),
+    ] {
+        assert!(fold_rule_patches(&[&bad]).is_err(), "{bad}");
+    }
+    let absent = fold_rule_patches(&[&items.replace("509", "510")]).unwrap();
+    assert!(crate::refs::dangling(&absent)
+        .iter()
+        .any(|e| e.contains("starter_items: class 510 is in no weenie")));
+}
+
+/// A layer can opt a trophy into a shard-wide claim and a later layer can end the rule.
+#[test]
+fn one_time_drops_are_checked_classes_and_can_end_with_the_event() {
+    use empyrean_common::era::LAUNCH;
+    let fold = fold_rule_patches;
+    let event = "one_time_drops = [509]";
+    let during = fold(&[event]).expect("event");
+    assert!(LAUNCH.one_time_drops.is_empty());
+    let rules = during.rules.as_ref().unwrap().apply(&LAUNCH).unwrap();
+    assert_eq!(rules.one_time_drops, [509]);
+    let rows = write(&during, default_stamp()).unwrap();
+    assert!(rows["rules.toml"].contains(event));
+    let after = fold(&[event, "remove_fields = [\"one_time_drops\"]"]).expect("event ended");
+    assert!(after.rules.unwrap_or_default().one_time_drops.is_empty());
+    for bad in ["[0]", "[509, 509]"] {
+        let e = fold(&[&format!("one_time_drops = {bad}")]).expect_err("invalid classes");
+        assert!(e.contains("one_time_drops"), "{e}");
+    }
+    let absent = fold(&["one_time_drops = [510]"]).expect("folded");
+    assert!(crate::refs::dangling(&absent)
+        .iter()
+        .any(|e| e.contains("one_time_drops: class 510 is in no weenie")));
+}
+
+/// A layer sets the rate rares drop at and what each tier is picked from; a later layer sets one
+/// tier again and leaves the others, and gives a tier back to the server's list.
+#[test]
+fn a_patch_sets_the_rare_rate_and_one_tier_of_rares_at_a_time() {
+    use empyrean_common::era::EOR;
+    let fold = fold_rule_patches;
+    let first = "properties = { rare_drop_rate_percent = 0.0 }\nrares = { 1 = [509], 5 = [] }";
+    let c = fold(&[first]).expect("rares");
+    let r = c.rules.as_ref().unwrap().apply(&EOR).unwrap();
+    assert_eq!(r.rares, &[(1, &[509][..]), (5, &[])]);
+    assert_eq!(
+        r.double_property_defaults,
+        &[("rare_drop_rate_percent", 0.0)]
+    );
+    assert!(r.long_property_defaults.is_empty());
+    let text = write(&c, default_stamp()).unwrap()["rules.toml"].clone();
+    let again = fold(&[text.trim_start_matches("[[rules]]\n")]).expect("read back");
+    assert_eq!(again.rules, c.rules, "{text}");
+
+    let later = "rares = { 5 = [509] }\nremove_fields = [\"rares.1\", \"properties.rare_drop_rate_percent\"]";
+    let c = fold(&[first, later]).expect("later");
+    let r = c.rules.as_ref().unwrap().apply(&EOR).unwrap();
+    assert_eq!(r.rares, &[(5, &[509][..])]);
+    assert!(r.double_property_defaults.is_empty());
+
+    for bad in [
+        "{ 0 = [509] }",
+        "{ 7 = [509] }",
+        "{ 1 = [0] }",
+        "{ 1 = [509, 509] }",
+        "{ 1 = [509], 2 = [509] }",
+    ] {
+        let e = fold(&[&format!("rares = {bad}")]).expect_err(bad);
+        assert!(e.contains("rares"), "{e}");
+    }
+    let absent = fold(&["rares = { 1 = [510] }"]).expect("folded");
+    assert!(crate::refs::dangling(&absent)
+        .iter()
+        .any(|e| e.contains("rares.1: class 510 is in no weenie")));
 }
 
 /// A world's own loot pool is a file by its kind and tier, its classes a list of entries, and its
@@ -1315,6 +1635,90 @@ fn a_kinds_sql_tables_name_a_column_for_every_field_its_rows_hold() {
     );
 }
 
+/// Every rule a world can set is one an editor can offer: it says what the rule is for and what it is
+/// written as, each era's own value is of that type, and the server takes every name it offers for one
+/// that chooses, and no other.
+#[test]
+fn every_rule_a_world_can_set_is_described_as_the_server_takes_it() {
+    use empyrean_common::era::{EraExt, EraId};
+    use empyrean_common::world_rules::{Setting, WorldRules};
+    use serde_json::{json, Value};
+
+    let rows = crate::schema::rows();
+    let row = &rows["rules"];
+    let about = crate::meaning::about();
+    let mut types = std::collections::BTreeMap::new();
+    for (name, of) in row["fields"].as_object().unwrap() {
+        types.insert(name.clone(), of.clone());
+    }
+    for (table, all) in row["tables"].as_object().unwrap() {
+        for (name, of) in all.as_object().unwrap() {
+            types.insert(format!("{table}.{name}"), of.clone());
+        }
+    }
+    let says = |f: &str| about["rules"][f].as_str().unwrap_or_default().to_owned();
+    let mute: Vec<&String> = types.keys().filter(|f| says(f).is_empty()).collect();
+    assert!(mute.is_empty(), "nothing says what {mute:?} are for");
+    let linked: Vec<&String> = types
+        .keys()
+        .filter(|f| says(f).contains(['`', '[']))
+        .collect();
+    assert!(
+        linked.iter().all(|f| f.starts_with("properties.")),
+        "{linked:?} read as code"
+    );
+    // What is said is said of a rule there is.
+    for f in about["rules"].as_object().unwrap().keys() {
+        let known = types.contains_key(f) || row["maps"].get(f).is_some();
+        assert!(known, "{f} is no rule");
+    }
+
+    // The names a choice offers are the server's.
+    let takes = |field: &str, name: &str| match field.strip_prefix("formulas.") {
+        Some(f) => {
+            let rules = WorldRules {
+                formulas: [(f.to_owned(), Setting::Name(name.to_owned()))].into(),
+                ..WorldRules::default()
+            };
+            rules.apply(EraId::Eor.rules()).is_ok()
+        }
+        None => serde_json::from_value::<WorldRules>(json!({ field: name })).is_ok(),
+    };
+    for c in crate::schema::CHOICES {
+        assert_eq!(types[c.field], json!({ "name": c.of }));
+        for (name, _) in c.names {
+            assert!(takes(c.field, name), "{} doesn't take {name}", c.field);
+        }
+        assert!(!takes(c.field, "no such name"), "{}", c.field);
+    }
+
+    // What the eras say is of the type its rule is described as.
+    let is = |of: &Value, v: &Value| match of.as_str() {
+        Some("bool") => v.is_boolean(),
+        Some("int") => v.is_i64(),
+        Some("float") => v.is_number(),
+        Some("text") => v.is_string(),
+        _ => false,
+    };
+    for era in EraId::ALL {
+        let own = WorldRules::of_era(era.rules());
+        let own = Value::Object(crate::kinds::rules_json(&own).unwrap());
+        for (field, of) in &types {
+            let Some(v) = own.pointer(&format!("/{}", field.replace('.', "/"))) else {
+                continue;
+            };
+            let choice = crate::schema::CHOICES.iter().find(|c| c.field == field);
+            let good = match (choice, of["either"].as_array()) {
+                (Some(c), _) => c.names.iter().any(|(n, _)| v == n),
+                (None, Some(any)) => v.is_array() || any.iter().any(|of| is(of, v)),
+                // A list is described entry by entry, which the rows' own test looks at.
+                (None, None) => is(of, v) || of["list"].is_object() || of["list"].is_string(),
+            };
+            assert!(good, "{}: {field} = {v} is not {of}", era.name());
+        }
+    }
+}
+
 /// ACE's loot pools and kind mixes as rows (`loot-rows`) are one file a pool and one a mix, and read
 /// back as the same pools and mixes.
 #[test]
@@ -1394,6 +1798,47 @@ fn a_worlds_spell_selections_and_cantrips_are_files_and_name_spells_the_world_ha
         gone,
         ["loot-cantrips melee entry[0]: spell 202 is in no spell"]
     );
+}
+
+#[test]
+fn checking_a_weapon_pool_uses_the_worlds_loot_setting_over_its_era() {
+    use empyrean_common::era::EraId;
+    use empyrean_common::world_rules::{Loot, WorldRules};
+    use empyrean_content::loot_pools::{LootPool, PoolEntry};
+    let mut c = WorldContent {
+        weenies: vec![Weenie {
+            class_id: 351,
+            ..Weenie::default()
+        }],
+        loot_pools: vec![LootPool {
+            kind: "Weapon".into(),
+            tier: 1,
+            entries: vec![PoolEntry {
+                class: 351,
+                weight: 1,
+                heritage: None,
+                weapon_type: Some("Sword".into()),
+                armor_type: None,
+                spell_code: None,
+            }],
+        }],
+        ..WorldContent::default()
+    };
+    for era in [EraId::Eor, EraId::Infiltration] {
+        c.era = era;
+        for loot in [Loot::Tables, Loot::PackOnly] {
+            c.rules = Some(WorldRules {
+                loot: Some(loot),
+                ..WorldRules::default()
+            });
+            let found = crate::refs::loot_scripts(&c);
+            assert_eq!(
+                found.is_empty(),
+                loot == Loot::PackOnly,
+                "{era:?} {loot:?} {found:?}"
+            );
+        }
+    }
 }
 
 /// World check refuses a world's own mutation script that doesn't compile, saying the line, and a
@@ -1587,6 +2032,16 @@ fn a_layer_that_removes_what_characters_may_hold_says_what_it_becomes() {
                     ),
                     migrate(9, "weenie 4005", MigrateTo::Item("weenie 4242".into())),
                     migrate(
+                        11,
+                        "skills individual",
+                        MigrateTo::Item("skills consolidated".into()),
+                    ),
+                    migrate(
+                        12,
+                        "skills consolidated",
+                        MigrateTo::Item("skills individual".into()),
+                    ),
+                    migrate(
                         13,
                         "spell 2",
                         MigrateTo::Removed {
@@ -1617,10 +2072,74 @@ fn a_layer_that_removes_what_characters_may_hold_says_what_it_becomes() {
         checks[3].problems,
         [
             "migrations.toml line 1: weenie 4001: the world below the layer doesn't have it",
-            "migrations.toml line 5: spawn 0x7A9B4001: only a weenie or a spell is migrated",
+            "migrations.toml line 5: spawn 0x7A9B4001: expected a weenie, a spell, a skill change or rooms",
             "migrations.toml line 9: weenie 4005 becomes weenie 4242, which the layer's world doesn't have",
+            "migrations.toml line 12: skills consolidated: skills consolidated is not an original skill set",
             "migrations.toml line 13: spell 2: a refund is in pyreals, not gems",
         ]
+    );
+}
+
+/// A checkpoint whose packs give one of its source's classes another number says what the source's
+/// number becomes, for a character from a world of the source's data, though no month before it had
+/// that number. A number neither has is still an error.
+#[test]
+fn a_checkpoint_says_what_its_sources_own_numbers_become() {
+    use crate::layers::{snapshot_of, CheckpointLayer, Folding, Layers, PatchLayer};
+    use dereth_pack::lineage::{Migrate, MigrateTo};
+    let rows = |classes: &[u32]| {
+        let c = WorldContent {
+            weenies: classes
+                .iter()
+                .map(|&class_id| Weenie {
+                    class_id,
+                    class_name: format!("rib{class_id}"),
+                    r#type: 1,
+                    last_modified: default_stamp(),
+                    ..Weenie::default()
+                })
+                .collect(),
+            ..WorldContent::default()
+        };
+        let mut files = write(&c, default_stamp()).expect("written");
+        files.remove(crate::files::META);
+        files
+    };
+    let renumbers = |line: usize, item: &str| Migrate {
+        item: item.into(),
+        to: MigrateTo::Item("weenie 35753".into()),
+        reason: "a reason".into(),
+        at: dereth_pack::Loc::new(std::path::Path::new("migrations.toml"), line),
+    };
+    let (snapshot, kinds) = snapshot_of(&rows(&[35753, 87365])).expect("read");
+    let layers = Layers {
+        base: rows(&[35753]),
+        patches: vec![PatchLayer {
+            id: "2014-05-may-patch".into(),
+            packs: vec![(
+                "numbers".into(),
+                BTreeMap::from([(
+                    "remove.toml".into(),
+                    "[[remove]]\nitems = [\"weenie 87365\"]\n".into(),
+                )]),
+            )],
+            checkpoint: Some(Box::new(CheckpointLayer {
+                snapshot,
+                kinds,
+                drift: Vec::new(),
+            })),
+            written: true,
+            migrations: vec![renumbers(1, "weenie 87365"), renumbers(5, "weenie 87366")],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let checks = Folding::new(layers, empyrean_common::era::EraId::Eor, default_stamp())
+        .expect("read")
+        .check();
+    assert_eq!(
+        checks[1].problems,
+        ["migrations.toml line 5: weenie 87366: the world below the layer doesn't have it"]
     );
 }
 
@@ -1670,13 +2189,80 @@ fn a_pack_at_a_layer_carries_the_migrations_up_to_it() {
     let third = at(ids[2]);
     migrations(
         ids[2],
+        "[[migrate]]\nitem = \"skills individual\"\nto = \"skills consolidated\"\nreason = \"new weapons\"\n",
+    );
+    let too_early = at(ids[2]);
+    std::fs::write(
+        dir.join("patches").join(ids[2]).join("features.toml"),
+        "features_on = [\"consolidated_weapon_skills\"]\n",
+    )
+    .expect("features");
+    let with_skills = at(ids[2]);
+    migrations(
+        ids[2],
+        "[[migrate]]\nitem = \"skills individual\"\nremove = true\nreason = \"gone\"\n",
+    );
+    let invalid_skills = at(ids[2]);
+    let bonus = "[[migrate]]\nitem = \"skills specialization-xp\"\nto = \"skills specialization-ranks\"\nreason = \"new bonus\"\n";
+    migrations(ids[2], bonus);
+    let features = dir.join("patches").join(ids[2]).join("features.toml");
+    let setting = " = [\"creation_skill_bonus_as_experience\"]\n";
+    std::fs::write(&features, format!("features_on{setting}")).expect("on");
+    let wrong_direction = at(ids[2]);
+    std::fs::write(&features, format!("features_off{setting}")).expect("off");
+    let bonuses = at(ids[2]);
+    migrations(
+        ids[2],
         "[[migrate]]\nitem = \"weenie 509\"\nremove = true\nrefund = { gems = 1 }\nreason = \"gone\"\n",
     );
     let bad = at(ids[2]);
+    migrations(ids[2], bonus);
+    migrations(ids[1], bonus);
+    std::fs::write(
+        dir.join("patches").join(ids[1]).join("features.toml"),
+        format!("features_off{setting}"),
+    )
+    .expect("same switch");
+    let duplicate = at(ids[2]);
+    let old = "[[migrate]]\nitem = \"rooms 78030100-78030102\"\nto = \"rooms 79030100-79030102 shift 0 -20 0\"\nreason = \"moved\"\n";
+    migrations(ids[1], old);
+    let rooms = at(ids[1]);
+    let extra = "[[migrate]]\nitem = \"rooms 78030101\"\nto = \"rooms 79030100 at 1 2 3\"\nreason = \"gone\"\n";
+    migrations(ids[1], &format!("{old}{extra}"));
+    let overlap = at(ids[1]);
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(first.expect("read"), []);
+    // Each layer that changes anything is named, with its lines or none; the first changes nothing.
+    let base = LayerMigrations {
+        layer: "base".into(),
+        migrations: Vec::new(),
+    };
+    assert_eq!(first.expect("read"), std::slice::from_ref(&base));
+    assert!(too_early
+        .unwrap_err()
+        .contains("consolidated_weapon_skills"));
+    let skills = with_skills.expect("read skill change");
+    let change = &skills[2].migrations[0];
+    assert_eq!(change.item.to_string(), "skills individual");
+    assert_eq!(change.to.unwrap().to_string(), "skills consolidated");
+    assert!(invalid_skills
+        .unwrap_err()
+        .contains("skills individual can only become skills consolidated"));
+    assert!(wrong_direction
+        .unwrap_err()
+        .contains("creation_skill_bonus_as_experience in features_off"));
     assert_eq!(
-        third.expect("read"),
+        bonuses.expect("off switch")[2].migrations[0].item,
+        Held::SpecializationXp
+    );
+    assert!(duplicate.unwrap_err().contains("migrated twice"));
+    let read_rooms = rooms.expect("rooms");
+    assert_eq!(
+        read_rooms[1].migrations[0].to.unwrap().to_string(),
+        "rooms 79030100-79030102 shift 0 -20 0"
+    );
+    assert!(overlap.unwrap_err().contains("overlap"));
+    assert_eq!(
+        third.expect("read")[1..],
         [LayerMigrations {
             layer: ids[1].into(),
             migrations: vec![
@@ -1699,4 +2285,24 @@ fn a_pack_at_a_layer_carries_the_migrations_up_to_it() {
         bad.expect_err("refused"),
         "2000-02-third: migrations.toml line 1: weenie 509: a refund is in pyreals, not gems"
     );
+}
+
+/// Behaviour: none (tooling: who folds the rows by the schema folds them as the server's tools do)
+#[test]
+fn the_schema_calls_a_map_what_folds_key_by_key_and_nothing_else() {
+    let rows = crate::schema::rows();
+    let mut mapped = 0;
+    for (kind, described) in rows.as_object().unwrap() {
+        let named = |of: &str| {
+            let of = described.get(of).and_then(serde_json::Value::as_object);
+            of.into_iter().flatten().map(|(name, _)| name.as_str())
+        };
+        let mut said: Vec<&str> = named("maps").chain(named("tables")).collect();
+        let mut folds = crate::layers::maps_of(kind).to_vec();
+        said.sort_unstable();
+        folds.sort_unstable();
+        assert_eq!(said, folds, "{kind}");
+        mapped += usize::from(!folds.is_empty());
+    }
+    assert_eq!(mapped, 3, "the weenies, the rules and the loot policy");
 }

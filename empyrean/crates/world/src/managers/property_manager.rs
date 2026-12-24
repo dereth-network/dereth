@@ -177,14 +177,29 @@ pub fn initialize(w: &mut World, load_default_values: bool) -> Vec<KeptSetting> 
         default_property_manager::load_default_properties(&w.property_manager);
         // DIVERGE: the era's own defaults (`EraRules::property_defaults`, ClassicACE's
         // per-ruleset overrides after the defaults); a value in the database still wins.
+        // A name no property of its kind has is logged: a whole number where a decimal belongs
+        // would otherwise do nothing unseen.
+        let known = |kind: &str, key: &str, known: bool| {
+            if !known {
+                log::warn!("The world sets a default for {key}, which is not a {kind} property.");
+            }
+        };
+        let pm = &w.property_manager;
         for (key, value) in w.era.property_defaults {
-            default_property_manager::load_default_bool(&w.property_manager, key, *value);
+            let found = default_property_manager::load_default_bool(pm, key, *value);
+            known("boolean", key, found);
         }
         for (key, value) in w.era.long_property_defaults {
-            default_property_manager::load_default_long(&w.property_manager, key, *value);
+            let found = default_property_manager::load_default_long(pm, key, *value);
+            known("whole-number", key, found);
+        }
+        for (key, value) in w.era.double_property_defaults {
+            let found = default_property_manager::load_default_double(pm, key, *value);
+            known("decimal", key, found);
         }
         for (key, value) in w.era.string_property_defaults {
-            default_property_manager::load_default_string(&w.property_manager, key, value);
+            let found = default_property_manager::load_default_string(pm, key, value);
+            known("text", key, found);
         }
     }
 
@@ -259,11 +274,16 @@ fn default_long(w: &World, key: &str) -> Option<Property<i64>> {
     Some(Property::new(item, d.description.clone()))
 }
 
-/// Not ACE: see [`default_bool`] (no era has double defaults of its own).
-fn default_double(_w: &World, key: &str) -> Option<Property<f64>> {
-    default_property_manager::DEFAULT_DOUBLE_PROPERTIES
-        .get(key)
-        .cloned()
+/// Not ACE: see [`default_bool`].
+fn default_double(w: &World, key: &str) -> Option<Property<f64>> {
+    let d = default_property_manager::DEFAULT_DOUBLE_PROPERTIES.get(key)?;
+    let item = w
+        .era
+        .double_property_defaults
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map_or(d.item, |(_, v)| *v);
+    Some(Property::new(item, d.description.clone()))
 }
 
 /// Not ACE: see [`default_bool`].
@@ -1081,7 +1101,7 @@ pub mod default_property_manager {
 
         //float
         for (key, value) in DEFAULT_DOUBLE_PROPERTIES.iter() {
-            load_default(&mut lock(&pm.caches).doubles, key, value.item, value);
+            load_default_double(pm, key, value.item);
         }
 
         //int
@@ -1124,6 +1144,15 @@ pub mod default_property_manager {
             return false;
         };
         load_default(&mut lock(&pm.caches).longs, key, item, default);
+        true
+    }
+
+    /// Not ACE: [`load_default`] of a decimal property; false for a key the table lacks.
+    pub(super) fn load_default_double(pm: &PropertyManagerState, key: &str, item: f64) -> bool {
+        let Some(default) = DEFAULT_DOUBLE_PROPERTIES.get(key) else {
+            return false;
+        };
+        load_default(&mut lock(&pm.caches).doubles, key, item, default);
         true
     }
 

@@ -3181,10 +3181,12 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V387",
         kind: "era",
-        headline: "On an Infiltration world, loot that rolls a weenie the content lacks is rolled \
-                   again.",
+        headline: "Pack-only loot rerolls missing items. Magic uses the nearest available level \
+                   up to the one rolled and skips spells missing from the world or its data files.",
         tests: "empyrean-world \
                 `empyrean-world::all::content::loot::a_rolled_weenie_the_world_lacks_is_rolled_again_only_under_the_pack_only_rule`, \
+                `empyrean-world::all::content::loot::pack_only_gems_stay_plain_when_the_world_has_no_spells`, \
+                `empyrean-world::all::content::loot::pack_only_loot_needs_both_spell_records_and_never_raises_the_level`, \
                 `empyrean-world::all::content::loot::a_world_without_a_types_weenies_drops_nothing_of_it_under_the_pack_only_rule`, \
                 `empyrean-world::all::content::loot::real_content::loot_rolled_under_the_packs_era_creates_every_item_of_tiers_1_to_6` \
                 (on both packs; ACE's loot vectors unchanged on the end-of-retail pack)",
@@ -3343,10 +3345,8 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V403",
         kind: "era",
-        headline: "On an Infiltration world, a creature's war-magic projectile does half its base \
-                   damage.",
-        tests: "empyrean-world \
-                `empyrean-world::all::magic::spellcasting::an_era_halves_a_creatures_war_projectile`",
+        headline: "Retired: creatures' war spells do full damage in every era, as in ACE.",
+        tests: "",
     },
     Divergence {
         id: "V404",
@@ -3494,10 +3494,11 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V420",
         kind: "era",
-        headline: "A world without housing or apartments refuses buying, renting, entering and \
-                   recalling to houses it lacks, and allegiance storage.",
+        headline: "A world without housing or apartments refuses buying, renting and entering the \
+                   houses it lacks and recalling to them. The mansion recall, the list of houses \
+                   for sale and allegiance storage can each be left out as well.",
         tests: "empyrean-testkit \
-                `empyrean-testkit::all::housing::housing::a_world_without_housing_refuses_the_cottage_and_one_without_apartments_the_recall`",
+                `empyrean-testkit::all::housing::housing::a_world_without_housing_refuses_the_cottage_and_an_early_one_the_later_house_commands`",
     },
     Divergence {
         id: "V421",
@@ -4219,7 +4220,8 @@ pub static DIVERGENCES: &[Divergence] = &[
         id: "V475",
         kind: "era",
         headline: "In Launch, a character has at most two corpses in the world; a third makes the \
-                   oldest decay and drop its items.",
+                   oldest decay and drop its items. Infiltration and later worlds have no limit, \
+                   where retail had one.",
         tests: "`empyrean-world::all::players::death_xp::launch_death_rules::a_third_launch_corpse_makes_the_oldest_decay_and_leave_its_items`; \
                 `empyrean-world::all::players::death_xp::launch_death_rules::a_saved_corpse_on_a_landblock_not_loaded_counts_and_decays_when_it_loads`; \
                 `empyrean-world::all::players::death_xp::launch_death_rules::later_eras_keep_a_third_corpse_and_its_elders`",
@@ -4227,11 +4229,12 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V476",
         kind: "era",
-        headline: "In Launch, monster corpses lie 90 seconds, locked 15, and leave their loot \
-                   behind; empty corpses last their full time.",
+        headline: "Launch gives the killer 15 seconds and keeps empty corpses. Later worlds can \
+                   reserve loot for 30 or 90 seconds and change when unclaimed items disappear.",
         tests: "`empyrean-world::all::players::death_xp::launch_death_rules::launch_monster_corpses_lie_ninety_seconds_and_leave_their_loot`; \
                 `empyrean-world::all::players::death_xp::launch_death_rules::a_launch_monster_leaves_even_low_centered_loot_on_the_ground`; \
                 `empyrean-world::all::players::death_xp::launch_death_rules::a_launch_monster_corpse_is_its_killers_for_fifteen_seconds`; \
+                `empyrean-world::all::players::death_xp::launch_death_rules::the_thirty_second_lock_outlasts_the_change_to_five_minute_corpses_and_then_triples`; \
                 `empyrean-world::all::players::death_xp::launch_death_rules::launch_empty_corpses_last_their_full_time`",
     },
     Divergence {
@@ -4293,8 +4296,10 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V485",
         kind: "era",
-        headline: "In Launch, every fellowship shares experience, as before December 2000.",
-        tests: "`empyrean-testkit::all::interactions::launch_gates::fellowships_appraisal_and_notes::a_launch_fellowship_shares_experience_whatever_its_founder_asks`",
+        headline: "In Launch, every fellowship shares experience by level and takes only those within \
+                   ten levels of its leader, as before December 2000.",
+        tests: "`empyrean-world::all::social::fellowship::an_early_fellowship_shares_by_level_and_takes_those_within_ten_levels`, \
+                `empyrean-testkit::all::interactions::launch_gates::fellowships_appraisal_and_notes::a_launch_fellowship_shares_experience_whatever_its_founder_asks`",
     },
     Divergence {
         id: "V486",
@@ -4331,8 +4336,10 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V491",
         kind: "era",
-        headline: "In Launch, a fellowship can't be opened.",
-        tests: "`empyrean-testkit::all::interactions::launch_gates::fellowships_appraisal_and_notes::a_launch_fellowship_cannot_be_opened`",
+        headline: "In Launch, a fellowship can't be opened or handed to another leader, and ends when \
+                   its leader leaves.",
+        tests: "`empyrean-world::all::social::fellowship::a_fellowship_ends_with_its_leader_before_leadership_could_pass_on`, \
+                `empyrean-testkit::all::interactions::launch_gates::fellowships_appraisal_and_notes::a_launch_fellowship_cannot_be_opened`",
     },
     Divergence {
         id: "V492",
@@ -4362,16 +4369,16 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V496",
         kind: "era",
-        headline: "In Launch, an account holds five characters unless the operator sets another \
-                   number.",
-        tests: "`empyrean-world::all::world::server_properties::a_launch_account_holds_five_characters_unless_the_operator_says_otherwise`",
+        headline: "The configuration file sets how many characters an account holds. Without it, \
+                   every era has 11, where retail began with five.",
+        tests: "`empyrean-world::all::world::server_properties::an_account_holds_eleven_characters_in_every_era_unless_the_operator_says_otherwise`",
     },
     Divergence {
         id: "V497",
         kind: "era",
-        headline: "On a world from before Throne of Destiny, sounds and effects play the right \
-                   records.",
-        tests: "",
+        headline: "On a world whose files number sounds and effects differently, the right \
+                   records play.",
+        tests: "`empyrean-world::all::world::effect_numbers::a_world_speaks_the_numbers_its_own_later_files_hold`",
     },
     Divergence {
         id: "V498",
@@ -4463,13 +4470,16 @@ pub static DIVERGENCES: &[Divergence] = &[
         id: "V511",
         kind: "era",
         headline: "In Launch, a missile loses attack skill as its target nears the limit of the \
-                   weapon's reach.",
+                   weapon's reach. In Infiltration it loses less, and only past half the outdoor \
+                   radar's range.",
         tests: "`empyrean-world::all::monsters::monster_ai::a_shot_loses_14_percent_of_its_skill_at_85_percent_of_reach_and_half_at_the_limit`, \
                 `empyrean-world::all::monsters::monster_ai::a_launch_monsters_long_shot_has_less_attack_skill`, \
                 `empyrean-world::all::monsters::monster_ai::a_launch_players_long_shot_has_less_attack_skill`, \
                 `empyrean-world::all::monsters::monster_ai::a_launch_shot_at_half_its_reach_keeps_nearly_all_its_skill`, \
                 `empyrean-world::all::monsters::monster_ai::a_launch_monsters_arrow_records_the_range_it_left_the_bow_at`, \
-                `empyrean-world::all::monsters::monster_ai::a_long_shot_outside_launch_keeps_all_its_attack_skill`",
+                `empyrean-world::all::monsters::monster_ai::a_long_shot_at_the_end_of_retail_keeps_all_its_attack_skill`, \
+                `empyrean-world::all::monsters::monster_ai::the_reduced_penalty_starts_at_half_the_radar_and_ends_at_a_fifth`, \
+                `empyrean-world::all::monsters::monster_ai::an_infiltration_long_shot_pays_the_reduced_penalty`",
     },
     Divergence {
         id: "V512",
@@ -5428,11 +5438,131 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-common::lib::era::tests::the_end_of_retail_and_new_dereth_count_drain_resistance_after_the_cap`",
     },
     Divergence {
+        id: "V-early-banes-without-ceiling",
+        kind: "era",
+        headline: "A world can let banes raise armor's protection past 2.0, as until August 2002.",
+        tests: "`empyrean-world::all::combat::player_combat::endurance::a_world_can_let_banes_raise_protection_past_two`",
+    },
+    Divergence {
+        id: "V-early-chain-passup",
+        kind: "era",
+        headline: "A world can pass 9% to 44% of a vassal's experience to its patron and 30% to \
+                   94% of that on up the chain, as until February 2004.",
+        tests: "`empyrean-world::all::social::allegiance::a_chain_of_patrons_passes_most_experience_on_before_february_2004`, \
+                `empyrean-world::all::social::allegiance::a_world_can_pass_experience_far_up_a_chain`",
+    },
+    Divergence {
+        id: "V-early-evades-without-training",
+        kind: "era",
+        headline: "A world can let Endurance save the stamina of an evade without the defense \
+                   trained, as until December 2003.",
+        tests: "`empyrean-world::all::combat::player_combat::endurance::a_world_can_let_an_untrained_defense_save_the_stamina_of_an_evade`",
+    },
+    Divergence {
+        id: "V-early-fellowship-distance",
+        kind: "era",
+        headline: "A world can share fellowship experience to 48 map units and beyond and between \
+                   dungeons, as until January 2004, and cut rewards by distance too, as until \
+                   February 2004.",
+        tests: "`empyrean-world::all::social::fellowship::a_world_can_share_fellowship_experience_far_and_between_dungeons`, \
+                `empyrean-world::all::social::fellowship::a_reward_reaches_a_distant_fellow_unless_the_world_shares_it_by_distance`",
+    },
+    Divergence {
+        id: "V-early-fellowship-without-bonus",
+        kind: "era",
+        headline: "A world can split experience evenly among fellows, 50% each for two, as until \
+                   November 2001, where two take 75% each since.",
+        tests: "`empyrean-world::all::social::fellowship::a_world_can_split_experience_evenly_among_fellows`",
+    },
+    Divergence {
+        id: "V-early-mansion-owners-swear",
+        kind: "era",
+        headline: "A world can let the owner of a mansion swear to someone else, as until \
+                   December 2002.",
+        tests: "`empyrean-world::all::social::allegiance::a_world_can_let_a_mansion_owner_swear`",
+    },
+    Divergence {
+        id: "V-early-mansion-recall-without-villas",
+        kind: "era",
+        headline: "A world can keep the mansion recall from villas, as until June 2003.",
+        tests: "`empyrean-world::all::social::allegiance::a_world_can_keep_the_mansion_recall_from_villas`",
+    },
+    Divergence {
+        id: "V-early-missile-speed-penalty",
+        kind: "era",
+        headline: "A world can take 50% of a missile's attack skill at full speed, as until May \
+                   2004, where it is 40% since.",
+        tests: "`empyrean-world::all::combat::player_combat::endurance::a_world_can_charge_missiles_half_their_skill_at_full_speed`",
+    },
+    Divergence {
+        id: "V-early-nine-fellows-share",
+        kind: "era",
+        headline: "A world can share 30% among a fellowship of nine, as until February 2002, where it \
+                   is 31% since.",
+        tests: "`empyrean-world::all::social::fellowship::a_world_can_share_thirty_percent_among_nine`",
+    },
+    Divergence {
+        id: "V-early-people-keep-gifts",
+        kind: "era",
+        headline: "A world can let those who take gifts keep an item they have no answer for, as until \
+                   November 2001.",
+        tests: "`empyrean-testkit::all::emotes::npc_emotes::a_world_can_let_people_keep_what_they_have_no_answer_for`",
+    },
+    Divergence {
+        id: "V-early-player-killers-leave",
+        kind: "era",
+        headline: "A world can say when a player killer waits to log out, and which portals and \
+                   recalls are open just after a battle, which 2002 and 2003 changed.",
+        tests: "`empyrean-world::all::persistence::saves_and_logout::a_world_can_say_when_a_player_killer_waits_to_log_out`, \
+                `empyrean-world::all::movement::player_movement::a_world_can_say_how_a_player_killer_leaves_a_battle`",
+    },
+    Divergence {
+        id: "V-early-player-regeneration",
+        kind: "era",
+        headline: "A world can slow a player's health and stamina regeneration, as until November 2001.",
+        tests: "`empyrean-world::all::players::stats::a_world_can_slow_a_players_regeneration`",
+    },
+    Divergence {
+        id: "V-early-resisted-spells-train",
+        kind: "era",
+        headline: "A world can let a resisted spell train its caster, as until March 2000.",
+        tests: "`empyrean-world::all::magic::spellcasting::launch_projectiles::a_world_can_train_the_caster_of_a_resisted_spell`",
+    },
+    Divergence {
+        id: "V-early-spells-without-slayer",
+        kind: "era",
+        headline: "A world can leave a weapon's slayer bonus out of spell damage, as until August 2002.",
+        tests: "`empyrean-world::all::magic::spellcasting::launch_projectiles::a_world_can_leave_the_slayer_bonus_out_of_spells`",
+    },
+    Divergence {
+        id: "V-early-thrown-weapons-without-shield",
+        kind: "era",
+        headline: "A world can keep thrown weapons and shields from being held together, as until \
+                   December 2001.",
+        tests: "`empyrean-world::all::inventory::player_inventory::a_world_can_keep_thrown_weapons_and_shields_apart`",
+    },
+    Divergence {
+        id: "V-first-tinkering-effects",
+        kind: "era",
+        headline: "A world can give tinkering the smaller effects it began with in July 2002, which \
+                   October 2002 raised.",
+        tests: "`empyrean-world::all::content::crafting::a_world_can_give_tinkering_its_first_smaller_effects`",
+    },
+    Divergence {
         id: "V-ground-loot",
         kind: "fix",
         headline: "When a monster leaves no corpse, its loot clears the floor even if the center \
                    of its collision sphere lies below its origin.",
         tests: "`empyrean-world::all::players::death_xp::launch_death_rules::a_low_centered_item_dropped_directly_clears_the_floor`",
+    },
+    Divergence {
+        id: "V-heritage-training",
+        kind: "era",
+        headline: "Before weapon consolidation, a skill reset leaves the training a character gets \
+                   free from its heritage. The temple returns credits for paid Arcane Lore and \
+                   counts Gearcraft specialization as an augmentation.",
+        tests: "`empyrean-testkit::all::interactions::gems_and_enlightenment::uses::a_gem_and_a_full_reset_leave_the_skills_the_heritage_starts_with`, \
+                `empyrean-world::all::players::chargen::a_heritage_weapon_is_required_until_the_old_weapon_skills_retire`",
     },
     Divergence {
         id: "V-hotspot-without-a-cycle-hits-once",
@@ -5444,18 +5574,61 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::content::object_use::hotspot_cycle::a_hotspot_with_a_cycle_time_hits_again_each_cycle`",
     },
     Divergence {
+        id: "V-house-boot-spots",
+        kind: "dereth",
+        headline: "Homes using the same exit share its location without sharing ownership.",
+        tests: "`empyrean-world::all::persistence::saves_and_logout::two_houses_share_a_boot_spot_without_sharing_storage_or_ownership`",
+    },
+    Divergence {
         id: "V-layer-migrations",
         kind: "dereth",
-        headline: "A world of layers says what becomes of a thing characters hold that a layer \
-                   removes or renames, and its pack carries it; a character entering the world \
-                   has each layer's applied once, the thing made anew as another or taken away \
-                   for pyreals and a spell changed in its spellbook, and is told why. The shard \
-                   records the last layer each character has had.",
+        headline: "A layer can replace items, refund them for pyreals or update known spells. \
+                   Changes to Appraisal, specialization, Salvaging and weapon skills can update \
+                   training and refund credits or experience. Saved positions can move with rooms. \
+                   The shard applies each change once at login and tells the player why. A change \
+                   added later to a layer a character has already played in still reaches it.",
         tests: "`empyrean-world::all::inventory::world_migrations::*`, \
                 `empyrean-testkit::all::login::enter_world::a_character_enters_with_what_its_worlds_layers_made_of_its_things_and_the_shard_keeps_it`, \
+                `empyrean-testkit::all::login::enter_world::a_panic_in_a_logins_migration_costs_the_character_nothing_and_stops_no_other_save`, \
+                `empyrean-testkit::all::login::enter_world::a_character_whose_migration_could_not_be_written_is_logged_off_as_it_was`, \
                 `empyrean-store::all::persistence::shard_migrations::a_character_from_before_version_3_has_no_migrated_layer_and_one_recorded_is_kept`, \
                 `empyrean-import::bin::world::tests::a_layer_that_only_migrates_characters_things_has_a_pack_of_its_own`, \
                 `empyrean-content::all::content::world_migrations::a_worlds_migrations_ride_in_its_pack_in_lineage_order`",
+    },
+    Divergence {
+        id: "V-magic-criticals-by-month",
+        kind: "era",
+        headline: "Until July 2004 a projectile spell's critical hit adds half the spell's least \
+                   damage, and a caster's imbues are weaker. The chance with nothing to raise it \
+                   is 2% in August 2002 and 5% from November.",
+        tests: "`empyrean-common::lib::era::tests::launch_has_the_first_magic_criticals_and_february_2005_the_last`, \
+                `empyrean-world::all::magic::spellcasting::launch_projectiles::a_war_spells_critical_adds_half_its_least_damage_until_july_2004`, \
+                `empyrean-world::all::magic::spellcasting::launch_projectiles::a_bare_spells_critical_chance_is_2_percent_then_5`, \
+                `empyrean-world::all::magic::spellcasting::launch_projectiles::a_casters_imbues_grow_from_150_skill_to_400_until_july_2004`",
+    },
+    Divergence {
+        id: "V-moonstone-mana",
+        kind: "era",
+        headline: "A world can say how much maximum mana moonstone adds: 100 at first, 250 from August \
+                   2003, 500 from May 2011.",
+        tests: "`empyrean-world::all::content::crafting::a_world_can_say_what_moonstone_adds`",
+    },
+    Divergence {
+        id: "V-natural-resistance-by-month",
+        kind: "era",
+        headline: "A world can let natural resistances reduce Hollow damage, as in April and May \
+                   2002, and keep drain resistance to health drains, as until June 2003.",
+        tests: "`empyrean-world::all::combat::player_combat::endurance::a_world_can_let_natural_resistances_reduce_hollow_damage`, \
+                `empyrean-world::all::combat::player_combat::endurance::a_world_can_keep_drain_resistance_to_health_drains`",
+    },
+    Divergence {
+        id: "V-one-time-drops",
+        kind: "dereth",
+        headline: "A world can limit a creature trophy to one drop per shard. The shard records \
+                   it before it drops and remembers it after a restart or a change of layer.",
+        tests: "`empyrean-world::all::content::loot::world_treasure::only_the_first_corpse_on_a_shard_receives_a_one_time_drop`, \
+                `empyrean-store::all::persistence::shard_migrations::a_drop_is_claimed_once_across_connections_and_restarts_of_an_upgraded_shard`, \
+                `empyrean-store::all::persistence::shard_migrations::rolling_back_a_batch_leaves_a_one_time_drop_available`",
     },
     Divergence {
         id: "V-only-changed-settings-are-stored",
@@ -5470,12 +5643,35 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-command::all::commands::empyrean_commands::resetproperty_puts_a_changed_property_back_to_its_default_at_once`",
     },
     Divergence {
+        id: "V-skill-bonus-of-damage-rolled",
+        kind: "era",
+        headline: "Before Throne of Destiny, a caster's skill adds a share of the damage the spell \
+                   rolled, not of its least damage.",
+        tests: "`empyrean-common::lib::era::tests::launch_has_the_first_magic_criticals_and_february_2005_the_last`, \
+                `empyrean-world::all::magic::spellcasting::launch_projectiles::the_war_skill_bonus_is_a_share_of_the_damage_rolled_through_february_2005`",
+    },
+    Divergence {
         id: "V-skill-credits-by-the-world",
         kind: "fix",
         headline: "The skill credit check counts what each level gives by the world's own table, \
                    where ACE always counts by the end of retail's.",
         tests: "`empyrean-command::all::commands::fix_and_account_commands::verify_skill_credits_counts_by_the_worlds_own_levels`, \
                 `empyrean-command::all::commands::playtest_character::real::the_end_of_retails_levels_give_the_credits_ace_lists`",
+    },
+    Divergence {
+        id: "V-slippery-death-items",
+        kind: "era",
+        headline: "At Launch, items that always drop on death count toward the usual loss. \
+                   Dark Thaw makes them extra drops.",
+        tests: "`empyrean-world::all::players::death_xp::launch_death_rules::a_slippery_key_counts_toward_death_loss_until_dark_thaw`",
+    },
+    Divergence {
+        id: "V-specialization-limit",
+        kind: "era",
+        headline: "Skill alteration and credit checks use the world's specialization limit. \
+                   It starts at 50 credits, rises to 64 and reaches 70 at Master of Arms.",
+        tests: "`empyrean-common::lib::world_rules::tests::the_specialization_limit_is_a_nonnegative_count_of_credits`, \
+                `empyrean-testkit::all::interactions::gems_and_enlightenment::uses::the_gem_counts_the_full_specialization_against_the_worlds_limit`",
     },
     Divergence {
         id: "V-stamina-and-mana-drain-share",
@@ -5485,6 +5681,20 @@ pub static DIVERGENCES: &[Divergence] = &[
                    it is read, on end-of-retail worlds only.",
         tests: "`empyrean-content::lib::corrections::tests::the_low_stamina_and_mana_drains_take_a_quarter_of_the_pool`, \
                 `empyrean-content::lib::corrections::tests::a_world_that_stores_another_drain_share_keeps_it`",
+    },
+    Divergence {
+        id: "V-starter-items",
+        kind: "dereth",
+        headline: "A world can change the starting items for a skill and heritage while keeping the era's spells.",
+        tests: "`empyrean-world::all::players::chargen::a_world_can_change_the_starting_kit_and_equip_an_older_weapon_skill`, \
+                `empyrean-world-db::lib::tests::a_patch_can_replace_starter_items_for_named_skills_and_heritages`",
+    },
+    Divergence {
+        id: "V-streaks-skip-windup",
+        kind: "era",
+        headline: "A world can cast streaks with no wind-up before its spell table marks them, as \
+                   retail did from January 2003.",
+        tests: "`empyrean-world::all::magic::launch_spell_fixes::a_world_can_cast_its_streaks_without_a_windup`",
     },
     Divergence {
         id: "V-weapon-attack-skills",
@@ -5503,6 +5713,14 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::combat::player_combat::a_starter_knife_is_still_a_dagger_to_a_heritages_mastery`, \
                 `empyrean-world::all::content::crafting::a_weapon_that_reads_with_its_kind_can_be_tailored`, \
                 `empyrean-world::all::content::world_pack_corrections::recorded_content_real::real_content::eighteen_weapons_are_made_with_retails_attack_skill`",
+    },
+    Divergence {
+        id: "V-world-rares",
+        kind: "era",
+        headline: "A world can say which items each tier of rares drops; the tiers it leaves out \
+                   drop ACE's.",
+        tests: "`empyrean-world::all::content::loot::a_world_can_say_which_rares_a_tier_drops`, \
+                `empyrean-world-db::lib::tests::a_patch_sets_the_rare_rate_and_one_tier_of_rares_at_a_time`",
     },
 ];
 

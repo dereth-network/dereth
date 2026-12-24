@@ -6,6 +6,7 @@
 //! Fixture: small containers made in a temp folder with the dat writer.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use dereth_dat::container::{CELL_DATFILE, LOCAL_DATFILE, PORTAL_DATFILE};
 use dereth_dat::divine::DbType;
@@ -167,6 +168,125 @@ fn an_overlay_adds_replaces_and_deletes_over_the_base_and_never_writes_it() {
     let mut again = s.clone();
     again.reload().unwrap();
     assert_eq!(again.read_portal(REPLACED).unwrap(), b"new");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Behaviour: presentation.era.a-picture-a-world-took-away-is-still-drawn-by-the-interface
+#[test]
+fn the_interface_reads_the_worlds_pictures_and_the_installed_ones_the_world_deleted() {
+    const PALETTE: DataId = DataId(0x0400_0001);
+    let root = scratch("interface");
+    let base = root.join("base");
+    base_set(&base);
+    {
+        let mut w = DatWriter::open(&ModernDat::Portal.in_dir(&base)).unwrap();
+        w.save(PALETTE, b"colors", 1, 5, 1).unwrap();
+    }
+    let store = Arc::new(RetailDatStore::open_dir(&base).unwrap());
+    let dir = OverlayDir::new(&root.join("overlay")).unwrap();
+    write_overlay(&store, &dir, "w");
+    {
+        let portal = store.portal();
+        let at = dir.container(ModernDat::Portal);
+        let mut w =
+            OverlayWriter::open_or_create(&at, portal, "client_portal.dat", "w", 1).unwrap();
+        w.tombstone(PALETTE, 0, 11).unwrap();
+        w.flush(1).unwrap();
+    }
+    let laid = RetailDatStore::clone(&store).with_overlay(&dir, Some("w"));
+    let world = Arc::new(laid.unwrap());
+    let interface = world.interface_files();
+
+    assert_eq!(interface.read(DELETED).unwrap(), b"doomed");
+    assert_eq!(interface.read_portal(DELETED).unwrap(), b"doomed");
+    assert!(interface.exists(DELETED));
+    assert_eq!(
+        interface.ids_of(DbType::RenderSurface),
+        vec![KEPT, REPLACED, DELETED, ADDED]
+    );
+    // A picture the world has is the world's, as it is in the world.
+    assert_eq!(interface.read(REPLACED).unwrap(), b"new");
+    assert_eq!(interface.read(ADDED).unwrap(), b"added");
+    assert_eq!(interface.read(KEPT).unwrap(), b"kept");
+    // Only what the screens are made of comes back, and only for the interface.
+    assert!(!interface.exists(PALETTE) && interface.read(PALETTE).is_err());
+    assert!(!world.exists(DELETED) && world.read(DELETED).is_err());
+
+    // With no overlay the interface reads the store itself.
+    assert!(Arc::ptr_eq(&store.interface_files(), &store));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// An id table of `id` holding `entries`, each named by its number.
+fn id_table(id: DataId, entries: &[(u32, u32)]) -> Vec<u8> {
+    let count = u8::try_from(entries.len()).unwrap();
+    let mut b = id.0.to_le_bytes().to_vec();
+    for _ in 0..2 {
+        b.extend([1, count]);
+        for (key, value) in entries {
+            b.extend(key.to_le_bytes());
+            b.extend(value.to_le_bytes());
+        }
+        b.extend([1, count]);
+        for (key, value) in entries {
+            b.extend(key.to_le_bytes());
+            b.push(4);
+            b.extend(value.to_be_bytes());
+        }
+    }
+    b
+}
+
+/// Behaviour: presentation.era.a-picture-a-world-took-away-is-still-drawn-by-the-interface
+#[test]
+fn the_interface_reads_a_worlds_id_table_with_the_entries_it_lacks() {
+    const TABLE: DataId = DataId(0x2500_0004);
+    const GONE: DataId = DataId(0x2500_0005);
+    const OPTIONS: DataId = DataId(0x7800_0000);
+    let root = scratch("id-table");
+    let base = root.join("base");
+    base_set(&base);
+    let installed = id_table(TABLE, &[(1, 0x10), (2, 0x20), (3, 0x30)]);
+    let gone = id_table(GONE, &[(1, 0x50)]);
+    {
+        let mut w = DatWriter::open(&ModernDat::Portal.in_dir(&base)).unwrap();
+        w.save(TABLE, &installed, 1, 5, 1).unwrap();
+        w.save(GONE, &gone, 1, 5, 1).unwrap();
+        w.save(OPTIONS, b"captions", 1, 5, 1).unwrap();
+    }
+    let store = Arc::new(RetailDatStore::open_dir(&base).unwrap());
+    let dir = OverlayDir::new(&root.join("overlay")).unwrap();
+    write_overlay(&store, &dir, "w");
+    let worlds = id_table(TABLE, &[(2, 0x21), (9, 0x90)]);
+    {
+        let portal = store.portal();
+        let at = dir.container(ModernDat::Portal);
+        let mut w =
+            OverlayWriter::open_or_create(&at, portal, "client_portal.dat", "w", 1).unwrap();
+        w.save(portal, TABLE, &worlds, 1, 11, 1).unwrap();
+        w.tombstone(GONE, 0, 11).unwrap();
+        w.tombstone(OPTIONS, 0, 11).unwrap();
+        w.flush(1).unwrap();
+    }
+    let laid = RetailDatStore::clone(&store).with_overlay(&dir, Some("w"));
+    let world = Arc::new(laid.unwrap());
+    let interface = world.interface_files();
+
+    // The world's entries are its own, and the two it lacks follow them.
+    assert_eq!(
+        interface.read_portal(TABLE).unwrap(),
+        id_table(TABLE, &[(2, 0x21), (9, 0x90), (1, 0x10), (3, 0x30)])
+    );
+    assert_eq!(interface.read_portal(GONE).unwrap(), gone);
+    // What the option pages say of their options comes back too.
+    assert_eq!(interface.read_portal(OPTIONS).unwrap(), b"captions");
+    // The world itself has only what it was given.
+    assert_eq!(world.read_portal(TABLE).unwrap(), worlds);
+    assert!(world.read_portal(GONE).is_err() && world.read_portal(OPTIONS).is_err());
+    assert_eq!(
+        store.interface_files().read_portal(TABLE).unwrap(),
+        installed
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 

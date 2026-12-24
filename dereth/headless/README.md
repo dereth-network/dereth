@@ -11,6 +11,12 @@ dereth-headless --daemon --connect <host:port> --account <name> --password-file 
 
 `dereth-headless --help` lists every switch and script command.
 
+For a world between eras, pass the server's profile and switches together.
+For example, `--era launch --era-features spell_tabs=true,trade=false` turns
+spell tabs on and leaves secure trade off. The launcher's `version:hex`
+bitfield also works. The script command `era` prints the profile and every
+system as the game view sees it. Omitted switches follow the profile.
+
 ## A script
 
 One command per line; `#` starts a comment.

@@ -1,50 +1,45 @@
 // Ported from ACE (ACEmulator), AGPL-3.0: Source/ACE.Entity/Enum/Properties/PropertyDataId.cs
 
+use super::EnumNames;
 use crate::enums::*;
 
-/// `System.Enum.GetName(typeof(E), value)` with ACE's `uint` argument.
-fn name<E: AceEnum>(value: u32) -> Option<String> {
-    get_name::<E>(i64::from(value)).map(str::to_owned)
-}
-
 impl PropertyDataId {
-    /// The name of `value` in the enum this property holds, for display.
+    /// The enum this property's values are of, as ACE names them for display.
     // ACE: PropertyDataIdExtensions.GetValueEnumName
-    pub fn get_value_enum_name(self, value: u32) -> Option<String> {
-        match self {
+    #[must_use]
+    pub fn value_enum(self) -> Option<EnumNames> {
+        Some(match self {
             PropertyDataId::ActivationAnimation
             | PropertyDataId::InitMotion
             | PropertyDataId::UseTargetAnimation
             | PropertyDataId::UseTargetFailureAnimation
             | PropertyDataId::UseTargetSuccessAnimation
-            | PropertyDataId::UseUserAnimation => return name::<MotionCommand>(value),
+            | PropertyDataId::UseUserAnimation => EnumNames::of::<MotionCommand>(),
             PropertyDataId::PhysicsScript | PropertyDataId::RestrictionEffect => {
-                return name::<PlayScript>(value)
+                EnumNames::of::<PlayScript>()
             }
-            PropertyDataId::ActivationSound | PropertyDataId::UseSound => {
-                return name::<Sound>(value)
-            }
-            PropertyDataId::WieldedTreasureType
-            | PropertyDataId::DeathTreasureType
-            | PropertyDataId::InventoryTreasureType
-            | PropertyDataId::ShopTreasureType => {
-                // ACE source has `// todo` then `break` here: these fall through to `return null`.
-            }
+            PropertyDataId::ActivationSound | PropertyDataId::UseSound => EnumNames::of::<Sound>(),
             PropertyDataId::Spell
             | PropertyDataId::DeathSpell
             | PropertyDataId::ProcSpell
             | PropertyDataId::RedSurgeSpell
             | PropertyDataId::BlueSurgeSpell
-            | PropertyDataId::YellowSurgeSpell => return name::<SpellId>(value),
+            | PropertyDataId::YellowSurgeSpell => EnumNames::of::<SpellId>(),
             PropertyDataId::ItemSkillLimit | PropertyDataId::ItemSpecializedOnly => {
-                return name::<Skill>(value)
+                EnumNames::of::<Skill>()
             }
-            PropertyDataId::PCAPRecordedParentLocation => return name::<ParentLocation>(value),
-            PropertyDataId::PCAPRecordedDefaultScript => return name::<MotionCommand>(value),
-            _ => {}
-        }
+            PropertyDataId::PCAPRecordedParentLocation => EnumNames::of::<ParentLocation>(),
+            PropertyDataId::PCAPRecordedDefaultScript => EnumNames::of::<MotionCommand>(),
+            // The treasure types too: ACE's source has `// todo` for them.
+            _ => return None,
+        })
+    }
 
-        None
+    /// The name of `value` in the enum this property holds, for display.
+    // ACE: PropertyDataIdExtensions.GetValueEnumName
+    pub fn get_value_enum_name(self, value: u32) -> Option<String> {
+        // `System.Enum.GetName(typeof(E), value)` with ACE's `uint` argument.
+        self.value_enum()?.name(i64::from(value)).map(str::to_owned)
     }
 
     // ACE: PropertyDataIdExtensions.IsHexData

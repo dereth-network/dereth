@@ -171,6 +171,8 @@ pub struct EraRules {
     pub property_defaults: &'static [(&'static str, bool)],
     /// The same for the server's integer properties.
     pub long_property_defaults: &'static [(&'static str, i64)],
+    /// The same for the server's decimal properties.
+    pub double_property_defaults: &'static [(&'static str, f64)],
     /// The same for the server's text properties.
     pub string_property_defaults: &'static [(&'static str, &'static str)],
     /// The combat, death and experience formulas of the era.
@@ -180,6 +182,12 @@ pub struct EraRules {
     /// A first login opens this letter (a weenie class id the starter gear gives) rather than
     /// showing the training halls' welcome popup; `None`: the popup.
     pub welcome_letter: Option<u32>,
+    /// Creature death drops limited to one award of each class over the life of the shard.
+    pub one_time_drops: &'static [u32],
+    /// The classes a rare of each named tier is picked from, in place of the server's own list.
+    pub rares: &'static [(u8, &'static [u32])],
+    /// Starting items supplied by this world for individual skills and heritages.
+    pub starter_items: &'static [crate::world_rules::StarterGrant],
     /// Which loot tables and mutation scripts random loot is made with.
     pub loot_rules: LootRules,
     /// How the era's game time starts.
@@ -259,8 +267,6 @@ pub struct EraFormulas {
     /// With [`Self::older_melee_damage`], dagger damage takes Coordination (from March 2000).
     /// Without it daggers take Strength, as every other melee weapon does.
     pub daggers_use_coordination: bool,
-    /// A creature's war-magic projectiles do half their damage.
-    pub creature_projectiles_halved: bool,
     /// A weapon's hit on a creature leaves out the creature's innate resistances: they are for
     /// magic, and its armor says what a weapon does to it. Protections and vulnerabilities on it
     /// still count.
@@ -278,6 +284,9 @@ pub struct EraFormulas {
     /// every death loses half the coins carried and `max(level / divisor, 1)` items, 0 to 2 more
     /// above level 10, wielded items among them.
     pub death_loss_exemptions: bool,
+    /// Before January 2000 an item that always drops takes one of the ordinary death losses.
+    /// It still drops when there are no ordinary losses left.
+    pub slippery_items_count_toward_loss: bool,
     /// The most player corpses a character can have in the world: one more makes the oldest
     /// decay at once and leave its items on the ground. `None`: no limit but ACE's per-landblock
     /// one.
@@ -294,9 +303,11 @@ pub struct EraFormulas {
     /// the cap who spends its unassigned experience earns again. `None`: nothing arrives past the
     /// level cap's experience.
     pub total_xp_cap: Option<i64>,
-    /// A missile loses attack skill as its target nears the limit of the weapon's reach, measured
-    /// when it leaves the weapon.
-    pub long_range_missile_penalty: bool,
+    /// The most credits the character can have in specialized skills,
+    /// including what it cost to train them.
+    pub specialization_credit_limit: i32,
+    /// What a missile loses of its attack skill to a far target, measured when it leaves the weapon.
+    pub long_range_missile_penalty: LongRangePenalty,
     /// A thrown weapon has no flight speed of its own: speed and reach come from the thrower's
     /// Strength and the weapon's weight.
     pub thrown_reach_by_strength: bool,
@@ -312,10 +323,72 @@ pub struct EraFormulas {
     /// The spell fixes shipped by February 2000, over the 1999 spell table: longer enchantments by
     /// level, shorter drains and harms, costlier portal spells and a resistable Imperil.
     pub early_2000_spell_fixes: bool,
+    /// How often a projectile spell lands a critical hit, what one adds, and how far a caster's
+    /// imbue raises them, where [`EraFeatures`]' `war_and_life_projectile_criticals` is on.
+    pub magic_criticals: MagicCriticals,
+    /// The skill bonus on a projectile spell is a share of the damage rolled (September 2002's
+    /// letter). Without it, of the spell's least damage, as ACE.
+    pub skill_bonus_of_damage_rolled: bool,
+    /// Streaks are cast with no wind-up whatever the spell table says, as from January 2003. A later
+    /// table (January 2004's on) says so itself.
+    pub streaks_skip_windup: bool,
+    /// Natural resistances also reduce the damage of Hollow weapons, as in April and May 2002, the
+    /// first two months they were in the game.
+    pub natural_resistances_resist_hollow: bool,
+    /// Endurance's drain resistance covers health drains only, as it did before June 2003.
+    pub drain_resistance_is_for_health: bool,
+    /// Tinkering has the smaller effects it began with in July 2002; October 2002 raised them.
+    pub first_tinkering_effects: bool,
+    /// What a bag of moonstone adds to an item's maximum mana: 100 at first, 250 from August 2003 and
+    /// 500 from May 2011.
+    pub moonstone_mana: i32,
     /// A target's resistance to a drain counts after the spell's cap, on what is taken and on what
     /// is given back, both cut down to whole points. Without it the resistance lowers the share
     /// first, as in ACE, so a resistant target with a large pool still gives the whole cap.
     pub drain_resistance_after_cap: bool,
+    /// What a player's health comes back at, in hundredths of the usual rate. November 2001
+    /// "roughly tripled" it.
+    pub health_regeneration_percent: i32,
+    /// The same for a player's stamina, which November 2001 raised "slightly".
+    pub stamina_regeneration_percent: i32,
+    /// Someone who takes gifts keeps an item they have no answer for, as before November 2001.
+    /// Without it the item stays with the player.
+    pub people_keep_unwanted_items: bool,
+    /// A thrown weapon and a shield can't be held together, as before December 2001.
+    pub thrown_weapons_exclude_shields: bool,
+    /// Nine fellows who share evenly get 30% each, as from November 2001 to February 2002. Without
+    /// it, 31%.
+    pub nine_fellows_share_thirty: bool,
+    /// A slayer weapon adds nothing to a projectile spell, as before August 2002.
+    pub spells_miss_slayer_bonus: bool,
+    /// Fellows share experience over a long way and from dungeon to dungeon, as before January 2004:
+    /// all of it to 8 map units, half at 48. Without it all of it to 2.5 and none from 5, and none
+    /// between indoors and outdoors or between two dungeons.
+    pub fellowship_shares_far: bool,
+    /// What a fellow is given for a trophy or a quest is shared by distance like any other experience,
+    /// as before February 2004.
+    pub fellowship_rewards_by_distance: bool,
+    /// A vassal passes up less of what it earns and its patron passes on most of what it receives, as
+    /// before February 2004.
+    pub chain_passup: bool,
+    /// The owner of a mansion can swear to someone else and keep it, as before December 2002.
+    pub mansion_owners_may_swear: bool,
+    /// Endurance can save the stamina of an evade without Melee or Missile Defense trained, as before
+    /// December 2003.
+    pub untrained_evades_save_stamina: bool,
+    /// Banes can raise a piece of armor's protection past 2.0, as before August 2002.
+    pub banes_without_ceiling: bool,
+    /// A spell its target resists still trains its caster's skill, as before March 2000.
+    pub resisted_spells_train: bool,
+    /// The mansion recall reaches no villa, as before June 2003.
+    pub mansion_recall_skips_villas: bool,
+    /// What a missile loses of its attack skill at the fast end of the bar, in hundredths: 40 since
+    /// May 2004, 50 before.
+    pub missile_speed_penalty_percent: i32,
+    /// How long a player killer takes to leave the world.
+    pub pk_logoff: PkLogoff,
+    /// Which ways out a player killer has for 20 seconds after a battle.
+    pub pk_battle_recalls: PkBattleRecalls,
 }
 
 impl EraFormulas {
@@ -341,51 +414,103 @@ impl EraFormulas {
         older_melee_damage: false,
         physical_hits_skip_innate_resistance: false,
         kill_xp_from_level: false,
-        creature_projectiles_halved: false,
         shields_without_skill: false,
         daggers_use_coordination: true,
         death_items_level_divisor: 20,
         death_loss_exemptions: true,
+        slippery_items_count_toward_loss: false,
         player_corpse_limit: None,
         monster_corpses: MonsterCorpses::LootDecaysWithCorpse,
         empty_corpses_rot_early: true,
         unassigned_xp_cap: None,
         total_xp_cap: None,
-        long_range_missile_penalty: false,
+        specialization_credit_limit: 70,
+        long_range_missile_penalty: LongRangePenalty::None,
         thrown_reach_by_strength: false,
         missile_flight_by_distance: false,
         missile_stamina_by_weapon: false,
         missile_scatter: false,
         early_2000_spell_fixes: false,
+        magic_criticals: MagicCriticals::EndOfRetail,
+        skill_bonus_of_damage_rolled: false,
+        streaks_skip_windup: false,
+        natural_resistances_resist_hollow: false,
+        drain_resistance_is_for_health: false,
+        first_tinkering_effects: false,
+        moonstone_mana: 500,
         // DIVERGE: V-drain-resistance-after-cap, as the end of retail's sessions show.
         drain_resistance_after_cap: true,
+        health_regeneration_percent: 100,
+        stamina_regeneration_percent: 100,
+        people_keep_unwanted_items: false,
+        thrown_weapons_exclude_shields: false,
+        nine_fellows_share_thirty: false,
+        spells_miss_slayer_bonus: false,
+        fellowship_shares_far: false,
+        fellowship_rewards_by_distance: false,
+        chain_passup: false,
+        mansion_owners_may_swear: false,
+        untrained_evades_save_stamina: false,
+        banes_without_ceiling: false,
+        resisted_spells_train: false,
+        mansion_recall_skips_villas: false,
+        missile_speed_penalty_percent: 40,
+        pk_logoff: PkLogoff::DelayedAfterBattle,
+        pk_battle_recalls: PkBattleRecalls::Blocked,
     };
 
-    /// February 2005, as ClassicACE plays it.
+    /// February 2005, as ClassicACE plays it but for what period sources say otherwise.
     pub const INFILTRATION: Self = Self {
         vitae: EraId::Infiltration.vitae_recovery(),
         multiplicative_weapon_speed: true,
         older_melee_damage: true,
         physical_hits_skip_innate_resistance: false,
         kill_xp_from_level: false,
-        creature_projectiles_halved: true,
         shields_without_skill: true,
         daggers_use_coordination: true,
         death_items_level_divisor: 10,
         death_loss_exemptions: true,
+        slippery_items_count_toward_loss: false,
         player_corpse_limit: None,
         monster_corpses: MonsterCorpses::LootDecaysWithCorpse,
         empty_corpses_rot_early: true,
         // Total and unassigned experience were 32-bit counts.
         unassigned_xp_cap: Some(u32::MAX as i64),
         total_xp_cap: Some(u32::MAX as i64),
-        long_range_missile_penalty: false,
+        specialization_credit_limit: 64,
+        // April 2003's; no later note takes it away.
+        long_range_missile_penalty: LongRangePenalty::Reduced,
         thrown_reach_by_strength: false,
         missile_flight_by_distance: false,
         missile_stamina_by_weapon: false,
         missile_scatter: false,
         early_2000_spell_fixes: false,
+        // July 2004's; no later note changes them.
+        magic_criticals: MagicCriticals::EndOfRetail,
+        skill_bonus_of_damage_rolled: true,
+        streaks_skip_windup: false,
+        natural_resistances_resist_hollow: false,
+        drain_resistance_is_for_health: false,
+        first_tinkering_effects: false,
+        moonstone_mana: 500,
         drain_resistance_after_cap: false,
+        health_regeneration_percent: 100,
+        stamina_regeneration_percent: 100,
+        people_keep_unwanted_items: false,
+        thrown_weapons_exclude_shields: false,
+        nine_fellows_share_thirty: false,
+        spells_miss_slayer_bonus: false,
+        fellowship_shares_far: false,
+        fellowship_rewards_by_distance: false,
+        chain_passup: false,
+        mansion_owners_may_swear: false,
+        untrained_evades_save_stamina: false,
+        banes_without_ceiling: false,
+        resisted_spells_train: false,
+        mansion_recall_skips_villas: false,
+        missile_speed_penalty_percent: 40,
+        pk_logoff: PkLogoff::DelayedAfterBattle,
+        pk_battle_recalls: PkBattleRecalls::Blocked,
     };
 
     /// November 1999. Every rule is named here, none taken from a later table. Where no period
@@ -400,18 +525,20 @@ impl EraFormulas {
         daggers_use_coordination: false,
         physical_hits_skip_innate_resistance: true,
         kill_xp_from_level: true,
-        creature_projectiles_halved: false,
         shields_without_skill: true,
         death_items_level_divisor: 10,
         death_loss_exemptions: false,
+        slippery_items_count_toward_loss: true,
         // "You can only have two corpses in the world at a time" (May 2000, as the standing rule).
         player_corpse_limit: Some(2),
         monster_corpses: MonsterCorpses::NinetySecondsLootLeftBehind,
         empty_corpses_rot_early: false,
         unassigned_xp_cap: Some(u32::MAX as i64),
         total_xp_cap: Some(u32::MAX as i64),
+        // Applies when the world first enables skill alteration.
+        specialization_credit_limit: 50,
         // ac1999's reconstruction: a period endpoint and its own curve.
-        long_range_missile_penalty: true,
+        long_range_missile_penalty: LongRangePenalty::HalfAtReach,
         // ac1999's fit to the anchors of a period guide.
         thrown_reach_by_strength: true,
         // An emulator's numbers, as ac1999 plays them; no period source gives them.
@@ -423,20 +550,97 @@ impl EraFormulas {
         missile_scatter: true,
         // ac1999's dat migrations, as rules.
         early_2000_spell_fixes: true,
+        // These two apply once a world turns their systems on: August 2002's, the first there were.
+        magic_criticals: MagicCriticals::TwoPercent,
+        skill_bonus_of_damage_rolled: true,
+        streaks_skip_windup: false,
+        natural_resistances_resist_hollow: false,
+        drain_resistance_is_for_health: false,
+        first_tinkering_effects: false,
+        moonstone_mana: 500,
         drain_resistance_after_cap: false,
+        health_regeneration_percent: 100,
+        stamina_regeneration_percent: 100,
+        people_keep_unwanted_items: false,
+        thrown_weapons_exclude_shields: false,
+        nine_fellows_share_thirty: false,
+        spells_miss_slayer_bonus: false,
+        fellowship_shares_far: false,
+        fellowship_rewards_by_distance: false,
+        chain_passup: false,
+        mansion_owners_may_swear: false,
+        untrained_evades_save_stamina: false,
+        banes_without_ceiling: false,
+        resisted_spells_train: false,
+        mansion_recall_skips_villas: false,
+        missile_speed_penalty_percent: 40,
+        pk_logoff: PkLogoff::DelayedAfterBattle,
+        pk_battle_recalls: PkBattleRecalls::Blocked,
     };
+}
+
+/// What a missile loses of its attack skill to a far target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LongRangePenalty {
+    /// Nothing, as ACE.
+    None,
+    /// Launch's: half of it at the limit of the weapon's reach.
+    HalfAtReach,
+    /// April 2003's: none to half the outdoor radar's range, then more with every meter, to a fifth
+    /// at the furthest any missile goes.
+    Reduced,
+}
+
+/// How long a player killer takes to leave the world.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PkLogoff {
+    /// October 2002's, as ACE: 20 seconds more within two minutes of a battle.
+    DelayedAfterBattle,
+    /// August and September 2002's: 20 seconds more, always.
+    AlwaysDelayed,
+    /// As anyone does, before August 2002.
+    Undelayed,
+}
+
+/// The ways out a player killer has soon after a battle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PkBattleRecalls {
+    /// June 2003's, as ACE: no portal, recall spell or recall command.
+    Blocked,
+    /// October 2002's: the recall commands, but no portal or recall spell.
+    CommandsOpen,
+    /// All of them, before October 2002.
+    Open,
+}
+
+/// A projectile spell's critical hits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MagicCriticals {
+    /// July 2004's, as ACE: 5 hits in 100, each adding half the spell's most damage (against
+    /// another player, half its least), and the imbues at their full strength.
+    EndOfRetail,
+    /// August 2002's: 2 hits in 100, each adding half the spell's least damage. Critical Strike
+    /// raises the chance to 25% at most and Crippling Blow doubles what a hit adds; a caster's
+    /// imbue grows from 150 base skill to 400.
+    TwoPercent,
+    /// November 2002's: August's, with 5 hits in 100.
+    FivePercent,
 }
 
 /// How long a monster's corpse lies, how long it is its killer's, and what becomes of the loot
 /// left on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MonsterCorpses {
-    /// ACE's (November 2002 on): the corpse's own rot time, five minutes unless the content gives
-    /// another, its killer's until half of it is left, and the loot left on it decays with it.
+    /// The corpse uses its own rot time and ACE's lock. Unclaimed loot decays with it.
     LootDecaysWithCorpse,
-    /// Before June 2000: 90 seconds, its killer's for the first 15, after which the corpse decays
-    /// and leaves its unclaimed loot on the ground.
+    /// Before June 2000 the killer gets the first 15 seconds. Loot drops at 90 seconds.
     NinetySecondsLootLeftBehind,
+    /// June 2000 doubles the lock. Loot still drops at 90 seconds.
+    NinetySecondsLockedThirty,
+    /// November 2002 keeps the lock. Unclaimed loot decays with the corpse at five minutes.
+    FiveMinutesLockedThirty,
+    /// January 2003 raises the lock to 90 seconds.
+    FiveMinutesLockedNinety,
 }
 
 impl MonsterCorpses {
@@ -445,14 +649,18 @@ impl MonsterCorpses {
     pub const fn seconds(self) -> Option<f64> {
         match self {
             Self::LootDecaysWithCorpse => None,
-            Self::NinetySecondsLootLeftBehind => Some(90.0),
+            Self::NinetySecondsLootLeftBehind | Self::NinetySecondsLockedThirty => Some(90.0),
+            Self::FiveMinutesLockedThirty | Self::FiveMinutesLockedNinety => Some(300.0),
         }
     }
 
     /// Whether the loot left on a decayed monster corpse stays on the ground.
     #[must_use]
     pub const fn loot_left_behind(self) -> bool {
-        matches!(self, Self::NinetySecondsLootLeftBehind)
+        matches!(
+            self,
+            Self::NinetySecondsLootLeftBehind | Self::NinetySecondsLockedThirty
+        )
     }
 
     /// The rot time left below which anyone may loot a monster corpse; `None`: ACE's half life.
@@ -461,6 +669,9 @@ impl MonsterCorpses {
         match self {
             Self::LootDecaysWithCorpse => None,
             Self::NinetySecondsLootLeftBehind => Some(90.0 - 15.0),
+            Self::NinetySecondsLockedThirty => Some(90.0 - 30.0),
+            Self::FiveMinutesLockedThirty => Some(300.0 - 30.0),
+            Self::FiveMinutesLockedNinety => Some(300.0 - 90.0),
         }
     }
 }
@@ -512,10 +723,14 @@ pub static EOR: EraRules = EraRules {
     names_own_places: false,
     property_defaults: &[],
     long_property_defaults: &[],
+    double_property_defaults: &[],
     string_property_defaults: &[],
     formulas: EraFormulas::END_OF_RETAIL,
     starter_gear: StarterGearSet::EndOfRetail,
     welcome_letter: None,
+    one_time_drops: &[],
+    rares: &[],
+    starter_items: &[],
     loot_rules: LootRules::EndOfRetail,
     calendar: Calendar::SinceRetailClosed,
 };
@@ -600,11 +815,15 @@ pub static INFILTRATION: EraRules = EraRules {
     names_own_places: true,
     property_defaults: &INFILTRATION_PROPERTY_DEFAULTS,
     long_property_defaults: &[],
+    double_property_defaults: &[],
     string_property_defaults: &[],
     formulas: EraFormulas::INFILTRATION,
     starter_gear: StarterGearSet::Infiltration,
     // The Welcome Letter.
     welcome_letter: Some(1077),
+    one_time_drops: &[],
+    rares: &[],
+    starter_items: &[],
     loot_rules: LootRules::Infiltration,
     calendar: Calendar::SinceRetailClosed,
 };
@@ -627,14 +846,17 @@ pub static LAUNCH: EraRules = EraRules {
     names_own_places: true,
     // DIVERGE: V506 an item's only requirements in 1999 are the gates on its magic.
     property_defaults: &[("use_wield_requirements", false)],
-    // DIVERGE: V496 five characters an account until later years gave more.
-    long_property_defaults: &[("max_chars_per_account", 5)],
+    long_property_defaults: &[],
+    double_property_defaults: &[],
     // DIVERGE: V499 no greeter to send a new character to.
     string_property_defaults: &[("popup_welcome", "")],
     formulas: EraFormulas::LAUNCH,
     starter_gear: StarterGearSet::Launch,
     // The Welcome Letter, in the pack from release.
     welcome_letter: Some(1077),
+    one_time_drops: &[],
+    rares: &[],
+    starter_items: &[],
     loot_rules: LootRules::Ac1999,
     calendar: Calendar::SinceRetailClosed,
 };
@@ -660,11 +882,15 @@ pub static NEW_DERETH: EraRules = EraRules {
     names_own_places: false,
     property_defaults: &[],
     long_property_defaults: &[],
+    double_property_defaults: &[],
     // DIVERGE: V570 no Training Academy, so no greeter to send a new character to.
     string_property_defaults: &[("popup_welcome", "")],
     formulas: EraFormulas::END_OF_RETAIL,
     starter_gear: StarterGearSet::EndOfRetail,
     welcome_letter: None,
+    one_time_drops: &[],
+    rares: &[],
+    starter_items: &[],
     loot_rules: LootRules::EndOfRetail,
     // DIVERGE: V568 the world's launch is the first day of Leafcull, 498 P.Y.
     calendar: Calendar::FromLaunch {
@@ -718,7 +944,7 @@ pub struct EraConfiguration {
     /// ([`EraId::expected_dats`]). The server logs the files it found either way.
     #[serde(rename = "AnyDatFiles")]
     pub any_dat_files: bool,
-    /// The characters an account may hold, over the era's own number.
+    /// The characters an account may hold, over ACE's 11.
     #[serde(rename = "MaxCharactersPerAccount")]
     pub max_characters_per_account: Option<u32>,
     /// The moment the world launched, in UTC (`2026-12-01T00:00:00Z`), for an era whose calendar
@@ -963,23 +1189,48 @@ mod tests {
     fn launch_disables_later_original_school_magic_bonuses_independently_of_monster_scaling() {
         assert!(!LAUNCH.features.war_and_life_projectile_criticals);
         assert!(!LAUNCH.features.war_magic_skill_damage_bonus);
-        assert!(!LAUNCH.formulas.creature_projectiles_halved);
         for rules in [&EOR, &INFILTRATION] {
             assert!(rules.features.war_and_life_projectile_criticals);
             assert!(rules.features.war_magic_skill_damage_bonus);
         }
-        assert!(!EOR.formulas.creature_projectiles_halved);
-        assert!(INFILTRATION.formulas.creature_projectiles_halved);
     }
 
-    /// Divergence: V511, V512, V513, V514
-    /// The rules taken from ac1999 are Launch's alone.
+    /// Divergence: V511
+    /// Launch's far shots lose up to half their skill, February 2005's a fifth, the end of
+    /// retail's nothing.
     #[test]
-    fn only_launch_plays_the_long_range_penalty_and_the_early_spell_fixes() {
-        assert!(LAUNCH.formulas.long_range_missile_penalty);
+    fn the_long_range_penalty_is_reduced_by_february_2005_and_gone_at_the_end_of_retail() {
+        for (rules, penalty) in [
+            (&LAUNCH, LongRangePenalty::HalfAtReach),
+            (&INFILTRATION, LongRangePenalty::Reduced),
+            (&EOR, LongRangePenalty::None),
+        ] {
+            assert_eq!(rules.formulas.long_range_missile_penalty, penalty);
+        }
+    }
+
+    /// Divergence: V-magic-criticals-by-month, V-skill-bonus-of-damage-rolled
+    /// A Launch world that turns magic criticals on starts with August 2002's; February 2005 plays
+    /// July 2004's, which are ACE's. The skill bonus is of the damage rolled in both.
+    #[test]
+    fn launch_has_the_first_magic_criticals_and_february_2005_the_last() {
+        for (rules, criticals, rolled) in [
+            (&LAUNCH, MagicCriticals::TwoPercent, true),
+            (&INFILTRATION, MagicCriticals::EndOfRetail, true),
+            (&EOR, MagicCriticals::EndOfRetail, false),
+        ] {
+            assert_eq!(rules.formulas.magic_criticals, criticals);
+            assert_eq!(rules.formulas.skill_bonus_of_damage_rolled, rolled);
+            assert!(!rules.formulas.streaks_skip_windup);
+        }
+    }
+
+    /// Divergence: V512, V513, V514
+    /// The spell fixes taken from ac1999 are Launch's alone.
+    #[test]
+    fn only_launch_plays_the_early_spell_fixes() {
         assert!(LAUNCH.formulas.early_2000_spell_fixes);
         for rules in [&EOR, &INFILTRATION] {
-            assert!(!rules.formulas.long_range_missile_penalty);
             assert!(!rules.formulas.early_2000_spell_fixes);
         }
     }
@@ -1132,6 +1383,7 @@ mod tests {
         assert!(f.older_melee_damage && !f.daggers_use_coordination);
         assert_eq!(f.death_items_level_divisor, 10);
         assert!(!f.death_loss_exemptions);
+        assert!(f.slippery_items_count_toward_loss);
         assert_eq!(f.player_corpse_limit, Some(2));
         assert_eq!(f.monster_corpses.seconds(), Some(90.0));
         assert!(f.monster_corpses.loot_left_behind());
@@ -1142,13 +1394,10 @@ mod tests {
             f.multiplicative_weapon_speed,
             eor.multiplicative_weapon_speed
         );
-        assert_eq!(
-            f.creature_projectiles_halved,
-            eor.creature_projectiles_halved
-        );
         for later in [eor, EraFormulas::INFILTRATION] {
             assert!(later.daggers_use_coordination);
             assert!(later.death_loss_exemptions && later.empty_corpses_rot_early);
+            assert!(!later.slippery_items_count_toward_loss);
             assert_eq!(later.player_corpse_limit, None);
             assert_eq!(later.monster_corpses, MonsterCorpses::LootDecaysWithCorpse);
             assert_eq!(later.monster_corpses.seconds(), None);
@@ -1183,7 +1432,6 @@ mod tests {
         assert_eq!(LAUNCH.starter_gear, StarterGearSet::Launch);
         assert_eq!(LAUNCH.formulas.vitae, VitaeRecovery::BeforeThroneOfDestiny);
         assert_eq!(LAUNCH.formulas.total_xp_cap, Some(4_294_967_295));
-        assert!(!LAUNCH.formulas.creature_projectiles_halved);
         assert_eq!(LAUNCH.features, EraFeatures::LAUNCH);
         assert_eq!(later_actions(EOR.features), [true; 7]);
         // February 2005 has no gems, which came in July 2005, nor arena recalls, January 2006.

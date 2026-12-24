@@ -188,7 +188,12 @@ impl CreatureBodyPart {
         let mut effective_rl = (resistance + f64::from(armor_bane)) as f32;
 
         // resistance clamp
-        effective_rl = math_clamp_f32(effective_rl, -2.0, 2.0);
+        // DIVERGE: V-early-banes-without-ceiling, only the floor before August 2002.
+        effective_rl = if w.era.formulas.banes_without_ceiling {
+            effective_rl.max(-2.0)
+        } else {
+            math_clamp_f32(effective_rl, -2.0, 2.0)
+        };
 
         // TODO: could brittlemail / lures send a piece of armor or clothing's AL into the negatives?
         //if (effectiveAL < 0 && effectiveRL != 0)

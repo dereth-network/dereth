@@ -358,8 +358,7 @@ pub fn has_permission(w: &mut World, this: ObjectGuid, player: ObjectGuid) -> bo
         let o = obj(w, this);
         (o.time_to_rot(), o.corpse_generated_rare())
     };
-    // DIVERGE: an era's monster corpse lock (`EraFormulas::monster_corpses`, V476): the first 15
-    // of a 90-second corpse's seconds before June 2000.
+    // DIVERGE: early worlds reserve monster loot for 15, 30 or 90 seconds (V476).
     let open_below = w
         .era
         .formulas
@@ -760,8 +759,8 @@ fn loot_generation_factory_try_create_rare(w: &mut World, luck: i32) -> Option<O
 }
 
 /// `LootGenerationFactory.GetRareTier(wcid)` (4.10).
-fn loot_generation_factory_get_rare_tier(_w: &World, wcid: u32) -> i32 {
-    crate::factories::loot_generation_factory_rare::get_rare_tier(wcid)
+fn loot_generation_factory_get_rare_tier(w: &World, wcid: u32) -> i32 {
+    crate::factories::loot_generation_factory_rare::get_rare_tier(w, wcid)
 }
 
 /// `LootGenerationFactory.RareChances.TryGetValue(tier, out var chance)` (4.10).

@@ -830,6 +830,90 @@ fn a_player_hidden_while_he_waits_for_his_cells_stays_unseen_until_he_fades_in()
     );
 }
 
+/// The retail store, its human script table numbered as the files before May 2006 number it: no
+/// row 30, and every later row one lower.
+fn store_with_the_older_scripts(dir: &std::path::Path) -> dereth_dat::RetailDatStore {
+    use dereth_dat::overlay::{Layer, OverlayWriter};
+    use dereth_primitives::DataId;
+
+    let retail = dereth_dat::testing::open_store_or_fail();
+    let id = DataId(HUMAN_SCRIPTS);
+    let later = retail.portal().read(id).expect("the human script table");
+    let word = |at: usize| u32::from_le_bytes(later[at..at + 4].try_into().expect("a word"));
+    let (mut rows, mut at, mut count) = (Vec::new(), 8, 0u32);
+    for _ in 0..word(4) {
+        let end = at + 8 + 8 * word(at + 4) as usize;
+        let number = word(at);
+        if number != 30 {
+            rows.extend((number - u32::from(number > 30)).to_le_bytes());
+            rows.extend(&later[at + 4..end]);
+            count += 1;
+        }
+        at = end;
+    }
+    let older = [&later[..4], &count.to_le_bytes(), rows.as_slice()].concat();
+
+    let path = dir.join("overlay_portal.dat");
+    let mut w = OverlayWriter::open_or_create(
+        &path,
+        retail.portal(),
+        "client_portal.dat",
+        "older scripts",
+        1,
+    )
+    .expect("an overlay");
+    w.save(retail.portal(), id, &older, 1, 2073, 1)
+        .expect("the table");
+    w.flush(1).expect("flushed");
+    drop(w);
+    let overlay = dereth_dat::DatFile::open(&path).expect("it opens");
+    let layer = Layer::over(retail.portal(), overlay, None).expect("over its base");
+    dereth_dat::RetailDatStore::open_with(
+        retail.portal().layered(std::sync::Arc::new(layer)),
+        dereth_dat::DatFile::open(&dereth_dat::testing::dat_file(dereth_dat::ModernDat::Cell))
+            .expect("the cells"),
+        dereth_dat::DatFile::open(&dereth_dat::testing::dat_file(dereth_dat::ModernDat::Local))
+            .expect("the language file"),
+        None,
+    )
+}
+
+/// Behaviour: world.teleport.a-body-hidden-on-the-way-stays-unseen-until-it-fades-in
+///
+/// **A hidden player fades back in whichever way the world's files number their scripts.** Files
+/// from before May 2006 have the hide where later ones have the unhide, so a player unhidden by
+/// the later number there would stay unseen for good.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_hidden_player_fades_in_on_files_with_either_script_numbering() {
+    let scratch = dereth_dat::testing::ScratchDir::new("older-scripts").expect("a folder");
+    let older = store_with_the_older_scripts(scratch.path());
+    for (files, store) in [
+        ("the older numbers", older),
+        (
+            "the later numbers",
+            dereth_dat::testing::open_store_or_fail(),
+        ),
+    ] {
+        let (mut app, mut shell) =
+            logged_in_at(std::sync::Arc::new(store), HOME, Vec3::new(96.0, 96.0, 0.0));
+        let mut see_through_after = |state: u32, stamp: u16| {
+            object_step(&mut app, &mut shell, &state_of(PLAYER, state, stamp));
+            let mut alpha = 0.0;
+            for _ in 0..90 {
+                assert!(app.frame(&mut shell));
+                alpha = body_see_through(&app);
+            }
+            alpha
+        };
+        assert_eq!(see_through_after(HIDDEN_WORD, 1), 1.0, "hidden: {files}");
+        assert_eq!(see_through_after(SHOWN_WORD, 2), 0.0, "shown: {files}");
+    }
+}
+
 /// Behaviour: world.teleport.a-body-hidden-on-the-way-stays-unseen-until-it-fades-in
 ///
 /// **Another body the server hides while it is out of this client's world is unseen once it

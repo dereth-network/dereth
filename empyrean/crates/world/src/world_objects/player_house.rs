@@ -2300,6 +2300,16 @@ pub fn check_house(w: &mut World, this: ObjectGuid) -> bool {
 /// Handles the @hslist \[housetype\] command
 // ACE: Player.HandleActionListAvailable
 pub fn handle_action_list_available(w: &mut World, this: ObjectGuid, house_type: HouseType) {
+    // DIVERGE: a world from before it (`EraFeatures::house_available`) refuses the list (V420).
+    if !crate::world_objects::era_gates::offers(
+        w,
+        this,
+        dereth_rules::gates::Gate::HouseAvailable,
+        "list of houses for sale",
+    ) {
+        return;
+    }
+
     //Console.WriteLine($"{Name}.HandleActionListAvailable({houseType})");
 
     let locations = house_list::get_available_locations(w, house_type);
@@ -2412,12 +2422,12 @@ pub fn handle_action_modify_allegiance_storage_permission(
     this: ObjectGuid,
     add: bool,
 ) {
-    // DIVERGE: allegiance storage goes with apartments (`EraFeatures::apartments`); a world
-    // without them refuses changing it (V420).
+    // DIVERGE: allegiance storage is a system of its own (`EraFeatures::allegiance_storage`); a world
+    // without it refuses changing it (V420).
     if !crate::world_objects::era_gates::has(
         w,
         this,
-        w.era.features.apartments,
+        w.era.features.allegiance_storage,
         "allegiance storage",
     ) {
         return;
@@ -2579,13 +2589,13 @@ pub fn handle_action_do_allegiance_house_action(
         AllegianceHouseAction::GuestClose => {
             handle_action_do_allegiance_house_action_guest_close(w, this, allegiance_house)
         }
-        // DIVERGE: allegiance storage goes with apartments (`EraFeatures::apartments`); a world
-        // without them refuses opening or closing it (V420).
+        // DIVERGE: allegiance storage is a system of its own (`EraFeatures::allegiance_storage`); a world
+        // without it refuses opening or closing it (V420).
         AllegianceHouseAction::StorageOpen | AllegianceHouseAction::StorageClose
             if !crate::world_objects::era_gates::has(
                 w,
                 this,
-                w.era.features.apartments,
+                w.era.features.allegiance_storage,
                 "allegiance storage",
             ) => {}
         AllegianceHouseAction::StorageOpen => {

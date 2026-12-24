@@ -10,10 +10,12 @@ use dereth_primitives::EraFeatures;
 /// A request a world may lack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Gate {
-    /// `@house recall`: to the character's house. The house recalls came with the apartments.
+    /// `@house recall`: to the character's house. It came with the houses.
     HouseRecall,
     /// `@house mansion_recall`: to the allegiance's villa or mansion.
     MansionRecall,
+    /// `@house available`: the houses for sale.
+    HouseAvailable,
     /// `@marketplace`.
     MarketplaceRecall,
     /// `@pkarena`.
@@ -52,7 +54,9 @@ impl Gate {
     #[must_use]
     pub fn available(self, features: &EraFeatures) -> bool {
         match self {
-            Self::HouseRecall | Self::MansionRecall => features.apartments,
+            Self::HouseRecall => features.housing,
+            Self::MansionRecall => features.housing && features.mansion_recall,
+            Self::HouseAvailable => features.housing && features.house_available,
             Self::MarketplaceRecall => features.marketplace_recall,
             Self::PkArenaRecall => features.pk_arena_recalls,
             Self::PklArenaRecall => features.pk_arena_recalls && features.pk_lite,
@@ -91,6 +95,7 @@ mod tests {
         for gate in [
             Gate::HouseRecall,
             Gate::MansionRecall,
+            Gate::HouseAvailable,
             Gate::MarketplaceRecall,
             Gate::PkArenaRecall,
             Gate::PklArenaRecall,
@@ -101,8 +106,9 @@ mod tests {
 
         let houses_only = without(|f| f.apartments = false);
         assert!(houses_only.housing);
-        assert!(!Gate::HouseRecall.available(&houses_only));
-        assert!(!Gate::MansionRecall.available(&houses_only));
+        assert!(Gate::HouseRecall.available(&houses_only));
+        assert!(!Gate::MansionRecall.available(&without(|f| f.mansion_recall = false)));
+        assert!(!Gate::HouseAvailable.available(&without(|f| f.house_available = false)));
 
         assert!(!Gate::MarketplaceRecall.available(&without(|f| f.marketplace_recall = false)));
         assert!(!Gate::LifestoneRecall.available(&without(|f| f.lifestone_recall = false)));

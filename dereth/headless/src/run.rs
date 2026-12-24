@@ -55,6 +55,8 @@ pub struct Options {
     pub classic_dat_dir: Option<PathBuf>,
     /// `--era`: the era the world plays, which by default chooses the set that draws it.
     pub era: Option<dereth_client_sdk::primitives::EraId>,
+    /// `--era-features`: the launcher's bitfield or a list of named switches.
+    pub era_features: Option<String>,
     /// `--world-base`: the set that draws the world, over the era's.
     pub world_base: Option<dereth_client_sdk::primitives::ContainerEra>,
     /// `fixtures/packet-captures/`, the directory `login <session>` resolves a slug in.
@@ -125,6 +127,7 @@ impl Default for Options {
             dat_dir: dereth_client_sdk::runtime::config::default_dat_dir(),
             classic_dat_dir: None,
             era: None,
+            era_features: None,
             world_base: None,
             captures_dir: default_captures_dir(),
             width: 800,
@@ -427,6 +430,10 @@ impl<'a> Run<'a> {
             height: opts.height,
             ..Config::default()
         };
+        if let Some(systems) = &opts.era_features {
+            cfg.apply_args(&["--era-features".into(), systems.clone()])
+                .map_err(|e| RunError::Startup(e.detail))?;
+        }
         if let Some(server) = &opts.connect {
             let (host, port) = server
                 .rsplit_once(':')
@@ -578,7 +585,8 @@ impl<'a> Run<'a> {
                 Command::Formula(spell) => self.formula(*spell),
                 Command::Dump(what) => self.dump(*what),
                 Command::Snapshot => self.snapshot(),
-                Command::Near(n) => self.near(*n),
+                Command::Era => self.era(),
+                Command::Near { count, offsets } => self.near(*count, *offsets),
                 Command::Shop => self.shop(),
                 Command::World(block) => self.world(*block),
                 Command::Position => self.position(),
@@ -1385,7 +1393,7 @@ impl<'a> Run<'a> {
     }
 
     /// `near`: the radar's objects nearest the player, a line each.
-    fn near(&mut self, n: usize) -> Result<(), RunError> {
+    fn near(&mut self, n: usize, offsets: bool) -> Result<(), RunError> {
         let snap = self.app.hud().snapshot(self.app.objects());
         let world = &self.app.objects().world;
         // What stands in the world: not the player, nor what is carried or worn.
@@ -1410,7 +1418,7 @@ impl<'a> Run<'a> {
                 })
             })
             .collect();
-        let rows = crate::near::rows(&objects, n);
+        let rows = crate::near::rows(&objects, n, offsets);
         self.line(format!("near {} of {}", rows.len(), objects.len()))?;
         for row in rows {
             self.line(format!("near {row}"))?;
@@ -1446,6 +1454,18 @@ impl<'a> Run<'a> {
             ))?;
         }
         Ok(())
+    }
+
+    fn era(&mut self) -> Result<(), RunError> {
+        let snap = self.app.hud().snapshot(self.app.objects());
+        let profile = snap.era().map_or("none", |view| view.era.name());
+        let settings = snap
+            .era_features()
+            .iter()
+            .map(|(name, on)| format!("{name}={on}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.line(format!("era profile={profile} {settings}"))
     }
 
     fn snapshot(&mut self) -> Result<(), RunError> {
@@ -2278,8 +2298,8 @@ fn soldier(
 mod tests {
     use super::{
         caster, ended_why, frame_wait, frames_in, hold_is_paced, may_enter, new_character, offered,
-        pace, platform, settings_preferences, soldier, with_free_skills, Options, Run, Settler,
-        CONNECTED_PACE, HEADLESS_STEP,
+        pace, platform, settings_preferences, soldier, with_free_skills, Options, Run, RunError,
+        Settler, CONNECTED_PACE, HEADLESS_STEP,
     };
     use crate::script::Role;
     use dereth_client_sdk::net::client_session::DisconnectReason;
@@ -2690,6 +2710,18 @@ mod tests {
         );
         assert_eq!(settings_preferences(Some(std::ffi::OsStr::new(""))), None);
         assert_eq!(settings_preferences(None), None);
+    }
+
+    /// Behaviour: none (a script option must be checked before opening a client)
+    #[test]
+    fn invalid_era_settings_stop_the_run_before_startup() {
+        let opts = Options {
+            era_features: Some("trade=maybe".into()),
+            ..Options::default()
+        };
+        assert!(
+            matches!(Run::new(&opts, &mut Vec::new()), Err(RunError::Startup(e)) if e.contains("--era-features"))
+        );
     }
 
     /// Behaviour: headless.a-run-connected-to-a-server-paces-its-frames-at-a-sixtieth-of-a-second

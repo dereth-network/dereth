@@ -97,6 +97,123 @@ fn a_migration_that_doesnt_read_is_refused() {
 }
 
 #[test]
+fn a_world_can_consolidate_training_once_and_never_undo_or_sell_it() {
+    let old = Held::parse("skills individual").expect("original weapons");
+    let new = Held::parse("skills consolidated").expect("combined weapons");
+    assert_eq!(old.to_string(), "skills individual");
+    assert_eq!(new.to_string(), "skills consolidated");
+    let change = becomes(old, Some(new), 0);
+    let first = layer("2012-02-change", vec![change.clone()]);
+    assert_eq!(
+        MemContent::new()
+            .migrations(first.clone())
+            .db()
+            .get_world_migrations(),
+        std::slice::from_ref(&first)
+    );
+    for bad in [
+        becomes(old, None, 0),
+        becomes(new, None, 0),
+        becomes(new, Some(old), 0),
+        becomes(old, Some(new), 5),
+        becomes(Held::Spell(1), Some(old), 0),
+    ] {
+        assert!(layer("2012-02-change", vec![bad]).check().is_err());
+    }
+    assert!(WorldContent::default()
+        .to_pack_keyed(
+            [0; 16],
+            None,
+            None,
+            &[],
+            &[first, layer("2012-03-again", vec![change])]
+        )
+        .is_err());
+}
+
+#[test]
+fn earlier_training_changes_have_one_direction_and_can_each_occur_once() {
+    let mut layers = Vec::new();
+    for (old, new) in [
+        ("skills appraisal", "skills tinkering"),
+        ("skills specialization-xp", "skills specialization-ranks"),
+        ("skills without-salvaging", "skills salvaging"),
+        ("skills individual", "skills consolidated"),
+    ] {
+        let item = Held::parse(old).expect(old);
+        let target = Held::parse(new).expect(new);
+        assert_eq!(item.to_string(), old);
+        assert_eq!(target.to_string(), new);
+        assert!(item.check_target(None).is_err());
+        assert!(target.check_target(None).is_err());
+        assert!(target.check_target(Some(item)).is_err());
+        assert!(item.check_target(Some(Held::Spell(1))).is_err());
+        let change = becomes(item, Some(target), 0);
+        let entry = layer(old, vec![change.clone()]);
+        entry.check().expect("supported conversion");
+        layers.push(entry);
+        LayerMigrations::check_sequence(&layers).expect("distinct changes");
+        let duplicate = layer("repeated", vec![change]);
+        assert!(LayerMigrations::check_sequence(layers.iter().chain([&duplicate])).is_err());
+    }
+    let mixed = becomes(layers[0].migrations[0].item, layers[1].migrations[0].to, 0);
+    assert!(layer("mixed", vec![mixed]).check().is_err());
+}
+
+#[test]
+fn only_unambiguous_room_ranges_with_matching_destinations_can_move() {
+    let swap = |from: &str, to: &str| {
+        becomes(
+            Held::parse(from).expect(from),
+            Some(Held::parse(to).expect(to)),
+            0,
+        )
+    };
+    let from = "rooms 00070100-000701FF";
+    let to = "rooms 89040100-890401FF shift 0 -20 0";
+    let keep = swap(from, to);
+    assert_eq!(keep.item.to_string(), from);
+    assert_eq!(keep.to.unwrap().to_string(), to);
+    let adjacent = swap("rooms 00070200-00070203", "rooms 000701AA at 70 -60 0");
+    let good = layer("move", vec![keep.clone(), adjacent]);
+    good.check().unwrap();
+    let w = MemContent::new().migrations(good.clone());
+    assert_eq!(w.db().get_world_migrations(), [good]);
+    let bad = swap("rooms 000701FF-00070205", "rooms 000702FF-00070305");
+    assert!(layer("two", vec![bad, keep.clone()])
+        .check()
+        .unwrap_err()
+        .contains("overlap"));
+    for bad in [
+        "rooms 00070001",
+        "rooms 0007FFFE",
+        "rooms 0007FFFF",
+        "rooms 00070200-000701FE",
+        "rooms 000701FE-00080232",
+        "rooms 00070100 shift 4 2",
+        "rooms 00070100 at 0 12 32768",
+        "rooms 00070100 shift 1.4 0 0",
+        "rooms nope",
+        "rooms 70100",
+    ] {
+        assert!(Held::parse(bad).is_none(), "{bad}");
+    }
+    for target in [
+        "rooms 00070200",
+        "rooms 00070200-000702FF at 0 0 0",
+        "spell 1",
+        from,
+    ] {
+        assert!(
+            keep.item.check_target(Held::parse(target)).is_err(),
+            "{target}"
+        );
+    }
+    assert!(keep.item.check_target(None).is_err());
+    assert!(keep.to.unwrap().check_target(Some(keep.item)).is_err());
+}
+
+#[test]
 fn a_held_thing_reads_from_the_form_a_worlds_files_name_it_in() {
     assert_eq!(Held::parse("weenie 4001"), Some(Held::Weenie(4001)));
     assert_eq!(Held::parse(" spell  12 "), Some(Held::Spell(12)));

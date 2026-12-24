@@ -24,6 +24,7 @@
 //! field's provenance.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::conflict::Item;
@@ -319,76 +320,155 @@ pub fn each_table(
     }
 }
 
+/// A piece of a pattern ([`parts`]): its own text, or a place for a field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part<'a> {
+    Text(&'a str),
+    Field(Slot<'a>),
+}
+
+/// A place for a field in a pattern: `{cell[0] >> 16:04X}`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slot<'a> {
+    pub field: &'a str,
+    /// The element of its list.
+    pub index: Option<usize>,
+    /// How far right its number is shifted.
+    pub shift: u32,
+    /// How its value is written: what follows the `:`.
+    pub spec: &'a str,
+}
+
+/// A field's value, as a [`Slot`] is given it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Given<'a> {
+    /// The row leaves the field out.
+    Nothing,
+    Number(i64),
+    Text(&'a str),
+    /// A value no pattern writes.
+    Other,
+}
+
+/// The pieces of `pattern`, in order: its text, with a place for each `{field}`. A place may name a
+/// list's element (`{cell[0]}`), shift a number right (`{cell >> 16}`) and say how its value is
+/// written ([`Slot::write`]).
+///
+/// A piece that doesn't read is the last: it says what is wrong.
+pub fn parts(pattern: &str) -> impl Iterator<Item = Result<Part<'_>, String>> {
+    let mut rest = pattern;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let text = rest.find('{').unwrap_or(rest.len());
+        if text > 0 {
+            let part = Part::Text(&rest[..text]);
+            rest = &rest[text..];
+            return Some(Ok(part));
+        }
+        let Some(close) = rest.find('}') else {
+            rest = "";
+            return Some(Err(format!("{pattern:?}: an open {{")));
+        };
+        let slot = slot(pattern, &rest[1..close]);
+        rest = if slot.is_ok() { &rest[close + 1..] } else { "" };
+        Some(slot.map(Part::Field))
+    })
+}
+
+/// The place for a field `inner` says, of `pattern`.
+fn slot<'a>(pattern: &str, inner: &'a str) -> Result<Slot<'a>, String> {
+    let (path, spec) = inner.split_once(':').unwrap_or((inner, ""));
+    let (path, shift) = match path.split_once(">>") {
+        Some((p, n)) => (
+            p.trim(),
+            n.trim()
+                .parse()
+                .map_err(|_| format!("{pattern:?}: {inner} shifts by no number"))?,
+        ),
+        None => (path.trim(), 0),
+    };
+    let (field, index) = match path.split_once('[') {
+        Some((f, i)) => (
+            f,
+            Some(
+                i.trim_end_matches(']')
+                    .parse()
+                    .map_err(|_| format!("{pattern:?}: {path} is no list element"))?,
+            ),
+        ),
+        None => (path, None),
+    };
+    Ok(Slot {
+        field,
+        index,
+        shift,
+        spec,
+    })
+}
+
+impl Slot<'_> {
+    /// `value` written after `out`, as the place says: `{f}` a number in decimal, `{f:05}` with five
+    /// digits at least, `{f:04X}` in hexadecimal with four, `{f:#010X}` with `0x` and eight;
+    /// `{f:lower}` text trimmed and lower-cased, `{f:file}` text as a file name ([`file_safe`]),
+    /// and `{f}` of text the text as it is. A number the row leaves out is 0, as a field left out
+    /// is at its default.
+    ///
+    /// # Errors
+    /// A value that isn't what the place writes, or a way of writing there isn't.
+    pub fn write(&self, value: Given<'_>, out: &mut String) -> Result<(), String> {
+        let n = match (value, self.spec) {
+            (Given::Text(text), "lower") => {
+                out.push_str(&text.trim().to_lowercase());
+                return Ok(());
+            }
+            (Given::Text(text), "file") => {
+                out.push_str(&file_safe(text));
+                return Ok(());
+            }
+            (_, "lower" | "file") => return Err(format!("no {}", self.field)),
+            (Given::Text(text), "") if self.shift == 0 => {
+                out.push_str(text);
+                return Ok(());
+            }
+            (Given::Number(n), _) => n,
+            (Given::Nothing, _) => 0,
+            _ => return Err(format!("{} isn't a number", self.field)),
+        };
+        number(n >> self.shift, self.spec, out)
+            .ok_or_else(|| format!("{} is no way to write a number", self.spec))
+    }
+}
+
 /// The item a row sets, or the file it lives in, from its kind's pattern: the pattern's text, with
-/// each `{field}` the row's value of that field. A placeholder may name a list's element
-/// (`{cell[0]}`), shift a number right (`{cell >> 16}`) and say how a number is written: `{f}` in
-/// decimal, `{f:05}` in decimal with five digits at least, `{f:04X}` in hexadecimal with four,
-/// `{f:#010X}` with `0x` and eight; `{f:lower}` is text trimmed and lower-cased, `{f:file}` text
-/// as a file name ([`file_safe`]), and `{f}` of text the text as it is. A number the row leaves out is 0, as a field left out is at its default.
+/// each `{field}` the row's value of that field ([`parts`]).
 ///
 /// # Errors
 /// A pattern that doesn't read, or a row whose field isn't what its placeholder writes.
 pub fn item_from(pattern: &str, row: &toml::Table) -> Result<String, String> {
     let mut out = String::new();
-    let mut rest = pattern;
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let close = rest[open..]
-            .find('}')
-            .map(|c| open + c)
-            .ok_or_else(|| format!("{pattern:?}: an open {{"))?;
-        let inner = &rest[open + 1..close];
-        let (path, spec) = inner.split_once(':').unwrap_or((inner, ""));
-        let (path, shift) = match path.split_once(">>") {
-            Some((p, n)) => (
-                p.trim(),
-                n.trim()
-                    .parse::<u32>()
-                    .map_err(|_| format!("{pattern:?}: {inner} shifts by no number"))?,
-            ),
-            None => (path.trim(), 0),
+    for part in parts(pattern) {
+        let slot = match part? {
+            Part::Text(t) => {
+                out.push_str(t);
+                continue;
+            }
+            Part::Field(slot) => slot,
         };
-        let (field, index) = match path.split_once('[') {
-            Some((f, i)) => (
-                f,
-                Some(
-                    i.trim_end_matches(']')
-                        .parse::<usize>()
-                        .map_err(|_| format!("{pattern:?}: {path} is no list element"))?,
-                ),
-            ),
-            None => (path, None),
-        };
-        let mut value = row.get(field);
-        if let (Some(i), Some(v)) = (index, value) {
+        let mut value = row.get(slot.field);
+        if let (Some(i), Some(v)) = (slot.index, value) {
             value = v.as_array().and_then(|a| a.get(i));
         }
-        if spec == "lower" || spec == "file" {
-            let text = value
-                .and_then(toml::Value::as_str)
-                .ok_or_else(|| format!("no {path}"))?;
-            out.push_str(&if spec == "lower" {
-                text.trim().to_lowercase()
-            } else {
-                file_safe(text)
-            });
-        } else if let (Some(text), "", 0) = (value.and_then(toml::Value::as_str), spec, shift) {
-            out.push_str(text);
-        } else {
-            let n = match value {
-                None => 0,
-                Some(v) => v
-                    .as_integer()
-                    .ok_or_else(|| format!("{path} isn't a number"))?,
-            } >> shift;
-            out.push_str(
-                &number(n, spec)
-                    .ok_or_else(|| format!("{pattern:?}: {spec} is no way to write a number"))?,
-            );
-        }
-        rest = &rest[close + 1..];
+        let value = match value {
+            None => Given::Nothing,
+            Some(toml::Value::Integer(n)) => Given::Number(*n),
+            Some(toml::Value::String(s)) => Given::Text(s),
+            Some(_) => Given::Other,
+        };
+        slot.write(value, &mut out)
+            .map_err(|e| format!("{pattern:?}: {e}"))?;
     }
-    out.push_str(rest);
     Ok(out)
 }
 
@@ -413,8 +493,9 @@ pub fn file_safe(name: &str) -> String {
     }
 }
 
-/// Number `n` written as `spec` says ([`item_from`]): `[#][0<width>][X]`.
-fn number(n: i64, spec: &str) -> Option<String> {
+/// Number `n` written after `out` as `spec` says ([`item_from`]): `[#][0<width>][X]`; `None` when
+/// that is no way to write one.
+fn number(n: i64, spec: &str, out: &mut String) -> Option<()> {
     let (alt, rest) = match spec.strip_prefix('#') {
         Some(r) => (true, r),
         None => (false, spec),
@@ -428,12 +509,13 @@ fn number(n: i64, spec: &str) -> Option<String> {
         d if d.starts_with('0') => d.parse::<usize>().ok()?,
         _ => return None,
     };
-    Some(match (alt, hex) {
-        (true, true) => format!("{n:#0width$X}"),
-        (false, true) => format!("{n:0width$X}"),
-        (false, false) => format!("{n:0width$}"),
+    match (alt, hex) {
+        (true, true) => write!(out, "{n:#0width$X}"),
+        (false, true) => write!(out, "{n:0width$X}"),
+        (false, false) => write!(out, "{n:0width$}"),
         (true, false) => return None,
-    })
+    }
+    .ok()
 }
 
 /// The item `text` names, written in its one form by its kind's `pattern` ([`item_from`]); `None`
@@ -443,6 +525,14 @@ fn number(n: i64, spec: &str) -> Option<String> {
 /// lower-cases (`{f:lower}`) is the rest of `text`, whatever its case.
 #[must_use]
 pub fn item_in_form(pattern: &str, text: &str) -> Option<String> {
+    item_from(pattern, &naming(pattern, text)?).ok()
+}
+
+/// What the item `text` names itself with, by its kind's `pattern`: each field of the pattern and
+/// what a row of the item has there. Text the pattern lower-cases is as `text` writes it.
+/// [`item_in_form`] says how `text` is read; `None` when it isn't an item of the pattern.
+#[must_use]
+pub fn naming(pattern: &str, text: &str) -> Option<toml::Table> {
     let mut row = toml::Table::new();
     let mut rest = text.trim();
     let mut pat = pattern;
@@ -504,8 +594,5 @@ pub fn item_in_form(pattern: &str, text: &str) -> Option<String> {
     for w in pat.split_whitespace() {
         rest = rest.trim_start().strip_prefix(w)?;
     }
-    if !rest.trim().is_empty() {
-        return None;
-    }
-    item_from(pattern, &row).ok()
+    rest.trim().is_empty().then_some(row)
 }

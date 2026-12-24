@@ -1,0 +1,492 @@
+//! What a month is built from: its base pair, its captures and its world databases, each found on
+//! this computer or fetched. Everything is looked for before anything is fetched or built, so what
+//! is missing is said all at once ([`look`]).
+//!
+//! | what | looked for in, in order | fetched from |
+//! |---|---|---|
+//! | the base pair | the `--dats` folders alone when any is given; else the launcher's Library and what was fetched before | the archive, as the launcher's Library downloads a set |
+//! | a capture | the `--captures` folders, the launcher's captures, what was fetched before | the archive, as the launcher downloads a capture |
+//! | an image file | as a capture | its own address, once; a month is hosted without one that can't be got |
+//! | a world database | the `--dumps` folder, or the per-user cache | its release, as `empyrean-import fetch` does |
+//!
+//! What is fetched here is kept beside the world databases in the per-user cache, laid out as the
+//! launcher's Library is; nothing is written in the launcher's own folders.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+
+use dereth_dat::DatFile;
+use dereth_datfetch::files::{
+    capture_held, image, image_held, Answer, End, Net, Place, Run, CAPTURES,
+};
+use dereth_datfetch::{CaptureSource, Catalogue, Fetch, Progress, SetSource, Stage, INCOMPLETE};
+use empyrean_common::world_release;
+use empyrean_world_db::checkpoint::{Pin, DUMPS_VAR};
+
+use super::months::{Month, Pair};
+use crate::fetch;
+use crate::world::restores::capture_file;
+
+/// The names a pair's portal and cell file have: before Throne of Destiny, and from it on.
+const PAIR_FILES: [(&str, &str); 2] = [
+    ("portal.dat", "cell.dat"),
+    ("client_portal.dat", "client_cell_1.dat"),
+];
+
+/// How many folders below a folder given its data files may be.
+const DEPTH: usize = 2;
+
+/// Where a month's files are looked for, and where what is fetched is kept.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Places {
+    /// Folders the person named as holding the base pair (`--dats`).
+    pub(super) dats: Vec<PathBuf>,
+    /// Folders the person named as holding captures (`--captures`), each capture in one of its id.
+    pub(super) captures: Vec<PathBuf>,
+    /// The folder the person named as holding the world databases (`--dumps`, else
+    /// [`DUMPS_VAR`]).
+    pub(super) dumps: Option<PathBuf>,
+    /// The data sets the launcher's Library knows.
+    pub(super) sets: Vec<PathBuf>,
+    /// The launcher's library folder, when there is a launcher.
+    pub(super) library: Option<PathBuf>,
+    /// Where what is fetched is kept, laid out as the launcher's library folder.
+    pub(super) fetched: PathBuf,
+    /// Fetch nothing: what isn't here is missing.
+    pub(super) offline: bool,
+}
+
+impl Places {
+    /// What this computer has of its own, its environment read through `var`: the launcher's
+    /// Library, as its state file tells it, and the per-user cache.
+    pub(super) fn here(var: &dyn Fn(&str) -> Option<OsString>) -> Result<Self, String> {
+        let cache = world_release::cache_dir_for(world_release::Host::current(), var)
+            .and_then(|d| d.parent().map(Path::to_path_buf))
+            .ok_or("This account has no folder to keep downloaded files in.")?;
+        let mut places = Self {
+            fetched: cache.join("data-files"),
+            dumps: var(DUMPS_VAR).map(PathBuf::from),
+            ..Self::default()
+        };
+        if let Some((settings, data)) = launcher_folders(var) {
+            let state = std::fs::read_to_string(settings.join("launcher-state.json"))
+                .ok()
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .unwrap_or_default();
+            let path = |v: &serde_json::Value| v.as_str().map(PathBuf::from);
+            places.sets = state["dat_sets"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|s| path(&s["path"]))
+                .collect();
+            places.library = Some(
+                path(&state["settings"]["library_dir"]).unwrap_or_else(|| data.join("library")),
+            );
+        }
+        Ok(places)
+    }
+
+    /// The folders captures are looked for in.
+    fn captures(&self) -> Vec<PathBuf> {
+        let kept = [self.library.as_ref(), Some(&self.fetched)];
+        self.captures
+            .iter()
+            .cloned()
+            .chain(kept.into_iter().flatten().map(|l| l.join(CAPTURES)))
+            .collect()
+    }
+
+    /// The folder on this computer holding the pair `pair` whole, the named folders first.
+    pub(super) fn pair(&self, pair: Pair) -> Option<PathBuf> {
+        let kept = [self.library.as_ref(), Some(&self.fetched)];
+        self.dats
+            .iter()
+            .chain(&self.sets)
+            .chain(kept.into_iter().flatten())
+            .find_map(|d| pair_under(d, pair, DEPTH))
+    }
+}
+
+/// The launcher's settings and data folders, as it lays them out on each system.
+fn launcher_folders(var: &dyn Fn(&str) -> Option<OsString>) -> Option<(PathBuf, PathBuf)> {
+    let var = |name: &str| var(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if let Some(one) = var("DERETH_STATE_DIR") {
+        return Some((one.clone(), one));
+    }
+    if cfg!(windows) {
+        let own = |d: PathBuf| d.join("Dereth").join("launcher");
+        return Some((own(var("APPDATA")?), own(var("LOCALAPPDATA")?)));
+    }
+    let home = var("HOME")?;
+    if cfg!(target_os = "macos") {
+        let one = home.join("Library/Application Support/Dereth/launcher");
+        return Some((one.clone(), one));
+    }
+    let xdg = |name: &str, default: &str| {
+        var(name)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| home.join(default))
+            .join("dereth/launcher")
+    };
+    Some((
+        xdg("XDG_CONFIG_HOME", ".config"),
+        xdg("XDG_DATA_HOME", ".local/share"),
+    ))
+}
+
+/// The portal and the cell file of `pair` in the folder `dir`, which may hold another pair beside
+/// it under the other names.
+pub(super) fn pair_files(dir: &Path, pair: Pair) -> Option<[PathBuf; 2]> {
+    let is = |file: &Path, iteration: u32| {
+        DatFile::read_iterations(file).is_ok_and(|i| i.highest == iteration)
+    };
+    PAIR_FILES
+        .iter()
+        .map(|(portal, cell)| [dir.join(portal), dir.join(cell)])
+        .find(|[portal, cell]| is(portal, pair.portal) && is(cell, pair.cell))
+}
+
+/// The folder holding `pair`: `dir`, or one below it.
+fn pair_under(dir: &Path, pair: Pair, depth: usize) -> Option<PathBuf> {
+    if !dir.join(INCOMPLETE).exists() && pair_files(dir, pair).is_some() {
+        return Some(dir.to_path_buf());
+    }
+    if depth == 0 {
+        return None;
+    }
+    let mut below: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    below.sort();
+    below.iter().find_map(|d| pair_under(d, pair, depth - 1))
+}
+
+/// Something a month needs: where it is on this computer, or where it is got from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Need<T> {
+    Here(PathBuf),
+    Get(T),
+}
+
+/// What a month needs, each found or known where to get.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Needs {
+    pub(super) pair: Need<SetSource>,
+    pub(super) captures: BTreeMap<String, Need<CaptureSource>>,
+    /// Each image file, by its SHA-256, or its address.
+    pub(super) images: BTreeMap<String, Need<String>>,
+    /// The world databases to get; those here are found again as the world is read.
+    pub(super) dumps: Vec<Pin>,
+}
+
+/// The files a month is built from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Files {
+    /// The folder holding the base pair.
+    pub(super) pair: PathBuf,
+    /// Each capture's file, by its id, and each image's, by its SHA-256.
+    pub(super) captures: BTreeMap<String, PathBuf>,
+}
+
+/// `n` bytes, for a person.
+fn size(n: u64) -> String {
+    format!("{} MB", n.div_ceil(1_000_000))
+}
+
+/// What `month` needs, found in `places` or offered by the archive's list `catalogue`.
+///
+/// # Errors
+/// What is neither, a sentence for each.
+pub(super) fn look(
+    month: &Month,
+    places: &Places,
+    catalogue: &Catalogue,
+) -> Result<Needs, Vec<String>> {
+    let mut missing = Vec::new();
+    for dir in places
+        .dats
+        .iter()
+        .chain(&places.captures)
+        .chain(&places.dumps)
+    {
+        if !dir.is_dir() {
+            missing.push(format!("There is no folder {}.", dir.display()));
+        }
+    }
+    let pair = pair(month, places, catalogue).map_err(|e| missing.push(e));
+    let mut captures = BTreeMap::new();
+    let folders = places.captures();
+    for id in &month.captures {
+        let Some(source) = catalogue.capture(id) else {
+            missing.push(format!(
+                "{} names the capture {id}, which the archive's list doesn't offer.",
+                month.id
+            ));
+            continue;
+        };
+        let here = folders
+            .iter()
+            .filter(|f| capture_held(f, source))
+            .find_map(|f| capture_file(&f.join(id)));
+        let need = match here {
+            Some(path) => Need::Here(path),
+            None if places.offline => {
+                missing.push(format!(
+                    "The capture {id} is not on this computer. Name the folder holding it with --captures, or leave out --offline to download it ({}).",
+                    size(source.download_bytes())
+                ));
+                continue;
+            }
+            None => Need::Get(source.clone()),
+        };
+        captures.insert(id.clone(), need);
+    }
+    let mut images = BTreeMap::new();
+    for (url, sha256) in &month.images {
+        let need = match folders.iter().find_map(|f| image_held(f, sha256)) {
+            Some(path) => Need::Here(path),
+            None if places.offline => continue,
+            None => Need::Get(url.clone()),
+        };
+        images.insert(sha256.clone(), need);
+    }
+    let mut dumps = Vec::new();
+    for pin in &month.pins {
+        match pin.dump(places.dumps.as_deref()) {
+            Ok(_) => {}
+            Err(why) if places.dumps.is_some() => missing.push(format!("{why}.")),
+            Err(_) if places.offline => missing.push(format!(
+                "The world database {} is not on this computer. Leave out --offline to download it, or name the folder holding it with --dumps.",
+                pin.world.sql_name(&pin.tag)
+            )),
+            Err(_) => dumps.push(pin.clone()),
+        }
+    }
+    match pair {
+        Ok(pair) if missing.is_empty() => Ok(Needs {
+            pair,
+            captures,
+            images,
+            dumps,
+        }),
+        _ => Err(missing),
+    }
+}
+
+/// The base pair `month` needs, here or where to get it.
+fn pair(month: &Month, places: &Places, catalogue: &Catalogue) -> Result<Need<SetSource>, String> {
+    let pair = month
+        .pair
+        .ok_or_else(|| format!("{} doesn't say which data files it is played on.", month.id))?;
+    let what = format!(
+        "the data files {} is built over (portal {}, cell {})",
+        month.id, pair.portal, pair.cell
+    );
+    if let Some(dir) = places.pair(pair) {
+        return Ok(Need::Here(dir));
+    }
+    if !places.dats.is_empty() {
+        return Err(format!(
+            "No folder named with --dats holds {what}. Name one that does, or leave out --dats to have them found or downloaded."
+        ));
+    }
+    let offered = catalogue
+        .sets
+        .iter()
+        .find(|s| (s.iterations.portal, s.iterations.cell) == (Some(pair.portal), Some(pair.cell)));
+    match offered {
+        None => Err(format!(
+            "The archive's list doesn't offer {what}. Name the folder holding them with --dats."
+        )),
+        Some(s) if places.offline => Err(format!(
+            "The {} data files (portal {}, cell {}), which {} is built over, are not on this computer. Name the folder holding them with --dats, or leave out --offline to download them ({}).",
+            s.label,
+            pair.portal,
+            pair.cell,
+            month.id,
+            size(s.download_bytes())
+        )),
+        Some(s) => Ok(Need::Get(s.clone())),
+    }
+}
+
+impl Needs {
+    /// The files, whatever isn't here got first through `net` and kept in `places`' folder.
+    ///
+    /// # Errors
+    /// A download that fails, or is the wrong file.
+    pub(super) fn get(
+        self,
+        month: &Month,
+        places: &Places,
+        net: &dyn Net,
+    ) -> Result<Files, String> {
+        for pin in &self.dumps {
+            let version = if pin.tag == pin.world.pinned_tag {
+                fetch::Version::Pinned
+            } else {
+                fetch::Version::Tag(pin.tag.clone())
+            };
+            fetch::fetch(&fetch::Options {
+                world: pin.world,
+                version,
+                dir: None,
+                pack: None,
+            })?;
+        }
+        let pair = match self.pair {
+            Need::Here(dir) => dir,
+            Need::Get(source) => {
+                let place = Place::in_library(&places.fetched, &source.id);
+                let fetch = Fetch::new(source.clone(), &place.kept(&source.archive_names()));
+                let check = |dir: &Path| match month.pair {
+                    Some(p) if pair_files(dir, p).is_some() => Ok(()),
+                    _ => Err("the files are not the ones listed".to_owned()),
+                };
+                let what = format!("the {} data files", source.label);
+                run(&what, source.download_bytes(), &place, fetch, net, &check)?;
+                place.set
+            }
+        };
+        let mut captures = BTreeMap::new();
+        for (id, need) in self.captures {
+            let file = match need {
+                Need::Here(file) => file,
+                Need::Get(source) => {
+                    let place = Place::for_capture(&places.fetched, &id);
+                    let fetch =
+                        Fetch::capture(source.clone(), &place.kept(&source.archive_names()));
+                    // Its hash is the check: it was compared as the file was written.
+                    let check = |_: &Path| Ok(());
+                    let what = format!("the capture {id}");
+                    run(&what, source.download_bytes(), &place, fetch, net, &check)?;
+                    capture_file(&place.set)
+                        .ok_or_else(|| format!("{}: no data file in it", place.set.display()))?
+                }
+            };
+            captures.insert(id, file);
+        }
+        for (sha256, need) in self.images {
+            let got = match need {
+                Need::Here(file) => Ok(file),
+                Need::Get(url) => image(&places.fetched.join(CAPTURES), &url, &sha256, net)
+                    .map_err(|why| format!("{url}: {why}")),
+            };
+            match got {
+                Ok(file) => drop(captures.insert(sha256, file)),
+                Err(why) => println!("Goes on without a picture: {why}"),
+            }
+        }
+        Ok(Files { pair, captures })
+    }
+}
+
+/// Get one thing, telling the person how it goes.
+fn run(
+    what: &str,
+    bytes: u64,
+    place: &Place,
+    fetch: Fetch,
+    net: &dyn Net,
+    check: &dyn Fn(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    println!("Downloading {what} ({}) ...", size(bytes));
+    // A line at each quarter of a large download.
+    let quarter = AtomicU64::new(1);
+    let report = |p: Progress| {
+        if p.stage == Stage::Downloading && p.total > 50_000_000 {
+            let at = p.done * 4 / p.total;
+            if at < 4 && at == quarter.load(Ordering::Relaxed) {
+                quarter.store(at + 1, Ordering::Relaxed);
+                println!("  {}% of {}", at * 25, size(p.total));
+            }
+        }
+    };
+    let end = Run {
+        place,
+        net,
+        cancel: &AtomicBool::new(false),
+        report: &report,
+        without: &|which| println!("  goes on without {which}"),
+        check,
+    }
+    .get(fetch);
+    match end {
+        End::Done(_) => Ok(()),
+        End::Failed(why) => Err(format!("Could not download {what}: {why}")),
+        End::Cancelled => Err(format!("The download of {what} was stopped.")),
+    }
+}
+
+/// Requests over HTTPS.
+pub(super) struct Https(ureq::Agent);
+
+impl Https {
+    pub(super) fn new() -> Self {
+        Self(Self::config().into())
+    }
+
+    /// How its requests are made: over HTTPS alone, wherever an answer sends them on to.
+    pub(super) fn config() -> ureq::config::Config {
+        ureq::Agent::config_builder()
+            .user_agent(concat!("empyrean-import/", env!("CARGO_PKG_VERSION")))
+            .https_only(true)
+            .http_status_as_error(false)
+            .timeout_connect(Some(Duration::from_secs(20)))
+            .timeout_recv_response(Some(Duration::from_secs(60)))
+            .timeout_recv_body(Some(Duration::from_secs(120)))
+            .build()
+    }
+}
+
+impl Net for Https {
+    fn post(&self, url: &str, body: &str, hashcash: Option<&str>) -> Result<Answer, String> {
+        let mut request = self.0.post(url).header("Content-Type", "application/json");
+        if let Some(h) = hashcash {
+            request = request.header("X-Hashcash", h);
+        }
+        let mut response = request.send(body).map_err(|e| e.to_string())?;
+        let challenge = response
+            .headers()
+            .get("X-Hashcash")
+            .and_then(|v| v.to_str().ok());
+        if let (Some(c), None) = (challenge, hashcash) {
+            return Ok(Answer::Challenge(c.to_owned()));
+        }
+        let status = response.status().as_u16();
+        if status != 200 {
+            return Err(format!("HTTP {status}"));
+        }
+        response
+            .body_mut()
+            .with_config()
+            .limit(1 << 20)
+            .read_to_string()
+            .map(Answer::Body)
+            .map_err(|e| e.to_string())
+    }
+
+    fn get(&self, url: &str, piece: &mut dyn FnMut(&mut [u8]) -> bool) -> Result<u16, String> {
+        let mut response = self.0.get(url).call().map_err(|e| e.to_string())?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            return Ok(status);
+        }
+        let mut body = response.body_mut().with_config().limit(u64::MAX).reader();
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = body.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 || !piece(&mut buf[..n]) {
+                return Ok(status);
+            }
+        }
+    }
+}

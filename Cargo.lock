@@ -2561,6 +2561,7 @@ dependencies = [
  "dereth-assets",
  "dereth-dat",
  "dereth-primitives",
+ "dereth-render-cpu",
  "serde_json",
  "thiserror 2.0.20",
 ]
@@ -3193,9 +3194,11 @@ dependencies = [
  "empyrean-tables",
  "empyrean-world",
  "empyrean-world-db",
+ "serde",
  "serde_json",
  "sha2",
  "toml",
+ "toml_edit",
  "ureq",
  "zip",
 ]

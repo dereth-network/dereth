@@ -8,7 +8,12 @@ use crate::World;
 use empyrean_entity::enums::{PropertyDataId, Skill, SkillAdvancementClass};
 
 #[allow(clippy::too_many_lines)] // The skill and heritage grant table is kept together.
-pub(super) fn grant(w: &mut World, p: &mut CreatedPlayer, account_id: u32) -> Result<(), String> {
+pub(super) fn grant(
+    w: &mut World,
+    p: &mut CreatedPlayer,
+    account_id: u32,
+    kit: &[empyrean_common::world_rules::StarterGrant],
+) -> Result<(), String> {
     let heritage = p.player.heritage_group().0;
     let index = match heritage {
         1 => 0,
@@ -30,13 +35,19 @@ pub(super) fn grant(w: &mut World, p: &mut CreatedPlayer, account_id: u32) -> Re
         )
     };
     let specialized = |skill| advancement(skill) == SkillAdvancementClass::Specialized;
-    let mut items = BTreeMap::from([
-        (273, 100u32),
-        (1077, 1),
-        (166, 1),
-        (5084, 1),
-        ([259, 261, 258][index], 1),
-    ]);
+    let inherited = |skill: Skill| !kit.iter().any(|item| i32::from(item.skill) == skill.0);
+    // The common supplies occupy the Jump row in the later tables.
+    let mut items = if inherited(Skill::Jump) {
+        BTreeMap::from([
+            (273, 100u32),
+            (1077, 1),
+            (166, 1),
+            (5084, 1),
+            ([259, 261, 258][index], 1),
+        ])
+    } else {
+        BTreeMap::new()
+    };
     for (skill, weapons) in [
         (Skill::Axe, [517, 536, 530]),
         (Skill::Bow, [518, 537, 531]),
@@ -48,7 +59,7 @@ pub(super) fn grant(w: &mut World, p: &mut CreatedPlayer, account_id: u32) -> Re
         (Skill::Staff, [529, 528, 525]),
         (Skill::Sword, [535, 533, 538]),
     ] {
-        if trained(skill) {
+        if trained(skill) && inherited(skill) {
             items.insert(
                 weapons[index],
                 if skill == Skill::ThrownWeapon { 30 } else { 1 },
@@ -67,14 +78,14 @@ pub(super) fn grant(w: &mut World, p: &mut CreatedPlayer, account_id: u32) -> Re
         (Skill::Healing, 628, 1),
         (Skill::Lockpick, 511, 1),
     ] {
-        if trained(skill) {
+        if trained(skill) && inherited(skill) {
             items.insert(wcid, count);
         }
     }
-    if specialized(Skill::Healing) {
+    if specialized(Skill::Healing) && inherited(Skill::Healing) {
         items.insert(628, 2);
     }
-    if specialized(Skill::Alchemy) {
+    if specialized(Skill::Alchemy) && inherited(Skill::Alchemy) {
         items.insert(2414, 3);
     }
     let mut spells = Vec::new();
@@ -144,6 +155,10 @@ pub(super) fn grant(w: &mut World, p: &mut CreatedPlayer, account_id: u32) -> Re
         }
         // Shared components use the largest requirement of any one granted spell, not a sum.
         items.extend(supplies);
+    }
+    // The account's formula supplies follow its granted spells independently of item choices.
+    for item in kit {
+        items.insert(item.class, u32::from(item.count));
     }
     // Resolve every item before granting anything; creation fails without saving a partial kit.
     for &wcid in items.keys() {

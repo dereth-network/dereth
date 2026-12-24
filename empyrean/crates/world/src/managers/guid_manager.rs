@@ -377,6 +377,14 @@ pub fn recycle_dynamic_guid(w: &mut World, guid: ObjectGuid) {
     dynamic_alloc(w).recycle(guid.full(), now);
 }
 
+/// Not ACE: `guids`, recycled when their objects were destroyed, are in use after all: the shard
+/// still holds them.
+pub fn keep_dynamic_guids(w: &mut World, guids: &[ObjectGuid]) {
+    dynamic_alloc(w)
+        .recycled_guids
+        .retain(|&(_, guid)| !guids.iter().any(|g| g.full() == guid));
+}
+
 // ACE: GuidManager.GetDynamicGuidDebugInfo
 pub fn get_dynamic_guid_debug_info(w: &mut World) -> String {
     dynamic_alloc(w).to_string()

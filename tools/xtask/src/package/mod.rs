@@ -111,6 +111,7 @@ pub(crate) fn binaries() -> impl Iterator<Item = &'static str> {
 const DOCUMENTS: &[(&str, &str)] = &[
     ("README.md", "empyrean/README.md"),
     ("SETUP.md", "empyrean/SETUP.md"),
+    ("MONTHS.md", "empyrean/MONTHS.md"),
     ("DIVERGENCES.md", "empyrean/DIVERGENCES.md"),
     ("ACE-BUGS.md", "empyrean/ACE-BUGS.md"),
     ("LICENSE", "empyrean/LICENSE"),

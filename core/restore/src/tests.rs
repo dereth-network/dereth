@@ -214,6 +214,88 @@ fn up_to_an_iteration_takes_each_records_newest_version_no_later_and_drops_later
     assert_eq!(read(&files, 4).as_deref(), Some(&b"d-three"[..]));
 }
 
+#[test]
+fn a_landblock_replaces_terrain_info_and_rooms_as_a_unit() {
+    use super::recipe::Recipe;
+
+    let scratch = ScratchDir::new("restore-blocks").unwrap();
+    let d = scratch.path();
+    let terrain = 0x7200_FFFF;
+    let header = terrain - 1;
+    let room = 0x7200_0100;
+    let neighbor = 0x7300_0100;
+    let base = classic(
+        d,
+        "base",
+        &[(room, b"old"), (room + 2, b"stale"), (neighbor, b"keep")],
+    );
+    let mut bytes = info(header, 0);
+    bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
+    let cell: Vec<_> = [0, room, 0, 1, 0, 0, 0, 0x3F80_0000, 0, 0, 0]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    let capture = classic(
+        d,
+        "capture",
+        &[
+            (room, &cell),
+            (header, &bytes),
+            (terrain, &land(terrain, true)),
+            (neighbor, b"changed"),
+        ],
+    );
+    let mut month = Composer::new(&base, true);
+    let extra = classic(d, "more", &[(room + 1, b"extra")]);
+    month.records(&extra, &[room + 1]).unwrap();
+    // An incomplete second block must not leave the first one half restored.
+    assert!(month.landblocks(&capture, &[0x7200, 0x7300]).is_err());
+    assert_eq!(month.current(room).unwrap().unwrap(), b"old");
+    let step = month.landblocks(&capture, &[0x7200]).unwrap();
+    assert_eq!((step.taken, step.removed), (3, 2));
+    let files = laid(&month, &base, d);
+    assert_eq!(read(&files, room), Some(cell));
+    assert_eq!(read(&files, room + 1), None);
+    assert_eq!(read(&files, room + 2), None);
+    assert_eq!(read(&files, neighbor).unwrap(), b"keep");
+    assert_eq!(read(&files, terrain), Some(land(terrain, true)));
+    assert_eq!(read(&files, header), Some(bytes));
+    let json = serde_json::json!({"cell":{"base":6,"steps":[{"landblocks":[0x7200],"from":"c"}]}});
+    assert_eq!(Recipe::from_json(&json).unwrap().captures(), ["c"].into());
+}
+
+#[test]
+fn a_landblock_requires_every_room_and_an_unambiguous_cell_recipe() {
+    use super::recipe::Recipe;
+    let scratch = ScratchDir::new("restore-missing-blocks").unwrap();
+    let terrain = 0x7200_FFFF;
+    let header = terrain - 1;
+    let file = classic(
+        scratch.path(),
+        "base",
+        &[(header, &info(header, 0)), (terrain, &land(terrain, true))],
+    );
+    let mut month = Composer::new(&file, true);
+    assert!(matches!(
+        month.landblocks(&file, &[0x7200]),
+        Err(super::RestoreError::Lacks {
+            id: DataId(0x7200_0100)
+        })
+    ));
+    for step in [
+        serde_json::json!({"landblocks": [], "from":"a"}),
+        serde_json::json!({"landblocks": [1,1], "from":"a"}),
+        serde_json::json!({"landblocks": [65536], "from":"a"}),
+        serde_json::json!({"landblocks": [1]}),
+        serde_json::json!({"landblocks": [1], "from":"a", "records":[1]}),
+    ] {
+        let json = serde_json::json!({"cell":{"base":6,"steps":[step]}});
+        assert!(Recipe::from_json(&json).is_err(), "{json}");
+    }
+    let portal = serde_json::json!({"portal":{"base":6,"steps":[{"landblocks":[1],"from":"a"}]}});
+    assert!(Recipe::from_json(&portal).is_err());
+}
+
 /// A records step takes the named records as its capture holds them, whatever their version, and
 /// leaves the rest; a record the capture lacks is an error.
 #[test]
@@ -255,6 +337,665 @@ fn the_same_base_and_steps_write_the_same_bytes() {
     let first = write(d.join("one.dat"));
     let second = write(d.join("two.dat"));
     assert_eq!(first, second);
+}
+
+/// A classic region with a scene, two textures and two palettes per texture. The first
+/// terrain and the road share a color in summer. Only the first should change.
+fn region(scene: u32, first: u32, second: u32, road: u32) -> Vec<u8> {
+    let mut words = vec![0x1300_0000, 1, 1, 0];
+    words.extend([0; 8 + 256]); // land dimensions and height table
+    words.extend([0; 9]); // empty calendar
+    words.extend([2, 1, 0, 1, scene, 0]); // scene list and no terrain names
+    words.extend([1, 2]); // two palette-shift textures
+    for (texture, palette) in [(0x0500_0001, first), (0x0500_0002, second)] {
+        words.extend([texture, 0, 0, 2, 0, palette, 26, road]);
+    }
+    words.into_iter().flat_map(u32::to_le_bytes).collect()
+}
+
+/// The region for 3D hardware beside [`region`]: three terrain types, each a texture and what
+/// goes with it.
+fn hardware_region(scene: u32, textures: [(u32, u32); 3]) -> Vec<u8> {
+    let mut words = vec![0x130F_0000, 1, 1, 0];
+    words.extend([0; 8 + 256]);
+    words.extend([0; 9]);
+    words.extend([2, 1, 0, 1, scene, 0]);
+    words.extend([0, 512, 0, 0, 0, 3]); // texture merging, with no corner, side or road maps
+    for (terrain, texture) in textures {
+        words.extend([
+            terrain,
+            texture,
+            1,
+            100,
+            90,
+            90,
+            70,
+            150,
+            90,
+            scene,
+            0x0500_0009,
+        ]);
+    }
+    words.into_iter().flat_map(u32::to_le_bytes).collect()
+}
+
+/// A modern spell table with empty names and descriptions and a single spell set.
+/// The rows are (spell id, icon). Distinct set keys tell the two captures apart.
+fn spells(rows: &[(u32, u32)], set: u32) -> Vec<u8> {
+    let mut words = vec![
+        0x0E00_000E,
+        0x0020_0000 | u32::try_from(rows.len()).unwrap(),
+    ];
+    for &(id, icon) in rows {
+        words.extend([id, 0, 0, 3, icon, 0, 0, 0, 0, 0, 0, 0, 1, 0, 8, id]);
+        words.extend([0; 17]);
+    }
+    words.extend([0x0300_0001, set, 1, 2, 1, rows[0].0]);
+    words.into_iter().flat_map(u32::to_le_bytes).collect()
+}
+
+#[test]
+fn an_earlier_month_can_restore_a_missing_spell_alone_from_a_later_table() {
+    use super::recipe::{build, Recipe};
+
+    let scratch = ScratchDir::new("restore-spells").unwrap();
+    let d = scratch.path();
+    let table = 0x0E00_000E;
+    let icon = 0x0600_0030;
+    let base = later(d, "base", &[(table, &spells(&[(1, 0)], 40), 6)]);
+    let _first = later(
+        d,
+        "start",
+        &[
+            (table, &spells(&[(2, 0), (6, 0)], 50), 3),
+            (icon, b"icon", 2),
+        ],
+    );
+    let _next = later(
+        d,
+        "next",
+        &[
+            (
+                table,
+                &spells(&[(2, icon), (3, icon + 1), (4, icon), (5, 0)], 60),
+                4,
+            ),
+            (icon + 1, b"future", 4),
+        ],
+    );
+    let make = |ids: &[u32], folder: &str| {
+        let recipe = Recipe::from_json(&serde_json::json!({
+            "portal": {"base": 6, "steps": [
+                {"whole": "start", "removes": true},
+                {"add_spells": ids, "from": "next"}
+            ]}
+        }))
+        .expect("spell step");
+        assert_eq!(
+            recipe.captures().into_iter().collect::<Vec<_>>(),
+            ["next", "start"]
+        );
+        build(
+            &recipe,
+            &|_, _| Some(d.join("base")),
+            &|k| Some(d.join(k)),
+            &d.join(folder),
+            "month",
+        )
+    };
+    make(&[4], "ok").expect("restored");
+    let file = DatFile::open(&d.join("ok/overlay_portal.dat")).unwrap();
+    let layer = Layer::over(&base, file, Some("month")).unwrap();
+    let month = base.layered(Arc::new(layer));
+    assert_eq!(
+        read(&month, table),
+        Some(spells(&[(2, 0), (4, icon), (6, 0)], 50))
+    );
+    assert_eq!(read(&month, icon + 1), None);
+    assert!(make(&[2], "existing").is_err());
+    assert!(make(&[3], "future-icon").is_err());
+    assert!(make(&[4, 70], "unknown").is_err());
+}
+
+/// A JPEG of 24 by 16 pixels, in three upright bars of eight: red, green and blue.
+const BARS: &str =
+    "ffd8ffe000104a46494600010100000100010000ffdb0043000d090a0b0a080d0b0a0b0e0e0d0f132015\
+    13121213271c1e17202e2931302e292d2c333a4a3e333646372c2d405741464c4e525352323e5a615a50\
+    604a51524fffdb0043010e0e0e131113261515264f352d354f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f\
+    4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4fffc000110800100018\
+    03011100021101031101ffc4001500010100000000000000000000000000000506ffc400141001000000\
+    00000000000000000000000000ffc40017010003010000000000000000000000000004060705ffc40014\
+    110100000000000000000000000000000000ffda000c03010002110311003f001801b8e804ad20a637c9\
+    108ea74025690531beffd9";
+
+fn bars() -> Vec<u8> {
+    (0..BARS.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&BARS[i..i + 2], 16).expect("hex"))
+        .collect()
+}
+
+/// A recipe's image step, made by a file that is whole, cut, missing, another or no picture.
+#[test]
+fn a_picture_comes_from_its_own_file_or_the_month_shows_the_one_named_instead() {
+    use super::recipe::{build, Recipe};
+    use std::fmt::Write as _;
+
+    let scratch = ScratchDir::new("restore-image").expect("scratch");
+    let d = scratch.path();
+    let (own, logo) = (0x0600_0020_u32, 0x0600_0010_u32);
+    let words = |w: &[u32]| -> Vec<u8> { w.iter().flat_map(|w| w.to_le_bytes()).collect() };
+    let mut held = words(&[logo, 6, 1, 1, 20, 3]);
+    held.extend(*b"rgb");
+    let base = later(
+        d,
+        "portal",
+        &[(own, b"another month's", 1), (logo, &held, 1)],
+    );
+    let _month = later(d, "month", &[(logo, &held, 1)]);
+    let sha256 = |bytes: &[u8]| {
+        dereth_dat::overlay::record_hash(bytes)
+            .iter()
+            .fold(String::new(), |mut s, b| {
+                let _ = write!(s, "{b:02x}");
+                s
+            })
+    };
+    let make = |file: Option<&[u8]>, named: &str, cut: Option<[u32; 4]>, or: u32, at: &str| {
+        let mut step = serde_json::json!({
+            "image": own, "url": "https://a.example/bars.jpg", "sha256": named, "or": or
+        });
+        if let Some(cut) = cut {
+            step["cut"] = serde_json::json!(cut);
+        }
+        let recipe = Recipe::from_json(&serde_json::json!({
+            "portal": {"base": 1, "steps": [{"partial": "month"}, step]}
+        }))
+        .expect("image step");
+        assert_eq!(recipe.images().count(), 1);
+        assert_eq!(recipe.captures().into_iter().collect::<Vec<_>>(), ["month"]);
+        let path = d.join(format!("{at}.jpg"));
+        if let Some(bytes) = file {
+            std::fs::write(&path, bytes).expect("written");
+        }
+        let find = |id: &str| match id {
+            "month" => Some(d.join("month")),
+            _ => path.is_file().then(|| path.clone()),
+        };
+        let fills = build(&recipe, &|n, _| Some(d.join(n)), &find, &d.join(at), "m")
+            .map_err(|e| e.to_string())?;
+        let overlay = DatFile::open(&d.join(at).join("overlay_portal.dat")).expect("overlay");
+        let layer = Layer::over(&base, overlay, Some("m")).expect("lies over its base");
+        let picture = read(&base.layered(Arc::new(layer)), own).expect("a picture");
+        Ok::<_, String>((picture, fills["portal"].lines("portal")))
+    };
+    let file = bars();
+    let named = sha256(&file);
+
+    // The whole file is the picture as it is, its size its own to say.
+    let (picture, said) = make(Some(&file), &named, None, logo, "whole").expect("built");
+    let size = u32::try_from(file.len()).expect("small");
+    assert_eq!(picture[..24], words(&[own, 6, 0, 0, 0x1F4, size]));
+    assert_eq!(picture[24..], file);
+    assert!(said.is_empty(), "{said:?}");
+
+    // A part of it is plain pixels, blue first: here the green bar and the blue.
+    let cut = Some([8, 4, 16, 8]);
+    let (picture, _) = make(Some(&file), &named, cut, logo, "cut").expect("built");
+    assert_eq!(picture[..24], words(&[own, 6, 16, 8, 20, 16 * 8 * 3]));
+    assert_eq!(picture.len(), 24 + 16 * 8 * 3);
+    for row in picture[24..].chunks(16 * 3) {
+        let [b, g, r] = [row[4 * 3], row[4 * 3 + 1], row[4 * 3 + 2]];
+        assert!(g > 150 && b < 90 && r < 90, "green: {b} {g} {r}");
+        let [b, g, r] = [row[12 * 3], row[12 * 3 + 1], row[12 * 3 + 2]];
+        assert!(b > 150 && g < 90 && r < 90, "blue: {b} {g} {r}");
+    }
+
+    // Anything else is the picture named instead, under this one's id, and a line says why.
+    let mut instead = held.clone();
+    instead[..4].copy_from_slice(&own.to_le_bytes());
+    let text = b"<html>no picture here</html>".to_vec();
+    let mut huge = file.clone();
+    // The header's height and width.
+    huge[163..167].copy_from_slice(&[0x3F, 0xFF, 0x3F, 0xFF]);
+    let past = Some([16, 0, 16, 8]);
+    for (bytes, named, cut, at, why) in [
+        (None, named.clone(), None, "missing", "isn't to hand"),
+        // Its SHA-256 is looked at first: this one would not read as a picture either.
+        (
+            Some(&text),
+            named.clone(),
+            None,
+            "another",
+            "another SHA-256",
+        ),
+        (Some(&text), sha256(&text), None, "text", "no picture"),
+        (Some(&huge), sha256(&huge), None, "huge", "no picture"),
+        (
+            Some(&file),
+            named.clone(),
+            past,
+            "past",
+            "without the part named",
+        ),
+    ] {
+        let bytes = bytes.map(Vec::as_slice);
+        let (picture, said) = make(bytes, &named, cut, logo, at).expect(at);
+        assert_eq!(picture, instead, "{at}");
+        assert_eq!(said.len(), 1, "{at}: {said:?}");
+        assert!(
+            said[0].contains(why) && said[0].contains("https://a.example"),
+            "{said:?}"
+        );
+    }
+    // The one named instead is always looked for, so a wrong recipe is found with the file too.
+    let e = make(Some(&file), &named, None, 0x0600_0099, "nothing").expect_err("no such picture");
+    assert!(e.contains("06000099"), "{e}");
+    for (key, value) in [
+        ("url", serde_json::json!("http://a.example/bars.jpg")),
+        ("sha256", serde_json::json!("../../elsewhere")),
+        ("cut", serde_json::json!([1, 2, 3])),
+        ("from", serde_json::json!("month")),
+    ] {
+        let mut step = serde_json::json!({
+            "image": own, "url": "https://a.example/bars.jpg", "sha256": named, "or": logo
+        });
+        step[key] = value;
+        let recipe = serde_json::json!({"portal": {"base": 1, "steps": [step]}});
+        assert!(Recipe::from_json(&recipe).is_err(), "{key}");
+    }
+}
+
+#[test]
+fn a_months_layout_shows_the_picture_its_recipe_names_and_the_portal_holds() {
+    use super::recipe::{build, Recipe};
+
+    let scratch = ScratchDir::new("restore-layout").expect("scratch");
+    let d = scratch.path();
+    let (layout, twice) = (0x2100_0001, 0x2100_0004);
+    let (old, own, gone) = (0x0600_0010_u32, 0x0600_0020_u32, 0x0600_0030_u32);
+    // The picture's id begins at an odd byte, as a layout's fields may.
+    let naming = |ids: &[u32]| {
+        let mut out = vec![7];
+        for id in ids {
+            out.extend(id.to_le_bytes());
+            out.push(9);
+        }
+        out
+    };
+    let records = [
+        (layout, &naming(&[old, gone])[..], 1),
+        (twice, &naming(&[old, old]), 1),
+    ];
+    let base = later(d, "local", &records);
+    let _portal = later(d, "portal", &[(own, b"picture", 1), (old, b"old", 1)]);
+    let _month = later(d, "month", &[(own, b"month's", 1)]);
+    let make = |layout: u32, picture: u32, becomes: u32, folder: &str| {
+        let recipe = Recipe::from_json(&serde_json::json!({
+            "local": {"base": 1, "steps": [
+                {"layout": layout, "picture": picture, "becomes": becomes}
+            ]},
+            "portal": {"base": 1, "steps": [{"whole": "month", "removes": true}]}
+        }))
+        .expect("layout step");
+        assert_eq!(recipe.captures().into_iter().collect::<Vec<_>>(), ["month"]);
+        let out = d.join(folder);
+        build(
+            &recipe,
+            &|name, _| Some(d.join(name)),
+            &|id| Some(d.join(id)),
+            &out,
+            "pictures",
+        )
+        .map_err(|e| e.to_string())
+    };
+    make(layout, old, own, "ok").expect("built");
+    let file = DatFile::open(&d.join("ok/overlay_local.dat")).expect("overlay");
+    let layer = Layer::over(&base, file, Some("pictures")).expect("lies over its base");
+    let month = base.layered(Arc::new(layer));
+    assert_eq!(read(&month, layout), Some(naming(&[own, gone])));
+    assert_eq!(read(&month, twice), Some(naming(&[old, old])));
+
+    for (layout, picture, becomes, folder, why) in [
+        (twice, old, own, "twice", "2 times, not once"),
+        (layout, own, old, "none", "0 times, not once"),
+        (
+            layout,
+            old,
+            gone,
+            "lacked",
+            "which the month's portal lacks",
+        ),
+        (0x2100_0002, old, own, "absent", "0x21000002"),
+    ] {
+        let e = make(layout, picture, becomes, folder).expect_err(folder);
+        assert!(e.contains(why), "{folder}: {e}");
+    }
+    let step = serde_json::json!({"layout": layout, "picture": old, "becomes": own});
+    let elsewhere = serde_json::json!({"portal": {"base": 1, "steps": [step]}});
+    assert!(Recipe::from_json(&elsewhere).is_err(), "only in local");
+}
+
+#[test]
+fn a_month_takes_named_spells_and_sets_new_and_changed_from_a_later_modern_table() {
+    use super::recipe::{build, Recipe};
+    use dereth_assets::{tables::SpellTable, Decode as _};
+
+    let scratch = ScratchDir::new("restore-take-sets").unwrap();
+    let d = scratch.path();
+    let (table, icon) = (0x0E00_000E, 0x0600_0030);
+    let base = later(d, "base", &[(table, &spells(&[(1, 0)], 40), 6)]);
+    let month = spells(&[(2, 0), (6, 0)], 50);
+    let _first = later(d, "start", &[(table, &month, 3), (icon, b"icon", 2)]);
+    let rows = [(4, icon), (2, icon), (3, icon + 1), (6, icon)];
+    let _next = later(d, "next", &[(table, &spells(&rows, 60), 4)]);
+    let _same = later(d, "same", &[(table, &spells(&rows, 50), 4)]);
+    let make = |steps: &[serde_json::Value], folder: &str| {
+        let mut all = vec![serde_json::json!({"whole": "start", "removes": true})];
+        all.extend_from_slice(steps);
+        let recipe = Recipe::from_json(&serde_json::json!({"portal": {"base": 6, "steps": all}}))
+            .expect("spell steps");
+        build(
+            &recipe,
+            &|_, _| Some(d.join("base")),
+            &|k| Some(d.join(k)),
+            &d.join(folder),
+            "month",
+        )?;
+        let file = DatFile::open(&d.join(folder).join("overlay_portal.dat")).unwrap();
+        let layer = Layer::over(&base, file, Some("month")).unwrap();
+        let bytes = read(&base.layered(Arc::new(layer)), table).expect("a spell table");
+        let id = DataId(table);
+        let made = SpellTable::decode_payload_in(dereth_dat::ContainerEra::Modern, id, &bytes);
+        Ok::<_, super::recipe::BuildError>(made.expect("reads"))
+    };
+    let spell = |ids: &[u32]| serde_json::json!({"take_spells": ids, "from": "next"});
+    let set = |id: u32, from: &str| serde_json::json!({"take_sets": [id], "from": from});
+
+    // Spell 6 is not named, so it stays, as the month's own set does.
+    let made = make(&[spell(&[2, 4])], "spells").expect("restored");
+    let icons = |t: &SpellTable| {
+        let mut icons = t.spells.iter().map(|(k, s)| (*k, s.icon));
+        [icons.next(), icons.next(), icons.next(), icons.next()]
+    };
+    let taken = [Some((2, icon)), Some((4, icon)), Some((6, 0)), None];
+    assert_eq!(icons(&made), taken);
+    assert_eq!(made.spellsets.keys().collect::<Vec<_>>(), [&50]);
+    // A new set comes beside the month's, and one it has is replaced.
+    let made = make(&[spell(&[2, 4]), set(60, "next")], "new-set").expect("restored");
+    assert_eq!(icons(&made), taken);
+    assert_eq!(made.spellsets.keys().collect::<Vec<_>>(), [&50, &60]);
+    let made = make(&[spell(&[4]), set(50, "same")], "changed-set").expect("restored");
+    let named: Vec<_> = made.spellsets[&50].tiers.values().flatten().collect();
+    assert_eq!(named, [&4]);
+
+    // The first modern tables end after their spells. One stays so until it has a set.
+    let bare = |rows: &[(u32, u32)]| {
+        let whole = spells(rows, 0);
+        whole[..whole.len() - 24].to_vec()
+    };
+    let old = [(2, 0), (6, 0)];
+    let _bare = later(d, "bare", &[(table, &bare(&old), 3), (icon, b"icon", 2)]);
+    let on_bare = |steps: &[serde_json::Value], folder: &str| {
+        let mut all = vec![serde_json::json!({"whole": "bare", "removes": true})];
+        all.extend_from_slice(steps);
+        let recipe = Recipe::from_json(&serde_json::json!({"portal": {"base": 6, "steps": all}}))
+            .expect("spell steps");
+        let base = |_: &str, _: u32| Some(d.join("base"));
+        build(
+            &recipe,
+            &base,
+            &|k| Some(d.join(k)),
+            &d.join(folder),
+            "month",
+        )
+        .expect("built");
+        let file = DatFile::open(&d.join(folder).join("overlay_portal.dat")).unwrap();
+        let base = DatFile::open(&d.join("base")).unwrap();
+        let layer = Layer::over(&base, file, Some("month")).unwrap();
+        read(&base.layered(Arc::new(layer)), table).expect("a spell table")
+    };
+    let taken = [(2, 0), (4, icon), (6, 0)];
+    assert_eq!(on_bare(&[spell(&[4])], "bare-spell"), bare(&taken));
+    let mut with_set = bare(&taken);
+    with_set.extend([0x0300_0001, 60, 1, 2, 1, 4].map(u32::to_le_bytes).concat());
+    let steps = [spell(&[4]), set(60, "next")];
+    assert_eq!(on_bare(&steps, "bare-set"), with_set);
+
+    assert!(make(&[spell(&[3])], "no-icon").is_err());
+    assert!(make(&[spell(&[70])], "no-spell").is_err());
+    assert!(make(&[set(70, "next")], "no-set").is_err());
+    assert!(make(&[set(60, "next")], "no-spell-of-set").is_err());
+}
+
+#[test]
+fn a_spell_step_takes_only_distinct_nonzero_ids_and_a_portal_capture() {
+    use super::recipe::Recipe;
+    for step in [
+        serde_json::json!({"add_spells": [], "from":"a"}),
+        serde_json::json!({"add_spells": [0], "from":"a"}),
+        serde_json::json!({"add_spells": [5,5], "from":"a"}),
+        serde_json::json!({"add_spells": [4]}),
+        serde_json::json!({"add_spells": [4], "from":"a", "adds":"b"}),
+        serde_json::json!({"take_spells": [], "from":"a"}),
+        serde_json::json!({"take_spells": [4], "add_spells": [5], "from":"a"}),
+        serde_json::json!({"take_sets": [0], "from":"a"}),
+        serde_json::json!({"take_sets": [4], "take_spells": [5], "from":"a"}),
+    ] {
+        let json = serde_json::json!({"portal":{"base":6,"steps":[step]}});
+        assert!(Recipe::from_json(&json).is_err(), "{json}");
+    }
+    let cell = serde_json::json!({"cell":{"base":6,"steps":[{"add_spells":[1],"from":"a"}]}});
+    assert!(Recipe::from_json(&cell).is_err());
+}
+
+#[test]
+fn a_snow_recipe_changes_only_the_named_terrain_on_each_texture_of_the_months_region() {
+    use super::recipe::{build, Recipe};
+
+    let scratch = ScratchDir::new("restore-snow").expect("scratch");
+    let d = scratch.path();
+    let portal = |name: &str, entries: &[(u32, Vec<u8>)]| {
+        std::fs::write(d.join(name), classic_container(0x400, 1, entries)).expect("written");
+    };
+    let id = 0x1300_0000;
+    let (grass, snow, ice) = (0x0400_0001, 0x0400_0002, 0x0400_0003);
+    let original = 0x1200_0001;
+    let later = 0x1200_0002;
+    portal("portal.dat", &[(id, region(later, ice, ice, ice))]);
+    portal(
+        "first",
+        &[
+            (grass, vec![1]),
+            (id, region(original, grass, grass, grass)),
+        ],
+    );
+    portal(
+        "winter",
+        &[
+            (snow, vec![2]),
+            (ice, vec![3]),
+            (id, region(later, snow, ice, snow)),
+        ],
+    );
+    let make = |middle: &[u32], types: &[u32], folder: &str| {
+        let json = serde_json::json!({
+            "portal": {"base": 1, "steps": [
+                {"whole": "first", "removes": true},
+                {"records": middle, "from": "winter"},
+                {"terrain_palettes": types, "from": "winter"}
+            ]}
+        });
+        let recipe = Recipe::from_json(&json).expect("palette step");
+        let base = |_: &str, _: u32| Some(d.join("portal.dat"));
+        build(
+            &recipe,
+            &base,
+            &|name| Some(d.join(name)),
+            &d.join(folder),
+            "snow",
+        )
+    };
+    make(&[snow, ice], &[0], "ok").expect("built");
+    let base = DatFile::open(&d.join("portal.dat")).expect("base");
+    let overlay = DatFile::open(&d.join("ok/overlay_portal.dat")).expect("overlay");
+    let layer = Layer::over(&base, overlay, Some("snow")).expect("lies over its base");
+    let month = base.layered(Arc::new(layer));
+    assert_eq!(read(&month, id), Some(region(original, snow, ice, grass)));
+    assert_eq!(read(&month, snow), Some(vec![2]));
+    assert!(make(&[snow], &[0], "absent").is_err(), "missing palette");
+    assert!(
+        make(&[snow, ice], &[7], "unknown").is_err(),
+        "no such terrain"
+    );
+}
+
+#[test]
+fn a_snow_recipe_changes_the_named_terrains_textures_in_the_region_for_3d_hardware() {
+    use super::recipe::{build, Recipe};
+
+    let scratch = ScratchDir::new("restore-snow-3d").expect("scratch");
+    let d = scratch.path();
+    let portal = |name: &str, entries: &[(u32, Vec<u8>)]| {
+        std::fs::write(d.join(name), classic_container(0x400, 1, entries)).expect("written");
+    };
+    let (id, software) = (0x130F_0000, 0x1300_0000);
+    let (grass, dirt, snow, road) = (0x0500_0001, 0x0500_0002, 0x0500_0003, 0x0500_0004);
+    let flat = region(1, 7, 7, 7);
+    let autumn = hardware_region(1, [(0, grass), (3, dirt), (26, grass)]);
+    let winter = hardware_region(2, [(26, road), (3, dirt), (0, snow)]);
+    portal(
+        "portal.dat",
+        &[(software, flat.clone()), (id, winter.clone())],
+    );
+    portal(
+        "first",
+        &[
+            (grass, vec![1]),
+            (dirt, vec![2]),
+            (software, flat.clone()),
+            (id, autumn),
+        ],
+    );
+    portal("winter", &[(snow, vec![3]), (id, winter)]);
+    let make = |records: &[u32], types: &[u32], folder: &str| {
+        let recipe = Recipe::from_json(&serde_json::json!({
+            "portal": {"base": 1, "steps": [
+                {"whole": "first", "removes": true},
+                {"records": records, "from": "winter"},
+                {"terrain_textures": types, "from": "winter"}
+            ]}
+        }))
+        .expect("texture step");
+        assert!(recipe.captures().contains(&"winter"));
+        build(
+            &recipe,
+            &|_, _| Some(d.join("portal.dat")),
+            &|name| Some(d.join(name)),
+            &d.join(folder),
+            "snow",
+        )
+    };
+    make(&[snow], &[0, 3], "ok").expect("built");
+    let base = DatFile::open(&d.join("portal.dat")).expect("base");
+    let overlay = DatFile::open(&d.join("ok/overlay_portal.dat")).expect("overlay");
+    let layer = Layer::over(&base, overlay, Some("snow")).expect("lies over its base");
+    let month = base.layered(Arc::new(layer));
+    assert_eq!(
+        read(&month, id),
+        Some(hardware_region(1, [(0, snow), (3, dirt), (26, grass)])),
+        "the other terrain and the month's own scenery stay"
+    );
+    assert_eq!(read(&month, software), Some(flat));
+    assert!(make(&[snow], &[26], "absent").is_err(), "missing texture");
+    assert!(make(&[snow], &[7], "unknown").is_err(), "no such terrain");
+}
+
+/// [`spells`] as a file from before Throne of Destiny has them: no spell sets, and each spell
+/// `short` words shorter, as the earlier ones are.
+fn classic_spells(rows: &[(u32, u32)], short: usize) -> Vec<u8> {
+    let modern = spells(rows, 0);
+    let mut table = modern[..8].to_vec();
+    for spell in modern[8..modern.len() - 24].chunks(33 * 4) {
+        table.extend(&spell[..(33 - short) * 4]);
+    }
+    table
+}
+
+#[test]
+fn a_month_takes_named_spells_new_and_changed_from_a_later_classic_table() {
+    use super::recipe::{build, Recipe};
+
+    let scratch = ScratchDir::new("restore-take-spells").unwrap();
+    let d = scratch.path();
+    let (table, icon) = (0x0E00_000E, 0x0600_0030);
+    let file = |name: &str, entries: &[(u32, Vec<u8>)]| {
+        std::fs::write(d.join(name), classic_container(0x400, 1, entries)).expect("written");
+    };
+    let month = classic_spells(&[(2, 0), (6, 0)], 0);
+    file("portal.dat", &[(table, classic_spells(&[(1, 0)], 0))]);
+    file("first", &[(table, month), (icon, vec![1])]);
+    let later = [(2, icon), (3, icon + 1), (4, icon), (6, icon)];
+    file("next", &[(table, classic_spells(&later, 0))]);
+    file("older", &[(table, classic_spells(&later, 1))]);
+    let early = classic_spells(&[(2, 0), (6, 0)], 1);
+    file("early", &[(table, early), (icon, vec![1])]);
+    let make = |ids: &[u32], first: &str, from: &str, folder: &str| {
+        let recipe = Recipe::from_json(&serde_json::json!({
+            "portal": {"base": 1, "steps": [
+                {"whole": first, "removes": true},
+                {"take_spells": ids, "from": from}
+            ]}
+        }))
+        .expect("spell step");
+        assert!(recipe.captures().contains(&from));
+        build(
+            &recipe,
+            &|_, _| Some(d.join("portal.dat")),
+            &|name| Some(d.join(name)),
+            &d.join(folder),
+            "month",
+        )
+    };
+    // Spell 6 is not named, so it stays. An earlier table keeps its own, shorter spells.
+    for (first, short) in [("first", 0), ("early", 1)] {
+        let out = format!("ok-{first}");
+        make(&[4, 2], first, "next", &out).expect("built");
+        let base = DatFile::open(&d.join("portal.dat")).unwrap();
+        let overlay = DatFile::open(&d.join(out).join("overlay_portal.dat")).unwrap();
+        let layer = Layer::over(&base, overlay, Some("month")).unwrap();
+        assert_eq!(
+            read(&base.layered(Arc::new(layer)), table),
+            Some(classic_spells(&[(2, icon), (4, icon), (6, 0)], short))
+        );
+    }
+    // The first tables name no formula versions, which means the first: beside a spell that names
+    // one, every spell does.
+    let table_of = |out: &str| {
+        let base = DatFile::open(&d.join("portal.dat")).unwrap();
+        let overlay = DatFile::open(&d.join(out).join("overlay_portal.dat")).unwrap();
+        let layer = Layer::over(&base, overlay, Some("month")).unwrap();
+        read(&base.layered(Arc::new(layer)), table)
+    };
+    let unnamed = |rows: &[(u32, u32)]| {
+        let mut bytes = classic_spells(rows, 0);
+        for spell in bytes[8..].chunks_mut(33 * 4) {
+            spell[12 * 4] = 0;
+        }
+        bytes
+    };
+    let month = unnamed(&[(2, 0), (6, 0)]);
+    file("unnamed", &[(table, month), (icon, vec![1])]);
+    make(&[4], "unnamed", "next", "named").expect("built");
+    let all = classic_spells(&[(2, 0), (4, icon), (6, 0)], 0);
+    assert_eq!(table_of("named"), Some(all));
+    let fails = |ids: &[u32], from: &str| make(ids, "first", from, "bad").is_err();
+    assert!(fails(&[3], "next"), "an icon to come");
+    assert!(fails(&[4, 70], "next"), "no such spell");
+    assert!(
+        fails(&[4], "older"),
+        "a spell without the table's last field"
+    );
 }
 
 #[test]
@@ -321,4 +1062,368 @@ fn a_recipe_read_from_its_json_builds_the_month_from_the_files_it_names() {
         "portal": { "base": 1, "steps": [{ "records": [], "from": "x" }] }
     }))
     .is_err());
+}
+
+/// A cell file from before Throne of Destiny of iteration `iteration`, as [`classic`].
+fn classic_of(dir: &Path, name: &str, iteration: u32, records: &[(u32, Vec<u8>)]) -> DatFile {
+    let path = dir.join(name);
+    std::fs::write(&path, classic_container(0x100, iteration, records)).expect("written");
+    DatFile::open(&path).expect("it opens")
+}
+
+/// The room `id`, in the environment `environment` with the setup `stands` standing in it.
+fn room(id: u32, environment: u32, stands: u32) -> Vec<u8> {
+    use dereth_assets::{world::ObjectEntry, EnvCell};
+    use dereth_primitives::{Frame, Quat, Vec3};
+    let frame = Frame::new(Vec3::new(0.0, 0.0, 0.0), Quat::IDENTITY);
+    EnvCell {
+        id: DataId(id),
+        flags: 2,
+        cell_id_repeat: id,
+        surfaces: Vec::new(),
+        environment: DataId(environment),
+        cell_struct: 0,
+        frame,
+        portals: Vec::new(),
+        visible_cells: Vec::new(),
+        static_objects: vec![ObjectEntry {
+            id: DataId(stands),
+            frame,
+        }],
+        restriction_obj: None,
+    }
+    .encode()
+}
+
+const LAND: u32 = 0x7200_FFFF;
+const INFO: u32 = 0x7200_FFFE;
+const ROOM: u32 = 0x7200_0100;
+
+#[test]
+fn a_claimed_room_the_month_lacks_comes_from_the_earliest_file_with_the_months_own_info() {
+    let scratch = ScratchDir::new("restore-fill").expect("scratch");
+    let d = scratch.path();
+    let (flagged, own, another) = (land(LAND, true), info(INFO, 0), info(INFO, 1));
+    let base = later(
+        d,
+        "base",
+        &[(LAND, &flagged, 1), (INFO, &own, 1), (ROOM, b"latest", 9)],
+    );
+    // Earlier than any, but its rooms are laid out under another info. It alone holds the second.
+    let other = later(
+        d,
+        "other",
+        &[
+            (INFO, &another, 5),
+            (ROOM, b"other", 5),
+            (ROOM + 1, b"second", 5),
+        ],
+    );
+    let late = later(d, "late", &[(INFO, &own, 1), (ROOM, b"late", 8)]);
+    // The third room is claimed by no info of the month's.
+    let first = later(
+        d,
+        "first",
+        &[(INFO, &own, 1), (ROOM, b"first", 7), (ROOM + 2, b"no", 7)],
+    );
+    let mut month = Composer::new(&base, true);
+    month.up_to(&[&other, &late, &first], 4).expect("up to");
+    assert!(!month.holds(ROOM), "every version is later than the month");
+    let files = [("other", &other), ("late", &late), ("first", &first)];
+    let fill = month.fill(&files, &[]).expect("filled");
+    let came: Vec<_> = fill
+        .filled
+        .iter()
+        .map(|f| (f.id.raw(), f.from.as_deref(), f.other_info))
+        .collect();
+    assert_eq!(
+        came,
+        [
+            (ROOM, Some("first"), false),
+            (ROOM + 1, Some("other"), true)
+        ]
+    );
+    assert_eq!(
+        fill.lines("cell"),
+        [
+            "cell: 1 missing room filled from first: 7200",
+            "cell: 1 missing room filled from other: 7200; 1 under another landblock info"
+        ]
+    );
+    let read_back = laid(&month, &base, d);
+    assert_eq!(read(&read_back, ROOM).as_deref(), Some(&b"first"[..]));
+    assert_eq!(read(&read_back, ROOM + 1).as_deref(), Some(&b"second"[..]));
+    assert_eq!(read(&read_back, ROOM + 2), None);
+    assert_eq!(read(&read_back, INFO), Some(own));
+    // Filled, it lacks nothing.
+    let again = month.fill(&files, &[]).expect("filled");
+    assert_eq!((again.filled, again.lacking), (vec![], vec![]));
+}
+
+#[test]
+fn before_throne_of_destiny_the_earliest_file_is_the_one_of_the_lowest_iteration() {
+    let scratch = ScratchDir::new("restore-fill-classic").expect("scratch");
+    let d = scratch.path();
+    let block = vec![(INFO, info(INFO, 0)), (LAND, land(LAND, true))];
+    let with = |rooms: &[(u32, &[u8])]| {
+        let mut all = block.clone();
+        all.extend(rooms.iter().map(|(id, b)| (*id, b.to_vec())));
+        all.sort_by_key(|(id, _)| *id);
+        all
+    };
+    let base = classic_of(
+        d,
+        "base",
+        30,
+        &with(&[(ROOM, b"base"), (ROOM + 1, b"base")]),
+    );
+    let visit = classic_of(d, "visit", 10, &with(&[]));
+    let late = classic_of(d, "late", 20, &with(&[(ROOM, b"late")]));
+    let first = classic_of(d, "first", 15, &with(&[(ROOM, b"first")]));
+    let mut month = Composer::new(&base, true);
+    month.whole(&visit, true).expect("whole");
+    let fill = month
+        .fill(
+            &[("visit", &visit), ("late", &late), ("first", &first)],
+            &[],
+        )
+        .expect("filled");
+    assert_eq!(fill.filled.len(), 2);
+    let files = laid(&month, &base, d);
+    assert_eq!(read(&files, ROOM).as_deref(), Some(&b"first"[..]));
+    // The base holds the other alone, and gives it back.
+    assert_eq!(read(&files, ROOM + 1).as_deref(), Some(&b"base"[..]));
+    assert_eq!(fill.filled[1].from, None);
+}
+
+#[test]
+fn an_info_its_land_no_longer_flags_claims_no_rooms_and_a_room_held_nowhere_is_said() {
+    let scratch = ScratchDir::new("restore-fill-flag").expect("scratch");
+    let d = scratch.path();
+    let own = info(INFO, 0);
+    let rooms: [(u32, &[u8]); 2] = [(INFO, &own), (ROOM, b"room")];
+    let capture = classic(d, "capture", &rooms);
+    let flags =
+        |name: &str, flag: bool| classic(d, name, &[(INFO, &own), (LAND, &land(LAND, flag))]);
+    let (taken_out, there) = (flags("out", false), flags("there", true));
+    let mut month = Composer::new(&taken_out, true);
+    let fill = month.fill(&[("capture", &capture)], &[]).expect("filled");
+    assert_eq!(fill, super::fill::Fill::default());
+    let mut month = Composer::new(&there, true);
+    let fill = month.fill(&[("capture", &capture)], &[]).expect("filled");
+    assert_eq!(fill.filled.len(), 1);
+    assert_eq!(fill.lacking, [(DataId(ROOM + 1), DataId(INFO))]);
+    assert_eq!(
+        fill.lacks("cell").as_deref(),
+        Some("cell: 1 missing room in none of the restore's files: 7200")
+    );
+}
+
+/// A setup of the models `parts`, and nothing else.
+fn setup(id: u32, parts: &[u32]) -> Vec<u8> {
+    use dereth_assets::{Setup, SetupOrder, Sphere};
+    use std::collections::BTreeMap;
+    let none = DataId(0);
+    Setup {
+        id: DataId(id),
+        flags: 0,
+        parts: parts.iter().map(|p| DataId(*p)).collect(),
+        parent_index: None,
+        default_scale: None,
+        allow_free_heading: false,
+        has_physics_bsp: false,
+        holding_locations: BTreeMap::new(),
+        connection_points: BTreeMap::new(),
+        placement_frames: BTreeMap::new(),
+        cylspheres: Vec::new(),
+        spheres: Vec::new(),
+        height: 0.0,
+        radius: 0.0,
+        step_up_height: 0.0,
+        step_down_height: 0.0,
+        sorting_sphere: Sphere::default(),
+        selection_sphere: Sphere::default(),
+        lights: BTreeMap::new(),
+        default_anim_id: none,
+        default_script_id: none,
+        default_mtable_id: none,
+        default_stable_id: none,
+        default_phstable_id: none,
+        written_order: SetupOrder::default(),
+    }
+    .encode()
+}
+
+/// A texture whose pictures are `levels`.
+fn texture(id: u32, levels: &[u32]) -> Vec<u8> {
+    use dereth_assets::SurfaceTexture;
+    SurfaceTexture {
+        id: DataId(id),
+        data_category: 0,
+        unknown_byte: 2,
+        source_levels: levels.iter().map(|p| DataId(*p)).collect(),
+    }
+    .encode()
+}
+
+#[test]
+fn a_month_gets_the_models_its_setups_lack_and_a_picture_for_a_texture_with_none() {
+    let scratch = ScratchDir::new("restore-fill-portal").expect("scratch");
+    let d = scratch.path();
+    let (model, small, large) = (0x0100_0001, 0x0600_0001, 0x0600_0002);
+    let base = later(
+        d,
+        "base",
+        &[
+            (0x0200_0001, &setup(0x0200_0001, &[model, model + 1]), 1),
+            // One picture held: the other is the high-resolution file's.
+            (0x0500_0001, &texture(0x0500_0001, &[large, small]), 1),
+            (0x0500_0002, &texture(0x0500_0002, &[small + 8]), 1),
+            (small, b"small", 1),
+        ],
+    );
+    let capture = later(
+        d,
+        "capture",
+        &[
+            (model, b"model", 5),
+            (large, b"large", 5),
+            (small + 8, b"picture", 5),
+        ],
+    );
+    let mut month = Composer::new(&base, false);
+    let fill = month.fill(&[("capture", &capture)], &[]).expect("filled");
+    let ids: Vec<u32> = fill.filled.iter().map(|f| f.id.raw()).collect();
+    assert_eq!(ids, [model, small + 8]);
+    assert_eq!(fill.lacking, [(DataId(model + 1), DataId(0x0200_0001))]);
+}
+
+#[test]
+fn a_filled_rooms_setup_and_its_models_come_with_it() {
+    use super::recipe::{build, Recipe};
+    let scratch = ScratchDir::new("restore-fill-both").expect("scratch");
+    let d = scratch.path();
+    let (environment, stands, model) = (0x0D00_0001, 0x0200_0001, 0x0100_0001);
+    let rooms = |id| room(id, environment, stands);
+    let _cell = later(
+        d,
+        "cell-base",
+        &[
+            (LAND, &land(LAND, true), 1),
+            (INFO, &info(INFO, 0), 1),
+            (ROOM, &rooms(ROOM), 5),
+            (ROOM + 1, &rooms(ROOM + 1), 5),
+        ],
+    );
+    let portal = later(d, "portal-base", &[(environment, b"environment", 1)]);
+    let _next = later(
+        d,
+        "portal-next",
+        &[
+            (stands, &setup(stands, &[model]), 5),
+            (model, b"model", 5),
+            // Nothing the month holds names it.
+            (stands + 1, &setup(stands + 1, &[]), 5),
+        ],
+    );
+    let recipe = Recipe::from_json(&serde_json::json!({
+        "cell": { "base": 1, "steps": [{ "up_to": 3 }] },
+        "portal": { "base": 1, "steps": [{ "up_to": 3, "held": ["portal-next"] }] },
+    }))
+    .expect("a recipe");
+    let base = |name: &str, _: u32| Some(d.join(format!("{name}-base")));
+    let capture = |id: &str| Some(d.join(id));
+    let out = d.join("month");
+    let fills = build(&recipe, &base, &capture, &out, "a month").expect("built");
+    assert_eq!(
+        fills["cell"].lines("cell"),
+        ["cell: 2 missing rooms filled from the base pair: 7200 (2)"]
+    );
+    assert_eq!(
+        fills["portal"].lines("portal"),
+        ["portal: 2 missing records filled from portal-next: 01000001, 02000001"]
+    );
+    let layer = Layer::over(
+        &portal,
+        DatFile::open(&out.join("overlay_portal.dat")).expect("it opens"),
+        Some("a month"),
+    )
+    .expect("over its base");
+    let files = portal.layered(Arc::new(layer));
+    assert_eq!(read(&files, model).as_deref(), Some(&b"model"[..]));
+    assert_eq!(read(&files, stands + 1), None);
+}
+
+#[test]
+fn a_months_spells_name_their_effects_in_the_numbers_of_its_own_script_tables() {
+    use super::recipe::{build, Recipe};
+    use dereth_assets::{tables::SpellTable, Decode as _};
+    use dereth_dat::ContainerEra;
+
+    let scratch = ScratchDir::new("restore-effects").unwrap();
+    let d = scratch.path();
+    let (table, scripts) = (0x0E00_000E, 0x3400_0004);
+    // The human script table's hide and unhide rows, which tell the numbers of a set of files.
+    let rows = |ids: [u32; 2]| {
+        [scripts, 2, ids[0], 0, ids[1], 0]
+            .map(u32::to_le_bytes)
+            .concat()
+    };
+    let (older, newer) = (rows([0x74, 0x75]), rows([0x75, 0x76]));
+    // Each spell with this caster effect.
+    let with = |ids: &[u32], effect: u32| {
+        let icons: Vec<_> = ids.iter().map(|&id| (id, 0)).collect();
+        let bytes = spells(&icons, 50);
+        let mut made = SpellTable::decode_payload_in(ContainerEra::Modern, DataId(table), &bytes)
+            .expect("spells");
+        for s in made.spells.values_mut() {
+            s.caster_effect = effect;
+        }
+        made.encode()
+    };
+    let base = later(
+        d,
+        "base",
+        &[(table, &with(&[1], 0x73), 9), (scripts, &newer, 9)],
+    );
+    let _old = later(
+        d,
+        "old",
+        &[(table, &with(&[2], 0x72), 1), (scripts, &older, 1)],
+    );
+    let _new = later(
+        d,
+        "new",
+        &[(table, &with(&[2, 4], 0x73), 7), (scripts, &newer, 5)],
+    );
+    let effects = |up_to: u32| {
+        let folder = format!("month-{up_to}");
+        let recipe = Recipe::from_json(&serde_json::json!({"portal": {"base": 9, "steps": [
+            {"up_to": up_to, "held": ["old", "new"]}, {"take_spells": [4], "from": "new"},
+        ]}}))
+        .expect("steps");
+        build(
+            &recipe,
+            &|_, _| Some(d.join("base")),
+            &|k| Some(d.join(k)),
+            &d.join(&folder),
+            "month",
+        )
+        .expect("built");
+        let file = DatFile::open(&d.join(&folder).join("overlay_portal.dat")).unwrap();
+        let layer = Layer::over(&base, file, Some("month")).unwrap();
+        let bytes = read(&base.layered(Arc::new(layer)), table).expect("a spell table");
+        SpellTable::decode_payload_in(ContainerEra::Modern, DataId(table), &bytes)
+            .expect("reads")
+            .spells
+            .iter()
+            .map(|(id, s)| (*id, s.caster_effect))
+            .collect::<Vec<_>>()
+    };
+    // Older script tables: the spell from the newer capture is put in their numbers.
+    assert_eq!(effects(4), [(2, 0x72), (4, 0x72)]);
+    // Newer script tables beside an older spell table: the whole table is put in theirs.
+    assert_eq!(effects(6), [(2, 0x73), (4, 0x73)]);
+    // Both newer: nothing to do.
+    assert_eq!(effects(8), [(2, 0x73), (4, 0x73)]);
 }

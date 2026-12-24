@@ -288,6 +288,7 @@ pub fn handle_action_train_skill(
     if w.era
         .training_skills
         .is_some_and(|skills| !skills.contains(&skill.0.cast_unsigned()))
+        || crate::world_objects::player_migrations::retired(w, skill)
         || !w.era.features.has_skill(skill.0.cast_unsigned())
     {
         return false;
@@ -420,7 +421,7 @@ pub fn train_skill_with(
 
     // Tinkering skills can be reset at Asheron's Castle and Enlightenment, so if player has the augmentation when they train the skill again immediately specialize it again.
     let (is_aug_spec, player_has_augmentation) =
-        is_skill_specialized_via_augmentation(obj(w, this), skill);
+        is_skill_specialized_via_augmentation(w, obj(w, this), skill);
     if is_aug_spec && player_has_augmentation {
         specialize_skill_with(w, this, skill, 0, false);
     }
@@ -554,7 +555,7 @@ pub fn untrain_skill(w: &mut World, this: ObjectGuid, skill: Skill, credits_spen
 
         // temple untraining 'always trained' skills:
         // cannot be untrained, but skill XP can be recovered
-        if is_skill_untrainable(skill) {
+        if can_untrain(w, obj(w, this).heritage(), skill) {
             let o = obj_mut(w, this);
             cs.set_advancement_class(o, SkillAdvancementClass::Untrained);
             cs.set_init_level(o, 0);
@@ -593,8 +594,10 @@ pub fn unspecialize_skill(
     // salvaging / tinkering skills specialized through augmentation only
     // cannot be unspecialized here, only refund xp
     let (is_aug_spec, player_has_augmentation) =
-        is_skill_specialized_via_augmentation(obj(w, this), skill);
-    if !is_aug_spec || !player_has_augmentation {
+        is_skill_specialized_via_augmentation(w, obj(w, this), skill);
+    if !(is_aug_spec && player_has_augmentation)
+        && !free_specialization(w, obj(w, this).heritage(), skill)
+    {
         let o = obj_mut(w, this);
         cs.set_advancement_class(o, SkillAdvancementClass::Trained);
         cs.set_init_level(o, 0);
@@ -1037,33 +1040,83 @@ pub fn is_skill_untrainable(skill: Skill) -> bool {
     !ALWAYS_TRAINED.contains(&skill)
 }
 
+// DIVERGE: V-heritage-training. Before weapon consolidation, the minimum
+// training for a heritage comes from the same table used at creation.
+fn original_training(
+    w: &World,
+    heritage: Option<i32>,
+    skill: Skill,
+) -> Option<SkillAdvancementClass> {
+    use dereth_rules::chargen::{default_skill_class, SkillAdvancementClass as Start};
+    if w.era.features.consolidated_weapon_skills {
+        return None;
+    }
+    let portal = w.dats.portal_dat();
+    match default_skill_class(
+        portal.try_char_gen()?,
+        portal.try_skill_table()?,
+        heritage?.cs_cast(),
+        skill.0.cs_cast(),
+    ) {
+        Start::Specialized => Some(SkillAdvancementClass::Specialized),
+        Start::Trained => Some(SkillAdvancementClass::Trained),
+        Start::Untrained => Some(SkillAdvancementClass::Untrained),
+        Start::Inactive => None,
+    }
+}
+
+/// A free skill stays trained even after the player recovers its experience.
+#[must_use]
+pub fn can_untrain(w: &World, heritage: Option<i32>, skill: Skill) -> bool {
+    original_training(w, heritage, skill).map_or_else(
+        || is_skill_untrainable(skill),
+        |minimum| minimum < SkillAdvancementClass::Trained,
+    )
+}
+
+/// A free specialization cannot be exchanged for skill credits.
+#[must_use]
+pub fn free_specialization(w: &World, heritage: Option<i32>, skill: Skill) -> bool {
+    original_training(w, heritage, skill) == Some(SkillAdvancementClass::Specialized)
+}
+
+/// Gearcraft also used an augmentation until it left the skill list.
+#[must_use]
+pub fn augmentation_skill(w: &World, skill: Skill) -> bool {
+    AUG_SPEC_SKILLS.contains(&skill)
+        || (skill == Skill::Gearcraft && !w.era.features.consolidated_weapon_skills)
+}
+
 // ACE: Player.IsSkillSpecializedViaAugmentation
 /// `(AugSpecSkills.Contains(skill), playerHasAugmentation)`: whether the skill is one an
 /// augmentation specializes, and whether this player has that augmentation.
 #[must_use]
-pub fn is_skill_specialized_via_augmentation(player: &WorldObject, skill: Skill) -> (bool, bool) {
-    let mut player_has_augmentation = false;
+pub fn is_skill_specialized_via_augmentation(
+    w: &World,
+    player: &WorldObject,
+    skill: Skill,
+) -> (bool, bool) {
+    let by_augmentation = augmentation_skill(w, skill);
+    (
+        by_augmentation,
+        by_augmentation && has_augmentation_for(player, skill),
+    )
+}
 
+/// Whether this player has the augmentation that specializes `skill`.
+#[must_use]
+pub fn has_augmentation_for(player: &WorldObject, skill: Skill) -> bool {
     match skill {
-        Skill::ArmorTinkering => {
-            player_has_augmentation = player.augmentation_specialize_armor_tinkering() > 0
-        }
-        Skill::ItemTinkering => {
-            player_has_augmentation = player.augmentation_specialize_item_tinkering() > 0
-        }
-        Skill::MagicItemTinkering => {
-            player_has_augmentation = player.augmentation_specialize_magic_item_tinkering() > 0
-        }
-        Skill::WeaponTinkering => {
-            player_has_augmentation = player.augmentation_specialize_weapon_tinkering() > 0
-        }
-        Skill::Salvaging => {
-            player_has_augmentation = player.augmentation_specialize_salvaging() > 0
-        }
-        _ => {}
+        Skill::Gearcraft => player
+            .get_property(PropertyInt::AugmentationSpecializeGearcraft)
+            .is_some_and(|n| n > 0),
+        Skill::ArmorTinkering => player.augmentation_specialize_armor_tinkering() > 0,
+        Skill::ItemTinkering => player.augmentation_specialize_item_tinkering() > 0,
+        Skill::MagicItemTinkering => player.augmentation_specialize_magic_item_tinkering() > 0,
+        Skill::WeaponTinkering => player.augmentation_specialize_weapon_tinkering() > 0,
+        Skill::Salvaging => player.augmentation_specialize_salvaging() > 0,
+        _ => false,
     }
-
-    (AUG_SPEC_SKILLS.contains(&skill), player_has_augmentation)
 }
 
 // ACE: Player.GetHeritageBonus
@@ -1340,18 +1393,18 @@ pub fn reset_skill(w: &mut World, this: ObjectGuid, skill: Skill, refund: bool) 
     // salvage / tinkering skills specialized via augmentations
     // Salvaging cannot be untrained or unspecialized => skillIsSpecializedViaAugmentation && !untrainable
     let (_, skill_is_specialized_via_augmentation) =
-        is_skill_specialized_via_augmentation(obj(w, this), cs.skill);
+        is_skill_specialized_via_augmentation(w, obj(w, this), cs.skill);
 
     let advancement_class = cs.advancement_class(obj(w, this));
     let type_of_skill = advancement_class.to_dotnet_string().to_lowercase() + " ";
-    let untrainable = is_skill_untrainable(skill);
-    let credit_refund = (advancement_class == SkillAdvancementClass::Specialized
-        && !(skill_is_specialized_via_augmentation && !untrainable))
-        || untrainable;
+    let heritage = obj(w, this).heritage();
+    let untrainable = can_untrain(w, heritage, skill);
+    let lower = advancement_class == SkillAdvancementClass::Specialized
+        && !free_specialization(w, heritage, skill)
+        && (!skill_is_specialized_via_augmentation || untrainable);
+    let credit_refund = lower || untrainable;
 
-    if advancement_class == SkillAdvancementClass::Specialized
-        && !(skill_is_specialized_via_augmentation && !untrainable)
-    {
+    if lower {
         let o = obj_mut(w, this);
         cs.set_advancement_class(o, SkillAdvancementClass::Trained);
         cs.set_init_level(o, 0);

@@ -13,6 +13,7 @@
 #![allow(clippy::cast_possible_truncation)] // C#'s `(float)` of a double, as ACE writes it
 
 use empyrean_common::dotnet::{math, CsCast};
+use empyrean_common::era::MagicCriticals;
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
 use empyrean_entity::enums::{
     AttackType, ChatMessageType, CombatMode, DamageType, ImbuedEffectType, ItemType, MotionStance,
@@ -430,6 +431,27 @@ pub fn get_weapon_critical_chance(
 // ACE: WorldObject.defaultMagicCritFrequency
 const DEFAULT_MAGIC_CRIT_FREQUENCY: f32 = 0.05;
 
+/// The critical chance of a projectile spell with nothing to raise it.
+// DIVERGE: V-magic-criticals-by-month, 2% on a world whose magic criticals are August 2002's.
+fn default_magic_crit_frequency(w: &World) -> f32 {
+    match w.era.formulas.magic_criticals {
+        MagicCriticals::TwoPercent => 0.02,
+        MagicCriticals::FivePercent | MagicCriticals::EndOfRetail => DEFAULT_MAGIC_CRIT_FREQUENCY,
+    }
+}
+
+/// How far a caster's imbue has grown, 0 to 1, where it grows from 150 base skill to 400; `None`
+/// where ACE's formulas say, and for a weapon that is no caster.
+// DIVERGE: V-magic-criticals-by-month, before July 2004.
+fn early_caster_imbue(w: &World, skill: Option<SkillOf>) -> Option<f32> {
+    if w.era.formulas.magic_criticals == MagicCriticals::EndOfRetail
+        || get_imbued_skill_type(skill) != ImbuedSkillType::Magic
+    {
+        return None;
+    }
+    Some(get_interval(skill?.base(w).cs_cast(), 150, 400))
+}
+
 /// Returns the critical chance for the caster weapon.
 ///
 /// # Panics
@@ -445,12 +467,12 @@ pub fn get_weapon_magic_crit_frequency(
     // TODO : merge with above function
 
     let Some(weapon) = weapon else {
-        return DEFAULT_MAGIC_CRIT_FREQUENCY;
+        return default_magic_crit_frequency(w);
     };
 
     let mut crit_rate = object(w, weapon)
         .get_property(PropertyFloat::CriticalFrequency)
-        .unwrap_or(f64::from(DEFAULT_MAGIC_CRIT_FREQUENCY)) as f32;
+        .unwrap_or(f64::from(default_magic_crit_frequency(w))) as f32;
 
     if has_imbued_effect(object(w, weapon), ImbuedEffectType::CriticalStrike) {
         let is_pvp = object(w, wielder).is_player() && object(w, target).is_player();
@@ -697,6 +719,10 @@ pub const MAX_CRITICAL_STRIKE_MOD: f32 = 0.5;
 /// ACE's default: `is_pvp = false`.
 #[must_use]
 pub fn get_critical_strike_mod(w: &World, skill: Option<SkillOf>, is_pvp: bool) -> f32 {
+    if let Some(grown) = early_caster_imbue(w, skill) {
+        return set_interval(grown, default_magic_crit_frequency(w), 0.25);
+    }
+
     let skill_type = get_imbued_skill_type(skill);
 
     let base_skill = get_base_skill_imbued(w, skill);
@@ -741,6 +767,10 @@ pub const MAX_CRIPPLING_BLOW_MOD: f32 = 6.0;
 // ACE: WorldObject.GetCripplingBlowMod
 #[must_use]
 pub fn get_crippling_blow_mod(w: &World, skill: Option<SkillOf>) -> f32 {
+    if let Some(grown) = early_caster_imbue(w, skill) {
+        return set_interval(grown, 1.0, 2.0);
+    }
+
     // increases the critical damage multiplier, additive
     // (PvP only, 2004/07: Crippling Blow for War Magic adds up to 500% of the spell's damage,
     // which sounds like a 6.0 multiplier)
@@ -767,6 +797,10 @@ pub const MAX_RENDING_MOD: f32 = 2.5;
 // ACE: WorldObject.GetRendingMod
 #[must_use]
 pub fn get_rending_mod(w: &World, skill: Option<SkillOf>) -> f32 {
+    if let Some(grown) = early_caster_imbue(w, skill) {
+        return set_interval(grown, 1.0, MAX_RENDING_MOD);
+    }
+
     let base_skill = get_base_skill_imbued(w, skill);
 
     let rending_mod = match get_imbued_skill_type(skill) {

@@ -235,11 +235,11 @@ fn spell_places_with(bytes: &[u8], tail: usize) -> Result<Vec<SpellPlace>, Strin
     }
 }
 
-/// Each spell's place. Nothing in a table says how its records end: of the three ways a table from
-/// before Throne of Destiny has, the one that ends on its last byte is the one.
+/// Each spell's place. Use the same four record endings as the classic reader
+/// and accept only a layout that consumes the entire table.
 fn spell_places(bytes: &[u8]) -> Result<Vec<SpellPlace>, String> {
     let mut last = String::new();
-    for tail in [12, 4, 0] {
+    for tail in [12, 8, 4, 0] {
         match spell_places_with(bytes, tail) {
             Ok(places) => return Ok(places),
             Err(e) => last = e,

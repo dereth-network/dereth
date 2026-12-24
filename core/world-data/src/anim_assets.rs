@@ -17,6 +17,7 @@ use dereth_animation::data::{
     PhysicsScriptData, PhysicsScriptTableData, SetupData,
 };
 use dereth_animation::particles::ac2_content::ParticleCurve;
+use dereth_assets::effect_numbering::EffectNumbering;
 use dereth_assets::Decode;
 use dereth_dat::{DbType, RetailDatStore};
 use dereth_primitives::DataId;
@@ -30,6 +31,8 @@ pub struct DatAnimAssets {
     store: Arc<RetailDatStore>,
     /// The numbering the files key their motion tables by, told on the first table read.
     numbering: OnceLock<crate::command_numbering::StoreNumbering>,
+    /// How the world files number scripts and sounds, told when first asked for.
+    effect_numbering: OnceLock<EffectNumbering>,
     motion_tables: Memo<MotionTableData>,
     animations: Memo<AnimationData>,
     setups: Memo<SetupData>,
@@ -73,6 +76,7 @@ impl DatAnimAssets {
         Self {
             store,
             numbering: OnceLock::new(),
+            effect_numbering: OnceLock::new(),
             motion_tables: Mutex::new(BTreeMap::new()),
             animations: Mutex::new(BTreeMap::new()),
             setups: Mutex::new(BTreeMap::new()),
@@ -84,6 +88,13 @@ impl DatAnimAssets {
             gfxobjs: Mutex::new(BTreeMap::new()),
             surface_palettes: Mutex::new(BTreeMap::new()),
         }
+    }
+
+    /// How the world files number physics scripts and sounds.
+    pub fn effect_numbering(&self) -> EffectNumbering {
+        *self
+            .effect_numbering
+            .get_or_init(|| EffectNumbering::of_store(&self.store))
     }
 
     /// The base palette of a graphics object with these surfaces: the palette of the first

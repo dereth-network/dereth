@@ -54,3 +54,8 @@ notes = "The shard database migrates to version 2: a shard that stored the playe
 version = "0.6.0"
 upgrades_from = "0.5.0"
 notes = "The shard database migrates to version 3: each character records how far its world's changes to characters' things have reached it, so a world that removes or renames something characters hold can say what it becomes. No world pack rebuild. A server set to server.update = \"patch\" does not take it by itself: set \"minor\" or install it by hand. An older release refuses the migrated shard without touching it; restore the backup the update takes to go back."
+
+[[release]]
+version = "0.7.0"
+upgrades_from = "0.6.3"
+notes = "The shard database migrates to version 4 to record one-time trophy drops. Existing world packs still work. A server set to server.update = \"patch\" requires a manual update or the \"minor\" setting. To go back to an older release, restore the backup taken before this migration."

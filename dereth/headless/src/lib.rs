@@ -33,6 +33,7 @@
 //! | `say <text>` | a chat line, as the chat bar sends it |
 //! | `dump events` / `dump steps` | the last frame's event log, or only its steps |
 //! | `snapshot` | a summary of the game view |
+//! | `era` | the era and systems in the game view |
 //! | `world <landblock>` | with `--world`, load a world offline with a body at the landblock's middle |
 //! | `position` | where the body stands: its cell and block-local origin |
 //! | `quit` | stop and shut the client down |

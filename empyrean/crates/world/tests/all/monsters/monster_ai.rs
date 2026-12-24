@@ -2340,7 +2340,7 @@ fn shot(
     shooter: ObjectGuid,
     target: ObjectGuid,
     share: f32,
-) -> (u32, u32, Option<f64>) {
+) -> (u32, u32, Option<creature_missile::LaunchRange>) {
     let mut h = H::new();
     h.w.era = era.rules();
     lm::get_landblock(&mut h.w, lb_id(), false, false);
@@ -2386,7 +2386,7 @@ fn shot(
         Vector3::new(0.0, 10.0, 5.0),
     )
     .expect("an arrow");
-    let carried = h.o(arrow).projectile.unwrap().launch_range_ratio;
+    let carried = h.o(arrow).projectile.unwrap().launch_range;
     let skill = |h: &mut H, source| {
         DamageEvent::calculate_damage(&mut h.w, shooter, target, source, None, None)
     };
@@ -2416,7 +2416,7 @@ fn a_shot_loses_14_percent_of_its_skill_at_85_percent_of_reach_and_half_at_the_l
 fn a_launch_monsters_long_shot_has_less_attack_skill() {
     let (base, skill, carried) = shot(EraId::Launch, MONSTER, PLAYER, 0.85);
     assert!(base >= 300, "{base}");
-    let ratio = carried.expect("a Launch arrow carries its ratio");
+    let ratio = carried.expect("a Launch arrow carries its range").share();
     assert!((ratio - 0.85).abs() < 1e-3, "{ratio}");
     let want = f64::from(base) * creature_missile::long_range_attack_mod(ratio);
     assert_eq!(f64::from(skill), want.round(), "{skill} of {base}");
@@ -2432,7 +2432,7 @@ fn a_launch_monsters_long_shot_has_less_attack_skill() {
 fn a_launch_players_long_shot_has_less_attack_skill() {
     let (base, skill, carried) = shot(EraId::Launch, PLAYER, MONSTER, 0.85);
     assert!(base > 0);
-    let ratio = carried.expect("a Launch arrow carries its ratio");
+    let ratio = carried.expect("a Launch arrow carries its range").share();
     let want = f64::from(base) * creature_missile::long_range_attack_mod(ratio);
     assert_eq!(f64::from(skill), want.round(), "{skill} of {base}");
     assert!(
@@ -2450,16 +2450,46 @@ fn a_launch_shot_at_half_its_reach_keeps_nearly_all_its_skill() {
 }
 
 /// Divergence: V511
-/// The same arrow at the end of retail and in February 2005 carries nothing and loses nothing: the
-/// numbers are ACE's.
+/// The same arrow at the end of retail carries nothing and loses nothing: the numbers are ACE's.
 #[test]
-fn a_long_shot_outside_launch_keeps_all_its_attack_skill() {
-    for era in [EraId::Eor, EraId::Infiltration] {
-        for (shooter, target) in [(MONSTER, PLAYER), (PLAYER, MONSTER)] {
-            let (base, skill, carried) = shot(era, shooter, target, 0.95);
-            assert_eq!(carried, None, "{era:?}");
-            assert_eq!(skill, base, "{era:?}");
-        }
+fn a_long_shot_at_the_end_of_retail_keeps_all_its_attack_skill() {
+    for (shooter, target) in [(MONSTER, PLAYER), (PLAYER, MONSTER)] {
+        let (base, skill, carried) = shot(EraId::Eor, shooter, target, 0.95);
+        assert_eq!(carried, None);
+        assert_eq!(skill, base);
+    }
+}
+
+/// Divergence: V511
+/// From April 2003 a shot loses nothing to 37.5 m, half the outdoor radar's range, a tenth halfway
+/// from there to the 85 yards no missile passes, and a fifth at them.
+#[test]
+fn the_reduced_penalty_starts_at_half_the_radar_and_ends_at_a_fifth() {
+    use creature_missile::reduced_long_range_attack_mod as keeps;
+    let cap = creature_missile::MISSILE_RANGE_CAP;
+    assert_eq!(keeps(0.0), 1.0);
+    assert_eq!(keeps(37.5), 1.0);
+    assert!(keeps(38.5) < 1.0);
+    let middle = keeps((37.5 + cap) / 2.0);
+    assert!((middle - 0.9).abs() < 1e-6, "{middle}");
+    assert!((keeps(cap) - 0.8).abs() < 1e-12, "{}", keeps(cap));
+    assert_eq!(keeps(cap + 10.0), keeps(cap));
+}
+
+/// Divergence: V511
+/// In February 2005 a player's and a monster's arrows both pay the reduced penalty by the meters
+/// flown: nothing at 15 m, though that is over a third of the bow's reach, and a little at 40 m.
+#[test]
+fn an_infiltration_long_shot_pays_the_reduced_penalty() {
+    for (shooter, target) in [(MONSTER, PLAYER), (PLAYER, MONSTER)] {
+        let (base, skill, _) = shot(EraId::Infiltration, shooter, target, 15.0 / BOW_REACH);
+        assert_eq!(skill, base, "a near shot");
+        let (base, skill, carried) = shot(EraId::Infiltration, shooter, target, 40.0 / BOW_REACH);
+        let range = carried.expect("an arrow carries its range");
+        assert!((range.meters - 40.0).abs() < 0.1, "{range:?}");
+        let want = f64::from(base) * creature_missile::reduced_long_range_attack_mod(range.meters);
+        assert_eq!(f64::from(skill), want.round(), "{skill} of {base}");
+        assert!(skill < base, "{skill} of {base}");
     }
 }
 
@@ -2487,7 +2517,7 @@ fn a_launch_monsters_arrow_records_the_range_it_left_the_bow_at() {
     combat::set_attack_target(&mut h.w, MONSTER, Some(PLAYER));
     monster_missile::launch_missile(&mut h.w, MONSTER);
     assert!(h.run_until(5.0, |h| arrow(h).is_some()), "shot");
-    let ratio = arrow(&h).unwrap().launch_range_ratio.expect("a ratio");
+    let ratio = arrow(&h).unwrap().launch_range.expect("a range").share();
     let want = f64::from(15.0 / BOW_REACH);
     assert!((ratio - want).abs() < 0.03, "{ratio} against {want}");
 }
@@ -2727,7 +2757,7 @@ fn the_long_range_penalty_measures_a_throw_by_the_throwers_reach() {
         Vector3::new(0.0, 10.0, 5.0),
     )
     .expect("a dart");
-    let ratio = h.o(dart).projectile.unwrap().launch_range_ratio.unwrap();
+    let ratio = h.o(dart).projectile.unwrap().launch_range.unwrap().share();
     let want = f64::from(20.0 / reach(55, 15, true));
     assert!((ratio - want).abs() < 1e-3, "{ratio} against {want}");
 }
@@ -2759,7 +2789,7 @@ fn a_launch_monsters_real_throw_carries_its_share_of_its_own_reach() {
     combat::set_attack_target(&mut h.w, MONSTER, Some(PLAYER));
     monster_missile::launch_missile(&mut h.w, MONSTER);
     assert!(h.run_until(5.0, |h| flying(h).is_some()), "thrown");
-    let ratio = flying(&h).unwrap().launch_range_ratio.expect("a ratio");
+    let ratio = flying(&h).unwrap().launch_range.expect("a range").share();
     let want = f64::from(15.0 / reach(60, 500, false));
     assert!((ratio - want).abs() < 0.03, "{ratio} against {want}");
 }

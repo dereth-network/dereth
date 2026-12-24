@@ -6,24 +6,31 @@
 //! offer, or one of another data file than the table naming it (a portal capture in `[cell]`). It
 //! is built when the base pair's file of each of its iterations is among the data files given
 //! (`--dats`) and each capture it names is in the folder `--captures` names, in a folder of the
-//! capture's id as the launcher keeps it (`<captures>/<id>/<file>.dat`); otherwise its layer's
+//! capture's id as the launcher keeps it (`<captures>/<id>/<file>.dat`; an image, in one of its
+//! SHA-256, is said when it isn't there and never holds a check up); otherwise its layer's
 //! closure isn't checked, and the check says why. The built restores are kept in a folder of their
 //! own, removed once the check that reads them is done ([`Scratch`]).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dereth_datfetch::Catalogue;
 use dereth_pack::lineage::{Restore, RestoreStep};
+use dereth_restore::fill::Fill;
 use dereth_restore::recipe::{self, BuildError, Recipe};
 use empyrean_world_db::closure::Dats;
 use empyrean_world_db::layers::Restored;
+
+/// How many months' restores are built at once: each holds its data files' records in memory.
+const MOST_AT_ONCE: usize = 6;
 
 /// The data files a capture named in a restore's table may be of, by the table's name.
 fn files_for(table: &str) -> &'static [&'static str] {
     match table {
         "portal" => &["portal.dat", "client_portal.dat"],
         "cell" => &["cell.dat", "client_cell_1.dat"],
+        "local" => &["client_local_English.dat"],
         _ => &[],
     }
 }
@@ -40,7 +47,16 @@ pub fn wrong(restore: &Restore, catalogue: &Catalogue) -> Vec<String> {
                 | RestoreStep::Partial(capture)
                 | RestoreStep::Adds(capture) => vec![capture],
                 RestoreStep::UpTo { held, .. } => held.iter().collect(),
-                RestoreStep::Records { from, .. } => vec![from],
+                RestoreStep::LayoutPicture { .. } | RestoreStep::Image { .. } => Vec::new(),
+                RestoreStep::Records { from, .. }
+                | RestoreStep::Landblocks { from, .. }
+                | RestoreStep::AddSpells { from, .. }
+                | RestoreStep::TakeSpells { from, .. }
+                | RestoreStep::TakeSets { from, .. }
+                | RestoreStep::TerrainPalettes { from, .. }
+                | RestoreStep::TerrainTextures { from, .. } => {
+                    vec![from]
+                }
             };
             for id in named {
                 match catalogue.capture(id) {
@@ -59,13 +75,17 @@ pub fn wrong(restore: &Restore, catalogue: &Catalogue) -> Vec<String> {
     out
 }
 
-/// The data file in a capture's folder `dir`: its one `*.dat`.
+/// The file in a capture's folder `dir`, or in an image's: its one `*.dat` or `*.jpg`.
 pub(crate) fn capture_file(dir: &Path) -> Option<PathBuf> {
     let mut dats: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dat")))
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("dat") || x.eq_ignore_ascii_case("jpg"))
+        })
         .collect();
     (dats.len() == 1).then(|| dats.remove(0))
 }
@@ -79,8 +99,8 @@ impl Scratch {
     /// A fresh folder, this process's and no other scratch's.
     #[must_use]
     pub fn fresh() -> Self {
-        static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let n = MADE.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
             "empyrean-import-restores-{}-{n}",
             std::process::id()
@@ -107,23 +127,67 @@ pub fn build(
     captures: Option<&Path>,
     out: &Path,
 ) -> BTreeMap<String, Restored> {
-    let mut made = BTreeMap::new();
-    for (layer, restore) in restores {
+    let one = |layer: &str, restore: &Restore| {
         let wrong = wrong(restore, catalogue);
-        let state = if !wrong.is_empty() {
-            Restored::Wrong(wrong.join("; "))
-        } else {
-            match (dats, captures) {
-                (Some(d), Some(c)) => build_one(layer, restore, d, c, &out.join(layer)),
-                _ => Restored::NotChecked(
-                    "closure not checked: the layer's month is restored, and its restore needs the data files and the captures it names (--dats, --captures)"
-                        .into(),
-                ),
+        if !wrong.is_empty() {
+            return Restored::Wrong(wrong.join("; "));
+        }
+        match (dats, captures) {
+            (Some(d), Some(c)) => build_one(layer, restore, d, c, &out.join(layer)),
+            _ => Restored::NotChecked(
+                "closure not checked: the layer's month is restored, and its restore needs the data files and the captures it names (--dats, --captures)"
+                    .into(),
+            ),
+        }
+    };
+    // No month's restore reads another's, so a few are built side by side.
+    let next = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .min(MOST_AT_ONCE)
+        .min(restores.len());
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut made = Vec::new();
+                    while let Some((layer, restore)) =
+                        restores.get(next.fetch_add(1, Ordering::Relaxed))
+                    {
+                        made.push((layer.clone(), one(layer, restore)));
+                    }
+                    made
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    })
+}
+
+/// A layer's restore built in the overlay folder `dir`, with what its build filled, by data file. A
+/// room no file holds is wrong, since the game can't draw it; a model or picture no file holds is
+/// only said, since the game's own files name some that were never in them.
+#[must_use]
+pub fn built(dir: PathBuf, fills: &BTreeMap<String, Fill>) -> Restored {
+    let mut filled: Vec<String> = fills.iter().flat_map(|(n, f)| f.lines(n)).collect();
+    let mut lacking = Vec::new();
+    for (name, f) in fills {
+        if let Some(line) = f.lacks(name) {
+            if name == "cell" {
+                lacking.push(line);
+            } else {
+                filled.push(line);
             }
-        };
-        made.insert(layer.clone(), state);
+        }
     }
-    made
+    Restored::Built {
+        dir,
+        filled,
+        lacking,
+    }
 }
 
 /// Build layer `layer`'s `restore` into the overlay folder `dir`.
@@ -135,7 +199,7 @@ fn build_one(layer: &str, restore: &Restore, dats: &Dats, captures: &Path, dir: 
     let base = |name: &str, iteration: u32| dats.path(name, iteration).map(Path::to_path_buf);
     let capture = |id: &str| capture_file(&captures.join(id));
     match recipe::build(&recipe, &base, &capture, dir, &format!("restore {layer}")) {
-        Ok(()) => Restored::Built(dir.to_path_buf()),
+        Ok(fills) => built(dir.to_path_buf(), &fills),
         Err(BuildError::Missing(why)) => Restored::NotChecked(format!(
             "closure not checked: its restore can't be built: {why}"
         )),

@@ -49,6 +49,9 @@ use crate::World;
 /// The maximum # of fellowship members (a `public static int` nothing reassigns).
 pub const MAX_FELLOWS: usize = 9;
 
+/// How far from the founder's level a fellow can be and still share experience.
+const MAX_LEVEL_DIFFERENCE: u32 = 10;
+
 /// ACE `Fellowship.MaxDistance`.
 pub const MAX_DISTANCE: i32 = 600;
 
@@ -369,6 +372,17 @@ pub fn add_fellowship_member(
         return;
     }
 
+    // DIVERGE: V485, before December 2000 only those near the founder's level can join.
+    if !w.era.features.fellowship_options {
+        let founder = level(w, ObjectGuid::new(this.leader_guid(w))).unwrap_or(1);
+        if founder.abs_diff(level(w, new_member).unwrap_or(1)) > MAX_LEVEL_DIFFERENCE {
+            send_event(w, inviter, |s| {
+                game_event_weenie_error(s, WeenieError::FellowshipIllegalLevel)
+            });
+            return;
+        }
+    }
+
     if player_fellowship::fellowship(w, new_member).is_some() || contains {
         let text = format!(
             "{} is already a member of a Fellowship.",
@@ -672,7 +686,8 @@ pub fn quit_fellowship(
     let Some(player) = player else { return };
 
     if player.full() == this.leader_guid(w) {
-        if disband {
+        // DIVERGE: V491, before October 2003 a fellowship ends when its leader leaves.
+        if disband || !w.era.features.fellowship_open {
             let fellowship_members = get_fellowship_members(w, this);
             let share_loot = this.get_mut(w).share_loot;
 
@@ -924,13 +939,16 @@ pub fn calculate_xp_sharing(w: &mut World, this: &FellowshipRef) {
 
     let fellows = get_fellowship_members(w, this);
 
+    // DIVERGE: V485, before December 2000 a fellowship shares by level, however near the levels.
+    let can_share_evenly = w.era.features.fellowship_options;
+
     let all_even_share_level =
         property_manager::get_long(w, "fellowship_even_share_level", 0, true).item;
     let all_over_even_share_level = !fellows
         .values()
         .any(|&f| i64::from(level(w, f).unwrap_or(1)) < all_even_share_level);
 
-    if all_over_even_share_level {
+    if all_over_even_share_level && can_share_evenly {
         let f = this.get_mut(w);
         f.share_xp = f.desired_share_xp;
         f.even_share = true;
@@ -954,7 +972,7 @@ pub fn calculate_xp_sharing(w: &mut World, this: &FellowshipRef) {
         .expect("System.InvalidOperationException: Sequence contains no elements");
 
     let f = this.get_mut(w);
-    if max_level_diff <= 5 {
+    if max_level_diff <= 5 && can_share_evenly {
         f.share_xp = f.desired_share_xp;
         f.even_share = true;
     } else if max_level_diff <= 10 {
@@ -1000,6 +1018,13 @@ pub fn split_xp(
             .expect("System.DivideByZeroException");
 
         for &member in fellowship_members.values() {
+            let share: f64 = per_amount.cs_cast();
+            let scalar = get_distance_scalar(w, Some(player), Some(member), xp_type);
+            let per_amount = if scalar < 1.0 {
+                math::round(share * scalar).cs_cast()
+            } else {
+                per_amount
+            };
             let fellow_xp_type = if player == member {
                 XpType::Quest
             } else {
@@ -1153,8 +1178,15 @@ pub fn split_luminance(
 /// 1.0 for counts outside 1–9 is unreachable (a fellowship holds at most nine).
 pub fn get_member_share_percent(w: &mut World, this: &FellowshipRef) -> f64 {
     let fellowship_members = get_fellowship_members(w, this);
-    f64::from(dereth_rules::fellowship::even_split_xp_percentage(
+    // DIVERGE: `EraFeatures::fellowship_bonus`, V-early-fellowship-without-bonus.
+    let bonus = w.era.features.fellowship_bonus;
+    // DIVERGE: V-early-nine-fellows-share, before February 2002.
+    if bonus && fellowship_members.len() == 9 && w.era.formulas.nine_fellows_share_thirty {
+        return f64::from(0.3f32);
+    }
+    f64::from(dereth_rules::fellowship::evenly_shared_xp(
         fellowship_members.len(),
+        bonus,
     ))
 }
 
@@ -1172,11 +1204,31 @@ pub fn get_distance_scalar(
         return 0.0;
     };
 
-    if xp_type == XpType::Quest {
+    let formulas = &w.era.formulas;
+    // DIVERGE: V-early-fellowship-distance, rewards share by distance before February 2004.
+    if xp_type == XpType::Quest && !formulas.fellowship_rewards_by_distance {
         return 1.0;
     }
 
-    distance_scalar(&location(w, earner), &location(w, fellow))
+    let (earner, fellow) = (location(w, earner), location(w, fellow));
+    if formulas.fellowship_shares_far {
+        far_distance_scalar(&earner, &fellow)
+    } else {
+        distance_scalar(&earner, &fellow)
+    }
+}
+
+/// What a fellow gets of the experience at a distance before January 2004, between any two places
+/// on the map, dungeons among them: all of it to 8 map units, and half at 48. Past that it goes on
+/// falling at the same rate, which is inferred: the letter that gives the two distances says only
+/// that it falls slowly.
+#[must_use]
+pub fn far_distance_scalar(earner: &Position, fellow: &Position) -> f64 {
+    const MAP_UNIT: f64 = 240.0;
+    const FULL: f64 = 8.0 * MAP_UNIT;
+    const HALF: f64 = 48.0 * MAP_UNIT;
+    let past = f64::from(earner.distance_2d(fellow)) - FULL;
+    (1.0 - 0.5 * past / (HALF - FULL)).clamp(0.0, 1.0)
 }
 
 /// The positional part of [`get_distance_scalar`] (after its null and quest checks).

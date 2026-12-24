@@ -1945,3 +1945,48 @@ mod distance_queries {
         );
     }
 }
+
+/// Divergence: V-early-player-killers-leave
+/// Just after a battle a player killer can take portals and recalls before October 2002, the recall
+/// commands alone before June 2003, and nothing since.
+#[test]
+fn a_world_can_say_how_a_player_killer_leaves_a_battle() {
+    use empyrean_common::era::PkBattleRecalls;
+    for (rule, portals, commands) in [
+        (PkBattleRecalls::Blocked, false, false),
+        (PkBattleRecalls::CommandsOpen, false, true),
+        (PkBattleRecalls::Open, true, true),
+    ] {
+        let mut w = world();
+        let mut rules = *w.era;
+        rules.formulas.pk_battle_recalls = rule;
+        w.era = Box::leak(Box::new(rules));
+        let now = w.now.unix_time;
+        let o = w.objects.get_mut(g()).unwrap();
+        o.set_property(
+            PropertyInt::PlayerKillerStatus,
+            empyrean_entity::enums::PlayerKillerStatus::PK
+                .0
+                .cast_signed(),
+        );
+        o.set_property(
+            empyrean_entity::enums::PropertyFloat::LastPkAttackTimestamp,
+            now - 5.0,
+        );
+        o.set_position(
+            PositionType::Sanctuary,
+            Some(outdoor(HOME, 10.0, 10.0, 20.0)),
+        );
+        let p = spawn_portal(&mut w, None);
+        let r = portal::check_use_requirements(&mut w, p, g());
+        assert_eq!(r.success, portals, "{rule:?}: a portal");
+        start_capture();
+        player_location::handle_action_tele_to_lifestone(&mut w, g());
+        let barred = we(WeenieError::YouHaveBeenInPKBattleTooRecently);
+        assert_eq!(
+            !weenie_errors().contains(&barred),
+            commands,
+            "{rule:?}: a recall command"
+        );
+    }
+}

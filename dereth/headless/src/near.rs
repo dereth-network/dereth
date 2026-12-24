@@ -1,4 +1,4 @@
-//! `near [<n>]`: the objects round the player, nearest first, as lines a script can read. Each
+//! `near [<n>] [offsets]`: the objects round the player, nearest first, as lines a script can read. Each
 //! names the object's id, its distance, a word for what it is and its name.
 
 use dereth_client_sdk::contract::radar::bitfield;
@@ -36,9 +36,10 @@ pub fn kind(flags: u32, creature: bool) -> &'static str {
 }
 
 /// The `n` nearest of `objects`, nearest first (by id where two are as near), each as
-/// `0x<id> <meters>m <kind> <name>`.
+/// `0x<id> <meters>m <kind> <name>`; with `offsets`, ending in ` @ <right> <ahead> <up>`, where it
+/// stands from the player as the player faces, in meters.
 #[must_use]
-pub fn rows(objects: &[Nearby], n: usize) -> Vec<String> {
+pub fn rows(objects: &[Nearby], n: usize, offsets: bool) -> Vec<String> {
     let distance = |o: &Nearby| {
         let (x, y, z) = o.offset;
         (x * x + y * y + z * z).sqrt()
@@ -53,13 +54,19 @@ pub fn rows(objects: &[Nearby], n: usize) -> Vec<String> {
         .into_iter()
         .take(n)
         .map(|o| {
-            format!(
+            let row = format!(
                 "0x{:08X} {:.1}m {} {}",
                 o.id.0,
                 distance(o),
                 kind(o.flags, o.creature),
                 o.name
-            )
+            );
+            let (x, y, z) = o.offset;
+            if offsets {
+                format!("{row} @ {x:.2} {y:.2} {z:.2}")
+            } else {
+                row
+            }
         })
         .collect()
 }
@@ -94,7 +101,7 @@ mod tests {
             at(0x7000_0005, 1.5, 0, "Barrel"),
         ];
         assert_eq!(
-            rows(&objects, 4),
+            rows(&objects, 4, false),
             [
                 "0x70000005 1.5m object Barrel",
                 "0x50000002 3.0m player Bob",
@@ -102,8 +109,20 @@ mod tests {
                 "0x80000003 12.0m vendor Girdweld",
             ]
         );
-        assert_eq!(rows(&objects, 0), Vec::<String>::new());
-        assert_eq!(rows(&objects, 99).len(), objects.len());
+        assert_eq!(rows(&objects, 0, false), Vec::<String>::new());
+        assert_eq!(rows(&objects, 99, false).len(), objects.len());
+    }
+
+    #[test]
+    fn a_line_with_offsets_ends_in_where_the_object_stands_from_the_player() {
+        let barrel = Nearby {
+            offset: (1.0, -2.0, 2.004),
+            ..at(0x7000_0005, 0.0, 0, "Barrel")
+        };
+        assert_eq!(
+            rows(&[barrel], 1, true),
+            ["0x70000005 3.0m object Barrel @ 1.00 -2.00 2.00"]
+        );
     }
 
     #[test]
