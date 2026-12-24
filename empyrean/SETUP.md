@@ -1086,8 +1086,23 @@ kind = "Jewelry"
 - What a world leaves out stays ACE's: a world with neither drops exactly as before. Scrolls are
   made from their spells, so they have no pool.
 
+A weapon's entry may also name a `script`, the mutation script its damage, wields and bonuses come
+from. The scripts are those of the weapons before the skills of 2012, by kind: `axe`, `dagger`,
+`dagger_ms`, `mace`, `spear`, `staff`, `sword`, `sword_ms`, `unarmed`, `bow`, `bow_short`,
+`crossbow`, `crossbow_light`, `atlatl`, `atlatl_regular`, and `caster`, which a `Caster` pool's
+entries may name too (`_ms` is a weapon that strikes twice). Without one a weapon takes the
+end-of-retail script of its skill:
+
+```toml
+[[loot_pool.entry]]
+class = 350
+weapon_type = "Sword"
+script = "sword"
+```
+
 `empyrean-world-db loot-rows <empty folder>` writes ACE's own pools, mixes, spell selections and
-cantrips as these rows, for a world to start from and edit.
+cantrips as these rows, for a world to start from and edit; with `--rules infiltration`, February
+2005's.
 
 A world's loot may also be enchanted with spells of its own:
 

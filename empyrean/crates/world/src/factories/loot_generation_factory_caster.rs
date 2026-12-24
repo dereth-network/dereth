@@ -71,14 +71,7 @@ pub(crate) fn mutate_caster(
     // elemental script (ClassicACE's `GetCasterScript` at its Infiltration ruleset).
     // Rules ported from ClassicACE (bDekaru), AGPL-3.0: Source/ACE.Server/Factories/LootGenerationFactory_Caster.cs
     let script_name = if roll.era_script.is_some() {
-        format!(
-            "Casters.Infiltration.caster_{}.txt",
-            if is_elemental {
-                "elemental"
-            } else {
-                "non_elemental"
-            }
-        )
+        era_caster_script(is_elemental)
     } else {
         get_caster_script(is_elemental)
     };
@@ -204,4 +197,16 @@ fn get_caster_script(is_elemental: bool) -> String {
     };
 
     format!("Casters.caster_{elemental_str}.txt")
+}
+
+/// Not ACE: the mutation script of an earlier era's caster.
+pub(crate) fn era_caster_script(is_elemental: bool) -> String {
+    format!(
+        "Casters.Infiltration.caster_{}.txt",
+        if is_elemental {
+            "elemental"
+        } else {
+            "non_elemental"
+        }
+    )
 }

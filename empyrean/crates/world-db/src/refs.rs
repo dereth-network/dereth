@@ -309,8 +309,9 @@ fn placement_links(c: &WorldContent, out: &mut Vec<String>) -> Vec<String> {
 }
 
 /// Not ACE: what's wrong with the scripts a world's own loot is made with: a script of its own that
-/// doesn't compile (each line it couldn't read), and a melee weapon of its own pools whose weapon
-/// skill and type name a script neither the world nor ACE has.
+/// doesn't compile (each line it couldn't read), and a weapon of its own pools made with a script
+/// neither the world nor ACE has: the one its entry names, or a melee weapon's by its weapon skill
+/// and type.
 #[must_use]
 pub fn loot_scripts(c: &WorldContent) -> Vec<String> {
     use empyrean_common::era::LootTables;
@@ -318,6 +319,7 @@ pub fn loot_scripts(c: &WorldContent) -> Vec<String> {
     use empyrean_entity::enums::PropertyInt;
     use empyrean_world::entity::mutations::mutation_cache::{has_script, parse_script};
     use empyrean_world::factories::loot_generation_factory_melee::melee_scripts;
+    use empyrean_world::loot_pools::era_scripts;
     let mut out = Vec::new();
     for m in &c.loot_mutations {
         if let Err(problems) = parse_script(&m.script, &m.text) {
@@ -329,32 +331,40 @@ pub fn loot_scripts(c: &WorldContent) -> Vec<String> {
         .iter()
         .map(empyrean_content::loot_pools::LootMutation::name)
         .collect();
-    let skills: std::collections::BTreeMap<u32, i32> = c
-        .weenies
-        .iter()
-        .filter_map(|w| {
-            w.weenie_properties_int
-                .iter()
-                .find(|p| p.r#type == PropertyInt::WeaponSkill.0)
-                .map(|p| (w.class_id, p.value))
-        })
-        .collect();
+    let ints = |of: PropertyInt| -> std::collections::BTreeMap<u32, i32> {
+        c.weenies
+            .iter()
+            .filter_map(|w| {
+                w.weenie_properties_int
+                    .iter()
+                    .find(|p| p.r#type == of.0)
+                    .map(|p| (w.class_id, p.value))
+            })
+            .collect()
+    };
+    let skills = ints(PropertyInt::WeaponSkill);
+    let damage = ints(PropertyInt::DamageType);
     let pack_only = c.rules.as_ref().and_then(|r| r.loot).map_or_else(
         || c.era.rules().loot == LootTables::PackOnly,
         |loot| loot == Loot::PackOnly,
     );
     for p in &c.loot_pools {
         for (i, e) in p.entries.iter().enumerate() {
-            let Some(t) = e
+            let scripts = if let Some(named) = &e.script {
+                let elemental = damage.get(&e.class).is_some_and(|&d| d != 0);
+                era_scripts(&named.trim().to_lowercase(), elemental)
+            } else if let Some(t) = e
                 .weapon_type
                 .as_deref()
                 .and_then(empyrean_content::loot_pools::weapon_type_of)
                 .filter(|t| t.is_melee_weapon())
-            else {
+            {
+                let skill = skills.get(&e.class).copied().unwrap_or(0);
+                melee_scripts(e.class, skill, pack_only, t).to_vec()
+            } else {
                 continue;
             };
-            let skill = skills.get(&e.class).copied().unwrap_or(0);
-            for script in melee_scripts(e.class, skill, pack_only, t) {
+            for script in scripts {
                 if !own.contains(&script.to_lowercase()) && !has_script(&script) {
                     out.push(format!(
                         "{} entry[{i}]: class {} is made with {script}, which no script is",

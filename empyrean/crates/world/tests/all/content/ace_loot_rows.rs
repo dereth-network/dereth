@@ -12,15 +12,15 @@ use empyrean_common::era::LootRules;
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
 use empyrean_content::models::world::TreasureDeath;
 use empyrean_tables::enums::{TreasureItemCategory, TreasureItemType};
-use empyrean_world::ace_loot_rows::{ace_mix, ace_pool, ace_rows};
+use empyrean_world::ace_loot_rows::{ace_mix, ace_pool, ace_rows, era_rows, era_spell_rows};
 use empyrean_world::factories::loot_generation_factory as lgf;
 use empyrean_world::loot_pools::WorldPools;
 
 /// Draws a case takes from each side.
 const DRAWS: u64 = 4000;
 
-/// What one roll gave: the class, its weapon type and its armor type.
-type Got = (i32, i32, i32);
+/// What one roll gave: the class, its weapon type, its armor type and its script.
+type Got = (i32, i32, i32, Option<&'static str>);
 
 fn profile(tier: i32, heritage: i32) -> TreasureDeath {
     TreasureDeath {
@@ -33,6 +33,7 @@ fn profile(tier: i32, heritage: i32) -> TreasureDeath {
 /// How often each roll came out over [`DRAWS`] seeds, from ACE's tables (`pools` `None`) or from
 /// the rows.
 fn shares(
+    rules: LootRules,
     pools: Option<&WorldPools>,
     p: &TreasureDeath,
     category: TreasureItemCategory,
@@ -42,12 +43,11 @@ fn shares(
     let mut n: BTreeMap<Got, u32> = BTreeMap::new();
     for seed in first_seed..first_seed + DRAWS {
         ThreadSafeRandom::seed(seed);
-        let r =
-            lgf::roll_wcid_with(LootRules::EndOfRetail, pools, p, category, kind).expect("a roll");
+        let r = lgf::roll_wcid_with(rules, pools, p, category, kind).expect("a roll");
         let got = if kind == TreasureItemType::Undef {
-            (r.item_type.0, 0, 0)
+            (r.item_type.0, 0, 0, None)
         } else {
-            (r.wcid.0, r.weapon_type.0, r.armor_type.0)
+            (r.wcid.0, r.weapon_type.0, r.armor_type.0, r.era_script)
         };
         *n.entry(got).or_insert(0) += 1;
     }
@@ -105,8 +105,22 @@ fn aces_pools_as_rows_drop_what_aces_tables_drop() {
     ];
     for (kind, tier, heritage) in cases {
         let p = profile(tier, heritage);
-        let ace = shares(None, &p, TreasureItemCategory::Item, kind, 0);
-        let ours = shares(Some(&rows), &p, TreasureItemCategory::Item, kind, 1_000_000);
+        let ace = shares(
+            LootRules::EndOfRetail,
+            None,
+            &p,
+            TreasureItemCategory::Item,
+            kind,
+            0,
+        );
+        let ours = shares(
+            LootRules::EndOfRetail,
+            Some(&rows),
+            &p,
+            TreasureItemCategory::Item,
+            kind,
+            1_000_000,
+        );
         let pool = ace_pool(kind, u32::try_from(tier).unwrap())
             .unwrap_or_else(|| panic!("{kind:?} at tier {tier}: no pool"));
         let classes: BTreeSet<i32> = pool
@@ -143,11 +157,75 @@ fn aces_mixes_as_rows_give_the_kinds_aces_profiles_give() {
         p.item_treasure_type_selection_chances = i32::try_from(selection).unwrap();
         p.magic_item_treasure_type_selection_chances = i32::try_from(selection).unwrap();
         p.mundane_item_type_selection_chances = i32::try_from(selection).unwrap();
-        let ace = shares(None, &p, group, TreasureItemType::Undef, 0);
-        let ours = shares(Some(&rows), &p, group, TreasureItemType::Undef, 1_000_000);
+        let ace = shares(
+            LootRules::EndOfRetail,
+            None,
+            &p,
+            group,
+            TreasureItemType::Undef,
+            0,
+        );
+        let ours = shares(
+            LootRules::EndOfRetail,
+            Some(&rows),
+            &p,
+            group,
+            TreasureItemType::Undef,
+            1_000_000,
+        );
         if let Err(why) = alike(&ace, &ours) {
             panic!("{group:?} mix {selection}: {why}");
         }
+    }
+}
+
+/// February 2005's rows drop what that era's own tables drop, each weapon with the mutation script
+/// the era makes it with.
+#[test]
+fn the_infiltration_eras_pools_as_rows_drop_what_its_tables_drop() {
+    let (pools, mixes) = era_rows();
+    for p in &pools {
+        p.validate().unwrap_or_else(|e| panic!("{}: {e}", p.item()));
+    }
+    let (spells, cantrips) = era_spell_rows();
+    assert!(!spells.is_empty() && cantrips.len() == 5);
+    for s in &spells {
+        s.validate().unwrap_or_else(|e| panic!("{}: {e}", s.item()));
+    }
+    for c in &cantrips {
+        c.validate().unwrap_or_else(|e| panic!("{}: {e}", c.item()));
+    }
+    let rows = WorldPools::of_rows(&pools, &mixes);
+    for (kind, tier, heritage) in [
+        (TreasureItemType::Weapon, 1, 4),
+        (TreasureItemType::Weapon, 3, 1),
+        (TreasureItemType::Weapon, 6, 4),
+        (TreasureItemType::Armor, 2, 4),
+        (TreasureItemType::Armor, 6, 4),
+        (TreasureItemType::Clothing, 4, 4),
+        (TreasureItemType::Jewelry, 5, 1),
+        (TreasureItemType::Consumable, 3, 1),
+        (TreasureItemType::Caster, 6, 1),
+        (TreasureItemType::Gem, 2, 1),
+    ] {
+        let p = profile(tier, heritage);
+        let cat = TreasureItemCategory::Item;
+        let era = shares(LootRules::Infiltration, None, &p, cat, kind, 0);
+        let ours = shares(
+            LootRules::EndOfRetail,
+            Some(&rows),
+            &p,
+            cat,
+            kind,
+            1_000_000,
+        );
+        if let Err(why) = alike(&era, &ours) {
+            panic!("{kind:?} at tier {tier}, heritage profile {heritage}: {why}");
+        }
+        assert!(
+            kind != TreasureItemType::Weapon || ours.keys().all(|k| k.3.is_some()),
+            "{kind:?} at tier {tier}: a weapon with no script"
+        );
     }
 }
 

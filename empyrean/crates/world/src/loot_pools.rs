@@ -14,7 +14,9 @@
 //!
 //! A world's pools are read once, on its first drop. An entry the world can't make is left out,
 //! and said so in the log: a class the world has no weenie for, or a melee weapon whose weapon
-//! skill and type name none of the mutations ACE makes melee weapons with.
+//! skill and type name none of the mutations ACE makes melee weapons with. An entry that names a
+//! `script` is made with that script of the weapons before the skills of 2012, whatever its
+//! weenie's skill.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -24,15 +26,18 @@ use empyrean_content::loot_pools::{
     self, LootCantrips, LootMix, LootPool, LootSpells, PoolEntry, SpellFamily,
 };
 use empyrean_content::models::world::TreasureDeath;
-use empyrean_entity::enums::SpellId;
+use empyrean_entity::enums::{PropertyInt, SpellId};
 use empyrean_tables::enums::{
     TreasureArmorType, TreasureHeritageGroup, TreasureItemCategory, TreasureItemType,
     TreasureWeaponType, WeenieClassName,
 };
 use empyrean_tables::logic::tables::heritage_chance;
 
+use crate::entity::mutations::mutation_cache;
 use crate::factories::entity::treasure_roll::TreasureRoll;
-use crate::factories::loot_generation_factory_melee::has_melee_mutations;
+use crate::factories::loot_generation_factory_caster::era_caster_script;
+use crate::factories::loot_generation_factory_melee::{era_melee_scripts, has_melee_mutations};
+use crate::factories::loot_generation_factory_missile::era_missile_script;
 use crate::World;
 
 /// One class of a world's pool, as it is drawn.
@@ -44,6 +49,7 @@ struct Entry {
     weapon_type: TreasureWeaponType,
     armor_type: TreasureArmorType,
     spell_code: Option<i32>,
+    script: Option<&'static str>,
 }
 
 /// A world's own pools, by kind and tier, and mixes, by group and number.
@@ -184,6 +190,7 @@ impl WorldPools {
         roll.weapon_type = e.weapon_type;
         roll.armor_type = e.armor_type;
         roll.spell_code = e.spell_code;
+        roll.era_script = e.script;
         if kind == TreasureItemType::Caster {
             roll.weapon_type = TreasureWeaponType::Caster;
         }
@@ -212,7 +219,13 @@ fn entry(w: &World, p: &LootPool, e: &PoolEntry) -> Option<Entry> {
     let made = entry_of(e);
     let why = if w.content.get_cached_weenie(e.class).is_none() {
         Some("the world has no weenie of it")
-    } else if made.weapon_type.is_melee_weapon()
+    } else if made
+        .script
+        .is_some_and(|script| !has_era_mutations(w, e.class, script))
+    {
+        Some("it has no mutation of the script its entry names")
+    } else if made.script.is_none()
+        && made.weapon_type.is_melee_weapon()
         && !has_melee_mutations(w, e.class, made.weapon_type)
     {
         Some("its weapon skill and weapon type name no melee weapon mutation")
@@ -224,6 +237,35 @@ fn entry(w: &World, p: &LootPool, e: &PoolEntry) -> Option<Entry> {
         return None;
     }
     Some(made)
+}
+
+/// Whether a weapon of class `wcid` has the mutations of the earlier era's script `script`.
+fn has_era_mutations(w: &World, wcid: u32, script: &str) -> bool {
+    let elemental = w
+        .content
+        .get_cached_weenie(wcid)
+        .and_then(|weenie| {
+            weenie
+                .properties_int
+                .as_ref()
+                .and_then(|p| p.get(&PropertyInt::DamageType).copied())
+        })
+        .is_some_and(|d| d != 0);
+    era_scripts(script, elemental)
+        .iter()
+        .all(|name| mutation_cache::get_mutation(w, name).is_some())
+}
+
+/// The mutation scripts a weapon whose pool entry names `script` is made with: a melee weapon's
+/// two, or a missile weapon's or a caster's one, by whether it does `elemental` damage.
+#[must_use]
+pub fn era_scripts(script: &str, elemental: bool) -> Vec<String> {
+    let made_as = loot_pools::era_script_of(script).and_then(|(_, types)| types.first().copied());
+    match made_as {
+        Some(t) if t.is_melee_weapon() => era_melee_scripts(script).to_vec(),
+        Some(t) if t.is_caster() => vec![era_caster_script(elemental)],
+        _ => vec![era_missile_script(script, elemental)],
+    }
 }
 
 /// `e` as it is drawn.
@@ -245,6 +287,11 @@ fn entry_of(e: &PoolEntry) -> Entry {
         weapon_type,
         armor_type,
         spell_code: e.spell_code.and_then(|c| i32::try_from(c).ok()),
+        script: e
+            .script
+            .as_deref()
+            .and_then(loot_pools::era_script_of)
+            .map(|(name, _)| name),
     }
 }
 

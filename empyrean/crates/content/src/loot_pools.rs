@@ -60,6 +60,17 @@
 //! levels = [2000, 2001, 2002, 2003]
 //! ```
 //!
+//! A weapon's entry may name the mutation script its items are made with (`script`), one of
+//! [`ERA_SCRIPTS`]: the scripts of the weapons before the skills of 2012, by kind of weapon rather
+//! than by skill. Without one a weapon takes the end-of-retail script of its skill and type.
+//!
+//! ```toml
+//! [[loot_pool.entry]]
+//! class = 350
+//! weapon_type = "Sword"
+//! script = "sword"
+//! ```
+//!
 //! And the mutation scripts its loot is made with: a [`LootMutation`] replaces ACE's script of the
 //! same name.
 //!
@@ -119,6 +130,39 @@ pub const HERITAGES: &[TreasureHeritageGroup] = &[
     TreasureHeritageGroup::Sho,
     TreasureHeritageGroup::Viamontian,
 ];
+
+/// The scripts a weapon's entry may name, and the weapon types each is for: those of the weapons
+/// before the skills of 2012, each by the name its script files have.
+pub const ERA_SCRIPTS: &[(&str, &[TreasureWeaponType])] = &[
+    ("axe", &[TreasureWeaponType::Axe]),
+    ("dagger", &[TreasureWeaponType::Dagger]),
+    ("dagger_ms", &[TreasureWeaponType::DaggerMS]),
+    (
+        "mace",
+        &[TreasureWeaponType::Mace, TreasureWeaponType::MaceJitte],
+    ),
+    ("spear", &[TreasureWeaponType::Spear]),
+    ("staff", &[TreasureWeaponType::Staff]),
+    ("sword", &[TreasureWeaponType::Sword]),
+    ("sword_ms", &[TreasureWeaponType::SwordMS]),
+    ("unarmed", &[TreasureWeaponType::Unarmed]),
+    ("bow", &[TreasureWeaponType::Bow]),
+    ("bow_short", &[TreasureWeaponType::Bow]),
+    ("crossbow", &[TreasureWeaponType::Crossbow]),
+    ("crossbow_light", &[TreasureWeaponType::Crossbow]),
+    ("atlatl", &[TreasureWeaponType::Atlatl]),
+    ("atlatl_regular", &[TreasureWeaponType::Atlatl]),
+    ("caster", &[TreasureWeaponType::Caster]),
+];
+
+/// The script of [`ERA_SCRIPTS`] `name` names, case aside, with the weapon types it is for.
+#[must_use]
+pub fn era_script_of(name: &str) -> Option<(&'static str, &'static [TreasureWeaponType])> {
+    ERA_SCRIPTS
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
+        .copied()
+}
 
 fn one() -> u32 {
     1
@@ -219,6 +263,10 @@ pub struct PoolEntry {
     /// The spell selection code its items take, in place of the one ACE works out from the item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spell_code: Option<u32>,
+    /// The mutation script a weapon is made with, one of [`ERA_SCRIPTS`], in place of the
+    /// end-of-retail script of its skill and type. Only a weapon's or a caster's entry has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
 }
 
 /// The most spell selection code a world's spells are for: ACE's go to 20.
@@ -534,6 +582,28 @@ impl LootPool {
                     "{at}: a spell selection code is 1 to {MAX_SPELL_CODE}"
                 ));
             }
+            if let Some(name) = &e.script {
+                let made_as = match kind {
+                    TreasureItemType::Caster => Some(TreasureWeaponType::Caster),
+                    TreasureItemType::Weapon => e.weapon_type.as_deref().and_then(weapon_type_of),
+                    _ => None,
+                };
+                let Some(made_as) = made_as else {
+                    return Err(format!("{at}: only a weapon or a caster names a script"));
+                };
+                let Some((_, types)) = era_script_of(name) else {
+                    let names: Vec<&str> = ERA_SCRIPTS.iter().map(|(n, _)| *n).collect();
+                    return Err(format!(
+                        "{at}: {name:?} is no weapon script; one is {}",
+                        names.join(", ")
+                    ));
+                };
+                if !types.contains(&made_as) {
+                    return Err(format!(
+                        "{at}: the script {name:?} is not one a weapon of its type is made with"
+                    ));
+                }
+            }
             let heritage = e.heritage.as_deref().and_then(heritage_of);
             if !seen.insert((e.class, heritage)) {
                 return Err(format!("{at}: class {} is in the pool twice", e.class));
@@ -663,6 +733,7 @@ mod tests {
     fn sword(class: u32) -> PoolEntry {
         PoolEntry {
             spell_code: None,
+            script: None,
             class,
             weight: 1,
             heritage: None,
@@ -705,11 +776,41 @@ mod tests {
             tier: 1,
             entries: vec![PoolEntry {
                 spell_code: None,
+                script: None,
                 armor_type: Some("Chainmail".into()),
                 ..none
             }],
         };
         assert_eq!(armor.validate(), Ok(()));
+    }
+
+    /// A weapon's entry may name a script of the weapons before the skills of 2012, one for its
+    /// weapon type; a caster's may name the casters'; no other kind's names one.
+    #[test]
+    fn an_entrys_script_is_one_for_its_weapon_type_and_only_weapons_and_casters_have_one() {
+        let with = |script: &str| {
+            let mut e = sword(7);
+            e.script = Some(script.into());
+            e
+        };
+        assert_eq!(weapons(vec![with("sword")]).validate(), Ok(()));
+        for wrong in ["mace", "sword_ms", "heavy_sword"] {
+            assert!(weapons(vec![with(wrong)]).validate().is_err(), "{wrong}");
+        }
+        let of = |kind: &str, script: &str| LootPool {
+            kind: kind.into(),
+            tier: 1,
+            entries: vec![PoolEntry {
+                weapon_type: None,
+                ..with(script)
+            }],
+        };
+        assert_eq!(of("Caster", "caster").validate(), Ok(()));
+        assert!(of("Caster", "bow").validate().is_err());
+        assert!(of("Gem", "caster").validate().is_err());
+        for (name, types) in ERA_SCRIPTS {
+            assert!(!types.is_empty(), "{name}");
+        }
     }
 
     /// A pool is for a kind but a scroll, at a tier from 1 to 8, of entries each weighing 1 or
@@ -729,6 +830,7 @@ mod tests {
         .is_err());
         assert!(weapons(vec![PoolEntry {
             spell_code: None,
+            script: None,
             weight: 0,
             ..sword(7)
         }])
@@ -736,6 +838,7 @@ mod tests {
         .is_err());
         assert!(weapons(vec![PoolEntry {
             spell_code: None,
+            script: None,
             heritage: Some("Lugian".into()),
             ..sword(7)
         }])
@@ -744,6 +847,7 @@ mod tests {
         assert!(weapons(vec![sword(7), sword(7)]).validate().is_err());
         let sho = PoolEntry {
             spell_code: None,
+            script: None,
             heritage: Some("Sho".into()),
             ..sword(7)
         };

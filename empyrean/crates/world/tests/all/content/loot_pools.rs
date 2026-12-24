@@ -55,6 +55,7 @@ fn thing(class: u32, weenie_type: WeenieType, name: &str) -> Weenie {
 fn entry(class: u32, weight: u32) -> PoolEntry {
     PoolEntry {
         spell_code: None,
+        script: None,
         class,
         weight,
         heritage: None,
@@ -199,6 +200,7 @@ fn a_pools_weapon_keeps_its_type_and_one_the_world_cant_make_is_left_out() {
     const NOWHERE: u32 = 1_000_012;
     let weapon = |class: u32, weapon_type: &str, weight: u32| PoolEntry {
         spell_code: None,
+        script: None,
         weapon_type: Some(weapon_type.into()),
         ..entry(class, weight)
     };
@@ -235,6 +237,133 @@ fn a_pools_weapon_keeps_its_type_and_one_the_world_cant_make_is_left_out() {
     }
 }
 
+/// A weapon whose entry names a script of the weapons before the skills of 2012 is made with it,
+/// whatever its weenie's skill; one whose script has no mutation for it (a short bow that does
+/// elemental damage) is left out.
+#[test]
+fn a_pools_weapon_is_made_with_the_script_its_entry_names() {
+    const MACE: u32 = 1_000_030;
+    const FIRE_BOW: u32 = 1_000_031;
+    let weapon = |class: u32, weapon_type: &str, script: &str| PoolEntry {
+        weapon_type: Some(weapon_type.into()),
+        script: Some(script.into()),
+        ..entry(class, 1)
+    };
+    let mut w = world(
+        MemContent::new()
+            .weenie(
+                thing(MACE, WeenieType::MeleeWeapon, "Starlit Mace")
+                    .with_int(PropertyInt::WeaponSkill, Skill::Mace.0),
+            )
+            .weenie(
+                thing(FIRE_BOW, WeenieType::MissileLauncher, "Starlit Bow")
+                    .with_int(PropertyInt::DamageType, 16),
+            )
+            .loot_pool(pool(
+                "Weapon",
+                1,
+                vec![
+                    weapon(MACE, "Mace", "mace"),
+                    weapon(FIRE_BOW, "Bow", "bow_short"),
+                ],
+            )),
+    );
+    let pools = WorldPools::of(&w).expect("the world's pools");
+    for seed in 0..50 {
+        ThreadSafeRandom::seed(seed);
+        let roll = pools
+            .roll(&profile(1), TreasureItemType::Weapon)
+            .expect("the world's weapon pool");
+        assert_eq!(roll.wcid, WeenieClassName(MACE.cast_signed()), "{seed}");
+        assert_eq!(roll.era_script, Some("mace"));
+    }
+    // Made: the end-of-retail scripts have none for the retired Mace skill, and would panic.
+    ThreadSafeRandom::seed(1);
+    let made = lgf::create_random_loot_objects_of_category(
+        &mut w,
+        &profile(1),
+        TreasureItemCategory::Item,
+        TreasureItemType::Weapon,
+    )
+    .expect("a mace");
+    assert_eq!(made.weenie_class_id(), MACE);
+}
+
+/// In a world older than the skills of 2012, end-of-retail loot gives a mace the Mace aptitude
+/// where its cantrip is its own skill's, at a level that cantrip has; ACE gives such a weapon
+/// none.
+#[test]
+fn a_retired_skills_weapon_takes_its_own_skills_aptitude_in_an_older_world() {
+    use empyrean_common::era::{EraExt as _, EraId, EraRules, LootRules};
+    use empyrean_content::loot_pools::{LootCantrips, SpellFamily};
+    use empyrean_content::models::world::Spell;
+    use empyrean_entity::enums::SpellId;
+
+    const MACE: u32 = 1_000_030;
+    let own = [
+        SpellId::CANTRIPMACEAPTITUDE1.0,
+        SpellId::CANTRIPMACEAPTITUDE2.0,
+        SpellId::CANTRIPMACEAPTITUDE3.0,
+    ];
+    let mut table = crate::support::treasure_world::spell_table();
+    let mut content = MemContent::new()
+        .weenie(
+            thing(MACE, WeenieType::MeleeWeapon, "Starlit Mace")
+                .with_int(PropertyInt::WeaponSkill, Skill::Mace.0),
+        )
+        .loot_pool(pool(
+            "Weapon",
+            7,
+            vec![PoolEntry {
+                weapon_type: Some("Mace".into()),
+                script: Some("mace".into()),
+                ..entry(MACE, 1)
+            }],
+        ))
+        .loot_cantrips(LootCantrips {
+            kind: "Melee".into(),
+            entries: vec![SpellFamily {
+                levels: vec![SpellId::CANTRIPLIGHTWEAPONSAPTITUDE1.0, 2, 3, 4],
+                weight: 1,
+            }],
+        });
+    for id in own {
+        table.spells.insert(id, table.spells[&1].clone());
+        content = content.spell(Spell {
+            id,
+            ..Spell::default()
+        });
+    }
+    let mut w = world(content);
+    w.dats = FakeDats::new()
+        .with_spell_table(table)
+        .build()
+        .expect("the mace cantrips");
+    w.era = Box::leak(Box::new(EraRules {
+        loot_rules: LootRules::EndOfRetail,
+        ..*EraId::Infiltration.rules()
+    }));
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..400 {
+        ThreadSafeRandom::seed(seed);
+        let mace = lgf::create_random_loot_objects_of_category(
+            &mut w,
+            &profile(7),
+            TreasureItemCategory::MagicItem,
+            TreasureItemType::Weapon,
+        )
+        .expect("a mace");
+        if let Some(book) = &mace.biota.properties_spell_book {
+            seen.extend(book.keys().copied());
+        }
+    }
+    assert!(!seen.is_empty());
+    assert!(
+        seen.iter().all(|&s| own.contains(&s.cast_unsigned())),
+        "{seen:?}"
+    );
+}
+
 /// An entry for a heritage drops only when the item's heritage, rolled from the treasure type's
 /// heritage chances, is that one; an entry for none drops whatever the heritage.
 #[test]
@@ -244,6 +373,7 @@ fn an_entry_for_a_heritage_drops_only_for_that_heritage() {
     const ANY: u32 = 1_000_022;
     let of = |class: u32, heritage: Option<&str>| PoolEntry {
         spell_code: None,
+        script: None,
         heritage: heritage.map(str::to_owned),
         ..entry(class, 1)
     };

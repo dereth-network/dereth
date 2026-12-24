@@ -69,14 +69,7 @@ pub(crate) fn mutate_missile_weapon(
     // `GetMissileScript` at its Infiltration ruleset.
     // Rules ported from ClassicACE (bDekaru), AGPL-3.0: Source/ACE.Server/Factories/LootGenerationFactory_Missile.cs
     let script_name = match roll.era_script {
-        Some(script) => format!(
-            "MissileWeapons.Infiltration.{script}_{}.txt",
-            if is_elemental {
-                "elemental"
-            } else {
-                "non_elemental"
-            }
-        ),
+        Some(script) => era_missile_script(script, is_elemental),
         None => get_missile_script(roll.weapon_type, is_elemental),
     };
 
@@ -161,5 +154,17 @@ fn get_missile_script(weapon_type: TreasureWeaponType, is_elemental: bool) -> St
     format!(
         "MissileWeapons.{}_{elemental_str}.txt",
         weapon_type.get_script_name().unwrap_or_default()
+    )
+}
+
+/// Not ACE: the mutation script of an earlier era's missile weapon whose kind is `script`.
+pub(crate) fn era_missile_script(script: &str, is_elemental: bool) -> String {
+    format!(
+        "MissileWeapons.Infiltration.{script}_{}.txt",
+        if is_elemental {
+            "elemental"
+        } else {
+            "non_elemental"
+        }
     )
 }

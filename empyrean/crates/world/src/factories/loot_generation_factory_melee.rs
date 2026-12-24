@@ -79,20 +79,12 @@ pub(crate) fn mutate_melee_weapon(
     // scripts, named by its kind (ClassicACE's `GetDamageScript` and `GetOffenseDefenseScript` at
     // its Infiltration ruleset).
     // Rules ported from ClassicACE (bDekaru), AGPL-3.0: Source/ACE.Server/Factories/LootGenerationFactory_Melee.cs
-    let era_scripts = roll.era_script.map(|script| {
-        (
-            format!("MeleeWeapons.Damage_WieldDifficulty_DamageVariance.Infiltration.{script}.txt"),
-            format!(
-                "MeleeWeapons.WeaponOffense_WeaponDefense.Infiltration.{}_offense_defense.txt",
-                empyrean_tables::logic::era::infiltration::script_short_name(script)
-            ),
-        )
-    });
+    let era_scripts = roll.era_script.map(era_melee_scripts);
 
     // mutate Damage / WieldDifficulty / Variance
     let script_name = era_scripts.as_ref().map_or_else(
         || get_damage_script(weapon_skill, roll.weapon_type),
-        |s| s.0.clone(),
+        |s| s[0].clone(),
     );
 
     let mutation_filter = mutation_cache::get_mutation(w, &script_name)
@@ -103,7 +95,7 @@ pub(crate) fn mutate_melee_weapon(
     // mutate WeaponOffense / WeaponDefense
     let script_name = era_scripts.as_ref().map_or_else(
         || get_offense_defense_script(weapon_skill, roll.weapon_type),
-        |s| s.1.clone(),
+        |s| s[1].clone(),
     );
 
     let mutation_filter = mutation_cache::get_mutation(w, &script_name)
@@ -168,6 +160,18 @@ pub(crate) fn mutate_melee_weapon(
 
     // long description
     wo.set_long_desc(get_long_desc_in(w.era.loot_rules, wo));
+}
+
+/// Not ACE: the two mutation scripts of an earlier era's melee weapon whose kind is `script`: its
+/// damage, and its offense and defense.
+pub(crate) fn era_melee_scripts(script: &str) -> [String; 2] {
+    [
+        format!("MeleeWeapons.Damage_WieldDifficulty_DamageVariance.Infiltration.{script}.txt"),
+        format!(
+            "MeleeWeapons.WeaponOffense_WeaponDefense.Infiltration.{}_offense_defense.txt",
+            empyrean_tables::logic::era::infiltration::script_short_name(script)
+        ),
+    ]
 }
 
 // ACE: LootGenerationFactory.GetDamageScript

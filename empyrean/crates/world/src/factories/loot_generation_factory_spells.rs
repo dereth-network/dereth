@@ -482,6 +482,15 @@ fn roll_cantrips(
             continue;
         }
 
+        // DIVERGE: the cantrips of the weapon skills retired in 2012 stop at the second or third
+        // level, which a world older than that rolls ([`retired_aptitude`]).
+        let retired = w.era.loot == LootTables::PackOnly && matches!(cantrip_levels.len(), 2 | 3);
+        if retired {
+            let level = cantrip_level.min(i32::try_from(cantrip_levels.len()).unwrap_or(2));
+            final_cantrips.extend(loot_spell_at_level(w, &cantrip_levels, level));
+            continue;
+        }
+
         if cantrip_levels.len() != 4 {
             log::error!(
                 "RollCantrips({}, {}, {}) - {cantrip} has {} cantrip levels, expected 4",
@@ -543,13 +552,19 @@ fn roll_cantrip(
 
         // adjust for weapon skill
         if melee_cantrip == SpellId::CANTRIPLIGHTWEAPONSAPTITUDE1 {
-            melee_cantrip = adjust_for_weapon_mastery(wo);
+            melee_cantrip =
+                retired_aptitude(w, wo).unwrap_or_else(|| adjust_for_weapon_mastery(wo));
         }
 
         melee_cantrip
     } else if roll.is_missile_weapon() {
         // missile cantrip
-        own(CantripKind::Missile).unwrap_or_else(missile_cantrips::roll)
+        let missile_cantrip = own(CantripKind::Missile).unwrap_or_else(missile_cantrips::roll);
+        if missile_cantrip == SpellId::CANTRIPMISSILEWEAPONSAPTITUDE1 {
+            retired_aptitude(w, wo).unwrap_or(missile_cantrip)
+        } else {
+            missile_cantrip
+        }
     } else if roll.is_caster() {
         // caster cantrip
         let mut caster_cantrip = own(CantripKind::Caster).unwrap_or_else(wand_cantrips::roll);
@@ -610,10 +625,13 @@ fn roll_cantrip_difficulty(w: &World, cantrip_ids: &[SpellId]) -> f32 {
         let cantrip_levels = spell_levels(w, cantrip_id);
 
         let Some(cantrip_levels) = cantrip_levels.filter(|l| {
-            // Retired weapon skills have no legendary cantrip. The early rules
-            // still use the first two levels for both rolls and difficulty.
+            // Retired weapon skills have no legendary cantrip. The early rules, and a world
+            // older than their retirement, still use the levels they have for both rolls and
+            // difficulty.
             l.len() == 4
-                || (w.era.loot_rules == LootRules::Infiltration && matches!(l.len(), 2 | 3))
+                || ((w.era.loot_rules == LootRules::Infiltration
+                    || w.era.loot == LootTables::PackOnly)
+                    && matches!(l.len(), 2 | 3))
         }) else {
             log::error!("RollCantripDifficulty({cantrip_id}) - unknown cantrip");
             continue;
@@ -629,6 +647,28 @@ fn roll_cantrip_difficulty(w: &World, cantrip_ids: &[SpellId]) -> f32 {
         }
     }
     item_difficulty
+}
+
+/// Not ACE: the aptitude cantrip of a weapon whose skill was retired in 2012 (Axe, Sword, Bow, ...)
+/// in a world older than that (the era's `LootTables::PackOnly` rule), its own skill's; `None` for
+/// any other weapon.
+// DIVERGE: ACE has no such weapon in its loot, and gives one no aptitude.
+fn retired_aptitude(w: &World, wo: &WorldObject) -> Option<SpellId> {
+    let skill = wo.weapon_skill();
+    let retired = matches!(
+        skill,
+        Skill::Axe
+            | Skill::Bow
+            | Skill::Crossbow
+            | Skill::Dagger
+            | Skill::Mace
+            | Skill::Spear
+            | Skill::Staff
+            | Skill::Sword
+            | Skill::ThrownWeapon
+            | Skill::UnarmedCombat
+    );
+    (retired && w.era.loot == LootTables::PackOnly).then(|| era_magic::weapon_aptitude(skill))
 }
 
 // ACE: LootGenerationFactory.AdjustForWeaponMastery

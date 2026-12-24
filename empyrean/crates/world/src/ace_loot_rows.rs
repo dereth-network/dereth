@@ -21,7 +21,14 @@
 //!   it (as ACE's armor and clothing do);
 //! - the pieces of society armor, which ACE makes only for a treasure profile that names a society,
 //!   not a heritage: they have no pools and stay ACE's;
-//! - scrolls (made from their spell, so never pooled), and the Infiltration era's own tables.
+//! - scrolls (made from their spell, so never pooled).
+//!
+//! The Infiltration era's tables ([`empyrean_tables::logic::era::infiltration`]) are written out the
+//! same way ([`era_rows`], [`era_spell_rows`]), so a world can go on from February 2005's loot: its
+//! weapons by kind, heritage and tier, each with the mutation script the era makes it with, its
+//! armor, clothing, jewelry, food, spells and cantrips. The kinds it has no table of its own for,
+//! and the mixes, are ACE's. Beside the above, its rows can't say what the era's rules do rather
+//! than its tables: a shield's own cantrips, and an aptitude cantrip of the weapon's own skill.
 
 use std::collections::BTreeMap;
 
@@ -35,6 +42,8 @@ use empyrean_tables::enums::{
     TreasureArmorType, TreasureHeritageGroup, TreasureItemCategory, TreasureItemType,
     TreasureWeaponType, WeenieClassName,
 };
+use empyrean_tables::era::infiltration as t;
+use empyrean_tables::logic::era::infiltration as era;
 use empyrean_tables::logic::tables::spell_level_progression;
 use empyrean_tables::logic::wcids::pet_device_wcids::PET_DEVICES;
 use empyrean_tables::tables::cantrips::{
@@ -76,6 +85,7 @@ struct Drop {
     heritage: Option<i32>,
     weapon_type: Option<i32>,
     armor_type: Option<i32>,
+    script: Option<&'static str>,
 }
 
 /// Each drop's chance, summed where two of a roll's paths reach the same one.
@@ -106,6 +116,7 @@ impl Chances {
             heritage: heritage.map(|h| h.0),
             weapon_type: weapon_type.map(|t| t.0),
             armor_type: armor_type.map(|t| t.0),
+            script: None,
         };
         *self.0.entry(d).or_insert(0.0) += p;
     }
@@ -121,6 +132,34 @@ impl Chances {
     ) {
         for (wcid, q) in chances(table) {
             self.add_typed(wcid, p * q, heritage, weapon_type, armor_type);
+        }
+    }
+
+    /// Every weapon of `table`, an earlier era's of `weapon_type`, at `p` times its chance, each with
+    /// the weapon type and script the era makes it with.
+    fn era_weapons(
+        &mut self,
+        table: &ChanceTable<WeenieClassName>,
+        p: f64,
+        heritage: Option<TreasureHeritageGroup>,
+        weapon_type: TreasureWeaponType,
+    ) {
+        for (wcid, q) in chances(table) {
+            let (made_as, script) = era::weapon_kind(weapon_type, wcid);
+            let Ok(class) = u32::try_from(wcid.0) else {
+                continue;
+            };
+            if class == 0 || p * q <= 0.0 {
+                continue;
+            }
+            let d = Drop {
+                class,
+                heritage: heritage.map(|h| h.0),
+                weapon_type: Some(made_as.0),
+                armor_type: None,
+                script: Some(script),
+            };
+            *self.0.entry(d).or_insert(0.0) += p * q;
         }
     }
 
@@ -143,6 +182,7 @@ impl Chances {
             .into_iter()
             .map(|(d, p)| PoolEntry {
                 spell_code: None,
+                script: d.script.map(str::to_owned),
                 class: d.class,
                 weight: scaled(p, most),
                 heritage: d.heritage.map(|h| {
@@ -528,6 +568,214 @@ fn armor_kind(c: &mut Chances, tier: u32) -> Option<()> {
     Some(())
 }
 
+/// The Infiltration era's pool of `kind` at `tier`: from its own tables where it has them, else
+/// ACE's; `None` where the roll reaches no class.
+#[must_use]
+pub fn era_pool(kind: TreasureItemType, tier: u32) -> Option<LootPool> {
+    let mut c = Chances::default();
+    let clamped = tier.clamp(1, 6);
+    match kind {
+        TreasureItemType::Jewelry => c.table(
+            at_tier(&t::jewelry_wcids::TIER_CHANCES, clamped)?,
+            1.0,
+            None,
+            None,
+            None,
+        ),
+        TreasureItemType::Weapon => {
+            for (weapon_type, p) in chances(&t::weapon_type_chance::RETAIL_CHANCES) {
+                era_weapon(&mut c, weapon_type, tier, p)?;
+            }
+        }
+        TreasureItemType::Caster => {
+            for (wcid, p) in chances(at_tier(&t::caster_wcids::CASTER_TIERS, tier)?) {
+                c.add(wcid, p, None);
+            }
+            // A caster's pool has no weapon type to name its script by.
+            let mut pool = c.pool(kind, tier)?;
+            for e in &mut pool.entries {
+                e.script = Some("caster".to_owned());
+            }
+            return Some(pool);
+        }
+        TreasureItemType::Armor => era_armor(&mut c, tier)?,
+        TreasureItemType::Clothing => {
+            for (h, table) in HERITAGES.into_iter().zip([
+                &t::clothing_wcids::CLOTHING_WCIDS_ALUVIAN,
+                &t::clothing_wcids::CLOTHING_WCIDS_GHARUNDIM,
+                &t::clothing_wcids::CLOTHING_WCIDS_SHO,
+            ]) {
+                c.table(table, 1.0, Some(h), None, None);
+            }
+        }
+        TreasureItemType::Consumable => c.table(
+            at_tier(&t::consume_wcids::CONSUME_TIERS, tier)?,
+            1.0,
+            None,
+            None,
+            None,
+        ),
+        _ => return ace_pool(kind, tier),
+    }
+    c.pool(kind, tier)
+}
+
+/// The Infiltration era's weapons of `weapon_type` at `tier`, at `p`: by heritage but for
+/// crossbows, atlatls and casters.
+fn era_weapon(c: &mut Chances, weapon_type: TreasureWeaponType, tier: u32, p: f64) -> Option<()> {
+    use TreasureWeaponType as W;
+    let clamped = tier.clamp(1, 6);
+    let first = |one, rest| if tier > 1 { rest } else { one };
+    let by_heritage: [&'static ChanceTable<WeenieClassName>; 3] = match weapon_type {
+        W::Sword => [
+            at_tier(&t::sword_wcids_aluvian::WEAPON_TIERS, clamped)?,
+            at_tier(&t::sword_wcids_gharundim::WEAPON_TIERS, clamped)?,
+            at_tier(&t::sword_wcids_sho::WEAPON_TIERS, clamped)?,
+        ],
+        W::Dagger => [
+            at_tier(&t::dagger_wcids_aluvian_sho::WEAPON_TIERS, clamped)?,
+            at_tier(&t::dagger_wcids_gharundim::WEAPON_TIERS, clamped)?,
+            at_tier(&t::dagger_wcids_aluvian_sho::WEAPON_TIERS, clamped)?,
+        ],
+        W::Mace => [
+            first(
+                &t::mace_wcids::MACE_WCIDS_ALUVIAN_T1,
+                &t::mace_wcids::MACE_WCIDS_ALUVIAN,
+            ),
+            first(
+                &t::mace_wcids::MACE_WCIDS_GHARUNDIM_T1,
+                &t::mace_wcids::MACE_WCIDS_GHARUNDIM,
+            ),
+            first(
+                &t::mace_wcids::MACE_WCIDS_SHO_T1,
+                &t::mace_wcids::MACE_WCIDS_SHO,
+            ),
+        ],
+        W::Axe => [
+            first(
+                &t::axe_wcids::AXE_WCIDS_ALUVIAN_T1,
+                &t::axe_wcids::AXE_WCIDS_ALUVIAN,
+            ),
+            first(
+                &t::axe_wcids::AXE_WCIDS_GHARUNDIM_T1,
+                &t::axe_wcids::AXE_WCIDS_GHARUNDIM,
+            ),
+            first(
+                &t::axe_wcids::AXE_WCIDS_SHO_T1,
+                &t::axe_wcids::AXE_WCIDS_SHO,
+            ),
+        ],
+        W::Spear => [
+            first(
+                &t::spear_wcids::SPEAR_WCIDS_ALUVIAN_T1,
+                &t::spear_wcids::SPEAR_WCIDS_ALUVIAN,
+            ),
+            first(
+                &t::spear_wcids::SPEAR_WCIDS_GHARUNDIM_T1,
+                &t::spear_wcids::SPEAR_WCIDS_GHARUNDIM,
+            ),
+            first(
+                &t::spear_wcids::SPEAR_WCIDS_SHO_T1,
+                &t::spear_wcids::SPEAR_WCIDS_SHO,
+            ),
+        ],
+        W::Unarmed => [
+            first(
+                &t::unarmed_wcids::UNARMED_WCIDS_ALUVIAN_T1,
+                &t::unarmed_wcids::UNARMED_WCIDS_ALUVIAN,
+            ),
+            first(
+                &t::unarmed_wcids::UNARMED_WCIDS_GHARUNDIM_T1,
+                &t::unarmed_wcids::UNARMED_WCIDS_GHARUNDIM,
+            ),
+            first(
+                &t::unarmed_wcids::UNARMED_WCIDS_SHO_T1,
+                &t::unarmed_wcids::UNARMED_WCIDS_SHO,
+            ),
+        ],
+        W::Staff => [
+            first(
+                &t::staff_wcids::STAFF_WCIDS_ALUVIAN_T1,
+                &t::staff_wcids::STAFF_WCIDS_ALUVIAN,
+            ),
+            first(
+                &t::staff_wcids::STAFF_WCIDS_GHARUNDIM_T1,
+                &t::staff_wcids::STAFF_WCIDS_GHARUNDIM,
+            ),
+            first(
+                &t::staff_wcids::STAFF_WCIDS_SHO_T1,
+                &t::staff_wcids::STAFF_WCIDS_SHO,
+            ),
+        ],
+        W::Bow => [
+            at_tier(&t::bow_wcids_aluvian::BOW_TIERS, tier)?,
+            at_tier(&t::bow_wcids_gharundim::BOW_TIERS, tier)?,
+            at_tier(&t::bow_wcids_sho::BOW_TIERS, tier)?,
+        ],
+        _ => {
+            let table = match weapon_type {
+                W::Crossbow => at_tier(&t::crossbow_wcids::CROSSBOW_TIERS, tier)?,
+                W::Atlatl => at_tier(&t::atlatl_wcids::ATLATL_TIERS, tier)?,
+                W::Caster => at_tier(&t::caster_wcids::CASTER_TIERS, tier)?,
+                _ => return Some(()),
+            };
+            c.era_weapons(table, p, None, weapon_type);
+            return Some(());
+        }
+    };
+    for (h, table) in HERITAGES.into_iter().zip(by_heritage) {
+        c.era_weapons(table, p, Some(h), weapon_type);
+    }
+    Some(())
+}
+
+/// The Infiltration era's armor at `tier`: a type by the tier's chances, then its table, by
+/// heritage for platemail and the heritage armors.
+fn era_armor(c: &mut Chances, tier: u32) -> Option<()> {
+    use t::armor_wcids as a;
+    use TreasureArmorType as A;
+    for (armor_type, p) in chances(at_tier(&t::armor_type_chance::ARMOR_TIERS, tier)?) {
+        let by_heritage: [(A, &ChanceTable<WeenieClassName>); 3] = match armor_type {
+            A::Leather => {
+                c.table(&a::LEATHER_WCIDS, p, None, None, Some(armor_type));
+                continue;
+            }
+            A::StuddedLeather => {
+                c.table(&a::STUDDED_LEATHER_WCIDS, p, None, None, Some(armor_type));
+                continue;
+            }
+            A::Chainmail => {
+                c.table(&a::CHAINMAIL_WCIDS, p, None, None, Some(armor_type));
+                continue;
+            }
+            A::Covenant => {
+                c.table(&a::COVENANT_WCIDS, p, None, None, Some(armor_type));
+                continue;
+            }
+            A::Platemail => [
+                (A::Platemail, &a::PLATEMAIL_WCIDS),
+                (A::Scalemail, &a::SCALEMAIL_WCIDS),
+                (A::Yoroi, &a::YOROI_WCIDS),
+            ],
+            A::HeritageLow => [
+                (A::Celdon, &a::CELDON_WCIDS),
+                (A::Amuli, &a::AMULI_WCIDS),
+                (A::Koujia, &a::KOUJIA_WCIDS),
+            ],
+            A::HeritageHigh => [
+                (A::Lorica, &a::LORICA_WCIDS),
+                (A::Nariyid, &a::NARIYID_WCIDS),
+                (A::Chiran, &a::CHIRAN_WCIDS),
+            ],
+            _ => continue,
+        };
+        for (h, (own, table)) in HERITAGES.into_iter().zip(by_heritage) {
+            c.table(table, p, Some(h), None, Some(own));
+        }
+    }
+    Some(())
+}
+
 /// ACE's mix `selection` of `group`: the kinds its treasure profile rolls, by their chances.
 #[must_use]
 pub fn ace_mix(group: TreasureItemCategory, selection: u32) -> Option<LootMix> {
@@ -573,12 +821,27 @@ pub fn ace_mix(group: TreasureItemCategory, selection: u32) -> Option<LootMix> {
 /// each tier, and each group's every treasure profile.
 #[must_use]
 pub fn ace_rows() -> (Vec<LootPool>, Vec<LootMix>) {
-    let pools = TreasureItemType::ALL
+    (pools(ace_pool), ace_mixes())
+}
+
+/// Every pool and mix of the Infiltration era's loot, as a world's own rows.
+#[must_use]
+pub fn era_rows() -> (Vec<LootPool>, Vec<LootMix>) {
+    (pools(era_pool), ace_mixes())
+}
+
+/// Each poolable kind at each tier, as `pool` has it.
+fn pools(pool: fn(TreasureItemType, u32) -> Option<LootPool>) -> Vec<LootPool> {
+    TreasureItemType::ALL
         .iter()
         .filter(|k| empyrean_content::loot_pools::is_poolable(**k))
-        .flat_map(|&k| (1..=MAX_TIER).filter_map(move |t| ace_pool(k, t)))
-        .collect();
-    let mixes = [
+        .flat_map(|&k| (1..=MAX_TIER).filter_map(move |t| pool(k, t)))
+        .collect()
+}
+
+/// Each group's every treasure profile.
+fn ace_mixes() -> Vec<LootMix> {
+    [
         (
             TreasureItemCategory::Item,
             treasure_profile_item::ITEM_PROFILES.len(),
@@ -594,8 +857,7 @@ pub fn ace_rows() -> (Vec<LootPool>, Vec<LootMix>) {
     ]
     .into_iter()
     .flat_map(|(g, n)| (1..=u32::try_from(n).unwrap_or(0)).filter_map(move |s| ace_mix(g, s)))
-    .collect();
-    (pools, mixes)
+    .collect()
 }
 
 /// The families `table` rolls, each weighted by its chance (the likeliest [`MAX_WEIGHT`]), with its
@@ -625,7 +887,38 @@ fn families(table: &ChanceTable<SpellId>, levels: usize) -> Vec<SpellFamily> {
 /// world's own rows.
 #[must_use]
 pub fn ace_spell_rows() -> (Vec<LootSpells>, Vec<LootCantrips>) {
-    let spells = SPELL_SELECTION_GROUP
+    spell_rows(
+        &SPELL_SELECTION_GROUP,
+        [
+            ("Armor", &armor_cantrips::ARMOR_CANTRIPS),
+            ("Melee", &melee_cantrips::MELEE_CANTRIPS),
+            ("Missile", &missile_cantrips::MISSILE_CANTRIPS),
+            ("Caster", &wand_cantrips::CASTER_CANTRIPS),
+            ("Jewelry", &jewelry_cantrips::JEWELRY_CANTRIPS),
+        ],
+    )
+}
+
+/// The Infiltration era's spell selections and cantrips, as [`ace_spell_rows`] has ACE's.
+#[must_use]
+pub fn era_spell_rows() -> (Vec<LootSpells>, Vec<LootCantrips>) {
+    spell_rows(
+        &t::spell_selection_table::SPELL_SELECTION_GROUP,
+        [
+            ("Armor", &t::armor_cantrips::ARMOR_CANTRIPS),
+            ("Melee", &t::melee_cantrips::MELEE_CANTRIPS),
+            ("Missile", &t::missile_cantrips::MISSILE_CANTRIPS),
+            ("Caster", &t::wand_cantrips::CASTER_CANTRIPS),
+            ("Jewelry", &t::jewelry_cantrips::JEWELRY_CANTRIPS),
+        ],
+    )
+}
+
+fn spell_rows(
+    selections: &[&ChanceTable<SpellId>],
+    kinds: [(&str, &ChanceTable<SpellId>); 5],
+) -> (Vec<LootSpells>, Vec<LootCantrips>) {
+    let spells = selections
         .iter()
         .zip(1u32..)
         .filter_map(|(table, code)| {
@@ -633,21 +926,15 @@ pub fn ace_spell_rows() -> (Vec<LootSpells>, Vec<LootCantrips>) {
             (!entries.is_empty()).then_some(LootSpells { code, entries })
         })
         .collect();
-    let cantrips = [
-        ("Armor", &armor_cantrips::ARMOR_CANTRIPS),
-        ("Melee", &melee_cantrips::MELEE_CANTRIPS),
-        ("Missile", &missile_cantrips::MISSILE_CANTRIPS),
-        ("Caster", &wand_cantrips::CASTER_CANTRIPS),
-        ("Jewelry", &jewelry_cantrips::JEWELRY_CANTRIPS),
-    ]
-    .into_iter()
-    .filter_map(|(kind, table)| {
-        let entries = families(table, 4);
-        (!entries.is_empty()).then(|| LootCantrips {
-            kind: kind.to_owned(),
-            entries,
+    let cantrips = kinds
+        .into_iter()
+        .filter_map(|(kind, table)| {
+            let entries = families(table, 4);
+            (!entries.is_empty()).then(|| LootCantrips {
+                kind: kind.to_owned(),
+                entries,
+            })
         })
-    })
-    .collect();
+        .collect();
     (spells, cantrips)
 }

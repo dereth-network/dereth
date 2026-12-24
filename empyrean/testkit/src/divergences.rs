@@ -5238,6 +5238,10 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::content::loot_pools::a_world_without_a_pool_of_the_kind_and_tier_rolls_as_aces_tables_do`, \
                 `empyrean-world::all::content::loot_pools::a_treasure_types_group_draws_its_kinds_from_the_worlds_own_mix`, \
                 `empyrean-world::all::content::loot_pools::a_pools_weapon_keeps_its_type_and_one_the_world_cant_make_is_left_out`, \
+                `empyrean-world::all::content::loot_pools::a_pools_weapon_is_made_with_the_script_its_entry_names`, \
+                `empyrean-world::all::content::loot_pools::a_retired_skills_weapon_takes_its_own_skills_aptitude_in_an_older_world`, \
+                `empyrean-content::lib::loot_pools::tests::an_entrys_script_is_one_for_its_weapon_type_and_only_weapons_and_casters_have_one`, \
+                `empyrean-world::all::content::ace_loot_rows::the_infiltration_eras_pools_as_rows_drop_what_its_tables_drop`, \
                 `empyrean-world::all::content::loot_pools::an_entry_for_a_heritage_drops_only_for_that_heritage`, \
                 `empyrean-world-db::lib::tests::a_worlds_loot_pools_and_mixes_are_files_by_their_keys_and_a_patch_replaces_a_pools_classes`, \
                 `empyrean-import::bin::world::tests::a_worlds_loot_pools_are_carried_in_its_pack_and_sql_and_a_pool_naming_no_class_fails_its_check`, \

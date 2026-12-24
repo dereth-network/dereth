@@ -178,6 +178,7 @@ fn fixture_world() -> empyrean_content::WorldContent {
         tier: 1,
         entries: vec![empyrean_content::loot_pools::PoolEntry {
             spell_code: Some(6),
+            script: Some("sword".into()),
             class: c.weenies[0].class_id,
             weight: 2,
             heritage: Some("Aluvian".into()),

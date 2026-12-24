@@ -156,6 +156,7 @@ fn a_pool_entrys_spell_code_goes_with_what_drops_from_it() {
             weapon_type: None,
             armor_type: None,
             spell_code: Some(6),
+            script: None,
         }],
     };
     let pools = WorldPools::of_rows(&[pool], &[]);
@@ -176,6 +177,7 @@ fn a_pool_entrys_spell_code_goes_with_what_drops_from_it() {
                 weapon_type: None,
                 armor_type: None,
                 spell_code: None,
+                script: None,
             }],
         }],
         &[],

@@ -756,6 +756,7 @@ pub fn rows() -> Value {
                 "weapon_type": { "name": "TreasureWeaponType" },
                 "armor_type": { "name": "TreasureArmorType" },
                 "spell_code": "int",
+                "script": "text",
             } } },
         }),
     );

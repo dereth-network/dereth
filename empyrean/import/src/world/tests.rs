@@ -3820,6 +3820,7 @@ fn a_worlds_loot_pools_are_carried_in_its_pack_and_sql_and_a_pool_naming_no_clas
         .contains("empyrean_loot"));
     let class = |class: u32, weight: u32, heritage: Option<&str>| PoolEntry {
         spell_code: None,
+        script: None,
         class,
         weight,
         heritage: heritage.map(str::to_owned),

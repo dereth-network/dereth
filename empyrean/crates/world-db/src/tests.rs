@@ -1369,6 +1369,7 @@ fn a_worlds_loot_pools_and_mixes_are_files_by_their_keys_and_a_patch_replaces_a_
     use empyrean_content::loot_pools::{LootMix, LootPool, MixEntry, PoolEntry};
     let entry = |class: u32, weight: u32, heritage: Option<&str>| PoolEntry {
         spell_code: None,
+        script: None,
         class,
         weight,
         heritage: heritage.map(str::to_owned),
@@ -1451,6 +1452,7 @@ weapon_type = \"Axe\"
         got.loot_pools[0].entries,
         [PoolEntry {
             spell_code: None,
+            script: None,
             weapon_type: Some("Axe".into()),
             ..entry(509, 1, None)
         }]
@@ -1820,6 +1822,7 @@ fn checking_a_weapon_pool_uses_the_worlds_loot_setting_over_its_era() {
                 weapon_type: Some("Sword".into()),
                 armor_type: None,
                 spell_code: None,
+                script: None,
             }],
         }],
         ..WorldContent::default()
@@ -1884,12 +1887,27 @@ fn world_check_refuses_a_broken_script_and_a_melee_weapon_with_no_script() {
             weapon_type: Some("Sword".into()),
             armor_type: None,
             spell_code: None,
+            script: None,
         }],
     }];
     // Its damage script is by skill, which it hasn't; its offense and defense script is by type.
     let found = crate::refs::loot_scripts(&c);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("loot-pool 1 weapon entry[0]: class 7 is made with "));
+    // The script its entry names is made whatever its skill; a short bow's is for no element.
+    c.loot_pools[0].entries[0].script = Some("sword".into());
+    assert!(crate::refs::loot_scripts(&c).is_empty());
+    let mut bow = c.clone();
+    bow.loot_pools[0].entries[0].weapon_type = Some("Bow".into());
+    bow.loot_pools[0].entries[0].script = Some("bow_short".into());
+    assert!(crate::refs::loot_scripts(&bow).is_empty());
+    bow.weenies[0].weenie_properties_int = vec![WeeniePropertiesInt {
+        r#type: 45,
+        value: 16,
+        ..WeeniePropertiesInt::default()
+    }];
+    assert_eq!(crate::refs::loot_scripts(&bow).len(), 1);
+    c.loot_pools[0].entries[0].script = None;
     let sword = empyrean_content::loot_pools::weapon_type_of("Sword").expect("a weapon type");
     let names = melee_scripts(7, 0, false, sword);
     c.loot_mutations.extend(names.iter().map(|n| LootMutation {
