@@ -2256,13 +2256,16 @@ pub static DIVERGENCES: &[Divergence] = &[
         id: "V287",
         kind: "retail",
         headline: "A player is created the objects in a round window of outdoor cells around them \
-                   (and in the rooms they can see), as retail decides.",
+                   (and in the rooms they can see), as retail decides. One still known on a \
+                   return is not created again; the player is sent the updates they missed.",
         tests: "`empyrean-world::all::physics::server_physics::the_outdoor_create_set_is_the_round_cell_window_across_landblock_edges`, \
                 `empyrean-world::all::physics::server_physics::rooms_seen_outside_are_created_at_landblock_reach_with_the_diagonal_near_side_test`, \
                 `empyrean-world::all::physics::server_physics::cellars_and_dungeons_follow_the_visible_cell_list`, \
                 `empyrean-world::all::physics::server_physics::an_object_in_the_window_beyond_112_5_m_is_created`, \
                 `empyrean-world::all::physics::server_physics::an_object_walking_into_a_standing_players_window_is_created`, \
-                `empyrean-world::all::physics::server_physics::a_monster_outside_the_window_still_targets_and_is_in_the_players_view`; \
+                `empyrean-world::all::physics::server_physics::a_monster_outside_the_window_still_targets_and_is_in_the_players_view`, \
+                `empyrean-world::all::physics::server_physics::a_player_who_follows_another_is_sent_the_state_they_took_on_while_apart`, \
+                `empyrean-world::all::physics::server_physics::an_update_missed_of_an_object_since_forgotten_is_not_sent_beside_its_create`; \
                 re-pinned: \
                 `empyrean-world::all::physics::server_physics::a_player_sees_objects_in_ace_order_and_the_clamp_holds_back_far_ones` \
                 (2 creates, was 3), empyrean-testkit \

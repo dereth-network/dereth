@@ -18,6 +18,8 @@ use empyrean_common::dotnet::DotNetDict;
 use empyrean_entity::enums::PlayerKillerStatus;
 use empyrean_entity::ObjectGuid;
 
+use crate::network::game_messages::game_message::GameMessage;
+use crate::network::game_messages::game_message_opcode::GameMessageOpcode;
 use crate::physics::phys_ext::{self, distance_2d_squared};
 use crate::physics::server_object_manager;
 use crate::physics::weenie_object::WeenieObject;
@@ -61,6 +63,10 @@ pub struct ObjectMaint {
     /// with the time they expire. Keyed by the body, as ACE keys it by the `PhysicsObj` reference.
     // ACE: ObjectMaint.DestructionQueue
     pub(crate) destruction_queue: DotNetDict<PhysHandle, f64>,
+    /// Not ACE's (retail, V287; the retail captures): for each object in the forget queue, the last
+    /// update of each kind that went out where it could not reach this player, oldest first
+    /// ([`note_updates_out_of_reach`]). Only maintained for players.
+    pub(crate) missed_updates: DotNetDict<PhysHandle, Vec<GameMessage>>,
     /// Players that currently know about this object; maintained for all server-spawned objects
     /// and used for broadcasting.
     // ACE: ObjectMaint.KnownPlayers
@@ -229,7 +235,10 @@ pub fn remove_known_object(
     inverse_player: bool,
 ) -> bool {
     let id = oid(w, obj);
-    let result = om_mut(w, this).is_some_and(|m| m.known_objects.remove(&id).is_some());
+    let result = om_mut(w, this).is_some_and(|m| {
+        m.missed_updates.remove(&obj);
+        m.known_objects.remove(&id).is_some()
+    });
 
     if inverse_player && phys_ext::is_player(w, this) {
         remove_known_player(w, obj, this);
@@ -553,11 +562,61 @@ pub fn get_create_set(w: &World, this: PhysHandle) -> Vec<PhysHandle> {
 /// Not ACE's (retail, V287; the retail captures): `obj` is in player `this`'s
 /// create set. A return after the forget deadline is forgotten first (V278), a pending forget
 /// is cancelled, and the object becomes known. Returns true when it was unknown (the client is to
-/// be sent its create).
+/// be sent its create). One the player still knew is not created again, so the player is sent the
+/// updates it missed while they were apart.
 pub fn enter_create_set(w: &mut World, this: PhysHandle, obj: PhysHandle) -> bool {
     forget_if_expired(w, this, obj);
+    let missed = om_mut(w, this)
+        .and_then(|m| m.missed_updates.remove(&obj))
+        .unwrap_or_default();
     cancel_object_to_be_destroyed(w, this, obj);
+    if !missed.is_empty() {
+        crate::world_objects::player_tracking::send_missed_updates(w, this, missed);
+    }
     add_known_object(w, this, obj)
+}
+
+/// Not ACE's (retail, V287; the retail captures): `msgs`, updates of `obj`, have just gone to
+/// `reached`. A player who still knows `obj` but is away from it, in the time before it is
+/// forgotten, may be past the reach of a broadcast. The last state, motion and position such a
+/// player was not sent are kept until `obj` is back in its create set ([`enter_create_set`]) or is
+/// forgotten: nothing else would tell the client, which still holds the object as it last saw it.
+/// Retail sent them as the player came back, with the stamps they went out with. ACE has nothing
+/// to keep, since its broadcasts go to every player who knows the object.
+pub fn note_updates_out_of_reach(
+    w: &mut World,
+    obj: PhysHandle,
+    reached: &[ObjectGuid],
+    msgs: &[GameMessage],
+) {
+    let is_kept = |m: &&GameMessage| {
+        matches!(
+            m.opcode,
+            GameMessageOpcode::SetState
+                | GameMessageOpcode::Motion
+                | GameMessageOpcode::UpdatePosition
+        )
+    };
+    if !msgs.iter().any(|m| is_kept(&m)) {
+        return;
+    }
+    for player in get_known_players_values(w, obj) {
+        let was_reached = reached.contains(&ObjectGuid::new(oid(w, player)));
+        let Some(m) = om_mut(w, player) else { continue };
+        if !m.destruction_queue.contains_key(&obj) {
+            continue;
+        }
+        let mut missed = m.missed_updates.remove(&obj).unwrap_or_default();
+        for msg in msgs.iter().filter(is_kept) {
+            missed.retain(|kept| kept.opcode != msg.opcode);
+            if !was_reached {
+                missed.push(msg.clone());
+            }
+        }
+        if !missed.is_empty() {
+            m.missed_updates.try_add(obj, missed);
+        }
+    }
 }
 
 /// Not ACE's (retail, V287; the retail captures): `obj` is out of player
@@ -1200,6 +1259,7 @@ fn remove_all_objects(w: &mut World, this: PhysHandle) {
     m.known_objects.clear();
     m.visible_objects.clear();
     m.destruction_queue.clear();
+    m.missed_updates.clear();
     m.known_players.clear();
     m.visible_targets.clear();
     m.retaliate_targets.clear();

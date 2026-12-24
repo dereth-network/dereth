@@ -1041,6 +1041,112 @@ fn a_delete_reaches_players_in_the_reach_who_never_knew_or_forgot_the_object() {
     );
 }
 
+/// The last state update (`0xF74B`) a client was sent: the state word and its stamp.
+fn last_state_sent(client: u16) -> Option<(i32, u16)> {
+    empyrean_world::network::game_messages::game_message::take_sent()
+        .iter()
+        .filter(|(s, _, b)| s.client_id == client && b.starts_with(&0xF74Bu32.to_le_bytes()))
+        .map(|(_, _, b)| {
+            (
+                i32::from_le_bytes([b[8], b[9], b[10], b[11]]),
+                u16::from_le_bytes([b[14], b[15]]),
+            )
+        })
+        .next_back()
+}
+
+/// V287 (the retail pcaps): two players stand together. One goes far away and is shown there after
+/// having been hidden; the other, who still knows them, follows. It is sent the state it missed as
+/// it arrives, with the stamp that state went out with, and no new create. Without it the first
+/// would stay hidden on the other's client.
+#[test]
+fn a_player_who_follows_another_is_sent_the_state_they_took_on_while_apart() {
+    use empyrean_entity::enums::PhysicsState;
+    use empyrean_world::world_objects::world_object::enqueue_broadcast_physics_state;
+
+    let mut w = world_with(&[HOME, 0xAAB4, 0xACB4]);
+    let first = spawn_player(&mut w, P, 1, at(HOME, 100.0, 100.0, 20.0));
+    let second = spawn_player(&mut w, P + 1, 2, at(HOME, 102.0, 100.0, 20.0));
+    for player in [first, second] {
+        // a player's create carries the character's looks
+        let o = w.objects.get_mut(player).expect("a player");
+        o.player.as_mut().expect("a player").player.character =
+            Some(empyrean_store::models::shard::Character::default());
+    }
+    let hf = enter_landblock(&mut w, first);
+    let hs = enter_landblock(&mut w, second);
+    phys_ext::set_physics_state(&mut w, first, PhysicsState::Hidden, Some(true));
+    enqueue_broadcast_physics_state(&mut w, first);
+    let (hidden, stamp) = last_state_sent(2).expect("the second saw the first hide");
+    assert_ne!(hidden & PhysicsState::Hidden.0, 0);
+
+    let far = phys_ext::to_physics_position(&at(0xACB4, 100.0, 100.0, 20.0));
+    assert!(phys_ext::set_position(&mut w, hf, &far));
+    world_object::sync_location(&mut w, first);
+    empyrean_world::managers::landblock_manager::relocate_object_for_physics(&mut w, first, true);
+    tick(&mut w, 7.0);
+    phys_ext::set_physics_state(&mut w, first, PhysicsState::Hidden, Some(false));
+    enqueue_broadcast_physics_state(&mut w, first);
+    assert_eq!(last_state_sent(2), None, "out of reach: not sent it then");
+
+    tick(&mut w, 1.0);
+    let beside = phys_ext::to_physics_position(&at(0xACB4, 102.0, 100.0, 20.0));
+    assert!(phys_ext::set_position(&mut w, hs, &beside));
+    let sent = empyrean_world::network::game_messages::game_message::take_sent();
+    let to_second: Vec<u32> = sent
+        .iter()
+        .filter(|(s, _, _)| s.client_id == 2)
+        .map(|(_, _, b)| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect();
+    assert!(!to_second.contains(&0xF745), "still known: no create");
+    let state = sent
+        .iter()
+        .find(|(s, _, b)| s.client_id == 2 && b.starts_with(&0xF74Bu32.to_le_bytes()))
+        .map(|(_, _, b)| b.clone())
+        .expect("sent the state it missed as it arrives");
+    let word = i32::from_le_bytes([state[8], state[9], state[10], state[11]]);
+    assert_eq!(word & PhysicsState::Hidden.0, 0, "the first is shown");
+    assert_eq!(
+        u16::from_le_bytes([state[14], state[15]]),
+        stamp + 1,
+        "the stamp it went out with"
+    );
+
+    // once told, it is not told again
+    assert!(phys_ext::set_position(&mut w, hs, &far));
+    assert!(phys_ext::set_position(&mut w, hs, &beside));
+    assert_eq!(last_state_sent(2), None);
+}
+
+/// V287: an object forgotten while away is created afresh on the return, in its present state, so
+/// what was missed is dropped with it.
+#[test]
+fn an_update_missed_of_an_object_since_forgotten_is_not_sent_beside_its_create() {
+    let mut w = world_with(&[HOME, 0xAAB4, 0xACB4]);
+    let x = spawn(
+        &mut w,
+        0x7000_0001,
+        KindData::WorldObject,
+        0,
+        at(HOME, 110.0, 100.0, 20.0),
+    );
+    enter_landblock(&mut w, x);
+    let p = spawn_player(&mut w, P, 1, at(HOME, 100.0, 100.0, 20.0));
+    let hp = enter_landblock(&mut w, p);
+    let home = phys_ext::to_physics_position(&at(HOME, 100.0, 100.0, 20.0));
+    let far = phys_ext::to_physics_position(&at(0xACB4, 100.0, 100.0, 20.0));
+    assert!(phys_ext::set_position(&mut w, hp, &far));
+    world_object::sync_location(&mut w, p);
+    empyrean_world::managers::landblock_manager::relocate_object_for_physics(&mut w, p, true);
+    empyrean_world::world_objects::world_object::enqueue_broadcast_physics_state(&mut w, x);
+    tick(&mut w, 22.0);
+    let _ = sent_opcodes();
+    assert!(phys_ext::set_position(&mut w, hp, &home));
+    let sent = sent_opcodes();
+    assert_eq!(received(&sent, 1, 0xF745), 1, "created afresh");
+    assert_eq!(received(&sent, 1, 0xF74B), 0, "and nothing else to say");
+}
+
 /// The chat message every ranged broadcast below sends, as speech, emotes and local chat do.
 fn chat_message() -> empyrean_world::network::game_messages::game_message::GameMessage {
     empyrean_world::network::game_messages::game_message::GameMessage::new(

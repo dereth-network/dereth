@@ -1294,11 +1294,16 @@ fn send_player_position(
     }
     let visibility = w.objects.get(this).is_some_and(|o| o.visibility());
     let mover = phys_ext::to_physics_position(at);
-    for player in world_object_networking::reach_players(w, this) {
+    let mut reach = world_object_networking::reach_players(w, this);
+    reach.retain(|&player| to_far || in_create_window(w, player, &mover));
+    world_object_networking::keep_for_players_out_of_reach(
+        w,
+        this,
+        &reach,
+        std::slice::from_ref(msg),
+    );
+    for player in reach {
         if visibility && !shims::player_adminvision(w, player) {
-            continue;
-        }
-        if !to_far && !in_create_window(w, player, &mover) {
             continue;
         }
         if let Some(session) = shims::player_session(w, player) {

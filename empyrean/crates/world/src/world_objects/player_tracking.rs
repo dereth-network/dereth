@@ -168,6 +168,15 @@ pub fn track_object(w: &mut World, this: ObjectGuid, world_object: ObjectGuid, d
     }
 }
 
+/// Not ACE's (retail, V287; the retail captures): sends the player whose body is `player` the
+/// updates it missed of an object it still knew ([`object_maint::enter_create_set`]).
+pub(crate) fn send_missed_updates(w: &mut World, player: PhysHandle, missed: Vec<GameMessage>) {
+    let session = world_object_of(w, player).and_then(|p| shims::player_session(w, p));
+    if let Some(session) = session {
+        game_message::enqueue_send_many(w, session, missed);
+    }
+}
+
 // ACE: Player.AddTrackedObject
 /// Adds `world_object` to this player's known and visible objects and sends it (`TrackObject`);
 /// false when the player already knows it.

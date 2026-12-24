@@ -695,6 +695,9 @@ pub fn send_teleport_update_position(w: &mut World, this: ObjectGuid) {
     let around = destination
         .and_then(|d| players_around(w, this, d))
         .unwrap_or_default();
+    let mut told = reached.clone();
+    told.extend(&around);
+    keep_for_players_out_of_reach(w, this, &told, std::slice::from_ref(&msg));
     let visibility = obj(w, this).visibility();
     for player in around {
         if reached.contains(&player) || (visibility && !shims::player_adminvision(w, player)) {
@@ -2100,6 +2103,7 @@ pub fn enqueue_update_broadcast_range(
     range: f32,
 ) {
     let players = reach_players(w, this);
+    keep_for_players_out_of_reach(w, this, &players, std::slice::from_ref(msg));
     broadcast_within_range(w, this, msg, range, None, players);
 }
 
@@ -2236,6 +2240,7 @@ fn enqueue_broadcast_to(
             game_message::enqueue_send_many(w, session, msgs.iter().cloned());
         }
     }
+    keep_for_players_out_of_reach(w, this, &nearby_players, msgs);
     Some(nearby_players)
 }
 
@@ -2278,7 +2283,28 @@ pub fn enqueue_broadcast_excluding(
             game_message::enqueue_send_many(w, session, msgs.iter().cloned());
         }
     }
+    keep_for_players_out_of_reach(w, this, &nearby_players, msgs);
     Some(nearby_players)
+}
+
+/// Not ACE's (retail captures, V287): `msgs`, updates of this object, went to `reached`; a player
+/// who still knows the object and is past them is sent the last ones on coming back to it
+/// ([`crate::physics::object_maint::note_updates_out_of_reach`]). A server-only object's are not kept.
+pub(crate) fn keep_for_players_out_of_reach(
+    w: &mut World,
+    this: ObjectGuid,
+    reached: &[ObjectGuid],
+    msgs: &[GameMessage],
+) {
+    let Some(h) = w
+        .objects
+        .get(this)
+        .filter(|o| !o.visibility())
+        .and_then(|o| o.phys)
+    else {
+        return;
+    };
+    crate::physics::object_maint::note_updates_out_of_reach(w, h, reached, msgs);
 }
 
 // ACE: WorldObject.NotifyPlayers
