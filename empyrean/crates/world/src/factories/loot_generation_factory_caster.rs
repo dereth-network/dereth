@@ -2,6 +2,7 @@
 //! Port of `Source/ACE.Server/Factories/LootGenerationFactory_Caster.cs`.
 
 use empyrean_common::dotnet::CsCast;
+use empyrean_common::era::LootRules;
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
 use empyrean_content::models::world::TreasureDeath;
 use empyrean_entity::enums::{DamageType, Skill, Usable, WieldRequirement};
@@ -60,10 +61,13 @@ pub(crate) fn mutate_caster(
     is_magical: bool,
     roll: &mut TreasureRoll,
 ) {
+    // DIVERGE: V588 a world's own mix may say which tier's column of the scripts makes it.
+    let script_tier = roll.tier_of_scripts(profile.tier);
+
     // mutate ManaConversionMod
     let mutation_filter = mutation_cache::get_mutation(w, "Casters.caster.txt")
         .expect("NullReferenceException: no mutation script");
-    mutation_filter.try_mutate(wo, profile.tier);
+    mutation_filter.try_mutate(wo, script_tier);
 
     // mutate ElementalDamageMod / WieldRequirements
     let is_elemental = wo.w_damage_type() != DamageType::Undef;
@@ -78,7 +82,7 @@ pub(crate) fn mutate_caster(
 
     let mutation_filter = mutation_cache::get_mutation(w, &script_name)
         .expect("NullReferenceException: no mutation script");
-    mutation_filter.try_mutate(wo, profile.tier);
+    mutation_filter.try_mutate(wo, script_tier);
 
     // this part was not handled by mutation filter
     if wo.wield_requirements() == WieldRequirement::RawSkill {
@@ -94,7 +98,7 @@ pub(crate) fn mutate_caster(
     if w.era.weapon_defense_bonuses {
         let mutation_filter = mutation_cache::get_mutation(w, "Casters.weapon_defense.txt")
             .expect("NullReferenceException: no mutation script");
-        mutation_filter.try_mutate(wo, profile.tier);
+        mutation_filter.try_mutate(wo, script_tier);
     }
 
     // material type
@@ -121,14 +125,14 @@ pub(crate) fn mutate_caster(
     // burden?
 
     // missile defense / magic defense
-    // DIVERGE: an earlier era's caster rolls as its melee weapons' scripts do, at most 2.5%
-    // (Turbine's treasure notes of March 2004: every type of weapon), and a world may have neither
-    // (`EraRules.weapon_defense_bonuses`).
+    // DIVERGE: under an earlier era's loot rules its caster rolls as its melee weapons' scripts
+    // do, at most 2.5% (Turbine's treasure notes of March 2004: every type of weapon), and a world
+    // may have neither (`EraRules.weapon_defense_bonuses`).
     if w.era.weapon_defense_bonuses {
-        let tier = if roll.era_script.is_some() {
-            profile.tier.min(6)
+        let tier = if w.era.loot_rules == LootRules::Infiltration && roll.era_script.is_some() {
+            script_tier.min(6)
         } else {
-            profile.tier
+            script_tier
         };
         wo.set_weapon_missile_defense(missile_magic_defense::roll(tier).map(f64::from));
         wo.set_weapon_magic_defense(missile_magic_defense::roll(tier).map(f64::from));

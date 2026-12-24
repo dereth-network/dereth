@@ -812,6 +812,7 @@ pub fn ace_mix(group: TreasureItemCategory, selection: u32) -> Option<LootMix> {
                     TreasureItemType(k),
                 ),
                 weight: scaled(p, most),
+                tier: None,
             })
             .collect(),
     })

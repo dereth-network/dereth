@@ -81,6 +81,9 @@ pub(crate) fn mutate_melee_weapon(
     // Rules ported from ClassicACE (bDekaru), AGPL-3.0: Source/ACE.Server/Factories/LootGenerationFactory_Melee.cs
     let era_scripts = roll.era_script.map(era_melee_scripts);
 
+    // DIVERGE: V588 a world's own mix may say which tier's column of the scripts makes it.
+    let script_tier = roll.tier_of_scripts(profile.tier);
+
     // mutate Damage / WieldDifficulty / Variance
     let script_name = era_scripts.as_ref().map_or_else(
         || get_damage_script(weapon_skill, roll.weapon_type),
@@ -90,7 +93,7 @@ pub(crate) fn mutate_melee_weapon(
     let mutation_filter = mutation_cache::get_mutation(w, &script_name)
         .expect("NullReferenceException: no mutation script");
 
-    mutation_filter.try_mutate(wo, profile.tier);
+    mutation_filter.try_mutate(wo, script_tier);
 
     // mutate WeaponOffense / WeaponDefense
     let script_name = era_scripts.as_ref().map_or_else(
@@ -101,7 +104,7 @@ pub(crate) fn mutate_melee_weapon(
     let mutation_filter = mutation_cache::get_mutation(w, &script_name)
         .expect("NullReferenceException: no mutation script");
 
-    mutation_filter.try_mutate(wo, profile.tier);
+    mutation_filter.try_mutate(wo, script_tier);
 
     // weapon speed
     if let Some(weapon_time) = wo.weapon_time() {
@@ -142,8 +145,8 @@ pub(crate) fn mutate_melee_weapon(
         wo.set_weapon_missile_defense(None);
         wo.set_weapon_magic_defense(None);
     } else if roll.era_script.is_none() {
-        wo.set_weapon_missile_defense(missile_magic_defense::roll(profile.tier).map(f64::from));
-        wo.set_weapon_magic_defense(missile_magic_defense::roll(profile.tier).map(f64::from));
+        wo.set_weapon_missile_defense(missile_magic_defense::roll(script_tier).map(f64::from));
+        wo.set_weapon_magic_defense(missile_magic_defense::roll(script_tier).map(f64::from));
     }
 
     // spells

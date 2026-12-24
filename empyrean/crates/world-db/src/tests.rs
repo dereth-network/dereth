@@ -1388,10 +1388,12 @@ fn a_worlds_loot_pools_and_mixes_are_files_by_their_keys_and_a_patch_replaces_a_
             MixEntry {
                 kind: "Weapon".into(),
                 weight: 2,
+                tier: None,
             },
             MixEntry {
                 kind: "Gem".into(),
                 weight: 1,
+                tier: None,
             },
         ],
     };

@@ -192,6 +192,7 @@ fn fixture_world() -> empyrean_content::WorldContent {
         entries: vec![empyrean_content::loot_pools::MixEntry {
             kind: "Weapon".into(),
             weight: 3,
+            tier: Some(8),
         }],
     });
     // And its own mutation script.

@@ -3838,6 +3838,7 @@ fn a_worlds_loot_pools_are_carried_in_its_pack_and_sql_and_a_pool_naming_no_clas
         entries: vec![MixEntry {
             kind: "Jewelry".into(),
             weight: 1,
+            tier: None,
         }],
     }];
     let original = Pack::from_bytes(pack_of(&c).expect("a pack")).expect("reads");

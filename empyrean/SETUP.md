@@ -1093,7 +1093,10 @@ kind = "Jewelry"
   item's heritage, rolled from the treasure type's heritage chances, is that one, unless the pool
   has nothing for that heritage.
 - **A mix** is a group (`Item`, `MagicItem` or `MundaneItem`) and the number a treasure type names
-  for it in that group's column, with its kinds and their weights.
+  for it in that group's column, with its kinds and their weights. A kind may have a `tier`: its
+  items are then drawn from that tier's pool, and a weapon made by that tier's column of its
+  mutation scripts, in place of the treasure type's tier. A chest and a creature of one tier can
+  so drop different weapons.
 - What a world leaves out stays ACE's: a world with neither drops exactly as before. Scrolls are
   made from their spells, so they have no pool.
 

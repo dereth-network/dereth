@@ -6,6 +6,9 @@
 //! mixes and pools the world doesn't hold, and how the drawn item is made
 //! (`loot_generation_factory::roll_wcid_with`).
 //!
+//! A mix's kind may name a tier: its items are then drawn at that tier, and its weapons made by
+//! that tier's column of their mutation scripts, whatever the treasure type's own.
+//!
 //! A world's own spell selections and cantrips ([`WorldSpells`]) stand in for ACE's the same way:
 //! an item whose spell selection code the world holds a selection for draws its enchantments from
 //! it, an item of a kind the world holds cantrips for draws its cantrips from them, and a family's
@@ -52,11 +55,19 @@ struct Entry {
     script: Option<&'static str>,
 }
 
+/// One kind of a world's mix, as it is drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct MixKind {
+    kind: TreasureItemType,
+    weight: i32,
+    tier: Option<i32>,
+}
+
 /// A world's own pools, by kind and tier, and mixes, by group and number.
 #[derive(Debug, Default)]
 pub struct WorldPools {
     pools: HashMap<(TreasureItemType, i32), Vec<Entry>>,
-    mixes: HashMap<(TreasureItemCategory, i32), Vec<(TreasureItemType, i32)>>,
+    mixes: HashMap<(TreasureItemCategory, i32), Vec<MixKind>>,
 }
 
 /// A weight as a draw adds it up: every weight is at most [`loot_pools::MAX_WEIGHT`].
@@ -136,7 +147,13 @@ impl WorldPools {
             let kinds = m
                 .entries
                 .iter()
-                .filter_map(|e| Some((loot_pools::kind_of(&e.kind)?, weight(e.weight))))
+                .filter_map(|e| {
+                    Some(MixKind {
+                        kind: loot_pools::kind_of(&e.kind)?,
+                        weight: weight(e.weight),
+                        tier: e.tier.and_then(|t| i32::try_from(t).ok()),
+                    })
+                })
                 .collect();
             out.mixes.insert((group, selection), kinds);
         }
@@ -144,15 +161,16 @@ impl WorldPools {
     }
 
     /// The kind the world's own mix gives an item of `category`, the mix the treasure type names
-    /// for it being `selection`; `None` when the world has no such mix.
+    /// for it being `selection`, and the tier the mix gives that kind; `None` when the world has
+    /// no such mix.
     #[must_use]
     pub fn roll_kind(
         &self,
         category: TreasureItemCategory,
         selection: i32,
-    ) -> Option<TreasureItemType> {
+    ) -> Option<(TreasureItemType, Option<i32>)> {
         let mix = self.mixes.get(&(category, selection))?;
-        Some(draw(mix, |&(_, w)| w).map_or(TreasureItemType::Undef, |&(kind, _)| kind))
+        Some(draw(mix, |k| k.weight).map_or((TreasureItemType::Undef, None), |k| (k.kind, k.tier)))
     }
 
     /// An item of `kind` from the world's own pool of it at `treasure_death`'s tier, as ACE's roll

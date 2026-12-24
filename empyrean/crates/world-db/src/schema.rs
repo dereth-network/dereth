@@ -810,6 +810,7 @@ pub fn rows() -> Value {
             "lists": { "entry": { "fields": {
                 "kind": { "name": "TreasureItemType" },
                 "weight": "int",
+                "tier": "int",
             } } },
         }),
     );

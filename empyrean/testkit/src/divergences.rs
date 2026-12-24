@@ -5240,6 +5240,7 @@ pub static DIVERGENCES: &[Divergence] = &[
         tests: "`empyrean-world::all::content::loot_pools::a_worlds_own_pool_is_what_drops_of_its_kind_at_its_tier_by_weight`, \
                 `empyrean-world::all::content::loot_pools::a_world_without_a_pool_of_the_kind_and_tier_rolls_as_aces_tables_do`, \
                 `empyrean-world::all::content::loot_pools::a_treasure_types_group_draws_its_kinds_from_the_worlds_own_mix`, \
+                `empyrean-world::all::content::loot_pools::a_mix_can_give_a_kind_the_tier_its_items_are_drawn_and_made_at`, \
                 `empyrean-world::all::content::loot_pools::a_pools_weapon_keeps_its_type_and_one_the_world_cant_make_is_left_out`, \
                 `empyrean-world::all::content::loot_pools::a_pools_weapon_is_made_with_the_script_its_entry_names`, \
                 `empyrean-world::all::content::loot_pools::a_retired_skills_weapon_takes_its_own_skills_aptitude_in_an_older_world`, \

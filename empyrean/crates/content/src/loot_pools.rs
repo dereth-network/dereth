@@ -9,6 +9,10 @@
 //! - a [`LootMix`] replaces ACE's mix of the same group and number;
 //! - a [`LootPool`] replaces ACE's pool of the same kind and tier.
 //!
+//! A mix's kind may name the tier its items are drawn at (`tier`), and by whose column of its
+//! mutation scripts a weapon is made. Everything else about the item goes by the treasure type's
+//! tier. So a chest and a creature of one tier can drop different weapons.
+//!
 //! What a world leaves out stays ACE's, so a world with neither drops exactly as ACE does. An item
 //! drawn from a world's pool is made as ACE makes an item of its kind: a weapon by its weapon
 //! type's mutations, armor by its armor type's. A scroll is made from its spell, so scrolls have
@@ -487,6 +491,10 @@ pub struct MixEntry {
     /// How likely it is beside the mix's other kinds.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub weight: u32,
+    /// The tier its items are drawn at, and a weapon's mutation scripts are for, in place of the
+    /// treasure type's: two treasure types of one tier can then drop different weapons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<u32>,
 }
 
 fn weight(at: &str, w: u32) -> Result<(), String> {
@@ -666,6 +674,9 @@ impl LootMix {
             let kind =
                 kind_of(&e.kind).ok_or_else(|| format!("{at}: {:?} is no kind of item", e.kind))?;
             weight(&at, e.weight)?;
+            if e.tier.is_some_and(|t| !(1..=MAX_TIER).contains(&t)) {
+                return Err(format!("{at}: a tier is 1 to {MAX_TIER}"));
+            }
             if !seen.insert(kind) {
                 return Err(format!("{at}: {} is in the mix twice", e.kind));
             }
@@ -861,6 +872,7 @@ mod tests {
         let kind = |k: &str| MixEntry {
             kind: k.into(),
             weight: 2,
+            tier: None,
         };
         let mix = LootMix {
             group: "MagicItem".into(),
@@ -870,6 +882,16 @@ mod tests {
         assert_eq!(mix.validate(), Ok(()));
         assert_eq!(mix.item(), "loot-mix 2601 magicitem");
         assert_eq!(mix.key(), (2 << 32) | 2601);
+        let at = |tier: u32| LootMix {
+            entries: vec![MixEntry {
+                tier: Some(tier),
+                ..kind("Weapon")
+            }],
+            ..mix.clone()
+        };
+        assert_eq!(at(MAX_TIER).validate(), Ok(()));
+        assert!(at(0).validate().is_err());
+        assert!(at(MAX_TIER + 1).validate().is_err());
         assert!(LootMix {
             group: "Valuables".into(),
             ..mix.clone()

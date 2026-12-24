@@ -492,24 +492,45 @@ pub fn roll_wcid_in(
 
 /// [`roll_wcid_in`] with a world's own loot pools and kind mixes, `pools`, where it has them.
 /// Not ACE: the kind is drawn from the world's mix of the group when it holds the one the
-/// treasure type names, and the item from the world's pool of the kind at the type's tier when
-/// it holds one; the rest is ACE's.
+/// treasure type names, and the item from the world's pool of the kind at the type's tier, or at
+/// the tier the mix gives the kind, when it holds one; the rest is ACE's.
 #[must_use]
 pub fn roll_wcid_with(
     rules: LootRules,
     pools: Option<&crate::loot_pools::WorldPools>,
     treasure_death: &TreasureDeath,
     category: TreasureItemCategory,
-    mut treasure_item_type: TreasureItemType,
+    treasure_item_type: TreasureItemType,
 ) -> Option<TreasureRoll> {
     // DIVERGE: `LootRules::Ac1999` (V466).
     if rules == LootRules::Ac1999 {
         return None;
     }
-    if treasure_item_type == TreasureItemType::Undef {
-        treasure_item_type = roll_item_type(pools, treasure_death, category);
+    if treasure_item_type != TreasureItemType::Undef {
+        return roll_wcid_of(rules, pools, treasure_death, category, treasure_item_type);
     }
+    let (kind, tier) = roll_item_type(pools, treasure_death, category);
+    // DIVERGE: V588 a kind the world's own mix gives a tier is drawn, and made, at that tier.
+    let Some(tier) = tier else {
+        return roll_wcid_of(rules, pools, treasure_death, category, kind);
+    };
+    let at = TreasureDeath {
+        tier,
+        ..treasure_death.clone()
+    };
+    let mut roll = roll_wcid_of(rules, pools, &at, category, kind)?;
+    roll.script_tier = Some(tier);
+    Some(roll)
+}
 
+/// The rest of [`roll_wcid_with`]: the item, its kind drawn.
+fn roll_wcid_of(
+    rules: LootRules,
+    pools: Option<&crate::loot_pools::WorldPools>,
+    treasure_death: &TreasureDeath,
+    category: TreasureItemCategory,
+    treasure_item_type: TreasureItemType,
+) -> Option<TreasureRoll> {
     if treasure_item_type == TreasureItemType::Undef {
         log::error!(
             "LootGenerationFactory.RollWcid({}, {}): treasureItemType == Undef",
@@ -676,12 +697,13 @@ pub fn roll_wcid_with(
 }
 
 /// Rolls for an overall item type, based on the `*_Chances` columns in the treasure_death profile.
+/// Not ACE: with the tier a world's own mix gives it.
 // ACE: LootGenerationFactory.RollItemType
 fn roll_item_type(
     pools: Option<&crate::loot_pools::WorldPools>,
     treasure_death: &TreasureDeath,
     category: TreasureItemCategory,
-) -> TreasureItemType {
+) -> (TreasureItemType, Option<i32>) {
     // DIVERGE: V588 a world's own mix of the group, under the number the profile names for it.
     let selection = match category {
         TreasureItemCategory::Item => Some(treasure_death.item_treasure_type_selection_chances),
@@ -699,7 +721,7 @@ fn roll_item_type(
     {
         return kind;
     }
-    match category {
+    let kind = match category {
         TreasureItemCategory::Item => {
             treasure_profile_item::roll(treasure_death.item_treasure_type_selection_chances)
         }
@@ -713,7 +735,8 @@ fn roll_item_type(
         }
 
         _ => TreasureItemType::Undef,
-    }
+    };
+    (kind, None)
 }
 
 /// Creates the rolled wcid (a scroll is rolled and created by `CreateRandomScroll` instead) and

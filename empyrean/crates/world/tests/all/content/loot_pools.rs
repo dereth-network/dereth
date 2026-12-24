@@ -12,7 +12,7 @@ use empyrean_common::clock::ClockSnapshot;
 use empyrean_common::dotnet::datetime::DotNetDateTime;
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
 use empyrean_common::time::Time;
-use empyrean_content::loot_pools::{LootMix, LootPool, MixEntry, PoolEntry};
+use empyrean_content::loot_pools::{LootMix, LootMutation, LootPool, MixEntry, PoolEntry};
 use empyrean_content::models::world::{TreasureDeath, Weenie};
 use empyrean_content::MemContent;
 use empyrean_dat::FakeDats;
@@ -164,6 +164,7 @@ fn a_treasure_types_group_draws_its_kinds_from_the_worlds_own_mix() {
         entries: vec![MixEntry {
             kind: "Gem".into(),
             weight: 1,
+            tier: None,
         }],
     };
     let mut w = world(
@@ -364,10 +365,82 @@ fn a_retired_skills_weapon_takes_its_own_skills_aptitude_in_an_older_world() {
     );
 }
 
+/// A world's mix can give a kind a tier. Its items are drawn from that tier's pool, and a weapon is
+/// made by that tier's column of its mutation scripts, while a treasure type of the same tier that
+/// names another mix keeps its own.
+/// Divergence: V588
+#[test]
+fn a_mix_can_give_a_kind_the_tier_its_items_are_drawn_and_made_at() {
+    const FOR_CHESTS: u32 = 1_000_050;
+    const FOR_CREATURES: u32 = 1_000_051;
+    const MIX: i32 = 2602;
+    let axe = |class: u32| PoolEntry {
+        weapon_type: Some("Axe".into()),
+        script: Some("axe".into()),
+        ..entry(class, 1)
+    };
+    let mix = |selection: i32, tier: Option<u32>| LootMix {
+        group: "Item".into(),
+        selection: selection.cast_unsigned(),
+        entries: vec![MixEntry {
+            kind: "Weapon".into(),
+            weight: 1,
+            tier,
+        }],
+    };
+    let named = |class: u32, name: &str| {
+        thing(class, WeenieType::MeleeWeapon, name).with_int(PropertyInt::Damage, 10)
+    };
+    // At tier 7 the script asks for 400 and at tier 8 for 370.
+    let of_tier = |chances: &str, wield: i32| {
+        format!(
+            "Mutation:\n\nTier chances: {chances}\n\n    - Chance 100%:\n        Damage += {wield}\n        \
+             WieldDifficulty = {wield}\n\n"
+        )
+    };
+    let script = of_tier("0, 0, 0, 0, 0, 0, 1, 0", 400) + &of_tier("0, 0, 0, 0, 0, 0, 0, 1", 370);
+    let mut w = world(
+        MemContent::new()
+            .weenie(named(FOR_CHESTS, "Starlit Axe"))
+            .weenie(named(FOR_CREATURES, "Moonlit Axe"))
+            .loot_pool(pool("Weapon", 7, vec![axe(FOR_CHESTS)]))
+            .loot_pool(pool("Weapon", 8, vec![axe(FOR_CREATURES)]))
+            .loot_mix(mix(MIX, None))
+            .loot_mix(mix(MIX + 1, Some(8)))
+            .loot_mutation(LootMutation {
+                script: "MeleeWeapons.Damage_WieldDifficulty_DamageVariance.Infiltration.axe.txt"
+                    .into(),
+                text: script,
+            }),
+    );
+    for (selection, class, wield) in [(MIX, FOR_CHESTS, 400), (MIX + 1, FOR_CREATURES, 370)] {
+        let kind = TreasureDeath {
+            item_treasure_type_selection_chances: selection,
+            ..profile(7)
+        };
+        for seed in 0..20 {
+            ThreadSafeRandom::seed(seed);
+            let made = lgf::create_random_loot_objects_of_category(
+                &mut w,
+                &kind,
+                TreasureItemCategory::Item,
+                TreasureItemType::Undef,
+            )
+            .expect("an axe");
+            assert_eq!(made.weenie_class_id(), class);
+            assert_eq!(
+                made.get_property(PropertyInt::WieldDifficulty),
+                Some(wield),
+                "{selection}, {seed}"
+            );
+        }
+    }
+}
+
 /// Every weapon of an earlier era, melee, missile or caster, has a small chance of a missile and
-/// of a magic defense bonus, 2.5% at most, even at the highest tier. A world that turns the
-/// bonuses off has none, nor melee defense on its casters, with those scripts or the end of
-/// retail's.
+/// of a magic defense bonus, 2.5% at most under that era's loot rules, even at the highest tier,
+/// and 4% there under the end of retail's. A world that turns the bonuses off has none, nor melee
+/// defense on its casters, with those scripts or the end of retail's.
 /// Divergence: V412
 #[test]
 fn a_world_says_whether_its_weapons_have_missile_and_magic_defense() {
@@ -375,7 +448,7 @@ fn a_world_says_whether_its_weapons_have_missile_and_magic_defense() {
     use empyrean_entity::enums::PropertyFloat;
 
     const WEAPON: u32 = 1_000_040;
-    let made = |kind: &str, script: Option<&str>, on: bool| {
+    let made = |rules: LootRules, kind: &str, script: Option<&str>, on: bool| {
         let (weenie_type, skill) = match kind {
             "Mace" => (WeenieType::MeleeWeapon, Skill::HeavyWeapons),
             "Bow" => (WeenieType::MissileLauncher, Skill::MissileWeapons),
@@ -399,7 +472,7 @@ fn a_world_says_whether_its_weapons_have_missile_and_magic_defense() {
                 )),
         );
         w.era = Box::leak(Box::new(EraRules {
-            loot_rules: LootRules::EndOfRetail,
+            loot_rules: rules,
             weapon_defense_bonuses: on,
             ..*EraId::Infiltration.rules()
         }));
@@ -430,11 +503,17 @@ fn a_world_says_whether_its_weapons_have_missile_and_magic_defense() {
         }
         found
     };
-    for (kind, script) in [("Bow", "bow"), ("Caster", "caster")] {
-        let [missile, magic, _] = made(kind, Some(script), true);
-        for (n, most) in [missile, magic] {
-            assert!((20..=120).contains(&n), "{kind}: {n} of 600");
-            assert!((1.024..1.026).contains(&most), "{kind}: {most}");
+    let end = LootRules::EndOfRetail;
+    for (rules, at_most) in [(LootRules::Infiltration, 1.025), (end, 1.04)] {
+        for (kind, script) in [("Bow", "bow"), ("Caster", "caster")] {
+            let [missile, magic, _] = made(rules, kind, Some(script), true);
+            for (n, most) in [missile, magic] {
+                assert!((20..=120).contains(&n), "{kind}: {n} of 600");
+                assert!(
+                    (at_most - 0.0051..=at_most + 0.001).contains(&most),
+                    "{rules:?} {kind}: {most}"
+                );
+            }
         }
     }
     for (kind, script) in [
@@ -445,11 +524,11 @@ fn a_world_says_whether_its_weapons_have_missile_and_magic_defense() {
         ("Caster", Some("caster")),
         ("Caster", None),
     ] {
-        let [missile, magic, melee] = made(kind, script, false);
+        let [missile, magic, melee] = made(end, kind, script, false);
         assert_eq!((missile.0, magic.0), (0, 0), "{kind} {script:?}");
         assert!(kind != "Caster" || melee.0 == 0, "{script:?}: {melee:?}");
     }
-    let [_, _, melee] = made("Caster", Some("caster"), true);
+    let [_, _, melee] = made(end, "Caster", Some("caster"), true);
     assert!(melee.0 > 0, "a caster's melee defense");
 }
 
@@ -487,6 +566,7 @@ fn a_world_can_keep_an_earlier_eras_amounts_of_loot_with_the_end_of_retails_tabl
         entries: vec![MixEntry {
             kind: "Gem".into(),
             weight: 1,
+            tier: None,
         }],
     };
     let made = |rules: LootRules, amounts: Option<LootAmounts>| {
