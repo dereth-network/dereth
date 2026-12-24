@@ -1214,47 +1214,60 @@ pub(crate) fn roll_gem_type(tier: i32) -> MaterialType {
     gem_result.material_type
 }
 
-const WEAPON_BULK: f32 = 0.50;
-const ARMOR_BULK: f32 = 0.25;
+/// How likely an item that loses weight is to lose at most 15%, 25%, 35%, 45% and 55% of it, by
+/// tier.
+const WEIGHT_LOSS_CHANCES: [[f32; 5]; 8] = [
+    [1.0, 1.0, 1.0, 1.0, 1.0],
+    [1.0, 1.0, 1.0, 1.0, 1.0],
+    [0.5, 1.0, 1.0, 1.0, 1.0],
+    [0.25, 0.75, 1.0, 1.0, 1.0],
+    [0.0, 0.25, 0.75, 1.0, 1.0],
+    [0.0, 0.25, 0.6, 0.9, 1.0],
+    [0.0, 0.25, 0.6, 0.9, 1.0],
+    [0.0, 0.25, 0.6, 0.9, 1.0],
+];
 
-/// Lowers the burden by the quality interval, down to the item's bulk floor.
+/// The part of its weight an item loses, or `None` when it keeps all of it.
+fn roll_weight_loss(treasure_death: &TreasureDeath) -> Option<f64> {
+    // whether it loses any is ACE's chance for the tier
+    if !tables_logic::tables::quality_chance::roll_tier_chance(treasure_death) {
+        return None;
+    }
+
+    // DIVERGE: V-loot-weight, retail's loot loses its weight in steps of a tenth, the first from 5%
+    // to 15%, alike for armor and weapons, and tiers 7 and 8 lose no more than tier 6. ACE spreads
+    // the quality roll over half a weapon's weight and three quarters of armor's.
+    let chances = tables_logic::at(&WEIGHT_LOSS_CHANCES, treasure_death.tier - 1);
+    let rng = ThreadSafeRandom::next_float(0.0, 1.0);
+
+    let mut below = 0.0;
+    let mut lightest = 0.05;
+    for up_to in chances.map(f64::from) {
+        if rng < up_to {
+            // anywhere within the step
+            return Some(lightest + 0.1 * (rng - below) / (up_to - below));
+        }
+        below = up_to;
+        lightest += 0.1;
+    }
+    Some(0.55)
+}
+
+/// Lowers the burden by what the item's tier rolls.
 // ACE: LootGenerationFactory.MutateBurden
-pub(crate) fn mutate_burden(
-    wo: &mut WorldObject,
-    treasure_death: &TreasureDeath,
-    is_weapon: bool,
-) -> bool {
+pub(crate) fn mutate_burden(wo: &mut WorldObject, treasure_death: &TreasureDeath) -> bool {
     // ensure item has burden
     let Some(prev_burden) = wo.encumbrance_val() else {
         return false;
     };
 
-    let quality_interval = tables_logic::tables::quality_chance::roll_interval(treasure_death);
-
-    // only continue if the initial roll to modify the quality succeeded
-    if quality_interval == 0.0 {
+    // only continue if the initial roll succeeded
+    let Some(loss) = roll_weight_loss(treasure_death) else {
         return false;
-    }
+    };
 
-    // only continue if initial roll succeeded?
-    let mut bulk = if is_weapon { WEAPON_BULK } else { ARMOR_BULK };
-    let bulk_mod: f32 = wo.bulk_mod().unwrap_or(1.0).cs_cast();
-    bulk *= bulk_mod;
-
-    let max_burden_mod = 1.0 - bulk;
-
-    let burden_mod = 1.0 - (quality_interval * max_burden_mod);
-
-    // modify burden
-    #[allow(clippy::cast_precision_loss)]
-    let burden = prev_burden as f32 * burden_mod;
-    wo.set_encumbrance_val(Some(round(f64::from(burden)).cs_cast()));
-
-    if wo.encumbrance_val().is_some_and(|e| e < 1) {
-        wo.set_encumbrance_val(Some(1));
-    }
-
-    //Console.WriteLine($"Modified burden from {prevBurden} to {wo.EncumbranceVal} for {wo.Name} ({wo.WeenieClassId})");
+    let burden: i32 = round(f64::from(prev_burden) * (1.0 - loss)).cs_cast();
+    wo.set_encumbrance_val(Some(burden.max(1)));
 
     true
 }

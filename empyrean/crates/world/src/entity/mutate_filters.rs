@@ -15,9 +15,13 @@ pub fn filters(id: u32) -> Option<MutateFilter> {
             Some(MutateFilter::Base | MutateFilter::ArmorModVsType | MutateFilter::EncumbranceVal)
         }
         // shields
-        0x0E00_0013 => {
-            Some(MutateFilter::Base | MutateFilter::ArmorModVsType | MutateFilter::ShieldValue)
-        }
+        // DIVERGE: V-loot-weight, retail's shields lose weight as other armor does, and ACE's don't.
+        0x0E00_0013 => Some(
+            MutateFilter::Base
+                | MutateFilter::ArmorModVsType
+                | MutateFilter::ShieldValue
+                | MutateFilter::EncumbranceVal,
+        ),
         // weapons - exactly the same?
         0x0E00_0014 | 0x0E00_0015 | 0x0E00_001D => {
             Some(MutateFilter::Base | MutateFilter::WeaponTime)

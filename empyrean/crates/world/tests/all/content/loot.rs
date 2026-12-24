@@ -2241,6 +2241,49 @@ mod real_content {
         (expected, n)
     }
 
+    /// Takes the weight out of every item that has a workmanship: what loot loses of it is retail's
+    /// (V-loot-weight), and all else on the item is ACE's.
+    fn without_rolled_weights(mut run: Value) -> Value {
+        for item in run
+            .get_mut("items")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(set) = item.get_mut("set").and_then(Value::as_array_mut) {
+                let is = |x: &Value, p: PropertyInt| x[0] == "int" && x[1] == p.0;
+                if set.iter().any(|x| is(x, PropertyInt::ItemWorkmanship)) {
+                    set.retain(|x| !is(x, PropertyInt::EncumbranceVal));
+                }
+            }
+        }
+        run
+    }
+
+    /// The classes whose mutate filter is the shields'.
+    const SHIELDS: [u32; 6] = [44, 91, 92, 93, 94, 95];
+
+    /// A shield draws for its weight and ACE's doesn't (V-loot-weight), so from the first one on
+    /// both roll something else: only what comes before it is compared.
+    fn up_to_the_first_shield(mut expected: Value, mut got: Value) -> (Value, Value) {
+        let first = expected["items"].as_array().and_then(|items| {
+            items.iter().position(|i| {
+                i["wcid"]
+                    .as_u64()
+                    .is_some_and(|c| SHIELDS.iter().any(|&s| u64::from(s) == c))
+            })
+        });
+        if let Some(first) = first {
+            for run in [&mut expected, &mut got] {
+                run["post"] = Value::Null;
+                if let Some(items) = run["items"].as_array_mut() {
+                    items.truncate(first);
+                }
+            }
+        }
+        (expected, got)
+    }
+
     fn check(name: &str, mut each: impl FnMut(&mut World, &Value) -> Value) {
         let mut w = real_world();
         let file = vectors::load_named("lootgen", name);
@@ -2248,8 +2291,9 @@ mod real_content {
         let mut failures = Vec::new();
         let mut excluded = 0;
         for c in &file.cases {
-            let got = each(&mut w, &c.input);
+            let got = without_rolled_weights(each(&mut w, &c.input));
             let (expected, n) = exclude_scroll_long_desc(&normalise_throws(&c.output), &got);
+            let (expected, got) = up_to_the_first_shield(without_rolled_weights(expected), got);
             excluded += n;
             if got != expected {
                 failures.push(format!(

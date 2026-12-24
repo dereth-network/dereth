@@ -7,6 +7,7 @@ pub(crate) mod loot;
 mod loot_heritage;
 mod loot_pools;
 mod loot_spells;
+mod loot_weight;
 pub(crate) mod object_use;
 pub(crate) mod quests;
 mod source_loot;

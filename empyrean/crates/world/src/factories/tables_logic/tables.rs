@@ -301,7 +301,7 @@ pub mod quality_chance {
     /// Rolls for the initial chance of getting a quality bonus for an item. The chances are based
     /// on the tier, and can be increased with `LootQualityMod`.
     // ACE: QualityChance.RollTierChance
-    fn roll_tier_chance(treasure_death: &TreasureDeath) -> bool {
+    pub(crate) fn roll_tier_chance(treasure_death: &TreasureDeath) -> bool {
         let tier_chance = at(&QUALITY_CHANCE_PER_TIER, treasure_death.tier - 1);
 
         // use for initial roll? logic seems backwards here...

@@ -102,7 +102,7 @@ pub(crate) fn mutate_armor(
     // burden
     if has_mutate_filter(wo, MutateFilter::EncumbranceVal) {
         // fixme: data
-        mutate_burden(wo, profile, false);
+        mutate_burden(wo, profile);
     }
 
     if profile.tier > 6 && !wo.has_armor_level() {

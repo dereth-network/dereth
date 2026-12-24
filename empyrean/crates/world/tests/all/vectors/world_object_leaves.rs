@@ -620,6 +620,7 @@ fn attack_damage_and_attack_list() {
 }
 
 /// `MutateFilters` (MutateFilters.cs): the six 0x0E filter ids; an unknown or missing id is Undef.
+/// A shield's also lets its weight vary, which ACE's doesn't (V-loot-weight).
 #[test]
 fn mutate_filters_by_id() {
     use empyrean_entity::enums::MutateFilter;
@@ -633,7 +634,10 @@ fn mutate_filters_by_id() {
     );
     assert_eq!(
         get_mutate_filters(&o),
-        MutateFilter::Base | MutateFilter::ArmorModVsType | MutateFilter::ShieldValue
+        MutateFilter::Base
+            | MutateFilter::ArmorModVsType
+            | MutateFilter::ShieldValue
+            | MutateFilter::EncumbranceVal
     );
     assert!(
         has_mutate_filter(&o, MutateFilter::ShieldValue)

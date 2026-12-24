@@ -135,7 +135,7 @@ pub(crate) fn mutate_melee_weapon(
     wo.set_item_workmanship(Some(workmanship_chance::roll(profile.tier)));
 
     // burden
-    mutate_burden(wo, profile, true);
+    mutate_burden(wo, profile);
 
     // missile / magic defense
     // DIVERGE: an earlier era's weapon has them from its script (ClassicACE: "Infiltration data has

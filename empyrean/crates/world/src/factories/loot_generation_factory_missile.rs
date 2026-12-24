@@ -118,7 +118,7 @@ pub(crate) fn mutate_missile_weapon(
     wo.set_item_workmanship(Some(workmanship_chance::roll(profile.tier)));
 
     // burden
-    mutate_burden(wo, profile, true);
+    mutate_burden(wo, profile);
 
     // missile / magic defense
     // DIVERGE: under an earlier era's loot rules its weapon rolls as its melee weapons' scripts

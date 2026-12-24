@@ -5637,6 +5637,17 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-import::bin::world::tests::a_worlds_spell_selections_and_cantrips_are_carried_in_its_pack_and_sql`",
     },
     Divergence {
+        id: "V-loot-weight",
+        kind: "retail",
+        headline: "What a piece of loot loses of its kind's weight goes by its tier alone, in steps \
+                   of a tenth: 5 to 15% at tiers 1 and 2, and from tier 6 on 15 to 55%, for armor, \
+                   shields and weapons alike, as recorded at the end of retail. ACE takes up to half \
+                   off a weapon and three quarters off armor, goes on past tier 6, and leaves shields \
+                   whole. In a world of an earlier month it is inferred.",
+        tests: "`empyrean-world::all::content::loot_weight::loot_loses_weight_in_steps_that_go_by_its_tier_alone`, \
+                `empyrean-world::all::content::loot_weight::better_treasure_loses_weight_more_often_and_no_more_of_it`",
+    },
+    Divergence {
         id: "V-magic-criticals-by-month",
         kind: "era",
         headline: "Until July 2004 a projectile spell's critical hit adds half the spell's least \
