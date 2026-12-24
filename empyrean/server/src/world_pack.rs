@@ -35,7 +35,7 @@ use empyrean_content::corrections::{
 use empyrean_content::import::patch::{Input, InputKind};
 use empyrean_content::overlay::{self, BaseInputs, ContentOverlay};
 use empyrean_content::pack::hex;
-use empyrean_content::{MemContent, PackContent, PackError, WorldDatabase};
+use empyrean_content::{MemContent, PackContent, PackError, WorldDatabase, WorldDatabaseBase};
 
 /// The pack's path when the configuration names none.
 pub use empyrean_common::game_configuration::DEFAULT_WORLD_PACK_PATH;
@@ -294,48 +294,71 @@ fn attach_overlay(content: &PackContent, file: &Path, base: BaseInputs) -> Resul
 
 /// Not ACE: logs what the corrections do to the loaded content (overlay included), on a thread of
 /// its own since it reads every weenie: how many entries apply, and how many values each rule
-/// changes (info), and each entry that is stale or absent (warn: the content no longer holds the
-/// value the entry corrects, see `empyrean-import --corrections`).
+/// changes (info), and each entry that is stale or absent (the content no longer holds the value the
+/// entry corrects, see `empyrean-import --corrections`), at [`corrections_detail_level`].
 fn report_corrections(content: Arc<PackContent>) {
     let spawned = std::thread::Builder::new()
         .name("corrections-report".to_owned())
         .spawn(move || {
             let r = CorrectionsReport::of(content.base());
             log::info!("World database: {}", corrections_summary(&r));
-            for e in r
-                .weenie_entries
-                .iter()
-                .filter(|e| !matches!(e.state, EntryState::Applies | EntryState::OtherEra))
-            {
-                let c = e.correction;
-                log::warn!(
-                    "World database: correction {} for weenie {} ({}) is {}: {}",
-                    c.divergence,
-                    c.weenie_class_id,
-                    corrections::report::property_text(c.stored),
-                    e.state.label(),
-                    match &e.state {
-                        EntryState::Stale(found) => format!("the content stores {found}"),
-                        _ => "the content has no such weenie".to_owned(),
-                    }
-                );
-            }
-            for e in r
-                .spell_entries
-                .iter()
-                .filter(|e| !matches!(e.state, EntryState::Applies | EntryState::OtherEra))
-            {
-                log::warn!(
-                    "World database: correction {} for spell {} is {}",
-                    e.correction.divergence,
-                    e.correction.spell_id,
-                    e.state.label()
-                );
+            let level = corrections_detail_level(content.base());
+            for line in corrections_details(&r) {
+                log::log!(level, "World database: {line}");
             }
         });
     if let Err(e) = spawned {
         log::warn!("World database: the corrections report could not start: {e}");
     }
+}
+
+/// How loud each stale or absent entry is: a warning, but `debug` for a world built from layers.
+/// The entries are for ACE's end-of-retail data, and an earlier month rightly lacks what came
+/// later or already holds the right value.
+#[must_use]
+pub fn corrections_detail_level(world: &WorldDatabaseBase) -> log::Level {
+    if world.get_world_migrations().is_empty() {
+        log::Level::Warn
+    } else {
+        log::Level::Debug
+    }
+}
+
+/// A line for each entry that is stale or absent.
+#[must_use]
+pub fn corrections_details(r: &CorrectionsReport) -> Vec<String> {
+    let left_out = |s: &EntryState| !matches!(s, EntryState::Applies | EntryState::OtherEra);
+    let weenies = r
+        .weenie_entries
+        .iter()
+        .filter(|e| left_out(&e.state))
+        .map(|e| {
+            let c = e.correction;
+            format!(
+                "correction {} for weenie {} ({}) is {}: {}",
+                c.divergence,
+                c.weenie_class_id,
+                corrections::report::property_text(c.stored),
+                e.state.label(),
+                match &e.state {
+                    EntryState::Stale(found) => format!("the content stores {found}"),
+                    _ => "the content has no such weenie".to_owned(),
+                }
+            )
+        });
+    let spells = r
+        .spell_entries
+        .iter()
+        .filter(|e| left_out(&e.state))
+        .map(|e| {
+            format!(
+                "correction {} for spell {} is {}",
+                e.correction.divergence,
+                e.correction.spell_id,
+                e.state.label()
+            )
+        });
+    weenies.chain(spells).collect()
 }
 
 /// One line: the digest, the entries that apply, and what each rule changes; and, for content

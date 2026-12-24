@@ -192,6 +192,43 @@ fn the_start_up_corrections_line_counts_what_applies() {
 }
 
 #[test]
+fn a_month_of_a_layered_world_lists_the_corrections_it_lacks_at_debug_only() {
+    use empyrean_content::corrections::report::CorrectionsReport;
+    use empyrean_content::world_migrations::LayerMigrations;
+
+    // One end-of-retail item the corrections name, with a value they don't expect.
+    let world = || {
+        MemContent::new().weenie(
+            empyrean_content::models::world::Weenie::new(
+                33845,
+                "acidbomb",
+                empyrean_entity::enums::WeenieType::ProjectileSpell,
+            )
+            .with_int(empyrean_entity::enums::PropertyInt::PhysicsState, 0x408),
+        )
+    };
+    let plain = world();
+    let month = world().migrations(LayerMigrations {
+        layer: "2012-01-depths-of-the-dead".into(),
+        migrations: Vec::new(),
+    });
+
+    assert_eq!(
+        world_pack::corrections_detail_level(plain.db().base()),
+        log::Level::Warn
+    );
+    assert_eq!(
+        world_pack::corrections_detail_level(month.db().base()),
+        log::Level::Debug
+    );
+    let details = world_pack::corrections_details(&CorrectionsReport::of(month.db().base()));
+    let stale: Vec<_> = details.iter().filter(|l| l.contains("is stale")).collect();
+    assert_eq!(stale.len(), 1, "{stale:?}");
+    assert!(stale[0].contains("for weenie 33845 "), "{}", stale[0]);
+    assert!(details.iter().any(|l| l.contains("is absent")));
+}
+
+#[test]
 fn a_missing_pack_boots_with_empty_content() {
     let path = temp_path("does-not-exist.pack");
     let (content, status) = world_pack::open_world_database(&path);
