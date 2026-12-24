@@ -14,6 +14,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+## 0.6.3 (2026-12-24)
+
 - Stamina and Mana Drain I to III take 25%, as on retail.
 - A target's drain resistance now counts after the spell's cap, as on retail.
 - Destroyer Grievvers resist drains more, and Crystal Golems can be drained of health, as on retail.
