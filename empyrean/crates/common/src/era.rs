@@ -190,6 +190,9 @@ pub struct EraRules {
     pub starter_items: &'static [crate::world_rules::StarterGrant],
     /// Which loot tables and mutation scripts random loot is made with.
     pub loot_rules: LootRules,
+    /// Whether random weapons can have missile and magic defense bonuses, and casters melee
+    /// defense, as they can from April 2004.
+    pub weapon_defense_bonuses: bool,
     /// How the era's game time starts.
     pub calendar: Calendar,
 }
@@ -732,6 +735,7 @@ pub static EOR: EraRules = EraRules {
     rares: &[],
     starter_items: &[],
     loot_rules: LootRules::EndOfRetail,
+    weapon_defense_bonuses: true,
     calendar: Calendar::SinceRetailClosed,
 };
 
@@ -825,6 +829,7 @@ pub static INFILTRATION: EraRules = EraRules {
     rares: &[],
     starter_items: &[],
     loot_rules: LootRules::Infiltration,
+    weapon_defense_bonuses: true,
     calendar: Calendar::SinceRetailClosed,
 };
 
@@ -858,6 +863,7 @@ pub static LAUNCH: EraRules = EraRules {
     rares: &[],
     starter_items: &[],
     loot_rules: LootRules::Ac1999,
+    weapon_defense_bonuses: true,
     calendar: Calendar::SinceRetailClosed,
 };
 
@@ -892,6 +898,7 @@ pub static NEW_DERETH: EraRules = EraRules {
     rares: &[],
     starter_items: &[],
     loot_rules: LootRules::EndOfRetail,
+    weapon_defense_bonuses: true,
     // DIVERGE: V568 the world's launch is the first day of Leafcull, 498 P.Y.
     calendar: Calendar::FromLaunch {
         at_launch: NEW_DERETH_FIRST_DAY,

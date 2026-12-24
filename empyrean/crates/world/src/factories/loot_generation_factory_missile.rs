@@ -117,10 +117,17 @@ pub(crate) fn mutate_missile_weapon(
     mutate_burden(wo, profile, true);
 
     // missile / magic defense
-    // DIVERGE: an earlier era's weapon rolls neither (ClassicACE at its Infiltration ruleset).
-    if roll.era_script.is_none() {
-        wo.set_weapon_missile_defense(missile_magic_defense::roll(profile.tier).map(f64::from));
-        wo.set_weapon_magic_defense(missile_magic_defense::roll(profile.tier).map(f64::from));
+    // DIVERGE: an earlier era's weapon rolls as its melee weapons' scripts do, at most 2.5%
+    // (Turbine's treasure notes of March 2004: every type of weapon), and a world may have neither
+    // (`EraRules.weapon_defense_bonuses`).
+    if w.era.weapon_defense_bonuses {
+        let tier = if roll.era_script.is_some() {
+            profile.tier.min(6)
+        } else {
+            profile.tier
+        };
+        wo.set_weapon_missile_defense(missile_magic_defense::roll(tier).map(f64::from));
+        wo.set_weapon_magic_defense(missile_magic_defense::roll(tier).map(f64::from));
     }
 
     // spells

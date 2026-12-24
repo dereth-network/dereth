@@ -90,9 +90,12 @@ pub(crate) fn mutate_caster(
     }
 
     // mutate WeaponDefense
-    let mutation_filter = mutation_cache::get_mutation(w, "Casters.weapon_defense.txt")
-        .expect("NullReferenceException: no mutation script");
-    mutation_filter.try_mutate(wo, profile.tier);
+    // DIVERGE: a world's casters may have none (`EraRules.weapon_defense_bonuses`).
+    if w.era.weapon_defense_bonuses {
+        let mutation_filter = mutation_cache::get_mutation(w, "Casters.weapon_defense.txt")
+            .expect("NullReferenceException: no mutation script");
+        mutation_filter.try_mutate(wo, profile.tier);
+    }
 
     // material type
     let material_type = get_material_type(w, wo, profile.tier);
@@ -118,10 +121,17 @@ pub(crate) fn mutate_caster(
     // burden?
 
     // missile defense / magic defense
-    // DIVERGE: an earlier era's caster rolls neither (ClassicACE at its Infiltration ruleset).
-    if roll.era_script.is_none() {
-        wo.set_weapon_missile_defense(missile_magic_defense::roll(profile.tier).map(f64::from));
-        wo.set_weapon_magic_defense(missile_magic_defense::roll(profile.tier).map(f64::from));
+    // DIVERGE: an earlier era's caster rolls as its melee weapons' scripts do, at most 2.5%
+    // (Turbine's treasure notes of March 2004: every type of weapon), and a world may have neither
+    // (`EraRules.weapon_defense_bonuses`).
+    if w.era.weapon_defense_bonuses {
+        let tier = if roll.era_script.is_some() {
+            profile.tier.min(6)
+        } else {
+            profile.tier
+        };
+        wo.set_weapon_missile_defense(missile_magic_defense::roll(tier).map(f64::from));
+        wo.set_weapon_magic_defense(missile_magic_defense::roll(tier).map(f64::from));
     }
 
     // spells

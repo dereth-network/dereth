@@ -38,6 +38,10 @@ pub struct WorldRules {
     /// Which loot tables and mutation scripts random loot is made with.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loot_rules: Option<LootSet>,
+    /// Whether random weapons can have missile and magic defense bonuses, and casters melee
+    /// defense.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weapon_defense_bonuses: Option<bool>,
     /// The items and spells a new character is given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub starter_gear: Option<GearSet>,
@@ -551,6 +555,7 @@ impl WorldRules {
                 LootRules::Infiltration => LootSet::Infiltration,
                 LootRules::Ac1999 => LootSet::Ac1999,
             }),
+            weapon_defense_bonuses: Some(era.weapon_defense_bonuses),
             starter_gear: Some(match era.starter_gear {
                 StarterGearSet::EndOfRetail => GearSet::EndOfRetail,
                 StarterGearSet::Infiltration => GearSet::Infiltration,
@@ -695,6 +700,9 @@ impl WorldRules {
                 LootSet::Infiltration => LootRules::Infiltration,
                 LootSet::Ac1999 => LootRules::Ac1999,
             };
+        }
+        if let Some(v) = self.weapon_defense_bonuses {
+            r.weapon_defense_bonuses = v;
         }
         if let Some(v) = self.starter_gear {
             r.starter_gear = match v {

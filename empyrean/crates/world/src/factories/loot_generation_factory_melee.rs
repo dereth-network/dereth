@@ -135,9 +135,13 @@ pub(crate) fn mutate_melee_weapon(
     mutate_burden(wo, profile, true);
 
     // missile / magic defense
-    // DIVERGE: an earlier era's weapon rolls neither (ClassicACE: "Infiltration data has these in
-    // the offense_defense.txt files").
-    if roll.era_script.is_none() {
+    // DIVERGE: an earlier era's weapon has them from its script (ClassicACE: "Infiltration data has
+    // these in the offense_defense.txt files"), and a world may have neither
+    // (`EraRules.weapon_defense_bonuses`).
+    if !w.era.weapon_defense_bonuses {
+        wo.set_weapon_missile_defense(None);
+        wo.set_weapon_magic_defense(None);
+    } else if roll.era_script.is_none() {
         wo.set_weapon_missile_defense(missile_magic_defense::roll(profile.tier).map(f64::from));
         wo.set_weapon_magic_defense(missile_magic_defense::roll(profile.tier).map(f64::from));
     }

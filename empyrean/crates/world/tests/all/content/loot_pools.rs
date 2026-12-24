@@ -364,6 +364,95 @@ fn a_retired_skills_weapon_takes_its_own_skills_aptitude_in_an_older_world() {
     );
 }
 
+/// Every weapon of an earlier era, melee, missile or caster, has a small chance of a missile and
+/// of a magic defense bonus, 2.5% at most, even at the highest tier. A world that turns the
+/// bonuses off has none, nor melee defense on its casters, with those scripts or the end of
+/// retail's.
+/// Divergence: V412
+#[test]
+fn a_world_says_whether_its_weapons_have_missile_and_magic_defense() {
+    use empyrean_common::era::{EraExt as _, EraId, EraRules, LootRules};
+    use empyrean_entity::enums::PropertyFloat;
+
+    const WEAPON: u32 = 1_000_040;
+    let made = |kind: &str, script: Option<&str>, on: bool| {
+        let (weenie_type, skill) = match kind {
+            "Mace" => (WeenieType::MeleeWeapon, Skill::HeavyWeapons),
+            "Bow" => (WeenieType::MissileLauncher, Skill::MissileWeapons),
+            _ => (WeenieType::Caster, Skill::WarMagic),
+        };
+        let caster = kind == "Caster";
+        let mut w = world(
+            MemContent::new()
+                .weenie(
+                    thing(WEAPON, weenie_type, "Starlit Thing")
+                        .with_int(PropertyInt::WeaponSkill, skill.0),
+                )
+                .loot_pool(pool(
+                    if caster { "Caster" } else { "Weapon" },
+                    7,
+                    vec![PoolEntry {
+                        weapon_type: (!caster).then(|| kind.into()),
+                        script: script.map(str::to_owned),
+                        ..entry(WEAPON, 1)
+                    }],
+                )),
+        );
+        w.era = Box::leak(Box::new(EraRules {
+            loot_rules: LootRules::EndOfRetail,
+            weapon_defense_bonuses: on,
+            ..*EraId::Infiltration.rules()
+        }));
+        let item_type = if caster {
+            TreasureItemType::Caster
+        } else {
+            TreasureItemType::Weapon
+        };
+        let mut found = [(0, 0.0_f64); 3];
+        for seed in 0..600 {
+            ThreadSafeRandom::seed(seed);
+            let it = lgf::create_random_loot_objects_of_category(
+                &mut w,
+                &profile(7),
+                TreasureItemCategory::Item,
+                item_type,
+            )
+            .expect("a weapon");
+            for (f, p) in found.iter_mut().zip([
+                PropertyFloat::WeaponMissileDefense,
+                PropertyFloat::WeaponMagicDefense,
+                PropertyFloat::WeaponDefense,
+            ]) {
+                if let Some(v) = it.get_property(p) {
+                    *f = (f.0 + 1, f.1.max(v));
+                }
+            }
+        }
+        found
+    };
+    for (kind, script) in [("Bow", "bow"), ("Caster", "caster")] {
+        let [missile, magic, _] = made(kind, Some(script), true);
+        for (n, most) in [missile, magic] {
+            assert!((20..=120).contains(&n), "{kind}: {n} of 600");
+            assert!((1.024..1.026).contains(&most), "{kind}: {most}");
+        }
+    }
+    for (kind, script) in [
+        ("Mace", Some("mace")),
+        ("Mace", None),
+        ("Bow", Some("bow")),
+        ("Bow", None),
+        ("Caster", Some("caster")),
+        ("Caster", None),
+    ] {
+        let [missile, magic, melee] = made(kind, script, false);
+        assert_eq!((missile.0, magic.0), (0, 0), "{kind} {script:?}");
+        assert!(kind != "Caster" || melee.0 == 0, "{script:?}: {melee:?}");
+    }
+    let [_, _, melee] = made("Caster", Some("caster"), true);
+    assert!(melee.0 > 0, "a caster's melee defense");
+}
+
 /// An entry for a heritage drops only when the item's heritage, rolled from the treasure type's
 /// heritage chances, is that one; an entry for none drops whatever the heritage.
 #[test]

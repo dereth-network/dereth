@@ -256,6 +256,7 @@
             }
           ]
         },
+        "weapon_defense_bonuses": "bool",
         "welcome_letter": "int"
       },
       "file": "rules.toml",
@@ -1999,7 +2000,8 @@
         "placements_on_own_land": false,
         "start": "chargen",
         "starter_gear": "eor",
-        "training_skills": "all"
+        "training_skills": "all",
+        "weapon_defense_bonuses": true
       },
       "infiltration": {
         "account_has_tod": false,
@@ -2197,6 +2199,7 @@
         },
         "starter_gear": "infiltration",
         "training_skills": "all",
+        "weapon_defense_bonuses": true,
         "welcome_letter": 1077
       },
       "launch": {
@@ -2428,6 +2431,7 @@
           "Alchemy",
           "Cooking"
         ],
+        "weapon_defense_bonuses": true,
         "welcome_letter": 1077
       },
       "newdereth": {
@@ -2587,7 +2591,8 @@
         },
         "start": "world",
         "starter_gear": "eor",
-        "training_skills": "all"
+        "training_skills": "all",
+        "weapon_defense_bonuses": true
       }
     },
     "properties": {
