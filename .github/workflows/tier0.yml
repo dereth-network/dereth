@@ -1,0 +1,113 @@
+name: Tier 0 on one system
+
+# The build, the tests and clippy on the system it is called for: ci.yml calls it for Windows and
+# Linux, ci-macos.yml for macOS. The rules and the docs read the same source everywhere and run once,
+# in ci.yml. Each part is a step of its own, so its time can be read from the run's steps, and each
+# runs whatever the one before it did: one run reports everything that is wrong.
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: The runner to run on (windows-latest, ubuntu-latest, macos-latest)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  tier0:
+    name: build, tests and clippy
+    runs-on: ${{ inputs.os }}
+    # A run that hits the limit tells nothing and saves nothing, so the limit is well past the
+    # slowest system's time: only a hang should reach it. `cargo xtask ship` waits at least this.
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      # Incremental builds cannot be cached, and a fresh checkout has nothing to build on.
+      CARGO_INCREMENTAL: '0'
+      # sccache keeps a run's compiled libraries in the Actions cache as they are built, even when
+      # the run is later cancelled. RUSTC_WRAPPER is set below, only once it has started.
+      SCCACHE_GHA_ENABLED: 'on'
+      SCCACHE_GHA_RW_MODE: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/preflight') && 'READ_WRITE' || 'READ_ONLY' }}
+      # If its server dies mid-run, compile without it rather than fail.
+      SCCACHE_IGNORE_SERVER_IO_ERROR: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # The whole history and its tags: a release's upgrade declaration is checked against the
+          # previous release's tag, and the build number is the commit count.
+          fetch-depth: 0
+      - name: Install the Linux build inputs
+        if: runner.os == 'Linux'
+        # ALSA for the audio output (cpal) and pkg-config to find it; the README's platform table.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+      - name: Install the workspace Rust version
+        run: |
+          # `[workspace.package] rust-version`, the one `rust-version = "..."` line in Cargo.toml.
+          $found = Select-String -Path Cargo.toml -Pattern '^rust-version\s*=\s*"([^"]+)"'
+          if (@($found).Count -ne 1) { Write-Error "Cargo.toml must hold exactly one rust-version line"; exit 1 }
+          $toolchain = $found.Matches[0].Groups[1].Value
+          rustup toolchain install $toolchain --profile minimal --component clippy,rustfmt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup override set $toolchain
+      # The dependencies' builds and the registry, kept between runs, one cache for each system.
+      # Runs on preflight and main save theirs: a release's push of main skips CI, so preflight's are
+      # the ones that stay new. A pull request's run restores main's and saves nothing. After the
+      # toolchain: its version is part of the key.
+      - name: The dependencies' builds from earlier runs
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ inputs.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/preflight' }}
+      # The workspace's own libraries, which the cache above leaves out. An optional extra: when the
+      # action or the cache service fails, the build goes on without it and only takes longer.
+      - name: Install sccache
+        id: sccache
+        continue-on-error: true
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.19.0
+          # Its closing report can fail a job; the step below says the same and cannot.
+          disable_annotations: true
+      - name: Use sccache if it starts
+        if: steps.sccache.outcome == 'success'
+        continue-on-error: true
+        run: |
+          sccache --start-server
+          if ($LASTEXITCODE -eq 0) {
+            "RUSTC_WRAPPER=sccache" >> $env:GITHUB_ENV
+          } else {
+            Write-Output "::warning::sccache did not start; building without it"
+          }
+          exit 0
+      - name: Fetch locked dependencies
+        run: cargo fetch --locked
+      - name: Build
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: cargo xtask ci tier0 --only build
+      - name: Tests
+        if: ${{ !cancelled() }}
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: cargo xtask ci tier0 --only test
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: cargo xtask ci tier0 --only clippy
+      - name: How sccache did
+        if: ${{ !cancelled() && steps.sccache.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          sccache --show-stats
+          $s = (sccache --show-stats --stats-format=json | ConvertFrom-Json).stats
+          Write-Output "::notice title=sccache::hits $($s.cache_hits.counts.Rust), misses $($s.cache_misses.counts.Rust), errors $($s.cache_errors.counts.Rust), not cacheable $($s.requests_not_cacheable)"
+          exit 0

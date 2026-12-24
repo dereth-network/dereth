@@ -1,0 +1,29 @@
+name: CI on macOS
+
+# Tier 0 on macOS, beside ci.yml's Windows and Linux. A workflow of its own because GitHub often has
+# no Mac to give: the job is then cancelled before it starts, and restart-macs.yml starts it again
+# as soon as this run ends, which it could only do after Windows' two hours were they one run.
+#
+# Not on main: a Mac there would be one fewer for the releases that the same push starts, and
+# preflight's run has built the commit on macOS already.
+
+on:
+  push:
+    branches: ['**', '!main']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request replaces a run still in progress.
+concurrency:
+  group: ci-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tier0:
+    name: tier0 (macos-latest)
+    uses: ./.github/workflows/tier0.yml
+    with:
+      os: macos-latest

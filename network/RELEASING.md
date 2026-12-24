@@ -170,9 +170,11 @@ cargo xtask preflight finish                  # the final builds in the dev worl
   back), and says each job's state as it changes. It sends no token, which allows 60 calls an
   hour; with `GITHUB_TOKEN` set it sends that one, which allows 5,000. It carries on once every
   check passed (skipped and neutral ones count as passed), and refuses as soon as one failed,
-  naming each failed job and its page. Until the mirror carries the commit to GitHub, nothing has
+  naming each failed job and its page. A Mac job that ended cancelled gets ten minutes first:
+  GitHub cancels one it has no Mac for, and `restart-macs.yml` starts it again, up to five times
+  (it does the same for the releases' Mac jobs). Until the mirror carries the commit to GitHub, nothing has
   run on it there, and `ship` says so while it waits; it gives up after 15 minutes of that (has
-  the mirror pushed `preflight`?), and after two hours in all, naming what still runs. A
+  the mirror pushed `preflight`?), and after three hours in all, naming what still runs. A
   preflight that pushed nothing for CI is refused at once.
   - **`--skip-checks`** does not ask CI.
   - **`--allow-failing`** waits for every check, then ships despite the failed ones, naming each.
@@ -189,7 +191,8 @@ cargo xtask preflight finish                  # the final builds in the dev worl
   that tag is there already and it did not make it. Each release goes out in one atomic push of
   `main` and its tags, Dereth's with the web client's. CI skips its jobs on those pushes, since
   they change only versions, change logs and Empyrean's new upgrade fixture since the commit it
-  passed on (`.github/workflows/release-only.py`); anything more runs them. The workflows then draft the
+  passed on (`.github/workflows/release-only.py`); anything more runs them, on Windows and Linux:
+  macOS has its own workflow, `ci-macos.yml`, which never runs on `main`. The workflows then draft the
   releases; you publish them. Each release is recorded once it is pushed, so a `ship` that stopped partway
   carries on from the next one when run again, as long as nothing but its own release commits is
   on `main` since; a release whose tags it made before it stopped is not cut again, and is pushed

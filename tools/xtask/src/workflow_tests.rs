@@ -34,14 +34,27 @@ fn parts(job: &str) -> Vec<&str> {
         .collect()
 }
 
+/// The jobs of public CI that run parts of tier 0, each with its workflow.
+const TIER0_JOBS: [(&str, &str); 2] = [
+    (".github/workflows/tier0.yml", "tier0"),
+    (".github/workflows/ci.yml", "rules"),
+];
+
 /// **Public CI runs every part of tier 0**: the build, the tests and clippy on every system, and the
 /// rules and the docs once. Dropping a part from a job would pass silently otherwise.
 #[test]
 fn public_ci_runs_the_build_tests_and_clippy_everywhere_and_the_rules_and_docs_once() {
     let ci = read(".github/workflows/ci.yml");
+    let shared = read(".github/workflows/tier0.yml");
+    let steps = job(&shared, "tier0");
+    assert_eq!(parts(steps), ["build", "test", "clippy"]);
+    assert!(steps.contains("runs-on: ${{ inputs.os }}"));
+    let calls = "\n    uses: ./.github/workflows/tier0.yml\n    with:\n      os: ";
     let tier0 = job(&ci, "tier0");
-    assert_eq!(parts(tier0), ["build", "test", "clippy"]);
-    assert!(tier0.contains("os: [windows-latest, ubuntu-latest, macos-latest]"));
+    assert!(tier0.contains("os: [windows-latest, ubuntu-latest]\n"));
+    assert!(tier0.contains(&format!("{calls}${{{{ matrix.os }}}}\n")));
+    let macos = read(".github/workflows/ci-macos.yml");
+    assert!(job(&macos, "tier0").contains(&format!("{calls}macos-latest\n")));
     let rules = job(&ci, "rules");
     assert_eq!(parts(rules), ["rules", "docs"]);
     assert!(rules.contains("runs-on: ubuntu-latest"));
@@ -52,9 +65,9 @@ fn public_ci_runs_the_build_tests_and_clippy_everywhere_and_the_rules_and_docs_o
 /// whatever came before it, as tier 0's rows do.
 #[test]
 fn a_failed_part_of_public_ci_does_not_stop_the_parts_after_it() {
-    let ci = read(".github/workflows/ci.yml");
-    for name in ["tier0", "rules"] {
-        let job = job(&ci, name);
+    for (file, name) in TIER0_JOBS {
+        let workflow = read(file);
+        let job = job(&workflow, name);
         let lines: Vec<&str> = job.lines().collect();
         let mut seen = 0;
         for (at, line) in lines.iter().enumerate() {
@@ -79,9 +92,9 @@ fn a_failed_part_of_public_ci_does_not_stop_the_parts_after_it() {
 /// is only wrapped by the step that saw its server start, never in a job's `env`.
 #[test]
 fn a_failure_of_sccache_or_its_cache_service_leaves_the_build_running_without_it() {
-    let ci = read(".github/workflows/ci.yml");
-    for name in ["tier0", "rules"] {
-        let job = job(&ci, name);
+    for (file, name) in TIER0_JOBS {
+        let workflow = read(file);
+        let job = job(&workflow, name);
         let install = job.find("name: Install sccache").expect("the install");
         let use_it = job.find("name: Use sccache if it starts").expect("the use");
         let build = job.find("cargo xtask ci tier0 --only").expect("the build");
@@ -139,6 +152,67 @@ fn every_public_ci_job_runs_unless_the_release_only_job_said_to_skip() {
         .expect("the decision");
     assert!(tests < run);
     assert!(decide.contains("skip: ${{ steps.decide.outputs.skip }}"));
+}
+
+/// **A Mac GitHub did not have is asked for again**: every workflow with a job on a Mac is one the
+/// restart follows, and has that one Mac job alone, which is all it can start again; it runs its
+/// script's tests first, and may only read and start jobs.
+#[test]
+fn every_workflow_with_a_mac_job_is_one_the_restart_follows() {
+    let dir = workspace_root().join(".github/workflows");
+    let mut with_a_mac = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("the workflows") {
+        let name = entry.expect("a workflow").file_name();
+        let file = name.to_string_lossy();
+        if !file.ends_with(".yml") {
+            continue;
+        }
+        let text = read(&format!(".github/workflows/{file}"));
+        let macs = text
+            .lines()
+            .filter(|l| {
+                !l.trim_start().starts_with('#')
+                    && ["os: macos-", "runs-on: macos-"]
+                        .iter()
+                        .any(|on| l.contains(on))
+            })
+            .count();
+        if macs > 0 {
+            assert_eq!(macs, 1, "{file}");
+            let title = text.lines().next().and_then(|l| l.strip_prefix("name: "));
+            with_a_mac.push(title.expect("a name").to_owned());
+        }
+    }
+    with_a_mac.sort();
+    let restart = read(".github/workflows/restart-macs.yml");
+    let followed: Vec<&str> = restart
+        .split_once("    workflows:\n")
+        .expect("the workflows it follows")
+        .1
+        .lines()
+        .map_while(|l| l.strip_prefix("      - "))
+        .collect();
+    assert_eq!(followed, with_a_mac);
+    assert!(with_a_mac.len() >= 9, "{with_a_mac:?}");
+    let job = job(&restart, "restart");
+    assert!(restart.contains("\npermissions: {}\n"));
+    for may in ["contents: read", "checks: read", "actions: write"] {
+        assert!(job.contains(&format!("\n      {may}\n")), "{may}");
+    }
+    assert_eq!(job.matches(": write").count(), 1);
+    let tests = job.find("test_restart_macs.py").expect("its tests");
+    let run = job
+        .find("python3 -I -B .github/workflows/restart-macs.py")
+        .expect("the restart");
+    assert!(tests < run);
+}
+
+/// **No Mac for `main`**: the push that moves it starts the releases, which need every Mac there is.
+#[test]
+fn ci_on_macos_leaves_main_alone_and_no_other_ci_job_asks_for_a_mac() {
+    let macos = read(".github/workflows/ci-macos.yml");
+    assert!(macos.contains("\n    branches: ['**', '!main']\n"));
+    assert!(!read(".github/workflows/ci.yml").contains("macos-latest"));
 }
 
 /// **The forge's own machines run all of it**: every part of tier 0 but the tests, which run as

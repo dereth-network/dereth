@@ -29,6 +29,10 @@ pub const BOUND_S: u64 = 180 * 60;
 /// carries it there) before it gives up, in seconds.
 pub const NONE_S: u64 = 15 * 60;
 
+/// How long a Mac job that ended cancelled may take to start again before it counts as failed, in
+/// seconds. GitHub cancels one it finds no Mac for, and `restart-macs.yml` starts it again.
+pub const RESTART_S: u64 = 10 * 60;
+
 /// How many asks in a row may go unanswered before it stops.
 pub const UNANSWERED: u32 = 3;
 
@@ -142,6 +146,13 @@ impl Check {
             &self.status
         };
         s.replace('_', " ")
+    }
+
+    /// Whether it is a Mac's that ended cancelled, as one does that GitHub found no Mac for.
+    fn mac_cancelled(&self) -> bool {
+        self.done()
+            && self.conclusion.as_deref() == Some("cancelled")
+            && self.name.contains("macos")
     }
 
     fn line(&self) -> String {
@@ -360,7 +371,8 @@ fn would_wait(checks: &[Check], c: &str, page: &str) -> String {
 /// them runs: asked [`POLL_S`] apart at least, further apart when GitHub's hourly limit needs it,
 /// and not before a spent limit is given back; each job's state said through `say` as it changes;
 /// for [`BOUND_S`] at most, and [`NONE_S`] while nothing has run on the commit there (which the
-/// mirror may not have carried there yet). Answers the line to say when it ships on them
+/// mirror may not have carried there yet). A Mac job that ended cancelled has [`RESTART_S`] to
+/// start again before it counts as failed. Answers the line to say when it ships on them
 /// ([`verdict`]), or why it refuses: a failed check, the wait spent, or GitHub not answering. With
 /// `once` (a dry run), asked once and never waited for.
 pub fn await_checks(
@@ -380,6 +392,8 @@ pub fn await_checks(
     let deadline = start + BOUND_S;
     // Each check's state as it was last said, by its id.
     let mut shown: BTreeMap<u64, String> = BTreeMap::new();
+    // When each Mac job that ended cancelled was first seen so, by its id.
+    let mut cancelled: BTreeMap<u64, u64> = BTreeMap::new();
     let mut unanswered = 0;
     let mut last: Vec<Check> = Vec::new();
     let mut waiting = false;
@@ -407,8 +421,14 @@ pub fn await_checks(
                 say(&limit_said(wait));
                 wait
             }
-            Asked::Checks(checks, left) => {
+            Asked::Checks(mut checks, left) => {
                 unanswered = 0;
+                for check in checks.iter_mut().filter(|c| c.mac_cancelled()) {
+                    if now < *cancelled.entry(check.id).or_insert(now) + RESTART_S {
+                        "cancelled, to be started again".clone_into(&mut check.status);
+                        check.conclusion = None;
+                    }
+                }
                 if let Some(v) = verdict(&checks, c, &page, allow_failing) {
                     return v;
                 }

@@ -2383,7 +2383,8 @@ const LOCAL: ship::Options = ship::Options {
 /// The commit the ship tests preflighted.
 const COMMIT: &str = "c0ffee0000000000000000000000000000000001";
 
-/// CI's jobs, as `.github/workflows/ci.yml` names them.
+/// CI's jobs, as `.github/workflows/ci.yml` and `ci-macos.yml` name them (GitHub adds to tier 0's
+/// the name of the job in `tier0.yml`).
 const CI_JOBS: [&str; 7] = [
     "tier0 (windows-latest)",
     "tier0 (ubuntu-latest)",
@@ -5330,6 +5331,58 @@ fn ship_waits_while_ci_runs_saying_each_jobs_state_as_it_changes_on_the_machines
     assert!(f.done("pause").is_empty() && f.done("git checkout").is_empty());
 }
 
+/// GitHub cancels a job it finds no Mac for, and `restart-macs.yml` starts it again once its run
+/// has ended: `ship` does not refuse in between.
+#[test]
+fn ship_waits_ten_minutes_for_a_cancelled_mac_job_to_start_again() {
+    let cancelled = but("tier0 (macos-latest)", "completed", Some("cancelled"));
+    let again = but("tier0 (macos-latest)", "in_progress", None);
+    let mut f = Fake::default().github(
+        &runs_url(),
+        vec![Ok(ok(&cancelled)), Ok(ok(&again)), Ok(ok(&green()))],
+    );
+    let (r, said) = ci_on(&mut f, false, false);
+    assert!(
+        r.as_ref()
+            .is_ok_and(|l| l.starts_with("CI passed on c0ffee0000: all 7 checks green")),
+        "{r:?}"
+    );
+    assert!(
+        said.contains(&"  tier0 (macos-latest): cancelled, to be started again".to_owned()),
+        "{said:?}"
+    );
+
+    // One that nothing starts again is a failed check ten minutes later.
+    let answers = (0..=10).map(|_| Ok(ok(&cancelled))).collect();
+    let mut f = Fake::default().github(&runs_url(), answers);
+    let (r, _) = ci_on(&mut f, false, false);
+    let e = r.expect_err("refused");
+    assert!(
+        e.contains("The checks that failed:\n  tier0 (macos-latest): cancelled, "),
+        "{e}"
+    );
+    assert_eq!(f.done("pause").len(), 10, "a minute apart");
+
+    // A dry run says it would wait.
+    let mut f = Fake::default().github(&runs_url(), vec![Ok(ok(&cancelled))]);
+    let (r, _) = ci_on(&mut f, false, true);
+    assert!(
+        r.as_ref()
+            .is_ok_and(|l| l.contains("would wait for tier0 (macos-latest) (")),
+        "{r:?}"
+    );
+
+    // Another system's cancelled job, and a Mac's that failed, are refused at once.
+    for page in [
+        but("tier0 (windows-latest)", "completed", Some("cancelled")),
+        but("tier0 (macos-latest)", "completed", Some("failure")),
+    ] {
+        let mut f = Fake::default().github(&runs_url(), vec![Ok(ok(&page))]);
+        ci_on(&mut f, false, false).0.expect_err("refused");
+        assert!(f.done("pause").is_empty());
+    }
+}
+
 #[test]
 fn ship_waits_for_checks_not_started_yet_and_gives_up_when_none_ever_starts() {
     let mut f = Fake::default().github(
@@ -5722,19 +5775,15 @@ fn ship_reads_every_page_of_the_check_runs_and_a_failure_on_the_last_one_refuses
     );
 }
 
-/// The CI `ship` waits for keeps tier 0's dependency builds from the runs on `main`, and its
-/// compiled libraries from those and from `preflight`, the branch a preflight pushes; no CI job may
-/// run longer than `ship` waits; the release workflows keep nothing and build clean.
+/// The CI `ship` waits for keeps tier 0's dependency builds and its compiled libraries from the
+/// runs on `preflight`, the branch a preflight pushes, and on `main`; no CI job may run longer than
+/// `ship` waits; the release workflows keep nothing and build clean.
 #[test]
-fn ci_keeps_tier0s_builds_from_main_runs_within_ships_wait_and_releases_build_clean() {
+fn ci_keeps_tier0s_builds_from_preflight_within_ships_wait_and_releases_build_clean() {
     let dir = crate::util::workspace_root().join(".github/workflows");
     let read = |f: &str| std::fs::read_to_string(dir.join(f)).expect(f);
-    let ci = read("ci.yml");
-    let tier0 = ci
-        .split("\n  tier0:\n")
-        .nth(1)
-        .and_then(|rest| rest.split("\n  rules:\n").next())
-        .expect("the tier0 job");
+    let ci = read("ci.yml") + &read("ci-macos.yml") + &read("tier0.yml");
+    let tier0 = read("tier0.yml");
     let cache =
         regex::Regex::new(r"uses: Swatinem/rust-cache@[0-9a-f]{40} # v\d").expect("a pattern");
     let at = |what: &str| {
@@ -5742,9 +5791,12 @@ fn ci_keeps_tier0s_builds_from_main_runs_within_ships_wait_and_releases_build_cl
             .find(what)
             .unwrap_or_else(|| panic!("{what}\n{tier0}"))
     };
-    let step = cache.find(tier0).expect("tier0 keeps its builds").start();
+    let step = cache.find(&tier0).expect("tier0 keeps its builds").start();
     assert!(at("rustup override set") < step && step < at("run: cargo xtask ci tier0"));
-    assert!(tier0.contains("save-if: ${{ github.ref == 'refs/heads/main' }}"));
+    assert!(tier0.contains(&format!(
+        "save-if: ${{{{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/{}' }}}}",
+        super::ci::BRANCH
+    )));
     assert!(tier0.contains(&format!(
         "SCCACHE_GHA_RW_MODE: ${{{{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/{}') && 'READ_WRITE' || 'READ_ONLY' }}}}",
         super::ci::BRANCH

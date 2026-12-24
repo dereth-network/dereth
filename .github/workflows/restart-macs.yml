@@ -1,0 +1,55 @@
+name: Restart Macs
+
+# Starts a run's Mac job again when GitHub had no Mac to give it, up to five times (restart-macs.py
+# says exactly when, and leaves every real failure alone). GitHub starts this from the copy on main,
+# each time one of the workflows below finishes; a run it started again finishes here again.
+#
+# Run by hand with a run's id, it looks at that one: the number in the run's address.
+
+on:
+  workflow_run:
+    # Every workflow with a job on a Mac.
+    workflows:
+      - CI on macOS
+      - Release Athenaeum
+      - Release Auberean
+      - Release Dereth
+      - Release Dereth Network Hub
+      - Release Empyrean
+      - Release Launcher
+      - Release Lyceum
+      - Release Yalain
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The id of the run whose Mac job never started
+        required: true
+
+permissions: {}
+
+jobs:
+  restart:
+    name: restart a Mac job that never started
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || github.event.workflow_run.conclusion == 'cancelled'
+      || github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # The script itself, from main; the jobs and the notes on them; starting a job again.
+      contents: read
+      checks: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Its tests
+        run: python3 -I -B -m unittest discover -s .github/workflows -p "test_restart_macs.py"
+      - name: Restart
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id || inputs.run }}
+        run: python3 -I -B .github/workflows/restart-macs.py "$RUN"
