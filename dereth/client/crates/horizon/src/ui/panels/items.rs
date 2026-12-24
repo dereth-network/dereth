@@ -152,10 +152,7 @@ impl Windows {
         let dragged = ctx.drag.as_ref().map(|d| d.item);
         let dragged_is_container = dragged.is_some_and(|id| {
             state.side_packs.iter().any(|(pack, _)| pack.id == id)
-                || state
-                    .loot
-                    .as_ref()
-                    .is_some_and(|(_, _, l)| l.iter().any(|i| i.id == id && i.container))
+                || state.loot_items().any(|i| i.id == id && i.container)
         });
         let index = index.min(items.len());
         // With the pad, a thing carried further along its own pack takes the slot it is put
@@ -189,7 +186,7 @@ impl Windows {
                     .iter()
                     .chain(state.side_packs.iter().flat_map(|(_, items)| items.iter()))
                     .chain(state.equipped.iter())
-                    .chain(state.loot.iter().flat_map(|(_, _, items)| items.iter()))
+                    .chain(state.loot_items())
                     .find(|i| i.id == t.id)
                     .and_then(|i| i.stack)
             })?;
@@ -307,6 +304,7 @@ impl Windows {
             (Some(id), open) if open != Some(id) => {
                 self.open(WindowId::Loot, ctx.time);
                 self.loot_open = Some(id);
+                self.loot_pack = None;
             }
             (None, Some(_)) => {
                 self.close(WindowId::Loot);
@@ -320,8 +318,64 @@ impl Windows {
         }
     }
 
+    /// The pack of the chest whose items the loot window shows, while it is still in the chest;
+    /// `None` while the window shows the chest's own.
+    pub(super) fn loot_pack_open<'s>(&self, state: &'s GameState) -> Option<&'s (Item, Vec<Item>)> {
+        let open = self.loot_pack?;
+        state.loot_packs.iter().find(|(pack, _)| pack.id == open)
+    }
+
+    /// The items the loot window shows: the open pack's, or the chest's own loose ones.
+    pub(super) fn loot_shown<'s>(&self, state: &'s GameState) -> &'s [Item] {
+        match self.loot_pack_open(state) {
+            Some((_, items)) => items,
+            None => state.loot.as_ref().map_or(&[], |(_, _, items)| items),
+        }
+    }
+
+    /// One tile of the row over a chest that holds packs: the chest itself (`pack` is `None`) or
+    /// one of its packs, framed while the grid shows its items. A click shows them, a drop goes
+    /// into it, and a pack is dragged, used and examined as the items are.
+    #[allow(clippy::too_many_arguments)]
+    fn loot_pack_tile(
+        &mut self,
+        p: &mut Painter<'_>,
+        ctx: &mut Ctx<'_>,
+        state: &GameState,
+        r: Rect,
+        chest: ObjectId,
+        pack: Option<&Item>,
+        out: &mut Outcome,
+    ) {
+        let look = pack.or_else(|| state.looks.iter().find(|l| l.id == chest));
+        let id = pack.map_or(chest, |i| i.id);
+        let chosen = ctx.input.pressed[0] && ctx.over_quiet(&r);
+        // With the pad, confirming on a pack shows it; only the mouse drags it.
+        if pack.is_some() && ctx.input.pad.mode.is_none() {
+            self.item_tile(p, ctx, state, r, pack, out);
+        } else {
+            self.item_slot(p, ctx, r, look);
+            if ctx.input.right_clicked(&r) {
+                if let Some(it) = pack {
+                    self.open_item_menu(it, r);
+                } else {
+                    out.requests.push(UiRequest::Select(chest));
+                    out.requests.push(UiRequest::Examine(chest));
+                }
+            }
+        }
+        ctx.drops.push((r, Some(DropTarget::Container(id).into())));
+        if chosen {
+            self.loot_pack = pack.map(|i| i.id);
+        }
+        if self.loot_pack_open(state).map(|(i, _)| i.id) == pack.map(|i| i.id) {
+            p.outline(r, 2.0 * p.scale, 0xFFF0_C860);
+        }
+    }
+
     /// The chest's contents as a grid: take an item by dragging it to a pack (or double-click
-    /// to use it), put one in by dropping it here.
+    /// to use it), put one in by dropping it here. A chest that holds packs has a row of tiles
+    /// over the grid, itself and each pack, and the grid shows the items of the one chosen.
     pub(super) fn loot(
         &mut self,
         p: &mut Painter<'_>,
@@ -331,7 +385,7 @@ impl Windows {
         out: &mut Outcome,
     ) {
         let k = p.scale;
-        let Some((id, name, items)) = &state.loot else {
+        let Some((chest, name, _)) = &state.loot else {
             return;
         };
         let title = TextStyle::new(Family::Body, 15.0, 0xFFFF_FFFF).edge(ctx.colours.edge());
@@ -346,13 +400,38 @@ impl Windows {
         // Centred, and never out past the body's left edge (the frames stand a little outside
         // their tiles).
         let x0 = body.x + ((body.w - grid_w) / 2.0).max(4.0 * k);
-        let y0 = body.y + 36.0 * k;
+        let mut y0 = body.y + 36.0 * k;
+        if !state.loot_packs.is_empty() {
+            let mut tiles = Vec::with_capacity(1 + state.loot_packs.len());
+            let packs = std::iter::once(None).chain(state.loot_packs.iter().map(|(i, _)| Some(i)));
+            for (i, pack) in packs.enumerate() {
+                #[allow(clippy::cast_precision_loss)]
+                let r = Rect::new(
+                    x0 + (i % cols) as f32 * (slot + gap),
+                    y0 + (i / cols) as f32 * (slot + gap),
+                    slot,
+                    slot,
+                );
+                self.loot_pack_tile(p, ctx, state, r, *chest, pack, out);
+                tiles.push(r);
+            }
+            y0 = tiles.last().map_or(y0, |r| r.bottom() + 12.0 * k);
+            // The pad's shoulder buttons step through the packs.
+            let at = state
+                .loot_packs
+                .iter()
+                .position(|(pack, _)| Some(pack.id) == self.loot_pack)
+                .map_or(0, |i| i + 1);
+            ctx.input.nav.steps(tiles, at);
+        }
+        let id = self.loot_pack_open(state).map_or(*chest, |(i, _)| i.id);
+        let items = self.loot_shown(state);
         // The splitter at the foot while the stack being split is in here.
         let splitting = self.splitting_one_of(items);
         let foot = if splitting { 60.0 } else { 26.0 };
         let area = Rect::new(body.x, y0, body.w, body.bottom() - y0 - foot * k);
         ctx.drops
-            .push((area, Some(DropTarget::Container(*id).into())));
+            .push((area, Some(DropTarget::Container(id).into())));
         let rows = items.len().max(1).div_ceil(cols).max(4);
         // The clip leaves the tiles' frames, which stand a little outside them, whole.
         let margin = 4.0 * k;
@@ -374,10 +453,8 @@ impl Windows {
             if rect.y > area.bottom() {
                 break;
             }
-            ctx.drops.push((
-                rect,
-                Some(Self::slot_drop(ctx, state, *id, items, i).into()),
-            ));
+            ctx.drops
+                .push((rect, Some(Self::slot_drop(ctx, state, id, items, i).into())));
             self.item_tile(p, ctx, state, rect, items.get(i), out);
         }
         p.list.pop_clip();

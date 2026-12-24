@@ -246,11 +246,7 @@ pub fn can_salvage(state: &GameState, salvaging: bool) -> bool {
 /// What is worn is not given, dropped or salvaged.
 #[must_use]
 pub fn acts(state: &GameState, item: &Item, at: Situation) -> Vec<(ItemAct, bool)> {
-    let in_loot = state
-        .loot
-        .as_ref()
-        .is_some_and(|(_, _, items)| items.iter().any(|i| i.id == item.id));
-    if in_loot {
+    if state.loot_items().any(|i| i.id == item.id) {
         return vec![(ItemAct::Take, true), (ItemAct::Examine, true)];
     }
     let mut v = Vec::new();
@@ -552,10 +548,13 @@ impl Windows {
             }
             ItemAct::Drop => out.requests.push(UiRequest::PutInWorld(id)),
             ItemAct::Put => {
-                if let Some((chest, _, _)) = &state.loot {
+                // Into the pack of the chest that is open; a pack goes in the chest itself.
+                let chest = state.loot.as_ref().map(|(chest, _, _)| *chest);
+                let open = self.loot_pack_open(state).map(|(pack, _)| pack.id);
+                if let Some(into) = open.filter(|_| !it.container).or(chest) {
                     out.requests.push(UiRequest::DragDrop {
                         item: id,
-                        target: DropTarget::Container(*chest),
+                        target: DropTarget::Container(into),
                     });
                 }
             }

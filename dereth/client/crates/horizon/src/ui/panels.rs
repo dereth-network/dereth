@@ -430,6 +430,8 @@ pub struct Windows {
     skills_scroll: f32,
     /// The chest the loot window shows, while it is open.
     loot_open: Option<dereth_primitives::ObjectId>,
+    /// Which of the chest's packs the loot window shows the items of; `None`, the chest's own.
+    loot_pack: Option<dereth_primitives::ObjectId>,
     /// What the inventory and the loot window held last frame, while each was open: a
     /// selection among them is let go when its window closes.
     shown_items: [Option<Vec<dereth_primitives::ObjectId>>; 2],
@@ -694,11 +696,7 @@ impl Windows {
         out: &mut Outcome,
     ) {
         let shown = self.is_open(WindowId::Inventory)
-            || (self.is_open(WindowId::Loot)
-                && state
-                    .loot
-                    .as_ref()
-                    .is_some_and(|(_, _, items)| self.splitting_one_of(items)));
+            || (self.is_open(WindowId::Loot) && self.splitting_one_of(self.loot_shown(state)));
         let r = Self::ground_split_rect(p.scale, p.screen);
         let k = p.scale;
         if self.split.is_none() || shown {
@@ -752,13 +750,7 @@ impl Windows {
                     .map(|i| i.id)
                     .collect()
             }),
-            open[1].then(|| {
-                state
-                    .loot
-                    .iter()
-                    .flat_map(|(_, _, items)| items.iter().map(|i| i.id))
-                    .collect()
-            }),
+            open[1].then(|| state.loot_items().map(|i| i.id).collect()),
         ];
     }
 

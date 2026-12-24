@@ -731,7 +731,7 @@ pub fn in_a_container(state: &GameState, id: dereth_primitives::ObjectId) -> boo
                 .iter()
                 .flat_map(|(pack, items)| std::iter::once(pack).chain(items.iter())),
         )
-        .chain(state.loot.iter().flat_map(|(_, _, items)| items.iter()))
+        .chain(state.loot_items())
         .any(|i| i.id == id)
 }
 
@@ -973,8 +973,8 @@ pub fn examined(
     Some(e)
 }
 
-/// The chest or corpse open on the ground: its name and what is in it, as the pack's items are
-/// read.
+/// The chest or corpse open on the ground: its name and what lies loose in it, as the pack's
+/// items are read.
 pub fn loot(
     view: &dyn dereth_client_contract::view::GameView,
     id: dereth_primitives::ObjectId,
@@ -986,6 +986,28 @@ pub fn loot(
         .map(|i| item_of(view, *i))
         .collect();
     Some((id, name, items))
+}
+
+/// The packs in the chest `id`, each with its items, as the player's own packs are read.
+pub fn loot_packs(
+    view: &dyn dereth_client_contract::view::GameView,
+    id: dereth_primitives::ObjectId,
+) -> Vec<(Item, Vec<Item>)> {
+    view.contained_containers(id)
+        .iter()
+        .map(|pack| {
+            let items = view
+                .container_contents(*pack)
+                .iter()
+                .map(|i| item_of(view, *i))
+                .collect();
+            let pack = Item {
+                container: true,
+                ..item_of(view, *pack)
+            };
+            (pack, items)
+        })
+        .collect()
 }
 
 /// The character's own options as the shared options sheet lists them for this interface: each
@@ -1144,6 +1166,43 @@ mod tests {
             "a port in the host wins"
         );
         assert_eq!(world_address("a.example,b.example", 9000), "a.example:9000");
+    }
+
+    #[test]
+    fn a_chest_is_read_with_its_loose_items_and_its_packs_with_theirs() {
+        use dereth_primitives::ObjectId;
+        const CHEST: ObjectId = ObjectId(1);
+        const PACK: ObjectId = ObjectId(2);
+        #[derive(Debug)]
+        struct View;
+        impl GameView for View {
+            fn name(&self, _: ObjectId) -> Option<&str> {
+                Some("Chest")
+            }
+            fn container_contents(&self, id: ObjectId) -> &[ObjectId] {
+                match id {
+                    CHEST => &[ObjectId(10)],
+                    PACK => &[ObjectId(20), ObjectId(21)],
+                    _ => &[],
+                }
+            }
+            fn contained_containers(&self, id: ObjectId) -> &[ObjectId] {
+                if id == CHEST {
+                    &[PACK]
+                } else {
+                    &[]
+                }
+            }
+        }
+        let state = GameState {
+            loot: loot(&View, CHEST),
+            loot_packs: loot_packs(&View, CHEST),
+            ..GameState::default()
+        };
+        assert!(state.loot_packs[0].0.container);
+        let all: Vec<u32> = state.loot_items().map(|i| i.id.0).collect();
+        assert_eq!(all, [10, 2, 20, 21]);
+        assert!(in_a_container(&state, ObjectId(21)), "not in the world");
     }
 
     #[test]

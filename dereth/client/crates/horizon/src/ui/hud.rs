@@ -399,12 +399,7 @@ impl Hud {
     /// else selected but a creature or a player is used; with nothing (or a creature or a player)
     /// selected, the nearest thing is selected instead.
     fn use_key(state: &GameState, out: &mut Outcome) {
-        let in_loot = |id| {
-            state
-                .loot
-                .as_ref()
-                .is_some_and(|(_, _, items)| items.iter().any(|i| i.id == id))
-        };
+        let in_loot = |id| state.loot_items().any(|i| i.id == id);
         match &state.target {
             // Use first: a thing used where it stands, a person; then a thing to pick up.
             Some(t) if state.target_usable_here || t.relation == Relation::Npc => {

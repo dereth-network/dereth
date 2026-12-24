@@ -551,14 +551,16 @@ pub struct GameState {
     pub player_id: Option<ObjectId>,
     /// The player as the main pack's tile shows them: the game's backpack picture.
     pub main_pack: Option<Item>,
-    /// The chest or corpse open on the ground: its id, its name and its contents.
+    /// The chest or corpse open on the ground: its id, its name and its loose items.
     pub loot: Option<(ObjectId, String, Vec<Item>)>,
+    /// The packs in it, each with its items.
+    pub loot_packs: Vec<(Item, Vec<Item>)>,
     /// The vendor the player is dealing with, while its window is open.
     pub shop: Option<dereth_client_contract::view::ShopView>,
     /// The game asked for the vendor's buying tab (filling spell components).
     pub shop_buying: bool,
-    /// The objects the vendor and trade windows list, as item tiles show them, for their
-    /// pictures.
+    /// The objects the vendor and trade windows list, and the chest open when it holds packs,
+    /// as item tiles show them, for their pictures.
     pub looks: Vec<Item>,
     /// The secure trade under way.
     pub trade: Option<dereth_client_contract::view::TradeView>,
@@ -1001,6 +1003,18 @@ impl GameState {
     #[must_use]
     pub fn option(&self, o: dereth_client_contract::view::PlayerOption) -> bool {
         self.options.iter().any(|(p, on)| *p == o && *on)
+    }
+
+    /// Everything in the chest or corpse open: its loose items, its packs and what is in them.
+    pub fn loot_items(&self) -> impl Iterator<Item = &Item> {
+        self.loot
+            .iter()
+            .flat_map(|(_, _, items)| items.iter())
+            .chain(
+                self.loot_packs
+                    .iter()
+                    .flat_map(|(pack, items)| std::iter::once(pack).chain(items.iter())),
+            )
     }
 }
 

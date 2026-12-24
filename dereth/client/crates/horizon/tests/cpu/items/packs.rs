@@ -8,6 +8,7 @@ use dereth_client_contract::view::DropTarget;
 use dereth_client_contract::UiRequest;
 use dereth_horizon::draw::Rect;
 use dereth_horizon::ui::game::{GameState, Item, Target};
+use dereth_horizon::ui::hud::{ACTION_PICK_UP, ACTION_USE};
 use dereth_horizon::ui::kit::{Drop, SELECTED_RIM};
 use dereth_horizon::ui::panels::WindowId;
 use dereth_primitives::ObjectId;
@@ -715,4 +716,70 @@ fn an_item_dragged_over_the_vendor_turns_it_to_selling() {
     h.frame(&state);
     h.frame(&state);
     assert!(sells(&h), "the sell list takes the drop");
+}
+
+const RUCKSACK: ObjectId = ObjectId(0x8000_0030);
+const RING: ObjectId = ObjectId(0x8000_0031);
+
+/// A chest open on the ground with a gem lying loose in it and a pack that holds a ring.
+fn chest_with_a_pack() -> GameState {
+    let mut state = carrying(0);
+    state.loot = Some((CORPSE, "Chest".into(), vec![item(GEM, "Gem")]));
+    let pack = Item {
+        container: true,
+        ..item(RUCKSACK, "Rucksack")
+    };
+    state.loot_packs = vec![(pack, vec![item(RING, "Ring")])];
+    state
+}
+
+/// The container the loot window's grid shows, and the item in its first slot.
+fn grid_shows(h: &Harness) -> (ObjectId, Option<ObjectId>) {
+    h.ui.drops
+        .iter()
+        .find_map(|(_, t)| match t {
+            Some(Drop::Target(DropTarget::ItemListSlot {
+                container,
+                under,
+                index: 0,
+                ..
+            })) => Some((*container, *under)),
+            _ => None,
+        })
+        .expect("the grid takes drops")
+}
+
+#[test]
+fn a_pack_in_a_chest_shows_what_it_holds_and_can_be_taken_whole() {
+    let mut state = chest_with_a_pack();
+    let mut h = open(&state, &[]);
+    assert_eq!(grid_shows(&h), (CORPSE, Some(GEM)), "the chest's own first");
+    let tile = centre(zones(&h, |t| *t == DropTarget::Container(RUCKSACK))[0]);
+    let requests = click(&mut h, &state, tile);
+    assert!(
+        requests.contains(&UiRequest::Select(RUCKSACK)),
+        "{requests:?}"
+    );
+    h.frame(&state);
+    assert_eq!(grid_shows(&h), (RUCKSACK, Some(RING)), "the pack chosen");
+
+    // The ring is taken as anything in the chest is: it is one of the things in it.
+    selecting(&mut state, RING, None);
+    h.input.actions.push(ACTION_USE);
+    let actions = h.frame(&state).actions;
+    assert!(actions.contains(&ACTION_PICK_UP), "{actions:?}");
+
+    // Back to the chest's own, by its tile.
+    let own = centre(zones(&h, |t| *t == DropTarget::Container(CORPSE))[0]);
+    click(&mut h, &state, own);
+    h.frame(&state);
+    assert_eq!(grid_shows(&h), (CORPSE, Some(GEM)));
+
+    // The pack open is taken out of the chest: its place is the chest's own again.
+    click(&mut h, &state, tile);
+    h.frame(&state);
+    assert_eq!(grid_shows(&h).0, RUCKSACK);
+    state.loot_packs.clear();
+    h.frame(&state);
+    assert_eq!(grid_shows(&h), (CORPSE, Some(GEM)));
 }

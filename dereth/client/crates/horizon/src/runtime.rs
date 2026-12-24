@@ -1141,13 +1141,20 @@ impl HorizonFrontEnd {
             }
             if let Some(id) = self.ground {
                 state.loot = crate::state::loot(&view, id);
+                if state.loot.is_some() {
+                    state.loot_packs = crate::state::loot_packs(&view, id);
+                }
             }
             let shop = view.shop();
             state.shop = shop.open.then_some(shop);
             let trade = view.trade();
             state.trade = trade.open.then_some(trade);
-            // The pictures of what the vendor and trade windows list, composed as tiles are.
+            // The pictures of what the vendor and trade windows list, and of a chest with packs,
+            // composed as tiles are.
             let mut listed: Vec<ObjectId> = Vec::new();
+            if !state.loot_packs.is_empty() {
+                listed.extend(self.ground);
+            }
             if let Some(shop) = &state.shop {
                 listed.extend(
                     [&shop.stock, &shop.buy_list, &shop.sell_list]

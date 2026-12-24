@@ -23,6 +23,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed clicks missing the edges of large creatures and landing beside small ones.
 - Letting go of a key or mouse button no longer stops you on the way to something you used.
 - Vendors with their own currency now show prices and what you have in it.
+- Modern: the packs inside a chest are now shown and can be opened.
 
 ## 0.5.10 (2026-12-24)
 
