@@ -61,6 +61,9 @@ pub struct WorldRules {
     /// Replace the starter table's items for each matching skill and heritage. Spells stay.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub starter_items: Vec<StarterGrant>,
+    /// How many of each component its first spells need a new character of Launch's kit is given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub starter_components: Option<u32>,
     /// The skills a new character may train or specialize.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub creation_skills: Option<Allowed>,
@@ -566,6 +569,7 @@ impl WorldRules {
             one_time_drops: era.one_time_drops.to_vec(),
             rares: era.rares.iter().map(|(t, v)| (*t, v.to_vec())).collect(),
             starter_items: era.starter_items.to_vec(),
+            starter_components: Some(era.starter_components),
             creation_skills: allowed(era.creation_skills),
             training_skills: allowed(era.training_skills),
             heritages: allowed(era.heritages),
@@ -614,6 +618,9 @@ impl WorldRules {
     /// # Errors
     /// The first name that is not, or a formula value its setting doesn't take.
     pub fn check(&self) -> Result<(), String> {
+        if self.starter_components == Some(0) {
+            return Err("starter_components needs a positive count".into());
+        }
         for (i, grant) in self.starter_items.iter().enumerate() {
             if grant.skill == 0 || grant.heritage == Some(0) || grant.class == 0 || grant.count == 0
             {
@@ -703,6 +710,9 @@ impl WorldRules {
         }
         if let Some(v) = self.weapon_defense_bonuses {
             r.weapon_defense_bonuses = v;
+        }
+        if let Some(v) = self.starter_components {
+            r.starter_components = v;
         }
         if let Some(v) = self.starter_gear {
             r.starter_gear = match v {

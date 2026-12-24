@@ -354,6 +354,36 @@ fn shared_spell_supplies_use_maximum_formula_multiplicity_and_one_heritage_wand(
 }
 
 #[test]
+fn a_world_can_give_several_of_each_starting_component() {
+    use empyrean_common::world_rules::WorldRules;
+    let mut w = launch_world();
+    let rules = WorldRules {
+        starter_components: Some(5),
+        ..Default::default()
+    };
+    rules.check().unwrap();
+    w.era = rules.apply(w.era).unwrap();
+    let (result, p) = create(
+        &mut w,
+        &request("Aldric", 1, ABILITIES, sacs(&[(34, SPECIALIZED)])),
+    );
+    assert_eq!(result, CreateResult::Success);
+    let items = inventory(&p);
+    assert_eq!(items.get(&625), Some(&5));
+    assert_eq!(
+        items.get(&626),
+        Some(&10),
+        "a spell that needs two of it gets five times two"
+    );
+    assert_eq!(items.get(&4914), Some(&1), "only the components");
+    let none = WorldRules {
+        starter_components: Some(0),
+        ..Default::default()
+    };
+    assert!(none.check().is_err());
+}
+
+#[test]
 fn missing_starter_content_refuses_creation_without_saving_a_partial_character() {
     for missing in [1077, 626, 27] {
         let mut w = launch_world();

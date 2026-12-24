@@ -229,6 +229,7 @@
         "start": {
           "name": "CharacterStart"
         },
+        "starter_components": "int",
         "starter_gear": {
           "name": "StarterGear"
         },
@@ -1999,6 +2000,7 @@
         "loot_rules": "eor",
         "placements_on_own_land": false,
         "start": "chargen",
+        "starter_components": 1,
         "starter_gear": "eor",
         "training_skills": "all",
         "weapon_defense_bonuses": true
@@ -2197,6 +2199,7 @@
           "item_dispel": true,
           "vendor_shop_uses_generator": true
         },
+        "starter_components": 1,
         "starter_gear": "infiltration",
         "training_skills": "all",
         "weapon_defense_bonuses": true,
@@ -2393,6 +2396,7 @@
           "popup_welcome": "",
           "use_wield_requirements": false
         },
+        "starter_components": 1,
         "starter_gear": "launch",
         "training_skills": [
           "Axe",
@@ -2590,6 +2594,7 @@
           "popup_welcome": ""
         },
         "start": "world",
+        "starter_components": 1,
         "starter_gear": "eor",
         "training_skills": "all",
         "weapon_defense_bonuses": true

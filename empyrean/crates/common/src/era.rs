@@ -188,6 +188,9 @@ pub struct EraRules {
     pub rares: &'static [(u8, &'static [u32])],
     /// Starting items supplied by this world for individual skills and heritages.
     pub starter_items: &'static [crate::world_rules::StarterGrant],
+    /// How many of each component its first spells need a new character of Launch's kit is given:
+    /// one, and five from October 2001.
+    pub starter_components: u32,
     /// Which loot tables and mutation scripts random loot is made with.
     pub loot_rules: LootRules,
     /// Whether random weapons can have missile and magic defense bonuses, and casters melee
@@ -734,6 +737,7 @@ pub static EOR: EraRules = EraRules {
     one_time_drops: &[],
     rares: &[],
     starter_items: &[],
+    starter_components: 1,
     loot_rules: LootRules::EndOfRetail,
     weapon_defense_bonuses: true,
     calendar: Calendar::SinceRetailClosed,
@@ -828,6 +832,7 @@ pub static INFILTRATION: EraRules = EraRules {
     one_time_drops: &[],
     rares: &[],
     starter_items: &[],
+    starter_components: 1,
     loot_rules: LootRules::Infiltration,
     weapon_defense_bonuses: true,
     calendar: Calendar::SinceRetailClosed,
@@ -862,6 +867,7 @@ pub static LAUNCH: EraRules = EraRules {
     one_time_drops: &[],
     rares: &[],
     starter_items: &[],
+    starter_components: 1,
     loot_rules: LootRules::Ac1999,
     weapon_defense_bonuses: true,
     calendar: Calendar::SinceRetailClosed,
@@ -897,6 +903,7 @@ pub static NEW_DERETH: EraRules = EraRules {
     one_time_drops: &[],
     rares: &[],
     starter_items: &[],
+    starter_components: 1,
     loot_rules: LootRules::EndOfRetail,
     weapon_defense_bonuses: true,
     // DIVERGE: V568 the world's launch is the first day of Leafcull, 498 P.Y.

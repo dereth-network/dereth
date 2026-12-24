@@ -856,6 +856,7 @@ pub fn rows() -> Value {
                 "loot_rules": rule_type("loot_rules"),
                 "weapon_defense_bonuses": "bool",
                 "starter_gear": rule_type("starter_gear"),
+                "starter_components": "int",
                 "placements_on_own_land": "bool",
                 "welcome_letter": "int",
                 "one_time_drops": { "list": "int" },

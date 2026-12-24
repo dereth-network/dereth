@@ -153,8 +153,14 @@ pub(super) fn grant(
                 *entry = (*entry).max(count);
             }
         }
-        // Shared components use the largest requirement of any one granted spell, not a sum.
-        items.extend(supplies);
+        // Shared components use the largest requirement of any one granted spell, not a sum. A world
+        // of a later month gives several of each.
+        let sets = w.era.starter_components;
+        items.extend(
+            supplies
+                .into_iter()
+                .map(|(wcid, count)| (wcid, count.saturating_mul(sets))),
+        );
     }
     // The account's formula supplies follow its granted spells independently of item choices.
     for item in kit {

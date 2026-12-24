@@ -24,7 +24,7 @@ pub const KIND: &str = "rules";
 pub const FILE: &str = "rules.toml";
 
 /// The rules row's fields that are no map's, in the order the tab shows them.
-pub const FIELDS: [&str; 14] = [
+pub const FIELDS: [&str; 15] = [
     "max_level",
     "start",
     "account_has_tod",
@@ -33,6 +33,7 @@ pub const FIELDS: [&str; 14] = [
     "weapon_defense_bonuses",
     "starter_gear",
     "starter_items",
+    "starter_components",
     "placements_on_own_land",
     "welcome_letter",
     "one_time_drops",

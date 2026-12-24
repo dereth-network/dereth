@@ -1043,6 +1043,9 @@ over them, then your `[era]` keys over those: yours win. The log says when a pac
 `weapon_defense_bonuses = false` in a world's `rules.toml` is for a world before April 2004: its
 random weapons have no missile or magic defense bonus, and its casters no melee defense.
 
+`starter_components = 5` is for a world with Launch's starter gear from October 2001 on: a new
+character with a magic skill gets five of each component its first spells need, not one.
+
 ## A world's own loot pools
 
 A world built from a world repository may also carry loot of its own. A creature's or chest's
