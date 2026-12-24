@@ -2332,7 +2332,9 @@ fn launch_activation_lines(p: &AppraisalView) -> Vec<ItemInfo> {
             0,
         );
     }
-    if let Some(h) = p.heritage_group.as_deref() {
+    // The text an item says whose it is with; a server that sends only the number is read by it.
+    let whose = p.activation_heritage.as_deref();
+    if let Some(h) = whose.or(p.heritage_group.as_deref()) {
         push_item_info(
             &mut out,
             format!("You must be {h} to use this item's magic."),
@@ -5064,6 +5066,13 @@ mod launch_wording_tests {
         );
         assert!(texts(usage_limit_lines(&launch))
             .contains(&"Your Sword skill must be 40 or greater to use this item.".to_owned()));
+        // Its text says whose an item is without the number, and before it.
+        let by_text = AppraisalView {
+            activation_heritage: Some("Aluvian".into()),
+            ..view(true)
+        };
+        assert!(texts(activation_requirement_lines(&by_text))
+            .contains(&"You must be Aluvian to use this item's magic.".to_owned()));
         let later = view(false);
         assert!(texts(activation_requirement_lines(&later))[0].starts_with("Activation requires "));
         assert!(texts(usage_limit_lines(&later))
