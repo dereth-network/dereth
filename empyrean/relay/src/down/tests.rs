@@ -224,7 +224,7 @@ fn a_position_with_no_w_is_stated_as_zero() {
     let mut d = entered();
     let sent = one(&mut d, &m);
     let back = read_checked::<MovementPositionEvent>(&sent.data).unwrap();
-    assert_eq!(back.position.orientation.w, 0.0, "the later default is one");
+    assert_eq!(back.position.orientation.w, 0.0, "a missing w is zero");
     assert_eq!(
         back.position.flags & position_flags::ORIENTATION_HAS_NO_W,
         0

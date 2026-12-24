@@ -188,8 +188,8 @@ pub fn system_line(text: &str) -> OutboundMessage {
     )
 }
 
-/// A 1999 position pack with its orientation stated: a missing `w` reads zero on that wire and one on
-/// the later wire, so a pack that omits it must not omit it any more.
+/// A 1999 position pack with its `w` stated: a missing one is zero, and the Dereth clients up to
+/// 0.5.10 read it as one.
 fn stated(mut p: PositionPack, raw_flags: u32) -> PositionPack {
     if raw_flags & position_flags::ORIENTATION_HAS_NO_W != 0 {
         p.orientation.w = 0.0;

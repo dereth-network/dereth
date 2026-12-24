@@ -362,7 +362,6 @@ fn position_message(
     teleport: u16,
 ) -> MovementPositionEvent {
     let flags = position_flags::IS_GROUNDED
-        | position_flags::ORIENTATION_HAS_NO_W
         | position_flags::ORIENTATION_HAS_NO_X
         | position_flags::ORIENTATION_HAS_NO_Y
         | position_flags::ORIENTATION_HAS_NO_Z;

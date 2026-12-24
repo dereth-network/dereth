@@ -198,8 +198,7 @@ pub fn position_event(
     teleport: u16,
     contact: bool,
 ) -> SessionEvent {
-    let mut f = position_flags::ORIENTATION_HAS_NO_W
-        | position_flags::ORIENTATION_HAS_NO_X
+    let mut f = position_flags::ORIENTATION_HAS_NO_X
         | position_flags::ORIENTATION_HAS_NO_Y
         | position_flags::ORIENTATION_HAS_NO_Z;
     if contact {

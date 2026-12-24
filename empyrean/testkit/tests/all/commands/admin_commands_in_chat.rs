@@ -15,6 +15,7 @@ use dereth_protocol::login::{
     CharacterLoginCompleteNotification, LoginCharacterSet, LoginSendEnterWorld,
     LoginSendEnterWorldRequest,
 };
+use dereth_protocol::movement::MovementPositionEvent;
 use dereth_protocol::objects::{EffectsPlayerTeleport, ItemAppraise, ItemCreateObject};
 use empyrean_command::command_manager;
 use empyrean_common::dotnet::{DotNetDateTime, DotNetDict};
@@ -294,6 +295,41 @@ fn an_admin_teleports_to_a_player_and_to_a_named_location() {
         (l.cell() >> 16, l.position_x, l.position_y),
         (u32::from(HOME), 60.0, 170.0)
     );
+}
+
+/// The server leaves the zero components of a rotation off the wire, so a turn to exactly south
+/// arrives without its `w`, and the client must read what is missing as zero.
+#[test]
+fn a_teleport_to_an_exact_compass_rotation_reaches_the_client_as_it_was_typed() {
+    let (mut ts, alpha, _) = two_players();
+    let at = location(&ts, BRAVO);
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    for (rotation, wxyz) in [
+        ("1 0 0 0", [1.0, 0.0, 0.0, 0.0]),
+        ("0.707107 0 0 -0.707107", [half, 0.0, 0.0, -half]),
+        ("0 0 0 1", [0.0, 0.0, 0.0, 1.0]),
+        ("0.707107 0 0 0.707107", [half, 0.0, 0.0, half]),
+    ] {
+        let line = format!(
+            "@teleloc 0x{:08X} {} {} {} {rotation}",
+            at.cell(),
+            at.position_x,
+            at.position_y,
+            at.position_z
+        );
+        assert!(say(&mut ts, alpha, &line).is_empty(), "{line}");
+        ts.send_game_action(alpha, &CharacterLoginCompleteNotification);
+        ts.advance(0.1);
+        let positions = ts.received::<MovementPositionEvent>(alpha);
+        let last = positions
+            .iter()
+            .rfind(|p| p.id == ObjectId(ALPHA))
+            .expect("the teleport's position");
+        let q = last.position.orientation;
+        for (got, typed) in [q.w, q.x, q.y, q.z].into_iter().zip(wxyz) {
+            assert!((got - typed).abs() < 1e-5, "{rotation} arrives as {q:?}");
+        }
+    }
 }
 
 #[test]

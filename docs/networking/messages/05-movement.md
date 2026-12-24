@@ -27,7 +27,9 @@ messages describing where every object actually is.
 | `0x40` | **z omitted.** |
 
 Bits 0 to 2 have the ordinary sense: set means present. **Bits 3 to 6 are the other way round**: a
-*set* bit means the component is **absent** and takes its default.
+*set* bit means the component is **absent** and reads as **0.0**, `w` included. A sender leaves out
+the components that are zero, so an object facing exactly south arrives with only its `z`. A reader
+that fills a missing `w` with 1.0 turns that object to face west.
 
 Reading them the usual way round makes every object face north — and, because the reader then expects
 four floats that are not there, it overruns. Both halves of that are pinned by their own test.

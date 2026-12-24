@@ -67,9 +67,9 @@ impl MoveTimestamps {
 /// | `0x20` | **y omitted** |
 /// | `0x40` | **z omitted** |
 ///
-/// Bits 3–6 are inverted relative to every other flag in the protocol. An omitted `w` defaults to
-/// 1.0 and the omitted vector components to 0.0, which is why an inverted read yields north-facing
-/// objects rather than an obvious failure.
+/// Bits 3–6 are inverted relative to every other flag in the protocol. An omitted component is
+/// 0.0, `w` as much as the others: a sender leaves out what is zero, so a body that faces exactly
+/// south comes without its `w`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PositionPack {
     pub flags: u32,
@@ -113,7 +113,7 @@ impl PositionPack {
         let absent = |b: u32| flags & b != 0;
         let orientation = Quat {
             w: if absent(f::ORIENTATION_HAS_NO_W) {
-                1.0
+                0.0
             } else {
                 r.f32()?
             },
@@ -1418,7 +1418,7 @@ mod tests {
     #[test]
     fn position_pack_omission_bits_are_inverted() {
         use position_flags as f;
-        // All four set: no quaternion floats on the wire at all, and the defaults come back.
+        // All four set: no quaternion floats on the wire at all, and four zeros come back.
         let p = PositionPack {
             flags: f::ORIENTATION_HAS_NO_W
                 | f::ORIENTATION_HAS_NO_X
@@ -1429,7 +1429,7 @@ mod tests {
                 ..Origin::default()
             },
             orientation: Quat {
-                w: 1.0,
+                w: 0.0,
                 x: 0.0,
                 y: 0.0,
                 z: 0.0,
@@ -1462,6 +1462,47 @@ mod tests {
         let bytes = w.into_inner();
         let mut r = Reader::new(&bytes);
         assert_eq!(PositionPack::read(&mut r).unwrap(), p);
+    }
+
+    /// A sender leaves out each component that is zero, so an omitted one reads as zero. A body that
+    /// faces exactly south has only its `z` on the wire.
+    #[test]
+    fn an_omitted_quaternion_component_reads_as_zero() {
+        use position_flags as f;
+        let quat = |w, x, y, z| Quat { w, x, y, z };
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        for q in [
+            quat(1.0, 0.0, 0.0, 0.0),    // north
+            quat(half, 0.0, 0.0, -half), // east
+            quat(0.0, 0.0, 0.0, 1.0),    // south
+            quat(half, 0.0, 0.0, half),  // west
+            quat(0.0, 0.0, 0.0, -1.0),   // south
+            quat(0.0, 1.0, 0.0, 0.0),
+            quat(0.0, 0.0, 1.0, 0.0),
+        ] {
+            let mut flags = 0;
+            for (component, bit) in [
+                (q.w, f::ORIENTATION_HAS_NO_W),
+                (q.x, f::ORIENTATION_HAS_NO_X),
+                (q.y, f::ORIENTATION_HAS_NO_Y),
+                (q.z, f::ORIENTATION_HAS_NO_Z),
+            ] {
+                if component == 0.0 {
+                    flags |= bit;
+                }
+            }
+            let mut w = Writer::new();
+            PositionPack {
+                flags,
+                orientation: q,
+                ..PositionPack::default()
+            }
+            .write(&mut w)
+            .unwrap();
+            let bytes = w.into_inner();
+            let read = PositionPack::read(&mut Reader::new(&bytes)).unwrap();
+            assert_eq!(read.orientation, q);
+        }
     }
 
     /// The failure mode the inversion causes: reading the bits the natural way round would take the

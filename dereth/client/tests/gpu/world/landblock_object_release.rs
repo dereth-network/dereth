@@ -214,7 +214,6 @@ fn position_message(
 ) -> dereth_protocol::movement::MovementPositionEvent {
     use dereth_protocol::movement::{position_flags, MovementPositionEvent, PositionPack};
     let flags = position_flags::IS_GROUNDED
-        | position_flags::ORIENTATION_HAS_NO_W
         | position_flags::ORIENTATION_HAS_NO_X
         | position_flags::ORIENTATION_HAS_NO_Y
         | position_flags::ORIENTATION_HAS_NO_Z;

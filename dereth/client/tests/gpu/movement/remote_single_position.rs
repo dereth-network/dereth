@@ -270,8 +270,7 @@ impl Bench {
     /// stamp, `IS_GROUNDED` set or clear as asked. The arm it takes is asserted, not assumed.
     fn position_event(&mut self, id: ObjectId, at: &Position, contact: bool) {
         self.stamp += 1;
-        let mut f = position_flags::ORIENTATION_HAS_NO_W
-            | position_flags::ORIENTATION_HAS_NO_X
+        let mut f = position_flags::ORIENTATION_HAS_NO_X
             | position_flags::ORIENTATION_HAS_NO_Y
             | position_flags::ORIENTATION_HAS_NO_Z;
         if contact {

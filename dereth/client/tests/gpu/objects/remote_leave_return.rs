@@ -244,7 +244,6 @@ fn wand() -> ItemCreateObject {
 /// supplies grounded/omitted-orientation flags; it is not a captured teleport packet.
 fn remote_position(at: Position, position_stamp: u16) -> MovementPositionEvent {
     let flags = position_flags::IS_GROUNDED
-        | position_flags::ORIENTATION_HAS_NO_W
         | position_flags::ORIENTATION_HAS_NO_X
         | position_flags::ORIENTATION_HAS_NO_Y
         | position_flags::ORIENTATION_HAS_NO_Z;
