@@ -489,17 +489,23 @@ pub fn merge_layer<V: Value>(
     let mut settled = Settled::default();
     let mut edits = Vec::new();
     let mut shared = Shared::default();
-    let mut removals = removals.to_vec();
+    // Each item's removals: a layer may set and remove a hundred thousand items.
+    let mut removals_of: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, r) in removals.iter().enumerate() {
+        removals_of.entry(&r.item).or_default().push(i);
+    }
+    let mut stands = vec![true; removals.len()];
     for name in order {
         let rows = &by[name];
         let mut item = rows[0].item.clone();
         for r in &rows[1..] {
             item.landblocks.extend(r.item.landblocks.iter().copied());
         }
-        removals.retain(|r| {
+        for &i in removals_of.get(name).into_iter().flatten() {
+            let r = &removals[i];
             let wins = |w: &&&Row<V>| covers(overrides, &w.pack, &r.pack, &item).is_some();
-            let Some(w) = rows.iter().rev().find(wins).filter(|_| r.item == name) else {
-                return true;
+            let Some(w) = rows.iter().rev().find(wins) else {
+                continue;
             };
             settled.overridden.push(Overridden {
                 what: name.to_owned(),
@@ -507,8 +513,8 @@ pub fn merge_layer<V: Value>(
                 winner: Claim::new(&w.pack, &w.at, "keeps it", ""),
                 over: vec![Claim::new(&r.pack, &r.at, "removes it", "")],
             });
-            false
-        });
+            stands[i] = false;
+        }
         let fields: BTreeSet<&String> = rows
             .iter()
             .flat_map(|r| r.set.keys().chain(&r.unset))
@@ -563,6 +569,12 @@ pub fn merge_layer<V: Value>(
         edits.push(edit);
     }
     findings.extend(settled.conflicts.into_iter().map(Finding::Conflict));
+    let removals = removals
+        .iter()
+        .zip(stands)
+        .filter(|(_, stands)| *stands)
+        .map(|(r, _)| r.clone())
+        .collect();
     Merge {
         change: Change { edits, removals },
         findings,

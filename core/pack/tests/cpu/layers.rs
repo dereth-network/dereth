@@ -515,6 +515,33 @@ fn a_pack_said_to_win_over_the_one_that_removes_an_item_keeps_it() {
 }
 
 #[test]
+fn each_removal_of_an_item_is_settled_by_its_own_pack_and_the_rest_keep_their_order() {
+    let rows = [1, 2, 3].map(|n| row(n, "c", 1, &[("use", "new")]));
+    let gone = [
+        removal(9, "b", 1),
+        removal(3, "b", 2),
+        removal(1, "d", 3),
+        removal(1, "b", 4),
+        removal(2, "b", 5),
+        removal(3, "d", 6),
+    ];
+    let over = Override {
+        pack: "c".into(),
+        over: "b".into(),
+        items: None,
+        at: at("w", 1),
+    };
+    let m = merge_layer(&rows, &gone, &[over]);
+    // Pack b's go, but for the item no row sets; pack d's stand.
+    assert_eq!(
+        m.change.removals,
+        [gone[0].clone(), gone[2].clone(), gone[5].clone()]
+    );
+    let kept: Vec<&str> = m.overridden.iter().map(|o| o.what.as_str()).collect();
+    assert_eq!(kept, ["class 1", "class 2", "class 3"]);
+}
+
+#[test]
 fn a_removal_of_what_an_earlier_layer_took_away_does_no_harm() {
     let take = |id: &str, pack: &str| Input::delta(id, merged(&[], &[removal(1, pack, 4)]));
     let f = fold([
