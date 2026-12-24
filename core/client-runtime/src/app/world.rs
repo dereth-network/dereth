@@ -464,8 +464,14 @@ impl<S: Shell> App<S> {
     /// Release the world [`Self::show_backdrop`] drew, if it is up.
     pub fn hide_backdrop(&mut self) {
         if self.backdrop.take().is_some() {
-            self.present.release_world(&mut self.world);
+            self.release_world();
         }
+    }
+
+    /// Let the world go, and with it what names a body in it.
+    fn release_world(&mut self) -> u32 {
+        self.objects.physics.forget_world();
+        self.present.release_world(&mut self.world)
     }
 
     /// Build the landscape now rather than at startup. `--connect` uses this.
@@ -502,7 +508,7 @@ impl<S: Shell> App<S> {
     /// body here, and that is the only reason the two halves stay in step.
     pub(super) fn reset_world_view(&mut self) {
         self.backdrop = None;
-        let released = self.present.release_world(&mut self.world);
+        let released = self.release_world();
         self.events.push(FrameEvent::WorldReset {
             textures_released: released,
         });

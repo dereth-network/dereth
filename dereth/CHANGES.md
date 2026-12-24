@@ -25,6 +25,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Vendors with their own currency now show prices and what you have in it.
 - Modern: the packs inside a chest are now shown and can be opened.
 - Mac and Linux: Shift and Control no longer stay held after switching windows.
+- Fixed walking through some walls and objects after changing characters.
 
 ## 0.5.10 (2026-12-24)
 

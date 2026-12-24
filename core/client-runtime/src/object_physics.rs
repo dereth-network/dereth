@@ -454,6 +454,19 @@ impl ObjectPhysics {
         self.lost.remove(&id);
     }
 
+    /// The physics world was let go, and every body with it. A handle names a body in the world it
+    /// was made in, and in the next one it would name whatever took that place: so none is kept,
+    /// nor one still to be destroyed. An object that is still here gets a new body at the next
+    /// sync, and one waiting to be let go for want of a place is kept waiting until it has one.
+    pub(crate) fn forget_world(&mut self) {
+        self.handles.clear();
+        self.retired.clear();
+        self.placed.clear();
+        self.posed.clear();
+        self.stated.clear();
+        self.restricted.clear();
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self::default()
