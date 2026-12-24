@@ -11,6 +11,7 @@ pyreal in the foundries.)
 | [`editor/`](editor/) | `lyceum-editor` | the editor |
 | [`crates/foundry/`](crates/foundry/) | `lyceum-foundry` | the Foundry: the pack format, the compiler and its checks, the edits, the indoor cells, bake and import |
 | [`cli/`](cli/) | `lyceum-cli` | the `lyceum` command |
+| [`crates/annals/`](crates/annals/) | `lyceum-annals` | a world of months read whole: what everything was in any month, and a change tried over it |
 | [`sample/`](sample/) | | a one-pack world to start from |
 
 Lyceum is built on the shared crates and the client's drawing. It runs Empyrean as a separate
@@ -323,6 +324,44 @@ keeping comments and content. It validates every pack first and saves each origi
 `*.toml.before-upgrade` (and `world.lock.before-upgrade`). Assigned ids don't change. A source in
 a newer format needs a newer Lyceum.
 
+## A world of months
+
+A world of months, as the official one is, is a base and a line of dated patches. `lyceum month`
+reads it as it stood in any of them, and `lyceum change` changes it from a month on. The first time
+takes up to a minute; from then on it takes a second or two.
+
+```text
+lyceum month find <world.toml> 2012-02 "Weapon skill = Heavy Weapons" --show Damage --most 20
+lyceum month show <world.toml> 2012-02 "weenie 339"
+lyceum month faults <world.toml> 2012-02 --of missing
+lyceum change add <world.toml> work.toml changes.txt
+lyceum change check <world.toml> work.toml
+lyceum change make <world.toml> work.toml --out bows.world-change.zip
+```
+
+where `changes.txt` says what is to be done, to which things, and why:
+
+```text
+in June 2003
+
+# Bows cost a tenth more
+for kind:weenie Weapon Skill = Bow, Crossbow
+because the shops of the time asked more
+Value × 1.1
+```
+
+A change is carried through the later months that change the same list, and stops where a month says
+otherwise. Where a later month's world is known from a file, that stands, unless the change is held
+past it. `lyceum change write` puts it in the world's own files, in a pack of the month's own.
+
+To have a server play a month with a change in it, without waiting for every month before it to be
+put together:
+
+```text
+lyceum month rows <world.toml> 2003-06 <new folder> --with work.toml
+empyrean-import world host 2003-06 --rows <new folder> --out <server folder>
+```
+
 ## The `lyceum` command
 
 ```text
@@ -342,6 +381,16 @@ lyceum facts <world.toml>
 lyceum pull-dungeon <from-world.toml> <landblock> --into <world.toml> --dats <dir> --schema <json>
             [--database <dump>] [--on <overlay>] [--pack <name>] [--alongside] [--dry-run] [--no-library]
             [--cells-only] [--entrance <cell>,<x>,<y>,<z>[,<heading>]] [--portal <class>]
+lyceum month list <world.toml>
+lyceum month find <world.toml> <month> <question> [--show <field>,...] [--most <n>]
+lyceum month show <world.toml> <month> <thing>
+lyceum month faults <world.toml> [<month>] [--of missing|not-in-game|apart|misnamed|twice|ungiven]
+lyceum month rows <world.toml> <month> <new folder> [--with <change>]
+lyceum change add <world.toml> <work> <text> [--month <month>] [--dry-run]
+lyceum change check <world.toml> <change>
+lyceum change write <world.toml> <change> [--keep-mine] [--dry-run]
+lyceum change make <world.toml> <work> --out <file> [--title <text>] [--credit <name>] [--account <name>]
+lyceum change answer <world.toml> <change> <said> [--out <file>] [--work <file>] [--text <words>]
 lyceum layer <manifest> [--out <container>] [--check]
 lyceum fit --dats <dir> --model <id> [--overlay <dir>] [--against <id>] [--grid <n>] [--directions <n>]
 lyceum --version
@@ -370,6 +419,10 @@ and 2 for a usage or input error.
 - **`import`** takes any modified set of data files (another editor's output, a custom world's
   files, of either era) apart against their base, into an overlay folder a world can list under
   `imports`.
+- **`month`** lists a world's months, finds what a question asks for in one of them, shows a thing
+  as it stands there, tells what is wrong with it, and writes it whole for a server to be made of.
+  **`change`** adds changes to a piece of work from a text, checks what they do, makes the file to
+  send, answers one and writes one into the world ([A world of months](#a-world-of-months)).
 - **`facts`** prints what a world changes as one line of JSON, from its sources alone: its key,
   era and packs, the landblocks with terrain edits, the statics, buildings, dungeons and rooms, the
   spawns and weenies, and the new pictures and models.

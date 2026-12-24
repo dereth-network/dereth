@@ -13,8 +13,9 @@ name = "lyceum"
 path = "src/main.rs"
 
 [dependencies]
-# Everything the command does is the Foundry's.
+# Everything the command does is the Foundry's, or for a world at any of its months the annals'.
 lyceum-foundry.workspace = true
+lyceum-annals.workspace = true
 # The data files a world is built over.
 dereth-dat.workspace = true
 

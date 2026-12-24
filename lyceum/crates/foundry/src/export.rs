@@ -673,25 +673,35 @@ pub fn database_cache() -> Option<PathBuf> {
     database_folder(|n| std::env::var_os(n))
 }
 
+/// The folder this computer keeps what `product` can make again in.
+#[must_use]
+pub fn cache_folder(product: &str) -> Option<PathBuf> {
+    cache_in(product, |n| std::env::var_os(n))
+}
+
 /// The folder `empyrean-import fetch` keeps world databases in, reading the environment through
 /// `env`.
 fn database_folder(env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    Some(cache_in("Empyrean", env)?.join("world-database"))
+}
+
+/// [`cache_folder`], reading the environment through `env`.
+fn cache_in(product: &str, env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let var = |name: &str| {
         env(name)
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
     };
-    let base = if cfg!(windows) {
-        var("LOCALAPPDATA")?.join("Empyrean")
+    Some(if cfg!(windows) {
+        var("LOCALAPPDATA")?.join(product)
     } else if cfg!(target_os = "macos") {
-        var("HOME")?.join("Library/Caches/Empyrean")
+        var("HOME")?.join("Library/Caches").join(product)
     } else {
         var("XDG_CACHE_HOME")
             .or_else(|| var("HOME").map(|h| h.join(".cache")))?
-            .join("empyrean")
-    };
-    Some(base.join("world-database"))
+            .join(product.to_lowercase())
+    })
 }
 
 /// The version a dump's name carries after `prefix`: `<prefix><x>.<y>.<z>.sql`.

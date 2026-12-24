@@ -24,15 +24,17 @@ pub const KIND: &str = "rules";
 pub const FILE: &str = "rules.toml";
 
 /// The rules row's fields that are no map's, in the order the tab shows them.
-pub const FIELDS: [&str; 11] = [
+pub const FIELDS: [&str; 13] = [
     "max_level",
     "start",
     "account_has_tod",
     "loot",
     "loot_rules",
     "starter_gear",
+    "starter_items",
     "placements_on_own_land",
     "welcome_letter",
+    "one_time_drops",
     "creation_skills",
     "training_skills",
     "heritages",
@@ -136,14 +138,14 @@ impl RulesVocabulary {
     }
 
     /// Every rule the row can say, by its field's name (`features.ratings`), in the tab's order:
-    /// the row's own fields, the systems, the formula settings, then the server properties the
-    /// profile or the world sets.
+    /// the row's own fields, the systems, the formula settings, then the server properties and the
+    /// tiers of rares the profile or the world sets.
     #[must_use]
     pub fn fields(&self, profile: &str, world: Option<&ShownItem>) -> Vec<String> {
         let mut out: Vec<String> = FIELDS.iter().map(|f| (*f).to_owned()).collect();
         out.extend(self.features.iter().map(|(n, _)| format!("features.{n}")));
         out.extend(self.formulas.iter().map(|n| format!("formulas.{n}")));
-        let mut properties: Vec<String> = self
+        let mut set: Vec<String> = self
             .profiles
             .get(profile)
             .into_iter()
@@ -153,12 +155,12 @@ impl RulesVocabulary {
                     .into_iter()
                     .flat_map(|w| w.fields.iter().map(|f| &f.name)),
             )
-            .filter(|n| n.starts_with("properties."))
+            .filter(|n| n.starts_with("properties.") || n.starts_with("rares."))
             .cloned()
             .collect();
-        properties.sort();
-        properties.dedup();
-        out.extend(properties);
+        set.sort();
+        set.dedup();
+        out.extend(set);
         out
     }
 
@@ -325,9 +327,15 @@ mod tests {
     #[test]
     fn each_rule_shows_the_profiles_value_and_the_layer_that_sets_it() {
         let v = vocabulary();
+        let kit = T::Array(vec![T::Table(
+            toml::from_str("skill = 'Jump'\nclass = 273\ncount = 500").unwrap(),
+        )]);
         let world = item(&[
+            ("starter_items", kit.clone(), "base"),
+            ("one_time_drops", T::Array(vec![T::Integer(42)]), "base"),
             ("features.ratings", T::Boolean(true), "base"),
             ("properties.xp_modifier", T::Float(2.0), "2027-01-fixes"),
+            ("rares.1", T::Array(vec![T::Integer(42)]), "2027-01-fixes"),
         ]);
         let rules = shown(&v, "newdereth", Some(&world));
         let names: Vec<&str> = rules.iter().map(|r| r.field.as_str()).collect();
@@ -340,9 +348,15 @@ mod tests {
                 "formulas.vitae",
                 "properties.use_wield_requirements",
                 "properties.xp_modifier",
+                "rares.1",
             ]
         );
         let get = |f: &str| rules.iter().find(|r| r.field == f).unwrap();
+        assert_eq!(get("starter_items").set, Some((kit, "base".into())));
+        assert_eq!(
+            get("one_time_drops").value(),
+            Some(&T::Array(vec![T::Integer(42)]))
+        );
         let ratings = get("features.ratings");
         assert_eq!(ratings.profile, Some(T::Boolean(false)));
         assert_eq!(ratings.set, Some((T::Boolean(true), "base".into())));

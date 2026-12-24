@@ -235,6 +235,7 @@ pub const GATES: &[Gate] = &[
             "xtask",
             "dereth-art",
             "dereth-ac2-convert",
+            "lyceum-annals",
             "lyceum-foundry",
             "lyceum-cli",
         ],

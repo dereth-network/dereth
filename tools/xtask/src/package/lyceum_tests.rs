@@ -768,14 +768,23 @@ fn every_file_the_lyceum_package_reads_from_the_tree_is_there() {
 
 // ---------------------------------------------------------------- version and tag
 
-/// The editor, the command and the Foundry carry one version, Lyceum's own rather than the
-/// workspace's, which the tag must name exactly.
+/// The editor, the command and every library they are built on carry one version, Lyceum's own
+/// rather than the workspace's, which the tag must name exactly.
 #[test]
-fn the_editor_the_command_and_the_foundry_carry_one_version_which_the_tag_names() {
+fn lyceums_crates_carry_one_version_which_the_tag_names() {
     let ws = workspace_root();
-    let v = Product::Lyceum.version(&ws).expect("the three agree");
+    let v = Product::Lyceum.version(&ws).expect("they agree");
     version::parse_release_version(&v).expect("a release version");
-    assert_eq!(version::lyceum_manifests(&ws).len(), 3);
+    let libraries = std::fs::read_dir(ws.join("lyceum/crates")).expect("the libraries");
+    let mut there: Vec<_> = libraries
+        .map(|folder| folder.expect("a library").path())
+        .chain(["lyceum/editor", "lyceum/cli"].map(|folder| ws.join(folder)))
+        .map(|folder| folder.join("Cargo.toml"))
+        .collect();
+    let mut named = version::lyceum_manifests(&ws);
+    there.sort();
+    named.sort();
+    assert_eq!(named, there, "a crate without Lyceum's version");
     let tag = Product::Lyceum.tag_for(&v);
     assert_eq!(tag, format!("lyceum-v{v}"));
     assert!(version::check_product_tag(Product::Lyceum, &tag, &v).is_ok());

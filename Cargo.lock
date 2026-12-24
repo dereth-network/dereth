@@ -4338,10 +4338,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "lyceum-annals"
+version = "0.3.9"
+dependencies = [
+ "dereth-pack",
+ "rayon",
+ "serde_json",
+ "toml",
+ "toml_edit",
+ "zip",
+]
+
+[[package]]
 name = "lyceum-cli"
 version = "0.3.9"
 dependencies = [
  "dereth-dat",
+ "lyceum-annals",
  "lyceum-foundry",
 ]
 
@@ -4405,6 +4418,7 @@ dependencies = [
  "dereth-terrain",
  "dereth-world-data",
  "glam",
+ "lyceum-annals",
  "png",
  "serde",
  "serde_json",

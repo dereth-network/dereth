@@ -106,7 +106,7 @@ impl Mirror {
             .filter(|(_, k)| k.get("sql").is_some())
             .map(|(n, _)| n.clone())
             .collect();
-        if vocabulary.kinds.contains_key(PLACEMENT) {
+        if vocabulary.named(PLACEMENT).is_some() {
             kinds.push(PLACEMENT.to_owned());
         }
         let l = repo
@@ -531,7 +531,7 @@ impl Mirror {
         below: Option<&toml::Table>,
         row: &toml::Table,
     ) -> toml::Table {
-        let Some(d) = self.vocabulary.kinds.get(kind).map(|k| &k.described) else {
+        let Some(d) = self.vocabulary.named(kind).map(|k| &k.described) else {
             return row.clone();
         };
         let times = |fields: &serde_json::Value| -> Vec<String> {

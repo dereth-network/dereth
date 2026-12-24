@@ -2,6 +2,7 @@
 //! into a copy of a player's data files, and packs pictures into Dereth's client layer.
 //!
 //! **Depends on** `dereth-pack` (the pack format it shares with the other world builders),
+//! `lyceum-annals` (a world repository's rows, and the writer of them),
 //! `dereth-ac2-convert` (AC2's dungeon kits, made from a player's Asheron's Call 2 install),
 //! `dereth-dat` (the containers, the overlay and its writer), `dereth-builder` (the trees a new
 //! model or room needs), `dereth-assets` (every
@@ -88,7 +89,7 @@ pub mod kit;
 pub mod land;
 pub mod layer;
 pub mod layer_from;
-pub mod layer_rows;
+pub use lyceum_annals::rows as layer_rows;
 pub mod lock;
 pub mod lock_merge;
 pub mod loot;
@@ -96,6 +97,7 @@ pub mod map;
 pub mod mirror;
 pub mod model_import;
 pub mod models;
+pub mod months;
 pub mod moves;
 pub mod names;
 pub mod pick;

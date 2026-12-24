@@ -193,8 +193,10 @@ members = [
     # The Foundry (`lyceum-foundry`) is its library: the pack format, the compiler and its checks,
     # the edits, the brushes and picks, the cells, the visibility lists, bake and import. The
     # editor (`lyceum-editor`) is an app on the client's presentation (the scene, its renderer,
-    # the desktop host); `lyceum-cli` is the `lyceum` command. Nothing outside lyceum/ depends on
-    # it, and it runs Empyrean as a process, never linking it (`cargo xtask seams`).
+    # the desktop host); `lyceum-cli` is the `lyceum` command. The annals (`lyceum-annals`) hold a
+    # world in every month and a person's changes over it. Nothing outside lyceum/ depends on it, and
+    # it runs Empyrean as a process, never linking it (`cargo xtask seams`).
+    "lyceum/crates/annals",
     "lyceum/crates/foundry",
     "lyceum/editor",
     "lyceum/cli",
@@ -461,6 +463,7 @@ base64 = { version = "0.23", default-features = false, features = ["std"] }
 cpal = { version = "0.17.3", default-features = false }
 ctrlc = "3.5"
 # The desktop host's pads; no other crate depends on it.
+lyceum-annals = { path = "lyceum/crates/annals" }
 lyceum-foundry = { path = "lyceum/crates/foundry" }
 gilrs = { version = "0.11", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

@@ -397,3 +397,59 @@ fn heightmap_export_refuses_a_range_it_cannot_read_before_opening_files() {
         assert!(err.contains(says), "{args:?}: {err}");
     }
 }
+
+#[test]
+fn a_month_or_a_change_is_refused_when_its_line_says_too_little_or_too_much() {
+    for (line, says) in [
+        (
+            &["month"][..],
+            "month takes list, find, show, faults or rows",
+        ),
+        (&["month", "list"], "list takes a world file"),
+        (
+            &["month", "find", "world.toml", "2012-02"],
+            "find takes a world file, a month and a question",
+        ),
+        (
+            &["month", "list", "world.toml", "--most", "4"],
+            "--most is not a flag here",
+        ),
+        (
+            &[
+                "month",
+                "find",
+                "world.toml",
+                "2012-02",
+                "",
+                "--most",
+                "few",
+            ],
+            "--most is a whole number",
+        ),
+        (
+            &["month", "rows", "world.toml", "2012-02"],
+            "rows takes a world file, a month and a new folder",
+        ),
+        (
+            &["change", "apply"],
+            "change takes add, check, write, make or answer",
+        ),
+        (
+            &["change", "answer", "world.toml", "a.zip"],
+            "answer takes a world file, a change and what is said of it",
+        ),
+        (
+            &["change", "check", "world.toml", "a.zip", "--dry-run"],
+            "--dry-run is not a flag here",
+        ),
+        (
+            &["change", "make", "world.toml", "work.toml"],
+            "change make takes --out <file>",
+        ),
+    ] {
+        let out = lyceum(line);
+        assert_eq!(out.status.code(), Some(2), "{line:?}");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains(says), "{line:?}: {said}");
+    }
+}

@@ -15,11 +15,10 @@
 //! release's dump, which the world builder doesn't read: the world is shown up to the layer before
 //! the first checkpoint.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use dereth_pack::conflict::Item;
 use dereth_pack::fold::{self, Input, Snapshot};
 use dereth_pack::lineage::Lineage;
 pub use dereth_pack::provenance::Provenance;
@@ -35,110 +34,8 @@ pub const BUILDER_FOLDERS: [&str; 3] = ["records", "edits", "art"];
 /// The files of a pack that hold no rows: its header and the rows' meta file.
 const NOT_ROWS: [&str; 2] = ["pack.toml", "world-db.toml"];
 
-/// One kind of row, as the schema describes it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RowKind {
-    /// The item a row sets, as `dereth_pack::records::item_from` makes it from the row.
-    pub item: String,
-    /// The file a row lives in (`weenie/{class:05}.toml`).
-    pub file: String,
-    /// The tables that fold key by key: its maps and its tables.
-    pub folds: BTreeSet<String>,
-    /// The fields that name its item, which every row of it sets.
-    pub keys: Vec<String>,
-    /// The kind as the schema describes it: its fields, maps, tables and lists, with their types.
-    pub described: serde_json::Value,
-}
-
-/// The rows' vocabulary: `empyrean-import schema`'s `rows` member.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct RowSchema {
-    pub kinds: BTreeMap<String, RowKind>,
-}
-
-impl RowSchema {
-    /// The vocabulary in the schema document `text`, as `empyrean-import schema` writes it; `None`
-    /// when it has no `rows` member.
-    ///
-    /// # Errors
-    /// Text that isn't a schema document.
-    pub fn read(text: &str) -> Result<Option<Self>, String> {
-        let doc: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        Self::of_schema(&doc)
-    }
-
-    /// The vocabulary in a schema document (`empyrean-import schema`'s JSON); `None` when it has
-    /// no `rows` member (a server too old to say).
-    ///
-    /// # Errors
-    /// A `rows` member that doesn't read.
-    pub fn of_schema(schema: &serde_json::Value) -> Result<Option<Self>, String> {
-        let Some(rows) = schema.get("rows") else {
-            return Ok(None);
-        };
-        let rows = rows
-            .as_object()
-            .ok_or("the schema's rows are not a table")?;
-        let mut kinds = BTreeMap::new();
-        for (name, k) in rows {
-            let text = |f: &str| {
-                k.get(f)
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned)
-                    .ok_or_else(|| format!("row kind {name}: no {f}"))
-            };
-            let mut folds = BTreeSet::new();
-            for part in ["maps", "tables"] {
-                if let Some(m) = k.get(part).and_then(serde_json::Value::as_object) {
-                    folds.extend(m.keys().cloned());
-                }
-            }
-            kinds.insert(
-                name.clone(),
-                RowKind {
-                    item: text("item")?,
-                    file: text("file")?,
-                    folds,
-                    keys: k
-                        .get("key")
-                        .and_then(serde_json::Value::as_array)
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(serde_json::Value::as_str)
-                                .map(str::to_owned)
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    described: k.clone(),
-                },
-            );
-        }
-        Ok(Some(Self { kinds }))
-    }
-}
-
-impl RowKinds for RowSchema {
-    fn item(&self, kind: &str, row: &toml::Table) -> Result<Item, String> {
-        let k = self
-            .kinds
-            .get(kind)
-            .ok_or_else(|| format!("no kind of row is called {kind}"))?;
-        records::item_from(&k.item, row).map(Item::new)
-    }
-
-    fn is_map(&self, kind: &str, field: &str) -> bool {
-        self.kinds
-            .get(kind)
-            .is_some_and(|k| k.folds.contains(field))
-    }
-
-    fn removal(&self, text: &str) -> Result<String, String> {
-        self.kinds
-            .values()
-            .find_map(|k| records::item_in_form(&k.item, text))
-            .ok_or_else(|| format!("{text:?} names no item"))
-    }
-}
+/// The rows' vocabulary (`empyrean-import schema`'s `rows` member), and one kind of row in it.
+pub use lyceum_annals::schema::{Kind as RowKind, Schema as RowSchema};
 
 /// The item row `row` of `kind` sets, as `schema` names it; `None` for a kind it doesn't know or
 /// a row it can't name.
@@ -688,7 +585,7 @@ impl Repo {
             field.is_some_and(|f| {
                 kinds
                     .get(item)
-                    .and_then(|k| schema.kinds.get(k))
+                    .and_then(|k| schema.named(k))
                     .is_some_and(|k| k.keys.contains(f))
             })
         };

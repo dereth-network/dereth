@@ -2,9 +2,9 @@
 //! copy of a player's files, exports a world for a server that runs it elsewhere, takes modified
 //! files apart into an overlay, and packs pictures into Dereth's client layer.
 //!
-//! **Depends on** the Foundry (`lyceum-foundry`), whose every command this is, and `dereth-dat`
-//! (the data files a world is built over). **Used by** creators and the build, from a terminal, as
-//! `lyceum`.
+//! **Depends on** the Foundry (`lyceum-foundry`), whose every command this is but those of a
+//! world's months, the annals (`lyceum-annals`) those are of, and `dereth-dat` (the data files a
+//! world is built over). **Used by** creators and the build, from a terminal, as `lyceum`.
 //!
 //! **Must never** write a player's data files: a build writes an overlay folder and SQL files, a
 //! bake writes copies, and the originals are only read.
@@ -73,6 +73,40 @@
 //!                                               people's names drawn from the world's name
 //!                                               table of that heritage: the same seed, the
 //!                                               same name; --count draws more after it
+//! lyceum month list <world.toml>                every month of a world repository
+//! lyceum month find <world.toml> <month> <question> [--show <field>,...] [--most <n>]
+//!                                               the things a question is about, as the world
+//!                                               stands at the month, one a line
+//! lyceum month show <world.toml> <month> <thing>
+//!                                               a thing as it stands there: each field, since
+//!                                               when, which file says so, and what comes next
+//! lyceum month faults <world.toml> [<month>] [--of missing|not-in-game|apart|misnamed|twice|ungiven]
+//!                                               what is wrong with the world as it stands there,
+//!                                               or in any month, one a line: what names a thing
+//!                                               the world hasn't got, what nothing gives, two on
+//!                                               one spot; since and until when, which worlds on
+//!                                               file have it too, and which file says it
+//! lyceum month rows <world.toml> <month> <new folder> [--with <change>]
+//!                                               every row of the world as it is at the month,
+//!                                               with what a change does to it, for the server's
+//!                                               tools to make a world to play of (world host)
+//! lyceum change add <world.toml> <work> <text> [--month <month>] [--dry-run]
+//!                                               the changes a plain text says (which things,
+//!                                               what becomes of them and why) added to a piece
+//!                                               of work, which is made when there is none
+//! lyceum change check <world.toml> <change>     what a change does to the world, as Markdown: a
+//!                                               file somebody sent, or a piece of work
+//! lyceum change write <world.toml> <change> [--keep-mine] [--dry-run]
+//!                                               the change put in the world's files
+//! lyceum change make <world.toml> <work> --out <file> [--title <text>] [--credit <name>]
+//!                    [--account <name>]         a piece of work made into a file to send
+//! lyceum change answer <world.toml> <change> <said> [--out <file>] [--work <file>]
+//!                      [--text <words>]         what is taken, left and asked of a change somebody
+//!                                               sent, made into a file to send back, and the
+//!                                               change with that done into a piece of work; what
+//!                                               is said is an `answer.toml`, by hand or not, or
+//!                                               the piece of work the editor keeps of the change
+//!               each of these also: [--empyrean <dir>] [--databases <dir>] [--kept <dir>]
 //! lyceum layer <manifest> [--out <container>]   write a client layer
 //! lyceum layer <manifest> --check               say whether a client layer is current
 //! lyceum fit --dats <dir> --model <id> [--overlay <dir>] [--against <id>]
@@ -85,6 +119,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+mod months;
 
 use lyceum_foundry::{
     bake, compile, content, content_check, dats, export, facts, import, layer, revise, sample,
@@ -110,6 +146,15 @@ lyceum lock <world.toml> --dats <dir> [--on <overlay>]
 lyceum name <world.toml> --heritage <name> --seed <text> [--count <n>]
 lyceum publish <world.toml> --dats <dir> --out <dir> [--on <overlay>] [--layer <id>] [--number] [--empyrean <dir>]
 lyceum pull-dungeon <from-world.toml> <landblock> --into <world.toml> --dats <dir> --schema <json> [--database <dump>] [--on <overlay>] [--pack <name>] [--alongside] [--dry-run] [--no-library] [--cells-only] [--entrance <cell>,<x>,<y>,<z>[,<heading>]] [--portal <class>]
+lyceum month list <world.toml> [--empyrean <dir>]
+lyceum month find <world.toml> <month> <question> [--show <field>,...] [--most <n>] [--empyrean <dir>]
+lyceum month show <world.toml> <month> <thing> [--empyrean <dir>]
+lyceum month rows <world.toml> <month> <new folder> [--with <change>] [--empyrean <dir>]
+lyceum change add <world.toml> <work> <text> [--month <month>] [--dry-run] [--empyrean <dir>]
+lyceum change check <world.toml> <change> [--empyrean <dir>]
+lyceum change write <world.toml> <change> [--keep-mine] [--dry-run] [--empyrean <dir>]
+lyceum change make <world.toml> <work> --out <file> [--title <text>] [--credit <name>] [--account <name>] [--empyrean <dir>]
+lyceum change answer <world.toml> <change> <said> [--out <file>] [--work <file>] [--text <words>] [--empyrean <dir>]
 lyceum layer <manifest> [--out <container>] [--check]
 lyceum fit --dats <dir> --model <id> [--overlay <dir>] [--against <id>] [--grid <n>] [--directions <n>]";
 
@@ -1641,9 +1686,15 @@ fn main() -> ExitCode {
         "alongside",
         "no-library",
         "cells-only",
+        "keep-mine",
     ];
     let parsed = |a: &[String]| parse(a, &switches);
     match first.as_str() {
+        "month" | "change" => match parsed(rest) {
+            Ok(a) if first == "month" => months::month(&a),
+            Ok(a) => months::change(&a),
+            Err(why) => usage(&why),
+        },
         "new" => {
             let args = match parsed(rest) {
                 Ok(a) => a,

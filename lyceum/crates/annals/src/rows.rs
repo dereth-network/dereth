@@ -12,14 +12,14 @@
 //! hexadecimal is written so. A layer takes an item away with a `[[remove]]` row
 //! ([`write_removal`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::Value as J;
 use toml::Value as T;
 
 use dereth_pack::records::{item_from, RowKinds};
 
-use crate::repo::RowSchema;
+use crate::schema::Schema;
 
 /// The grammar's own fields of a row, which are no field of the item.
 const OWN: [&str; 2] = ["prov", "remove_fields"];
@@ -27,7 +27,7 @@ const OWN: [&str; 2] = ["prov", "remove_fields"];
 /// Row `row`'s fields as the fold sees them: a map's or a table's keys each a field
 /// (`int.Level`), the rest whole; but `prov` and `remove_fields`.
 #[must_use]
-pub fn fields(schema: &RowSchema, kind: &str, row: &toml::Table) -> BTreeMap<String, T> {
+pub fn fields(schema: &Schema, kind: &str, row: &toml::Table) -> BTreeMap<String, T> {
     let mut out = BTreeMap::new();
     for (k, v) in row {
         if OWN.contains(&k.as_str()) {
@@ -49,7 +49,7 @@ pub fn fields(schema: &RowSchema, kind: &str, row: &toml::Table) -> BTreeMap<Str
 
 /// Fields gathered back into a row: `int.Level` is `Level` of `int`.
 #[must_use]
-pub fn row_of(schema: &RowSchema, kind: &str, fields: &BTreeMap<String, T>) -> toml::Table {
+pub fn row_of(schema: &Schema, kind: &str, fields: &BTreeMap<String, T>) -> toml::Table {
     let mut row = toml::Table::new();
     for (name, v) in fields {
         match name.split_once('.') {
@@ -70,14 +70,8 @@ pub fn row_of(schema: &RowSchema, kind: &str, fields: &BTreeMap<String, T>) -> t
 }
 
 /// The key fields of `kind`, which name its item.
-fn keys(schema: &RowSchema, kind: &str) -> Vec<String> {
-    schema
-        .kinds
-        .get(kind)
-        .and_then(|k| k.described.get("key"))
-        .and_then(J::as_array)
-        .map(|a| a.iter().filter_map(J::as_str).map(str::to_owned).collect())
-        .unwrap_or_default()
+fn keys<'a>(schema: &'a Schema, kind: &str) -> &'a [String] {
+    schema.named(kind).map_or(&[], |k| &k.keys)
 }
 
 /// The row a layer writes for the world at it to hold `wanted`, over `below` (the item in the
@@ -85,7 +79,7 @@ fn keys(schema: &RowSchema, kind: &str) -> Vec<String> {
 /// `remove_fields` those below that `wanted` lacks. `None` when it would change nothing.
 #[must_use]
 pub fn delta(
-    schema: &RowSchema,
+    schema: &Schema,
     kind: &str,
     below: Option<&toml::Table>,
     wanted: &toml::Table,
@@ -106,7 +100,7 @@ pub fn delta(
     if set.is_empty() && unset.is_empty() && below.is_some() {
         return None;
     }
-    for k in &keys {
+    for k in keys {
         if let Some(v) = want.get(k) {
             set.insert(k.clone(), v.clone());
         }
@@ -114,7 +108,7 @@ pub fn delta(
     // The key first, as a row is written.
     let mut row = toml::Table::new();
     let body = row_of(schema, kind, &set);
-    for k in &keys {
+    for k in keys {
         if let Some(v) = body.get(k) {
             row.insert(k.clone(), v.clone());
         }
@@ -132,7 +126,7 @@ pub fn delta(
 /// replace those below, and those it unsets are gone.
 #[must_use]
 pub fn over(
-    schema: &RowSchema,
+    schema: &Schema,
     kind: &str,
     below: Option<&toml::Table>,
     layer: &toml::Table,
@@ -149,7 +143,7 @@ pub fn over(
 
 /// The rows of `kind` in pack file `text` and the place of the one setting `item`.
 fn find(
-    schema: &RowSchema,
+    schema: &Schema,
     kind: &str,
     text: &str,
     item: &str,
@@ -170,7 +164,7 @@ fn find(
 /// # Errors
 /// Text that isn't TOML.
 pub fn row_in(
-    schema: &RowSchema,
+    schema: &Schema,
     kind: &str,
     text: &str,
     item: &str,
@@ -186,52 +180,15 @@ pub fn row_in(
 /// # Errors
 /// Text that isn't TOML.
 pub fn write_row(
-    schema: &RowSchema,
+    schema: &Schema,
     kind: &str,
     text: Option<&str>,
     item: &str,
     row: Option<&toml::Table>,
 ) -> Result<Option<String>, String> {
-    let text = text.unwrap_or_default();
-    let (_, at) = find(schema, kind, text, item)?;
-    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
-    let described = schema
-        .kinds
-        .get(kind)
-        .map(|k| &k.described)
-        .unwrap_or(&J::Null);
-    let mut empty = false;
-    match (at, row) {
-        (Some(i), Some(row)) => {
-            if let Some(t) = doc[kind]
-                .as_array_of_tables_mut()
-                .and_then(|a| a.get_mut(i))
-            {
-                update_row(t, row, described);
-            }
-        }
-        (None, Some(row)) => {
-            if doc.get(kind).is_none() {
-                doc[kind] = toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new());
-            }
-            let a = doc[kind]
-                .as_array_of_tables_mut()
-                .ok_or_else(|| format!("{kind} isn't a list of rows"))?;
-            a.push(new_row(row, described));
-        }
-        (Some(i), None) => {
-            if let Some(a) = doc[kind].as_array_of_tables_mut() {
-                a.remove(i);
-                empty = a.is_empty();
-            }
-        }
-        (None, None) => {}
-    }
-    if empty {
-        doc.remove(kind);
-    }
-    let out = doc.to_string();
-    Ok((!out.trim().is_empty()).then_some(out))
+    let mut rows = Rows::read(schema, text)?;
+    rows.set(kind, item, row)?;
+    Ok(rows.text())
 }
 
 /// Pack file `text` with item `item` taken away by its `[[remove]]` rows (`gone`), or no longer
@@ -240,77 +197,248 @@ pub fn write_row(
 /// # Errors
 /// Text that isn't TOML.
 pub fn write_removal(text: Option<&str>, item: &str, gone: bool) -> Result<Option<String>, String> {
-    let mut doc: toml_edit::DocumentMut = text
-        .unwrap_or_default()
-        .parse()
-        .map_err(|e| format!("{e}"))?;
-    let names = |t: &toml_edit::Table| -> Vec<String> {
-        let mut out: Vec<String> = t
-            .get("items")
-            .and_then(toml_edit::Item::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
-        out.extend(
-            t.get("item")
-                .and_then(toml_edit::Item::as_str)
-                .map(str::to_owned),
-        );
-        out
-    };
-    let held = doc
-        .get("remove")
-        .and_then(toml_edit::Item::as_array_of_tables)
-        .is_some_and(|a| a.iter().any(|t| names(t).iter().any(|n| n == item)));
-    if gone && !held {
-        if doc.get("remove").is_none() {
-            doc["remove"] = toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new());
+    let schema = Schema::default();
+    let mut rows = Rows::read(&schema, text)?;
+    rows.removal(item, gone, None);
+    Ok(rows.text())
+}
+
+/// A pack file being changed, each row found by the item it sets: many changes of one file cost
+/// one reading and one writing of it.
+#[derive(Clone, Debug)]
+pub struct Rows<'a> {
+    schema: &'a Schema,
+    doc: toml_edit::DocumentMut,
+    /// The rows as they were read, by kind.
+    read: toml::Table,
+    /// Where the row that sets each item is: its kind, and its place among the kind's rows.
+    at: HashMap<String, (String, usize)>,
+    /// How many rows of each kind there are, the ones taken away with them.
+    len: HashMap<String, usize>,
+    /// The rows taken away, by kind.
+    gone: BTreeMap<String, BTreeSet<usize>>,
+    /// The items the file takes away, as it was read.
+    removed: BTreeSet<String>,
+    /// Those it does no longer, and those it does now, in runs with one source each.
+    back: BTreeSet<String>,
+    taken: Vec<(Option<T>, Vec<String>)>,
+}
+
+impl<'a> Rows<'a> {
+    /// The rows of a pack file whose text is `text` (`None`, no file yet).
+    ///
+    /// # Errors
+    /// Text that isn't TOML.
+    pub fn read(schema: &'a Schema, text: Option<&str>) -> Result<Self, String> {
+        let text = text.unwrap_or_default();
+        let read: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
+        let mut out = Self {
+            schema,
+            doc: text.parse().map_err(|e| format!("{e}"))?,
+            read,
+            at: HashMap::new(),
+            len: HashMap::new(),
+            gone: BTreeMap::new(),
+            removed: BTreeSet::new(),
+            back: BTreeSet::new(),
+            taken: Vec::new(),
+        };
+        for (kind, rows) in &out.read {
+            let rows = rows.as_array().map(Vec::as_slice).unwrap_or_default();
+            if kind == "remove" {
+                for r in rows.iter().filter_map(T::as_table) {
+                    let many = r.get("items").and_then(T::as_array).into_iter().flatten();
+                    out.removed.extend(
+                        many.chain(r.get("item"))
+                            .filter_map(|i| i.as_str().map(str::to_owned)),
+                    );
+                }
+                continue;
+            }
+            out.len.insert(kind.clone(), rows.len());
+            for (n, r) in rows.iter().enumerate() {
+                if let Some(item) = r.as_table().and_then(|r| schema.item(kind, r).ok()) {
+                    // Of two rows that set one item, the first stands.
+                    out.at.entry(item.name).or_insert((kind.clone(), n));
+                }
+            }
         }
-        let mut t = toml_edit::Table::new();
-        t["item"] = toml_edit::value(item);
-        doc["remove"]
-            .as_array_of_tables_mut()
-            .ok_or("remove isn't a list of rows")?
-            .push(t);
-    } else if !gone && held {
-        if let Some(a) = doc["remove"].as_array_of_tables_mut() {
-            for t in a.iter_mut() {
-                if t.get("item").and_then(toml_edit::Item::as_str) == Some(item) {
-                    t.remove("item");
-                }
-                if let Some(items) = t.get_mut("items").and_then(toml_edit::Item::as_array_mut) {
-                    items.retain(|v| v.as_str() != Some(item));
-                }
+        Ok(out)
+    }
+
+    /// The vocabulary the file is read in.
+    #[must_use]
+    pub fn schema(&self) -> &'a Schema {
+        self.schema
+    }
+
+    /// The row that sets `item`, as the file was read.
+    #[must_use]
+    pub fn row(&self, item: &str) -> Option<&toml::Table> {
+        let (kind, n) = self.at.get(item)?;
+        self.read.get(kind)?.as_array()?.get(*n)?.as_table()
+    }
+
+    /// Whether the file, as it was read, takes `item` away.
+    #[must_use]
+    pub fn removes(&self, item: &str) -> bool {
+        self.removed.contains(item)
+    }
+
+    /// Make the row of `kind` that sets `item` `row`, or (`None`) take it away: what of it stays the
+    /// same is left as it is written, and so is its `prov` when `row` says none.
+    ///
+    /// # Errors
+    /// A file whose `kind` isn't a list of rows.
+    pub fn set(&mut self, kind: &str, item: &str, row: Option<&toml::Table>) -> Result<(), String> {
+        let at = self.at.get(item).filter(|(k, _)| k == kind).map(|a| a.1);
+        let described = self.schema.described(kind);
+        match (at, row) {
+            (Some(i), Some(row)) => {
+                let t = rows_of(&mut self.doc, kind)?.get_mut(i);
+                let t = t.ok_or_else(|| format!("the row of {item} isn't where it was read"))?;
+                update_row(t, row, described);
             }
-            a.retain(|t| {
-                t.get("item").is_some()
-                    || t.get("items")
-                        .and_then(toml_edit::Item::as_array)
-                        .is_some_and(|i| !i.is_empty())
-            });
-            if a.is_empty() {
-                doc.remove("remove");
+            (None, Some(row)) => {
+                rows_of(&mut self.doc, kind)?.push(new_row(row, described));
+                let len = self.len.entry(kind.to_owned()).or_default();
+                self.at.insert(item.to_owned(), (kind.to_owned(), *len));
+                *len += 1;
             }
+            (Some(i), None) => {
+                rows_of(&mut self.doc, kind)?;
+                self.gone.entry(kind.to_owned()).or_default().insert(i);
+                self.at.remove(item);
+            }
+            (None, None) => {}
+        }
+        Ok(())
+    }
+
+    /// Make the file take `item` away (`gone`), `prov` where that comes from, or not.
+    pub fn removal(&mut self, item: &str, gone: bool, prov: Option<&T>) {
+        if !gone {
+            self.back.insert(item.to_owned());
+            for (_, items) in &mut self.taken {
+                items.retain(|i| i != item);
+            }
+            return;
+        }
+        self.back.remove(item);
+        if self.removed.contains(item) || self.taken.iter().any(|t| t.1.iter().any(|i| i == item)) {
+            return;
+        }
+        // Items taken away for one reason are one row; without one, each is its own.
+        match self
+            .taken
+            .iter_mut()
+            .find(|(p, _)| p.is_some() && p.as_ref() == prov)
+        {
+            Some((_, items)) => items.push(item.to_owned()),
+            None => self.taken.push((prov.cloned(), vec![item.to_owned()])),
         }
     }
-    let out = doc.to_string();
-    Ok((!out.trim().is_empty()).then_some(out))
+
+    /// The file's text with its changes; `None` when it is left with nothing in it.
+    #[must_use]
+    pub fn text(mut self) -> Option<String> {
+        for (kind, gone) in &self.gone {
+            if let Some(a) = self.doc[kind].as_array_of_tables_mut() {
+                let mut at = 0..;
+                a.retain(|_| at.next().is_none_or(|i| !gone.contains(&i)));
+                if a.is_empty() {
+                    self.doc.remove(kind);
+                }
+            }
+        }
+        if self.back.iter().any(|i| self.removed.contains(i)) {
+            take_back(&mut self.doc, &self.back);
+        }
+        for (prov, items) in self.taken.iter().filter(|t| !t.1.is_empty()) {
+            if let Ok(a) = rows_of(&mut self.doc, "remove") {
+                a.push(removal_row(items, prov.as_ref()));
+            }
+        }
+        let out = self.doc.to_string();
+        (!out.trim().is_empty()).then_some(out)
+    }
+}
+
+/// The rows of `kind` in `doc`, none when it has none yet. Ones written as a list in line are
+/// written as rows from here on: only so can one be changed without the others.
+fn rows_of<'a>(
+    doc: &'a mut toml_edit::DocumentMut,
+    kind: &str,
+) -> Result<&'a mut toml_edit::ArrayOfTables, String> {
+    let rows = &mut doc[kind];
+    if rows.is_none() {
+        *rows = toml_edit::Item::ArrayOfTables(<_>::default());
+    }
+    if rows.is_value() {
+        match std::mem::take(rows).into_array_of_tables() {
+            Ok(all) => *rows = toml_edit::Item::ArrayOfTables(all),
+            Err(was) => *rows = was,
+        }
+    }
+    rows.as_array_of_tables_mut()
+        .ok_or_else(|| format!("{kind} isn't a list of rows"))
+}
+
+/// A `[[remove]]` row that takes `items` away.
+fn removal_row(items: &[String], prov: Option<&T>) -> toml_edit::Table {
+    let mut t = toml_edit::Table::new();
+    if let [one] = items {
+        t["item"] = toml_edit::value(one.as_str());
+    } else {
+        let mut list: toml_edit::Array = items.iter().map(String::as_str).collect();
+        if items.len() > 4 {
+            // One to a line, so a change of the list is a change of its own lines.
+            for v in list.iter_mut() {
+                v.decor_mut().set_prefix("\n  ");
+            }
+            list.set_trailing("\n");
+            list.set_trailing_comma(true);
+        }
+        t["items"] = toml_edit::value(list);
+    }
+    if let Some(p) = prov {
+        t["prov"] = toml_edit::Item::Value(value_of(p, None));
+    }
+    t
+}
+
+/// The `[[remove]]` rows of `doc` without the items `back`.
+fn take_back(doc: &mut toml_edit::DocumentMut, back: &BTreeSet<String>) {
+    let named = |v: Option<&str>| v.is_some_and(|i| back.contains(i));
+    let Ok(a) = rows_of(doc, "remove") else {
+        return;
+    };
+    for t in a.iter_mut() {
+        if named(t.get("item").and_then(toml_edit::Item::as_str)) {
+            t.remove("item");
+        }
+        if let Some(items) = t.get_mut("items").and_then(toml_edit::Item::as_array_mut) {
+            items.retain(|v| !named(v.as_str()));
+        }
+    }
+    a.retain(|t| {
+        t.get("item").is_some()
+            || t.get("items")
+                .and_then(toml_edit::Item::as_array)
+                .is_some_and(|i| !i.is_empty())
+    });
+    if a.is_empty() {
+        doc.remove("remove");
+    }
 }
 
 /// A new pack file of `rows`, each its kind and row, in order: what [`write_row`] writes of them
 /// one after another into no file, written at once.
 #[must_use]
-pub fn new_file(schema: &RowSchema, rows: &[(&str, &toml::Table)]) -> String {
+pub fn new_file(schema: &Schema, rows: &[(&str, &toml::Table)]) -> String {
     let mut doc = toml_edit::DocumentMut::new();
     for (kind, row) in rows {
-        let described = schema
-            .kinds
-            .get(*kind)
-            .map(|k| &k.described)
-            .unwrap_or(&J::Null);
+        let described = schema.described(kind);
         if doc.get(kind).is_none() {
             doc[*kind] = toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new());
         }
@@ -423,7 +551,8 @@ fn item_of(described: &J, k: &str, v: &T) -> toml_edit::Item {
             }
             toml_edit::Item::Table(out)
         }
-        (Part::List(l), T::Array(a)) if a.iter().all(T::is_table) => {
+        // An empty list of rows would be written as nothing: it is written as an empty list.
+        (Part::List(l), T::Array(a)) if !a.is_empty() && a.iter().all(T::is_table) => {
             let mut out = toml_edit::ArrayOfTables::new();
             for e in a.iter().filter_map(T::as_table) {
                 out.push(new_row(e, l));
@@ -511,14 +640,38 @@ fn update_row(t: &mut toml_edit::Table, row: &toml::Table, described: &J) {
     }
 }
 
-/// The file a new row of `kind` goes in, by its kind's file rule.
+/// The file a new row of `kind` goes in, by its kind's file rule. It is one of its pack's: what a
+/// row says may name a file, and never a way out of the pack's folder.
 ///
 /// # Errors
 /// A kind the schema doesn't know, or a row its rule can't name.
-pub fn file_of(schema: &RowSchema, kind: &str, row: &toml::Table) -> Result<String, String> {
+pub fn file_of(schema: &Schema, kind: &str, row: &toml::Table) -> Result<String, String> {
     let k = schema
-        .kinds
-        .get(kind)
+        .named(kind)
         .ok_or_else(|| format!("no kind of row is called {kind}"))?;
-    item_from(&k.file, row)
+    let file = item_from(&k.file, row)?;
+    match file.split('/').all(is_plain_name) {
+        true => Ok(file),
+        false => Err(format!("{file:?} can't be the name of a file")),
+    }
+}
+
+/// Whether `name` is a file's or a folder's own name on every system, and leads nowhere else.
+#[must_use]
+pub fn is_plain_name(name: &str) -> bool {
+    /// What Windows takes for a device, whatever ending it has.
+    const DEVICES: [&str; 6] = ["con", "prn", "aux", "nul", "conin$", "conout$"];
+    let stem = name.split('.').next().unwrap_or("").trim_end();
+    let stem = stem.to_ascii_lowercase();
+    let numbered = |of: &str| {
+        let n = stem.strip_prefix(of);
+        n.is_some_and(|n| n.chars().count() == 1 && !n.starts_with('0'))
+    };
+    let odd = |c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c);
+    !name.is_empty()
+        && !name.ends_with(['.', ' '])
+        && !name.contains(odd)
+        && !DEVICES.contains(&stem.as_str())
+        && !numbered("com")
+        && !numbered("lpt")
 }

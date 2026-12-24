@@ -1,0 +1,29 @@
+[package]
+name = "lyceum-annals"
+description = "The annals of a world: every row its base and dated patches hold, compiled once and kept in memory, so any item reads as it stood in any month, with its history, and a change is tried without writing a file."
+version = "0.3.9" # Lyceum's own version, shared by its crates (not the workspace's)
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+[dependencies]
+# The pack format shared by the world builders: a world's layers, its rows, and the rules they fold by.
+dereth-pack.workspace = true
+# Many files read, and many items folded, at once.
+rayon.workspace = true
+serde_json.workspace = true
+# Its rows written in the order they are read, as the server's rows writer writes them.
+toml = { workspace = true, features = ["preserve_order"] }
+# A pack file changed in place, its comments and layout kept.
+toml_edit.workspace = true
+# The file a change is sent as: a zip, read from bytes and written.
+zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "cpu"
+path = "tests/cpu/main.rs"
