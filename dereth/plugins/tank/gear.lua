@@ -497,7 +497,7 @@ local function try_equipping(E, style, ranked, equip)
 			if called and ok then used[it.id] = true end
 			if not E.active_run() or G.style() ~= style then return end
 			if called and ok then return it end
-			last, reason = it, tostring(called and why or ok)
+			last, reason = it, called and tostring(why) or E.plain_error(ok)
 			-- An unavailable action (such as dual wield on an early
 			-- world) cannot succeed by changing the item.
 			if not called then break end

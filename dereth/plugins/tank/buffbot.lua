@@ -316,7 +316,7 @@ local function ask(t)
 	local ok, why = pcall(chat.command, line)
 	E.trips.buffs(t, ok and "requested buffs" or "request failed", nil, not ok)
 	E.note(ok and "buffbot: asked %s for %s" or "buffbot: could not ask %s: %s", t.bot.name,
-		ok and t.request or tostring(why))
+		ok and t.request or E.plain_error(why))
 end
 
 -- One step of the trip: on the way, asking and waiting, or on the way back.

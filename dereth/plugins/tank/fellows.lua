@@ -326,7 +326,7 @@ function F.join(name)
 		return "Turn off Ignore Fellowship Requests before asking to join."
 	end
 	local ok, why = pcall(chat.command, "/t " .. name .. ", xp")
-	if not ok then return "Could not ask " .. name .. " to join: " .. tostring(why) end
+	if not ok then return "Could not ask " .. name .. " to join: " .. F.E.plain_error(why) end
 	if settings.fellowship_auto_accept_requests then
 		return "Sent xp to " .. name .. ". Automatically Accept Fellowship Requests is on for everyone."
 	end

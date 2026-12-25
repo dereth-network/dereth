@@ -350,9 +350,6 @@ function looting.take_from(corpse, c)
 					elseif hit.action == "read" then
 						table.insert(to_use, item)
 					end
-					if parts.engine.on_loot then
-						parts.engine.on_loot(item.name, hit.name)
-					end
 				else
 					local tries = (c.items[item.id] or 0) + 1
 					c.items[item.id] = tries
@@ -459,7 +456,7 @@ function looting.load_profile()
 				state.profile = profile
 				run.note("loot profile %s: %d rules", l, #profile:rules())
 			else
-				run.note("loot profile %s does not read: %s", l, tostring(profile))
+				run.note("loot profile %s does not read: %s", l, run.plain_error(profile))
 			end
 		end
 	end

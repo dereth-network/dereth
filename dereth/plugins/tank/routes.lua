@@ -400,7 +400,7 @@ function R.edit(E, verb, words)
 		end
 		local ok, why = pcall(files.save_data, "routes/" .. name, R.write(E.route()))
 		if not ok then
-			return "could not save " .. name .. ": " .. tostring(why)
+			return "could not save " .. name .. ": " .. E.plain_error(why)
 		end
 		-- Keep the live room graph for detours during this run.
 		E.set_route_name(name)

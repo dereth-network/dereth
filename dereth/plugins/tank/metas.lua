@@ -112,7 +112,7 @@ local function save_copy(dir, current, name, ext)
 	end
 	name = with_ext(name, ext)
 	local ok, why = pcall(files.save_data, dir .. "/" .. name, text)
-	return ok and ("saved " .. dir .. "/" .. name) or ("could not save " .. name .. ": " .. tostring(why))
+	return ok and ("saved " .. dir .. "/" .. name) or ("could not save " .. name .. ": " .. M.E.plain_error(why))
 end
 
 -- The folder a character's own settings profiles are kept in (VTank's [By char] profiles).
@@ -246,7 +246,7 @@ local function dump(what)
 		end
 		local name = "dumps/" .. what .. ".txt"
 		local ok, why = pcall(files.save_data, name, table.concat(lines, "\r\n") .. "\r\n")
-		say(ok and "%s: %d lines in %s" or "%s: could not save: %s", what, ok and #lines or tostring(why), name)
+		say(ok and "%s: %d lines in %s" or "%s: could not save: %s", what, ok and #lines or E.plain_error(why), name)
 		if E.on_files then
 			E.on_files()
 		end
@@ -310,7 +310,7 @@ function M.command(line)
 			if ok then
 				E.set_route(r, rest4)
 			else
-				E.note("meta: route %s does not read: %s", rest4, tostring(r))
+				E.note("meta: route %s does not read: %s", rest4, E.plain_error(r))
 			end
 		end
 	elseif verb == "nav" and sub == "clear" then
@@ -381,7 +381,7 @@ function M.command(line)
 			local ok, why = pcall(function()
 				return files.save_data(name, M.export())
 			end)
-			say(ok and "saved %s" or "could not save %s: %s", name, tostring(why))
+			say(ok and "saved %s" or "could not save %s: %s", name, ok or E.plain_error(why))
 			if E.on_files then
 				E.on_files()
 			end
@@ -558,7 +558,7 @@ function M.exec(text)
 	local ok, v = pcall(function()
 		return X.compile(text)(env)
 	end)
-	return ok and ("mexec: " .. show(v)) or ("mexec: error: " .. tostring(v))
+	return ok and ("mexec: " .. show(v)) or ("mexec: error: " .. M.E.plain_error(v))
 end
 
 -- VTank's /vt setmetastate: the meta into a state of its. Answers what was done.
@@ -608,12 +608,12 @@ function M.load(text, name)
 		ok, file = pcall(metalib.read_met, text)
 	end
 	if not ok then
-		return nil, tostring(file)
+		return nil, M.E.plain_error(file)
 	end
 	local m
 	ok, m = pcall(metalib.load_met, file, load_opts())
 	if not ok then
-		return nil, tostring(m)
+		return nil, M.E.plain_error(m)
 	end
 	M.meta, M.name, M.file = m, name, file
 	-- The editor starts afresh on the meta loaded.
@@ -654,12 +654,12 @@ function M.apply(file)
 	end
 	local ok, text = pcall(metalib.write_met, file)
 	if not ok then
-		return "the meta does not write: " .. tostring(text)
+		return "the meta does not write: " .. M.E.plain_error(text)
 	end
 	local m2
 	ok, m2 = pcall(metalib.load_met, file, load_opts())
 	if not ok then
-		return "the meta does not load: " .. tostring(m2)
+		return "the meta does not load: " .. M.E.plain_error(m2)
 	end
 	local m = M.meta
 	if m == nil then
@@ -686,7 +686,7 @@ function M.apply(file)
 	if #m2.unsupported > 0 then
 		M.E.note("meta %s: not carried: %s", name, table.concat(m2.unsupported, "; "))
 	end
-	return saved and ("saved metas/" .. name) or ("could not save metas/" .. name .. ": " .. tostring(why))
+	return saved and ("saved metas/" .. name) or ("could not save metas/" .. name .. ": " .. M.E.plain_error(why))
 end
 
 -- A new meta, `name` (a `.met` file in the data folder), with no rules: the macro's meta from now.
@@ -695,7 +695,7 @@ function M.new_meta(name)
 	local file = { rules = {} }
 	local ok, why = pcall(files.save_data, "metas/" .. name, metalib.write_met(file))
 	if not ok then
-		return "could not save metas/" .. name .. ": " .. tostring(why)
+		return "could not save metas/" .. name .. ": " .. M.E.plain_error(why)
 	end
 	S.set("Meta", name)
 	M.load(file, name)

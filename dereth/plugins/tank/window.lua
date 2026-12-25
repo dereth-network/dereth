@@ -1535,7 +1535,7 @@ function W.refresh(E)
 	win:get("plan").text = E.destination_error() or E.going() and ("Go to " .. E.going().name)
 		or E.state() == "Waiting for enemies" and E.route() and E.route().wait_reason
 		or (not E.running() or E.state() == "Mapping") and E.scan_status() or plan
-	win:get("state").text = E.going() and "Traveling" or E.state() .. (E.target() and (" " .. E.target().name) or "")
+	win:get("state").text = E.going() and "Traveling" or E.state() .. (E.target() and E.target().name and " " .. E.target().name or "")
 	win:get("vitals").text = E.vitals_text()
 	if not W.activity_open then return end
 	win:get("watch").value = monitor.watching() == true
@@ -1550,7 +1550,8 @@ function W.refresh(E)
 	local rows = {}
 	for i = math.max(1, #E.log() - 99), #E.log() do
 		local time, line = string.match(E.log()[i], "^%s*(%S+)%s(.*)$")
-		table.insert(rows, { time or "", line or E.log()[i] })
+		-- An error's trace has lines of its own; a row shows the first, and `/tank log` all of them.
+		table.insert(rows, { time or "", string.match(line or E.log()[i], "^[^\r\n]*") })
 	end
 	win:get("log").rows = rows
 end

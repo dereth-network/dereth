@@ -555,7 +555,7 @@ local function loop()
 		legs.set_rolling(false)
 		local ok, err = xpcall(tick, where)
 		if not ok then
-			run.note("error: %s", tostring(err))
+			run.note("error: %s", run.plain_error(err))
 			task.sleep(AFTER_ERROR)
 		end
 		task.sleep(legs.rolling() and 0 or BETWEEN)
@@ -592,7 +592,7 @@ local function set_out(errand)
 	buffs.want_settings()
 	local read, known = pcall(spells.refresh, true)
 	if not read then
-		run.note("could not read the spell book: %s", tostring(known))
+		run.note("could not read the spell book: %s", run.plain_error(known))
 	elseif known > 0 then
 		run.note("%d spells known", known)
 	end
@@ -601,7 +601,7 @@ local function set_out(errand)
 		if run.active() then
 			local armed, err = pcall(arms.arm)
 			if not armed then
-				run.note("could not arm: %s", tostring(err))
+				run.note("could not arm: %s", run.plain_error(err))
 			end
 		end
 		go_to_route()
@@ -799,6 +799,7 @@ E.logging = run.logging
 E.logk = run.log_as
 E.note = run.note
 E.paused = run.paused
+E.plain_error = run.plain_error
 E.running = run.running
 E.save_log = run.save_log
 E.set_state = run.set_state

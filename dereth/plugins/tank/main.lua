@@ -147,7 +147,7 @@ local function load_meta(name, late)
 	this.task = task.spawn(function()
 		local ok, m, why = pcall(metas.load, text, name)
 		if not ok then
-			m, why = nil, m
+			m, why = nil, E.plain_error(m)
 		end
 		if loading == this then
 			loading = nil
@@ -366,7 +366,7 @@ local function map_dungeon(run_after)
 		elseif not ok or not r then
 			E.set_scan_status(why or "Could not read this dungeon.")
 			E.set_destination_error(E.scan_status())
-			if not ok then E.note("Dungeon scan: %s", tostring(r)) end
+			if not ok then E.note("Dungeon scan: %s", E.plain_error(r)) end
 		else
 			E.set_route_name(string.format("Patrol %04X", block))
 			E.set_route_edited(true)
@@ -960,7 +960,7 @@ local function import_settings(name)
 	end
 	local ok, line = pcall(profile.import, text)
 	E.load_files()
-	return ok and line or ("could not read " .. name .. ": " .. tostring(line))
+	return ok and line or ("could not read " .. name .. ": " .. E.plain_error(line))
 end
 
 -- Save the settings, the monster list, the items, consumables and buffs as a VTank settings
@@ -974,7 +974,7 @@ local function export_settings(name, tell)
 		local ok, why = pcall(function()
 			return files.save_data(name, profile.export())
 		end)
-		tell(ok and ("Saved " .. name .. ".") or ("Could not save " .. name .. ": " .. tostring(why)))
+		tell(ok and ("Saved " .. name .. ".") or ("Could not save " .. name .. ": " .. E.plain_error(why)))
 		window.build(E)
 		refresh()
 	end)
@@ -1416,7 +1416,7 @@ local function tank_command(args, words)
 	elseif w == "status" or w == nil then
 		if w == nil then open_window("main") end
 		chat.print(string.format("[Tank] %s%s%s. %s", not E.running() and E.scan_status() or E.state(),
-			E.why_paused() and (" (" .. E.why_paused() .. ")") or E.target() and (" on " .. E.target().name) or "",
+			E.why_paused() and (" (" .. E.why_paused() .. ")") or E.target() and E.target().name and (" on " .. E.target().name) or "",
 			metas.meta and (", meta " .. tostring(metas.name) .. " in " .. tostring(metas.meta.state)) or "", E.tally_text()))
 	elseif w == "traps" then
 		chat.print("[Tank] " .. patrol.traps.command(E, patrol.block(game.player.position), words[2]))

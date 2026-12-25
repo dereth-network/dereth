@@ -150,7 +150,7 @@ function track.load()
 				route, why = walkable(route)
 			end
 			if not ok then
-				run.note("route %s does not read: %s", r, tostring(route))
+				run.note("route %s does not read: %s", r, run.plain_error(route))
 			elseif why ~= nil then
 				run.note("route %s: %s", r, why)
 			else

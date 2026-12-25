@@ -149,8 +149,7 @@ function journey.travel(where, why, active, arrived)
 			recalling = false
 			local sent, path = pcall(nav.path_to, places.in_dungeon(where), opts)
 			if not sent then
-				local reason = tostring(path):match("^[^\r\n]*")
-				return false, (reason:gsub("^runtime error: ", ""))
+				return false, run.error_words(path)
 			end
 			if not arrived and not healing then return pawait(path) end
 			local hurt, heading = false, state.hunt
@@ -419,7 +418,7 @@ function journey.map_dungeon(here, block, replacing)
 			if replacing then track.set_done(true) end
 			state.destination_error = (why or "Dungeon data unavailable.") .. " Hunting here."
 			run.note("patrol: %s", state.destination_error)
-			if not ok then run.note("Dungeon scan: %s", tostring(route)) end
+			if not ok then run.note("Dungeon scan: %s", run.plain_error(route)) end
 		end
 	end)
 end

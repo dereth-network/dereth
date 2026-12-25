@@ -6413,11 +6413,106 @@ fn dual_wield_pauses_without_replacing_the_primary_weapon_on_an_early_world() {
         run.sent()
     );
     assert!(
-        logged(&run, "paused: could not dual wield"),
+        logged(
+            &run,
+            "paused: could not dual wield Sword (dual wield is unavailable in this era)"
+        ),
         "{:?}",
         run.console(TANK)
     );
+    let window = run.ui_dump();
+    assert!(
+        window.contains("Paused • could not dual wield Sword (dual wield is unavailable"),
+        "{window}"
+    );
+    assert!(!window.contains("stack traceback"), "{window}");
+    // The whole error is kept in the log, out of the chat window.
+    let chat = run.printed();
+    assert!(
+        !chat
+            .iter()
+            .any(|s| s.contains("runtime error") || s.contains("stack traceback")),
+        "{chat:#?}"
+    );
+    run.type_line("/tank log 300");
+    run.advance(1.0);
+    let log = run.printed();
+    assert!(log.iter().any(|s| s.contains("runtime error")), "{log:#?}");
+    assert!(
+        log.iter().any(|s| s.contains("stack traceback")),
+        "{log:#?}"
+    );
+    // The activity window has a row for it, of one line.
+    run.click(TANK, "main.activity");
+    run.advance(1.0);
+    let window = run.ui_dump();
+    assert!(window.contains("error: runtime error"), "{window}");
+    assert!(!window.contains("stack traceback"), "{window}");
     assert!(!run.sent().iter().any(|x| x.starts_with("melee_attack")));
+}
+
+/// Behaviour: plugins.samples.the-tank-answers-vtanks-meta-and-profile-commands
+#[test]
+fn a_command_that_fails_tells_the_player_a_plain_reason() {
+    for (command, answer) in [
+        ("/tank route save ../x", "could not save ../x.nav: "),
+        ("/tank vt mexec nosuchthing[1]", "mexec: error: "),
+        ("/tank vt settings save ../x", "could not save ../x.usd: "),
+    ] {
+        let (mut run, _) = tank(Vec::new());
+        run.type_line("/tank route new once");
+        run.type_line("/tank route add");
+        run.type_line(command);
+        run.advance(3.0);
+        let printed = run.printed();
+        assert!(
+            printed.iter().any(|s| s
+                .to_lowercase()
+                .split_once(answer)
+                .is_some_and(|(_, why)| !why.is_empty())),
+            "{command}: {printed:#?}"
+        );
+        assert!(
+            !printed
+                .iter()
+                .any(|s| s.contains("runtime error") || s.contains("stack traceback")),
+            "{command}: {printed:#?}"
+        );
+    }
+}
+
+/// Behaviour: plugins.samples.the-tanks-window-sets-every-setting-edits-the-monster-list-and-hunts
+#[test]
+fn a_target_with_no_name_leaves_the_window_and_the_status_line_working() {
+    let mut package = read_package(&samples().join("tank"));
+    package
+        .files
+        .get_mut("main.lua")
+        .unwrap()
+        .extend_from_slice(
+            br#"
+commands.add("nameless", "", function()
+    E.set_target({ id = 0x80000999 })
+    window.refresh(E)
+    print("window refreshed")
+end)
+"#,
+        );
+    let mut run = PluginRun::new();
+    run.load(package);
+    run.scripted_world("Tester", Vec::new());
+    run.advance(0.5);
+    run.type_line("/nameless");
+    run.type_line("/tank status");
+    run.advance(1.0);
+    let log = run.console(TANK);
+    assert!(log.iter().any(|s| s == "window refreshed"), "{log:?}");
+    assert!(!logged(&run, "concatenate"), "{log:?}");
+    let printed = run.printed();
+    assert!(
+        printed.iter().any(|s| s.contains("[Tank] Stopped")),
+        "{printed:#?}"
+    );
 }
 
 /// Behaviour: plugins.samples.the-tank-travels-to-its-hunting-place-and-hunts-there

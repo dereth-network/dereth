@@ -121,6 +121,17 @@ function run.logging(kind)
 	return not S.listed("LogOff", kind)
 end
 
+-- A line kept in the log, for the window, `/tank log` and the character. Answers it as kept.
+local function keep(text)
+	local line = string.format("%7.1f %s", os.clock() - (state.tally.started or 0), text)
+	table.insert(state.log, line)
+	while #state.log > SHOWN_LINES do
+		table.remove(state.log, 1)
+	end
+	table.insert(state.unsaved, line)
+	return line
+end
+
 local function write(fmt, ...)
 	-- A missing name (an item not yet described, a rule with none) prints as "?", not an error.
 	local args = table.pack(...)
@@ -133,13 +144,8 @@ local function write(fmt, ...)
 	if not ok then
 		text = fmt
 	end
-	local line = string.format("%7.1f %s", os.clock() - (state.tally.started or 0), text)
-	table.insert(state.log, line)
-	while #state.log > SHOWN_LINES do
-		table.remove(state.log, 1)
-	end
+	local line = keep(text)
 	print(line)
-	table.insert(state.unsaved, line)
 	if run.on_note then
 		run.on_note(line)
 	end
@@ -156,6 +162,20 @@ end
 -- the console.
 function run.note(fmt, ...)
 	run.log_as("Misc", fmt, ...)
+end
+
+-- An error's own words: its first line, without the place in the code it came from.
+function run.error_words(err)
+	local line = string.gsub(string.match(tostring(err), "^[^\r\n]*"), "^runtime error: ", "")
+	return (string.gsub(line, "^[%w_%.]+:%d+: ", ""))
+end
+
+-- An error caught, in words for the player. The whole of it, with where it came from, is kept in the
+-- log and not printed: what a plugin prints is in the chat window.
+function run.plain_error(err)
+	local words = run.error_words(err)
+	if words ~= tostring(err) and run.logging("Misc") then keep("error: " .. tostring(err)) end
+	return words
 end
 
 function run.set_state(s)
