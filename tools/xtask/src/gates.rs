@@ -444,8 +444,6 @@ fn serialised_gpu_split(krate: &str) -> Option<(&'static [&'static str], &'stati
         "dereth-client" => Some((&["--lib", "--bins"], &["cpu", "dat", "gpu"])),
         "lyceum-editor" => Some((&["--lib", "--bins"], &["cpu", "gpu"])),
         "dereth-render" => Some((&["--lib", "--examples"], &["cpu", "gpu"])),
-        // No `gpu` binary: split so its `dat` binary can be sharded like the client's.
-        "dereth-testkit" => Some((&["--lib"], &["cpu", "dat"])),
         _ => None,
     }
 }
@@ -453,27 +451,15 @@ fn serialised_gpu_split(krate: &str) -> Option<(&'static [&'static str], &'stati
 /// **The tier binaries this gate runs as N sharded processes rather than one serial one**, and
 /// nothing else in the table is sharded.
 ///
-/// `dereth-client`'s `dat` binary is the one gate invocation that runs `--test-threads=1` for a
-/// reason that is not about a device: its heap corruption (see [`test_invocations`]) is a
-/// within-process race, so the cap is on threads *inside one process*. A second process shares no
-/// heap, so the same 1,288 tests run in N single-threaded processes over disjoint module slices at
-/// the same risk and a quarter of the wall clock. The sweep's sharded runner (`cargo xtask sweep
-/// --shard-binary`, [`crate::sweep::shard_binary`]) owns the deal, the crash detection and the
-/// merge; this table only says which binaries get it.
-///
-/// `dereth-client`'s `gpu` binary is sharded the same way. Its `--test-threads=1` is the device
-/// lock in `dereth/client/tests/gpu/common/gpu.rs`, which is one lock *per process*: each shard opens its own
-/// device, and a driver serves several processes' devices at once. The runner picks the process
-/// count from the host's cores (`DERETH_TEST_SHARDS` overrides it) and deals modules by their
-/// recorded time. `dereth-render`'s `gpu` binary is a handful of tests and stays one process.
-///
-/// `dereth-testkit`'s `dat` binary is sharded the same way: its scenarios share the client's dat
-/// reading, and with it the same within-process heap defect.
-const SHARDED_TIERS: &[(&str, &str)] = &[
-    ("dereth-client", "dat"),
-    ("dereth-client", "gpu"),
-    ("dereth-testkit", "dat"),
-];
+/// `dereth-client`'s `gpu` binary runs `--test-threads=1` for the device lock in
+/// `dereth/client/tests/gpu/common/gpu.rs`, which is one lock *per process*: each shard opens its own
+/// device, and a driver serves several processes' devices at once. So the same tests run in N
+/// single-threaded processes over disjoint module slices. The sweep's sharded runner (`cargo xtask
+/// sweep --shard-binary`, [`crate::sweep::shard_binary`]) owns the deal, the crash detection and the
+/// merge; it picks the process count from the host's cores (`DERETH_TEST_SHARDS` overrides it) and
+/// deals modules by their recorded time. `dereth-render`'s `gpu` binary is a handful of tests and
+/// stays one process.
+const SHARDED_TIERS: &[(&str, &str)] = &[("dereth-client", "gpu")];
 
 /// How a gate runs the binaries that must not run their tests in parallel with themselves.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -599,19 +585,6 @@ fn test_invocations(
                 }
                 let mut call = argv(krate, features, &["--test", binary]);
                 if *binary == "gpu" {
-                    call.push("--".into());
-                    call.push("--test-threads=1".into());
-                } else if *binary == "dat"
-                    && (krate == "dereth-client" || krate == "dereth-testkit")
-                {
-                    // dereth-client's `dat` binary fail-fasts with STATUS_HEAP_CORRUPTION
-                    // (0xC0000374) at libtest's default thread count (32 on the reference machine)
-                    // and still crashed two runs in three at eight threads under load, so the cap
-                    // is serial until the defect (candidate: the per-call WinRT `Calendar`
-                    // activation) is found and re-measured.
-                    //
-                    // This arm is what `--serial` selects. The default is the sharded form above:
-                    // same one thread per process, N processes.
                     call.push("--".into());
                     call.push("--test-threads=1".into());
                 }
@@ -1219,16 +1192,16 @@ mod tests {
                 "test --profile test-release -p dereth-client --features retail-dats,vulkan --lib --bins",
                 "test --profile test-release -p dereth-client --features retail-dats,vulkan --doc",
                 "test --profile test-release -p dereth-client --features retail-dats,vulkan --test cpu",
-                "test --profile test-release -p dereth-client --features retail-dats,vulkan --test dat -- --test-threads=1",
+                "test --profile test-release -p dereth-client --features retail-dats,vulkan --test dat",
                 "test --profile test-release -p dereth-client --features retail-dats,vulkan --test gpu -- --test-threads=1",
             ],
-            "lib + bins, doc tests and one invocation per tier; `gpu` and dereth-client's `dat` are serialised (R-flake)"
+            "lib + bins, doc tests and one invocation per tier; `gpu` alone is serialised"
         );
         for call in &calls {
             assert_eq!(
                 call.contains("--test-threads=1"),
-                call.contains("--test gpu") || call.contains("-p dereth-client --features retail-dats,vulkan --test dat"),
-                "{call}: the flag belongs to the gpu binaries and to dereth-client's dat binary (R-flake), and to nothing else"
+                call.contains("--test gpu"),
+                "{call}: the flag belongs to the gpu binaries, and to nothing else"
             );
         }
         let render = rendered("dereth-render", "retail-dats,vulkan", Threads::Serial);
@@ -1336,19 +1309,12 @@ mod tests {
             .collect();
         assert_eq!(
             differing,
-            vec![
-                (
-                    &"xtask sweep --shard-binary dereth-client:dat".to_owned(),
-                    &"test --profile test-release -p dereth-client --features retail-dats,vulkan --test dat -- --test-threads=1"
-                        .to_owned()
-                ),
-                (
-                    &"xtask sweep --shard-binary dereth-client:gpu".to_owned(),
-                    &"test --profile test-release -p dereth-client --features retail-dats,vulkan --test gpu -- --test-threads=1"
-                        .to_owned()
-                ),
-            ],
-            "exactly the two serialised client binaries may differ between the two forms"
+            vec![(
+                &"xtask sweep --shard-binary dereth-client:gpu".to_owned(),
+                &"test --profile test-release -p dereth-client --features retail-dats,vulkan --test gpu -- --test-threads=1"
+                    .to_owned()
+            )],
+            "exactly the serialised client binary may differ between the two forms"
         );
         assert!(
             rendered("dereth-render", "retail-dats,vulkan", Threads::Sharded)

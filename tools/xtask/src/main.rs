@@ -96,7 +96,7 @@ When to run what (client and server alike, both games):
   ci tier1                  with the retail data: every crate's data tiers and the server's
                             real-content tier. Needs the dats (DERETH_TEST_DAT_DIR), world.pack
                             (EMPYREAN_TEST_WORLD_PACK) and ACE's world dump (EMPYREAN_WORLD_SQL, or
-                            `empyrean-import fetch` once). --serial: the unsharded client dat tier.
+                            `empyrean-import fetch` once).
                             Then Asheron's Call 2's: its crates' tests that read nothing and its
                             data tiers (gates auberean-dat, auberean-script, auberean-corpus,
                             auberean-live), which need its data files and capture index
@@ -474,7 +474,7 @@ fn main() {
 
 /// `--serial` on any command that runs a gate.
 ///
-/// The default is the sharded form: `dereth-client`'s `dat` and `gpu` binaries run as N single-threaded
+/// The default is the sharded form: `dereth-client`'s `gpu` binary runs as N single-threaded
 /// processes over disjoint module slices rather than as one. `--serial` is the unsharded form, the
 /// one a sharded run must be equivalent to -- so it stays reachable as the reference.
 fn threads(args: &[String]) -> gates::Threads {

@@ -1,17 +1,13 @@
 //! Running one tier binary as N single-threaded processes over disjoint slices of its modules.
 //!
-//! **Why N processes and not N threads, and why here rather than in the test binary.** The client
-//! `dat` binary fail-fasts with heap corruption (`STATUS_HEAP_CORRUPTION`) at libtest's default
-//! thread count and has never finished a default-threaded run. The defect is a within-process
-//! race: calibration measured twelve clean runs at 1, 2, 4 and 8 threads and five crashes in seven
-//! at 32. The interim gate is therefore `--test-threads=1`, which costs 20 to 40 minutes for one
-//! `dat` run.
+//! **Why N processes and not N threads.** `dereth-client`'s `gpu` tests take turns on one graphics
+//! device, which one lock per process gives out, so threads inside a process only wait for each
+//! other. A second process opens a device of its own: N copies of the same binary, each
+//! `--test-threads=1`, each handed a disjoint slice of the module list as positional filters.
 //!
-//! **A second process shares no heap.** So the concurrency comes back at the process boundary: N
-//! copies of the same binary, each `--test-threads=1`, each handed a disjoint slice of the module
-//! list as positional filters. Nothing inside any one process is more parallel than the serial
-//! gate it replaces, so the race is not reintroduced; the only thing that grows is how many
-//! single-threaded processes the machine runs at once.
+//! The two `dat` binaries run on every thread when a gate runs them whole. A sweep still shards
+//! them, because it reports a verdict and a time for every module, which only a one-threaded run's
+//! output gives, and N processes are quicker than starting the binary once for each module.
 //!
 //! **The honesty requirement is sharper here.** A shard that dies emits no `test result:` line,
 //! so a merge that only summed result lines would report the surviving shards' totals and read as
@@ -20,9 +16,8 @@
 //! diagnostic evidence, the slice is re-run alone before being reported, and its modules are
 //! handed back as NO RESULT rather than dropped.
 //!
-//! Two crashes occurred with three `dat` binaries running on one host at once, so N is also capped
-//! by memory: a `dat` process peaks around 2.3 GB, and an N whose peak would pass 60% of physical
-//! RAM comes down and says so.
+//! N is also capped by memory: a `dat` process peaks around 2.3 GB, and an N whose peak would pass
+//! 60% of physical RAM comes down and says so.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
@@ -70,9 +65,8 @@ pub enum Default {
     Auto,
 }
 
-/// The `(package, tier)` binaries that run `--test-threads=1`, and how many processes each is
-/// split across by default, measured on the reference host against the serial run of the same
-/// tree.
+/// The `(package, tier)` binaries a sweep splits, and across how many processes by default,
+/// measured on the reference host against the serial run of the same tree.
 ///
 /// `dereth-client`'s `gpu` binary is automatic: its `--test-threads=1` is a device lock inside one
 /// process, and separate processes each open their own device, which every driver supports.

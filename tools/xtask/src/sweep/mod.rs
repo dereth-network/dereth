@@ -32,10 +32,10 @@
 //! Every target builds and runs in the `test-release` profile, as the rest of `cargo xtask` does;
 //! `--debug` selects the dev profile, for investigating one failure.
 //!
-//! **Sharding.** The serialised tier binaries -- `dereth-client`'s and `dereth-testkit`'s `dat` (a
-//! heap defect) and `dereth-client`'s `gpu` (a device lock inside one process) -- run their tests
-//! one at a time. They are run as N single-threaded processes over disjoint module slices, which is
-//! the same one thread per process and a fraction of the wall clock (see [`shard`]). `--shards N`
+//! **Sharding.** `dereth-client`'s `gpu` binary (a device lock inside one process) and the two big
+//! `dat` binaries, `dereth-client`'s and `dereth-testkit`'s, are run as N single-threaded processes
+//! over disjoint module slices, which times every module and takes a fraction of the wall clock
+//! of one process (see [`shard`]). `--shards N`
 //! or `DERETH_TEST_SHARDS=N` sets N, `--serial` forces the one-process form, and every shard's exit
 //! code is checked. Every sharded run times each test from libtest's output and writes
 //! `sweep/timings/<pkg>-<tier>.tsv` and the shard logs under `sweep/` in cargo's target
@@ -817,10 +817,8 @@ fn run_one(ws: &Path, pick: &Pick, env: &[(String, String)], profile: Profile) -
         }
         (Some(s), None) => args.extend(["--test".into(), s.to_owned()]),
     }
-    // Device-holding suites run serially: one heap-corrupted at the default thread count and
-    // emitted no result line. The client dat binary heap-corrupts at the default thread count and
-    // at eight under load, so its modules run serially too until the defect is found.
-    if Registry::touches_gpu(ws, pick) || (pkg == "dereth-client" && tier == Some("dat")) {
+    // Device-holding suites run serially: one lock in the process gives out the device.
+    if Registry::touches_gpu(ws, pick) {
         args.extend(["--".into(), "--test-threads=1".into()]);
     }
     let t0 = Instant::now();
@@ -1076,7 +1074,7 @@ usage: cargo xtask sweep [SUITE...] [options]
   --min-free-gb GB      stop if the drive falls below this (default 6): a full disk makes the
                         linker fail and cargo emit no result line, indistinguishable from a red
   --debug               the unoptimised dev profile instead of test-release
-  --shards N            run each serialised tier binary as N single-threaded processes (default:
+  --shards N            run each sharded tier binary as N single-threaded processes (default:
                         DERETH_TEST_SHARDS, else 4 for the two dat binaries and half the logical
                         cores, at most 8, for dereth-client's gpu binary; capped by the module count
                         and by 60% of physical RAM)
@@ -1341,7 +1339,7 @@ fn run_sweep(a: &Args, opts: &ShardOpts, out: &mut Out) -> i32 {
         ));
     }
 
-    // The sharded binaries: a serialised tier binary's modules are pulled out of the per-target
+    // The sharded binaries: such a binary's modules are pulled out of the per-target
     // loop and run as N single-threaded processes over disjoint slices. The rows come back in the
     // per-target shape, so everything below -- the red list's decision, the TSV, the NO-RESULT
     // arithmetic, the verdict -- is the same code on the same numbers, and `--serial` puts every
