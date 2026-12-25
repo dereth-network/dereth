@@ -10,6 +10,8 @@ section, dated, and opens a new empty one in the same commit as the version.
 
 ## Unreleased
 
+- Undoing a world update now puts its data files back too.
+
 ## 0.5.23 (2026-12-24)
 
 ## 0.5.22 (2026-12-21)

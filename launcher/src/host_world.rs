@@ -208,6 +208,11 @@ pub struct Record {
     pub pending: Option<Offer>,
     /// What it served before its last update, which Undo puts back.
     pub undo: Option<Served>,
+    /// The data files it played before its last update, where that changed them: Undo puts them
+    /// back too.
+    pub undo_files: Option<DataFiles>,
+    /// Its last update left the world database as it was, so Undo does too.
+    pub undo_keeps_pack: bool,
     /// A release whose update was undone, canceled or did not go in: it is not taken by itself
     /// again.
     pub skipped: Option<String>,
@@ -227,6 +232,60 @@ pub struct Record {
     /// For a Yalain world: the release folders its follow fetched into the cache, which are
     /// removed once no hosted world serves them or can go back to them.
     pub cached: Vec<PathBuf>,
+}
+
+/// The data files a world's configuration plays: its month's restore, when it has one, and the
+/// folder of the files under it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DataFiles {
+    pub overlay: Option<String>,
+    pub dats: Option<String>,
+}
+
+impl DataFiles {
+    /// Those the configuration `doc` plays.
+    fn of(doc: &toml_edit::DocumentMut) -> Self {
+        let read = |table: &str, key: &str| {
+            let value = doc.get(table)?.get(key)?.as_str()?;
+            Some(value.to_owned())
+        };
+        Self {
+            overlay: read("dat_overlay", "path"),
+            dats: read("server", "dat_files_directory"),
+        }
+    }
+
+    /// The configuration `text` of the world in `dir`, playing these.
+    ///
+    /// # Errors
+    /// A configuration that doesn't read, or a restore that is gone.
+    fn put_back(&self, text: &str, dir: &Path) -> Result<String, String> {
+        let mut doc = parsed(text)?;
+        if self.overlay.as_ref().is_some_and(|o| !dir.join(o).is_dir()) {
+            return Err("The data files it played before are gone.".into());
+        }
+        for (table, key, value) in [
+            ("dat_overlay", "path", &self.overlay),
+            ("server", "dat_files_directory", &self.dats),
+        ] {
+            if let Some(value) = value {
+                doc[table][key] = toml_edit::value(value);
+            } else if let Some(t) = doc
+                .get_mut(table)
+                .and_then(toml_edit::Item::as_table_like_mut)
+            {
+                t.remove(key);
+            }
+        }
+        Ok(doc.to_string())
+    }
+}
+
+/// The world configuration `text`, to change.
+fn parsed(text: &str) -> Result<toml_edit::DocumentMut, String> {
+    text.parse()
+        .map_err(|e: toml_edit::TomlError| e.to_string())
 }
 
 /// A world's own world database, kept beside the one it moved to: what it was, in words, and what
@@ -1387,6 +1446,13 @@ pub fn apply_pending_with(dir: &Path, land: Option<&LandBuilder>) -> Result<(), 
                 ));
             }
         }
+        // The month: the world plays its restore over the base pair, or the base pair alone.
+        let month = if offer.restore_changed {
+            let before = DataFiles::of(&parsed(&text)?);
+            Some((before, with_restore(&text, offer.restore.as_ref())?))
+        } else {
+            None
+        };
         if !offer.land_only {
             let pack = crate::host_publication::pack_path(dir);
             let kept = beside(&pack, ".previous");
@@ -1402,24 +1468,37 @@ pub fn apply_pending_with(dir: &Path, land: Option<&LandBuilder>) -> Result<(), 
             // The world database is no ACE release's now.
             let _ = std::fs::remove_file(host_config::base_record(&pack));
         }
-        // The month: the world plays its restore over the base pair, or the base pair alone.
-        if offer.restore_changed {
-            let config = dir.join("empyrean.toml");
-            let next = with_restore(&text, offer.restore.as_ref())?;
-            std::fs::write(&config, next).map_err(|e| format!("{}: {e}", config.display()))?;
+        let Some((before, next)) = month else {
+            return Ok(None);
+        };
+        let config = dir.join("empyrean.toml");
+        if let Err(error) = std::fs::write(&config, next) {
+            if !offer.land_only {
+                previous_pack_back(dir)?;
+            }
+            return Err(format!("{}: {error}", config.display()));
         }
-        Ok(())
+        Ok(Some(before))
     })();
     match result {
-        Ok(()) => {
-            r.undo = if offer.land_only {
-                r.undo.take()
-            } else {
+        Ok(before) => {
+            if !offer.land_only {
                 // The world database a move replaced is gone now: Undo puts back this one.
                 r.moved_from = None;
-                r.served.take()
-            };
+            }
             r.message = Some(format!("Updated the world to {name} {}.", offer.to.release));
+            // A land is built over the one before it, so an update that only brings one has no
+            // Undo, and the update before it keeps its own.
+            if offer.land_only && before.is_none() {
+                r.message = Some(format!(
+                    "Updated the world to {name} {}. A new land can't be undone.",
+                    offer.to.release
+                ));
+            } else {
+                r.undo = r.served.take();
+                r.undo_files = before;
+                r.undo_keeps_pack = offer.land_only;
+            }
             r.notes = offer.notes;
             r.served = Some(offer.to);
             save(dir, &r)
@@ -1449,9 +1528,7 @@ pub fn with_restore(
     text: &str,
     built: Option<&crate::release_restore::Built>,
 ) -> Result<String, String> {
-    let mut doc = text
-        .parse::<toml_edit::DocumentMut>()
-        .map_err(|e| e.to_string())?;
+    let mut doc = parsed(text)?;
     match built {
         Some(b) => {
             doc["dat_overlay"]["path"] = toml_edit::value(b.folder.to_string_lossy().as_ref());
@@ -1470,11 +1547,12 @@ pub fn with_restore(
     Ok(doc.to_string())
 }
 
-/// Undo the stopped world in `dir`'s last world update: the world database it played before
-/// takes its place back, and that release isn't taken by itself again. What it serves now.
+/// Undo the stopped world in `dir`'s last world update: the world database and the data files it
+/// played before take their place back, and that release isn't taken by itself again. A world that
+/// has come to play data files of its own since keeps those. What it serves now.
 ///
 /// # Errors
-/// No update to undo, or a world database that won't move.
+/// No update to undo, a world database that won't move, or data files that are gone.
 pub fn rollback(dir: &Path) -> Result<String, String> {
     if is_yalain(dir) {
         return host_yalain_world::rollback(dir);
@@ -1487,6 +1565,41 @@ pub fn rollback(dir: &Path) -> Result<String, String> {
         }
     }
     let was = r.undo.clone().ok_or("There is no world update to undo.")?;
+    let config = dir.join("empyrean.toml");
+    let text = std::fs::read_to_string(&config).map_err(|e| e.to_string())?;
+    let next = match &r.undo_files {
+        Some(files) if hold_of(&text, dir).is_none() => Some(files.put_back(&text, dir)?),
+        _ => None,
+    };
+    let write = |text: &str| {
+        std::fs::write(&config, text).map_err(|e| format!("{}: {e}", config.display()))
+    };
+    if let Some(next) = &next {
+        write(next)?;
+    }
+    if !r.undo_keeps_pack {
+        if let Err(error) = previous_pack_back(dir) {
+            if next.is_some() {
+                write(&text)?;
+            }
+            return Err(error);
+        }
+    }
+    r.skipped = r.served.as_ref().map(|s| s.release.clone());
+    r.served = Some(was.clone());
+    r.undo = None;
+    r.undo_files = None;
+    r.undo_keeps_pack = false;
+    r.pending = None;
+    r.notes = String::new();
+    r.message = Some(format!("Back on {}.", was.release));
+    let _ = std::fs::remove_file(dir.join(CANDIDATE));
+    save(dir, &r)?;
+    Ok(was.release)
+}
+
+/// Put the world database kept beside the one the world in `dir` plays back in its place.
+fn previous_pack_back(dir: &Path) -> Result<(), String> {
     let pack = crate::host_publication::pack_path(dir);
     let kept = beside(&pack, ".previous");
     if !kept.is_file() {
@@ -1500,15 +1613,7 @@ pub fn rollback(dir: &Path) -> Result<String, String> {
         return Err(error.to_string());
     }
     let _ = std::fs::remove_file(&undone);
-    r.skipped = r.served.as_ref().map(|s| s.release.clone());
-    r.served = Some(was.clone());
-    r.undo = None;
-    r.pending = None;
-    r.notes = String::new();
-    r.message = Some(format!("Back on {}.", was.release));
-    let _ = std::fs::remove_file(dir.join(CANDIDATE));
-    save(dir, &r)?;
-    Ok(was.release)
+    Ok(())
 }
 
 /// The world database the world in `dir` plays, in words: the ACE (or Launch) world release it was
@@ -1601,6 +1706,8 @@ pub fn move_in(
             r.offer = None;
             r.pending = None;
             r.undo = None;
+            r.undo_files = None;
+            r.undo_keeps_pack = false;
             r.skipped = None;
             save(dir, &r)?;
             Ok(offer.to.release)
@@ -1623,20 +1730,9 @@ pub fn move_in(
 /// Undo a move ([`move_in`]): the world database the world played before goes back in, and it is
 /// offered the move again at its next check.
 fn undo_move(dir: &Path, r: &mut Record, own: &Own) -> Result<String, String> {
-    let pack = crate::host_publication::pack_path(dir);
-    let kept = beside(&pack, ".previous");
-    if !kept.is_file() {
-        return Err("The world database it played before is gone.".into());
-    }
-    let undone = beside(&pack, ".undone");
-    let _ = std::fs::remove_file(&undone);
-    std::fs::rename(&pack, &undone).map_err(|e| e.to_string())?;
-    if let Err(error) = std::fs::rename(&kept, &pack) {
-        let _ = std::fs::rename(&undone, &pack);
-        return Err(error.to_string());
-    }
-    let _ = std::fs::remove_file(&undone);
+    previous_pack_back(dir)?;
     if let Some(base) = &own.base {
+        let pack = crate::host_publication::pack_path(dir);
         std::fs::write(host_config::base_record(&pack), base).map_err(|e| e.to_string())?;
     }
     let _ = std::fs::remove_file(dir.join(CANDIDATE));

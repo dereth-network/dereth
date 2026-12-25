@@ -1237,6 +1237,7 @@ fn a_release_that_restores_the_month_builds_it_and_the_world_plays_it() {
         &with_restore_of(&manifest("v0.2.0", "d2", ("v0.1.0", OLD), None), "r1"),
         &[],
     );
+    let before = std::fs::read_to_string(dir.join("empyrean.toml")).unwrap();
     check(dir, &stand, &fetch, true, None, 1_800_000_000).unwrap();
     let pending = record(dir).pending.expect("an update");
     assert!(pending.restore_changed && pending.land_only, "{pending:?}");
@@ -1258,6 +1259,21 @@ fn a_release_that_restores_the_month_builds_it_and_the_world_plays_it() {
         Some("r1")
     );
     assert_eq!(pack(dir), OLD);
+    // Undo, though the world database is the same: the data files alone go back.
+    assert_eq!(view(dir).unwrap().undo.as_deref(), Some("v0.1.0"));
+    let restored = text;
+    assert_eq!(rollback(dir).unwrap(), "v0.1.0");
+    let text = std::fs::read_to_string(dir.join("empyrean.toml")).unwrap();
+    assert_eq!(files(&text), files(&before));
+    assert_eq!(pack(dir), OLD);
+    assert_eq!(record(dir).served.and_then(|s| s.restore), None);
+    assert!(rollback(dir).is_err(), "nothing more to undo");
+    // Taken again, it plays the month as before.
+    check(dir, &stand, &fetch, true, Some("v0.2.0"), 1_800_000_050).unwrap();
+    apply_pending_with(dir, None).unwrap();
+    let text = std::fs::read_to_string(dir.join("empyrean.toml")).unwrap();
+    assert_eq!(files(&text), files(&restored));
+    let builds = *fetch.builds.borrow();
     // A release with no restore: the world plays the base pair alone again.
     stand.publish(
         "v0.3.0",
@@ -1270,5 +1286,63 @@ fn a_release_that_restores_the_month_builds_it_and_the_world_plays_it() {
     let text = std::fs::read_to_string(dir.join("empyrean.toml")).unwrap();
     assert_eq!(host_config::plays(&text, dir).dat_overlay, None);
     assert_eq!(record(dir).served.and_then(|s| s.restore), None);
-    assert_eq!(*fetch.builds.borrow(), 1, "no month to build");
+    assert_eq!(*fetch.builds.borrow(), builds, "no month to build");
+    // Undo puts the month back.
+    assert_eq!(rollback(dir).unwrap(), "v0.2.0");
+    let text = std::fs::read_to_string(dir.join("empyrean.toml")).unwrap();
+    assert_eq!(files(&text), files(&restored));
+}
+
+/// The data files the configuration `text` plays.
+fn files(text: &str) -> DataFiles {
+    DataFiles::of(&parsed(text).unwrap())
+}
+
+/// An update that brings a new world and a new month undoes both; a month that is gone stops the
+/// undo before anything changes.
+#[test]
+fn undo_puts_the_world_database_and_the_data_files_back_together() {
+    let stand = Stand::default();
+    let temp = world(&stand, "");
+    let dir = temp.path();
+    let fetch = |digest: &str| Restoring {
+        fetch: Fetch {
+            stand: &stand,
+            fail: false,
+            land: false,
+        },
+        built: crate::release_restore::Built {
+            digest: digest.into(),
+            folder: dir.join("library").join("restores").join(digest),
+            dats: dir.join("library").join("infiltration"),
+            without: false,
+        },
+        builds: RefCell::new(0),
+    };
+    let text = || std::fs::read_to_string(dir.join("empyrean.toml")).unwrap();
+    for (tag, digest, month, bytes) in [("v0.2.0", "d2", "r1", OLD), ("v0.3.0", "d3", "r2", NEW)] {
+        stand.publish(
+            tag,
+            "- The month.",
+            &with_restore_of(&manifest(tag, digest, (tag, bytes), None), month),
+            &[("2026-12-emergence.pack", bytes)],
+        );
+        check(dir, &stand, &fetch(month), true, None, 1_800_000_000).unwrap();
+        apply_pending_with(dir, None).unwrap();
+        assert_eq!(
+            files(&text()).overlay.map(PathBuf::from),
+            Some(fetch(month).built.folder)
+        );
+    }
+    assert_eq!(pack(dir), NEW);
+    let newer = text();
+    let first = fetch("r1").built.folder;
+    let aside = first.with_extension("aside");
+    std::fs::rename(&first, &aside).unwrap();
+    assert!(rollback(dir).unwrap_err().contains("are gone"));
+    assert_eq!((pack(dir).as_slice(), text()), (NEW, newer));
+    std::fs::rename(&aside, &first).unwrap();
+    assert_eq!(rollback(dir).unwrap(), "v0.2.0");
+    assert_eq!(pack(dir), OLD);
+    assert_eq!(files(&text()).overlay.map(PathBuf::from), Some(first));
 }
