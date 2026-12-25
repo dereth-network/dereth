@@ -783,3 +783,90 @@ fn a_pack_in_a_chest_shows_what_it_holds_and_can_be_taken_whole() {
     h.frame(&state);
     assert_eq!(grid_shows(&h), (CORPSE, Some(GEM)));
 }
+
+/// The slots of `container` the loot window shows, by their index.
+fn slots_shown(h: &Harness, container: ObjectId) -> Vec<(u32, Rect)> {
+    h.ui.drops
+        .iter()
+        .filter_map(|(r, t)| match t {
+            Some(Drop::Target(DropTarget::ItemListSlot {
+                container: c,
+                index,
+                ..
+            })) if *c == container => Some((*index, *r)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Turn the wheel down over `at` until any list there is at its end.
+fn wheel_to_the_end(h: &mut Harness, state: &GameState, at: (f32, f32)) {
+    h.move_to(at.0, at.1);
+    for _ in 0..40 {
+        h.input.wheel = -1.0;
+        h.frame(state);
+    }
+}
+
+#[test]
+fn a_chest_with_more_rows_than_fit_scrolls_to_its_last_item() {
+    let things =
+        |first: u32| -> Vec<Item> { (0..102).map(|n| item(ObjectId(first + n), "Gem")).collect() };
+    let last = ObjectId(0x8000_1000 + 101);
+    let mut state = chest_with_a_pack();
+    state.loot = Some((CORPSE, "Chest".into(), things(0x8000_1000)));
+    state.loot_packs[0].1 = things(0x8000_2000);
+    for mut h in [
+        Harness::new(Default::default()),
+        Harness::with_built_in_art(),
+    ] {
+        h.frame(&state);
+        h.frame(&state);
+        let window = window(&h, WindowId::Loot);
+        let top = slots_shown(&h, CORPSE);
+        assert_eq!(top[0].0, 0);
+        assert!(top.iter().all(|(i, _)| *i < 101), "{top:?}");
+        let grid = centre(top[0].1);
+        wheel_to_the_end(&mut h, &state, grid);
+        let end = slots_shown(&h, CORPSE);
+        let (_, tile) = *end
+            .iter()
+            .find(|(i, _)| *i == 101)
+            .expect("the last item is reached");
+        assert!(
+            tile.h > 40.0 && tile.bottom() <= window.bottom() - 20.0,
+            "the last row is whole and clear of the foot: {tile:?} in {window:?}"
+        );
+        // Nothing scrolled past stands over the packs' row.
+        let packs = zones(&h, |t| *t == DropTarget::Container(RUCKSACK))[0];
+        assert!(end.iter().all(|(_, r)| r.y >= packs.bottom()), "{end:?}");
+        let requests = click(&mut h, &state, centre(tile));
+        assert!(requests.contains(&UiRequest::Select(last)), "{requests:?}");
+
+        // Another pack is shown from its top, and so is the chest once more.
+        click(&mut h, &state, centre(packs));
+        h.frame(&state);
+        assert_eq!(slots_shown(&h, RUCKSACK)[0].0, 0);
+        wheel_to_the_end(&mut h, &state, grid);
+        assert!(slots_shown(&h, RUCKSACK)[0].0 > 0);
+        let mut emptied = state.clone();
+        emptied.loot_packs.clear();
+        h.frame(&emptied);
+        assert_eq!(slots_shown(&h, CORPSE)[0].0, 0);
+    }
+}
+
+#[test]
+fn a_chest_whose_items_fit_does_not_scroll() {
+    let mut state = chest_with_a_pack();
+    state.loot = Some((CORPSE, "Chest".into(), vec![item(GEM, "Gem")]));
+    let mut h = Harness::with_built_in_art();
+    h.frame(&state);
+    h.frame(&state);
+    let before = slots_shown(&h, CORPSE);
+    let top = before[0].1.y;
+    let across = before.iter().filter(|(_, r)| r.y == top).count();
+    assert_eq!(across, 8, "the scrollbar's room costs no column");
+    wheel_to_the_end(&mut h, &state, centre(before[0].1));
+    assert_eq!(slots_shown(&h, CORPSE), before);
+}

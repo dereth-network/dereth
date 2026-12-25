@@ -290,6 +290,34 @@ fn the_inventory_scrolls_with_the_focus_and_its_packs_step_with_the_shoulders() 
 }
 
 #[test]
+fn a_full_chest_scrolls_with_the_focus() {
+    let chest = dereth_primitives::ObjectId(0x8000_0020);
+    let state = GameState {
+        loot: Some((chest, "Chest".into(), carrying(102).pack)),
+        ..in_world()
+    };
+    let mut h = Harness::new(Default::default());
+    h.frame(&state);
+    h.frame(&state);
+    let snap = h.input.nav.last.clone();
+    let loot = snap.layers.iter().position(|l| l.name == "Loot").unwrap() + 1;
+    let lowest = snap
+        .targets
+        .iter()
+        .filter(|t| t.layer == loot && t.clip.is_some())
+        .max_by(|a, b| a.rect.y.total_cmp(&b.rect.y))
+        .copied()
+        .unwrap();
+    let mut cursor = Cursor::default();
+    cursor.enter_inside(&snap, loot);
+    cursor.focus = Some(lowest);
+    assert!(
+        matches!(cursor.step(&snap, Dir::Down), Stepped::ScrollBy { by, .. } if by > 0.0),
+        "a step down from the lowest row in sight scrolls"
+    );
+}
+
+#[test]
 fn x_on_an_item_in_gamepad_mode_opens_its_options_and_split_opens_the_split_box() {
     let state = carrying(4);
     let mut h = Harness::new(Default::default());

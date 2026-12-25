@@ -23,7 +23,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed clicks missing the edges of large creatures and landing beside small ones.
 - Letting go of a key or mouse button no longer stops you on the way to something you used.
 - Vendors with their own currency now show prices and what you have in it.
-- Modern: the packs inside a chest are now shown and can be opened.
+- Horizon: the packs inside a chest are now shown and can be opened.
+- Horizon: a chest with more items than its window fits now scrolls.
 - Mac and Linux: Shift and Control no longer stay held after switching windows.
 - Fixed walking through some walls and objects after changing characters.
 - Fixed standing on the side of round rocks and bushes, and walking into some large rocks.

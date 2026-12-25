@@ -392,14 +392,16 @@ impl Windows {
         p.text(&title, body.x + 8.0 * k, body.y + 4.0 * k, name);
         let slot = 44.0 * k;
         let gap = 6.0 * k;
-        // As many columns as fit the body with room for the frames round the tiles, up to eight.
+        // The tiles keep clear of the scrollbar, there or not, so they do not move when it comes.
+        let room = body.w - kit::scrollbar_width(p).unwrap_or(4.0) * k;
+        // As many columns as fit with room for the frames round the tiles, up to eight.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let cols = (((body.w - 8.0 * k + gap) / (slot + gap)).floor() as usize).clamp(1, 8);
+        let cols = (((room - 6.0 * k + gap) / (slot + gap)).floor() as usize).clamp(1, 8);
         #[allow(clippy::cast_precision_loss)]
         let grid_w = cols as f32 * (slot + gap) - gap;
         // Centred, and never out past the body's left edge (the frames stand a little outside
         // their tiles).
-        let x0 = body.x + ((body.w - grid_w) / 2.0).max(4.0 * k);
+        let x0 = body.x + ((room - grid_w) / 2.0).max(4.0 * k);
         let mut y0 = body.y + 36.0 * k;
         if !state.loot_packs.is_empty() {
             let mut tiles = Vec::with_capacity(1 + state.loot_packs.len());
@@ -429,10 +431,27 @@ impl Windows {
         // The splitter at the foot while the stack being split is in here.
         let splitting = self.splitting_one_of(items);
         let foot = if splitting { 60.0 } else { 26.0 };
-        let area = Rect::new(body.x, y0, body.w, body.bottom() - y0 - foot * k);
+        // Whole rows only: the grid stops above the foot, and scrolls through the rest.
+        let pitch = slot + gap;
+        let height = body.bottom() - y0 - foot * k;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let shown_rows = ((height + gap) / pitch).floor().max(1.0) as usize;
+        #[allow(clippy::cast_precision_loss)]
+        let area = Rect::new(body.x, y0, body.w, shown_rows as f32 * pitch - gap);
         ctx.drops
             .push((area, Some(DropTarget::Container(id).into())));
-        let rows = items.len().max(1).div_ceil(cols).max(4);
+        let rows = items.len().div_ceil(cols).max(shown_rows.min(4));
+        if self.loot_scroll.0 != Some(id) {
+            self.loot_scroll = (Some(id), 0.0);
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let offset = kit::scroll(
+            p,
+            ctx,
+            area,
+            rows as f32 * pitch - gap,
+            &mut self.loot_scroll.1,
+        );
         // The clip leaves the tiles' frames, which stand a little outside them, whole.
         let margin = 4.0 * k;
         p.list.push_clip(Rect::new(
@@ -445,16 +464,24 @@ impl Windows {
             let (c, r) = (i % cols, i / cols);
             #[allow(clippy::cast_precision_loss)]
             let rect = Rect::new(
-                x0 + c as f32 * (slot + gap),
-                y0 + r as f32 * (slot + gap),
+                x0 + c as f32 * pitch,
+                y0 + r as f32 * pitch - offset,
                 slot,
                 slot + 2.0 * k,
             );
+            if rect.bottom() < area.y {
+                ctx.input.nav.note_hidden(rect);
+                continue;
+            }
             if rect.y > area.bottom() {
+                ctx.input.nav.note_hidden(rect);
                 break;
             }
-            ctx.drops
-                .push((rect, Some(Self::slot_drop(ctx, state, id, items, i).into())));
+            // A tile half out of sight takes a drop only where it shows, not over the packs.
+            if let Some(seen) = rect.intersect(&area) {
+                ctx.drops
+                    .push((seen, Some(Self::slot_drop(ctx, state, id, items, i).into())));
+            }
             self.item_tile(p, ctx, state, rect, items.get(i), out);
         }
         p.list.pop_clip();

@@ -160,7 +160,7 @@ impl WindowId {
             Self::Options => ((760.0, 554.0), (580.0, 180.0)),
             Self::Layout => ((420.0, 254.0), (760.0, 300.0)),
             Self::Examine => ((440.0, 514.0), (1180.0, 160.0)),
-            Self::Loot => ((440.0, 374.0), (560.0, 260.0)),
+            Self::Loot => ((452.0, 374.0), (560.0, 260.0)),
             Self::Vendor => ((820.0, 574.0), (240.0, 140.0)),
             Self::Trade => ((640.0, 434.0), (480.0, 200.0)),
             Self::Journal => ((720.0, 474.0), (500.0, 160.0)),
@@ -432,6 +432,9 @@ pub struct Windows {
     loot_open: Option<dereth_primitives::ObjectId>,
     /// Which of the chest's packs the loot window shows the items of; `None`, the chest's own.
     loot_pack: Option<dereth_primitives::ObjectId>,
+    /// How far the loot window's grid is scrolled, and the chest or pack it is scrolled in:
+    /// showing another starts at its top.
+    loot_scroll: (Option<dereth_primitives::ObjectId>, f32),
     /// What the inventory and the loot window held last frame, while each was open: a
     /// selection among them is let go when its window closes.
     shown_items: [Option<Vec<dereth_primitives::ObjectId>>; 2],
