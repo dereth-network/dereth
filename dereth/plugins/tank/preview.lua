@@ -60,13 +60,13 @@ local function describe(E, token)
 		table.sort(names)
 		for _, name in ipairs(names) do add("Always keep", name, name) end
 	end
-	local t = E.trip or V.plan(E, nil, true)
+	local t = E.trip() or V.plan(E, nil, true)
 	if not t then
 		other_names()
 		return "Select a merchant in Setup > Vendor.", rows
 	end
 	if not V.unchanged(t) then return "Vendor settings changed during the trip." end
-	local revision, step, active = E.profile, t.at, E.trip
+	local revision, step, active = E.profile(), t.at, E.trip()
 	local list, held = V.buy_list(), V.held_counts(true)
 	for i, stop in ipairs(t.stops) do
 		local stage = active and (i < step and "Visited" or i == step and (t.action or t.stage))
@@ -108,7 +108,7 @@ local function describe(E, token)
 		if #jobs == 0 then table.insert(jobs, "visit") end
 		table.insert(lines, string.format("%d/%d %s • %s", i, #t.stops, stop.vendor.name, table.concat(jobs, ", ")))
 	end
-	if active ~= E.trip or t.at ~= step or revision ~= E.profile
+	if active ~= E.trip() or t.at ~= step or revision ~= E.profile()
 		or not V.unchanged(t) or token.version ~= V.keep_version then
 		return "Trip changed. Check the plan again."
 	end
@@ -117,9 +117,9 @@ local function describe(E, token)
 		table.insert(lines, issue)
 		add("Missing", issue)
 	end
-	if E.vendor_reason then
-		table.insert(lines, "Last issue • " .. E.vendor_reason)
-		add("Last issue", E.vendor_reason)
+	if E.vendor_reason() then
+		table.insert(lines, "Last issue • " .. E.vendor_reason())
+		add("Last issue", E.vendor_reason())
 	end
 	other_names()
 	local total = #t.stops

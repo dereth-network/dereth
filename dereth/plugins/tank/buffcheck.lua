@@ -2,6 +2,14 @@
 -- A renewal can replace just one spell. Keep the other categories across visits.
 local S = require("settings")
 local C = {}
+
+local state = {
+	result = nil, -- the last check: { ready, expected, missing, why, … }; or nil
+}
+
+function C.result() return state.result end
+function C.set_result(v) state.result = v end
+
 local plans, last, empty
 local ranks = {}
 
@@ -198,7 +206,7 @@ end
 -- Refresh on inspection, including while stopped or paused. An unfinished
 -- visit has its own working list until we know which spells landed.
 function C.report(E, effects, choices, show_active)
-	local trip = E.btrip
+	local trip = E.btrip()
 	local name = trip and trip.bot.name or S.get("Buffbot")
 	if not name or name == "" then return nil end
 	local request = trip and trip.request or S.get("BuffbotRequest")
@@ -247,7 +255,7 @@ end
 -- Only import timed families the player saw. Keep missing requirements
 -- and exclusions. A new rank can raise a minimum, never lower it.
 function C.add_active(E, shown, choices, with_ranks)
-	local trip, name, request = E.btrip, S.get("Buffbot"), S.get("BuffbotRequest")
+	local trip, name, request = E.btrip(), S.get("Buffbot"), S.get("BuffbotRequest")
 	if not name or name == "" then return "Choose a buffbot first." end
 	if trip and trip.stage ~= "holding" then return "Wait for the current buffbot request." end
 	local plan = trip and trip.plan or C.plan(name, request)
@@ -289,10 +297,10 @@ function C.add_active(E, shown, choices, with_ranks)
 		end
 	end
 	save(E, plan)
-	E.buff_check = check(plan, snapshot(nil, plan), nil, trip)
+	state.result = check(plan, snapshot(nil, plan), nil, trip)
 	local levels = with_ranks and string.format(" Set %d minimum rank%s.", changed, changed == 1 and "" or "s") or ""
 	return string.format("Added %d active buff%s.%s Now %d/%d ready.", #add, #add == 1 and "" or "s",
-		levels, E.buff_check.ready, E.buff_check.expected)
+		levels, state.result.ready, state.result.expected)
 end
 
 -- Use the world's spell table even when the character cannot cast
@@ -325,7 +333,7 @@ end
 -- Add a floor to Auto without discarding an announced or learned
 -- order. A locked list still takes only the selected families.
 function C.add(E, text, shown)
-	local trip, name, request = E.btrip, S.get("Buffbot"), S.get("BuffbotRequest")
+	local trip, name, request = E.btrip(), S.get("Buffbot"), S.get("BuffbotRequest")
 	if not name or name == "" then return "Choose a buffbot first." end
 	if trip and trip.stage ~= "holding" then return "Wait for the current buffbot request." end
 	local plan = trip and trip.plan or C.plan(name, request)
@@ -349,7 +357,7 @@ function C.add(E, text, shown)
 	end
 	if plan.required and not table.find(plan.required, cat) then table.insert(plan.required, cat) end
 	save(E, plan)
-	E.buff_check = check(plan, snapshot(nil, plan), nil, trip)
+	state.result = check(plan, snapshot(nil, plan), nil, trip)
 	return "Required: " .. entry.name, cat
 end
 
@@ -366,7 +374,7 @@ end
 -- Act on the selected family even if a late cast has changed the row order.
 -- Freeze the selection across visits, including when the bot adds spells.
 function C.choose(E, shown, action, choice)
-	local trip = E.btrip
+	local trip = E.btrip()
 	if trip and trip.stage ~= "holding" then return "wait for the current buffbot request" end
 	local name, request = S.get("Buffbot"), S.get("BuffbotRequest")
 	if not name or name == "" or not shown then return "choose a buffbot first" end
@@ -432,7 +440,7 @@ function C.choose(E, shown, action, choice)
 		end
 	end
 	save(E, plan)
-	E.buff_check = check(plan, snapshot(nil, plan), nil, trip)
+	state.result = check(plan, snapshot(nil, plan), nil, trip)
 	if not plan.required then return "using all learned buffs for " .. name end
 	local n = #plan.required
 	return string.format("%d required buff%s for %s", n, n == 1 and "" or "s", name)
@@ -449,7 +457,7 @@ function C.due(E, name, soon)
 	local result = check(plan, snapshot(nil, plan), soon)
 	local why = #plan.buffs == 0 and ("no buffs from " .. name .. " yet") or result.why
 	if not soon then
-		E.buff_check = result
+		state.result = result
 		last = { name = name, request = request, minutes = S.get("BuffbotMinutes"), minimum = S.get("BuffbotMinimum"),
 			until_at = now + 1, why = why, expected = result.expected }
 	end
@@ -528,8 +536,8 @@ function C.observe(E, t)
 		end
 	end
 	t.before = current
-	E.buff_check = check(t.plan, snapshot(effects, t.plan), nil, t)
-	return E.buff_check
+	state.result = check(t.plan, snapshot(effects, t.plan), nil, t)
+	return state.result
 end
 
 function C.save(E, t)
@@ -542,7 +550,7 @@ end
 -- An explicit replacement for a changed profile, or a known good suit
 -- the character was wearing before starting Tank.
 function C.learn(E, bot)
-	if E.btrip then return "finish the current buffbot trip first" end
+	if E.btrip() then return "finish the current buffbot trip first" end
 	if not bot or not bot.id then return "select your buffbot and use /tank buffbot set first" end
 	local active, buffs = snapshot(nil, nil, bot.id), {}
 	for cat, e in pairs(active) do table.insert(buffs, learned(cat, e)) end
@@ -551,7 +559,7 @@ function C.learn(E, bot)
 	local old = C.plan(bot.name, S.get("BuffbotRequest"))
 	local plan = { source = old.source, request = old.request, buffs = buffs }
 	save(E, plan)
-	E.buff_check = check(plan, active)
+	state.result = check(plan, active)
 	return string.format("learned %d active buffs from %s", #buffs, bot.name)
 end
 

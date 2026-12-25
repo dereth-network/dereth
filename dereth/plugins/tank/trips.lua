@@ -82,23 +82,23 @@ function H.loss(message)
 end
 
 function H.interrupted(E, why)
-	local t = E.trip
+	local t = E.trip()
 	if t then H.shop(t, why .. " while " .. (t.action or t.stage), true) end
-	t = E.btrip
-	if t and not E.trip then H.buffs(t, why .. " while " .. t.stage, t.plan and E.buff_check, true) end
+	t = E.btrip()
+	if t and not E.trip() then H.buffs(t, why .. " while " .. t.stage, t.plan and E.buff_check(), true) end
 end
 
 -- Sample only during an errand. A delayed callback is useful evidence,
 -- even if the character recovered before anyone saw the window.
 function H.tick(E, window, now)
-	local t = E.trip or E.btrip
+	local t = E.trip() or E.btrip()
 	if not t then return end
 	local tick = t.trip_tick
 	if tick and now - tick >= 3 then
 		H.interrupted(E, string.format("%d s update gap%s", math.floor(now - tick + 0.5), window and " (" .. window .. ")" or ""))
 	end
 	t.trip_tick = now
-	if t.action and not E.paused then
+	if t.action and not E.paused() then
 		if t.action ~= t.last_action or t.at ~= t.last_stop then
 			t.last_action, t.last_stop, t.action_at = t.action, t.at, now
 		elseif t.action_at and now - t.action_at >= 15 then

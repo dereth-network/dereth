@@ -9,6 +9,15 @@ local T = {}
 -- The engine, set by it.
 T.E = nil
 
+local state = {
+	-- The visit under way: { stage = "going" | …, bot, tries, back, route, … }, `back` the place it
+	-- left; or nil.
+	trip = nil,
+}
+
+function T.trip() return state.trip end
+function T.set_trip(v) state.trip = v end
+
 -- How near the buffbot the character walks before asking, meters; how far it looks for it; how
 -- near its place counts as there.
 local REACH, SEEN, THERE = 4, 60, 10
@@ -60,7 +69,7 @@ local retry_at, retry_bot, retry_request
 function T.reset()
 	retry_at, retry_bot, retry_request = nil, nil, nil
 	check.reset()
-	T.E.buff_check = nil
+	check.set_result(nil)
 end
 
 function T.require_buff(text)
@@ -121,7 +130,7 @@ end
 function T.due(soon)
 	local name, minutes = S.get("Buffbot"), S.get("BuffbotMinutes")
 	if not name or name == "" or minutes <= 0 then
-		T.E.buff_check = nil
+		check.set_result(nil)
 		return nil
 	end
 	-- A failed manual visit can leave a hunt short of its required
@@ -137,11 +146,11 @@ local heard = {}
 
 -- A tell from the buffbot, kept for the trip waiting on it.
 function T.chat_line(e, parse_tell)
-	if e.kind ~= "tell" or T.E == nil or T.E.btrip == nil then
+	if e.kind ~= "tell" or T.E == nil or state.trip == nil then
 		return
 	end
 	local name, id, said = parse_tell(e.text)
-	local bot = T.E.btrip.bot
+	local bot = state.trip.bot
 	if name and T.E.plain_name(name) == T.E.plain_name(bot.name)
 		and (not id or id == 0 or not bot.id or id == bot.id) then
 		table.insert(heard, { text = said, at = os.clock() })
@@ -152,7 +161,7 @@ end
 -- answers the line to tell.
 function T.start(why, back, manual)
 	local E = T.E
-	if E.btrip ~= nil then
+	if state.trip ~= nil then
 		return "the buffbot trip is under way"
 	end
 	local bot = T.buffbot()
@@ -160,13 +169,13 @@ function T.start(why, back, manual)
 		return "no buffbot: select its character and set it on the Buffs page (/tank buffbot set)"
 	end
 	local p = game.player.position
-	E.btrip = { stage = "going", bot = bot, tries = 0, back = back or place_of(p), route = E.route,
+	state.trip = { stage = "going", bot = bot, tries = 0, back = back or place_of(p), route = E.route(),
 		request = S.get("BuffbotRequest"), retry_after = not manual and next_request(bot.name) or nil }
-	if E.trip then E.btrip.back = E.trip.back end
+	if E.trip() then state.trip.back = E.trip().back end
 	-- A new hunt is waiting. Go straight to it when ready.
-	if E.hunt_due and E.hunt then E.btrip.back = nil end
-	E.tally.buff_trips = (E.tally.buff_trips or 0) + 1
-	E.trips.buffs(E.btrip, "on the way")
+	if E.hunt_due() and E.hunt() then state.trip.back = nil end
+	E.count("buff_trips")
+	E.trips.buffs(state.trip, "on the way")
 	local seen = T.bot_object(bot)
 	local d = seen and seen:distance() or (bot.place and E.return_distance(bot.place))
 	E.note("buffbot trip to %s (%s)%s", bot.name, why,
@@ -177,14 +186,14 @@ end
 -- Preserve a learned set even when a bot renews only the missing spells.
 local function finish(t, why)
 	local E = T.E
-	if E.btrip ~= t then return end
+	if state.trip ~= t then return end
 	-- The bot can be absent before the first request. Check a saved
 	-- requirement even then, just as we would after a partial cast list.
 	check.begin(t)
 	local result = check.observe(E, t)
 	local n = result.landed or 0
 	local incomplete = result.why ~= nil
-	if incomplete and S.get("WaitForBuffs") and not E.btrip_only and S.get("BuffbotMinutes") > 0 then
+	if incomplete and S.get("WaitForBuffs") and not E.btrip_only() and S.get("BuffbotMinutes") > 0 then
 		-- A visit that never finishes (the bot gone, a rank it cannot cast) is not waited on for
 		-- ever: past BuffbotWaitMinutes the run stops for good.
 		t.waiting_since = t.waiting_since or os.clock()
@@ -207,8 +216,8 @@ local function finish(t, why)
 	if covered then
 		retry_at, retry_bot, retry_request = nil, nil, nil
 		if n > 0 then
-			E.tally.buff_visits = (E.tally.buff_visits or 0) + 1
-			E.tally.buffbot_buffs = (E.tally.buffbot_buffs or 0) + n
+			E.count("buff_visits")
+			E.count("buffbot_buffs", n)
 		else
 			why = "required buffs are active"
 		end
@@ -223,7 +232,7 @@ local function finish(t, why)
 end
 
 local function settle(t, why)
-	local E, result = T.E, T.E.buff_check
+	local E, result = T.E, check.result()
 	if result and result.why then
 		why = string.format("%d/%d ready%s", result.ready, result.expected, result.missing and ", missing " .. result.missing or "")
 		if not t.retried then
@@ -240,18 +249,18 @@ local function settle(t, why)
 end
 
 local function done(why)
-	local E, t = T.E, T.E.btrip
-	E.btrip = nil
+	local E, t = T.E, state.trip
+	state.trip = nil
 	-- A circuit can cross itself or pass the same doorway twice. Keep
 	-- the current leg when we got back to the point where we left it.
 	local back = t.back and E.return_distance(t.back)
-	if E.route and (E.route ~= t.route or not t.rejoin and (not back or back > THERE)) then
-		E.route.at = nil
+	if E.route() and (E.route() ~= t.route or not t.rejoin and (not back or back > THERE)) then
+		E.route().at = nil
 	end
 	local failed = string.find(why, "^could not get back") ~= nil
 	E.trips.buffs(t, failed and "could not get back" or t.rejoin or t.back and "back from visit" or "visit ended", nil, failed)
 	E.note("buffbot trip: %s", why)
-	if E.btrip_only then
+	if E.btrip_only() then
 		E.stop("the buffbot trip is done")
 	end
 end
@@ -259,7 +268,7 @@ end
 -- Keep the confirmed part of a larger order if the visit ends
 -- early. A tell alone cannot change the next hunt or a custom list.
 function T.interrupted()
-	local t = T.E.btrip
+	local t = state.trip
 	if t and t.stage ~= "returning" and t.plan and t.announced and not t.plan.required and next(t.landed) then
 		check.save(T.E, t)
 	end
@@ -270,13 +279,13 @@ end
 -- macro's next step.
 function T.died()
 	T.interrupted()
-	local t = T.E.btrip
+	local t = state.trip
 	if t ~= nil then
 		t.stage, t.tries, t.back, t.landed, t.done_at, t.answered, t.asks = "going", 0, nil, nil, nil, nil, 0
 		t.absent_since, t.closer, t.asked_at = nil, nil, nil
 		t.plan, t.known, t.announced, t.retried, t.covered = nil, nil, nil, nil, nil
 		t.last_buff, t.last_check, t.quiet, t.resume_at = nil, nil, nil, nil
-		T.E.buff_check = nil
+		check.set_result(nil)
 	end
 end
 
@@ -313,12 +322,12 @@ end
 -- One step of the trip: on the way, asking and waiting, or on the way back.
 function T.step(defending)
 	local E = T.E
-	local t = E.btrip
+	local t = state.trip
 	if t.stage ~= "returning" and (t.bot.name ~= S.get("Buffbot") or t.request ~= S.get("BuffbotRequest")) then
 		T.interrupted()
 		E.trips.buffs(t, "settings changed", nil, true)
 		t.stage, t.tries, t.why, t.resume_at = "returning", 0, "buffbot settings changed", nil
-		E.buff_check = nil
+		check.set_result(nil)
 	end
 	-- Follow the buffs actually on the character. A late application can
 	-- complete the original request even after a bot reported a failure.
@@ -402,7 +411,7 @@ function T.step(defending)
 			return
 		end
 		local function reached()
-			if E.btrip ~= t or t.stage ~= "going" then return false end
+			if state.trip ~= t or t.stage ~= "going" then return false end
 			local o = T.bot_object(t.bot)
 			return o and (E.return_distance(o.position) or math.huge) <= REACH
 				and (not host.has("nav.path") or nav.sight(o) ~= false)
@@ -411,7 +420,7 @@ function T.step(defending)
 		if not ok and why == "no journeys" then
 			ok, why = E.walk(where, REACH, reached)
 		end
-		if E.btrip ~= t or not E.active_run() then return end
+		if state.trip ~= t or not E.active_run() then return end
 		if reached() then
 			t.stage, t.tries = "asking", 0
 		elseif not ok then
@@ -528,13 +537,13 @@ function T.step(defending)
 			return
 		end
 		local ok, why = E.return_trip(t, t.bot.name, REACH)
-		if E.btrip ~= t or not E.active_run() then return end
+		if state.trip ~= t or not E.active_run() then return end
 		if ok then
 			done(t.rejoin or t.why or "back")
 		else
 			t.tries = t.tries + 1
 			if t.tries >= 3 then
-				E.return_failed = tostring(why)
+				E.set_return_failed(tostring(why))
 				done(string.format("could not get back (%s)", tostring(why)))
 			end
 		end

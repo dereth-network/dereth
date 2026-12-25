@@ -88,6 +88,7 @@ local pets = require("pets")
 local ROUTE_EDITS = { new = true, add = true, jump = true, pause = true, chat = true, recall = true,
 	checkpoint = true, reverse = true, points = true, save = true, portal = true, talk = true, vendor = true }
 local E = require("engine")
+local run = require("run")
 local patrol = require("patrol")
 local monitor = require("monitor")
 
@@ -164,7 +165,7 @@ local function load_meta(name, late)
 				E.on_files()
 			end
 			task.sleep(0)
-			if m ~= nil and E.running then
+			if m ~= nil and E.running() then
 				metas.start()
 			end
 		end
@@ -199,7 +200,7 @@ window.build(E)
 local board = host.has("status") and status or nil
 local published = nil
 function E.publish_running()
-	local running = E.running == true
+	local running = E.running() == true
 	if board ~= nil and running ~= published then
 		published = running
 		board.publish("running", running)
@@ -211,11 +212,11 @@ E.publish_running()
 -- and the settings, read and set; and whether the macro is running, for a plugin that asks
 -- instead, or on a host without the status board.
 services.offer("running", function()
-	return E.running == true
+	return E.running() == true
 end)
 -- The run's tally in words, for a plugin that logs the run.
 services.offer("tally", function()
-	return { running = E.running, state = E.state, tally = E.tally_text() }
+	return { running = E.running(), state = E.state(), tally = E.tally_text() }
 end)
 services.offer("get_meta_state", function()
 	return metas.meta and metas.meta.state or nil
@@ -246,12 +247,12 @@ local function refresh()
 end
 
 -- A burst of notes or state changes needs only one update to the run log.
-E.on_state = function() dirty = true end
-E.on_note = E.on_state
+run.on_state = function() dirty = true end
+run.on_note = run.on_state
 local shown_route, shown_at, shown_reverse
 local function show_patrol()
-	local r = E.route
-	if r and (not r.dungeon or E.route_done or patrol.block(game.player.position) ~= r.dungeon) then r = nil end
+	local r = E.route()
+	if r and (not r.dungeon or E.route_done() or patrol.block(game.player.position) ~= r.dungeon) then r = nil end
 	if r ~= shown_route or (r and (r.at ~= shown_at or r.reversed ~= shown_reverse)) then
 		shown_route, shown_at, shown_reverse = r, r and r.at, r and r.reversed
 		if board then board.publish("patrol", patrol.preview(r)) end
@@ -269,10 +270,9 @@ end)
 
 services.offer("snapshot", function() return monitor.snapshot(E) end)
 
-E.watching = false
 local retry_export
 local function publish(leaving, periodic)
-	if not E.watching or (not leaving and retry_export and os.clock() < retry_export) then return end
+	if not monitor.watching() or (not leaving and retry_export and os.clock() < retry_export) then return end
 	local ok, saved = pcall(monitor.write, E, leaving == true, periodic)
 	if ok and saved == "canceled" then return end
 	if ok and saved then
@@ -288,14 +288,15 @@ local function publish(leaving, periodic)
 end
 local function set_export(enabled)
 	if not enabled then monitor.reset() end
-	retry_export, E.watching = nil, enabled
+	retry_export = nil
+	monitor.set_watching(enabled)
 	publish()
-	window.win:get("watch").value = E.watching
+	window.win:get("watch").value = monitor.watching()
 end
 task.every(1000, function()
 	patrol.traps.sample(E)
 	if window.locate(E) then refresh() end
-	if E.watching then task.spawn(publish, false, true) end
+	if monitor.watching() then task.spawn(publish, false, true) end
 	window.coverage.refresh(E, window.win)
 end)
 
@@ -310,8 +311,8 @@ end
 
 local function cancel_pending()
 	cancel_login()
-	if E.go then
-		E.go = nil
+	if E.going() then
+		E.set_going(nil)
 		nav.stop()
 		E.note("journey canceled")
 		E.show_status()
@@ -319,14 +320,14 @@ local function cancel_pending()
 	end
 	if scan then
 		scan = nil
-		E.scan_status = "Scan canceled."
-		return E.scan_status
+		E.set_scan_status("Scan canceled.")
+		return E.scan_status()
 	end
 	return false
 end
 
 local function map_dungeon(run_after)
-	E.destination_error = nil
+	E.set_destination_error(nil)
 	if scan then
 		cancel_pending()
 		refresh()
@@ -334,28 +335,28 @@ local function map_dungeon(run_after)
 	end
 	local here = game.player.position
 	local block = patrol.block(here)
-	if not block or E.running or window.recording or (E.route_edited and E.route and (not E.route.dungeon or E.route.modified)) then
-		E.scan_status = not block and "Enter a dungeon first." or E.running and "Stop Tank before mapping."
-			or window.recording and "Stop recording first." or "Save your edited route first."
-		E.note("%s", E.scan_status)
-		chat.print("[Tank] " .. E.scan_status)
+	if not block or E.running() or window.recording or (E.route_edited() and E.route() and (not E.route().dungeon or E.route().modified)) then
+		E.set_scan_status(not block and "Enter a dungeon first." or E.running() and "Stop Tank before mapping."
+			or window.recording and "Stop recording first." or "Save your edited route first.")
+		E.note("%s", E.scan_status())
+		chat.print("[Tank] " .. E.scan_status())
 		refresh()
 		return
 	end
 	cancel_pending()
-	local token, previous = { start = run_after }, E.route
+	local token, previous = { start = run_after }, E.route()
 	scan = token
-	E.scan_status = "Reading dungeon..."
+	E.set_scan_status("Reading dungeon...")
 	refresh()
 	task.spawn(function()
 		task.sleep(0)
 		local function active()
-			return scan == token and not E.running and not window.recording and previous == E.route and not (previous and previous.modified)
+			return scan == token and not E.running() and not window.recording and previous == E.route() and not (previous and previous.modified)
 				and patrol.block(game.player.position) == block
 		end
 		local ok, r, why = pcall(patrol.plan, here, active, function(n)
 			if scan ~= token then return end
-			E.scan_status = string.format("Mapping dungeon • %d cells%s", n, token.start and " • Start queued" or "")
+			E.set_scan_status(string.format("Mapping dungeon • %d cells%s", n, token.start and " • Start queued" or ""))
 			dirty = true
 		end)
 		if scan ~= token then return end
@@ -363,23 +364,24 @@ local function map_dungeon(run_after)
 		if not active() then
 			cancel_pending()
 		elseif not ok or not r then
-			E.scan_status = why or "Could not read this dungeon."
-			E.destination_error = E.scan_status
+			E.set_scan_status(why or "Could not read this dungeon.")
+			E.set_destination_error(E.scan_status())
 			if not ok then E.note("Dungeon scan: %s", tostring(r)) end
 		else
-			E.route_name, E.route_edited = string.format("Patrol %04X", block), true
-			E.set_route(r, E.route_name)
-			E.scan_status = string.format("Patrol ready • %d rooms • Press Start", r.total)
+			E.set_route_name(string.format("Patrol %04X", block))
+			E.set_route_edited(true)
+			E.set_route(r, E.route_name())
+			E.set_scan_status(string.format("Patrol ready • %d rooms • Press Start", r.total))
 			ready = S.get("EnableNav")
-			if not ready then E.scan_status = "Patrol ready • Turn on navigation" end
+			if not ready then E.set_scan_status("Patrol ready • Turn on navigation") end
 		end
 		scan = nil
 		if ready and token.start then
-			E.hunt, E.hunt_name, E.hunt_entrance = nil, nil, nil
-			E.scan_status = nil
+			E.hunt_at(nil)
+			E.set_scan_status(nil)
 			E.on_start()
 		else
-			chat.print("[Tank] " .. E.scan_status)
+			chat.print("[Tank] " .. E.scan_status())
 		end
 		refresh()
 	end)
@@ -387,25 +389,25 @@ end
 
 -- Start the macro, or resume it where it was paused (`opts` as `E.start` takes them).
 local function start(opts)
-	E.destination_error = nil
-	if scan and not opts and not E.hunt then
+	E.set_destination_error(nil)
+	if scan and not opts and not E.hunt() then
 		scan.start = true
-		E.scan_status = "Mapping dungeon • Start queued"
+		E.set_scan_status("Mapping dungeon • Start queued")
 		refresh()
 		return
 	end
 	cancel_pending()
-	E.scan_status = nil
-	if E.running then
+	E.set_scan_status(nil)
+	if E.running() then
 		E.resume("by you")
 		refresh()
 		return
 	end
 	S.load()
 	E.load_files()
-	if E.route and E.route.dungeon and not E.hunt and patrol.block(game.player.position) ~= E.route.dungeon then
-		E.scan_status = "Map this dungeon or choose another route first."
-		E.note("%s", E.scan_status)
+	if E.route() and E.route().dungeon and not E.hunt() and patrol.block(game.player.position) ~= E.route().dungeon then
+		E.set_scan_status("Map this dungeon or choose another route first.")
+		E.note("%s", E.scan_status())
 		refresh()
 		return
 	end
@@ -418,7 +420,7 @@ end
 E.on_start = start
 
 local function run_here_or_resume()
-	if not E.running then E.hunt, E.hunt_name, E.hunt_entrance = nil, nil, nil end
+	if not E.running() then E.hunt_at(nil) end
 	start()
 end
 
@@ -427,7 +429,7 @@ local function toggle()
 	if scan and scan.start then
 		cancel_pending()
 		refresh()
-	elseif E.running and not E.paused then
+	elseif E.running() and not E.paused() then
 		E.pause("by you")
 	else
 		run_here_or_resume()
@@ -453,7 +455,7 @@ end
 -- a resume carries it on. With the macro stopped, a run for the buffs alone, which ends with them.
 function E.force_buff()
 	E.note("%s", buffs.start_force())
-	if not E.running then
+	if not E.running() then
 		start({ buff_only = true })
 	end
 end
@@ -465,7 +467,7 @@ E.on_files = function()
 end
 
 on("world.object_created", function(e)
-	if E.running then
+	if E.running() then
 		E.object_created(e.id)
 	end
 end)
@@ -492,13 +494,13 @@ end)
 
 -- Total XP changes independently of skill purchases or the source of a gain.
 on("character.xp", function(e)
-	if E.running and e.gained > 0 then E.tally.xp = (E.tally.xp or 0) + e.gained end
+	if E.running() and e.gained > 0 then E.count("xp", e.gained) end
 end)
 
 on("character.vital", function(e)
 	recharge.changed(e)
-	if E.running and e.vital == "health" and e.previous and e.current < e.previous then
-		E.hurt_at = os.clock()
+	if E.running() and e.vital == "health" and e.previous and e.current < e.previous then
+		E.set_hurt_at(os.clock())
 	end
 end)
 
@@ -510,7 +512,7 @@ on("session.portal_enter", function() patrol.traps.cancel() end)
 
 on("character.death", function()
 	patrol.traps.cancel()
-	if E.running then
+	if E.running() then
 		E.died()
 	end
 end)
@@ -640,7 +642,7 @@ local function inside_named(want)
 	local block = patrol.block(game.player.position)
 	if not block then return false end
 	local names = {}
-	local via = E.entrances[block] or (E.hunt_entrance and E.hunt_entrance.block == block and E.hunt_entrance)
+	local via = E.entrances()[block] or (E.hunt_entrance() and E.hunt_entrance().block == block and E.hunt_entrance())
 	if via then table.insert(names, via.entrance.name) end
 	if host.has("nav.journey") and nav.known_portals then
 		for _, e in ipairs(nav.known_portals({ landblock = block, limit = 128 })) do
@@ -760,7 +762,7 @@ local function hunting_place(words)
 end
 
 local function failed_destination(why)
-	E.destination_error = why
+	E.set_destination_error(why)
 	E.note("%s", why)
 	chat.print("[Tank] " .. string.upper(string.sub(why, 1, 1)) .. string.sub(why, 2) .. ".")
 	refresh()
@@ -771,18 +773,18 @@ local function hunt(place, name)
 	cancel_pending()
 	-- A destination beside a dungeon: inside it, when the client knows the way in.
 	if rawget(place, "portal_named") then place = dungeon_beside(place) or place end
-	if E.route and E.route.rooms then
+	if E.route() and E.route().rooms then
 		-- An automatic circuit belongs to the old hunt. Keep hand-edited routes.
-		E.route, E.route_name, E.route_edited = nil, nil, false
+		E.forget_route()
 	end
-	E.hunt, E.hunt_name, E.hunt_entrance = place, name, nil
+	E.hunt_at(place, name)
 	window.hunt_draft = nil
 	if window.destination and window.destination.place ~= place then window.destination = nil end
 	window.win:get("hunt_at").value = name
 	-- A run under way travels there at its next step (a meta's line, say); else the run starts
 	-- by traveling there.
-	E.hunt_due = E.running
-	if E.running and not E.trip and not E.btrip then nav.stop() end
+	E.set_hunt_due(E.running())
+	if E.running() and not E.trip() and not E.btrip() then nav.stop() end
 	start()
 	chat.print("[Tank] Hunting at " .. name .. ".")
 end
@@ -790,10 +792,8 @@ end
 -- The character's settings come with it; the macro starts by itself if told to.
 on("context.begin", function(e)
 	if e.context ~= "world" then return end
-	E.route, E.route_name, E.route_edited, E.scan_status = nil, nil, false, nil
-	E.hunt, E.hunt_name, E.hunt_due, E.hunt_entrance = nil, nil, false, nil
-	E.entrances = {}
-	E.destination_error = nil
+	E.forget_route()
+	E.forget_hunt()
 	window.hunt_draft, window.destination, window.places = nil, nil, nil
 	bb.reset()
 	patrol.traps.reset()
@@ -817,7 +817,7 @@ on("context.begin", function(e)
 		-- A moment in, so what other plugins type at login is done first.
 		login_timer = task.after(10000, function()
 			login_timer = nil
-			if S.get("StartOnLogin") and not E.running and not scan then
+			if S.get("StartOnLogin") and not E.running() and not scan then
 				E.note("starting by itself (StartOnLogin)")
 				local name = S.get("HuntOnLogin")
 				if name == "" then
@@ -827,7 +827,7 @@ on("context.begin", function(e)
 					if place then
 						hunt(place, name)
 					else
-						E.scan_status = "Login hunt skipped • Check the destination"
+						E.set_scan_status("Login hunt skipped • Check the destination")
 						E.note("login hunt skipped: %s", why or name)
 						refresh()
 					end
@@ -842,7 +842,8 @@ on("context.end", function()
 	E.stop("left the world")
 	publish(true)
 	monitor.reset()
-	retry_export, E.watching = nil, false
+	retry_export = nil
+	monitor.set_watching(false)
 	window.clear_session()
 end)
 
@@ -851,20 +852,21 @@ end)
 -- handing a token back where a person sends the character on (asked first).
 local function go(place, name)
 	cancel_pending()
-	E.destination_error = nil
-	if E.running then
+	E.set_destination_error(nil)
+	if E.running() then
 		E.stop("going to " .. name)
 	end
 	local trip = { name = name }
-	E.go, E.scan_status = trip, nil
+	E.set_going(trip)
+	E.set_scan_status(nil)
 	E.show_status()
 	E.note("going to %s", name)
 	task.spawn(function()
-		local function active() return E.go == trip end
+		local function active() return E.going() == trip end
 		local ok, r = E.travel(place, "to " .. name, active)
 		if not active() then return end
-		E.go = nil
-		if not ok then E.destination_error = "Could not get to " .. name .. " • " .. tostring(r) end
+		E.set_going(nil)
+		if not ok then E.set_destination_error("Could not get to " .. name .. " • " .. tostring(r)) end
 		E.show_status()
 		E.note(ok and "arrived at %s" or "did not get to %s: %s", name, tostring(r))
 		E.save_log()
@@ -891,7 +893,7 @@ end
 -- The vendor trip, now: within the run, or a run for it alone. Answers the line to tell.
 local function vendor_go(why)
 	local line = E.vendor_trip(why)
-	if E.trip ~= nil and not E.running then
+	if E.trip() ~= nil and not E.running() then
 		start({ trip_only = true })
 	end
 	return line
@@ -900,7 +902,7 @@ end
 -- The buffbot trip, now: within the run, or a run for it alone. Answers the line to tell.
 local function buffbot_go(why)
 	local line = bb.start(why, nil, true)
-	if E.btrip ~= nil and not E.running then
+	if E.btrip() ~= nil and not E.running() then
 		start({ btrip_only = true })
 	end
 	return line
@@ -944,8 +946,9 @@ local function follow(name)
 		end
 	end
 	E.set_route(routes.new("follow", who), "made in the game")
-	E.route_edited, E.route_name = true, nil
-	return "following " .. tostring(who.name) .. (E.running and "" or " once the macro runs")
+	E.set_route_edited(true)
+	E.set_route_name(nil)
+	return "following " .. tostring(who.name) .. (E.running() and "" or " once the macro runs")
 end
 E.follow = follow
 
@@ -1127,8 +1130,9 @@ on("ui.clicked", function(e)
 	elseif e.id == "r_load_go" then
 		local name = win:get("r_load").value or ""
 		S.set("Route", name)
-		E.route_edited = false
-		E.route_name, E.scan_status = nil, nil
+		E.set_route_edited(false)
+		E.set_route_name(nil)
+		E.set_scan_status(nil)
 		E.load_files()
 		window.sync_setting("Route")
 		window.refresh_route(E)
@@ -1233,12 +1237,12 @@ on("ui.changed", function(e)
 		return
 	end
 	local name = window.changed(e)
-	if e.id == "hunt_at" and (E.destination_error or window.location) then
-		E.destination_error = nil
+	if e.id == "hunt_at" and (E.destination_error() or window.location) then
+		E.set_destination_error(nil)
 		refresh()
 	end
 	if name == "EnableNav" then
-		E.scan_status = nil
+		E.set_scan_status(nil)
 		refresh()
 	elseif name == "Buffbot" or name == "BuffbotMinutes" then
 		refresh()
@@ -1249,8 +1253,9 @@ on("ui.changed", function(e)
 	end
 	if name == "Route" or name == "LootProfile" or name == "Meta" then
 		if name == "Route" then
-			E.route_edited = false
-			E.route_name, E.scan_status = nil, nil
+			E.set_route_edited(false)
+			E.set_route_name(nil)
+			E.set_scan_status(nil)
 		end
 		E.load_files()
 		-- A meta read: its states to set in the window.
@@ -1335,7 +1340,7 @@ end)
 -- With ManaChargesWhenOff, worn items are kept filled from stones and charges while the macro is
 -- stopped too (VTank's option), once a minute.
 task.every(60000, function()
-	if not E.running and S.get("ManaChargesWhenOff") and E.can("craft") then
+	if not E.running() and S.get("ManaChargesWhenOff") and E.can("craft") then
 		task.spawn(function()
 			local ok, line = recharge.refill_worn()
 			if line ~= nil then
@@ -1347,8 +1352,8 @@ end)
 
 -- A heartbeat in the log: vitals and the tally once a minute while running.
 task.every(60000, function()
-	if E.running then
-		E.note("%s: %s", E.state, E.tally_text())
+	if E.running() then
+		E.note("%s: %s", E.state(), E.tally_text())
 	end
 	refresh()
 	E.save_log()
@@ -1367,12 +1372,12 @@ local function tank_command(args, words)
 		if words[2] == "on" or words[2] == "off" then
 			set_export(words[2] == "on")
 		end
-		chat.print("[Tank] " .. (E.watching and ("Writing " .. monitor.path())
+		chat.print("[Tank] " .. (monitor.watching() and ("Writing " .. monitor.path())
 			or "Monitor off. /tank monitor on"))
 		return
 	elseif w == "start" then
 		run_here_or_resume()
-		chat.print(scan and "[Tank] Starting when the patrol is ready." or E.running and "[Tank] Started."
+		chat.print(scan and "[Tank] Starting when the patrol is ready." or E.running() and "[Tank] Started."
 			or "[Tank] Could not start. Check the run log.")
 	elseif (w == "hunt" or w == "go") and words[2] ~= nil then
 		local place, why = hunting_place(words)
@@ -1410,8 +1415,8 @@ local function tank_command(args, words)
 		chat.print("[Tank] " .. buffs.cancel_force())
 	elseif w == "status" or w == nil then
 		if w == nil then open_window("main") end
-		chat.print(string.format("[Tank] %s%s%s. %s", not E.running and E.scan_status or E.state,
-			E.why_paused and (" (" .. E.why_paused .. ")") or E.target and (" on " .. E.target.name) or "",
+		chat.print(string.format("[Tank] %s%s%s. %s", not E.running() and E.scan_status() or E.state(),
+			E.why_paused() and (" (" .. E.why_paused() .. ")") or E.target() and (" on " .. E.target().name) or "",
 			metas.meta and (", meta " .. tostring(metas.name) .. " in " .. tostring(metas.meta.state)) or "", E.tally_text()))
 	elseif w == "traps" then
 		chat.print("[Tank] " .. patrol.traps.command(E, patrol.block(game.player.position), words[2]))
@@ -1420,8 +1425,8 @@ local function tank_command(args, words)
 		E.trips.print(words)
 	elseif w == "log" then
 		local n = tonumber(words[2]) or 10
-		for i = math.max(1, #E.log - n + 1), #E.log do
-			chat.print("[Tank] " .. E.log[i])
+		for i = math.max(1, #E.log() - n + 1), #E.log() do
+			chat.print("[Tank] " .. E.log()[i])
 		end
 	elseif w == "settings" then
 		-- Forty lines a frame, within what a plugin may print in one.
@@ -1440,7 +1445,9 @@ local function tank_command(args, words)
 		if not ok then return end
 		changed = S.name(words[2])
 		if S.name(words[2]) == "Route" then
-			E.route_name, E.route_edited, E.scan_status = nil, false, nil
+			E.set_route_name(nil)
+			E.set_route_edited(false)
+			E.set_scan_status(nil)
 		end
 		if S.name(words[2]) == "Route" or S.name(words[2]) == "LootProfile" then
 			E.load_files()
@@ -1449,7 +1456,7 @@ local function tank_command(args, words)
 		local name = words[2] == "none" and "" or table.concat(words, " ", 2)
 		S.set("Meta", name)
 		E.load_files()
-		if E.running then
+		if E.running() then
 			metas.start()
 		end
 		chat.print("[Tank] Meta: " .. (name ~= "" and name or "none"))
@@ -1627,8 +1634,9 @@ local function tank_command(args, words)
 		changed = w == "route" and "Route" or "LootProfile"
 		S.set(changed, name)
 		if w == "route" then
-			E.route_name, E.scan_status = nil, nil
-			E.route_edited = false
+			E.set_route_name(nil)
+			E.set_scan_status(nil)
+			E.set_route_edited(false)
 		end
 		E.load_files()
 		chat.print("[Tank] " .. (w == "route" and "Route: " or "Loot profile: ") .. (name ~= "" and name or "none"))

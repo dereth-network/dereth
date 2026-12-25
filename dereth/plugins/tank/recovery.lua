@@ -1,7 +1,32 @@
 -- A second death can leave gear in two places. Visit the newest body
 -- first, then work back through the saved death positions. Keep the
 -- current position at the top level for older character stores.
-local R = { TIMEOUT = 1800 }
+
+local parts = require("parts")
+local run = require("run")
+local places = require("places")
+local people = require("people")
+local vitals = require("vitals")
+local retreat = require("retreat")
+local bb = require("buffbot")
+
+local recovery = {}
+parts.recovery = recovery
+
+local state = {
+	-- The corpse gone back to: { at, died, name, deaths, worn, id, killer, tries, items, earlier,
+	-- handled, … }; or nil.
+	corpse = nil,
+	lost = nil, -- why a corpse was given up, until the run is stopped for it
+}
+
+function recovery.corpse() return state.corpse end
+function recovery.lost() return state.lost end
+function recovery.set_lost(v) state.lost = v end
+
+-- How long after the death a corpse is gone back for, seconds.
+recovery.TIMEOUT = 30 * 60
+-- How many deaths on the way back give it up.
 local RETRIES = 3
 
 local function record(c)
@@ -11,8 +36,8 @@ local function record(c)
 	}
 end
 
-local function save(E, c)
-	E.corpse = c
+local function save(c)
+	state.corpse = c
 	local saved
 	if c then
 		saved = record(c)
@@ -27,18 +52,18 @@ local function pending(c, earlier, handled)
 	return c
 end
 
-function R.load(E)
+function recovery.load()
 	local c = store.character.tank_corpse
-	E.corpse = c and pending(record(c), c.earlier, c.handled) or nil
+	state.corpse = c and pending(record(c), c.earlier, c.handled) or nil
 end
 
-function R.died(E, p, is_ammo, killer)
-	local previous = E.corpse
+function recovery.died(p, is_ammo, killer)
+	local previous = state.corpse
 	local again = previous and (previous.deaths or 0) + 1 or 0
 	if again >= RETRIES then
-		E.note("corpse: given up after dying %d times on the way back", again)
-		save(E, nil)
-		E.corpse_lost = string.format("gave up the corpse after dying %d times on the way back", again)
+		run.note("corpse: given up after dying %d times on the way back", again)
+		save(nil)
+		state.lost = string.format("gave up the corpse after dying %d times on the way back", again)
 		return
 	end
 	-- Include gear still on a previous corpse. Either one might be
@@ -55,29 +80,35 @@ function R.died(E, p, is_ammo, killer)
 			worn[#worn + 1] = it.id
 		end
 	end
-	save(E, pending({
+	save(pending({
 		at = { cell = p.cell, x = p.x, y = p.y, z = p.z }, died = os.time(),
 		name = "Corpse of " .. tostring(game.player.name), deaths = again, worn = worn, killer = killer,
 		notice = true,
 	}, earlier, handled))
 end
 
+-- How near the body the killer stands over it, meters.
+local OVER_BODY = 6
+
 -- Combat notices identify a monster by name. Only treat that name as a
 -- threat when it is standing over this body and on the same floor.
-function R.guard(E, o)
-	local c = E.corpse
-	if not c or not c.killer or c.killer ~= o.name or E.btrip or E.trip then return false end
+function recovery.guard(o)
+	local c = state.corpse
+	if not c or not c.killer or c.killer ~= o.name or bb.trip() or parts.refill.trip() then return false end
 	local p = o.position
-	local x, y, z = E.global_of(p)
-	local cx, cy, cz = E.global_of(c.at)
-	return x and cx and math.abs(z - cz) <= 3 and (x - cx)^2 + (y - cy)^2 <= 36
+	local x, y, z = places.global_of(p)
+	local cx, cy, cz = places.global_of(c.at)
+	return x and cx and math.abs(z - cz) <= places.SAME_FLOOR and (x - cx)^2 + (y - cy)^2 <= OVER_BODY^2
 end
+
+-- Arm's reach of the body, and how far off the group must keep to finish it, meters.
+local ARMS_REACH, KEPT_OFF = 2, 8
 
 -- A group can stop just outside aggro range after the weapon is out.
 -- Only finish an already opened body, from arm's reach, after the group
 -- stays back for six quiet seconds. A new hit or approach resets the wait.
-local function can_finish(E, c, body, nearest)
-	if not c.id or c.id ~= body.id or nearest < 8^2 or (E.return_distance(body.position) or math.huge) > 2 then
+local function can_finish(c, body, nearest)
+	if not c.id or c.id ~= body.id or nearest < KEPT_OFF^2 or (places.return_distance(body.position) or math.huge) > ARMS_REACH then
 		c.clear_since, c.nearest = nil, nil
 		return false
 	end
@@ -87,42 +118,49 @@ local function can_finish(E, c, body, nearest)
 	elseif distance > c.nearest then
 		c.nearest = distance
 	end
-	return now - math.max(c.clear_since, E.hurt_at or 0, E.tally.defended_at or 0) >= 6
+	return now - math.max(c.clear_since, vitals.hurt_at() or 0, run.tally().defended_at or 0) >= vitals.QUIET
 end
+
+-- How far the monsters about the body are looked for, and how many of them; how near it one is part of
+-- the group, and stands close, meters.
+local AROUND, AROUND_MOST, IN_GROUP, STANDS_CLOSE = 60, 32, 18, 12
+-- What a character cannot take on: one close with this many in the group, or, with nothing to fight or
+-- heal with, two close.
+local GROUP, PAIR = 3, 2
 
 -- Recheck the approach while walking and the area around the body
 -- between pickups. A group can follow the character in from a hallway.
-function R.risk(E, c, body)
-	local on_path = E.retreat.in_path(E, c.at)
+function recovery.risk(c, body)
+	local on_path = retreat.in_path(parts.engine, c.at)
 	if on_path then return on_path.name end
-	local nearby = game.world:find({ monster = true, within = 60, limit = 32, sort = "distance" })
-	local blocked = E.retreat.crowd_in_path(E, c.at, nearby)
+	local nearby = game.world:find({ monster = true, within = AROUND, limit = AROUND_MOST, sort = "distance" })
+	local blocked = retreat.crowd_in_path(parts.engine, c.at, nearby)
 	if blocked then return nil, blocked, true end
 	if not body then return end
 	local at = body.position
-	local cx, cy, cz = E.global_of(at)
+	local cx, cy, cz = places.global_of(at)
 	if not cx then return end
 	local close, group, nearest = 0, 0, math.huge
 	for _, m in ipairs(nearby) do
-		local mx, my, mz = E.global_of(m.position)
+		local mx, my, mz = places.global_of(m.position)
 		local d2 = mx and (mx - cx)^2 + (my - cy)^2
-		if d2 and d2 <= 18^2 and math.abs(mz - cz) <= 3 and not m:iid(44) then
+		if d2 and d2 <= IN_GROUP^2 and math.abs(mz - cz) <= places.SAME_FLOOR and not people.owner(m) then
 			local hp = m:health()
 			if hp and hp.fraction == 0 then continue end
 			local clear = nav.sight(at, m.position)
 			-- A group can close the last few meters while we open the
 			-- corpse. Count the farther members only across open ground.
-			if clear == true or (d2 <= 12^2 and clear ~= false) then
+			if clear == true or (d2 <= STANDS_CLOSE^2 and clear ~= false) then
 				group = group + 1
 				nearest = math.min(nearest, d2, (m:distance() or math.huge)^2)
-				if d2 <= 12^2 then close = close + 1 end
-				if R.guard(E, m) and (E.retreat.repeated(E, m.name)
-					or ((c.deaths or 0) > 0 and E.dangerous(m.name))) then return m.name end
+				if d2 <= STANDS_CLOSE^2 then close = close + 1 end
+				if recovery.guard(m) and (retreat.repeated(parts.engine, m.name)
+					or ((c.deaths or 0) > 0 and parts.targets.dangerous(m.name))) then return m.name end
 			end
 		end
 	end
-	if (close >= 1 and group >= 3) or (close >= 2 and (E.disarmed or not E.can_heal())) then
-		if not can_finish(E, c, body, nearest) then return nil, group end
+	if (close >= 1 and group >= GROUP) or (close >= PAIR and (parts.arms.disarmed() or not parts.healing.can_heal())) then
+		if not can_finish(c, body, nearest) then return nil, group end
 	else
 		c.clear_since, c.nearest = nil, nil
 	end
@@ -131,34 +169,39 @@ end
 -- An old walk, open or pickup can finish after another death. Only
 -- advance the recovery it belongs to. A body can stay in the scene
 -- after the last item has been taken from it.
-function R.advance(E, c, id)
-	if c ~= E.corpse then return end
+function recovery.advance(c, id)
+	if c ~= state.corpse then return end
 	local next_body = table.remove(c.earlier)
 	if next_body then
 		if id then table.insert(c.handled, id) end
 		next_body.deaths = c.deaths
 		pending(next_body, c.earlier, c.handled)
-		E.note("corpse: back for an earlier one (%d left)", 1 + #c.earlier)
+		run.note("corpse: back for an earlier one (%d left)", 1 + #c.earlier)
 	end
-	save(E, next_body)
+	save(next_body)
 end
 
-function R.message(E, e)
-	local c = E.corpse
+function recovery.message(e)
+	local c = state.corpse
 	if not c or not c.notice or (e.kind ~= "default" and e.kind ~= "system") then return end
 	local text = tostring(e.text or "")
 	if text == "You have retained all your items. You do not need to recover your corpse!"
 		or text == "You do not need to recover your corpse!" then
-		E.note("corpse: nothing was left in it")
-		R.advance(E, c)
+		run.note("corpse: nothing was left in it")
+		recovery.advance(c)
 	end
 end
 
+-- Whose corpse it is, a property of it.
+local VICTIM = 18
+-- How far the corpse is looked for, and how far from where the character fell it may lie, meters.
+local SEEN, DRIFT = 60, 12
+
 -- A nearby corpse of the same name could be one of the other deaths,
 -- including one a floor above this one. Match the saved place in 3D.
-function R.find(E, c)
-	if c ~= E.corpse then return end
-	local x, y, z = E.global_of(c.at)
+function recovery.find(c)
+	if c ~= state.corpse then return end
+	local x, y, z = places.global_of(c.at)
 	if not x then return end
 	local want, best, distance = string.lower(c.name), nil, math.huge
 	local function candidate(id)
@@ -169,15 +212,15 @@ function R.find(E, c)
 		end
 		return true
 	end
-	for _, o in ipairs(game.world:find({ class = "Corpse", within = 60 })) do
-		local victim = o:iid(18) or 0
+	for _, o in ipairs(game.world:find({ class = "Corpse", within = SEEN })) do
+		local victim = o:iid(VICTIM) or 0
 		if (victim == game.player.id or (victim == 0 and string.lower(o.name or "") == want))
 			and candidate(o.id) then
-			local bx, by, bz = E.global_of(o.position)
-			if bx and math.abs(bz - z) <= 3 then
+			local bx, by, bz = places.global_of(o.position)
+			if bx and math.abs(bz - z) <= places.SAME_FLOOR then
 				local d = (bx - x)^2 + (by - y)^2 + (bz - z)^2
 				if o.id == c.id then return o end
-				if d <= 12^2 and d < distance then best, distance = o, d end
+				if d <= DRIFT^2 and d < distance then best, distance = o, d end
 			end
 		end
 	end
@@ -185,11 +228,11 @@ function R.find(E, c)
 end
 
 -- Once opened, remember which body this is through another death or login.
-function R.opened(E, c, id)
-	if c.id ~= id and E.corpse == c then
+function recovery.opened(c, id)
+	if c.id ~= id and state.corpse == c then
 		c.id = id
-		save(E, c)
+		save(c)
 	end
 end
 
-return R
+return recovery

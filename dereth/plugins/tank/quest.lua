@@ -105,7 +105,7 @@ function Q.give(E, item_name, person_name)
 		end
 		local gave, reason = pawait(items.give(item.id, person.id, 1))
 		if gave then
-			E.tally.given = (E.tally.given or 0) + 1
+			E.count("given")
 			return true, string.format("gave %s to %s", item_name, person_name)
 		end
 		E.note("give: %s did not take %s (%s), try %d", person_name, item_name, tostring(reason), try)
@@ -128,7 +128,7 @@ function Q.pickup(E, item_name)
 	if not took then
 		return false, string.format("pick up: %s (%s)", item_name, tostring(reason))
 	end
-	E.tally.picked = (E.tally.picked or 0) + 1
+	E.count("picked")
 	return true, string.format("picked up %s", item_name)
 end
 

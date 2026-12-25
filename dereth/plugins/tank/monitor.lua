@@ -6,7 +6,13 @@ local check = require("buffcheck")
 local feedback = require("feedback")
 local gear = require("gear")
 local patrol = require("patrol")
+local pets = require("pets")
 local vendors = require("vendor")
+
+-- Whether the player has the snapshots exported.
+local watching = false
+function M.watching() return watching end
+function M.set_watching(v) watching = v end
 
 -- Object IDs can repeat across worlds. Keep the world out of the path itself.
 function M.path()
@@ -17,7 +23,7 @@ function M.path()
 end
 
 local function counters(out, E)
-	local t = E.tally
+	local t = E.tally()
 	out.ended_at = t.ended_at
 	out.xp_gained, out.xp_hour = t.xp, E.xp_hour(t)
 	out.kills, out.deaths, out.reached = t.kills, t.deaths, t.waypoints
@@ -61,7 +67,7 @@ local function observe()
 end
 
 function M.tick(E)
-	if not E.watching and not E.trip and not E.btrip then
+	if not M.watching() and not E.trip() and not E.btrip() then
 		tick = nil
 		return
 	end
@@ -72,17 +78,17 @@ function M.tick(E)
 	end
 	tick = now
 	E.trips.tick(E, window, now)
-	if (E.trip or E.btrip) and (not sampled or now - sampled >= 1) then observe() end
+	if (E.trip() or E.btrip()) and (not sampled or now - sampled >= 1) then observe() end
 end
 
 function M.snapshot(E)
 	local info = session.info() or {}
-	local p, t, r = game.player.position or {}, E.tally, E.route
+	local p, t, r = game.player.position or {}, E.tally(), E.route()
 	local weapon, left, ammo = gear.worn()
-	local visit = E.btrip and E.btrip.asked_at and E.buff_check
+	local visit = E.btrip() and E.btrip().asked_at and E.buff_check()
 	local fellowship = game.player.fellowship
 	local disabled = {}
-	for domain in pairs(E.paused_domains) do table.insert(disabled, domain) end
+	for domain in pairs(E.paused_domains()) do table.insert(disabled, domain) end
 	table.sort(disabled)
 	local out = {
 		version = 1, time = os.time(), world = info.world, character = game.player.name,
@@ -92,33 +98,33 @@ function M.snapshot(E)
 		style = S.get("CombatStyle"), style_used = gear.style(), stance = game.player.combat_mode, summon = S.get("SummonPets"),
 		weapon = weapon and weapon.name,
 		offhand = left and left.name, ammo = ammo and ammo.name, loaded = ammo and ammo.stack,
-		pet = E.pet_name, pet_status = E.pet_status,
-		hunt = E.go and E.go.name or E.hunt_name, traveling = E.go ~= nil or E.hunt_due == true,
-		destination_error = E.destination_error or E.state == "Waiting for enemies" and r and r.wait_reason or nil,
-		recovering = E.corpse and (1 + #E.corpse.earlier) or 0,
-		buffbot_stage = E.btrip and E.btrip.stage,
+		pet = pets.name(), pet_status = pets.status(),
+		hunt = E.going() and E.going().name or E.hunt_name(), traveling = E.going() ~= nil or E.hunt_due() == true,
+		destination_error = E.destination_error() or E.state() == "Waiting for enemies" and r and r.wait_reason or nil,
+		recovering = E.corpse() and (1 + #E.corpse().earlier) or 0,
+		buffbot_stage = E.btrip() and E.btrip().stage,
 		buff_landed = visit and visit.landed,
 		buff_kept = visit and visit.kept,
 		buff_other = visit and visit.other,
-		buff_announced = E.btrip and E.btrip.announced,
-		buff_elapsed = E.btrip and E.btrip.last_buff and math.max(0, math.floor(os.clock() - E.btrip.last_buff)),
-		supply = E.supply, vendor_reason = E.vendor_reason,
-		vendor = E.trip and E.trip.vendor.name,
-		vendor_stage = E.trip and (E.trip.action or E.trip.stage),
-		vendor_stop = E.trip and E.trip.at, vendor_stops = E.trip and #E.trip.stops,
-		buff_ready = E.buff_check and E.buff_check.ready, buff_expected = E.buff_check and E.buff_check.expected,
-		buff_missing = E.buff_check and E.buff_check.missing, buff_required = E.buff_check and E.buff_check.required,
-		buff_retry = E.btrip and E.btrip.resume_at and math.max(0, math.ceil(E.btrip.resume_at - os.clock())),
+		buff_announced = E.btrip() and E.btrip().announced,
+		buff_elapsed = E.btrip() and E.btrip().last_buff and math.max(0, math.floor(os.clock() - E.btrip().last_buff)),
+		supply = E.supply(), vendor_reason = E.vendor_reason(),
+		vendor = E.trip() and E.trip().vendor.name,
+		vendor_stage = E.trip() and (E.trip().action or E.trip().stage),
+		vendor_stop = E.trip() and E.trip().at, vendor_stops = E.trip() and #E.trip().stops,
+		buff_ready = E.buff_check() and E.buff_check().ready, buff_expected = E.buff_check() and E.buff_check().expected,
+		buff_missing = E.buff_check() and E.buff_check().missing, buff_required = E.buff_check() and E.buff_check().required,
+		buff_retry = E.btrip() and E.btrip().resume_at and math.max(0, math.ceil(E.btrip().resume_at - os.clock())),
 		cell = p.cell, x = p.x, y = p.y, z = p.z, ns = p.ns, ew = p.ew,
-		running = E.running == true, paused = E.paused == true, state = E.go and "Traveling" or E.state,
-		blocked = table.concat(disabled, ", "), stopped = E.why_stopped, pause_reason = E.why_paused,
-		target = E.target and E.target.name, target_id = E.target and E.target.id,
-		route = r and (E.route_name or S.get("Route")), waypoint = r and r.at, points = r and #r.points or 0,
+		running = E.running() == true, paused = E.paused() == true, state = E.going() and "Traveling" or E.state(),
+		blocked = table.concat(disabled, ", "), stopped = E.why_stopped(), pause_reason = E.why_paused(),
+		target = E.target() and E.target().name, target_id = E.target() and E.target().id,
+		route = r and (E.route_name() or S.get("Route")), waypoint = r and r.at, points = r and #r.points or 0,
 		detours = r and r.detours or 0,
-		holding = r and r.dungeon ~= nil and (E.route_done == true or E.state == "Waiting for enemies"),
-		patrol = E.scan_status, combat = S.get("EnableCombat"), navigation = S.get("EnableNav"),
+		holding = r and r.dungeon ~= nil and (E.route_done() == true or E.state() == "Waiting for enemies"),
+		patrol = E.scan_status(), combat = S.get("EnableCombat"), navigation = S.get("EnableNav"),
 		targeting = S.get("TargetSelectMethod"),
-		decision = E.state == "Resting" and E.rest_detail or E.target and E.target.reason,
+		decision = E.state() == "Resting" and E.rest_detail() or E.target() and E.target().reason,
 		free_slots = game.inventory.free_slots, pyreals = vendors.coins(),
 	}
 	if r and r.covered and not r.modified then
@@ -126,7 +132,7 @@ function M.snapshot(E)
 		if r.traps and #r.traps > 0 then out.trap_count = #r.traps end
 	end
 	local avoiding = {}
-	for name in pairs(E.danger or {}) do
+	for name in pairs(E.danger() or {}) do
 		if E.dangerous(name) then table.insert(avoiding, name) end
 	end
 	table.sort(avoiding)
@@ -134,11 +140,11 @@ function M.snapshot(E)
 	counters(out, E)
 	gear.report_skills(out, weapon)
 	out.damage_6s = feedback.damage()
-	if E.running or t.ended_at then out.started_at = t.started_at end
-	local target = E.target and game.world:get(E.target.id)
+	if E.running() or t.ended_at then out.started_at = t.started_at end
+	local target = E.target() and game.world:get(E.target().id)
 	if target then
 		local hp = target:health()
-		out.aim, out.accuracy = E.target.aim, E.target.accuracy
+		out.aim, out.accuracy = E.target().aim, E.target().accuracy
 		out.target_health = hp and hp.fraction
 		out.target_distance = target:distance()
 		local pos = target.position
@@ -244,9 +250,9 @@ function M.write(E, leaving, periodic)
 		surroundings(E, last)
 		-- Only the file includes the upcoming positions, in tenths of a meter
 		-- like Navigator's preview. The snapshot service stays small.
-		local r = E.route
+		local r = E.route()
 		if r and r.dungeon and not last.portal and patrol.block(last) == r.dungeon then
-			local preview = not E.route_done and patrol.preview(r)
+			local preview = not E.route_done() and patrol.preview(r)
 			last.preview = preview and preview.points or nil
 			last.passages, last.portals, last.traps = patrol.nearby(r, last)
 		end
@@ -283,7 +289,7 @@ function M.write(E, leaving, periodic)
 		-- sample in between must never bring an older character back online.
 		local sample = last
 		task.sleep(0)
-		if sample ~= last or not E.watching or sample.phase == "offline" then return "canceled" end
+		if sample ~= last or not M.watching() or sample.phase == "offline" then return "canceled" end
 	end
 	local publish = files.publish_data or files.save_data
 	return publish(path, json)

@@ -5653,8 +5653,7 @@ commands.add("testrooms", "", function()
             floor = { { { x = x-1, y = y-1 }, { x = x+2, y = y-1 }, { x = x-1, y = y+2 } } } }
     end
     task.spawn(function()
-        E.route = patrol.build(p, read, function() return true end, function() end)
-        E.route_name, E.route_edited = "Patrol", true
+        E.use_route(patrol.build(p, read, function() return true end, function() end), "Patrol", true)
         start()
     end)
 end)
@@ -5756,8 +5755,7 @@ commands.add("testrooms", "", function()
             floor = { { { x = x-1, y = y-1 }, { x = x+2, y = y-1 }, { x = x-1, y = y+2 } } } }
     end
     task.spawn(function()
-        E.route = patrol.build(p, read, function() return true end, function() end)
-        E.route_name, E.route_edited = "Patrol", true
+        E.use_route(patrol.build(p, read, function() return true end, function() end), "Patrol", true)
         start()
     end)
 end)
@@ -5813,7 +5811,7 @@ commands.add("rejoin", "", function(args)
     local function at(x)
         return { cell = p.cell, x = p.x + x, y = p.y, z = p.z }
     end
-    E.route_edited = true
+    E.set_route_edited(true)
     local r = {kind = "circular", dungeon = patrol.block(p),
         points = {{kind = "point", position = at(14)}, {kind = "point", position = at(24)}}}
     if args == "rooms" then
@@ -7861,13 +7859,13 @@ fn a_chase_off_the_dungeon_patrol_does_not_lead_to_another_until_we_rejoin() {
 commands.add("patrolcheck", "", function(args)
     local p = game.player.position
     local at = { cell = p.cell, x = p.x + (args == "back" and 3 or 13), y = p.y, z = p.z }
-    E.route = { kind = "circular", at = 1, dungeon = patrol.block(p), rooms = {},
-        points = { {kind = "point", position = at, tight = args == "bend" or args == "charged"} }, modified = args == "edited" }
-    E.target = args == "fighting" and {id = 0x80002526, ranged = true, engaged = true} or nil
+    E.use_route({ kind = "circular", at = 1, dungeon = patrol.block(p), rooms = {},
+        points = { {kind = "point", position = at, tight = args == "bend" or args == "charged"} }, modified = args == "edited" })
+    E.set_target(args == "fighting" and {id = 0x80002526, ranged = true, engaged = true} or nil)
     -- Partway to one guard, outside the patrol radius but still out of reach.
-    if args == "approaching" then E.target = {id = 0x80002526, pursuing = E.route} end
-    if args == "another" then E.target = {id = 0x80002527, pursuing = E.route} end
-    if args == "changed" then E.target = {id = 0x80002526, pursuing = {}} end
+    if args == "approaching" then E.set_target({id = 0x80002526, pursuing = E.route()}) end
+    if args == "another" then E.set_target({id = 0x80002527, pursuing = E.route()}) end
+    if args == "changed" then E.set_target({id = 0x80002526, pursuing = {}}) end
     local found = E.choose_target()
     print(args, found and found.name or "none", E.choose_target(nil, true) ~= nil)
 end)
@@ -7941,8 +7939,8 @@ commands.add("patroltest", "", function()
     local p = game.player.position
     local point = { cell = p.cell, x = p.x - 7, y = p.y, z = p.z }
     start()
-    E.route = { kind = "circular", dungeon = patrol.block(p), rooms = {}, at = 1,
-        points = {{kind = "point", position = point}, {kind = "point", position = p}} }
+    E.use_route({ kind = "circular", dungeon = patrol.block(p), rooms = {}, at = 1,
+        points = {{kind = "point", position = point}, {kind = "point", position = p}} })
 end)
 "#,
         );
@@ -7998,15 +7996,18 @@ commands.add("returntest", "", function(args, words)
     local route = { kind = "circular", dungeon = patrol.block(p), rooms = {}, modified = words[2] == "edited",
         points = { {kind = "point", position = p}, {kind = "point", position = back} } }
     start()
-    E.route, route.at = route, 2
+    E.use_route(route)
+    route.at = 2
     local t = { route = route, stage = "returning", back = back, tries = 0 }
     if words[1] == "shop" then
-        t.vendor, t.at, t.stops, E.trip = {name="Healer"}, 1, {{}}, t
+        t.vendor, t.at, t.stops = {name="Healer"}, 1, {{}}
+        require("refill").set_trip(t)
     else
-        t.bot, E.btrip = {name="Buddy"}, t
+        t.bot = {name="Buddy"}
+        require("buffbot").set_trip(t)
     end
     task.every(100, function()
-        if not t.reported and not (E.btrip or E.trip) then
+        if not t.reported and not (E.btrip() or E.trip()) then
             print("arrived", route.at, math.floor(game.player.position.x - p.x))
             t.reported = true
         end

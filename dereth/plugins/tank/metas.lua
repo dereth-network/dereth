@@ -20,6 +20,10 @@ local M = {}
 M.meta = nil
 M.name = nil
 
+-- The state of the meta loaded last, which the monster list's rows and the pets ask for.
+local meta_state = nil
+function M.state() return meta_state end
+
 -- The macro the meta drives: set by main (the engine and the profile reader and writer), and the
 -- macro's own `/tank` commands, which a meta's chat action or a route's chat waypoint may type.
 M.E = nil
@@ -35,7 +39,7 @@ local function engine()
 			E.set_route(r)
 		end,
 		route_empty = function()
-			return E.route == nil or E.route_done == true
+			return E.route() == nil or E.route_done() == true
 		end,
 		route_distance = function()
 			return E.route_distance()
@@ -119,10 +123,10 @@ end
 -- What VTank's /vt testitem says of the selected item: what the loot profile does with it.
 local function test_item(o)
 	local E = M.E
-	if E.profile == nil then
+	if E.profile() == nil then
 		return "no loot profile is loaded"
 	end
-	local hit = E.profile:classify(o)
+	local hit = E.profile():classify(o)
 	if hit == nil then
 		return string.format("%s: no rule; left on the corpse", tostring(o.name))
 	end
@@ -132,7 +136,7 @@ local function test_item(o)
 		does = string.format("kept up to %d", hit.count or 0)
 	end
 	return string.format("%s: rule %s, %s%s", tostring(o.name), tostring(hit.name), does,
-		(not o.appraised and E.profile:needs_appraisal(o)) and " (it needs an appraisal to decide)" or "")
+		(not o.appraised and E.profile():needs_appraisal(o)) and " (it needs an appraisal to decide)" or "")
 end
 
 -- What VTank's /vt testmonster says of the selected monster: the row that decides, and the
@@ -335,16 +339,16 @@ function M.command(line)
 		E.note("meta: %s", routes.edit(E, "jump", w))
 	elseif verb == "reverseroute" then
 		-- With true or false, the route runs reversed or as it was made; alone, turned round.
-		if E.route ~= nil then
+		if E.route() ~= nil then
 			if sub == "true" or sub == "false" then
-				routes.reverse(E.route, sub == "true")
+				routes.reverse(E.route(), sub == "true")
 			else
-				routes.reverse(E.route)
+				routes.reverse(E.route())
 			end
 		end
-		E.note("meta: route reversed %s", tostring(E.route ~= nil and E.route.reversed == true))
+		E.note("meta: route reversed %s", tostring(E.route() ~= nil and E.route().reversed == true))
 	elseif verb == "reverseroutequery" then
-		say("route reversed %s", tostring(E.route ~= nil and E.route.reversed == true))
+		say("route reversed %s", tostring(E.route() ~= nil and E.route().reversed == true))
 	elseif verb == "jump" or verb == "tapjump" then
 		local j = verb == "tapjump" and { heading = nil, shift = false, ms = 0 } or routes.jump_of(words, 3)
 		if j == nil then
@@ -385,7 +389,7 @@ function M.command(line)
 	elseif verb == "start" then
 		-- The macro's own on and off: a pause that keeps the run, the meta running on, as VTank's
 		-- switch does.
-		if not E.resume("a meta's /vt start") and not E.running and E.on_start ~= nil then
+		if not E.resume("a meta's /vt start") and not E.running() and E.on_start ~= nil then
 			E.on_start()
 		end
 	elseif verb == "stop" then
@@ -574,7 +578,7 @@ end
 function M.switch(name)
 	S.set("Meta", name)
 	M.E.load_files()
-	if M.E.running then
+	if M.E.running() then
 		M.start()
 	end
 	if M.E.on_files and not (M.E.meta_loading and M.E.meta_loading()) then
@@ -620,10 +624,10 @@ function M.load(text, name)
 			done and tostring(S.get(option)) or tostring(why), done and why and (" (" .. why .. ")") or "")
 	end)
 	m:on_state(function(new, old)
-		M.E.meta_state = new
+		meta_state = new
 		M.E.logk("ActiveRule", "meta: %s -> %s", old, new)
 	end)
-	M.E.meta_state = m.state
+	meta_state = m.state
 	return m
 end
 
@@ -695,7 +699,7 @@ function M.new_meta(name)
 	end
 	S.set("Meta", name)
 	M.load(file, name)
-	if M.E.running then
+	if M.E.running() then
 		M.start()
 	end
 	return "a new meta, metas/" .. name

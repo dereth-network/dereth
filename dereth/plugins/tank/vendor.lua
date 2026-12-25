@@ -245,8 +245,8 @@ end
 -- Preview and departure resolve the same optional route vendor.
 function V.plan(E, stock, preview)
 	local base = V.vendor()
-	if not base and E.route then
-		for _, p in ipairs(E.route.points or {}) do
+	if not base and E.route() then
+		for _, p in ipairs(E.route().points or {}) do
 			if p.kind == "vendor" then
 				base = V.from_waypoint(p, preview)
 				break
@@ -279,13 +279,14 @@ end
 function V.restock(E, force)
 	local mark, list, name = S.get("RestockAt"), S.get("BuyList"), S.get("Vendor")
 	if mark < 0 or mark > 90 or not S.get("AutoRestock") or not S.get("VendorBuy") or list == "" then
-		E.stock, E.supply = nil, nil
+		E.set_stock(nil)
+		E.set_supply(nil)
 		return
 	end
-	local s = E.stock
+	local s = E.stock()
 	if not s or s.mark ~= mark or s.list ~= list or s.name ~= name or s.revision ~= V.revision then
 		s = { mark = mark, list = list, name = name, revision = V.revision, checked = -5, tried = {} }
-		E.stock = s
+		E.set_stock(s)
 	end
 	-- A long walking leg also checks here. Bound pack scans even when
 	-- the walk polls for an interruption several times a second.
@@ -293,8 +294,9 @@ function V.restock(E, force)
 	if not force and now - s.checked < 5 then return s.due end
 	s.checked, s.due = now, nil
 	local counts = V.held_counts(true)
-	if E.stock ~= s or s.checked ~= now or not V.current(s) then return end
-	s.low, s.empty, s.reserve, E.supply = {}, {}, {}, nil
+	if E.stock() ~= s or s.checked ~= now or not V.current(s) then return end
+	s.low, s.empty, s.reserve = {}, {}, {}
+	E.set_supply(nil)
 	local shop = mark > 0 and V.vendor()
 	for _, item in ipairs(V.buy_list()) do
 		local key = string.lower(item.name)
@@ -305,7 +307,7 @@ function V.restock(E, force)
 			s.low[key] = true
 			if have == 0 then s.empty[key] = true end
 			if not s.tried[key] and not s.due then s.due = have == 0 and ("out of " .. item.name) or ("low on " .. label) end
-			E.supply = E.supply or label
+			E.set_supply(E.supply() or label)
 		else
 			s.tried[key] = nil
 			-- A saved counter and a positive refill point let a patrol
@@ -358,7 +360,7 @@ function V.kept_names()
 end
 
 function V.editable(E)
-	return not E.trip and (not selling or selling.state ~= "pending")
+	return not E.trip() and (not selling or selling.state ~= "pending")
 end
 
 function V.keep(E, name, protect)
@@ -491,11 +493,11 @@ end
 
 function V.sale_preview(E, shop)
 	local profile = V.vendor_profile(shop.name)
-	if not profile and not E.profile then return nil, 0, "No loot or vendor profile loaded" end
+	if not profile and not E.profile() then return nil, 0, "No loot or vendor profile loaded" end
 	local open = vendor.info()
 	local buys = open and open.id == shop.id and open.buys or nil
 	local groups = { Sell = {}, Keep = {}, Refused = {}, ["Not new"] = {} }
-	local ids, _, _, reason = to_sell(E.profile, profile, buys, groups)
+	local ids, _, _, reason = to_sell(E.profile(), profile, buys, groups)
 	return groups, #ids, reason
 end
 
@@ -582,13 +584,13 @@ function V.trade(E, note, t, id)
 	local issue, empty_sale
 	local function warn(why)
 		issue = tostring(why)
-		E.vendor_reason = name .. ": " .. tostring(why)
-		note("vendor: %s", E.vendor_reason)
+		E.set_vendor_reason(name .. ": " .. tostring(why))
+		note("vendor: %s", E.vendor_reason())
 	end
 	-- A pack scan or an action can yield. The player may have paused
 	-- the hunt, reassigned a shop or opened another vendor in the meantime.
 	local function current()
-		if t and (not E.active_run() or E.trip ~= t or not V.unchanged(t)) then return false end
+		if t and (not E.active_run() or E.trip() ~= t or not V.unchanged(t)) then return false end
 		info = vendor.info()
 		return info and info.id == id and not info.currency
 	end
@@ -614,11 +616,11 @@ function V.trade(E, note, t, id)
 	end
 	if stop.sell then
 		if t then t.action = "selling" end
-		local version, loot, rules = V.keep_version, pickup_version, E.profile
+		local version, loot, rules = V.keep_version, pickup_version, E.profile()
 		local settings = settings_key()
 		local ids, names, refused, reason = to_sell(rules, profile, info.buys)
 		empty_sale = reason
-		if settings_key() ~= settings or rules ~= E.profile
+		if settings_key() ~= settings or rules ~= E.profile()
 			or (S.get("SellNewLootOnly") and loot ~= pickup_version) then
 			warn("sale settings or loot changed. Check the pack again")
 			return
@@ -681,7 +683,7 @@ function V.trade(E, note, t, id)
 			local got = (now[key] or 0) - (held[key] or 0)
 			if not seen[key] and got > 0 then
 				table.insert(bought, string.format("%d %s", got, row.name))
-				if conversion then E.tally.notes = (E.tally.notes or 0) + got end
+				if conversion then E.count("notes", got) end
 			end
 			seen[key] = true
 		end
@@ -691,7 +693,7 @@ function V.trade(E, note, t, id)
 		elseif not ok then
 			issue = "buying: " .. tostring(why)
 			note("vendor: %s", issue)
-			E.vendor_reason = name .. ": " .. tostring(why)
+			E.set_vendor_reason(name .. ": " .. tostring(why))
 		end
 	end
 	local function check_orders(orders)
@@ -724,8 +726,8 @@ function V.trade(E, note, t, id)
 	end
 	local after = V.coins()
 	E.trips.receipt(name, sold, bought, before, after, issue, empty_sale)
-	E.tally.sold = (E.tally.sold or 0) + #sold
-	E.tally.bought = (E.tally.bought or 0) + #bought
+	E.count("sold", #sold)
+	E.count("bought", #bought)
 	note("vendor: at %s: sold %d (%s); bought %s; pyreals %d -> %d", name, #sold,
 		#sold > 0 and table.concat(sold, ", ") or empty_sale or "nothing", #bought > 0 and table.concat(bought, ", ") or "nothing",
 		before, after)

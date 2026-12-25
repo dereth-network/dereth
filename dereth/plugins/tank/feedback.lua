@@ -223,7 +223,7 @@ function F.listen(E, range)
 		-- Only export the name on a real monster, never a substring
 		-- taken from a message or the name of another player.
 		if nearby[1] and not evaded then
-			E.tally.last_attacker = nearby[1].name
+			E.tally().last_attacker = nearby[1].name
 			struck_by[nearby[1].name] = os.clock() + 6
 		end
 		if #nearby == 1 then
@@ -233,7 +233,7 @@ function F.listen(E, range)
 		end
 	end
 	on("chat.line", function(e)
-		if E.running and not E.paused then attacker(spell(E.tally, e, E.target)) end
+		if E.running() and not E.paused() then attacker(spell(E.tally(), e, E.target())) end
 	end)
 	if not enabled then return end
 	messages.on("Combat_HandleAttackDoneEvent", function(m)
@@ -242,8 +242,8 @@ function F.listen(E, range)
 	end)
 	local function listen(event, action)
 		messages.on("Combat_Handle" .. event .. "NotificationEvent", function(m)
-			if E.running and not E.paused and m.dir == "received" and m.fields then
-				action(E.tally, m.fields)
+			if E.running() and not E.paused() and m.dir == "received" and m.fields then
+				action(E.tally(), m.fields)
 			end
 		end)
 	end
@@ -253,12 +253,12 @@ function F.listen(E, range)
 		if (f.critical or 0) ~= 0 then
 			t.criticals = t.criticals + 1
 		else
-			impact(E.target, f.defender_name, f.damage)
+			impact(E.target(), f.defender_name, f.damage)
 		end
 	end)
 	listen("EvasionAttacker", function(t, f)
 		t.misses = t.misses + 1
-		local focus = E.target
+		local focus = E.target()
 		if focus and focus.missile and f.defender_name == focus.name then
 			focus.evaded = true
 		end

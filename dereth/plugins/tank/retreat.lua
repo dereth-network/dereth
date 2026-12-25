@@ -34,9 +34,9 @@ function R.before_shot(E, reach, set_state, distance)
 	-- A blind corner can put a group in striking distance during the
 	-- opening cast. After that, give each volley a chance to land.
 	if not recent and now < group_check then return false end
-	if not recent and distance > (E.target.ranged and 3 or 7) then
-		if distance > 20 or ((E.target.ranged or E.target.checked_group) and not E.target.watch) then return false end
-		E.target.checked_group = true
+	if not recent and distance > (E.target().ranged and 3 or 7) then
+		if distance > 20 or ((E.target().ranged or E.target().checked_group) and not E.target().watch) then return false end
+		E.target().checked_group = true
 		return R.try(E, reach, set_state, "rush")
 	end
 	group_check = now + 1
@@ -44,7 +44,7 @@ function R.before_shot(E, reach, set_state, distance)
 end
 
 local function enabled(E)
-	return E.running and not E.paused and S.get("RetreatWhenHurt") and S.get("EnableNav")
+	return E.running() and not E.paused() and S.get("RetreatWhenHurt") and S.get("EnableNav")
 		and host.has("nav.path") and nav.walkable ~= nil
 end
 
@@ -59,7 +59,7 @@ end
 -- Watch a distant group while getting the launcher or wand ready.
 -- A long opening cast can leave the character surrounded at a corner.
 function R.watch(E, casting)
-	if not enabled(E) or #trail < 2 or not S.get("UseRangedReach") or E.trip or E.btrip or E.corpse then return end
+	if not enabled(E) or #trail < 2 or not S.get("UseRangedReach") or E.trip() or E.btrip() or E.corpse() then return end
 	local foes = game.world:find({ monster = true, within = 20, limit = 12, sort = "distance" })
 	local minimum = casting and 2 or 3
 	if #foes < minimum then return end
@@ -95,7 +95,7 @@ local function rushing(E, focus, target)
 		if not watch then return false end
 		local delay = 0.55 - (os.clock() - watch.at)
 		if delay > 0 then task.sleep(math.ceil(delay * 1000)) end
-		if not enabled(E) or not E.fighting(target) or focus ~= E.target
+		if not enabled(E) or not E.fighting(target) or focus ~= E.target()
 			or (E.return_distance(watch.here) or math.huge) > 0.5 or os.clock() - watch.at > 2 then return nil end
 	end
 	local here = point(E, game.player.position)
@@ -115,7 +115,7 @@ local function rushing(E, focus, target)
 end
 
 function R.sample(E)
-	if not E.running or E.paused or not S.get("EnableNav") or not host.has("nav.path") or not nav.walkable then
+	if not E.running() or E.paused() or not S.get("EnableNav") or not host.has("nav.path") or not nav.walkable then
 		if #trail > 0 then R.clear() end
 		return
 	end
@@ -127,7 +127,7 @@ function R.sample(E)
 		return
 	end
 	local now = os.clock()
-	local battle = math.max(E.hurt_at or -math.huge, E.tally.defended_at or -math.huge)
+	local battle = math.max(E.hurt_at() or -math.huge, E.tally().defended_at or -math.huge)
 	if withdrawn and now - battle > 8 and h and h.current and h.max
 		and h.current >= h.max * S.share("Recharge-NoTarg-HitP") then R.resume() end
 	if battle > last_fight and now - battle < 1 then
@@ -179,7 +179,7 @@ local function portals(E, within)
 		local x, y, z = E.global_of(p)
 		if x then table.insert(exits, { x = x, y = y, z = z }) end
 	end
-	local r, here = E.route, game.player.position
+	local r, here = E.route(), game.player.position
 	if r and r.traps and not r.modified and here and here.cell and math.floor(here.cell / 65536) == r.dungeon then
 		for _, spot in ipairs(r.traps) do mark(spot) end
 	end
@@ -247,9 +247,9 @@ local function step_back(E, to, heading, rest)
 		-- A teleport or position correction cancels this short, checked walk.
 		if (E.return_distance(previous) or math.huge) > 6 then return true end
 		previous = game.player.position
-		return not E.running or E.paused or not S.get("EnableNav") or not E.can("nav")
+		return not E.running() or E.paused() or not S.get("EnableNav") or not E.can("nav")
 			or (info and info.portal_space) or os.clock() - start > (rest and 6 or 2)
-			or (rest and (not enabled(E) or not S.get("RestWhenIdle") or (E.tally.defended_at or -1) > start))
+			or (rest and (not enabled(E) or not S.get("RestWhenIdle") or (E.tally().defended_at or -1) > start))
 			or (hp and health and hp.current and health.current and hp.current < health.current)
 	end
 	pawait(nav.face(heading, { at_once = true }))
@@ -258,7 +258,7 @@ end
 
 function R.unstick(E)
 	if not E.active_run() then return end
-	E.tally.stuck = E.tally.stuck + 1
+	E.count("stuck")
 	local to, heading
 	if S.get("EnableNav") and E.can("nav") and host.has("nav.path") and nav.walkable then
 		to, heading = recent_step(E)
@@ -314,8 +314,8 @@ end
 
 function R.try(E, reach, set_state, mode)
 	if not enabled(E) or #trail < 2 or os.clock() < cooldown
-		or not S.get("EnableCombat") or E.trip or E.btrip or (E.corpse and mode ~= "pull") or E.buff_only
-		or E.hunt_due or E.missing("nav") or E.missing("combat") then return false end
+		or not S.get("EnableCombat") or E.trip() or E.btrip() or (E.corpse() and mode ~= "pull") or E.buff_only()
+		or E.hunt_due() or E.missing("nav") or E.missing("combat") then return false end
 	local h = game.player.health
 	if not h or not h.max or h.max <= 0 or not h.current then return false end
 	-- Losing with nothing left to heal with: getting out is the only way to live. Otherwise a
@@ -328,10 +328,10 @@ function R.try(E, reach, set_state, mode)
 	local weapon = E.wielded_weapon()
 	local ranged = weapon and (weapon.class == "WandStaffOrb" or weapon.class == "MissileWeapon")
 	local struggling = desperate
-		or (E.last_heal and os.clock() - E.last_heal < 4 and h.current < h.max * 0.55)
+		or (E.last_heal() and os.clock() - E.last_heal() < 4 and h.current < h.max * 0.55)
 	if mode and not ranged then return false end
 	if not mode and not struggling and (not ranged or hit < h.max * 0.14) then return false end
-	local focus = E.target
+	local focus = E.target()
 	local target = focus and game.world:get(focus.id)
 	local hp = target and target:health()
 	if not target or (hp and hp.fraction == 0) then
@@ -364,7 +364,7 @@ function R.try(E, reach, set_state, mode)
 			or cover and "taking cover" or "making space"
 	end
 	set_state("Retreating")
-	E.tally.retreats = E.tally.retreats + 1
+	E.count("retreats")
 	E.note("falling back %.0f m from %s", E.metres_to(to), target.name)
 	-- A shot already in flight or a pet can finish the first pursuer
 	-- during the turn. Keep making space while another is still close.
@@ -373,7 +373,7 @@ function R.try(E, reach, set_state, mode)
 		local health = game.player.health
 		if os.clock() - started > (desperate and 6 or 2) then return true end
 		if not desperate and health and health.current and health.current < h.max * 0.25 then return true end
-		if focus and focus == E.target and game.world:get(focus.id) then return false end
+		if focus and focus == E.target() and game.world:get(focus.id) then return false end
 		return shot or not E.choose_target(12, true)
 	end
 	pawait(nav.face(heading, { at_once = true }))
@@ -479,7 +479,7 @@ end
 -- forward patrol still has to return to the interrupted leg after healing.
 local function withdrew(E, from, way)
 	if not E.active_run() or (E.return_distance(from.pos) or 0) < 5 then return end
-	local r = E.route
+	local r = E.route()
 	local at, nearest = nil, 8
 	if way and r == way.route and r.at == way.goal then
 		for j = 1, way.stop do
@@ -495,7 +495,7 @@ end
 local function back_along(E, metres, threats, rest)
 	local here = point(E, game.player.position)
 	if not here then return end
-	local r = E.route
+	local r = E.route()
 	if withdrawn and (withdrawn.route ~= r or withdrawn.goal ~= (r and r.at)
 		or withdrawn.from.block ~= here.block) then R.resume() end
 	local area = corridor(E, here, metres, rest)
@@ -551,16 +551,16 @@ local function after_chase(E, fought)
 	if not withdrawn.at or fought <= withdrawn.arrived or not E.route_walk then return end
 	local here = point(E, game.player.position)
 	if not here then return end
-	local hit = E.hurt_at
+	local hit = E.hurt_at()
 	local to, way, area = back_along(E, 24, {}, true)
 	if not to or not way or not clear_path(E, here, to, {}, area) then return end
-	if E.hurt_at ~= hit or (E.tally.defended_at or -1) > fought or not E.can("nav") then return end
+	if E.hurt_at() ~= hit or (E.tally().defended_at or -1) > fought or not E.can("nav") then return end
 	local stop = lookout(E, here)
 	return to, function()
 		local start = os.clock()
 		E.route_walk(to, function() return (E.metres_to(to) or math.huge) < 2 end, function()
 			return not enabled(E) or not S.get("RestWhenIdle") or not E.can("nav")
-				or E.hurt_at ~= hit or (E.tally.defended_at or -1) > fought
+				or E.hurt_at() ~= hit or (E.tally().defended_at or -1) > fought
 				or os.clock() - start > 8 or stop()
 		end)
 		withdrew(E, here, way)
@@ -569,8 +569,8 @@ end
 
 function R.before_rest(E, fought, set_state)
 	local now = os.clock()
-	if not enabled(E) or not S.get("EnableCombat") or E.missing("nav") or not E.route
-		or E.route_done or E.trip or E.btrip or E.corpse or E.hunt_due or E.buff_only
+	if not enabled(E) or not S.get("EnableCombat") or E.missing("nav") or not E.route()
+		or E.route_done() or E.trip() or E.btrip() or E.corpse() or E.hunt_due() or E.buff_only()
 		or fought <= 0 or now - fought > 20 or now - last_rest < 90 then return false end
 	local to, walk, heading
 	if withdrawn then
@@ -582,14 +582,14 @@ function R.before_rest(E, fought, set_state)
 	last_rest = now
 	feedback.stop()
 	set_state("Retreating")
-	E.tally.retreats = E.tally.retreats + 1
+	E.count("retreats")
 	E.note("moving back to rest %.0f m from the fight", E.metres_to(to))
 	if walk then walk() else step_back(E, to, heading, true) end
 	return true
 end
 
 function R.repeated(E, name)
-	local d = E.danger[name]
+	local d = E.danger()[name]
 	return d and d.unsafe_until and os.time() < d.unsafe_until
 end
 
@@ -597,12 +597,12 @@ end
 -- patrol. Stop short only for two recent, confirmed deaths to that
 -- monster. A walk away or on another floor is still safe.
 function R.in_path(E, destination)
-	if not E.danger_until or os.time() >= E.danger_until or not enabled(E)
-		or not S.get("EnableCombat") or E.btrip or E.trip then return end
+	if not E.danger_until() or os.time() >= E.danger_until() or not enabled(E)
+		or not S.get("EnableCombat") or E.btrip() or E.trip() then return end
 	if not destination then
-		local r = E.route
+		local r = E.route()
 		local step = r and r.points and r.points[r.at]
-		if E.corpse or not step or step.kind ~= "point" or not step.position then return end
+		if E.corpse() or not step or step.kind ~= "point" or not step.position then return end
 		destination = E.in_dungeon(step.position)
 	end
 	local a, b = point(E, game.player.position), point(E, destination)
@@ -642,7 +642,7 @@ end
 -- slowly. Run back the way the patrol came, through rooms already cleared, until the blows stop,
 -- and let healing or rest happen there. Answers whether it ran.
 function R.escape(E, set_state, blocked)
-	if not enabled(E) or not S.get("EnableCombat") or E.trip or E.btrip or E.buff_only
+	if not enabled(E) or not S.get("EnableCombat") or E.trip() or E.btrip() or E.buff_only()
 		or E.missing("nav") or E.route_walk == nil then return false end
 	local now = os.clock()
 	if now - escaped_at < 1 then return false end
@@ -653,7 +653,7 @@ function R.escape(E, set_state, blocked)
 	local taken, burst = feedback.damage()
 	-- A single attacker can outpace the best available heal. A recent
 	-- dose that lost ground is evidence even below the usual healing floor.
-	local last = E.heal_marks[#E.heal_marks]
+	local last = E.heal_marks()[#E.heal_marks()]
 	local falling = last and now - last.at < 5 and health <= last.before and burst >= h.max * 0.15
 	local lethal = burst >= h.current and health >= 0.25
 	if not chased and now - escaped_at < ((falling or lethal) and 6 or 20) then return false end
@@ -679,7 +679,7 @@ function R.escape(E, set_state, blocked)
 	escaped_at = now
 	feedback.stop()
 	set_state("Escaping")
-	E.tally.retreats = E.tally.retreats + 1
+	E.count("retreats")
 	E.note("escaping %.0f m back along the patrol: %d close, %d damage in 6 s, health %d%%",
 		E.metres_to(to) or -1, close, taken, math.floor(health * 100))
 	local quiet
@@ -697,7 +697,7 @@ function R.escape(E, set_state, blocked)
 	local heal = false
 	E.route_walk(to, function() return (E.metres_to(to) or math.huge) < 2 end, function()
 		local elapsed = os.clock() - now
-		if not E.running or E.paused or elapsed > 20 then return true end
+		if not E.running() or E.paused() or elapsed > 20 then return true end
 		local hp = game.player.health
 		if heals and hp and hp.current and hp.current < h.current
 			and hp.current <= h.max * 0.25 and E.can("heal") then
@@ -717,7 +717,7 @@ end
 -- character yet: walk away from it, back along the patrol, rather than wait for it or fight it at
 -- a fraction of health. Answers whether it walked.
 function R.keep_clear(E, set_state)
-	if not enabled(E) or not S.get("EnableCombat") or E.trip or E.btrip or E.buff_only or E.corpse
+	if not enabled(E) or not S.get("EnableCombat") or E.trip() or E.btrip() or E.buff_only() or E.corpse()
 		or E.missing("nav") or E.route_walk == nil then return false end
 	local now = os.clock()
 	if now - cleared_at < 15 then return false end
@@ -745,13 +745,13 @@ function R.keep_clear(E, set_state)
 	cleared_at = now
 	feedback.stop()
 	set_state("Keeping clear")
-	E.tally.retreats = E.tally.retreats + 1
-	E.target = nil
+	E.count("retreats")
+	E.set_target(nil)
 	E.note("keeping clear of %s at %d%% health: %.0f m back along the patrol", tostring(near.name),
 		math.floor(h.current / h.max * 100), E.metres_to(to) or -1)
 	E.route_walk(to, function() return (E.metres_to(to) or math.huge) < 2 end, function()
 		local hit = feedback.damage()
-		return not E.running or E.paused or hit > 0 or os.clock() - now > 15 or blocked_ahead()
+		return not E.running() or E.paused() or hit > 0 or os.clock() - now > 15 or blocked_ahead()
 	end)
 	withdrew(E, here, way)
 	return true

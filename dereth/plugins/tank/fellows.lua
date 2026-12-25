@@ -132,7 +132,7 @@ task.every(1000, function()
 		health = vitals("health"),
 		stamina = vitals("stamina"),
 		mana = vitals("mana"),
-		target = E and E.target and E.target.id or nil,
+		target = E and E.target() and E.target().id or nil,
 		debuffs = E and E.debuff_list and E.debuff_list() or {},
 	})
 end)
@@ -243,7 +243,7 @@ function F.help_step()
 		local ok, why = pawait(p)
 		E.note(ok and "help: healed %s with %s" or "help: %s with %s: %s", m.name, h.name, tostring(why))
 		if ok then
-			E.tally.helps = (E.tally.helps or 0) + 1
+			E.count("helps")
 		end
 		return true
 	end
@@ -255,7 +255,7 @@ function F.help_step()
 	E.note(ok and "help: %s on %s (%s %d/%d)" or "help: %s on %s (%s %d/%d): %s", s.name, m.name, vital, v.current, v.max,
 		tostring(why))
 	if ok then
-		E.tally.helps = (E.tally.helps or 0) + 1
+		E.count("helps")
 	elseif string.find(tostring(why), OUT_OF_RANGE, 1, true) and need.object ~= nil and E.can("nav") then
 		-- Beyond the spell's reach: closer, and the help tried again at once.
 		helped[m.id .. ":" .. vital] = nil

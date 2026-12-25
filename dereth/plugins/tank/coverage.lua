@@ -67,7 +67,7 @@ function C.refresh(E, win, force)
 		rows[i] = { info[1], use, states[info[3]], duration(info[2]) }
 	end
 	local custom = result and result.required
-	local can_add = result and (not E.btrip or E.btrip.stage == "holding")
+	local can_add = result and (not E.btrip() or E.btrip().stage == "holding")
 	local editable = can_add and #items > 0
 	local status, help = "No buffbot selected.", "Select a buffbot in Setup."
 	if result then
@@ -112,7 +112,7 @@ function C.refresh(E, win, force)
 	win:get("coverage_active").text = active and "Hide other buffs" or "Show active buffs"
 	win:get("coverage_all").enabled = (editable and offered > 0) or false
 	win:get("coverage_all").text = offered > 0 and string.format("Require %d active", offered) or "Require active"
-	win:get("coverage_learn").enabled = result ~= nil and not E.btrip
+	win:get("coverage_learn").enabled = result ~= nil and not E.btrip()
 end
 
 function C.select(E, win, row)

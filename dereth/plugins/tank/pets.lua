@@ -32,13 +32,17 @@ local tried_at, wait = nil, 0
 local pending, failed = nil, {}
 local issued, active_until = nil, 0
 local last_pet, missing_since
+-- The pet out, by name, and how the last summon went, for the window.
+local pet_name, pet_status = nil, nil
+function P.name() return pet_name end
+function P.status() return pet_status end
 
 function P.forget()
 	tried_at, wait = nil, 0
 	pending, failed = nil, {}
 	issued, active_until = nil, 0
 	last_pet, missing_since = nil, nil
-	P.E.pet_name, P.E.pet_status = nil, nil
+	pet_name, pet_status = nil, nil
 end
 
 -- A pet can still be active out of sight after its essence is ready.
@@ -50,7 +54,7 @@ function P.chat_line(e)
 	failed[issued.id] = nil
 	issued, pending, tried_at = nil, nil, nil
 	active_until, wait = os.clock() + 5, os.clock() + 0.5
-	P.E.pet_status = "Pet already active"
+	pet_status = "Pet already active"
 end
 
 -- The pet range, metres.
@@ -188,7 +192,7 @@ function P.test(meta_state, damage_of)
 		return "SummonPets is off"
 	end
 	local pet = P.pet_out()
-	P.E.pet_name = pet and pet.name
+	pet_name = pet and pet.name
 	if pet then
 		last_pet, missing_since = pet.id, nil
 		return "a pet of yours is out"
@@ -230,17 +234,17 @@ function P.step(meta_state, damage_of)
 		-- while waiting for its spawn, then try a different device if necessary.
 		local pet = P.pet_out()
 		if pet then
-			E.pet_name, E.pet_status = pet.name, nil
+			pet_name, pet_status = pet.name, nil
 			if pending.before ~= pet.id then
-				E.tally.summons = (E.tally.summons or 0) + 1
+				E.count("summons")
 				E.note("summoned %s", pet.name)
 			end
 			last_pet, missing_since = pet.id, nil
 			pending, issued = nil, nil
 		elseif os.clock() >= pending.until_at then
 			failed[pending.id] = os.clock() + AFTER_FAILURE
-			E.pet_status = "No pet appeared from " .. pending.name
-			E.note("%s", E.pet_status)
+			pet_status = "No pet appeared from " .. pending.name
+			E.note("%s", pet_status)
 			pending, issued, tried_at = nil, nil, nil
 		else
 			wait = os.clock() + 0.5
@@ -252,14 +256,14 @@ function P.step(meta_state, damage_of)
 	end
 	local why, it, element, monster = P.test(meta_state, damage_of)
 	if why ~= nil then
-		E.pet_status = why
+		pet_status = why
 		wait = os.clock() + 1
 		return false
 	end
 	if not E.active_run() or not S.get("SummonPets") or P.pet_out() or it.cooldown then return false end
 	tried_at = os.clock()
 	E.set_state("Summoning")
-	E.tally.summon_attempts = (E.tally.summon_attempts or 0) + 1
+	E.count("summon_attempts")
 	local attempt = { id = it.id, name = it.name, until_at = tried_at + 5, before = last_pet }
 	issued = attempt
 	local ok, err = pawait(act.use(it.id))
@@ -270,10 +274,10 @@ function P.step(meta_state, damage_of)
 	if ok then
 		attempt.until_at = os.clock() + 5
 		pending = attempt
-		E.pet_status = "Waiting for " .. it.name
+		pet_status = "Waiting for " .. it.name
 	else
 		attempt.until_at = os.clock() + 1
-		E.pet_status = "Could not use " .. it.name
+		pet_status = "Could not use " .. it.name
 		failed[it.id] = os.clock() + AFTER_FAILURE
 		tried_at, wait = nil, os.clock() + 1
 	end

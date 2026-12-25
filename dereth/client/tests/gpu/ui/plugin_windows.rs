@@ -763,7 +763,7 @@ on("ui.clicked", function(e)
         table.insert(effects, { category = i + 3, name = name .. " Other VI", beneficial = true, remaining = 1200 + i })
     end
     check.report = function(engine, _, items, active) return report(engine, effects, items, active) end
-    window.coverage.choose({ btrip = t }, window.win, "coverage_active")
+    window.coverage.choose({ btrip = function() return t end }, window.win, "coverage_active")
 end)
 "#);
     files.insert("main.lua".into(), main);

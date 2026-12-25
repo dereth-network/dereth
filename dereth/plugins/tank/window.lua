@@ -7,6 +7,7 @@ local spells = require("spells")
 local routes = require("routes")
 local patrol = require("patrol")
 local metas = require("metas")
+local monitor = require("monitor")
 local vendors = require("vendor")
 local metaedit = require("metaedit")
 local hotkeys = require("hotkeys")
@@ -385,7 +386,7 @@ local function route_offset(r)
 end
 
 local function route_rows(E)
-	local route = E.route
+	local route = E.route()
 	if not route then return {} end
 	if route.rows then return route.rows end
 	route.offset = route_offset(route)
@@ -405,16 +406,16 @@ local function page_label(r)
 end
 
 local function route_title(E)
-	local r = E.route
+	local r = E.route()
 	if r == nil then
 		return "No route: New makes one, Load reads one."
 	end
 	if r.kind == "follow" then
-		return string.format("Route %s: following %s%s", E.route_name or S.get("Route") ~= "" and S.get("Route") or "(new)",
+		return string.format("Route %s: following %s%s", E.route_name() or S.get("Route") ~= "" and S.get("Route") or "(new)",
 			tostring(r.target), S.get("FollowAroundCorners") and ", around corners" or "")
 	end
-	return string.format("Route %s: %s%s, %d waypoints%s%s", E.route_name or S.get("Route") ~= "" and S.get("Route") or "(new)",
-		r.kind, r.reversed and " (run reversed)" or "", #r.points, E.route_edited and ", changed since it was saved" or "",
+	return string.format("Route %s: %s%s, %d waypoints%s%s", E.route_name() or S.get("Route") ~= "" and S.get("Route") or "(new)",
+		r.kind, r.reversed and " (run reversed)" or "", #r.points, E.route_edited() and ", changed since it was saved" or "",
 		W.recording and string.format("; recording every %d m", S.get("RouteRecordMetres")) or "")
 end
 
@@ -840,7 +841,7 @@ local function dashboard(E)
 		}),
 		ui.row({ quick("EnableCombat"), quick("EnableNav"), quick("EnableBuffing"), quick("EnableLooting") }),
 		ui.row({
-			ui.input({ id = "hunt_at", text = "Hunt at", value = W.hunt_draft or E.hunt_name or S.get("HuntOnLogin"), placeholder = "Name or coords", grow = 1 }),
+			ui.input({ id = "hunt_at", text = "Hunt at", value = W.hunt_draft or E.hunt_name() or S.get("HuntOnLogin"), placeholder = "Name or coords", grow = 1 }),
 			ui.button({ id = "places", text = "Find", tooltip = "Search nearby and known destinations" }),
 			ui.button({ id = "hunt", text = "Hunt", width = 11, tooltip = "Hunt there, or leave blank to hunt this dungeon" }),
 			ui.button({ id = "go", text = "Go", tooltip = "Travel there once" }),
@@ -893,7 +894,7 @@ end
 local function activity(E)
 	return { id = "activity", title = "Tank activity", width = 62, auto_open = false,
 		ui.row({
-			ui.toggle({ id = "watch", text = "Export status", value = E.watching == true,
+			ui.toggle({ id = "watch", text = "Export status", value = monitor.watching() == true,
 				tooltip = "Write a local JSON file every second while logged in" }),
 			ui.toggle({ id = "trips", text = "Trips", value = W.trips == true,
 				tooltip = "Recent buffbot and shop visits, including previous logins" }),
@@ -1127,10 +1128,10 @@ local function pages(E)
 					ui.list({ id = "r_points", columns = { { title = "#", width = 4 }, { title = "Kind", width = 10 }, "Where, what" },
 						rows = route_rows(E), height = 8 }),
 					ui.row({
-						ui.button({ id = "r_previous", text = "Previous", enabled = route_offset(E.route) > 0 }),
-						ui.label({ id = "r_page", text = page_label(E.route) }),
-						ui.button({ id = "r_next", text = "Next", enabled = E.route ~= nil and route_offset(E.route) + PAGE < #E.route.points }),
-						ui.button({ id = "r_current", text = "Current point", enabled = E.route ~= nil and E.route.at ~= nil }),
+						ui.button({ id = "r_previous", text = "Previous", enabled = route_offset(E.route()) > 0 }),
+						ui.label({ id = "r_page", text = page_label(E.route()) }),
+						ui.button({ id = "r_next", text = "Next", enabled = E.route() ~= nil and route_offset(E.route()) + PAGE < #E.route().points }),
+						ui.button({ id = "r_current", text = "Current point", enabled = E.route() ~= nil and E.route().at ~= nil }),
 					}),
 					ui.row({
 						ui.button({ id = "r_up", text = "Up" }),
@@ -1447,7 +1448,7 @@ function W.refresh_route(E)
 	end
 	win:get("r_title").text = route_title(E)
 	local rows = route_rows(E)
-	local r = E.route
+	local r = E.route()
 	local offset = route_offset(r)
 	if displayed_rows ~= rows then
 		win:get("r_points").rows = rows
@@ -1467,7 +1468,7 @@ end
 -- Only the open, idle window needs a location hint. A player
 -- can walk away from the drop without starting the macro.
 function W.locate(E)
-	local location = W.main_open and not E.running and not E.go and patrol.location() or nil
+	local location = W.main_open and not E.running() and not E.going() and patrol.location() or nil
 	if location == W.location then return false end
 	W.location = location
 	return true
@@ -1492,54 +1493,54 @@ function W.refresh(E)
 		win:get("meta_rules").selected = metaedit.chosen_row()
 	end
 	local bot = S.get("Buffbot")
-	local check = E.buff_check
+	local check = E.buff_check()
 	local coverage = check and check.expected > 0 and string.format(" • %d/%d ready", check.ready, check.expected) or ""
 	win:get("bot_status").text = bot ~= "" and ("Buffbot • " .. bot .. (S.get("BuffbotMinutes") <= 0 and " • Manual visits" or coverage)) or "No buffbot selected"
 	win:get("clear_bot").enabled = bot ~= ""
-	local route = E.route
+	local route = E.route()
 	W.locate(E)
 	local local_hunt = W.location and (win:get("hunt_at").value or ""):match("^%s*$")
 	win:get("hunt").text = local_hunt and "Hunt here" or "Hunt"
 	local plan = W.location or "Start here or choose a destination"
 	if route and route.covered and not route.modified then
-		plan = string.format("%s • %d / %d rooms", E.route_name or "Patrol", route.visited, route.total)
+		plan = string.format("%s • %d / %d rooms", E.route_name() or "Patrol", route.visited, route.total)
 	elseif route then
 		plan = route.kind == "follow" and E.route_words(route)
-			or string.format("%s • %d / %d", E.route_name or S.get("Route") ~= "" and S.get("Route") or "Route",
+			or string.format("%s • %d / %d", E.route_name() or S.get("Route") ~= "" and S.get("Route") or "Route",
 				route.at or 1, #route.points)
 	end
-	if E.running and route and route.dungeon and E.route_done then
+	if E.running() and route and route.dungeon and E.route_done() then
 		plan = "Patrol blocked • Staying here"
 	elseif route and route.detours then
 		plan = plan .. " • Detours " .. route.detours
 	end
-	if E.trip then
-		local trip = E.trip
+	if E.trip() then
+		local trip = E.trip()
 		plan = string.format("%s %d/%d • %s • %s", trip.stock and "Refill" or "Vendor", trip.at,
 			#trip.stops, trip.action or trip.stage, trip.vendor.name)
-	elseif E.btrip then
-		plan = "Buffbot • " .. E.btrip.stage .. coverage .. (coverage == "" and " • " .. E.btrip.bot.name or "")
-	elseif E.corpse then
-		plan = string.format("Corpse recovery • %d left", 1 + #E.corpse.earlier)
-	elseif E.hunt_due and E.hunt_name then
-		plan = "Travel to " .. E.hunt_name
+	elseif E.btrip() then
+		plan = "Buffbot • " .. E.btrip().stage .. coverage .. (coverage == "" and " • " .. E.btrip().bot.name or "")
+	elseif E.corpse() then
+		plan = string.format("Corpse recovery • %d left", 1 + #E.corpse().earlier)
+	elseif E.hunt_due() and E.hunt_name() then
+		plan = "Travel to " .. E.hunt_name()
 	end
-	if E.why_paused then
-		plan = "Paused • " .. E.why_paused
-	elseif E.running and next(E.paused_domains) then
-		plan = "World restrictions • " .. tostring(next(E.paused_domains)) .. " paused"
-	elseif E.running and E.target and E.target.reason then
-		plan = plan .. " • " .. E.target.reason
+	if E.why_paused() then
+		plan = "Paused • " .. E.why_paused()
+	elseif E.running() and next(E.paused_domains()) then
+		plan = "World restrictions • " .. tostring(next(E.paused_domains())) .. " paused"
+	elseif E.running() and E.target() and E.target().reason then
+		plan = plan .. " • " .. E.target().reason
 	end
-	win:get("plan").text = E.destination_error or E.go and ("Go to " .. E.go.name)
-		or E.state == "Waiting for enemies" and E.route and E.route.wait_reason
-		or (not E.running or E.state == "Mapping") and E.scan_status or plan
-	win:get("state").text = E.go and "Traveling" or E.state .. (E.target and (" " .. E.target.name) or "")
+	win:get("plan").text = E.destination_error() or E.going() and ("Go to " .. E.going().name)
+		or E.state() == "Waiting for enemies" and E.route() and E.route().wait_reason
+		or (not E.running() or E.state() == "Mapping") and E.scan_status() or plan
+	win:get("state").text = E.going() and "Traveling" or E.state() .. (E.target() and (" " .. E.target().name) or "")
 	win:get("vitals").text = E.vitals_text()
 	if not W.activity_open then return end
-	win:get("watch").value = E.watching == true
+	win:get("watch").value = monitor.watching() == true
 	win:get("run_meta").text = m and string.format("Meta %s • %s", tostring(metas.name), tostring(m.state)) or "No meta"
-	local t = E.tally
+	local t = E.tally()
 	win:get("tally").text = string.format("Kills %d  Deaths %d  Looted %d  Kept %d  Stuck %d  Buffs %d", t.kills,
 		t.deaths, t.looted, t.kept, t.stuck, t.buffs or 0)
 	if W.trips then
@@ -1547,9 +1548,9 @@ function W.refresh(E)
 		return
 	end
 	local rows = {}
-	for i = math.max(1, #E.log - 99), #E.log do
-		local time, line = string.match(E.log[i], "^%s*(%S+)%s(.*)$")
-		table.insert(rows, { time or "", line or E.log[i] })
+	for i = math.max(1, #E.log() - 99), #E.log() do
+		local time, line = string.match(E.log()[i], "^%s*(%S+)%s(.*)$")
+		table.insert(rows, { time or "", line or E.log()[i] })
 	end
 	win:get("log").rows = rows
 end
@@ -1649,7 +1650,7 @@ function W.selected(E, e)
 	elseif e.id == "place_matches" then
 		W.select_place(row)
 	elseif e.id == "r_points" then
-		chosen.points = row and row + route_offset(E.route)
+		chosen.points = row and row + route_offset(E.route())
 	elseif e.id == "monsters" then
 		chosen.monsters = row
 		fill_monster(row)
@@ -1902,7 +1903,7 @@ function W.clicked(E, e)
 		W.rebuild = true
 		return "monster row " .. name .. " removed"
 	elseif id == "r_previous" or id == "r_next" or id == "r_current" then
-		local r = E.route
+		local r = E.route()
 		if not r then return end
 		chosen.points = id == "r_current" and r.at or nil
 		r.offset = chosen.points and (chosen.points - 1) // PAGE * PAGE
@@ -1913,7 +1914,7 @@ function W.clicked(E, e)
 		local j = routes.move(E, chosen.points, id == "r_up" and -1 or 1)
 		if j ~= nil then
 			chosen.points = j
-			E.route.offset = (j - 1) // PAGE * PAGE
+			E.route().offset = (j - 1) // PAGE * PAGE
 		end
 		return nil
 	elseif id == "r_remove" then

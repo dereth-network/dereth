@@ -44,9 +44,10 @@ function T.points(block)
 end
 
 local function update(E, block)
-	local r = E.route
+	local r = E.route()
 	if r and r.rooms and not r.modified and r.dungeon == block then
-		r.traps, r.remap, E.route_done = T.points(block), true, false
+		r.traps, r.remap = T.points(block), true
+		E.set_route_done(false)
 	end
 end
 
@@ -100,7 +101,7 @@ local function record(E, spot, lost)
 end
 
 local function inside(E)
-	if not E.running or E.paused or E.corpse then return end
+	if not E.running() or E.paused() or E.corpse() then return end
 	local p, h = game.player.position, game.player.health
 	if not p or p.ns or not p.cell or p.cell % 65536 < 256 or not p.x or not p.y or not p.z
 		or not h or not h.current or h.current <= 0 or session.info().portal_space then return end
@@ -123,14 +124,14 @@ function T.sample(E)
 			effects[e.spell] = family(e)
 		end
 	end
-	before = { run = E.tally, block = block, effects = effects, at = os.clock() }
+	before = { run = E.tally(), block = block, effects = effects, at = os.clock() }
 end
 
 -- The host sends one removal per spell. Take the first position, then
 -- allow a short burst to finish and same-family replacements to arrive.
 function T.removed(E, spell)
 	local old = before
-	if pending or not old or not old.effects[spell] or old.run ~= E.tally or os.clock() - old.at > 3 then return end
+	if pending or not old or not old.effects[spell] or old.run ~= E.tally() or os.clock() - old.at > 3 then return end
 	local p, block = inside(E)
 	if not p or old.block ~= block then return end
 	local spot = { block = block, cell = p.cell, x = p.x, y = p.y, z = p.z }
@@ -139,7 +140,7 @@ function T.removed(E, spell)
 		if pending ~= spot then return end
 		pending, before = nil, nil
 		local here, current = inside(E)
-		if not here or current ~= block or E.tally ~= old.run or os.clock() - old.at > 4 then return end
+		if not here or current ~= block or E.tally() ~= old.run or os.clock() - old.at > 4 then return end
 		local missing = {}
 		for _, cat in pairs(old.effects) do missing[cat] = true end
 		for _, e in ipairs(game.player.enchantments or {}) do

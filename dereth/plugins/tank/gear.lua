@@ -423,10 +423,10 @@ end
 -- The style the fight is in: the one set, or for "auto" the one the build says, or "auto".
 function G.style()
 	local style = S.get("CombatStyle")
-	local c = G.E and G.E.corpse
+	local c = G.E and G.E.corpse()
 	if c and c.spare and c.preferred == style then return c.spare end
 	if style ~= "auto" then return style end
-	if G.E and G.E.backup then return G.E.backup.style end
+	if G.E and G.E.backup() then return G.E.backup().style end
 	return G.auto_style() or "auto"
 end
 
@@ -436,23 +436,23 @@ function G.backup(E, preferred, weapon)
 	local kind = ammo[preferred]
 	local loaded = kind and craft.loose(kind, S.get("Ammo"))[1]
 	if not E.active_run() or S.get("CombatStyle") ~= "auto" then return end
-	E.backup = {
+	E.set_backup({
 		style = two_handed(weapon) and "2h" or "1h", preferred = preferred,
 		kind = kind, refused = loaded and loaded.id, check = os.clock() + 3,
-		retry = os.clock() + 60, purchases = E.tally.bought or 0,
-	}
+		retry = os.clock() + 60, purchases = E.tally().bought or 0,
+	})
 end
 
 function G.check_backup(E)
-	local b = E.backup
+	local b = E.backup()
 	if not b then return end
 	if S.get("CombatStyle") ~= "auto" or S.get("Weapon") ~= ""
 		or (not b.kind and S.get("CasterWeapon") ~= "") then
-		E.backup = nil
+		E.set_backup(nil)
 		return
 	end
 	local now = os.clock()
-	if E.trip or now < b.check then return end
+	if E.trip() or now < b.check then return end
 	b.check = now + 3
 	local preferred = b.preferred
 	if b.kind then
@@ -460,16 +460,17 @@ function G.check_backup(E)
 		local kind = ammo[preferred]
 		local stack = kind and craft.loose(kind, S.get("Ammo"))[1]
 		if not stack or stack.id == b.refused and now < b.retry then return end
-	elseif now < b.retry and (E.tally.bought or 0) == b.purchases then return end
-	if E.backup ~= b or not E.active_run() then return end
-	E.backup, E.rearm_check = nil, nil
+	elseif now < b.retry and (E.tally().bought or 0) == b.purchases then return end
+	if E.backup() ~= b or not E.active_run() then return end
+	E.set_backup(nil)
+	E.set_rearm_check(nil)
 	E.note("checking %s supplies again", preferred)
 end
 
 -- A temporary melee weapon needs no ammunition or reagents. The
 -- override belongs to this recovery and never changes player settings.
 function G.recovery_weapon(E)
-	local c = E.corpse
+	local c = E.corpse()
 	auto_cache.at = -math.huge
 	c.checked_weapon, c.preferred = true, S.get("CombatStyle")
 	local style = G.style()
@@ -478,7 +479,7 @@ function G.recovery_weapon(E)
 		elseif carried("2h") then c.spare = "2h" end
 	end
 	local weapon = E.arm()
-	if not E.active_run() or E.corpse ~= c then return end
+	if not E.active_run() or E.corpse() ~= c then return end
 	if c.spare and weapon then E.note("corpse: using %s until the weapon is back", weapon.name) end
 end
 
@@ -531,13 +532,13 @@ function G.equip(E, style)
 		return offhand ~= "" and string.lower(it.name or "") == offhand and 0 or 1
 	end, S.get("CombatStyle") == "auto" and auto_cache.multiple)
 	if not E.active_run() or G.style() ~= style then return end
-	E.rearm_at = later
+	E.set_rearm_at(later)
 	if #ranked == 0 then
 		local missing = G.magic[style] and "no caster in the pack" or "no weapon for " .. style
-		if E.corpse then
+		if E.corpse() then
 			-- Left on the corpse by a death: get it back before fighting again.
-			if not E.disarmed then E.note("%s; fighting waits until the corpse is recovered", missing) end
-			E.disarmed = true
+			if not E.disarmed() then E.note("%s; fighting waits until the corpse is recovered", missing) end
+			E.set_disarmed(true)
 			return
 		end
 		E.pause(missing)
@@ -546,18 +547,18 @@ function G.equip(E, style)
 	local previous = G.remember_worn()
 	local chosen, failed, why = try_equipping(E, style, ranked, G.take_up)
 	if not chosen then
-		if failed and E.corpse and E.corpse.spare then
-			E.disarmed = true
+		if failed and E.corpse() and E.corpse().spare then
+			E.set_disarmed(true)
 			E.note("corpse: could not wield %s (%s)", failed.name, why)
 		elseif failed then
 			E.pause("could not wield " .. failed.name .. " (" .. why .. ")")
 		end
 		return
 	end
-	E.disarmed = nil
+	E.set_disarmed(nil)
 	if not previous or previous.id ~= chosen.id then E.note("wielding %s", chosen.name) end
-	E.put_away = nil
-	E.missile = chosen.class == "MissileWeapon"
+	E.set_put_away(nil)
+	E.set_missile(chosen.class == "MissileWeapon")
 	return chosen
 end
 
