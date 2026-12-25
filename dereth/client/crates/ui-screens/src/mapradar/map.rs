@@ -11,8 +11,7 @@ use dereth_primitives::num::to_i32_f64;
 use dereth_primitives::DataId;
 use dereth_ui::{ElemHandle, ElementId, UiSystem};
 
-pub use dereth_client_contract::panels::map::{notes, MapFrame, MapNote};
-use dereth_primitives::EraId;
+pub use dereth_client_contract::panels::map::{notes, GameMap, MapFrame, MapNote};
 
 /// A location row is `ulong X, Y, Width, Height; wchar_t* Name` = 20 bytes.
 pub const LOCATION_ROLLOVER_INFO_SIZE: usize = 20;
@@ -211,7 +210,7 @@ pub const NOTE_ROLLOVER_STATE: u32 = 2;
 ///
 /// Returns the notes it created, in [`notes`] order. An empty vector is one of the client's
 /// two skip arms: the map image carries neither attribute, or the layout will not load.
-pub fn create_map_notes(ui: &mut UiSystem, map: ElemHandle, profile: EraId) -> Vec<ElemHandle> {
+pub fn create_map_notes(ui: &mut UiSystem, map: ElemHandle, shown: GameMap) -> Vec<ElemHandle> {
     let Some(element) = crate::bind::attr_enum(ui, map, attr::NOTE_ELEMENT_ENUM) else {
         return Vec::new();
     };
@@ -219,7 +218,7 @@ pub fn create_map_notes(ui: &mut UiSystem, map: ElemHandle, profile: EraId) -> V
         return Vec::new();
     };
     let element = ElementId(element);
-    notes(profile)
+    notes(shown)
         .filter_map(|n| add_map_note(ui, map, layout, element, n))
         .collect()
 }
@@ -510,7 +509,7 @@ mod tests {
     /// rows, and the alphabetical ordering are all checked.
     #[test]
     fn there_are_exactly_fifty_three_markers_in_the_dumped_order() {
-        let map_notes: Vec<_> = notes(EraId::Eor).collect();
+        let map_notes: Vec<_> = notes(GameMap::LAST).collect();
         assert_eq!(map_notes.len(), 53);
         assert_eq!(map_notes[0], n(178, 20, 11, 12, "Aerlinthe Island"));
         assert_eq!(map_notes[26], n(235, 220, 7, 6, "MacNiall's Freehold"));
@@ -531,7 +530,7 @@ mod tests {
     fn the_marker_rectangles_come_in_the_four_dumped_sizes() {
         use std::collections::BTreeMap;
         let mut hist: BTreeMap<(i32, i32), usize> = BTreeMap::new();
-        for m in notes(EraId::Eor) {
+        for m in notes(GameMap::LAST) {
             *hist.entry((m.w, m.h)).or_default() += 1;
         }
         assert_eq!(
@@ -545,7 +544,7 @@ mod tests {
             ])
         );
         // Every marker is inside the 256-pixel map image.
-        for m in notes(EraId::Eor) {
+        for m in notes(GameMap::LAST) {
             assert!(
                 (0..256).contains(&m.x) && (0..256).contains(&m.y),
                 "{}",

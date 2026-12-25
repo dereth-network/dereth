@@ -2240,6 +2240,7 @@ fn adopt_files(holders: &mut StoreHolders<'_>, fresh: std::sync::Arc<dereth_dat:
     holders.ddd.set_bases(&fresh);
     holders.hud.era.own_places = crate::hud::tables::own_places(&fresh);
     holders.hud.era.own_map_picture = crate::hud::tables::own_map_picture(&fresh);
+    holders.hud.era.game_map = crate::hud::tables::game_map(&fresh);
     *holders.store = fresh;
     *holders.generation += 1;
 }

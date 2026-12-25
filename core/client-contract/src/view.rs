@@ -1240,6 +1240,9 @@ pub struct EraView {
     /// Whether the world's data brings its own map picture in place of the game's: its map pages
     /// draw that picture, fitted to the page, and name none of the game's places on it.
     pub own_map_picture: bool,
+    /// Which of the game's own map pictures the world's data holds: its map pages draw it and name
+    /// the places it shows. `None` for a world's own picture, and for one that isn't known.
+    pub game_map: Option<crate::panels::map::GameMap>,
     /// The part of the world its maps frame, its land with a margin about it, where that is less
     /// than the whole world; `None` for a world whose land fills it, and until it is worked out.
     pub map_frame: Option<crate::panels::map::MapFrame>,

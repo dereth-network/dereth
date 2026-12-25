@@ -16,9 +16,10 @@
 
 use std::sync::Arc;
 
-use dereth_client_contract::panels::map::{MapNote, MapPlace as Place, MapPlaceKind as PlaceKind};
+use dereth_client_contract::panels::map::{
+    GameMap, MapNote, MapPlace as Place, MapPlaceKind as PlaceKind,
+};
 use dereth_dat::RetailDatStore;
-use dereth_primitives::EraId;
 
 /// A building the landblocks stand: its model and where it stands.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -97,7 +98,7 @@ pub fn named_places(buildings: &[Building]) -> Vec<Place> {
     // The later map's notes: they say where each place is on the later picture, which is the
     // world drawn the way this map draws it. A place the data has no buildings at is left out,
     // which is what leaves out the places older data has not built yet.
-    for note in dereth_client_contract::panels::map::notes(EraId::Eor) {
+    for note in dereth_client_contract::panels::map::notes(GameMap::LAST) {
         let (ns, ew) = note_coords(&note);
         let near: Vec<&Building> = others
             .iter()

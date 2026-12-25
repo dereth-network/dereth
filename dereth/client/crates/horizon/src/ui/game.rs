@@ -456,8 +456,6 @@ pub struct GameState {
     pub account_has_tod: bool,
     /// How many items the main pack holds, as the game has the player's capacity.
     pub pack_capacity: Option<u32>,
-    /// Which world's map notes the map shows: the towns and places named on its picture.
-    pub map_profile: dereth_primitives::EraId,
     /// The account's first free character slot, when it has one.
     pub free_slot: Option<i32>,
     /// The game's last verification answer to a character sent, and how many it has had.

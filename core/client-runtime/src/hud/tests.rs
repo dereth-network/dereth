@@ -1350,7 +1350,7 @@ fn a_short_component_table_takes_the_mapper_with_the_most_entries_of_those_it_ov
 fn a_world_whose_overlay_holds_its_own_map_picture_draws_it_and_retail_draws_the_games() {
     use crate::assets::MAP_PICTURE;
     use dereth_assets::Decode as _;
-    use dereth_client_contract::panels::map::{page_names, PageNames, WorldPlaces};
+    use dereth_client_contract::panels::map::{page_names, GameMap, PageNames, WorldPlaces};
     use dereth_dat::overlay::{OverlayDir, OverlayWriter};
     let world = dereth_client_model::World::default();
     let store = dereth_dat::testing::open_store_or_fail();
@@ -1424,6 +1424,20 @@ fn a_world_whose_overlay_holds_its_own_map_picture_draws_it_and_retail_draws_the
         names_of(&own),
         PageNames::Own(WorldPlaces(Vec::new().into()))
     );
+
+    // The game's own map of an earlier month is no picture of the world's own: it is drawn with
+    // the places it shows.
+    assert_eq!(retail.game_map, Some(GameMap::LAST));
+    let old = dereth_dat::testing::open_classic_store_or_fail();
+    let before = era_of(&old);
+    assert_eq!(before.game_map, Some(GameMap::FEB_2005));
+    let (_, rs, bytes) = dereth_assets::texture_lookup::TextureLookup::new(&old, 0)
+        .resolve(MAP_PICTURE)
+        .expect("February 2005's map");
+    let earlier = rs.encode(rs.payload(&bytes).expect("its pixels"));
+    let dated = era_of(&overlay("dated", MAP_PICTURE, &earlier));
+    assert!(!dated.own_map_picture && !dated.draws_own_map());
+    assert_eq!(names_of(&dated), PageNames::Notes(GameMap::FEB_2005));
 
     // An overlay of other records leaves the game's picture and its notes.
     let other = era_of(&overlay("other", DataId(0x0600_4D10), &[1, 2, 3]));

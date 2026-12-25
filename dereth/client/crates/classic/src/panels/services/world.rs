@@ -2,9 +2,8 @@ use super::*;
 use dereth_primitives::num::to_i32;
 
 mod housing;
-use dereth_client_contract::panels::map::{self as shared_map, MapFrame, MapNote};
+use dereth_client_contract::panels::map::{self as shared_map, GameMap, MapFrame, MapNote};
 use dereth_presentation::coordinates::format_coordinate as coord;
-use dereth_primitives::EraId;
 mod minigame;
 pub fn make(id: &str) -> Option<Box<dyn Panel>> {
     match id {
@@ -396,8 +395,8 @@ impl Panel for MapHouse {
                 let names = shared_map::page_names(c.game);
                 let frame = shared_map::map_frame(c.game);
                 let name = match &names {
-                    shared_map::PageNames::Notes(profile) => {
-                        map_region(x, y, *profile).map(|note| note.name.to_owned())
+                    shared_map::PageNames::Notes(map) => {
+                        map_region(x, y, *map).map(|note| note.name.to_owned())
                     }
                     shared_map::PageNames::Own(own) => own_region(frame, x, y, &own.0),
                 };
@@ -443,18 +442,18 @@ impl Panel for MapHouse {
 /// The colour of a side page's title.
 const MAP_TITLE: u32 = 0xffd2_d2c8;
 
-fn map_region(x: i32, y: i32, profile: EraId) -> Option<MapNote> {
-    shared_map::notes(profile)
+fn map_region(x: i32, y: i32, map: GameMap) -> Option<MapNote> {
+    shared_map::notes(map)
         .rev()
         .find(|note| note.contains(x - 22, y - 33))
 }
-/// The map page's picture: this interface's own, of retail's world, unless the world draws its own
-/// map (it names its own places or brings its own picture), when the picture is the world's.
+/// The map page's picture: the world's, where it draws its own map (it names its own places or
+/// brings its own picture) or is from before Throne of Destiny, when its files hold the map of its
+/// month; else this interface's own.
 fn map_picture(names: &shared_map::PageNames) -> &'static str {
-    if matches!(names, shared_map::PageNames::Own(_)) {
-        "world:0600127D"
-    } else {
-        "0600127D"
+    match names {
+        shared_map::PageNames::Notes(map) if !map.before_throne_of_destiny() => "0600127D",
+        _ => "world:0600127D",
     }
 }
 
@@ -506,10 +505,10 @@ mod tests {
     }
     #[test]
     fn map_hover_has_profile_regions_and_excludes_right_bottom_edges() {
-        assert_eq!(shared_map::notes(EraId::Infiltration).count(), 50);
-        let note = map_region(200, 53, EraId::Infiltration).unwrap();
+        assert_eq!(shared_map::notes(GameMap::FEB_2005).count(), 50);
+        let note = map_region(200, 53, GameMap::FEB_2005).unwrap();
         assert_eq!(note.name, "Aerlinthe Island");
-        assert_eq!(map_region(211, 65, EraId::Infiltration), None);
+        assert_eq!(map_region(211, 65, GameMap::FEB_2005), None);
     }
     #[test]
     fn map_markers_follow_integer_projection_and_inverted_north() {

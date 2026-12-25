@@ -16,6 +16,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 - New interface, Fixed: the fixed panels the game had from 2005 to 2013.
 - Modern: the keys for hotbar slots 10 to 18 are on the key page.
+- Modern and Fixed: older worlds now show the map of their time.
 - New Players of Other Worlds option: show visitors solid, faded or hidden.
 - Fixed players and creatures facing exactly south sometimes showing as facing west.
 - AC1999: items show which heritage can use their magic.

@@ -480,7 +480,7 @@ pub fn town_of(lb: u16) -> Option<String> {
     let (ew, ns) = map_coords(lb);
     let (_, _, area) = dereth_ui_screens::mapradar::map::SHIPPED_NOTE_BINDING;
     let (x, y) = dereth_ui_screens::mapradar::map::place_marker_on_map(area, ew, ns, (0, 0));
-    dereth_client_contract::panels::map::notes(dereth_primitives::EraId::Eor)
+    dereth_client_contract::panels::map::notes(dereth_client_contract::panels::map::GameMap::LAST)
         .find(|n| n.contains(x, y))
         .map(|n| n.name.to_owned())
 }

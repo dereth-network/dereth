@@ -133,7 +133,7 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "map.regions.follow-world-profile",
-        says: "Both interfaces show the connected world profile's map regions and Yanshi position, independently of interface artwork.",
+        says: "Both interfaces name the places the connected world's map shows, and Yanshi where that map has it, independently of interface artwork.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-MAP-WORLD-PROFILE"),
         station: "dereth-client-contract::lib::panels::map::tests::profiles_select_regions_and_yanshi_position",

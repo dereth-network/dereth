@@ -1,7 +1,7 @@
 //! Behaviour: none (this client's own world map, not a behaviour of the retail client)
 
 use super::*;
-use dereth_primitives::EraId;
+use dereth_client_contract::panels::map::GameMap;
 
 /// A building of `model` at `(ns, ew)`.
 fn at(model: u32, ns: f64, ew: f64) -> Building {
@@ -15,7 +15,7 @@ fn named<'a>(places: &'a [Place], name: &str) -> Option<&'a Place> {
 
 /// Where the game's map puts the note named `name`.
 fn note(name: &str) -> (f64, f64) {
-    let note = dereth_client_contract::panels::map::notes(EraId::Eor)
+    let note = dereth_client_contract::panels::map::notes(GameMap::LAST)
         .find(|n| n.name == name)
         .expect("a note of that name");
     note_coords(&note)

@@ -2051,6 +2051,7 @@ fn a_taller_options_page_shows_more_of_its_list_and_keeps_its_buttons_at_the_foo
 /// Behaviour: map.regions.follow-world-profile
 #[test]
 fn map_rollovers_follow_profile_and_never_reuse_a_stale_hover() {
+    use dereth_client_contract::panels::map as shared_map;
     use dereth_primitives::EraId;
     let mut v = View::default();
     let mut panel = make("map").unwrap();
@@ -2064,7 +2065,7 @@ fn map_rollovers_follow_profile_and_never_reuse_a_stale_hover() {
             ..Default::default()
         });
         assert_eq!(
-            dereth_client_contract::panels::map::notes(profile).count(),
+            shared_map::notes(shared_map::GameMap::of_era(profile)).count(),
             count
         );
         for (x, y, name) in [
@@ -2129,7 +2130,7 @@ fn map_rollovers_follow_profile_and_never_reuse_a_stale_hover() {
 #[test]
 fn a_world_s_own_places_are_marked_and_named_on_the_map_page_in_place_of_the_notes() {
     use dereth_client_contract::panels::map::{
-        mark_runs, MapPlace, MapPlaceKind, WorldPlaces, MARK_INSIDE, MARK_RIM,
+        mark_runs, GameMap, MapPlace, MapPlaceKind, WorldPlaces, MARK_INSIDE, MARK_RIM,
     };
     let place = |kind, name: &str, ns, ew| MapPlace {
         kind,
@@ -2199,6 +2200,20 @@ fn a_world_s_own_places_are_marked_and_named_on_the_map_page_in_place_of_the_not
     assert_eq!(picture(&frame).as_deref(), Some("0600127D"));
     assert!(!hover(&mut *panel, &v, world::map_marker(-20.0, -30.0)).contains(&"Kehan".to_owned()));
     assert!(hover(&mut *panel, &v, (78, 46)).contains(&"Fiun Outpost".to_owned()));
+
+    // A world of 2001, before the towns of Marae Lassel: its own files' map, and the towns on it.
+    let of = |map: GameMap| dereth_client_contract::EraView {
+        era: dereth_primitives::EraId::Infiltration,
+        game_map: Some(map),
+        ..Default::default()
+    };
+    let timaru = (32 + 22 + 2, 76 + 33 + 2);
+    v.era = Some(of(GameMap::SEP_2001));
+    let frame = with_context(&v, |c| panel.frame(c));
+    assert_eq!(picture(&frame).as_deref(), Some("world:0600127D"));
+    assert!(!hover(&mut *panel, &v, timaru).contains(&"Timaru".to_owned()));
+    v.era = Some(of(GameMap::JUN_2002));
+    assert!(hover(&mut *panel, &v, timaru).contains(&"Timaru".to_owned()));
 }
 
 /// An island of land in a corner of the world, framed as its Horizon map frames it.

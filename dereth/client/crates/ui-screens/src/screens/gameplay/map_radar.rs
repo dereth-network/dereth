@@ -29,7 +29,7 @@ impl GamePlayScreen {
         self.map.frame = None;
         self.map_notes.clear();
         self.map_profile = Some(dereth_client_contract::panels::map::PageNames::Notes(
-            dereth_primitives::EraId::Eor,
+            crate::mapradar::map::GameMap::LAST,
         ));
         if let Some(m) = self.map.map_image {
             let a = |name| attr_int(ui, m, name).unwrap_or(0);
@@ -43,7 +43,7 @@ impl GamePlayScreen {
             // `0x48`, load that layout, then add the map notes. It reads both
             // attributes off the map image, which is why it is inside this block and not beside it.
             self.map_notes =
-                crate::mapradar::map::create_map_notes(ui, m, dereth_primitives::EraId::Eor);
+                crate::mapradar::map::create_map_notes(ui, m, crate::mapradar::map::GameMap::LAST);
         }
         // Hiding the house icon is not in retail's set-up; the icon comes up however the layout
         // left it and the first update decides. A zeroed house position is not valid, so the first
@@ -52,29 +52,30 @@ impl GamePlayScreen {
         self.last_map_coords = None;
     }
 
-    /// Rebuild location rollovers when world content changes, independently of feature flags; a
-    /// world that names its own places has those in their place. A world framed to its land has
+    /// Rebuild location rollovers when world content changes, independently of feature flags, and
+    /// draw the map of the world's month; a world that names its own places has those in their place. A world framed to its land has
     /// its picture and its notes drawn for the frame.
     pub fn refresh_map_profile(&mut self, ui: &mut UiSystem, view: &dyn GameView) -> bool {
-        use dereth_client_contract::panels::map::{map_frame, page_names, PageNames};
+        use dereth_client_contract::panels::map::{map_frame, page_names, GameMap, PageNames};
+        use dereth_ui::region::ImageSource;
         let names = page_names(view);
         let frame = map_frame(view);
-        if self.map_profile.as_ref() == Some(&names) && self.map.frame == frame {
-            return false;
-        }
-        if self.map.frame != frame {
-            self.map.frame = frame;
-            // The player's mark moves with the frame at the next poll, not five seconds on.
-            self.next_map_update = 0.0;
-        }
         // A world's own picture is drawn at the image's size, whatever size it was made at: framed
         // to the land, or whole.
         let area = self.map.marker_area;
         let own = matches!(names, PageNames::Own(_));
+        // The interface's files hold the end of retail's picture; an earlier world's is in its own.
+        let source = match &names {
+            PageNames::Notes(GameMap::LAST) | PageNames::Own(_) => ImageSource::Interface,
+            PageNames::Notes(_) => ImageSource::World,
+        };
+        // Each time, not only when the world changes: the page's layout puts its own picture back
+        // when it is first shown.
         if let Some(n) = self.map.map_image.and_then(|m| ui.node_mut(m)) {
             let b = n.region.box_;
             let size = [b.x1 - b.x0 + 1, b.y1 - b.y0 + 1];
             if let Some(g) = n.region.image.as_mut() {
+                g.source = source;
                 g.op = match frame {
                     Some(frame) => Some(crate::mapradar::map::framed_picture(area, frame, size)),
                     None if own => Some(dereth_ui::region::Zoom::whole(size)),
@@ -83,15 +84,21 @@ impl GamePlayScreen {
                 .map(dereth_ui::region::SurfaceOp::Zoom);
             }
         }
+        if self.map_profile.as_ref() == Some(&names) && self.map.frame == frame {
+            return false;
+        }
+        if self.map.frame != frame {
+            self.map.frame = frame;
+            // The player's mark moves with the frame at the next poll, not five seconds on.
+            self.next_map_update = 0.0;
+        }
         for note in self.map_notes.drain(..) {
             ui.clear_tooltip(note);
             ui.remove_and_delete_root(note);
         }
         if let Some(map) = self.map.map_image {
             self.map_notes = match &names {
-                PageNames::Notes(profile) => {
-                    crate::mapradar::map::create_map_notes(ui, map, *profile)
-                }
+                PageNames::Notes(shown) => crate::mapradar::map::create_map_notes(ui, map, *shown),
                 PageNames::Own(own) => crate::mapradar::map::create_own_notes(
                     ui,
                     map,

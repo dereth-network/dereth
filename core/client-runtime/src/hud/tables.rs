@@ -164,6 +164,7 @@ impl Hud {
         self.era.world_dats = store.era();
         self.era.own_places = own_places(store);
         self.era.own_map_picture = own_map_picture(store);
+        self.era.game_map = game_map(store);
         if !self.era.era_announced {
             self.era.era = dereth_client_contract::EraView::era_of_dats(self.era.world_dats);
         }
@@ -766,7 +767,7 @@ pub(crate) fn skill_values(
     (level, effective, vitae)
 }
 
-pub(crate) use crate::assets::own_map_picture;
+pub(crate) use crate::assets::{game_map, own_map_picture};
 
 /// The towns and landmarks the world `store` holds names itself, for its map pages.
 pub(crate) fn own_places(

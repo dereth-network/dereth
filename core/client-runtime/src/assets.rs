@@ -19,6 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
+use dereth_client_contract::panels::map::GameMap;
 use dereth_dat::RetailDatStore;
 use dereth_primitives::DataId;
 
@@ -363,8 +364,18 @@ pub const MASTER_DID_MAPPER: DataId = dereth_assets::MASTER_DID_MAPPER;
 /// The map pages' picture, which a world's data may bring its own of.
 pub const MAP_PICTURE: DataId = DataId(0x0600_127D);
 
+/// Which of the game's own map pictures the world `store` holds has; `None` when its picture is
+/// none of them, or can't be read.
+#[must_use]
+pub fn game_map(store: &RetailDatStore) -> Option<GameMap> {
+    let (_, surface, bytes) = dereth_assets::texture_lookup::TextureLookup::new(store, 0)
+        .resolve(MAP_PICTURE)
+        .ok()?;
+    GameMap::of_pixels(surface.payload(&bytes)?)
+}
+
 /// Whether the world `store` holds brings its own map picture: its overlay holds one in place of
-/// the game's.
+/// the game's, and it isn't the game's of an earlier month ([`game_map`]).
 #[must_use]
 pub fn own_map_picture(store: &RetailDatStore) -> bool {
     [Some(store.portal()), store.highres()]
@@ -372,6 +383,7 @@ pub fn own_map_picture(store: &RetailDatStore) -> bool {
         .flatten()
         .filter_map(dereth_dat::DatFile::layer)
         .any(|layer| layer.record(MAP_PICTURE).is_some())
+        && game_map(store).is_none()
 }
 
 #[cfg(test)]

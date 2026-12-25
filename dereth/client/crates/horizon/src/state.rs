@@ -521,7 +521,6 @@ pub fn snapshot<S: Shell>(
     g.packet_loss = v.packet_loss_percent();
     // How lately the server was heard, as the modern interface's lamp reads it each frame.
     g.link_quiet = dereth_client_runtime::net::link_status_holder::connection_status(cx.now());
-    g.map_profile = dereth_client_contract::panels::map::profile(&v);
     g.fellowship_view = v.fellowship();
     g.squelches = v.squelch_list();
     g.journal = v.journal();

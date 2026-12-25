@@ -874,6 +874,9 @@ impl GameView for MapWorld {
 /// Behaviour: map.regions.follow-world-profile
 #[test]
 fn map_notes_rebuild_for_profile_changes_with_identical_features_and_snapshot_views() {
+    use dereth_client_contract::panels::map::GameMap;
+    use dereth_ui::region::ImageSource;
+    use dereth_ui_screens::mapradar::map;
     let (mut ui, _flow, store) =
         crate::common::layout::load((800, 600), RegistrationOrder::BeforeResolver);
     ui.assets = Some(store);
@@ -905,6 +908,16 @@ fn map_notes_rebuild_for_profile_changes_with_identical_features_and_snapshot_vi
         s.apply_era(&mut ui, w.era_features());
         assert!(s.refresh_map_profile(&mut ui, &snap));
         assert_eq!(s.map_notes.len(), count);
+        // The end of retail's picture is the interface's own; an earlier world's is in its files.
+        let image = s.map.map_image.and_then(|h| ui.node(h));
+        assert_eq!(
+            image.and_then(|n| Some(n.region.image.as_ref()?.source)),
+            Some(if profile == EraId::Eor {
+                ImageSource::Interface
+            } else {
+                ImageSource::World
+            })
+        );
         if let Some(tooltip) = old_tooltip {
             assert!(
                 ui.node(tooltip).is_none(),
@@ -935,6 +948,17 @@ fn map_notes_rebuild_for_profile_changes_with_identical_features_and_snapshot_vi
         assert!(!s.refresh_map_profile(&mut ui, &w));
         assert_eq!(s.map_notes, old);
     }
+    // A world whose files hold an earlier map names the places on that one.
+    w.era.game_map = Some(GameMap::SEP_2001);
+    assert!(s.refresh_map_profile(&mut ui, &w));
+    assert_eq!(s.map_notes.len(), 32);
+    // The page's layout puts its own picture back when it is shown; the world's is drawn again.
+    let image = s.map.map_image.expect("the map image");
+    ui.set_media_image(image, map::graphic::MAP_IMAGE, 1);
+    let source = |ui: &UiSystem| Some(ui.node(image)?.region.image.as_ref()?.source);
+    assert_eq!(source(&ui), Some(ImageSource::Interface));
+    assert!(!s.refresh_map_profile(&mut ui, &w));
+    assert_eq!(source(&ui), Some(ImageSource::World));
 }
 
 /// A note on the map page: its name, its box from the map's corner, how many fills mark it, and

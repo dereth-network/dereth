@@ -159,32 +159,107 @@ impl MapNote {
 }
 struct Region {
     note: MapNote,
-    earlier_x: Option<i32>,
+    /// Its left edge on the pictures from before Throne of Destiny.
+    earlier_x: i32,
+    /// The first picture that shows the place.
+    since: GameMap,
+}
+impl Region {
+    const fn since(mut self, since: GameMap) -> Self {
+        self.since = since;
+        self
+    }
 }
 const fn n(x: i32, y: i32, w: i32, h: i32, name: &'static str) -> Region {
-    Region {
-        note: MapNote { x, y, w, h, name },
-        earlier_x: Some(x),
-    }
-}
-const fn later(x: i32, y: i32, w: i32, h: i32, name: &'static str) -> Region {
-    Region {
-        note: MapNote { x, y, w, h, name },
-        earlier_x: None,
-    }
+    shifted(x, x, y, w, h, name)
 }
 const fn shifted(x: i32, earlier_x: i32, y: i32, w: i32, h: i32, name: &'static str) -> Region {
     Region {
         note: MapNote { x, y, w, h, name },
-        earlier_x: Some(earlier_x),
+        earlier_x,
+        since: GameMap::FIRST,
     }
 }
 
-/// The connected world chooses content; a view without a world uses the default profile.
+/// One of the game's own map pictures. The game redrew its map as the world grew, fifteen times
+/// that are known, from the painted map of 1999 to the parchment of the end of retail; each
+/// shows the places of its time. Ordered by time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct GameMap(u8);
+
+/// The pictures' fingerprints ([`GameMap::of_pixels`]), in order.
+const PICTURES: [u64; 15] = [
+    0x0163_03B2_3230_D92A,
+    0x7000_9163_628A_D474,
+    0xF411_65AC_9F3A_2E9C,
+    0x5469_BE0A_47B9_6B69,
+    0x45AC_B237_D14A_69B2,
+    0x8E3F_0F6C_715D_C4F8,
+    0xADDB_E96A_7162_A430,
+    0x2A0C_6975_FE18_033D,
+    0xF527_A4EA_AE99_8E4F,
+    0x534E_83C4_E842_BC11,
+    0xEFEA_8F2F_FC75_E490,
+    0xFE71_C9E7_429B_BDBD,
+    0xCED3_E137_4B08_BF5F,
+    0xDA94_F034_AB87_9501,
+    0x398E_B6F7_ECAE_097D,
+];
+
+impl GameMap {
+    /// The map the game launched with.
+    pub const FIRST: Self = Self(0);
+    pub const JUL_2000: Self = Self(1);
+    pub const DEC_2000: Self = Self(2);
+    pub const SEP_2001: Self = Self(3);
+    pub const JUN_2002: Self = Self(5);
+    pub const AUG_2002: Self = Self(6);
+    pub const NOV_2002: Self = Self(7);
+    pub const SEP_2003: Self = Self(8);
+    pub const NOV_2003: Self = Self(9);
+    /// The last one before Throne of Destiny.
+    pub const FEB_2005: Self = Self(10);
+    /// The first parchment.
+    pub const JUN_2005: Self = Self(11);
+    /// The end of retail's.
+    pub const LAST: Self = Self(14);
+
+    /// The game's picture whose pixels these are, as its files hold them; `None` for any other
+    /// picture.
+    #[must_use]
+    pub fn of_pixels(pixels: &[u8]) -> Option<Self> {
+        // FNV-1a.
+        let print = pixels.iter().fold(0xCBF2_9CE4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01B3)
+        });
+        let i = PICTURES.iter().position(|p| *p == print)?;
+        u8::try_from(i).ok().map(Self)
+    }
+
+    /// The last picture of `era`.
+    #[must_use]
+    pub const fn of_era(era: dereth_primitives::EraId) -> Self {
+        if matches!(era, dereth_primitives::EraId::Infiltration) {
+            Self::FEB_2005
+        } else {
+            Self::LAST
+        }
+    }
+
+    /// Whether it is one of the painted maps, from before Throne of Destiny.
+    #[must_use]
+    pub fn before_throne_of_destiny(self) -> bool {
+        self < Self::JUN_2005
+    }
+}
+
+/// The game's map the connected world shows: the one its files hold, or its era's where they hold
+/// none that is known. A view without a world shows the last.
 #[must_use]
-pub fn profile(view: &dyn crate::GameView) -> dereth_primitives::EraId {
-    view.era()
-        .map_or(dereth_primitives::EraId::Eor, |era| era.era)
+pub fn game_map(view: &dyn crate::GameView) -> GameMap {
+    view.era().map_or(GameMap::LAST, |era| {
+        era.game_map.unwrap_or_else(|| GameMap::of_era(era.era))
+    })
 }
 
 /// The towns and landmarks a world names itself, which its map names in place of the game's map's
@@ -200,17 +275,17 @@ impl PartialEq for WorldPlaces {
 
 impl Eq for WorldPlaces {}
 
-/// What the map page names on a world: the game's map's notes of an era, or the world's own
+/// What the map page names on a world: the notes of one of the game's maps, or the world's own
 /// places.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PageNames {
-    Notes(dereth_primitives::EraId),
+    Notes(GameMap),
     Own(WorldPlaces),
 }
 
 /// What the map page names on `view`'s world: its own places where it names them, none on a world
 /// that brings its own map picture and names none (the notes name the game's places, which are
-/// not on that picture), else the notes of its [`profile`].
+/// not on that picture), else the notes of its [`game_map`].
 #[must_use]
 pub fn page_names(view: &dyn crate::GameView) -> PageNames {
     match view.era() {
@@ -219,7 +294,7 @@ pub fn page_names(view: &dyn crate::GameView) -> PageNames {
             ..
         }) => PageNames::Own(own.clone()),
         Some(era) if era.own_map_picture => PageNames::Own(WorldPlaces(Vec::new().into())),
-        _ => PageNames::Notes(profile(view)),
+        _ => PageNames::Notes(game_map(view)),
     }
 }
 
@@ -326,68 +401,71 @@ pub fn own_notes(places: &[MapPlace], at: impl Fn(f64, f64) -> Option<(i32, i32)
         .collect()
 }
 
-/// Locations in name order, independent of interface artwork.
-pub fn notes(profile: dereth_primitives::EraId) -> impl DoubleEndedIterator<Item = MapNote> {
-    REGIONS.iter().filter_map(move |region| {
-        let mut note = region.note;
-        if profile == dereth_primitives::EraId::Infiltration {
-            note.x = region.earlier_x?;
-        }
-        Some(note)
-    })
+/// The places `map` shows, in name order, independent of interface artwork.
+pub fn notes(map: GameMap) -> impl DoubleEndedIterator<Item = MapNote> {
+    REGIONS
+        .iter()
+        .filter(move |region| region.since <= map)
+        .map(move |region| {
+            let mut note = region.note;
+            if map.before_throne_of_destiny() {
+                note.x = region.earlier_x;
+            }
+            note
+        })
 }
 
 const REGIONS: [Region; 53] = [
-    n(178, 20, 11, 12, "Aerlinthe Island"),
-    n(18, 74, 5, 5, "Ahurenga"),
+    n(178, 20, 11, 12, "Aerlinthe Island").since(GameMap::DEC_2000),
+    n(18, 74, 5, 5, "Ahurenga").since(GameMap::JUN_2002),
     n(141, 166, 7, 6, "Al-Arqas"),
     n(129, 121, 7, 6, "Al-Jalima"),
     n(190, 88, 9, 8, "Arwic"),
-    n(19, 201, 7, 6, "Ayan Baqur"),
+    n(19, 201, 7, 6, "Ayan Baqur").since(GameMap::JUL_2000),
     n(200, 190, 7, 6, "Baishi"),
-    n(184, 53, 5, 5, "Bandit Castle"),
-    n(34, 84, 5, 5, "Bluespire"),
-    n(44, 235, 5, 5, "Candeth Keep"),
+    n(184, 53, 5, 5, "Bandit Castle").since(GameMap::NOV_2003),
+    n(34, 84, 5, 5, "Bluespire").since(GameMap::JUN_2002),
+    n(44, 235, 5, 5, "Candeth Keep").since(GameMap::SEP_2003),
     n(180, 97, 9, 8, "Cragstone"),
-    n(91, 102, 5, 5, "Danby's Outpost"),
+    n(91, 102, 5, 5, "Danby's Outpost").since(GameMap::AUG_2002),
     n(211, 138, 9, 8, "Dryreach"),
     n(199, 106, 9, 8, "Eastham"),
-    later(56, 13, 5, 5, "Fiun Outpost"),
-    n(37, 127, 9, 8, "Fort Tethana"),
+    n(56, 13, 5, 5, "Fiun Outpost").since(GameMap::JUN_2005),
+    n(37, 127, 9, 8, "Fort Tethana").since(GameMap::JUN_2002),
     n(156, 94, 9, 8, "Glenden Wood"),
-    n(43, 79, 5, 5, "Greenspire"),
+    n(43, 79, 5, 5, "Greenspire").since(GameMap::JUN_2002),
     n(224, 177, 7, 6, "Hebian-to"),
     n(164, 77, 9, 8, "Holtburg"),
-    n(182, 230, 7, 6, "Kara"),
+    n(182, 230, 7, 6, "Kara").since(GameMap::JUN_2002),
     n(155, 185, 7, 6, "Khayyaban"),
-    n(224, 218, 7, 6, "Kryst"),
+    n(224, 218, 7, 6, "Kryst").since(GameMap::DEC_2000),
     n(212, 195, 7, 6, "Lin"),
-    n(159, 224, 5, 5, "Linvak Tukal"),
+    n(159, 224, 5, 5, "Linvak Tukal").since(GameMap::SEP_2003),
     n(185, 126, 9, 8, "Lytelthorpe"),
-    n(235, 220, 7, 6, "MacNiall's Freehold"),
+    n(235, 220, 7, 6, "MacNiall's Freehold").since(GameMap::DEC_2000),
     n(223, 203, 7, 6, "Mayoi"),
-    n(141, 53, 5, 5, "Mt Esper-Crater Village"),
+    n(141, 53, 5, 5, "Mt Esper-Crater Village").since(GameMap::JUN_2002),
     n(224, 191, 7, 6, "Nanto"),
-    n(142, 46, 5, 5, "Neydisa"),
-    n(240, 128, 5, 5, "Oolutanga's Refuge"),
-    n(74, 79, 5, 5, "Plateau Village"),
+    n(142, 46, 5, 5, "Neydisa").since(GameMap::NOV_2003),
+    n(240, 128, 5, 5, "Oolutanga's Refuge").since(GameMap::NOV_2002),
+    n(74, 79, 5, 5, "Plateau Village").since(GameMap::JUN_2002),
     n(148, 218, 7, 6, "Qalaba'r"),
-    n(26, 83, 5, 5, "Redspire"),
+    n(26, 83, 5, 5, "Redspire").since(GameMap::JUN_2002),
     n(193, 114, 9, 8, "Rithwic"),
     n(146, 133, 7, 6, "Samsur"),
-    later(50, 42, 5, 5, "Sanamar"),
+    n(50, 42, 5, 5, "Sanamar").since(GameMap::JUN_2005),
     n(195, 163, 7, 6, "Sawato"),
     n(213, 171, 7, 6, "Shoushi"),
-    later(41, 25, 5, 5, "Silyun"),
-    n(6, 239, 15, 16, "Singularity Caul Island"),
-    n(100, 48, 5, 5, "Stonehold"),
-    n(32, 76, 5, 5, "Timaru"),
+    n(41, 25, 5, 5, "Silyun").since(GameMap::JUN_2005),
+    n(6, 239, 15, 16, "Singularity Caul Island").since(GameMap::SEP_2001),
+    n(100, 48, 5, 5, "Stonehold").since(GameMap::JUN_2002),
+    n(32, 76, 5, 5, "Timaru").since(GameMap::JUN_2002),
     n(239, 163, 7, 6, "Tou-Tou"),
     n(131, 148, 7, 6, "Tufa"),
-    n(112, 244, 5, 5, "Ulgrim's Island"),
+    n(112, 244, 5, 5, "Ulgrim's Island").since(GameMap::SEP_2003),
     n(159, 160, 7, 6, "Uziz"),
-    n(63, 203, 7, 6, "Wai Jhou"),
-    n(144, 181, 7, 6, "Xarabydun"),
+    n(63, 203, 7, 6, "Wai Jhou").since(GameMap::JUN_2002),
+    n(144, 181, 7, 6, "Xarabydun").since(GameMap::DEC_2000),
     shifted(175, 179, 145, 7, 6, "Yanshi"),
     n(121, 156, 7, 6, "Yaraq"),
     n(123, 112, 7, 6, "Zaikhal"),
@@ -402,8 +480,8 @@ mod tests {
     /// Behaviour: map.regions.follow-world-profile
     #[test]
     fn profiles_select_regions_and_yanshi_position() {
-        let early: Vec<_> = notes(EraId::Infiltration).collect();
-        let later: Vec<_> = notes(EraId::Eor).collect();
+        let early: Vec<_> = notes(GameMap::of_era(EraId::Infiltration)).collect();
+        let later: Vec<_> = notes(GameMap::of_era(EraId::Eor)).collect();
         assert_eq!((early.len(), later.len()), (50, 53));
         for (name, x, y) in [
             ("Fiun Outpost", 56, 13),
@@ -419,7 +497,42 @@ mod tests {
         }
         assert_eq!(early.iter().find(|n| n.name == "Yanshi").unwrap().x, 179);
         assert_eq!(later.iter().find(|n| n.name == "Yanshi").unwrap().x, 175);
-        assert_eq!(profile(&crate::EmptyGameView), EraId::Eor);
+        assert_eq!(game_map(&crate::EmptyGameView), GameMap::LAST);
+    }
+
+    /// Behaviour: map.regions.follow-world-profile
+    #[test]
+    fn each_of_the_games_maps_names_the_places_it_shows() {
+        let named = |map: GameMap| -> Vec<&str> { notes(map).map(|n| n.name).collect() };
+        let counts: Vec<usize> = (0..15).map(|i| named(GameMap(i)).len()).collect();
+        assert_eq!(
+            counts,
+            [26, 27, 31, 32, 32, 43, 44, 45, 48, 50, 50, 53, 53, 53, 53]
+        );
+        for (name, since) in [
+            ("Holtburg", GameMap::FIRST),
+            ("Ayan Baqur", GameMap::JUL_2000),
+            ("Xarabydun", GameMap::DEC_2000),
+            ("Singularity Caul Island", GameMap::SEP_2001),
+            ("Timaru", GameMap::JUN_2002),
+            ("Danby's Outpost", GameMap::AUG_2002),
+            ("Oolutanga's Refuge", GameMap::NOV_2002),
+            ("Candeth Keep", GameMap::SEP_2003),
+            ("Neydisa", GameMap::NOV_2003),
+            ("Sanamar", GameMap::JUN_2005),
+        ] {
+            for map in (0..15).map(GameMap) {
+                assert_eq!(named(map).contains(&name), map >= since, "{name} {map:?}");
+            }
+        }
+        // A world whose files hold one of them shows it, whatever era it plays.
+        let world = World(crate::EraView {
+            era: EraId::Infiltration,
+            game_map: Some(GameMap::DEC_2000),
+            ..Default::default()
+        });
+        assert_eq!(page_names(&world), PageNames::Notes(GameMap::DEC_2000));
+        assert_eq!(GameMap::of_pixels(&[0; 9]), None);
     }
 
     #[derive(Debug)]
@@ -460,10 +573,10 @@ mod tests {
             era_announced: true,
             ..Default::default()
         });
-        assert_eq!(page_names(&retail), PageNames::Notes(EraId::Infiltration));
+        assert_eq!(page_names(&retail), PageNames::Notes(GameMap::FEB_2005));
         assert_eq!(
             page_names(&crate::EmptyGameView),
-            PageNames::Notes(EraId::Eor)
+            PageNames::Notes(GameMap::LAST)
         );
         // Equal by their places, whichever list holds them.
         let copy = WorldPlaces(own.0.to_vec().into());
@@ -494,7 +607,7 @@ mod tests {
         // A retail world draws the game's picture and names its notes.
         let retail = World(crate::EraView::default());
         assert!(!retail.0.draws_own_map());
-        assert_eq!(page_names(&retail), PageNames::Notes(EraId::Eor));
+        assert_eq!(page_names(&retail), PageNames::Notes(GameMap::LAST));
     }
 
     /// Behaviour: none (this client's own map pages, for a world that names its own places)
