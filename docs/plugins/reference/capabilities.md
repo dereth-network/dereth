@@ -24,6 +24,7 @@ Every capability a host may offer. A plugin lists the ones it cannot run without
 | `nav.journey` | Journeys the client plans and carries out: walking round what is in the way, portals and the character's recalls. | `nav.journey_planned`, `nav.journey_leg`, `nav.journey_learned` |  | API 0.7 or earlier |
 | `nav.path` | The client's walking route to a place or an object, round walls and through doors, from elsewhere or to near it; and its questions of the world: lines of sight, rays, straight walks, places to stand, what ground a place is on, missile arcs and rooms: answered without moving. |  |  | API 0.7 or earlier |
 | `session.pregame` | The character list, and logging in and out. | `session.pregame`, `session.login`, `session.login_failed` |  | API 0.7 or earlier |
+| `session.notice` | A short notice with a log-out (`session.logout{ notice = … }`), shown on the character screen after the plugin's name. |  |  | API 0.18 |
 | `peers.local` | The bus between the clients on one machine. | `peers.message` |  | API 0.7 or earlier |
 | `net.http` | The plugin's own HTTPS fetches. |  |  | API 0.7 or earlier |
 | `messages` | The read-only decoded message stream. | `messages.any` |  | API 0.7 or earlier |

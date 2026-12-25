@@ -6,7 +6,8 @@
 use crate::common::layout::RegistrationOrder;
 
 use dereth_client_contract::persist::CharacterSet;
-use dereth_client_contract::pregame::PregameView;
+use dereth_client_contract::pregame::{PluginNotice, PregameView};
+use dereth_client_contract::UiRequest;
 use dereth_ui::framework::{PregameCx, Screen, ScreenCx};
 use dereth_ui::{Delivery, ElementId, UiSystem};
 use dereth_ui_screens::screens::charmgmt::CharacterManagementScreen;
@@ -133,4 +134,50 @@ fn the_worlds_character_screen_message_shows_in_a_floating_window_that_closes() 
         !ui.node(w).expect("alive").region.flags.visible,
         "and stays closed"
     );
+}
+
+/// Behaviour: login.character-select.the-worlds-message-shows-in-a-window-of-its-own
+///
+/// A plugin's notice stands above the world's message in the same window, the longest one with the
+/// world's message still in sight, and closing the window lets go of it.
+#[test]
+fn a_plugins_notice_shares_the_worlds_window_and_goes_when_it_is_closed() {
+    let (mut ui, mut s) = charmgmt();
+    let view = PregameView {
+        character_screen_message: Some("Welcome to Frostfell.".into()),
+        plugin_notice: Some(PluginNotice {
+            plugin: "Tank".into(),
+            text: "WWWWWWWWW ".repeat(20).trim_end().to_owned(),
+        }),
+        ..PregameView::default()
+    };
+    pregame(&mut ui, &mut s, &view);
+    let w = s.message.window.expect("the window is built");
+    let shown = text_of(&mut ui, w, TEXT);
+    assert!(shown.starts_with("Plugin Notice (Tank): WWW"), "{shown}");
+    assert!(shown.ends_with("\n\nWelcome to Frostfell."), "{shown}");
+    // All of it at once, with nothing to scroll.
+    let h = ui.get_child_recursive(w, TEXT).expect("the text");
+    let screen = ui.screen_box(h);
+    let text = ui
+        .text_element_mut(h)
+        .map(|t| t.text_height(screen))
+        .expect("a text element");
+    assert!(
+        text > 0 && text <= screen.height(),
+        "{text} in {}",
+        screen.height()
+    );
+
+    let close = ui
+        .get_child_recursive(w, CLOSE_BUTTON)
+        .expect("a close button");
+    ui.requests.clear();
+    ui.broadcast_element_message(close, dereth_ui::msg::element::id::BUTTON_CLICKED, 7, 0);
+    for d in ui.drain_outbox() {
+        if let Delivery::Element { msg, .. } = d {
+            s.on_element_message(&mut ScreenCx::new(&mut ui), &msg);
+        }
+    }
+    assert!(ui.requests.take().contains(&UiRequest::DismissPluginNotice));
 }

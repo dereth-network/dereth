@@ -408,6 +408,7 @@ what a journey the host carries out did:
 | `travel portal <name>` | a journey reached a portal and used it, by the portal's name |
 | `travel arrived`, `travel failed <reason>` | a journey ended, at its goal or failing with the reason its `nav.journey` failure gives ([nav](nav.md#journeys)) |
 | `log_on <name>`, `log_off`, `quit` | the session asked to enter the world as that character, to log off, or to quit |
+| `notice <plugin>: <text>` | the notice the character screen shows after a `log_off` of the same frame: the plugin's name as the host shows it, and the text |
 
 **The plugin bar** is written a line a button, in the bar's order (the plugins' order of loading):
 the plugin's id, what the bar shows of it (`running`, `paused`, `idle` or `error`) and whether its
@@ -533,7 +534,7 @@ named, `detail` text or absent; `place` `[ns, ew]` or null; each of the others a
 text, as a case's expectations write them.
 
 **The host's description** is `{ host, version, api, game, profiles, capabilities, extensions,
-needs, clock }`: its name and version, the API version it implements (`"0.17"`), its game, the
+needs, clock }`: its name and version, the API version it implements (`"0.18"`), its game, the
 profiles it claims, the capabilities it offers by name, the extensions it offers with their
 versions (none of Dereth's hosts offers any), what its fixture can do, as a case's header names its
 needs (a need ending in `*` covers every one it begins, `input.*`), and the clock its frames run on:
@@ -606,7 +607,7 @@ A host's claims are a file it keeps with itself:
 
 ```toml
 host = "dereth-testkit"         # the host, as it describes itself
-api = "0.17"                    # the API version it claims at
+api = "0.18"                    # the API version it claims at
 profiles = ["core", "ui"]       # the profiles it passes
 lacks = ["world.scripted"]      # what its fixture lacks, as a case's needs name it (none when absent)
 [[skip]]                        # a case of them it may skip, and why, as the run says

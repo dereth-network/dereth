@@ -480,6 +480,50 @@ fn deletion_waits_only_after_confirmation_and_releases_on_character_set_notice()
     });
 }
 
+/// The message box shows why a plugin logged the character out, under the plugin's name and above
+/// the world's own message.
+#[test]
+fn a_plugins_notice_stands_above_the_worlds_message_in_the_box() {
+    context(|base| {
+        let mut view = base.pregame.clone();
+        view.character_screen_message = Some("Welcome to Frostfell.".into());
+        view.plugin_notice = Some(dereth_client_contract::pregame::PluginNotice {
+            plugin: "Tank".into(),
+            text: "Stopped: died 5 times.".into(),
+        });
+        let c = Context {
+            resources: &crate::resources::Resources::default(),
+            layout: crate::panels::Layout::default(),
+            now: dereth_primitives::LocalTime(0.0),
+            game: base.game,
+            pregame: &view,
+            keyboard: base.keyboard,
+            settings: base.settings,
+            map_teleport_allowed: base.map_teleport_allowed,
+            classic: base.classic,
+        };
+        let p = Pregame::new(
+            "login",
+            Ok(std::rc::Rc::new(data())),
+            dereth_primitives::LocalTime(0.0),
+        );
+        let boxes: Vec<String> = p
+            .frame(&c)
+            .screen
+            .commands
+            .into_iter()
+            .filter_map(|cmd| match cmd {
+                Command::TextBox { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            boxes.last().map(String::as_str),
+            Some("Plugin Notice (Tank): Stopped: died 5 times.\n\nWelcome to Frostfell.")
+        );
+    });
+}
+
 #[test]
 fn more_characters_than_the_six_slots_scroll_in_the_six() {
     context(|base| {

@@ -206,6 +206,7 @@ dereth_testkit::scenarios! {
     scenario_a_journey_needs_its_domain_and_ends_when_stopped_or_interrupted => a_journey_needs_its_domain_and_ends_when_stopped_or_interrupted ["plugins.nav.a-journey-needs-its-domain-and-ends-when-stopped-or-interrupted"],
     scenario_a_journey_is_drawn_until_the_plugin_hides_it => a_journey_is_drawn_until_the_plugin_hides_it ["plugins.overlay.a-journey-is-drawn-until-the-plugin-hides-it"],
     scenario_a_plugin_is_active_only_in_the_parts_of_the_session_it_names => a_plugin_is_active_only_in_the_parts_of_the_session_it_names ["plugins.pregame.a-plugin-is-active-only-in-the-parts-of-the-session-it-names"],
+    scenario_a_plugins_log_out_can_leave_a_notice_on_the_character_screen => a_plugins_log_out_can_leave_a_notice_on_the_character_screen ["plugins.pregame.a-plugins-log-out-can-leave-a-notice-on-the-character-screen"],
     scenario_a_plugin_picks_a_character_and_retries_a_refused_entry => a_plugin_picks_a_character_and_retries_a_refused_entry ["plugins.pregame.a-plugin-picks-a-character-and-retries-a-refused-entry"],
     scenario_a_world_that_denies_session_control_refuses_a_plugins_entry => a_world_that_denies_session_control_refuses_a_plugins_entry ["plugins.pregame.a-world-that-denies-session-control-refuses-a-plugins-entry"],
     scenario_a_plugin_hears_its_copies_in_the_other_clients => a_plugin_hears_its_copies_in_the_other_clients ["plugins.peers.a-plugin-hears-its-copies-in-the-other-clients"],
@@ -3599,6 +3600,11 @@ fn a_plugin_is_active_only_in_the_parts_of_the_session_it_names() {
 fn a_plugin_picks_a_character_and_retries_a_refused_entry() {
     assert_case("pregame", "auto-login");
     note_asserted("plugins.pregame.a-plugin-picks-a-character-and-retries-a-refused-entry");
+}
+
+fn a_plugins_log_out_can_leave_a_notice_on_the_character_screen() {
+    assert_case("pregame", "logout-notice");
+    note_asserted("plugins.pregame.a-plugins-log-out-can-leave-a-notice-on-the-character-screen");
 }
 
 fn a_world_that_denies_session_control_refuses_a_plugins_entry() {

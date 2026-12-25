@@ -659,6 +659,7 @@ mod login_tunnel;
 mod other_worlds;
 mod patch_rebuild;
 mod places_learned;
+mod plugin_notice;
 mod position_hold;
 mod refused_records;
 mod relayed_patch;

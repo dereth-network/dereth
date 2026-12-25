@@ -260,22 +260,22 @@ end
 
 -- Stopped for good (too many deaths, a corpse given up, a buffbot visit that cannot finish): said in
 -- chat and kept for the next login, the run stopped, and with LogOutOnGiveUp the character logged
--- out, rather than left standing.
-function E.give_up_for_good(why)
+-- out, rather than left standing. `short` is why in a few words, for the character screen.
+function E.give_up_for_good(why, short)
 	run.note("stopped for good: %s", why)
 	chat.print("[Tank] Stopped: " .. why .. (S.get("LogOutOnGiveUp") and ". Logging out." or "."))
 	pcall(function() store.character.tank_last_stop = { why = why, at = os.time() } end)
 	E.stop(why)
 	if S.get("LogOutOnGiveUp") and session.logout then
 		task.spawn(function()
-			local ok, err = pawait(session.logout())
+			local ok, err = pawait(session.logout({ notice = "Logged out after stopping: " .. short }))
 			if not ok then run.note("could not log out: %s", tostring(err)) end
 		end)
 	end
 end
 
 -- What to do when the pack is full, or the run has died too often: stop, or recall then stop;
--- `for_good`, stopped for good (`E.give_up_for_good`).
+-- `for_good`, stopped for good, for these few words (`E.give_up_for_good`).
 function E.give_in(why, for_good)
 	local spell = S.get("RecallSpell")
 	if spell ~= nil and spell > 0 then
@@ -290,7 +290,7 @@ function E.give_in(why, for_good)
 		end
 	end
 	if for_good then
-		E.give_up_for_good(why)
+		E.give_up_for_good(why, for_good)
 	else
 		E.stop(why)
 	end
@@ -332,7 +332,7 @@ local function stop_without_corpse()
 	local why = recovery.lost()
 	if not why then return false end
 	recovery.set_lost(nil)
-	E.give_in(why, true)
+	E.give_in(why, "failed corpse recovery")
 	return true
 end
 

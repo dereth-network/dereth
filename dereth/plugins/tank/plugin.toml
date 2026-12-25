@@ -10,7 +10,7 @@ license = "MIT"
 
 [permissions]
 "act.interactive" = "Starts and stops when you click or type /tank."
-"session.control" = "Logs the character out when a run stops for good (too many deaths, a corpse given up, a buffbot visit that cannot finish), and says why at the next login."
+"session.control" = "Logs the character out when a run stops for good (too many deaths, a corpse given up, a buffbot visit that cannot finish), and says why on the character screen and at the next login."
 "auto.combat" = "Fights the monsters near you."
 "auto.nav" = "Walks your route, approaches monsters and corpses, falls back when hurt and travels by portal or recall."
 "auto.loot" = "Takes from your kills' corpses (and, if you say so, your fellows' and others') what your loot profile keeps, salvages or sells."
@@ -27,4 +27,4 @@ license = "MIT"
 
 [capabilities]
 required = ["nav.moveto", "ui.window"]
-optional = ["game.data", "nav.sit", "nav.journey", "nav.path", "messages", "peers.local", "ui.hud", "craft.recipes", "status"]
+optional = ["game.data", "nav.sit", "nav.journey", "nav.path", "messages", "peers.local", "ui.hud", "craft.recipes", "status", "session.notice"]

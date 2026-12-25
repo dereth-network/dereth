@@ -1251,6 +1251,10 @@ impl Call<'_, '_> {
         };
         let interactive = self.slot.activation_until >= frame.local_time;
         let me = self.slot.manifest.id.to_string();
+        let notice = match args.get("notice") {
+            Value::Nil => None,
+            v => Some(v.as_str().ok_or_else(|| bad("notice is text"))?),
+        };
         let action: &'static str = match name {
             "session.select_character" => "session.select_character",
             "session.logout" => "session.logout",
@@ -1267,6 +1271,17 @@ impl Call<'_, '_> {
         let id = self.shared.actions.allocate();
         if let Some(s) = self.shared.session.request(&me, id, name, args, frame)? {
             self.shared.actions.settle_later(s);
+        }
+        // A host with no character screen of its own logs out without it.
+        if let Some(text) = notice.filter(|_| {
+            action == "session.logout"
+                && self
+                    .config
+                    .capabilities
+                    .contains(&HostCapability::SessionNotice)
+        }) {
+            let plugin = crate::told_name(&self.slot.manifest);
+            self.shared.session.set_notice(plugin, text);
         }
         Ok(Value::Int(id))
     }

@@ -73,12 +73,7 @@ fn a_missing_bot_cannot_send_a_hunter_back_without_its_known_buffs() {
 #[test]
 fn a_buffbot_visit_that_cannot_finish_stops_the_run_for_good_after_a_while() {
     let mut run = with_buffbot(24.0);
-    run.host().set_world_policy(
-        dereth_plugin_host::policy_doc::parse(
-            "policy_version = 1\n[automation]\ndefault = \"allow\"\nsession = \"allow\"\n",
-        )
-        .expect("a policy"),
-    );
+    let_it_log_out(&mut run);
     buff_lands(&mut run, 1133, 1800.0);
     run.type_line("/tank buffbot learn");
     buff_lands(&mut run, 1133, 70.0);
@@ -92,11 +87,7 @@ fn a_buffbot_visit_that_cannot_finish_stops_the_run_for_good_after_a_while() {
         600.0,
     );
     run.advance(1.0);
-    assert!(
-        run.moves().iter().any(|m| m == "log_off"),
-        "{:?}",
-        run.moves()
-    );
+    logged_out_saying(&run, "unavailable buffbot");
 }
 
 /// Behaviour: plugins.samples.the-tank-asks-its-buffbot-for-buffs-when-they-run-low-and-waits-for-them
@@ -437,6 +428,24 @@ fn buff_lands(run: &mut PluginRun, spell: u32, secs: f64) {
 }
 
 /// Run until the Tank's console has `line`, at most `secs` seconds of the run's clock.
+/// The world played lets a plugin log the character out.
+fn let_it_log_out(run: &mut PluginRun) {
+    run.host().set_world_policy(
+        dereth_plugin_host::policy_doc::parse(
+            "policy_version = 1\n[automation]\ndefault = \"allow\"\nsession = \"allow\"\n",
+        )
+        .expect("a policy"),
+    );
+}
+
+/// The character logged out, the character screen saying `why`.
+fn logged_out_saying(run: &PluginRun, why: &str) {
+    let moves = run.moves();
+    assert!(moves.iter().any(|m| m == "log_off"), "{moves:?}");
+    let notice = format!("notice Tank: Logged out after stopping: {why}");
+    assert!(moves.contains(&notice), "{moves:?}");
+}
+
 fn until(run: &mut PluginRun, line: &str, secs: f64) {
     let mut t = 0.0;
     while t < secs && !logged(run, line) {
@@ -1166,6 +1175,7 @@ fn the_tank_goes_back_to_its_corpse_after_a_death_and_takes_everything_again() {
     const JUNK: u32 = 0x8000_00E2;
     const KILLER: u32 = 0x8000_00E3;
     let (mut run, _) = tank(Vec::new());
+    let_it_log_out(&mut run);
     for line in [
         "/tank set EnableBuffing false",
         "/tank set EnableLooting false",
@@ -1254,6 +1264,8 @@ fn the_tank_goes_back_to_its_corpse_after_a_death_and_takes_everything_again() {
     );
     // Without what it fell with, the run stops for good.
     until(&mut run, "stopped for good: gave up the corpse", 30.0);
+    run.advance(1.0);
+    logged_out_saying(&run, "failed corpse recovery");
     no_errors(&run);
     note_asserted(
         "plugins.samples.the-tank-goes-back-to-its-corpse-after-a-death-and-takes-everything-again",
@@ -1501,6 +1513,7 @@ fn the_tank_waits_for_monsters_over_its_corpse_to_thin_and_stops_if_they_stay() 
     const GUARDS: [u32; 2] = [0x8000_0102, 0x8000_0103];
     for leave in [true, false] {
         let (mut run, _) = tank(Vec::new());
+        let_it_log_out(&mut run);
         for line in [
             "/tank set EnableBuffing false",
             "/tank set EnableLooting false",
@@ -1546,7 +1559,9 @@ fn the_tank_waits_for_monsters_over_its_corpse_to_thin_and_stops_if_they_stay() 
             assert_eq!(run.container_of(COINS), Some(SCRIPTED_PLAYER));
         } else {
             until(&mut run, "the corpse lies among 2 monsters", 200.0);
-            assert_eq!(run.container_of(COINS), Some(CORPSE));
+            assert!(!run.sent().contains(&format!("use {CORPSE:#x}")));
+            run.advance(1.0);
+            logged_out_saying(&run, "failed corpse recovery");
         }
     }
 }

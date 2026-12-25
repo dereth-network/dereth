@@ -910,9 +910,10 @@ impl Pregame {
                 .unwrap_or_else(|| e.clone());
         }
         if status.is_empty() {
-            // The world's own message first, as this interface's era showed it.
-            status = if let Some(text) = &c.pregame.character_screen_message {
-                text.clone()
+            // The world's own message first, as this interface's era showed it, under the notice of
+            // a plugin that logged the character out.
+            status = if let Some(text) = c.pregame.character_screen_text() {
+                text
             } else if c.classic.welcome.is_empty() {
                 "Receiving system messages...".into()
             } else {

@@ -131,6 +131,7 @@ pub fn host(packages: Vec<Package>, extras: Extras) -> PluginHost {
         HostCapability::NavJourney,
         HostCapability::NavPath,
         HostCapability::SessionPregame,
+        HostCapability::SessionNotice,
         HostCapability::Messages,
         HostCapability::UiIcons,
         HostCapability::RetailUi,

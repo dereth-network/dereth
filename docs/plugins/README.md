@@ -1,4 +1,4 @@
-# Dereth plugins: the specification (0.17)
+# Dereth plugins: the specification (0.18)
 
 **Provenance: design.** The plugin interface is Dereth's own addition, not part of the original game client; every statement here is what each of Dereth's hosts does.
 
@@ -11,7 +11,7 @@ Every Dereth client runs the same plugin API: the desktop client, the browser cl
 client and the retail client ([Dereth's hosts](#dereths-hosts)). Each says which capabilities it
 backs, and a plugin reads that rather than assuming.
 
-**The API version is `0.17`.** A plugin written for `0.1` to `0.16` runs unchanged. From 0.7 on, a
+**The API version is `0.18`.** A plugin written for `0.1` to `0.17` runs unchanged. From 0.7 on, a
 minor version only adds; only a major removes or changes anything, and 1.0 will run every 0.x
 plugin. A plugin written for a newer API is refused, and the player is told why
 ([API versions](manifest.md#api-versions)).
@@ -187,6 +187,7 @@ refused without them) and checks the rest at run time with `host.has(name)`.
 | `nav.journey` | journeys the client plans and carries out: walking, portals and recalls ([nav](nav.md#journeys)) |
 | `nav.path` | the client's walking route to a target, from elsewhere or to near it, whether straight lines to many targets are clear, rays, straight walks, places to stand, what ground a place is on, shots and rooms, answered without moving ([nav](nav.md#paths-and-lines-of-sight)) |
 | `session.pregame` | the character list, logging in and out |
+| `session.notice` | a short notice with a log-out, shown on the character screen ([pregame](pregame.md#a-notice-with-the-log-out)) |
 | `peers.local` | the bus between clients on one machine |
 | `net.http` | the plugin's own HTTPS fetches |
 | `messages` | a read-only stream of decoded messages |
@@ -203,7 +204,7 @@ refused without them) and checks the rest at run time with `host.has(name)`.
 | `bindings` | the player's keys, by what they do: the keys on an action or a plugin's command, and, after a gesture, a key the player presses in the host's prompt given to one ([api](api.md#key-bindings)) |
 | `status` | the status board: short values each plugin publishes for the others in the client, read or heard as they change ([services](services.md#the-status-board)) |
 
-0.17 defines every capability. A host says which it offers, and how far, in `host.capabilities`
+0.18 defines every capability. A host says which it offers, and how far, in `host.capabilities`
 ([below](#how-far-a-host-backs-a-capability)). A host that draws nothing (the headless client)
 offers none of the capabilities that need the game drawn ([reference](reference/capabilities.md));
 a host without sound does not offer `audio.play`.
@@ -229,9 +230,9 @@ falls back otherwise.
 
 ## Dereth's hosts
 
-| host | `host.name` | capabilities (0.17) |
+| host | `host.name` | capabilities (0.18) |
 |---|---|---|
-| Dereth, desktop | `dereth-desktop` | `core`, `ui.window`, `ui.hud`, `ui.icons`, the four `overlay.*`, `map.clicks`, `world.picks`, `ui.camera`, `world.light`, `audio.play` (with sound), `nav.moveto`, `nav.sit`, `nav.journey`, `nav.path`, `session.pregame`, `peers.local`, `net.http`, `messages`, `retail_ui`, `game.data`, `craft.recipes`, `quests`, `quests.flags`, `toolbar`, `bindings`, `ui.immediate`, `ui.immediate.textinput`, `ui.drag`, `status` |
+| Dereth, desktop | `dereth-desktop` | `core`, `ui.window`, `ui.hud`, `ui.icons`, the four `overlay.*`, `map.clicks`, `world.picks`, `ui.camera`, `world.light`, `audio.play` (with sound), `nav.moveto`, `nav.sit`, `nav.journey`, `nav.path`, `session.pregame`, `session.notice`, `peers.local`, `net.http`, `messages`, `retail_ui`, `game.data`, `craft.recipes`, `quests`, `quests.flags`, `toolbar`, `bindings`, `ui.immediate`, `ui.immediate.textinput`, `ui.drag`, `status` |
 | Dereth in a browser | `dereth-web` | as the desktop but `ui.drag` (`audio.play`, `peers.local` and `net.http` where the page offers them) |
 | Dereth, headless | `dereth-headless` | `core`, `ui.window`, `ui.hud` (the trees are kept and can be clicked by a script; nothing is drawn), `ui.immediate` and `ui.immediate.textinput` (kept on an 800 by 600 screen, input scripted; nothing is drawn), `session.pregame`, `peers.local` (a bus inside its process, or with `--peers <dir>` the other headless clients naming that folder), `messages`, `quests` (the game's text for a contract where it has the game's data), `quests.flags`, `toolbar`, `status`, and `nav.moveto`, `nav.sit`, `nav.journey`, `nav.path`, `game.data` and `craft.recipes` with `--world`; it draws nothing, so it offers none of the capabilities that need the game drawn |
 | the retail client | `dereth-retail` | `core`, `session.pregame`, `messages`, `ui.window`, `ui.hud`, `ui.immediate`, `ui.immediate.textinput`, `quests`, `quests.flags`, `nav.moveto`, `nav.journey`, `nav.path` (walking routes, where a place is and a dungeon's rooms, read from the game's data files; lines of sight, rays, straight walks and places to stand answer that the host cannot tell), `net.http`, `peers.local` (with the player's desktop and other retail clients on the machine, when started from the launcher), `status` and `toolbar`; `ui.camera`, `overlay.arrow`, `overlay.world`, `overlay.radar`, `overlay.map` and `map.clicks` where it finds the parts of the client they need; `game.data` and `ui.icons` where it read the game's data files; and `craft.recipes` once the server offers to answer recipe queries. It tells who changed the selection as the desktop does: the player's mouse or key, a plugin, or the client |

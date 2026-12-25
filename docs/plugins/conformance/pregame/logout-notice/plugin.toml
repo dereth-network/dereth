@@ -1,0 +1,11 @@
+id = "conformance.logout-notice"
+name = "Conformance: \u200Blogout\u202Enotice"
+version = "0.1.0"
+api = "0.18"
+contexts = ["pregame", "world"]
+
+[permissions]
+"session.control" = "Logs your character in and out."
+
+[capabilities]
+required = ["session.pregame", "session.notice"]

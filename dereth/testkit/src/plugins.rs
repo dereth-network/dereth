@@ -2251,6 +2251,7 @@ pub fn conformance_config() -> HostConfig {
             HostCapability::NavJourney,
             HostCapability::NavPath,
             HostCapability::SessionPregame,
+            HostCapability::SessionNotice,
             HostCapability::PeersLocal,
             HostCapability::NetHttp,
             HostCapability::Messages,
@@ -4423,6 +4424,10 @@ impl PluginRun {
             self.played.push(format!("{what} {}", sound.volume));
         }
         self.carry_out(&out.nav, &out.session);
+        if let Some(notice) = &out.logout_notice {
+            self.moves
+                .push(format!("notice {}: {}", notice.plugin, notice.text));
+        }
         for &(key, down) in &out.camera {
             self.moves.push(format!(
                 "{} camera {}",

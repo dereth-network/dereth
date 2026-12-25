@@ -125,6 +125,64 @@ fn account() -> GameState {
     }
 }
 
+/// The longest notice a plugin can leave, in the widest letters, leaves room in the news panel for
+/// the world's own message under it, on the smallest windows too.
+#[test]
+fn the_longest_plugin_notice_leaves_the_worlds_message_in_sight() {
+    let pieces = dereth_horizon::pieces::Pieces::built_in().expect("the built-in art");
+    let art: Art = Arc::new(dereth_horizon::art::Art::new(Arc::new(pieces)));
+    let mut cases = vec![((1920.0, 1080.0), 1.0)];
+    for step in [1.5, 2.0, 3.0] {
+        cases.extend(windows(step).into_iter().map(|w| (w, step)));
+    }
+    for (screen, step) in cases {
+        let options = HorizonOptions {
+            screen: StartScreen::Lobby,
+            scale: Some(step),
+            ..HorizonOptions::default()
+        };
+        let drawn = |world: &str| {
+            let view = dereth_client_contract::pregame::PregameView {
+                character_screen_message: Some(world.into()),
+                plugin_notice: Some(dereth_client_contract::pregame::PluginNotice {
+                    plugin: "W".repeat(48),
+                    text: "WWWWWWWWW ".repeat(20).trim_end().to_owned(),
+                }),
+                ..Default::default()
+            };
+            let mut h = harness(&art, options.clone(), screen);
+            let state = GameState {
+                world_message: view.character_screen_text(),
+                ..account()
+            };
+            for _ in 0..3 {
+                h.frame(&state);
+            }
+            let k = h.ui.layout_scale(screen);
+            let news = dereth_horizon::ui::pregame::LobbyLayout::new(screen, k)
+                .news
+                .inset(10.0 * k);
+            // The letters themselves, without their dark edges.
+            h.list
+                .quads
+                .iter()
+                .filter(|q| {
+                    q.tex.is_some()
+                        && q.colour & 0x00FF_FFFF == 0x00FF_FFFF
+                        && news.contains(q.dst.x, q.dst.y)
+                        && news.contains(q.dst.right(), q.dst.bottom())
+                })
+                .count()
+        };
+        let world = "Welcome";
+        assert_eq!(
+            drawn(world),
+            drawn("") + world.len(),
+            "{screen:?} at {step}: a letter a quad, all of them in the panel"
+        );
+    }
+}
+
 #[test]
 fn every_screen_stands_whole_on_the_smallest_windows_each_scale_is_offered_on() {
     let mut cases = vec![((1920.0, 1080.0), 1.0)];

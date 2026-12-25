@@ -200,7 +200,7 @@ local function finish(t, why)
 		local limit = S.get("BuffbotWaitMinutes")
 		if limit > 0 and os.clock() - t.waiting_since >= limit * 60 then
 			E.give_up_for_good(string.format("the buffbot visit could not finish in %d min: %s, %d/%d ready",
-				limit, why, result.ready, result.expected))
+				limit, why, result.ready, result.expected), "unavailable buffbot")
 			return
 		end
 		-- Leave room for late casts and a busy or rate-limited bot. Stay nearby

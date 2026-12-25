@@ -233,7 +233,7 @@ pub fn snapshot<S: Shell>(
         world: pregame.world_name.clone(),
         sigil_slots: cx.hud().view(cx.objects()).aetheria_slots(),
         local_time: local_clock(cx.hud().view(cx.objects()).utc_offset_secs()),
-        world_message: pregame.character_screen_message.clone(),
+        world_message: pregame.character_screen_text(),
         targeting: cx.target_mode() != dereth_client_runtime::interaction::TargetMode::None,
         armed: (cx.target_mode() != dereth_client_runtime::interaction::TargetMode::None)
             .then(|| cx.objects().world.targeting_object)

@@ -148,7 +148,7 @@ function death.step()
 		if os.clock() - c.crowd_since > GUARDED then
 			parts.engine.give_in(guard and (guard .. " still blocks recovery")
 				or blocked and string.format("%d monsters still block recovery", crowd)
-				or string.format("the corpse lies among %d monsters", crowd), true)
+				or string.format("the corpse lies among %d monsters", crowd), "failed corpse recovery")
 			return true
 		end
 		if not c.crowd_said then
@@ -308,13 +308,14 @@ function death.back_alive()
 		parts.engine.stop("died")
 		return true
 	end
-	if S.get("StopAfterDeaths") > 0 and run.tally().deaths >= S.get("StopAfterDeaths") then
-		parts.engine.give_in(string.format("died %d times", run.tally().deaths), true)
+	local deaths = run.tally().deaths
+	if S.get("StopAfterDeaths") > 0 and deaths >= S.get("StopAfterDeaths") then
+		parts.engine.give_in(deaths == 1 and "died once" or string.format("died %d times", deaths), "too many deaths")
 		return true
 	end
 	local often = death.too_often()
 	if often then
-		parts.engine.give_in(often, true)
+		parts.engine.give_in(often, "too many deaths")
 		return true
 	end
 	-- A respawn can put the character outside a mapped hunt. A buffbot visit and

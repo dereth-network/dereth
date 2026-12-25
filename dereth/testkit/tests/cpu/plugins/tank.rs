@@ -4872,7 +4872,11 @@ fn a_kind_left_alone_is_fought_when_one_of_two_of_that_name_strikes() {
 /// Behaviour: plugins.samples.the-tank-equips-and-fights-in-the-selected-combat-style
 #[test]
 fn past_its_deaths_the_run_stops_for_good_and_logs_out_saying_why() {
-    for log_out in [true, false] {
+    for (log_out, deaths, why) in [
+        (true, 2, "died 2 times"),
+        (false, 2, "died 2 times"),
+        (true, 1, "died once"),
+    ] {
         let (mut run, _) = tank(vec![monster_at(0x8000_219a, "Sentry", 1.5, 0.0)]);
         run.host().set_world_policy(
             dereth_plugin_host::policy_doc::parse(
@@ -4883,17 +4887,17 @@ fn past_its_deaths_the_run_stops_for_good_and_logs_out_saying_why() {
         hunt(
             &mut run,
             &[
-                "/tank set StopAfterDeaths 2",
+                &format!("/tank set StopAfterDeaths {deaths}"),
                 &format!("/tank set LogOutOnGiveUp {log_out}"),
             ],
             0.0,
         );
-        for _ in 0..2 {
+        for _ in 0..deaths {
             run.die();
             run.advance(15.0);
         }
         assert!(
-            logged(&run, "stopped for good: died 2 times"),
+            logged(&run, &format!("stopped for good: {why}")),
             "{:?}",
             run.console(TANK)
         );
@@ -4904,10 +4908,19 @@ fn past_its_deaths_the_run_stops_for_good_and_logs_out_saying_why() {
             run.moves(),
             run.console(TANK)
         );
+        // The character screen says why, too.
+        assert_eq!(
+            run.moves()
+                .iter()
+                .any(|m| m == "notice Tank: Logged out after stopping: too many deaths"),
+            log_out,
+            "{:?}",
+            run.moves()
+        );
         assert!(
             run.printed()
                 .iter()
-                .any(|l| l.starts_with("[Tank] Stopped: died 2 times")),
+                .any(|l| l.starts_with(&format!("[Tank] Stopped: {why}."))),
             "{:?}",
             run.printed()
         );

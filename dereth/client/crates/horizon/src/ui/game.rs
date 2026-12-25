@@ -432,7 +432,8 @@ pub struct GameState {
     pub account: String,
     /// The server's world name, once it has said.
     pub world: Option<String>,
-    /// What the world says to the players choosing a character, when it says anything.
+    /// What a plugin that logged the character out says about it, and what the world says to the
+    /// players choosing a character, when either says anything.
     pub world_message: Option<String>,
     /// The characters whose look is remembered from their last time in the world, so character
     /// select can show them.

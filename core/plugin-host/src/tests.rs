@@ -426,7 +426,7 @@ fn a_manifest_that_needs_more_than_the_host_offers_is_refused_with_the_reason() 
                 b"id = \"test.newer\"
 name = \"N\"
 version = \"1.0.0\"
-api = \"0.18\"
+api = \"0.19\"
 "
                 .to_vec(),
             ),
@@ -459,7 +459,7 @@ required = [\"overlay.world\"]
     );
     assert!(
         text.contains(
-            "test.newer was not loaded: it needs plugin API 0.18, and this host has 0.17"
+            "test.newer was not loaded: it needs plugin API 0.19, and this host has 0.18"
         ),
         "{text}"
     );
@@ -519,7 +519,7 @@ fn a_plugin_too_new_for_the_host_is_refused_for_its_version_whatever_else_its_ma
         files: [
             (
                 "plugin.toml".to_owned(),
-                b"id = \"test.newer\"\nname = \"N\"\nversion = \"1.0.0\"\napi = \"0.18\"\n\
+                b"id = \"test.newer\"\nname = \"N\"\nversion = \"1.0.0\"\napi = \"0.19\"\n\
                   future = true\n[capabilities]\nrequired = [\"telepathy\"]\n"
                     .to_vec(),
             ),
@@ -535,7 +535,7 @@ fn a_plugin_too_new_for_the_host_is_refused_for_its_version_whatever_else_its_ma
     let text = String::from_utf8(same.files["plugin.toml"].clone())
         .expect("text")
         .replace("test.newer", "test.same")
-        .replace("0.18", "0.17");
+        .replace("0.19", "0.18");
     same.files.insert("plugin.toml".into(), text.into_bytes());
     let mut h = Harness::new(vec![newer, same]);
     h.frame();
@@ -543,7 +543,7 @@ fn a_plugin_too_new_for_the_host_is_refused_for_its_version_whatever_else_its_ma
     let text = h.printed_text().join("\n");
     assert!(
         text.contains(
-            "test.newer was not loaded: it needs plugin API 0.18, and this host has 0.17"
+            "test.newer was not loaded: it needs plugin API 0.19, and this host has 0.18"
         ),
         "{text}"
     );

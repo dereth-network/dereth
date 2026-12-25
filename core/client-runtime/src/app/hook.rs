@@ -248,7 +248,7 @@ impl<S: Shell> App<S> {
         for r in output.travel {
             self.travel.request(r);
         }
-        self.apply_hook_session(&output.session, session.phase);
+        self.apply_hook_session(&output.session, output.logout_notice, session.phase);
         // A hidden line is taken out of the chat windows' queue: the last queued copy of it, since
         // this frame's lines are the queue's newest.
         for &i in &output.hidden {
@@ -438,10 +438,12 @@ impl<S: Shell> App<S> {
     }
 
     /// The frame hook's pre-game operations: entering the world as a character, logging off, and
-    /// quitting (after the log-off, when a character is in the world).
-    fn apply_hook_session(
+    /// quitting (after the log-off, when a character is in the world). `notice` is what the
+    /// character screen shows after a log-off.
+    pub(super) fn apply_hook_session(
         &mut self,
         requests: &[crate::frame_hook::SessionRequest],
+        notice: Option<dereth_client_contract::pregame::PluginNotice>,
         phase: crate::frame_hook::SessionPhase,
     ) {
         use crate::frame_hook::{SessionPhase, SessionRequest};
@@ -460,6 +462,7 @@ impl<S: Shell> App<S> {
                 }
                 SessionRequest::LogOff => {
                     if phase == SessionPhase::InWorld {
+                        self.host_state.plugin_notice.clone_from(&notice);
                         self.log_off_character();
                     }
                 }

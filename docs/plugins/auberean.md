@@ -47,7 +47,7 @@ and `chat.command` (said or carried out as the player's typed line); `commands.a
 `task.budget_left`; promises, `await` and `pawait`; `store.global`, `store.world` and
 `store.character`; `files.package` and the data folder; `ui.window`, `ui.hud`, a window's handles, `ui.toast` and `ui.status`;
 `services`; `permissions`; `host`; `os`; `require`; `session.info`, `session.select_character` and
-`session.logout`.
+`session.logout` (without a notice).
 
 Not yet in Auberean's hosts, each failing with a message saying so: `chat.hide`, `peers.send`,
 `net.fetch`, `files.import` and `session.quit`. No Auberean world publishes a plugin policy, so

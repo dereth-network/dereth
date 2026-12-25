@@ -1387,6 +1387,8 @@ impl Screen for CharacterManagementScreen {
         use crate::view::UiRequest::QueueMode;
         let button = m.id == dereth_ui::msg::element::id::BUTTON_CLICKED;
         if button && self.message.on_close(ui, m.source_id) {
+            ui.requests
+                .emit(crate::view::UiRequest::DismissPluginNotice);
             return;
         }
         match m.source_id.0 {
@@ -1543,12 +1545,12 @@ impl Screen for CharacterManagementScreen {
         if let Some(name) = host.world_name.as_deref() {
             self.update_world_name(ui, name);
         }
-        // The world's message to the players choosing a character, in its own window.
-        if let (Some(text), Some(root)) = (
-            host.character_screen_message.as_deref(),
-            self.roots.first().copied(),
-        ) {
-            self.message.show(ui, root, text);
+        // The world's message to the players choosing a character, in its own window, under the
+        // notice of a plugin that logged the character out.
+        if let (Some(text), Some(root)) =
+            (host.character_screen_text(), self.roots.first().copied())
+        {
+            self.message.show(ui, root, &text);
         }
         // The delete-character dialog's localised phrase, from table enum `0x10000002`. The
         // client resolves it through its string table; the host hands the table over.

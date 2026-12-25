@@ -149,8 +149,7 @@ impl<S: Shell> App<S> {
         let phase = self.game_phase();
         if phase != self.host_state.phase {
             tracing::debug!("game phase {:?} -> {phase:?}", self.host_state.phase);
-            self.host_state.phase = phase;
-            self.host_state.phase_changes = self.host_state.phase_changes.wrapping_add(1);
+            self.host_state.enter_phase(phase);
         }
     }
 

@@ -2,7 +2,7 @@
 
 **Provenance: design.** Generated from the plugin interface's own code, so it cannot drift from it. Do not edit it: `DERETH_TEST_GOLDEN=1 cargo test -p dereth-testkit --test cpu plugins::the_plugin_reference` rewrites it.
 
-Every operation a plugin reaches in its host, from the API's schema (API 0.17.0). A compiled plugin imports each as a function of the WIT interface `host` in [`wit/dereth-plugin.wit`](../wit/dereth-plugin.wit) ([wasm.md](../wasm.md)). A Lua plugin reaches each through the Lua API ([api.md](../api.md)); where one Lua function is the operation one to one, it is named here, and [`dereth.d.luau`](../dereth.d.luau) declares it. The rest of the Lua API (`on`, promises, window and object handles, the libraries) is built on these operations in Lua and is described in [api.md](../api.md).
+Every operation a plugin reaches in its host, from the API's schema (API 0.18.0). A compiled plugin imports each as a function of the WIT interface `host` in [`wit/dereth-plugin.wit`](../wit/dereth-plugin.wit) ([wasm.md](../wasm.md)). A Lua plugin reaches each through the Lua API ([api.md](../api.md)); where one Lua function is the operation one to one, it is named here, and [`dereth.d.luau`](../dereth.d.luau) declares it. The rest of the Lua API (`on`, promises, window and object handles, the libraries) is built on these operations in Lua and is described in [api.md](../api.md).
 
 An operation that fails answers an error saying why (a wrong argument says which). A Lua plugin sees it raised; a compiled one receives it as `err`.
 

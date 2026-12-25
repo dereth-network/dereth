@@ -6,13 +6,21 @@ What each version of the plugin API added and changed, newest first. A plugin de
 version whose items it uses (`api` in its manifest, [API versions](manifest.md#api-versions)), and
 the reference gives every operation, event, action and capability the version that added it.
 
-Dereth 0.4.7 to 0.5.5 ran 0.7, and 0.5.6 through 0.5.8 ran
-0.16. The versions between were steps on the way to 0.16 and were never in a release; a plugin may
+Dereth 0.4.7 to 0.5.5 ran 0.7, 0.5.6 through 0.5.8 ran 0.16, and 0.5.9
+and 0.5.10 ran 0.17. The versions between were steps on the way to 0.16 and were never in a release; a plugin may
 still declare any of them, and a 0.16 host runs it.
 
 From 0.7 on, a minor version only adds ([the promise](manifest.md#the-promise)). Under **Changed**
 is what a plugin can still notice: a host doing something in more cases or at a better time, a
 message that reads differently, or a limit the spec now states as hosts always kept it.
+
+## API 0.18
+
+### Added
+
+- `session.logout` takes a `notice`, a short text the character screen shows after the plugin's name
+  ([pregame.md](pregame.md#a-notice-with-the-log-out)), on a host with the capability
+  `session.notice`. Other hosts log out without it.
 
 ## API 0.17
 

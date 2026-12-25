@@ -3851,6 +3851,19 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.pregame.a-plugins-log-out-can-leave-a-notice-on-the-character-screen",
+        says: "A plugin that logs the character out can give a short notice with it. The character \
+               screen shows it after the plugin's name, above the world's own message, as one \
+               plain line of at most 200 characters, until a world is entered, the connection ends or \
+               the player closes the message; a refused entry keeps it. A log-out without a notice \
+               shows none.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-LOGOUT-NOTICE"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugins_log_out_can_leave_a_notice_on_the_character_screen",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.pregame.a-world-that-denies-session-control-refuses-a-plugins-entry",
         says: "In a world whose policy denies session control, a plugin cannot enter the world for the player.",
         since: THIS_CLIENT,

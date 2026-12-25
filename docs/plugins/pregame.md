@@ -25,11 +25,31 @@ Each is a promise:
 | call | completes | fails |
 |---|---|---|
 | `session.select_character(name or id)` | the character is in the world; answers `{ id, name }` | the entry's reason, `disconnected`, `timeout` (60 s) |
-| `session.logout()` | the character list is back | `disconnected`, `timeout` (30 s) |
+| `session.logout(opts)` | the character list is back | `disconnected`, `timeout` (30 s) |
 | `session.quit()` | at once: the client logs off (if in the world) and ends | |
 
 `select_character` needs the character list up, `logout` a character in the world; otherwise the
 call is an error. One operation is pending at a time.
+
+### A notice with the log-out
+
+`session.logout{ notice = "Logged out after stopping: too many deaths" }` shows a short text on the character screen the
+player comes back to, so a plugin that logs out on its own can say why (`session.notice`
+capability, API 0.18).
+
+- The screen shows it where it shows the world's own message, above that message, after the plugin's
+  name: `Plugin Notice (Tank): Logged out after stopping: too many deaths`. The host writes the part
+  up to the first colon, with the name from the plugin's manifest.
+- It is one line of plain text, at most 200 characters. Line breaks, control characters and marks
+  that turn the direction of text become spaces, characters that show nothing are taken out, and a
+  longer text is cut, ending in `…`. A notice with nothing left to show is no notice. One that is
+  not text is an error, and the character stays in the world.
+- It stays until a character enters the world, the connection ends, or the player closes the
+  message in an interface whose message has a close button. A refused entry keeps it. A later
+  log-out by a plugin replaces it.
+- A host without `session.notice` logs out and shows nothing, and so does an older one; a plugin
+  need not check first. To find out, it lists the capability as optional and asks
+  `host.has("session.notice")`.
 
 A world's policy decides session control (`session` in [the policy](policy.md)): `allow`, only
 after a gesture, or `deny`, when the promise fails with `denied_by_world`. A world that publishes

@@ -484,8 +484,8 @@ api.session = {
 	select_character = function(character)
 		return request("session.select_character", { character = character })
 	end,
-	logout = function()
-		return request("session.logout")
+	logout = function(opts)
+		return request("session.logout", { notice = opts and opts.notice })
 	end,
 	quit = function()
 		return request("session.quit")

@@ -2,7 +2,7 @@
 // Generated from the plugin API's schema; the Lua definitions come from the same schema.
 // Do not edit: regenerate it (`docs/plugins/wasm.md` says how).
 
-package dereth:plugin@0.17.0;
+package dereth:plugin@0.18.0;
 
 /// The host: every operation a plugin reaches. An operation that fails (a missing
 /// permission, wrong arguments) answers `err` with the reason.

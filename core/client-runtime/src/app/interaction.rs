@@ -400,7 +400,7 @@ impl<S: Shell> App<S> {
     /// character list's operations, the selected character, the key bindings and the start of a
     /// tell. A front end that handles one itself never passes it on; whatever it passes on is done
     /// here, the same way for every front end. Everything else is handed back.
-    fn apply_session_requests(
+    pub(super) fn apply_session_requests(
         &mut self,
         shell: &mut S,
         requests: Vec<dereth_client_contract::UiRequest>,
@@ -421,6 +421,7 @@ impl<S: Shell> App<S> {
                 }
                 UiRequest::StartTell { name } => shell.start_tell(name),
                 UiRequest::CharacterCreation(open) => self.duties.creating_character = open,
+                UiRequest::DismissPluginNotice => self.host_state.plugin_notice = None,
                 other => rest.push(other),
             }
         }

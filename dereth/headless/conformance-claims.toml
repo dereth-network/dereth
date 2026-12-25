@@ -4,7 +4,7 @@
 # passes. The runner's
 # `--claims` reads this file (`cargo xtask plugin-conformance` passes it).
 host = "dereth-headless"
-api = "0.17"
+api = "0.18"
 profiles = ["core", "ui"]
 lacks = [
     "host.api",

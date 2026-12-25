@@ -99,7 +99,7 @@ const ID: Param = p("object", Ty::Int);
 pub const WIT_PACKAGE: &str = "dereth:plugin";
 
 /// The API version of the schema, as the WIT package's version.
-pub const WIT_VERSION: &str = "0.17.0";
+pub const WIT_VERSION: &str = "0.18.0";
 
 /// Every host operation, in the order the WIT interface lists them: Dereth's interface, of which
 /// each game has its part ([`Game::ops`]).
@@ -1217,10 +1217,10 @@ mod tests {
     fn each_games_interface_is_generated_under_its_own_package_with_its_own_operations() {
         let dereth = wit(Game::Dereth);
         assert!(dereth.starts_with("// The Dereth plugin interface"));
-        assert!(dereth.contains("package dereth:plugin@0.17.0;"));
+        assert!(dereth.contains("package dereth:plugin@0.18.0;"));
         let auberean = wit(Game::Auberean);
         assert!(auberean.starts_with("// The Auberean plugin interface"));
-        assert!(auberean.contains("package auberean:plugin@0.17.0;"));
+        assert!(auberean.contains("package auberean:plugin@0.18.0;"));
         assert!(auberean.contains("task-timer: func(") && !auberean.contains("magic-known: func("));
         let defs = luau_definitions(Game::Auberean);
         assert!(defs.contains("declare task:") && !defs.contains("declare magic:"));

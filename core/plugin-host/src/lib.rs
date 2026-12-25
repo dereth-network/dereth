@@ -3220,6 +3220,9 @@ impl PluginHost {
         for r in self.shared.session.take_requests() {
             frame.session_request(r);
         }
+        if let Some(notice) = self.shared.session.take_notice() {
+            frame.logout_notice(notice);
+        }
         for m in std::mem::take(&mut self.shared.peers_out) {
             self.peers.send(&m);
         }

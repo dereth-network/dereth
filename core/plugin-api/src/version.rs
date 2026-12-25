@@ -16,10 +16,10 @@ pub struct ApiVersion {
 }
 
 impl ApiVersion {
-    /// The version this build of the interface implements: spec draft 0.17.
+    /// The version this build of the interface implements: spec draft 0.18.
     pub const CURRENT: Self = Self {
         major: 0,
-        minor: 17,
+        minor: 18,
     };
 
     /// 1.0, which a host of 1.0 or later reads a plugin's `0.N` as.

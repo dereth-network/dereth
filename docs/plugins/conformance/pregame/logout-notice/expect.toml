@@ -1,0 +1,15 @@
+says = "A notice given with a log-out goes to the character screen as one plain line of at most 200 characters, under the plugin's name; one with nothing to show is no notice, and one that is not text is an error."
+[case]
+profile = "pregame"
+since = "0.18"
+game = "dereth"
+needs = ["outcome.moves", "world.pregame"]
+[scenario]
+world = "scripted"
+seconds = 8
+[scenario.pregame]
+characters = ["Alpha"]
+[expect]
+status = "running"
+moves = ["log_on Alpha", "log_off", "notice Conformance: logout notice: Stopped: died 3 times .", "log_on Alpha", "log_off", "notice Conformance: logout notice: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…", "log_on Alpha", "log_off", "log_on Alpha", "log_off"]
+console = ["a number\tfalse", "logged out\t1\ttrue", "logged out\t2\ttrue", "logged out\t3\ttrue", "logged out\t4\ttrue"]

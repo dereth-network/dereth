@@ -11,9 +11,10 @@
 //! | action | completes | fails |
 //! |---|---|---|
 //! | `session.select_character(name)` | the character is in the world | the entry's reason (`character_in_world`, …), `disconnected`, `timeout` (60 s) |
-//! | `session.logout()` | the character list is back | `disconnected`, `timeout` (30 s) |
+//! | `session.logout{ notice = … }` | the character list is back, with the notice on the character screen | `disconnected`, `timeout` (30 s) |
 //! | `session.quit()` | at once (the client logs off and ends) | |
 
+use dereth_client_contract::pregame::PluginNotice;
 use dereth_client_runtime::frame_hook::{HookFrame, Outcome, SessionPhase, SessionRequest};
 use dereth_plugin_api::{CallError, Event, Value};
 
@@ -21,6 +22,8 @@ use crate::actions::Settled;
 
 /// How long an entry may take.
 pub const ENTER_SECS: f64 = 60.0;
+/// The most characters of a log-out's notice shown.
+pub const NOTICE: usize = 200;
 /// How long a log-off may take.
 pub const LOGOFF_SECS: f64 = 30.0;
 
@@ -75,6 +78,8 @@ pub struct Session {
     pending: Option<Pending>,
     /// Operations asked for this frame, for the frame to carry out.
     outbox: Vec<SessionRequest>,
+    /// The notice that goes with the log-off in [`Self::outbox`].
+    notice: Option<PluginNotice>,
 }
 
 impl Session {
@@ -87,6 +92,18 @@ impl Session {
     /// The operations asked for since the last call.
     pub fn take_requests(&mut self) -> Vec<SessionRequest> {
         std::mem::take(&mut self.outbox)
+    }
+
+    /// Show what the plugin `name` says on the character screen the log-off just asked for leads
+    /// to: one plain line, cut to its length. Text with nothing to show is no notice.
+    pub fn set_notice(&mut self, name: String, text: &str) {
+        let text = crate::shown::bounded(text, NOTICE);
+        self.notice = (!text.is_empty()).then_some(PluginNotice { plugin: name, text });
+    }
+
+    /// The notice of a log-off asked for since the last call.
+    pub fn take_notice(&mut self) -> Option<PluginNotice> {
+        self.notice.take()
     }
 
     /// This frame's session events: the character list coming up, an entry refused, the
