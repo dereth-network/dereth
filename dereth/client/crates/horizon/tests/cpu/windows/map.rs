@@ -261,6 +261,46 @@ fn the_map_is_the_sea_until_its_picture_is_drawn_and_then_the_whole() {
     assert_eq!((picture.width, picture.height), (2048, 2048));
 }
 
+/// The frame the map opens on data whose picture is not drawn yet says so over the sea; with no
+/// data there is nothing to wait for and nothing is said.
+#[test]
+fn the_map_says_it_is_being_drawn_while_its_picture_is() {
+    use dereth_horizon::art::AcArt as _;
+    let folder = dereth_dat::testing::ScratchDir::new("map-being-drawn").expect("a folder");
+    let file = |name: &str, block: usize| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, dereth_dat::testing::classic_container(block, 1, &[]))
+            .expect("written");
+        dereth_dat::DatFile::open(&path).expect("it opens")
+    };
+    let store = dereth_dat::RetailDatStore::open_classic_with(
+        file("portal.dat", 0x400),
+        file("cell.dat", 0x100),
+    )
+    .expect("the data opens");
+    // The pictures over the middle of the map: the window's own, and the letters.
+    let letters = |art: Art| {
+        let (h, area) = opened(&Arc::new(art), &player());
+        let middle = Rect::new(area.x, area.y + area.h / 2.0 - 20.0, area.w, 40.0);
+        h.list
+            .quads
+            .iter()
+            .filter(|q| q.tex.is_some() && middle.contains(q.dst.x, q.dst.y))
+            .count()
+    };
+    let art = || {
+        let pieces = dereth_horizon::pieces::Pieces::built_in().expect("the pieces built in");
+        Art::new(Arc::new(pieces))
+    };
+    let with_data = art();
+    with_data.set_ac_store(Arc::new(store));
+    let (said, silent) = (letters(with_data), letters(art()));
+    assert!(
+        said >= silent + "Drawingthemap...".len(),
+        "{said} pictures over the middle with data on its way, {silent} with none"
+    );
+}
+
 #[test]
 fn tiles_are_drawn_for_a_close_view_one_a_frame_and_let_go_when_the_map_closes() {
     let (state, art) = (player(), Arc::new(Art::empty()));

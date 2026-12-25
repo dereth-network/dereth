@@ -819,8 +819,8 @@ impl Windows {
         }
     }
 
-    /// The part of the picture the view shows, the sea's colour until the picture of the whole is
-    /// drawn. Zoomed in past what the picture of the whole holds it is drawn from the tiles, one
+    /// The part of the picture the view shows; until the picture of the whole is drawn, the sea's
+    /// colour, saying the map is on its way while it is. Zoomed in past what the picture of the whole holds it is drawn from the tiles, one
     /// newly drawn a frame, the picture of the whole under any not drawn yet.
     fn draw_map(&mut self, p: &mut Painter<'_>, ctx: &Ctx<'_>, area: Rect) {
         let view = &mut self.map_view;
@@ -828,6 +828,7 @@ impl Windows {
         let close = area.w * MAP_SIZE / shown.w > OVERVIEW * OVERVIEW_STRETCH;
         view.keep_picture(p.art, close);
         let overview = p.art.lookup(OVERVIEW_KEY).flatten();
+        let building = matches!(view.picture, Picture::Building(_));
         let draw_overview = |p: &mut Painter<'_>| match &overview {
             Some(whole) => {
                 let k = whole.src.w / MAP_SIZE;
@@ -837,6 +838,9 @@ impl Windows {
             None => {
                 let [r, g, b] = dereth_scene::world_map::sea_colour();
                 p.fill(area, u32::from_be_bytes([0xFF, r, g, b]));
+                if building {
+                    p.text_in(&map_text(ctx), area, Align::Centre, "Drawing the map...");
+                }
             }
         };
         if !close {
