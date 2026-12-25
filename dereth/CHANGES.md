@@ -25,6 +25,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Vendors with their own currency now show prices and what you have in it.
 - Horizon: the packs inside a chest are now shown and can be opened.
 - Horizon: a chest with more items than its window fits now scrolls.
+- Horizon: its labels now use American spelling throughout.
 - Mac and Linux: Shift and Control no longer stay held after switching windows.
 - Fixed walking through some walls and objects after changing characters.
 - Fixed standing on the side of round rocks and bushes, and walking into some large rocks.

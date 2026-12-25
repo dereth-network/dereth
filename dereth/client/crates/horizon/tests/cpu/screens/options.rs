@@ -785,7 +785,7 @@ fn the_controls_page_sets_how_quickly_the_camera_comes_round_slowly_at_the_left_
     use dereth_client_runtime::orbit::limits;
     let state = in_world();
     let mut h = options_on("Controls", &state);
-    let r = control(&h, "Camera Recentre Speed");
+    let r = control(&h, "Camera Recenter Speed");
     // Its track leaves room at its right for the value shown beside it.
     let mut set_at = |x: f32| {
         let out = click_at(&mut h, &state, x, r.y + r.h / 2.0);

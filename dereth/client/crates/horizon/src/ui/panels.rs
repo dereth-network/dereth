@@ -213,13 +213,13 @@ const TOP_SLOTS: [(&str, u32); 3] = {
 const LEFT_SLOTS: [(&str, u32); 8] = {
     use dereth_rules::slots::loc;
     [
-        ("Chest Armour", loc::CHEST_ARMOR),
-        ("Upper Arm Armour", loc::UPPER_ARM_ARMOR),
-        ("Lower Arm Armour", loc::LOWER_ARM_ARMOR),
+        ("Chest Armor", loc::CHEST_ARMOR),
+        ("Upper Arm Armor", loc::UPPER_ARM_ARMOR),
+        ("Lower Arm Armor", loc::LOWER_ARM_ARMOR),
         ("Hands", loc::HAND_WEAR),
-        ("Abdomen Armour", loc::ABDOMEN_ARMOR),
-        ("Upper Leg Armour", loc::UPPER_LEG_ARMOR),
-        ("Lower Leg Armour", loc::LOWER_LEG_ARMOR),
+        ("Abdomen Armor", loc::ABDOMEN_ARMOR),
+        ("Upper Leg Armor", loc::UPPER_LEG_ARMOR),
+        ("Lower Leg Armor", loc::LOWER_LEG_ARMOR),
         ("Feet", loc::FOOT_WEAR),
     ]
 };
@@ -1882,7 +1882,7 @@ mod slot_tests {
         doll.sort_unstable();
         assert_eq!(ours, doll);
         assert_eq!(slots_of(loc::CHEST_WEAR | loc::UPPER_ARM_WEAR), ["Shirt"]);
-        assert_eq!(slots_of(loc::CHEST_ARMOR), ["Chest Armour"]);
+        assert_eq!(slots_of(loc::CHEST_ARMOR), ["Chest Armor"]);
     }
 
     #[test]

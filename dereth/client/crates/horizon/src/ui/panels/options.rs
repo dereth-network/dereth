@@ -1092,7 +1092,7 @@ Press Escape to leave it as it is.",
                 ),
                 // The time it takes, as a speed: quicker to the right, at once at the right end.
                 (
-                    "Camera Recentre Speed",
+                    "Camera Recenter Speed",
                     "camera-recentre",
                     orbit.recentre,
                     limits::RECENTRE,

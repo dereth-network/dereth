@@ -285,7 +285,7 @@ impl Windows {
         );
         let row_h = 26.0 * k;
         let mut lines: Vec<(Option<&str>, Option<&crate::ui::game::Skill>)> = Vec::new();
-        for (training, heading) in [(3, "SPECIALISED"), (2, "TRAINED"), (1, "UNTRAINED")] {
+        for (training, heading) in [(3, "SPECIALIZED"), (2, "TRAINED"), (1, "UNTRAINED")] {
             let mut skills: Vec<&crate::ui::game::Skill> = state
                 .skills
                 .iter()
