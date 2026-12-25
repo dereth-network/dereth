@@ -80,8 +80,8 @@ pub enum RestoreError {
     /// A landblock info required by a restore step will not decode.
     #[error("landblock info {id}: {why}")]
     Info { id: DataId, why: String },
-    /// A record a records step names that its capture doesn't hold.
-    #[error("{id}: not in the capture")]
+    /// A record a records step names that its capture, or the base, doesn't hold.
+    #[error("{id}: not in the file it is taken from")]
     Lacks { id: DataId },
     /// A named landblock is incomplete or cannot be used in this file.
     #[error("landblocks: {0}")]
@@ -347,6 +347,30 @@ impl<'a> Composer<'a> {
             let hash = record_hash(&file.read(id)?);
             self.note_version(raw, hash);
             self.held.insert(raw, Held::From { file: at, hash });
+            step.taken += 1;
+            if self.cell && is_info(raw) && self.flag_land(land_of(raw))? {
+                step.flagged += 1;
+            }
+        }
+        Ok(step)
+    }
+
+    /// The records `ids` as the base has them, however late: a later patch sent them again, and no
+    /// capture holds them as they were before. A block whose land record says it has no info, and
+    /// that gains one here, has the flag set.
+    ///
+    /// # Errors
+    /// A record the base doesn't hold, or one that will not read.
+    pub fn base_records(&mut self, ids: &[u32]) -> Result<Step, RestoreError> {
+        let mut step = Step::default();
+        for &raw in ids {
+            let id = DataId(raw);
+            if self.base.base_entry(id).is_none() {
+                return Err(RestoreError::Lacks { id });
+            }
+            let hash = record_hash(&self.base.read(id)?);
+            self.note_version(raw, hash);
+            self.held.remove(&raw);
             step.taken += 1;
             if self.cell && is_info(raw) && self.flag_land(land_of(raw))? {
                 step.flagged += 1;

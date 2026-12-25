@@ -1171,6 +1171,7 @@ steps = [
   { partial = \"cell-1999-10-31\" },
   { adds = \"cell-2000-02-29\" },
   { up_to = 52, held = [\"cell-2005-08-17\"] },
+  { base_records = [0xB54AFFFE, 0xB449FFFE] },
   { landblocks = [0x7200, 0x7300], from = \"cell-2003-08-15\" },
 ]
 
@@ -1242,6 +1243,7 @@ steps = [{ layout = 0x21000001, picture = 0x06006EBC, becomes = 0x0600610E }]
                 iteration: 52,
                 held: vec!["cell-2005-08-17".into()]
             },
+            RestoreStep::BaseRecords(vec![0xB54A_FFFE, 0xB449_FFFE]),
             RestoreStep::Landblocks {
                 blocks: vec![0x7200, 0x7300],
                 from: "cell-2003-08-15".into()
@@ -1296,6 +1298,14 @@ steps = [{ layout = 0x21000001, picture = 0x06006EBC, becomes = 0x0600610E }]
     bad(
         "[portal]\nbase = 1\nsteps = [{ records = [1, 1], from = \"a\" }]\n",
         "names each record once",
+    );
+    bad(
+        "[cell]\nbase = 1\nsteps = [{ base_records = [1, 1] }]\n",
+        "names each record once",
+    );
+    bad(
+        "[cell]\nbase = 1\nsteps = [{ base_records = [1], from = \"a\" }]\n",
+        "records and from go together",
     );
     bad(
         "[portal]\nbase = 1\nsteps = [{ records = [], from = \"a\" }]\n",

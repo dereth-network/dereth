@@ -215,6 +215,71 @@ fn up_to_an_iteration_takes_each_records_newest_version_no_later_and_drops_later
 }
 
 #[test]
+fn base_records_come_as_the_base_has_them_after_an_iteration_dropped_them() {
+    use super::recipe::{build, Recipe};
+
+    const ELSEWHERE: u32 = 0x7300_0100;
+    let scratch = ScratchDir::new("restore-base-records").expect("scratch");
+    let d = scratch.path();
+    let (flagged, own) = (land(LAND, true), info(INFO, 1));
+    let base = later(
+        d,
+        "base",
+        &[
+            (LAND, &flagged, 4),
+            (INFO, &own, 9),
+            (ELSEWHERE, b"late", 9),
+        ],
+    );
+    // An older version of the info in a capture gives way to the base's too.
+    let _ = later(d, "older", &[(INFO, &info(INFO, 0), 3)]);
+    let make = |ids: &[u32], folder: &str| {
+        let recipe = Recipe::from_json(&serde_json::json!({
+            "cell": {"base": 9, "steps": [
+                {"up_to": 5, "held": ["older"]},
+                {"base_records": ids}
+            ]}
+        }))
+        .expect("recipe");
+        assert_eq!(recipe.captures().into_iter().collect::<Vec<_>>(), ["older"]);
+        build(
+            &recipe,
+            &|_, _| Some(d.join("base")),
+            &|k| Some(d.join(k)),
+            &d.join(folder),
+            "month",
+        )
+    };
+    make(&[INFO], "ok").expect("restored");
+    let file = DatFile::open(&d.join("ok/overlay_cell.dat")).expect("overlay");
+    let layer = Layer::over(&base, file, Some("month")).expect("layer");
+    let month = base.layered(Arc::new(layer));
+    assert_eq!(read(&month, INFO), Some(own));
+    assert_eq!(read(&month, LAND), Some(flagged));
+    assert_eq!(
+        read(&month, ELSEWHERE),
+        None,
+        "only the named record comes back"
+    );
+
+    let lacks = make(&[INFO, ELSEWHERE + 1], "lacks")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        lacks.contains("not in the file it is taken from"),
+        "{lacks}"
+    );
+    for step in [
+        serde_json::json!({"base_records": []}),
+        serde_json::json!({"base_records": 1}),
+        serde_json::json!({"base_records": [1], "from": "older"}),
+    ] {
+        let json = serde_json::json!({"cell": {"base": 9, "steps": [step]}});
+        assert!(Recipe::from_json(&json).is_err(), "{json}");
+    }
+}
+
+#[test]
 fn a_landblock_replaces_terrain_info_and_rooms_as_a_unit() {
     use super::recipe::Recipe;
 

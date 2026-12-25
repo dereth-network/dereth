@@ -117,6 +117,7 @@ pub fn restore_of(r: &dereth_pack::lineage::Restore) -> RestoreRecipe {
                     json!({ "up_to": iteration, "held": held })
                 }
                 RestoreStep::Records { ids, from } => json!({ "records": ids, "from": from }),
+                RestoreStep::BaseRecords(ids) => json!({ "base_records": ids }),
                 RestoreStep::Landblocks { blocks, from } => {
                     json!({ "landblocks": blocks, "from": from })
                 }

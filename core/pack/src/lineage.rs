@@ -148,6 +148,7 @@
 //!   { partial = "cell-1999-10-31" },              # what one player was sent, laid over
 //!   { adds = "cell-2000-02-29" },                 # a later capture's added records
 //!   { up_to = 52, held = ["cell-2005-08-17"] },   # each record's newest version by that iteration
+//!   { base_records = [0xB54AFFFE] },              # the base's own, when no capture has an earlier one
 //! ]
 //! ```
 
@@ -236,6 +237,9 @@ pub enum RestoreStep {
     /// The named records as the capture `from` holds them, whatever their version: a state the
     /// month's own captures don't hold, such as a season, from the nearest capture that does.
     Records { ids: Vec<u32>, from: String },
+    /// The named records as the base has them, however late: a later patch sent them again, and no
+    /// capture holds them as they were before.
+    BaseRecords(Vec<u32>),
     /// Whole landblocks including their terrain, info and rooms.
     Landblocks { blocks: Vec<u16>, from: String },
     /// Only these classic terrain types' palettes, keeping the month's own scenes and sky.
@@ -293,7 +297,9 @@ impl Restore {
                         out.insert(capture.as_str());
                     }
                     RestoreStep::UpTo { held, .. } => out.extend(held.iter().map(String::as_str)),
-                    RestoreStep::LayoutPicture { .. } | RestoreStep::Image { .. } => {}
+                    RestoreStep::LayoutPicture { .. }
+                    | RestoreStep::Image { .. }
+                    | RestoreStep::BaseRecords(_) => {}
                     RestoreStep::Records { from, .. }
                     | RestoreStep::Landblocks { from, .. }
                     | RestoreStep::AddSpells { from, .. }
@@ -446,6 +452,7 @@ struct RestoreStepRow {
     up_to: Option<u32>,
     held: Option<Vec<String>>,
     records: Option<Vec<u32>>,
+    base_records: Option<Vec<u32>>,
     landblocks: Option<Vec<u16>>,
     terrain_palettes: Option<Vec<u32>>,
     terrain_textures: Option<Vec<u32>>,
@@ -935,8 +942,8 @@ fn read_features<D: Dialect>(
 /// # Errors
 /// A file that does not read; a table for no data file a restore builds; a file with no steps; a
 /// step that is not exactly one of `whole` (with `removes` or not), `partial`, `adds`, `up_to`
-/// (with its `held`) and `records` (with its `from`, each record once); a capture's id that is not
-/// one (lowercase letters, digits and hyphens).
+/// (with its `held`), `records` (with its `from`, each record once) and `base_records` (each record
+/// once); a capture's id that is not one (lowercase letters, digits and hyphens).
 fn read_restore<D: Dialect>(
     store: &dyn SourceStore,
     path: &Path,
@@ -987,6 +994,7 @@ fn read_restore<D: Dialect>(
                 s.adds.is_some(),
                 s.up_to.is_some(),
                 s.records.is_some(),
+                s.base_records.is_some(),
                 s.landblocks.is_some(),
                 s.terrain_palettes.is_some(),
                 s.terrain_textures.is_some(),
@@ -1001,7 +1009,7 @@ fn read_restore<D: Dialect>(
             if one.iter().filter(|b| **b).count() != 1 {
                 return Err(Error::source(
                     &whole,
-                    format!("[{name}] step {n}: one of whole, partial, adds, up_to, records, landblocks, terrain_palettes, terrain_textures, layout, image, add_spells, take_spells, take_sets or take_templates"),
+                    format!("[{name}] step {n}: one of whole, partial, adds, up_to, records, base_records, landblocks, terrain_palettes, terrain_textures, layout, image, add_spells, take_spells, take_sets or take_templates"),
                 ));
             }
             if let Some(blocks) = &s.landblocks {
@@ -1138,7 +1146,7 @@ fn read_restore<D: Dialect>(
                     format!("[{name}] step {n}: url, sha256, cut and or go with image"),
                 ));
             }
-            if let Some(ids) = &s.records {
+            if let Some(ids) = s.records.as_ref().or(s.base_records.as_ref()) {
                 let distinct: std::collections::BTreeSet<&u32> = ids.iter().collect();
                 if ids.is_empty() || distinct.len() != ids.len() {
                     return Err(Error::source(
@@ -1205,6 +1213,10 @@ fn read_restore<D: Dialect>(
                     ids,
                     from: id(from)?,
                 });
+                continue;
+            }
+            if let Some(ids) = s.base_records {
+                steps.push(RestoreStep::BaseRecords(ids));
                 continue;
             }
             if let (Some(ids), Some(from)) = (s.take_spells, &s.from) {

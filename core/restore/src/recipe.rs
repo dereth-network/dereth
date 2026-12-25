@@ -7,6 +7,7 @@
 //! `{ "whole": <capture>, "removes": <bool> }`, `{ "partial": <capture> }`, `{ "adds": <capture> }`,
 //! `{ "up_to": <iteration>, "held": [<capture>, ...] }`,
 //! `{ "records": [<record id>, ...], "from": <capture> }`,
+//! `{ "base_records": [<record id>, ...] }`: the base's own, however late,
 //! `{ "landblocks": [<block number>, ...], "from": <capture> }`,
 //! `{ "add_spells": [<spell id>, ...], "from": <capture> }`,
 //! `{ "take_spells": [<spell id>, ...], "from": <capture> }`,
@@ -69,6 +70,8 @@ pub enum Step {
         ids: Vec<u32>,
         from: String,
     },
+    /// The named records as the base has them, however late.
+    BaseRecords(Vec<u32>),
     Landblocks {
         blocks: Vec<u16>,
         from: String,
@@ -119,7 +122,7 @@ impl Step {
                 vec![capture.as_str()]
             }
             Self::UpTo { held, .. } => held.iter().map(String::as_str).collect(),
-            Self::LayoutPicture { .. } | Self::Image(_) => Vec::new(),
+            Self::LayoutPicture { .. } | Self::Image(_) | Self::BaseRecords(_) => Vec::new(),
             Self::Records { from, .. }
             | Self::Landblocks { from, .. }
             | Self::TerrainPalettes { from, .. }
@@ -300,15 +303,18 @@ impl Recipe {
                             .transpose()?
                             .unwrap_or_default(),
                     }
-                } else if let Some(ids) = s["records"].as_array() {
-                    let ids = ids
-                        .iter()
-                        .map(|v| v.as_u64().and_then(|i| u32::try_from(i).ok()))
-                        .collect::<Option<Vec<u32>>>()
-                        .filter(|ids| !ids.is_empty())
-                        .ok_or_else(|| format!("{name}: records names no record ids"))?;
+                } else if let Some(ids) = s.get("base_records") {
+                    if s.as_object().is_none_or(|o| o.len() != 1) {
+                        return Err(format!("{name}: base_records takes nothing beside it"));
+                    }
+                    Step::BaseRecords(
+                        record_ids(ids)
+                            .ok_or_else(|| format!("{name}: base_records names no record ids"))?,
+                    )
+                } else if s["records"].is_array() {
                     Step::Records {
-                        ids,
+                        ids: record_ids(&s["records"])
+                            .ok_or_else(|| format!("{name}: records names no record ids"))?,
                         from: id(&s["from"])?,
                     }
                 } else {
@@ -345,6 +351,15 @@ impl Recipe {
                 _ => None,
             })
     }
+}
+
+/// The record ids `v` lists, at least one.
+fn record_ids(v: &Value) -> Option<Vec<u32>> {
+    v.as_array()?
+        .iter()
+        .map(|v| u32::try_from(v.as_u64()?).ok())
+        .collect::<Option<Vec<_>>>()
+        .filter(|ids| !ids.is_empty())
 }
 
 /// The image step `s`, for the picture record `id`.
@@ -446,6 +461,9 @@ pub fn build(
                     .records(&opened[from.as_str()], ids)
                     .map(drop)
                     .map_err(|e| e.to_string()),
+                Step::BaseRecords(ids) => {
+                    month.base_records(ids).map(drop).map_err(|e| e.to_string())
+                }
                 Step::TerrainPalettes { types, from } => month
                     .terrain_palettes(&opened[from.as_str()], types)
                     .map(drop)
