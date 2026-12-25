@@ -1011,11 +1011,27 @@ impl Panel for Inventory {
 pub struct ExternalContainer {
     object: Option<ObjectId>,
     close_pending: bool,
-    child: Option<ObjectId>,
-    offset: usize,
+    /// The pack whose items are shown; none while the container's own are.
+    child: std::cell::Cell<Option<ObjectId>>,
+    offset: std::cell::Cell<usize>,
     containers_offset: usize,
     /// The window's width: the 3D view's, as for every window docked under it.
     width: u32,
+}
+impl ExternalContainer {
+    /// What the items are shown of: the pack chosen, or `object` itself. A pack that has left
+    /// the container gives way to the container's own items, from the first.
+    fn shown(&self, g: &dyn GameView, object: ObjectId) -> ObjectId {
+        match self.child.get() {
+            Some(child) if g.contained_containers(object).contains(&child) => child,
+            Some(_) => {
+                self.child.set(None);
+                self.offset.set(0);
+                object
+            }
+            None => object,
+        }
+    }
 }
 impl Panel for ExternalContainer {
     fn hover(&self, at: HoverPoint<'_>, c: &Context<'_>) -> Option<Hover> {
@@ -1025,7 +1041,7 @@ impl Panel for ExternalContainer {
                 empty_slot_of_container(c.game, object, "container")
             }
             "items" if at.item.is_none() => {
-                empty_slot_of_container(c.game, self.child.unwrap_or(object), "item")
+                empty_slot_of_container(c.game, self.shown(c.game, object), "item")
             }
             _ => None,
         }
@@ -1039,8 +1055,8 @@ impl Panel for ExternalContainer {
     fn set_object(&mut self, id: ObjectId) {
         self.object = Some(id);
         self.close_pending = false;
-        self.child = None;
-        self.offset = 0;
+        self.child.set(None);
+        self.offset.set(0);
     }
     fn frame(&self, ctx: &Context<'_>) -> PanelFrame {
         let g = ctx.game;
@@ -1114,7 +1130,7 @@ impl Panel for ExternalContainer {
                 },
                 true,
             );
-            let container = self.child.unwrap_or(object);
+            let container = self.shown(g, object);
             let contents = slots(g, container, false, 1, (grid_width / 32).max(0) as usize);
             f.control(
                 "items",
@@ -1123,7 +1139,7 @@ impl Panel for ExternalContainer {
                     entries: contents.iter().map(|id| entry(g, *id)).collect(),
                     slot_size: 32,
                     selected: g.selected_object(),
-                    offset: i32_from(self.offset) * 32,
+                    offset: i32_from(self.offset.get()) * 32,
                 },
                 true,
             );
@@ -1133,7 +1149,7 @@ impl Panel for ExternalContainer {
                 rect(x, 79, grid_width, 20),
                 i32_from(contents.len()) * 32,
                 grid_width,
-                i32_from(self.offset) * 32,
+                i32_from(self.offset.get()) * 32,
                 32,
                 false,
             );
@@ -1163,7 +1179,7 @@ impl Panel for ExternalContainer {
                 0x060011bf,
             );
         }
-        mark_active(&mut f, self.child.or(self.object));
+        mark_active(&mut f, self.object.map(|object| self.shown(g, object)));
         f
     }
     fn event(&mut self, e: ControlEvent, ctx: &Context<'_>) -> Vec<PanelAction> {
@@ -1178,7 +1194,7 @@ impl Panel for ExternalContainer {
         if let ControlEvent::DragStart { id, index } = &e {
             let target = match id.as_str() {
                 "items" => g
-                    .container_contents(self.child.unwrap_or(object))
+                    .container_contents(self.shown(g, object))
                     .get(*index)
                     .copied(),
                 "containers" => g.contained_containers(object).get(*index).copied(),
@@ -1207,22 +1223,22 @@ impl Panel for ExternalContainer {
                     .min(g.contained_containers(object).len().saturating_sub(1))
             }
             ControlEvent::Scroll { id, value } if id == "items-scroll" || id == "items" => {
-                self.offset = (value.max(0) / 32) as usize
+                self.offset.set((value.max(0) / 32) as usize)
             }
             ControlEvent::Scroll { id, value } if id == "containers" => {
                 self.containers_offset = (value.max(0) / 36) as usize
             }
             ControlEvent::Select { id, index } => {
                 let target = if id == "parent" {
-                    self.child = None;
+                    self.child.set(None);
                     Some(object)
                 } else if id == "containers" {
                     let child = g.contained_containers(object).get(index).copied();
-                    self.child = child;
-                    self.offset = 0;
+                    self.child.set(child);
+                    self.offset.set(0);
                     child
                 } else if id == "items" {
-                    g.container_contents(self.child.unwrap_or(object))
+                    g.container_contents(self.shown(g, object))
                         .get(index)
                         .copied()
                 } else {
@@ -1236,7 +1252,7 @@ impl Panel for ExternalContainer {
             // A double click on an item in the container uses it.
             ControlEvent::DoubleClick { id, index } if id == "items" => {
                 if let Some(item) = g
-                    .container_contents(self.child.unwrap_or(object))
+                    .container_contents(self.shown(g, object))
                     .get(index)
                     .copied()
                 {
@@ -1246,7 +1262,7 @@ impl Panel for ExternalContainer {
             ControlEvent::RightClick { id, index } => {
                 let item = match id.as_str() {
                     "items" => g
-                        .container_contents(self.child.unwrap_or(object))
+                        .container_contents(self.shown(g, object))
                         .get(index)
                         .copied(),
                     "containers" => g.contained_containers(object).get(index).copied(),
@@ -1262,7 +1278,7 @@ impl Panel for ExternalContainer {
                 payload: DragPayload::Object(item),
                 slot,
             } if id == "items" => {
-                let container = self.child.unwrap_or(object);
+                let container = self.shown(g, object);
                 let list = g.container_contents(container);
                 let index = slot;
                 return vec![PanelAction::Game(UiRequest::DragDrop {
@@ -1398,6 +1414,128 @@ mod slot_tests {
         assert_eq!(control("previous").rect, rect(42, 2, 23, 42));
         assert_eq!(control("close").rect, rect(4781, 2, 25, 23));
         assert_eq!(control("items").rect.x, 485);
+    }
+    /// A chest of thirty things that holds the packs listed, each with thirty things of its own.
+    #[derive(Debug)]
+    struct Chest {
+        packs: Vec<ObjectId>,
+        loose: Vec<ObjectId>,
+        packed: Vec<ObjectId>,
+    }
+    const CHEST: ObjectId = ObjectId(7);
+    impl GameView for Chest {
+        fn container_contents(&self, id: ObjectId) -> &[ObjectId] {
+            if id == CHEST {
+                &self.loose
+            } else {
+                &self.packed
+            }
+        }
+        fn contained_containers(&self, _: ObjectId) -> &[ObjectId] {
+            &self.packs
+        }
+        fn items_capacity(&self, _: ObjectId) -> Option<i32> {
+            Some(120)
+        }
+        fn containers_capacity(&self, _: ObjectId) -> Option<i32> {
+            Some(10)
+        }
+    }
+    #[test]
+    fn a_pack_taken_out_of_a_chest_gives_way_to_the_chests_own_items() {
+        fn shown(panel: &ExternalContainer, ctx: &Context<'_>) -> (ObjectId, i32, bool) {
+            let f = panel.frame(ctx);
+            let strip = |id: &str| {
+                let control = f.controls.iter().find(|c| c.id == id).unwrap();
+                match &control.kind {
+                    ControlKind::ItemStrip {
+                        entries, offset, ..
+                    } => (entries.clone(), *offset),
+                    _ => panic!("a strip of items"),
+                }
+            };
+            let ((items, offset), (packs, _)) = (strip("items"), strip("containers"));
+            (
+                items[0].id,
+                offset,
+                packs.iter().any(|p| p.active_container),
+            )
+        }
+        let (first, second) = (ObjectId(20), ObjectId(21));
+        let mut chest = Chest {
+            packs: vec![first, second],
+            loose: (100..130).map(ObjectId).collect(),
+            packed: (200..230).map(ObjectId).collect(),
+        };
+        let mut panel = ExternalContainer::default();
+        panel.resize(800, 102);
+        panel.set_object(CHEST);
+        let with = |chest: &Chest, run: &mut dyn FnMut(&Context<'_>)| {
+            run(&Context {
+                resources: &crate::resources::Resources::default(),
+                layout: crate::panels::Layout::default(),
+                now: dereth_primitives::LocalTime(0.0),
+                game: chest,
+                pregame: &Default::default(),
+                keyboard: &Default::default(),
+                settings: &Default::default(),
+                map_teleport_allowed: false,
+                classic: &Default::default(),
+            });
+        };
+        with(&chest, &mut |ctx| {
+            panel.event(
+                ControlEvent::Select {
+                    id: "containers".into(),
+                    index: 0,
+                },
+                ctx,
+            );
+            panel.event(
+                ControlEvent::Scroll {
+                    id: "items-scroll".into(),
+                    value: 160,
+                },
+                ctx,
+            );
+            assert_eq!(shown(&panel, ctx), (ObjectId(200), 160, true));
+        });
+        // The other pack leaves: the one shown stays.
+        chest.packs = vec![first];
+        with(&chest, &mut |ctx| {
+            assert_eq!(shown(&panel, ctx), (ObjectId(200), 160, true));
+        });
+        // The one shown leaves: the chest's own items, from the first, and a drop goes there.
+        chest.packs = vec![second];
+        with(&chest, &mut |ctx| {
+            assert_eq!(shown(&panel, ctx), (ObjectId(100), 0, false));
+            let drop = panel.event(
+                ControlEvent::Drop {
+                    id: "items".into(),
+                    payload: DragPayload::Object(ObjectId(5)),
+                    slot: 0,
+                },
+                ctx,
+            );
+            assert!(
+                matches!(
+                    drop.as_slice(),
+                    [PanelAction::Game(UiRequest::DragDrop {
+                        target: DropTarget::ItemListSlot {
+                            container: CHEST,
+                            ..
+                        },
+                        ..
+                    })]
+                ),
+                "{drop:?}"
+            );
+        });
+        // Put back, it is a pack like the others: the chest's own items stay.
+        chest.packs = vec![second, first];
+        with(&chest, &mut |ctx| {
+            assert_eq!(shown(&panel, ctx), (ObjectId(100), 0, false));
+        });
     }
 }
 

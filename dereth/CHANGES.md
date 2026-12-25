@@ -29,6 +29,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed walking through some walls and objects after changing characters.
 - Fixed standing on the side of round rocks and bushes, and walking into some large rocks.
 - Classic: the Field of View slider now works.
+- Classic: taking a pack out of a chest now shows the chest's own items again.
 - Ultrawide screens now show more to the sides, instead of less above and below.
 
 ## 0.5.10 (2026-12-24)
