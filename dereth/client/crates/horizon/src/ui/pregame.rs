@@ -156,6 +156,16 @@ impl LobbyLayout {
     }
 }
 
+/// `name` as a character's card shows it in `room` screen pixels: smaller where it does not fit at
+/// its own size, down to 13 points, and cut only where it does not fit even then.
+fn fit_name(p: &Painter<'_>, mut style: TextStyle, name: &str, room: f32) -> (TextStyle, String) {
+    while style.points > 13.0 && p.measure(&style, name) > room {
+        style.points -= 1.0;
+    }
+    let name = p.fit(&style, name, room);
+    (style, name)
+}
+
 impl Pregame {
     #[allow(clippy::too_many_arguments)]
     pub fn frame(
@@ -683,6 +693,7 @@ impl Pregame {
         let name_style = TextStyle::new(Family::Body, 18.0, 0xFFFF_FFFF).edge(0xFF00_0000);
         let info_style = TextStyle::new(Family::Body, 12.0, 0xFFC8_D8E8).edge(0xFF00_0000);
         let delete_style = info_style.colour(0xFFFF_9A6A);
+        let level_style = TextStyle::new(Family::Numerals, 15.0, 0xFFE8_D8A8).edge(0xFF00_0000);
         let world = state.world.clone().unwrap_or_default();
         let ready = self.confirm.is_none();
         p.list.push_clip(area);
@@ -772,16 +783,28 @@ impl Pregame {
             if c.delete_seconds > 0 && own {
                 p.fill(r.inset(3.0 * k), 0x40B0_2018);
             }
+            // The level the character had when last seen, at the card's right, and the name in
+            // the room it leaves.
+            let right = r.right() - 18.0 * k;
+            let level = state
+                .levels
+                .get(&c.id)
+                .filter(|_| own)
+                .map(|level| format!("Lv {level}"));
+            let taken = level
+                .as_ref()
+                .map_or(0.0, |level| p.measure(&level_style, level) + 10.0 * k);
+            let (name_style, name) = fit_name(p, name_style, &c.name, right - taken - text_x);
             if own && c.delete_seconds == 0 {
                 // One line on the card: the name, centred on it.
                 p.text_in(
                     &name_style,
                     Rect::new(text_x, r.y, r.right() - text_x, r.h),
                     Align::Left,
-                    &c.name,
+                    &name,
                 );
             } else {
-                p.text(&name_style, text_x, r.y + 8.0 * k, &c.name);
+                p.text(&name_style, text_x, r.y + 8.0 * k, &name);
             }
             if c.delete_seconds > 0 {
                 // A server that lists a pending deletion as one second left has not said how
@@ -797,17 +820,13 @@ impl Pregame {
             } else if !own {
                 p.text(&info_style, text_x, r.y + 36.0 * k, &world);
             }
-            // The level the character had when last seen, at the card's right.
-            if own {
-                if let Some(level) = state.levels.get(&c.id) {
-                    let lv = TextStyle::new(Family::Numerals, 15.0, 0xFFE8_D8A8).edge(0xFF00_0000);
-                    p.text_in(
-                        &lv,
-                        Rect::new(r.x, r.y, r.w - 18.0 * k, r.h),
-                        Align::Right,
-                        &format!("Lv {level}"),
-                    );
-                }
+            if let Some(level) = &level {
+                p.text_in(
+                    &level_style,
+                    Rect::new(r.x, r.y, right - r.x, r.h),
+                    Align::Right,
+                    level,
+                );
             }
             if over && ctx.input.clicked(&r) {
                 if selected && c.delete_seconds == 0 {

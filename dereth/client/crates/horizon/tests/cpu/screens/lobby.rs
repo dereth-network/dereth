@@ -344,3 +344,61 @@ fn character_select_draws_the_same_with_or_without_the_dlss_library() {
     assert!(!without.is_empty(), "character select drew nothing");
     assert_eq!(drawn(true), without);
 }
+
+/// Every letter of each listed name stays clear of the level at the card's right, however long the
+/// name is, and a name that fits keeps its size.
+#[test]
+fn a_long_name_on_character_select_stays_clear_of_the_level() {
+    use dereth_horizon::draw::Rect;
+    const NAME: u32 = 0xFFFF_FFFF;
+    const LEVEL: u32 = 0xFFE8_D8A8;
+    let card = |name: &str| {
+        let mut state = account();
+        state.characters.truncate(1);
+        state.characters[0].name = name.into();
+        state.levels.insert(state.characters[0].id, 275);
+        let pieces = dereth_horizon::pieces::Pieces::built_in().expect("the pieces built in");
+        let mut h = Harness::new(HorizonOptions::default());
+        h.ui = dereth_horizon::ui::HorizonUi::new(
+            std::sync::Arc::new(dereth_horizon::art::Art::new(std::sync::Arc::new(pieces))),
+            HorizonOptions {
+                screen: StartScreen::Lobby,
+                ..HorizonOptions::default()
+            },
+        );
+        // Two seconds, so the screen has faded in.
+        for _ in 0..120 {
+            h.frame(&state);
+        }
+        let list = layout().list;
+        let row = Rect::new(list.x, list.y, list.w, 60.0);
+        let letters = |h: &Harness, colour: u32| -> Vec<Rect> {
+            let on_card = |q: &&dereth_horizon::draw::Quad| {
+                q.tex.is_some() && q.colour == colour && q.dst.h < 40.0
+            };
+            h.list
+                .quads
+                .iter()
+                .filter(on_card)
+                .map(|q| q.dst)
+                .filter(|d| row.contains(d.x, d.y) && row.contains(d.right(), d.bottom()))
+                .collect()
+        };
+        (letters(&h, NAME), letters(&h, LEVEL))
+    };
+    let (short, _) = card("First");
+    assert_eq!(short.len(), 5, "a letter a quad");
+    for name in ["+Name Wanda Months", "Wwwwwwwwwwwwwwww Wwwwwwwwwwwwwww"] {
+        let (name_at, level) = card(name);
+        assert!(
+            !name_at.is_empty() && level.len() >= 5,
+            "{name}: both drawn"
+        );
+        let end = name_at.iter().map(Rect::right).fold(0.0, f32::max);
+        let start = level.iter().map(|r| r.x).fold(f32::MAX, f32::min);
+        assert!(
+            end <= start,
+            "{name} ends at {end}, its level starts at {start}"
+        );
+    }
+}
