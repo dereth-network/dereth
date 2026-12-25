@@ -28,9 +28,9 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Horizon: its labels now use American spelling throughout.
 - Horizon: the character list no longer draws the level over a long name.
 - Horizon: the map says when it is still being drawn, instead of showing only sea.
-- Horizon: a portal's own arch no longer hides part of its name.
 - The chat now says why an interface you chose cannot be shown.
 - Mac and Linux: Shift and Control no longer stay held after switching windows.
+- Older worlds no longer show nether protection on armor before Void Magic exists.
 - Fixed walking through some walls and objects after changing characters.
 - Fixed standing on the side of round rocks and bushes, and walking into some large rocks.
 - Classic: the Field of View slider now works.

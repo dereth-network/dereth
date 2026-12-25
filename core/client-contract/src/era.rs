@@ -65,14 +65,21 @@ impl EraUiFacts {
             },
         }
     }
-    /// The facts for a world of `profile` playing `features`: a world without the spellcasting
-    /// panel's tabs (before May 2000) has one bar of favorites, and one without Void Magic
-    /// (before November 2010) has no filter for its spells.
+    /// The facts for a world of `profile` playing `features`: the spellcasting panel has one bar
+    /// of favorites before its tabs (May 2000), then five, seven and eight of them, and the
+    /// spellbook filters by Void Magic and by the eighth level only where the world has them.
     #[must_use]
     pub const fn for_world(profile: EraId, features: EraFeatures) -> Self {
         let mut facts = Self::for_profile(profile);
         if !features.spell_tabs {
             facts.spell_favorite_tabs = 1;
+        } else if !features.seven_spell_tabs {
+            facts.spell_favorite_tabs = 5;
+        } else if !features.eighth_spell_tab {
+            facts.spell_favorite_tabs = 7;
+        }
+        if !features.level_eight_filter {
+            facts.spell_level_eight = false;
         }
         if !features.void_magic {
             facts.void_magic = false;
@@ -354,17 +361,22 @@ mod tests {
 
     /// Behaviour: presentation.era.shared-facts-follow-the-world-profile
     /// A world without the spellcasting panel's tabs keeps one bar of favorites, from its
-    /// announced systems: a Launch world that announces the tabs has seven, and a snapshot keeps
-    /// the count.
+    /// announced systems: the tabs make it five, then seven, then eight, and a snapshot keeps the
+    /// count.
     #[test]
     fn a_world_without_spell_tabs_has_one_bar_of_favorites() {
         let mut w = world(EraId::Launch);
         assert_eq!(w.era_ui().spell_favorite_tabs, 1);
         assert_eq!(GameSnapshot::from_view(&w).era_ui().spell_favorite_tabs, 1);
         w.era.announced_features.set("spell_tabs", true);
+        assert_eq!(w.era_ui().spell_favorite_tabs, 5);
+        w.era.announced_features.set("seven_spell_tabs", true);
         assert_eq!(w.era_ui().spell_favorite_tabs, 7);
         assert_eq!(GameSnapshot::from_view(&w).era_ui().spell_favorite_tabs, 7);
         let mut late = world(EraId::Eor);
+        assert_eq!(late.era_ui().spell_favorite_tabs, 8);
+        late.era.announced_features.set("eighth_spell_tab", false);
+        assert_eq!(late.era_ui().spell_favorite_tabs, 7);
         late.era.announced_features.set("spell_tabs", false);
         assert_eq!(late.era_ui().spell_favorite_tabs, 1);
     }
@@ -380,6 +392,18 @@ mod tests {
         assert!(!GameSnapshot::from_view(&w).era_ui().spell_filter(VOID));
         // The other filters stay.
         assert!(w.era_ui().spell_filter(0x800) && w.era_ui().spell_filter(0x1000));
+    }
+
+    /// Behaviour: presentation.era.shared-facts-follow-the-world-profile
+    #[test]
+    fn a_spellbook_from_before_the_eighth_level_has_no_filter_for_it() {
+        const EIGHTH: u32 = 0x800;
+        let mut w = world(EraId::Eor);
+        assert!(w.era_ui().spell_filter(EIGHTH));
+        w.era.announced_features.set("level_eight_filter", false);
+        assert!(!w.era_ui().spell_filter(EIGHTH));
+        assert!(!GameSnapshot::from_view(&w).era_ui().spell_filter(EIGHTH));
+        assert!(w.era_ui().spell_filter(0x2000) && w.era_ui().spell_filter(0x400));
     }
 
     /// Behaviour: presentation.era.shared-facts-follow-the-world-profile

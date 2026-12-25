@@ -1036,6 +1036,36 @@ fn a_creature_type_is_named_with_a_space_where_the_dat_spells_an_underscore() {
     assert_eq!(a.gender_heritage_display.as_deref(), Some("Fire Elemental"));
 }
 
+/// Behaviour: appraisal.presentation.variants-preserve-order-and-world-facts
+/// An appraisal leaves out what the world doesn't have yet: a count of Enlightenment or of titles
+/// the server sends all the same, and armor's protection against nether damage.
+#[test]
+fn an_appraisal_leaves_out_the_systems_the_world_lacks() {
+    use dereth_client_model::{Weenie, World};
+    use dereth_protocol::{archive::PackedHash, types::appraisal::AppraisalProfile};
+    let id = ObjectId(7);
+    let mut world = World::new();
+    world.tables.weenies.insert(id, Weenie::new(id));
+    let mut profile = AppraisalProfile::default();
+    profile.tables.ints = Some(PackedHash {
+        table_size: 8,
+        entries: vec![(0x106, 3), (0x186, 0)],
+    });
+    world.appraisal.set(id, profile);
+    let mut hud = Hud::new();
+    let read = |hud: &Hud| {
+        let a = HudView { hud, world: &world }
+            .appraisal(id)
+            .expect("an appraisal");
+        (a.num_character_titles, a.enlightenment, a.no_nether)
+    };
+    assert_eq!(read(&hud), (Some(3), Some(0), false), "the end of retail");
+    for system in ["titles", "enlightenment", "void_magic"] {
+        assert!(hud.era.announced_features.set(system, false));
+    }
+    assert_eq!(read(&hud), (None, None, true));
+}
+
 /// A tell from `sender` under `name`, addressed to the player `me`.
 fn a_tell_to(me: ObjectId, sender: u32, name: &str, message: &str) -> SessionEvent {
     ui_event(&dereth_protocol::comms::CommunicationHearDirectSpeech {

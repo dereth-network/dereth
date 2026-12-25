@@ -908,6 +908,26 @@ profile = "eor"
 # Fellows who share evenly each take more than an even part of the experience.
 # fellowship_bonus = true
 
+# default: the profile's (Empyrean only)
+# Seven tabs on the spellcasting panel instead of five (the client only; the server
+# announces it). Also needs spell_tabs.
+# seven_spell_tabs = true
+
+# default: the profile's (Empyrean only)
+# The spellcasting panel's eighth tab (the client only; the server announces it). Also
+# needs seven_spell_tabs.
+# eighth_spell_tab = true
+
+# default: the profile's (Empyrean only)
+# The spellbook's filter for spells of the eighth level (the client only; the server
+# announces it).
+# level_eight_filter = true
+
+# default: the profile's (Empyrean only)
+# The Enlightenment line on an appraised character (the client only; the server
+# announces it).
+# enlightenment = true
+
 # default: false (Empyrean only)
 # Start even when the data files are not the ones the era expects (a Launch world on
 # later files, ...). The server logs which files it found.

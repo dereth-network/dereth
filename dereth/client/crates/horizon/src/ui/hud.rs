@@ -176,6 +176,17 @@ pub fn tab_target(state: &GameState, nearer_first: bool) -> Option<dereth_primit
     Some(monsters[i].1)
 }
 
+/// What a key says in a world without the system its window belongs to.
+const fn lacking_notice(surface: dereth_client_contract::era::EraSurface) -> &'static str {
+    use dereth_client_contract::era::EraSurface as S;
+    match surface {
+        S::Journal => "This world has no journal.",
+        S::Contracts => "This world has no contracts.",
+        S::Titles => "This world has no titles.",
+        _ => "This world doesn't have that.",
+    }
+}
+
 /// What the game says when a log-off is refused in the air.
 const AIRBORNE_REFUSAL: &str = "Cannot log off while in mid-air.";
 
@@ -286,9 +297,10 @@ impl Hud {
                     }
                 }
             } else if let Some(id) = window_for_action(action) {
-                // A key for a system the world lacks does nothing.
-                if !key_surface(action).is_some_and(|s| windows.refuses(s)) {
-                    windows.toggle(id, ctx.time);
+                // A key for a system the world lacks opens nothing and says so.
+                match key_surface(action).filter(|s| windows.refuses(*s)) {
+                    Some(s) => push_notice(&mut self.notices, lacking_notice(s), ctx.time),
+                    None => windows.toggle(id, ctx.time),
                 }
             } else if crate::ui::chat::is_chat_action(action) {
                 // A window's text box with the keyboard keeps the chat keys for itself.

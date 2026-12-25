@@ -1170,6 +1170,30 @@ pub const SECTIONS: &[Section] = &[
                 "FellowshipBonus",
                 "Fellows who share evenly each take more than an even part of the experience.",
             ),
+            system(
+                "seven_spell_tabs",
+                "SevenSpellTabs",
+                "Seven tabs on the spellcasting panel instead of five (the client only; the server\n\
+                 announces it). Also needs spell_tabs.",
+            ),
+            system(
+                "eighth_spell_tab",
+                "EighthSpellTab",
+                "The spellcasting panel's eighth tab (the client only; the server announces it). Also\n\
+                 needs seven_spell_tabs.",
+            ),
+            system(
+                "level_eight_filter",
+                "LevelEightFilter",
+                "The spellbook's filter for spells of the eighth level (the client only; the server\n\
+                 announces it).",
+            ),
+            system(
+                "enlightenment",
+                "Enlightenment",
+                "The Enlightenment line on an appraised character (the client only; the server\n\
+                 announces it).",
+            ),
             e(
                 "any_dat_files",
                 "AnyDatFiles",

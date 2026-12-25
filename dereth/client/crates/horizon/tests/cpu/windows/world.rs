@@ -280,22 +280,36 @@ fn a_refused_trade_or_salvage_window_does_not_answer_the_game_every_frame() {
 
 /// Behaviour: presentation.era.every-interface-refuses-what-the-world-lacks
 /// The journal's keys follow the journal and the contract key the contracts, though one window
-/// holds both.
+/// holds both, and a key the world has nothing for says so.
 #[test]
 fn the_journal_and_contract_keys_each_follow_their_own_system() {
     const JOURNAL: u32 = 0x1000_0128;
     const CONTRACTS: u32 = 0x1000_012E;
-    for (state, key, opens) in [
-        (without(|f| f.journal = false), JOURNAL, false),
-        (without(|f| f.journal = false), CONTRACTS, true),
-        (without(|f| f.contracts = false), CONTRACTS, false),
-        (without(|f| f.contracts = false), JOURNAL, true),
+    const TITLES: u32 = 0x1000_011A;
+    let no_journal = without(|f| f.journal = false);
+    let no_contracts = without(|f| f.contracts = false);
+    for (state, key, says) in [
+        (&no_journal, JOURNAL, Some("This world has no journal.")),
+        (&no_journal, CONTRACTS, None),
+        (
+            &no_contracts,
+            CONTRACTS,
+            Some("This world has no contracts."),
+        ),
+        (&no_contracts, JOURNAL, None),
+        (
+            &without(|f| f.titles = false),
+            TITLES,
+            Some("This world has no titles."),
+        ),
     ] {
         let mut h = Harness::new(Default::default());
-        h.frame(&state);
+        h.frame(state);
         h.input.actions.push(key);
-        h.frame(&state);
-        assert_eq!(h.ui.windows.is_open(WindowId::Journal), opens, "{key:x}");
+        h.frame(state);
+        let opened = WindowId::ALL.into_iter().any(|id| h.ui.windows.is_open(id));
+        assert_eq!(opened, says.is_none(), "{key:x}");
+        assert_eq!(h.ui.hud.notices(), says.into_iter().collect::<Vec<_>>());
     }
 }
 

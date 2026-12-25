@@ -441,6 +441,18 @@ era_features! {
     /// Fellows who share evenly each take more than an even part of the experience, 75% for two
     /// (November 2001). Without it two take 50% each and nine 11%.
     fellowship_bonus,
+    // Version 10 of the table starts here.
+    /// Two more tabs on the spellcasting panel, seven in all (May 2002). Without them it has five.
+    /// Also needs [`EraFeatures::spell_tabs`].
+    seven_spell_tabs,
+    /// The spellcasting panel's eighth tab (November 2010). Also needs
+    /// [`EraFeatures::seven_spell_tabs`].
+    eighth_spell_tab,
+    /// The spellbook's filter for spells of the eighth level (March 2008; the spells came that
+    /// August).
+    level_eight_filter,
+    /// Enlightenment, and its line on an appraised character (March 2014).
+    enlightenment,
 }
 
 /// The heritages every era lets a new character be: Aluvian, Gharu'ndim and Sho.
@@ -566,6 +578,7 @@ impl EraFeatures {
         transfer_overflow_reduces_source: true,
         item_enchantment_redirection: true,
         spell_tabs: true,
+        seven_spell_tabs: true,
         fellowship_options: true,
         corpse_permissions: true,
         corpse_location_notices: true,
@@ -613,11 +626,11 @@ impl EraFeatures {
     /// The version of the systems' table, as [`EraFeatureBits`] carries it. Systems are only ever
     /// appended to the table, never moved or removed, so each version's systems are the first
     /// ones of every later version's; the version goes up by one whenever one is appended.
-    pub const TABLE_VERSION: u16 = 9;
+    pub const TABLE_VERSION: u16 = 10;
 
     /// How many systems each version of the table has, version 1 first.
     pub const COUNT_BY_VERSION: [usize; Self::TABLE_VERSION as usize] =
-        [24, 39, 52, 60, 62, 72, 76, 83, 88];
+        [24, 39, 52, 60, 62, 72, 76, 83, 88, 92];
 
     /// How many systems version `version` of the table has, as far as this build can say: its own
     /// count for a version it knows, every system it has for a later one (whose first systems are
@@ -642,7 +655,7 @@ impl EraFeatures {
 /// off, and a bit past the reader's table (a newer writer) is skipped.
 ///
 /// Text form: the table version in decimal, a colon, and the bytes in hex, first byte first
-/// (`9:ffff5ffffffffff2ffffff` is the end of retail).
+/// (`10:ffff5ffffffffff2ffffff0f` is the end of retail).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EraFeatureBits {
     /// The version of the table the bits were written against.
@@ -913,6 +926,9 @@ mod tests {
                 "spell_economy",
                 "allegiance_titles_and_lock",
                 "allegiance_house_commands",
+                "eighth_spell_tab",
+                "level_eight_filter",
+                "enlightenment",
             ]
             .contains(&name)
                 || LATER_HERITAGES.iter().any(|(_, h)| *h == name)
@@ -923,7 +939,7 @@ mod tests {
                 "{name}"
             );
         }
-        assert_eq!(EraFeatures::NAMES.len(), 88);
+        assert_eq!(EraFeatures::NAMES.len(), 92);
         assert_eq!(f, f.implied());
     }
 
@@ -1045,7 +1061,7 @@ mod tests {
         assert!(text.contains(",chess=true,swear_xp_cost=true,"), "{text}");
         assert!(
             text.ends_with(
-                ",salvaging=true,two_handed_combat=false,void_magic=false,shield_skill=false,recklessness=false,sneak_attack=false,dirty_fighting=false,summoning=false,mansion_recall=true,house_available=true,allegiance_storage=true,still_creatures_on_radar=true,fellowship_bonus=true"
+                ",salvaging=true,two_handed_combat=false,void_magic=false,shield_skill=false,recklessness=false,sneak_attack=false,dirty_fighting=false,summoning=false,mansion_recall=true,house_available=true,allegiance_storage=true,still_creatures_on_radar=true,fellowship_bonus=true,seven_spell_tabs=true,eighth_spell_tab=false,level_eight_filter=false,enlightenment=false"
             ),
             "{text}"
         );
@@ -1157,15 +1173,15 @@ mod tests {
         }
         assert_eq!(
             EraFeatureBits::of(EraFeatures::END_OF_RETAIL).to_string(),
-            "9:ffff5ffffffffff2ffffff"
+            "10:ffff5ffffffffff2ffffff0f"
         );
         assert_eq!(
             EraFeatureBits::of(EraFeatures::INFILTRATION).to_string(),
-            "9:0000dff7fefff700000ff8"
+            "10:0000dff7fefff700000ff801"
         );
         assert_eq!(
             EraFeatureBits::of(EraFeatures::LAUNCH).to_string(),
-            "9:0000a0000000000d0000c0"
+            "10:0000a0000000000d0000c000"
         );
     }
 
@@ -1497,6 +1513,7 @@ mod tests {
         assert_eq!(EraFeatures::count_at_version(7), 76);
         assert_eq!(EraFeatures::count_at_version(8), 83);
         assert_eq!(EraFeatures::count_at_version(9), 88);
+        assert_eq!(EraFeatures::count_at_version(10), 92);
         assert_eq!(EraFeatures::count_at_version(u16::MAX), EraFeatures::COUNT);
     }
 
@@ -1506,7 +1523,7 @@ mod tests {
             assert!(EraFeatureBits::parse(bad).is_err(), "{bad}");
         }
         assert_eq!(
-            EraFeatureBits::parse(" 9:FFff5FfFfFfFfFf2fFfFfF "),
+            EraFeatureBits::parse(" 10:FFff5FfFfFfFfFf2fFfFfF0f "),
             Ok(EraFeatureBits::of(EraFeatures::END_OF_RETAIL))
         );
         assert_eq!(

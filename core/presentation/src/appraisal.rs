@@ -1051,6 +1051,9 @@ pub fn armor_mod_lines(p: &AppraisalView) -> Vec<(String, u8)> {
     // Int modifier `0x1C`, the armour level's own key.
     out.push((format!("\nArmor Level: {level}"), mod_color(p, &[0x1C])));
     for (damage_type, slot, key) in ARMOR_RESISTANCE_ROWS {
+        if damage_type == 0x400 && p.no_nether {
+            continue;
+        }
         if let Some(line) = resistance_line(damage_type, level, mods[slot]) {
             out.push((line, mod_color(p, &[key])));
         }
@@ -5056,6 +5059,21 @@ mod launch_wording_tests {
             ]
         );
         assert!(armor_mod_lines(&view(false))[0].0.contains("Armor Level"));
+    }
+
+    #[test]
+    fn armor_names_its_nether_protection_only_where_the_world_has_nether_damage() {
+        let lines = |no_nether| {
+            armor_mod_lines(&AppraisalView {
+                no_nether,
+                armor_level: Some(50),
+                armor_mods: Some([1.0; 8]),
+                ..Default::default()
+            })
+        };
+        let (with, without) = (lines(false), lines(true));
+        assert!(with.last().expect("lines").0.starts_with("Nether: "));
+        assert_eq!(without, with[..with.len() - 1]);
     }
 
     #[test]

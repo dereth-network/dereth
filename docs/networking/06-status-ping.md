@@ -118,7 +118,10 @@ Gear Knight, Aun Tumerok, Lugian, Empyrean, Penumbraen, Undead, Olthoi Soldier a
 Version 7 appends four, for 76: restoring a deleted character, the squelch filters, multi-strike
 attacks and the Salvaging skill.
 Version 8 appends seven later skills, one system each, for 83: Two Handed Combat, Void Magic,
-Shield, Recklessness, Sneak Attack, Dirty Fighting and Summoning.
+Shield, Recklessness, Sneak Attack, Dirty Fighting and Summoning. Version 9 appends five, for 88:
+the mansion recall, the list of houses for sale, allegiance storage, still creatures on the radar
+and the fellowship bonus. Version 10 appends four, for 92: seven spell tabs instead of five, the
+eighth spell tab, the spellbook's filter for the eighth level, and Enlightenment.
 
 A reader takes only the systems its own table and the writer's version both have:
 
@@ -129,8 +132,8 @@ A reader takes only the systems its own table and the writer's version both have
 
 The same bitfield is what the Dereth client's `--era-features` takes, in text: the version in
 decimal, a colon, and the bytes in hex, first byte first. The end of retail is
-`9:ffff5ffffffffff2ffffff`; the February 2005 world is `9:0000dff7fefff700000ff8`, and Launch
-`9:0000a0000000000d0000c0`. Their first three bytes are what version 1 wrote for them (`ffff5f`,
+`10:ffff5ffffffffff2ffffff0f`; the February 2005 world is `10:0000dff7fefff700000ff801`, and Launch
+`10:0000a0000000000d0000c000`. Their first three bytes are what version 1 wrote for them (`ffff5f`,
 `0000df`).
 
 ## 5. Limits and the switch

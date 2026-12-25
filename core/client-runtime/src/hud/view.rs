@@ -2464,6 +2464,7 @@ impl GameView for HudView<'_> {
 
         Some(dereth_client_contract::AppraisalView {
             launch_wording: self.hud.era.era == dereth_primitives::EraId::Launch,
+            no_nether: !self.era_features().void_magic,
             obj_type: w.map_or(0, |w| w.pwd.obj_type),
             // Something taken off keeps a zero wielder, which is nobody.
             wielded: w.is_some_and(|w| w.pwd.wielder_id.is_some_and(|x| x.0 != 0)),
@@ -2690,8 +2691,8 @@ impl GameView for HudView<'_> {
             fishing_skill: am::inq::int(p, 0xC0),
             // Likewise the same key number as `date_of_birth`, in the **int** table.
             num_deaths: am::inq::int(p, 0x2B),
-            num_character_titles: am::inq::int(p, 0x106),
-            enlightenment: am::inq::int(p, 0x186),
+            num_character_titles: am::inq::int(p, 0x106).filter(|_| self.era_features().titles),
+            enlightenment: am::inq::int(p, 0x186).filter(|_| self.era_features().enlightenment),
             world_rules: self.hud.era.world_rules.clone(),
             other_world,
         })
