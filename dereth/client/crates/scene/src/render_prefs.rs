@@ -7,35 +7,12 @@
 //!
 //! What this module adds is the options page's Apply for the two names whose owner *is* the device
 //! (`Render.TextureFiltering` -> `Gpu::set_texture_filtering`, `Render.ScreenBrightness` ->
-//! `Gpu::set_gamma`) and the scene-owned filter beside it. The first takes a
-//! `dereth_render::device::Gpu`, which is why they live in this crate; the Apply over the whole
-//! renderer is the client shell's.
+//! `Gpu::set_gamma`). It takes a `dereth_render::device::Gpu`, which is why it lives in this crate;
+//! the Apply over the whole renderer is the client shell's.
 
 pub use dereth_client_runtime::render_prefs::*;
 
-/// The `Render.*` names whose owner is [`dereth_client_runtime::scene::SceneConfig::render`] rather than the
-/// device: the projection pair, multi-pass alpha, the detail levels and the two degrade knobs.
-pub fn apply_scene_preference_requests(
-    prefs: &mut RenderPreferences,
-    requests: Vec<dereth_client_contract::UiRequest>,
-) -> Vec<dereth_client_contract::UiRequest> {
-    use dereth_client_contract::UiRequest;
-    requests
-        .into_iter()
-        .filter(|r| {
-            if let UiRequest::SetPreference(name, value) = r {
-                // `Render.ScreenBrightness` normally never reaches here: the device consumed it
-                // above, and `Gpu::gamma()` is its live owner from that point on. It stays in
-                // [`RenderPreferences::set_named`] so that a build with no device still records
-                // it, which is what the start-up path hands the device in the first place.
-                return !prefs.set_named(name, value);
-            }
-            true
-        })
-        .collect()
-}
-
-/// The same owner at synchronous UI delivery boundaries, where the caller also holds the
+/// The device's owner at synchronous UI delivery boundaries, where the caller also holds the
 /// renderer's live scene. Field-disjoint borrows avoid delaying a request or copying scene state.
 #[cfg(gpu)]
 pub fn apply_gpu_preference_requests(

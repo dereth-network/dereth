@@ -297,6 +297,19 @@ impl<S: Shell> App<S> {
                     if name.eq_ignore_ascii_case(dereth_client_contract::options::renderer::RENDERER))
             })
             .collect();
+        // An interface that works the view's angle out itself reads the choice from the store on its
+        // next frame. Handed to the scene, the choice would be drawn for this one as it is.
+        let unowned = if self.interface_sets_view {
+            unowned
+                .into_iter()
+                .filter(|r| {
+                    !matches!(r, dereth_client_contract::UiRequest::SetPreference(name, _)
+                        if name.eq_ignore_ascii_case(dereth_client_contract::options::names::FIELD_OF_VIEW))
+                })
+                .collect()
+        } else {
+            unowned
+        };
         let unowned = self.present.apply_render_preference_requests(unowned);
         let unowned: Vec<dereth_client_contract::UiRequest> = unowned
             .into_iter()

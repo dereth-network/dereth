@@ -245,6 +245,8 @@ pub enum HostAction {
     ApplyClassicSettings(ClassicSettings),
     DefaultClassicSettings(ClassicSettings),
     PreviewClassicSettings(ClassicSettings),
+    /// Show the world at this field of view, in degrees, until the page is applied or reset.
+    PreviewFieldOfView(f32),
     ResetClassicSettings,
     KeyboardScheme(u32),
     CaptureBinding {

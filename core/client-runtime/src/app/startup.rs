@@ -313,6 +313,7 @@ impl<S: Shell> App<S> {
             smooth_animation: false,
             smooth_movement: false,
             press_attacks: false,
+            interface_sets_view: false,
             last_mouse_move: 0.0,
             last_cursor: None,
             last_time: 0.0,

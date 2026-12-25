@@ -27,6 +27,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Mac and Linux: Shift and Control no longer stay held after switching windows.
 - Fixed walking through some walls and objects after changing characters.
 - Fixed standing on the side of round rocks and bushes, and walking into some large rocks.
+- Classic: the Field of View slider now works.
 
 ## 0.5.10 (2026-12-24)
 

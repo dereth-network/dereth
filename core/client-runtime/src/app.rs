@@ -811,6 +811,11 @@ pub struct App<S: Shell> {
     /// ([`crate::ui_context::UiContext::set_press_attacks`]); the combat system takes it each
     /// frame (`crate::interaction::Interaction::note_press_attacks`).
     pub press_attacks: bool,
+    /// The interface shown works the world view's angle out itself, from the player's stored field
+    /// of view and its own view's shape
+    /// ([`crate::ui_context::InterfaceOverrides::ClassicViewport`]), so a field of view the player
+    /// chooses is not handed to the scene as it is.
+    pub(crate) interface_sets_view: bool,
     /// When the cursor last moved under mouse look, for the input poll's 0.2 s idle tick.
     last_mouse_move: f64,
     pub last_cursor: Option<(f64, f64)>,

@@ -512,6 +512,29 @@ pub fn texture_filtering_from_file(path: &std::path::Path) -> u32 {
     texture_filtering(&Preferences::load(path))
 }
 
+/// The `Render.*` names whose owner is [`crate::scene::SceneConfig::render`] rather than the
+/// device: the projection pair, multi-pass alpha, the detail levels and the two degrade knobs.
+/// What the scene does not own is handed back.
+pub fn apply_scene_preference_requests(
+    prefs: &mut RenderPreferences,
+    requests: Vec<dereth_client_contract::UiRequest>,
+) -> Vec<dereth_client_contract::UiRequest> {
+    use dereth_client_contract::UiRequest;
+    requests
+        .into_iter()
+        .filter(|r| {
+            if let UiRequest::SetPreference(name, value) = r {
+                // `Render.ScreenBrightness` normally never reaches here: the device consumed it
+                // first, and its gamma is the live owner from that point on. It stays in
+                // [`RenderPreferences::set_named`] so that a build with no device still records
+                // it, which is what the start-up path hands the device in the first place.
+                return !prefs.set_named(name, value);
+            }
+            true
+        })
+        .collect()
+}
+
 /// Shell creation resets its mirrored registry. Seed from the LIVE owner, never re-read the file
 /// here: a shell rebuild must not undo options already changed in this session.
 pub fn seed_ui_registry(preference: u32) {

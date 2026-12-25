@@ -182,7 +182,15 @@ impl Presentation for SimPresentation {
         &mut self,
         requests: Vec<dereth_client_contract::UiRequest>,
     ) -> Vec<dereth_client_contract::UiRequest> {
-        self.device.apply_render_preference_requests(requests)
+        // The world here keeps its own settings, as a drawn one does.
+        let remaining = self.device.apply_render_preference_requests(requests);
+        match self.world.as_mut() {
+            Some(world) => crate::render_prefs::apply_scene_preference_requests(
+                &mut world.cfg.render,
+                remaining,
+            ),
+            None => remaining,
+        }
     }
 
     fn load_first_pixel_scene(

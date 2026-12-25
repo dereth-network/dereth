@@ -3329,6 +3329,10 @@ fn in_world_with_drudges_and_a_lantern(interface: Interface, tag: &str) -> (Clie
     (c, server)
 }
 
+/// The classic interface's view in that world.
+#[path = "classic_view_tests.rs"]
+mod classic_view_tests;
+
 /// The targets of the health queries the client has sent, as the selecting plugin heard them.
 fn asked(c: &mut Client) -> Vec<String> {
     c.console("test.selects")

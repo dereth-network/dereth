@@ -4,7 +4,8 @@
 //! The Client Options page scrolls, as the Character page does. Its rows that the classic
 //! interface always had (sound, the window size, brightness, camera stiffness, the degrade bias)
 //! keep their own steps and go through the settings host as before; the rest are edited as the
-//! preferences they are, and Apply writes them. Every row carries the same caption as the other
+//! preferences they are, and Apply writes them; the field of view is shown in the world meanwhile, as
+//! the brightness is. Every row carries the same caption as the other
 //! interface's page, and the sliders the retail page labels at their ends are labelled the same.
 //!
 //! In a build with the remaster, the page ends with its boxes under its own heading, as on the
@@ -548,13 +549,17 @@ impl Settings {
             s.landscape_detail = on;
         }
         let s = s.clone();
+        let field_of_view = float(dereth_client_contract::options::names::FIELD_OF_VIEW);
         for (preference, value) in defaults {
             if !hosted(preference) {
                 self.set_own(preference, value.into());
             }
         }
         self.dirty = true;
-        vec![PanelAction::Host(HostAction::DefaultClassicSettings(s))]
+        vec![
+            PanelAction::Host(HostAction::DefaultClassicSettings(s)),
+            PanelAction::Host(HostAction::PreviewFieldOfView(field_of_view)),
+        ]
     }
 
     /// Apply: the settings host's rows through the host, every other changed row written as its
@@ -637,8 +642,13 @@ impl Settings {
                     }
                     other => {
                         let (lo, hi) = range(other);
-                        self.set_own(other, PrefValue::Float(lo + v * (hi - lo)));
-                        return vec![];
+                        let value = lo + v * (hi - lo);
+                        self.set_own(other, PrefValue::Float(value));
+                        return if other == dereth_client_contract::options::names::FIELD_OF_VIEW {
+                            vec![PanelAction::Host(HostAction::PreviewFieldOfView(value))]
+                        } else {
+                            vec![]
+                        };
                     }
                 }
                 if matches!(

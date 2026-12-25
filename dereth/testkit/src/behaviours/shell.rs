@@ -1776,6 +1776,29 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "options.client-page.the-classic-view-at-the-default-is-ninety-degrees-across",
+        says: "With Field of View at its default of 90, the classic interface's view of the world is \
+               90 degrees across, whatever the shape of the window and the panels open beside the \
+               view.",
+        since: THIS_CLIENT,
+        divergence: "CD-021",
+        evidence: Evidence::Private("AC-EVID-CLASSIC-VIEW-NINETY-ACROSS"),
+        station: "dereth-classic-ui::lib::runtime::field_of_view_tests::at_the_sliders_default_every_view_is_ninety_degrees_across_as_it_was_before_the_slider",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "options.client-page.the-classic-view-follows-the-field-of-view",
+        says: "Away from its default, Field of View makes the classic interface's view taller or \
+               lower in proportion, up to 150 degrees from bottom to top. The world shows it as the \
+               slider moves; Reset puts it back and Apply keeps it. The setting is the one every \
+               interface shares, and changing interface never changes it.",
+        since: THIS_CLIENT,
+        divergence: "CD-021",
+        evidence: Evidence::Private("AC-EVID-CLASSIC-FIELD-OF-VIEW"),
+        station: "dereth-client-shell::lib::front_end::plugin_tests::classic_view_tests::the_classic_view_follows_the_stored_setting_and_stays_put_frame_after_frame",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "options.client-page.the-drop-downs-list-their-registered-choices-and-open-on-the-stored-one",
         says: "Each drop-down on the client options page opens with the row for the stored setting \
                selected and that row's caption on the shut drop-down's face, so a landscape draw \

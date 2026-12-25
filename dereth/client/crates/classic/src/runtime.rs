@@ -123,6 +123,9 @@ pub struct ClassicUi {
     preview_click: Option<(u64, i32, i32, dereth_primitives::LocalTime)>,
     preview_held: Option<(u64, Preview, i32, i32)>,
     settings_host: Option<crate::settings_host::SettingsHost>,
+    /// The field of view the options page shows before it is applied, and the stored one it
+    /// stands in for.
+    field_of_view_preview: Option<(f32, f32)>,
     /// The classic key map as the host last handed it over.
     classic_keys: crate::keystore::ClassicKeys,
     ui_actions: Vec<String>,
@@ -267,6 +270,7 @@ impl ClassicUi {
             preview_click: None,
             preview_held: None,
             settings_host: None,
+            field_of_view_preview: None,
             classic_keys: crate::keystore::ClassicKeys::default(),
             ui_actions: vec![],
             pending_tell: None,
@@ -409,13 +413,24 @@ impl ClassicUi {
         };
         if self.last_in_world {
             let r = self.desktop.game_rect();
-            if let Some(fov) = classic_field_of_view(r.w, r.h) {
+            let setting = self.field_of_view_setting();
+            if let Some(fov) = classic_field_of_view(r.w, r.h, setting) {
                 cx.apply_interface_overrides(
                     dereth_client_runtime::ui_context::InterfaceOverrides::ClassicViewport(fov),
                 );
             }
         }
         Ok(())
+    }
+    /// The player's field of view, in degrees: what the options page shows while it is being
+    /// changed, else the stored setting. A setting stored since (typed in the chat) ends the page's.
+    fn field_of_view_setting(&mut self) -> f32 {
+        let stored = stored_field_of_view();
+        self.field_of_view_preview = self
+            .field_of_view_preview
+            .filter(|(_, over)| over.to_bits() == stored.to_bits());
+        self.field_of_view_preview
+            .map_or(stored, |(shown, _)| shown)
     }
     /// Draw the current prompt without owning its clock or rollback.
     pub fn project_resolution(
@@ -1204,6 +1219,7 @@ impl ClassicUi {
             }
             HostAction::DialogAnswer { id, accepted } => self.dialogs.answer(&id, accepted),
             HostAction::ApplyClassicSettings(s) => {
+                self.field_of_view_preview = None;
                 if let Some(mut host) = self.settings_host.take() {
                     let result = host.apply(cx, s, true);
                     self.settings = host.snapshot();
@@ -1227,7 +1243,11 @@ impl ClassicUi {
                     cx.queue(Vec::new(), result?);
                 }
             }
+            HostAction::PreviewFieldOfView(degrees) => {
+                self.field_of_view_preview = Some((degrees, stored_field_of_view()));
+            }
             HostAction::ResetClassicSettings => {
+                self.field_of_view_preview = None;
                 if let Some(mut host) = self.settings_host.take() {
                     let result = host.reset(cx);
                     self.settings = host.snapshot();
@@ -1807,6 +1827,7 @@ impl ClassicUi {
     /// The interface is shown again: its settings page reads the shared store again, which the
     /// other interface may have changed meanwhile.
     pub fn shown_again(&mut self) {
+        self.field_of_view_preview = None;
         if let Some(host) = &mut self.settings_host {
             host.reload();
             self.settings = host.snapshot();
@@ -3095,31 +3116,116 @@ fn is_interface_action(id: dereth_client_contract::actions::ActionId) -> bool {
         )
 }
 
+/// The player's stored field of view, in degrees, within the slider's range. Read from the store
+/// and never from the scene, whose own is the angle worked out from it.
+fn stored_field_of_view() -> f32 {
+    use dereth_client_contract::options::{names::FIELD_OF_VIEW, sheet, store};
+    let (least, most) = sheet::preference_range(FIELD_OF_VIEW);
+    match store::inq_value(FIELD_OF_VIEW) {
+        Some(dereth_client_contract::PrefValue::Float(v)) if v.is_finite() => v.clamp(least, most),
+        _ => dereth_client_contract::camera::DEFAULT_FOV_DEGREES,
+    }
+}
+
+/// The tallest the Field of View slider opens the classic view, bottom to top, in degrees. The
+/// view beside an open panel is about square, and a window taller than it is wide makes it upright,
+/// so the slider's far end would otherwise reach 180 degrees, which cannot be drawn.
+const TALLEST_VIEW_DEGREES: f32 = 150.0;
+
 /// The world view's field-of-view preference, in degrees, that gives the classic interface's
-/// view: 90 degrees across the viewport's width. The shared scene turns the preference into a
-/// vertical angle by dividing it by the viewport's aspect less a tenth, so the preference is the
-/// wanted vertical angle times that divisor. `None` for an empty viewport.
-fn classic_field_of_view(width: i32, height: i32) -> Option<f32> {
+/// view: 90 degrees across the viewport's width with the player's `setting` at its default of 90,
+/// and the angle up and down in proportion to the setting elsewhere, up to
+/// [`TALLEST_VIEW_DEGREES`]. A view taller than that at the default stays as it is there. The
+/// shared scene turns the preference into a vertical angle by dividing it by the viewport's aspect
+/// less a tenth, so the preference is the wanted vertical angle times that divisor. `None` for an
+/// empty viewport.
+fn classic_field_of_view(width: i32, height: i32, setting: f32) -> Option<f32> {
+    use dereth_client_contract::camera::{DEFAULT_FOV_DEGREES, DEG_TO_RAD};
     if width <= 0 || height <= 0 {
         return None;
     }
     #[allow(clippy::cast_precision_loss)]
     let aspect = width as f32 / height as f32;
     let vertical = 2.0 * dereth_primitives::num::math::atanf(1.0 / aspect);
-    Some(vertical * (aspect - 0.1) / dereth_client_contract::camera::DEG_TO_RAD)
+    let most = (TALLEST_VIEW_DEGREES * DEG_TO_RAD / vertical).max(1.0);
+    let share = (setting / DEFAULT_FOV_DEGREES).min(most);
+    Some(vertical * (aspect - 0.1) / DEG_TO_RAD * share)
 }
 
 #[cfg(test)]
 mod field_of_view_tests {
-    //! Behaviour: none (the classic view's angle carried onto the shared preference).
-    use super::classic_field_of_view;
+    use super::{classic_field_of_view, TALLEST_VIEW_DEGREES};
+    use crate::panels::hud::regions_stretched;
+    use dereth_client_contract::camera::{fov_y_from_preference, DEG_TO_RAD};
+    use dereth_primitives::num::math::{atanf, tanf};
 
+    /// The classic view at each of a range of window sizes, upright ones among them: beside an
+    /// open panel and over the whole width, with the short chat and the tall one, and beside a
+    /// panel in a stretched interface.
+    fn views() -> Vec<(i32, i32)> {
+        let windows = [
+            (800, 600),
+            (1024, 768),
+            (1280, 1024),
+            (1920, 1080),
+            (2560, 1440),
+            (3440, 1440),
+            (5120, 1440),
+            (1080, 1920),
+            (1440, 2560),
+        ];
+        let mut out = vec![(400, 400)];
+        for (w, h) in windows {
+            for (stretch, tall_chat) in [(false, false), (false, true), (true, false)] {
+                let r = regions_stretched(w, h, stretch, tall_chat).world;
+                out.extend([(r.w, r.h), (w.cast_signed(), r.h)]);
+            }
+        }
+        out
+    }
+
+    /// The angles the scene draws the view with, in degrees: up and down, and across.
+    #[allow(clippy::cast_precision_loss)] // pixels of a window
+    fn drawn((w, h): (i32, i32), setting: f32) -> (f32, f32) {
+        let aspect = w as f32 / h as f32;
+        let held = classic_field_of_view(w, h, setting).unwrap();
+        let up = fov_y_from_preference(held * DEG_TO_RAD, aspect);
+        let across = 2.0 * atanf(tanf(up * 0.5) * aspect);
+        (up / DEG_TO_RAD, across / DEG_TO_RAD)
+    }
+
+    /// Behaviour: options.client-page.the-classic-view-at-the-default-is-ninety-degrees-across
     #[test]
-    fn a_square_viewport_sees_ninety_degrees_across() {
-        let fov = classic_field_of_view(400, 400).unwrap();
-        // Vertical 90 degrees at aspect 1, times (1 - 0.1).
-        assert!((fov - 81.0).abs() < 0.01, "{fov}");
-        assert_eq!(classic_field_of_view(0, 10), None);
+    #[allow(clippy::cast_precision_loss)] // pixels of a window
+    fn at_the_sliders_default_every_view_is_ninety_degrees_across_as_it_was_before_the_slider() {
+        for (w, h) in views() {
+            // What the view was given while the slider did nothing here.
+            let aspect = w as f32 / h as f32;
+            let before = 2.0 * atanf(1.0 / aspect) * (aspect - 0.1) / DEG_TO_RAD;
+            let now = classic_field_of_view(w, h, 90.0).unwrap();
+            assert_eq!(now.to_bits(), before.to_bits(), "{w}x{h}");
+            assert!((drawn((w, h), 90.0).1 - 90.0).abs() < 0.01, "{w}x{h}");
+        }
+        assert_eq!(classic_field_of_view(0, 10, 90.0), None);
+        assert_eq!(classic_field_of_view(10, 0, 90.0), None);
+    }
+
+    /// Behaviour: options.client-page.the-classic-view-follows-the-field-of-view
+    #[test]
+    fn the_angle_up_and_down_follows_the_slider_in_proportion_up_to_its_limit() {
+        for view in views() {
+            let usual = drawn(view, 90.0).0;
+            let limit = TALLEST_VIEW_DEGREES.max(usual);
+            let mut last = 0.0;
+            for setting in [10.0, 45.0, 89.5, 90.0, 120.0, 160.0] {
+                let (up, across) = drawn(view, setting);
+                let wanted = (usual * setting / 90.0).min(limit);
+                assert!((up - wanted).abs() < 0.01, "{view:?} at {setting}: {up}");
+                assert!(up >= last && up <= limit + 0.01, "{view:?} at {setting}");
+                assert!(across > 0.0 && across < 180.0, "{view:?} at {setting}");
+                last = up;
+            }
+        }
     }
 }
 

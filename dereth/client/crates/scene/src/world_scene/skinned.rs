@@ -47,11 +47,12 @@ fn pose_every(distance: f32) -> u64 {
 }
 
 /// The widest the view reaches from its middle, radians: the field of view's half, widened across
-/// the widest picture drawn (a 2.4 to 1 one) to its corners.
+/// the widest picture drawn (a 2.4 to 1 one) to its corners. A field of view past half a turn, which
+/// an interface's low, wide view may ask for, reaches everything ahead.
 fn view_reach(fov: f32) -> f32 {
     let wide = 2.4f32;
     use dereth_primitives::num::math;
-    math::atanf(math::tanf(fov * 0.5) * (1.0 + wide * wide).sqrt())
+    math::atanf(math::tanf((fov * 0.5).min(1.57)) * (1.0 + wide * wide).sqrt())
 }
 
 /// Whether a sphere at `centre` of `radius` may be in a view from `eye` looking along `forward`
@@ -793,6 +794,15 @@ mod tests {
             seen(Vec3::new(30.0, 1.0, 0.0), 30.0),
             "off to the side but reaching in"
         );
+        // The largest field of view a page offers, and the larger one a low, wide view makes of it.
+        for degrees in [160.0f32, 185.0, 250.0] {
+            let reach = view_reach(degrees.to_radians());
+            let beside = Vec3::new(20.0, 3.0, 0.0);
+            assert!(
+                may_be_seen(Vec3::ZERO, ahead, reach, 100.0, beside, 1.0),
+                "{degrees}"
+            );
+        }
         assert_eq!(pose_every(10.0), 1);
         assert_eq!(pose_every(60.0), 2);
         assert_eq!(pose_every(200.0), 4);
