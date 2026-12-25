@@ -880,6 +880,16 @@ pub static DIVERGENCES: &[Divergence] = &[
         why: "A Mac window is expected to resize.",
     },
     Divergence {
+        id: "CD-ultrawide-view",
+        title: "Ultrawide screens show more to the sides",
+        change: "A window wider than 16:9 shows the world as tall as a 16:9 window does and more of \
+                 it to the left and right, up to 130 degrees across. The final client's Field of \
+                 View sets the width of the view, so the wider its window, the less it shows above \
+                 and below.",
+        why: "On a 21:9 or 32:9 screen the final client's view is a low strip that shows little \
+              above and below the player.",
+    },
+    Divergence {
         id: "CD-unreadable-update-ends-the-game",
         title: "A world update the client can't read ends the game",
         change: "A record of a world's update that the client can't read (its payload is shorter \

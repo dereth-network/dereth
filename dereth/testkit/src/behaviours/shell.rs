@@ -1778,12 +1778,12 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "options.client-page.the-classic-view-at-the-default-is-ninety-degrees-across",
         says: "With Field of View at its default of 90, the classic interface's view of the world is \
-               90 degrees across, whatever the shape of the window and the panels open beside the \
-               view.",
+               90 degrees across in any window no wider than 16:9, whatever panels are open beside \
+               the view.",
         since: THIS_CLIENT,
         divergence: "CD-021",
         evidence: Evidence::Private("AC-EVID-CLASSIC-VIEW-NINETY-ACROSS"),
-        station: "dereth-classic-ui::lib::runtime::field_of_view_tests::at_the_sliders_default_every_view_is_ninety_degrees_across_as_it_was_before_the_slider",
+        station: "dereth-classic-ui::lib::runtime::field_of_view_tests::at_the_sliders_default_the_view_is_ninety_degrees_across_as_it_was_before_the_slider",
         tier: Tier::Cpu,
     },
     behaviour! {

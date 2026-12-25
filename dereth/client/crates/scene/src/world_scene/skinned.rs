@@ -47,10 +47,9 @@ fn pose_every(distance: f32) -> u64 {
 }
 
 /// The widest the view reaches from its middle, radians: the field of view's half, widened across
-/// the widest picture drawn (a 2.4 to 1 one) to its corners. A field of view past half a turn, which
-/// an interface's low, wide view may ask for, reaches everything ahead.
-fn view_reach(fov: f32) -> f32 {
-    let wide = 2.4f32;
+/// a picture `wide` to 1 to its corners. A field of view past half a turn, which an interface's
+/// low, wide view may ask for, reaches everything ahead.
+fn view_reach(fov: f32, wide: f32) -> f32 {
     use dereth_primitives::num::math;
     math::atanf(math::tanf((fov * 0.5).min(1.57)) * (1.0 + wide * wide).sqrt())
 }
@@ -449,7 +448,13 @@ impl SceneDraw {
         let drawn_here = true;
         let eye = ws.camera.position;
         let forward = ws.camera.forward();
-        let reach = view_reach(self.cfg.render.game_fov_rad());
+        // The widest usual picture is 2.4 to 1. An ultrawide window's may be wider, so there the
+        // view reaches at least as far as it is drawn.
+        let mut reach = view_reach(self.cfg.render.game_fov_rad(), 2.4);
+        if dereth_render::camera::is_ultrawide(self.window) {
+            let view = self.view_params(ws, self.window.0, self.window.1);
+            reach = reach.max(view_reach(view.fov_y_rad, view.aspect));
+        }
         let far = dereth_render::camera::ZFAR;
         for (id, o) in &ws.objects {
             let Some(d) = self.object_draws.get_mut(id) else {
@@ -780,10 +785,28 @@ mod tests {
         );
     }
 
+    /// A body in the corner of a very wide window (three 16:9 screens) is posed: it is farther out
+    /// than any usual picture reaches at this setting.
+    #[test]
+    fn a_body_in_the_corner_of_a_very_wide_view_is_seen() {
+        let (setting, window) = (60f32.to_radians(), (5760, 1080));
+        let pref = dereth_render::camera::AspectPreference::Normal;
+        let up = dereth_render::camera::world_fov_y(setting, pref, window, window);
+        let (wide, top) = (
+            5760.0 / 1080.0,
+            dereth_primitives::num::math::tanf(up * 0.5),
+        );
+        let corner = Vec3::new(top * wide * 20.0, 20.0, top * 20.0);
+        let ahead = Vec3::new(0.0, 1.0, 0.0);
+        let seen = |reach| may_be_seen(Vec3::ZERO, ahead, reach, 100.0, corner, 0.1);
+        assert!(!seen(view_reach(setting, 2.4)));
+        assert!(seen(view_reach(up, wide)));
+    }
+
     /// A body out of the view, or past where anything is drawn, is not posed; one in it is.
     #[test]
     fn a_body_out_of_the_view_or_too_far_is_not_seen() {
-        let reach = view_reach(1.0);
+        let reach = view_reach(1.0, 2.4);
         let ahead = Vec3::new(0.0, 1.0, 0.0);
         let seen = |at: Vec3, r: f32| may_be_seen(Vec3::ZERO, ahead, reach, 100.0, at, r);
         assert!(seen(Vec3::new(0.0, 20.0, 0.0), 1.0));
@@ -796,7 +819,7 @@ mod tests {
         );
         // The largest field of view a page offers, and the larger one a low, wide view makes of it.
         for degrees in [160.0f32, 185.0, 250.0] {
-            let reach = view_reach(degrees.to_radians());
+            let reach = view_reach(degrees.to_radians(), 2.4);
             let beside = Vec3::new(20.0, 3.0, 0.0);
             assert!(
                 may_be_seen(Vec3::ZERO, ahead, reach, 100.0, beside, 1.0),

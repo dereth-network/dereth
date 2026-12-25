@@ -1783,6 +1783,49 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "rendering.ultrawide.a-wider-window-is-as-tall-as-the-usual-one-and-shows-more-to-the-sides",
+        says: "A window wider than 16:9 shows the world as tall as a 16:9 window of the same height does \
+               at the same Field of View, and more of it to the left and right.",
+        since: THIS_CLIENT,
+        divergence: "CD-ultrawide-view",
+        evidence: Evidence::Private("AC-EVID-ULTRAWIDE-HEIGHT"),
+        station: "dereth-render-cpu::lib::camera::tests::a_wider_window_is_as_tall_as_a_16_9_one_and_shows_more_to_the_sides",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "rendering.ultrawide.any-other-window-is-drawn-as-the-setting-has-it",
+        says: "A window no wider than 16:9 shows the world exactly as the Field of View setting has it, \
+               whatever panels are open beside or below the view.",
+        since: THIS_CLIENT,
+        divergence: "CD-ultrawide-view",
+        evidence: Evidence::Private("AC-EVID-ULTRAWIDE-NORMAL"),
+        station: "dereth-render-cpu::lib::camera::tests::a_window_no_wider_than_16_9_is_projected_as_it_always_was",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "rendering.ultrawide.nothing-is-missing-from-the-sides",
+        says: "The middle of a 32:9 picture is the 16:9 picture, and at its sides stands everything a \
+               camera turned to look there sees: the town outdoors, the rooms and the world seen \
+               through a house's doorway and windows, and the rooms beyond a dungeon's doorways, in \
+               the classic look and in the remaster.",
+        since: THIS_CLIENT,
+        divergence: "CD-ultrawide-view",
+        evidence: Evidence::Private("AC-EVID-ULTRAWIDE-SIDES"),
+        station: "dereth-client::gpu::rendering::ultrawide_view::an_ultrawide_view_is_the_16_9_view_with_everything_that_stands_at_its_sides",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "rendering.ultrawide.the-view-has-a-widest-angle",
+        says: "An ultrawide view opens to at most 130 degrees across, so the edges of a very wide screen \
+               are not stretched without end, and it is never less tall than the Field of View \
+               setting alone has it.",
+        since: THIS_CLIENT,
+        divergence: "CD-ultrawide-view",
+        evidence: Evidence::Private("AC-EVID-ULTRAWIDE-LIMIT"),
+        station: "dereth-render-cpu::lib::camera::tests::an_ultrawide_view_opens_to_130_degrees_across_and_is_never_less_tall_than_the_setting",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "rendering.viewport.the-scene-renders-inside-the-world-view-rectangle",
         says: "The 3D world is drawn only inside the world-view rectangle the interface leaves for \
                it: pixels outside the rectangle stay untouched, and inside it the world is framed \

@@ -47,9 +47,11 @@ impl SceneDraw {
             // builds as `Render.FieldOfView * 0.017453292` and the render-preference
             // poll re-applies whenever its shadow copy changes.
             // It was `DEFAULT_FOV_DEGREES` here and read no preference.
-            fov_y_rad: dereth_render::camera::fov_y_from_preference(
+            fov_y_rad: dereth_render::camera::world_fov_y(
                 self.cfg.render.game_fov_rad(),
-                aspect,
+                self.cfg.render.aspect(),
+                (width, height),
+                (viewport.width.max(1), viewport.height.max(1)),
             ),
             aspect,
             viewport,

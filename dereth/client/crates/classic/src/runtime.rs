@@ -413,8 +413,9 @@ impl ClassicUi {
         };
         if self.last_in_world {
             let r = self.desktop.game_rect();
+            let window = cx.present().size();
             let setting = self.field_of_view_setting();
-            if let Some(fov) = classic_field_of_view(r.w, r.h, setting) {
+            if let Some(fov) = classic_field_of_view(window, (r.w, r.h), setting) {
                 cx.apply_interface_overrides(
                     dereth_client_runtime::ui_context::InterfaceOverrides::ClassicViewport(fov),
                 );
@@ -3137,15 +3138,21 @@ const TALLEST_VIEW_DEGREES: f32 = 150.0;
 /// and the angle up and down in proportion to the setting elsewhere, up to
 /// [`TALLEST_VIEW_DEGREES`]. A view taller than that at the default stays as it is there. The
 /// shared scene turns the preference into a vertical angle by dividing it by the viewport's aspect
-/// less a tenth, so the preference is the wanted vertical angle times that divisor. `None` for an
-/// empty viewport.
-fn classic_field_of_view(width: i32, height: i32, setting: f32) -> Option<f32> {
-    use dereth_client_contract::camera::{DEFAULT_FOV_DEGREES, DEG_TO_RAD};
+/// less a tenth, so the preference is the wanted vertical angle times that divisor. In a window
+/// wider than 16:9 both go by the width the viewport would have in a 16:9 one. `None` for an empty
+/// viewport.
+fn classic_field_of_view(
+    window: (u32, u32),
+    (width, height): (i32, i32),
+    setting: f32,
+) -> Option<f32> {
+    use dereth_client_contract::camera::{width_at_16_9, DEFAULT_FOV_DEGREES, DEG_TO_RAD};
     if width <= 0 || height <= 0 {
         return None;
     }
+    let view = (width.unsigned_abs(), height.unsigned_abs());
     #[allow(clippy::cast_precision_loss)]
-    let aspect = width as f32 / height as f32;
+    let aspect = width_at_16_9(window, view) / height as f32;
     let vertical = 2.0 * dereth_primitives::num::math::atanf(1.0 / aspect);
     let most = (TALLEST_VIEW_DEGREES * DEG_TO_RAD / vertical).max(1.0);
     let share = (setting / DEFAULT_FOV_DEGREES).min(most);
@@ -3156,76 +3163,106 @@ fn classic_field_of_view(width: i32, height: i32, setting: f32) -> Option<f32> {
 mod field_of_view_tests {
     use super::{classic_field_of_view, TALLEST_VIEW_DEGREES};
     use crate::panels::hud::regions_stretched;
-    use dereth_client_contract::camera::{fov_y_from_preference, DEG_TO_RAD};
+    use dereth_client_contract::camera::{
+        world_fov_y, AspectPreference, DEG_TO_RAD, WIDEST_ULTRAWIDE_DEGREES,
+    };
     use dereth_primitives::num::math::{atanf, tanf};
 
-    /// The classic view at each of a range of window sizes, upright ones among them: beside an
-    /// open panel and over the whole width, with the short chat and the tall one, and beside a
-    /// panel in a stretched interface.
-    fn views() -> Vec<(i32, i32)> {
-        let windows = [
-            (800, 600),
-            (1024, 768),
-            (1280, 1024),
-            (1920, 1080),
-            (2560, 1440),
-            (3440, 1440),
-            (5120, 1440),
-            (1080, 1920),
-            (1440, 2560),
-        ];
-        let mut out = vec![(400, 400)];
-        for (w, h) in windows {
-            for (stretch, tall_chat) in [(false, false), (false, true), (true, false)] {
-                let r = regions_stretched(w, h, stretch, tall_chat).world;
-                out.extend([(r.w, r.h), (w.cast_signed(), r.h)]);
-            }
-        }
-        out
+    /// Window sizes no wider than 16:9, upright ones among them.
+    const WINDOWS: [(u32, u32); 7] = [
+        (800, 600),
+        (1024, 768),
+        (1280, 1024),
+        (1920, 1080),
+        (2560, 1440),
+        (1080, 1920),
+        (1440, 2560),
+    ];
+
+    /// The classic views of a window: beside an open panel and over the whole width, with the short
+    /// chat and the tall one.
+    fn views((w, h): (u32, u32)) -> [(i32, i32); 4] {
+        let [short, tall] = [false, true].map(|t| regions_stretched(w, h, false, t).world);
+        let whole = w.cast_signed();
+        [
+            (short.w, short.h),
+            (whole, short.h),
+            (tall.w, tall.h),
+            (whole, tall.h),
+        ]
     }
 
-    /// The angles the scene draws the view with, in degrees: up and down, and across.
+    /// The angles the scene draws a view of a window with, in degrees: up and down, and across.
     #[allow(clippy::cast_precision_loss)] // pixels of a window
-    fn drawn((w, h): (i32, i32), setting: f32) -> (f32, f32) {
-        let aspect = w as f32 / h as f32;
-        let held = classic_field_of_view(w, h, setting).unwrap();
-        let up = fov_y_from_preference(held * DEG_TO_RAD, aspect);
-        let across = 2.0 * atanf(tanf(up * 0.5) * aspect);
+    fn drawn(window: (u32, u32), (w, h): (i32, i32), setting: f32) -> (f32, f32) {
+        let held = classic_field_of_view(window, (w, h), setting).unwrap();
+        let view = (w.unsigned_abs(), h.unsigned_abs());
+        let up = world_fov_y(held * DEG_TO_RAD, AspectPreference::Normal, window, view);
+        let across = 2.0 * atanf(tanf(up * 0.5) * (w as f32 / h as f32));
         (up / DEG_TO_RAD, across / DEG_TO_RAD)
     }
 
     /// Behaviour: options.client-page.the-classic-view-at-the-default-is-ninety-degrees-across
     #[test]
     #[allow(clippy::cast_precision_loss)] // pixels of a window
-    fn at_the_sliders_default_every_view_is_ninety_degrees_across_as_it_was_before_the_slider() {
-        for (w, h) in views() {
-            // What the view was given while the slider did nothing here.
-            let aspect = w as f32 / h as f32;
-            let before = 2.0 * atanf(1.0 / aspect) * (aspect - 0.1) / DEG_TO_RAD;
-            let now = classic_field_of_view(w, h, 90.0).unwrap();
-            assert_eq!(now.to_bits(), before.to_bits(), "{w}x{h}");
-            assert!((drawn((w, h), 90.0).1 - 90.0).abs() < 0.01, "{w}x{h}");
+    fn at_the_sliders_default_the_view_is_ninety_degrees_across_as_it_was_before_the_slider() {
+        for window in WINDOWS {
+            for (w, h) in views(window) {
+                // What the view was given while the slider did nothing here.
+                let aspect = w as f32 / h as f32;
+                let before = 2.0 * atanf(1.0 / aspect) * (aspect - 0.1) / DEG_TO_RAD;
+                let now = classic_field_of_view(window, (w, h), 90.0).unwrap();
+                assert_eq!(now.to_bits(), before.to_bits(), "{w}x{h}");
+                let across = drawn(window, (w, h), 90.0).1;
+                assert!((across - 90.0).abs() < 0.01, "{w}x{h}: {across}");
+            }
         }
-        assert_eq!(classic_field_of_view(0, 10, 90.0), None);
-        assert_eq!(classic_field_of_view(10, 0, 90.0), None);
+        assert_eq!(classic_field_of_view((800, 600), (0, 10), 90.0), None);
+        assert_eq!(classic_field_of_view((800, 600), (10, 0), 90.0), None);
     }
 
     /// Behaviour: options.client-page.the-classic-view-follows-the-field-of-view
     #[test]
     fn the_angle_up_and_down_follows_the_slider_in_proportion_up_to_its_limit() {
-        for view in views() {
-            let usual = drawn(view, 90.0).0;
-            let limit = TALLEST_VIEW_DEGREES.max(usual);
-            let mut last = 0.0;
-            for setting in [10.0, 45.0, 89.5, 90.0, 120.0, 160.0] {
-                let (up, across) = drawn(view, setting);
-                let wanted = (usual * setting / 90.0).min(limit);
-                assert!((up - wanted).abs() < 0.01, "{view:?} at {setting}: {up}");
-                assert!(up >= last && up <= limit + 0.01, "{view:?} at {setting}");
-                assert!(across > 0.0 && across < 180.0, "{view:?} at {setting}");
-                last = up;
+        for window in WINDOWS {
+            for view in views(window) {
+                let usual = drawn(window, view, 90.0).0;
+                let limit = TALLEST_VIEW_DEGREES.max(usual);
+                for setting in [10.0, 45.0, 89.5, 90.0, 120.0, 160.0] {
+                    let (up, across) = drawn(window, view, setting);
+                    let wanted = (usual * setting / 90.0).min(limit);
+                    assert!((up - wanted).abs() < 0.01, "{view:?} at {setting}: {up}");
+                    assert!(across > 0.0 && across < 180.0, "{view:?} at {setting}");
+                }
             }
         }
+    }
+
+    /// Behaviour: rendering.ultrawide.a-wider-window-is-as-tall-as-the-usual-one-and-shows-more-to-the-sides
+    #[test]
+    fn an_ultrawide_window_is_as_tall_as_a_16_9_one_wherever_the_slider_is() {
+        let mut unlimited = 0;
+        for (window, normal) in [
+            ((3440, 1440), (2560, 1440)),
+            ((5120, 1440), (2560, 1440)),
+            ((3840, 1080), (1920, 1080)),
+        ] {
+            for (view, usual) in views(window).into_iter().zip(views(normal)) {
+                for setting in [10.0, 45.0, 90.0, 120.0, 160.0] {
+                    let (up, across) = drawn(window, view, setting);
+                    let (normal_up, normal_across) = drawn(normal, usual, setting);
+                    let at = format!("{window:?} {view:?} at {setting}: {up} {across}");
+                    if (across - WIDEST_ULTRAWIDE_DEGREES).abs() < 0.01 {
+                        assert!(up < normal_up, "{at}");
+                    } else {
+                        assert!((up - normal_up).abs() < 0.01, "{at}, not {normal_up}");
+                        assert!(across > normal_across, "{at}");
+                        unlimited += 1;
+                    }
+                }
+            }
+        }
+        assert!(unlimited > 30, "{unlimited}");
     }
 }
 

@@ -1408,6 +1408,9 @@ pub struct SceneDraw {
     /// `App::frame`; read by [`WorldScene::view_params`], which is where it reaches both the
     /// device rect and the projection's aspect.
     game_viewport: Option<dereth_render::camera::Viewport>,
+    /// The window's size in pixels when the world last streamed: [`Self::pose_skins`] runs without
+    /// the device.
+    window: (u32, u32),
     /// Every resident block's geometry, keyed by `(block_x, block_y)` rather than by window
     /// index so that a scroll moves nothing: [`LandblockWindow::update_block`] already moves
     /// the slots, and this only has to gain what it fetched and lose what it released.

@@ -18,9 +18,10 @@ use glam::{Mat4, Vec3};
 // sibling resolve. What stays below is the arithmetic: the matrices, the viewport clamp and the
 // game-viewport computation.
 pub use dereth_render_params::camera::{
-    compute_aspect_for_viewport, fov_y_from_preference, set_vdst, view_distance_from_fov,
-    AspectPreference, FogParams, Light, LightBlock, ViewParams, ASPECT_FACTOR, DEFAULT_FOV_DEGREES,
-    DEG_TO_RAD, FOV_ASPECT_BIAS, ZFAR, ZFAR_SKY, ZNEAR,
+    compute_aspect_for_viewport, fov_y_from_preference, is_ultrawide, set_vdst,
+    view_distance_from_fov, world_fov_y, AspectPreference, FogParams, Light, LightBlock,
+    ViewParams, ASPECT_FACTOR, DEFAULT_FOV_DEGREES, DEG_TO_RAD, FOV_ASPECT_BIAS,
+    WIDEST_ULTRAWIDE_DEGREES, ZFAR, ZFAR_SKY, ZNEAR,
 };
 // `Viewport` is `dereth_primitives::Viewport`: it is plain data that two of
 // `dereth-client`'s logic modules need without the rest of the renderer. Re-exported here, so
@@ -356,6 +357,126 @@ mod tests {
         let side_bar = compute_aspect_for_viewport(700.0, 600.0, 4.0 / 3.0, false);
         assert!(bottom_bar > full, "{bottom_bar} vs {full}");
         assert!(side_bar < full, "{side_bar} vs {full}");
+    }
+
+    const ASPECTS: [AspectPreference; 3] = [
+        AspectPreference::Normal,
+        AspectPreference::Wide,
+        AspectPreference::Auto,
+    ];
+
+    /// The projection is written out here as it always was, so this fails if ultrawide windows'
+    /// own angle changes a bit of any other window's.
+    ///
+    /// Behaviour: rendering.ultrawide.any-other-window-is-drawn-as-the-setting-has-it
+    #[test]
+    #[allow(clippy::cast_precision_loss)] // pixels of a window
+    fn a_window_no_wider_than_16_9_is_projected_as_it_always_was() {
+        for (w, h) in [
+            (800, 600),
+            (1280, 1024),
+            (1080, 1920),
+            (1920, 1200),
+            (1280, 720),
+            (1920, 1080),
+            (2560, 1440),
+            (3840, 2160),
+        ] {
+            // The whole window, and one with panels beside and below the view, which is wider or
+            // narrower than 16:9 itself.
+            for view in [(w, h), (w - 300, h - 118), (w, h - 400)] {
+                for pref in ASPECTS {
+                    for degrees in [10.0, 45.0, 90.0, 120.0, 160.0] {
+                        let display = pref.display_aspect_ratio(w as f32, h as f32);
+                        let aspect = (view.0 as f32 / view.1 as f32) * display * 0.75;
+                        let fov = degrees * DEG_TO_RAD / (aspect - 0.1);
+                        let want = perspective_fov_lh(fov, aspect, ZNEAR, ZFAR);
+                        let drawn = world_fov_y(degrees * DEG_TO_RAD, pref, (w, h), view);
+                        let have = perspective_fov_lh(drawn, aspect, ZNEAR, ZFAR);
+                        assert_eq!(
+                            have.to_cols_array().map(f32::to_bits),
+                            want.to_cols_array().map(f32::to_bits),
+                            "{w}x{h} {view:?} {pref:?} {degrees}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The angles a view is drawn with, in degrees: up and down, and across.
+    #[allow(clippy::cast_precision_loss)] // pixels of a window
+    fn drawn(window: (u32, u32), view: (u32, u32), degrees: f32) -> (f32, f32) {
+        let pref = AspectPreference::Normal;
+        let up = world_fov_y(degrees * DEG_TO_RAD, pref, window, view);
+        let across = 2.0 * math::atanf(math::tanf(up * 0.5) * view.0 as f32 / view.1 as f32);
+        (up.to_degrees(), across.to_degrees())
+    }
+
+    /// Behaviour: rendering.ultrawide.a-wider-window-is-as-tall-as-the-usual-one-and-shows-more-to-the-sides
+    #[test]
+    fn a_wider_window_is_as_tall_as_a_16_9_one_and_shows_more_to_the_sides() {
+        let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+        for (window, across) in [
+            ((2560, 1440), 83.91),
+            ((3440, 1440), 100.76),
+            ((5120, 1440), 121.83),
+        ] {
+            let (up, wide) = drawn(window, window, 90.0);
+            assert!(
+                near(up, 53.64) && near(wide, across),
+                "{window:?} {up} {wide}"
+            );
+        }
+        // At other settings and aspect preferences too, and with an interface's panels beside and
+        // below the view.
+        for wide in [2580_u32, 3440, 5120] {
+            for (side, below) in [(0, 0), (309, 128), (0, 400)] {
+                for pref in ASPECTS {
+                    for degrees in [10.0, 60.0, 90.0] {
+                        let up = |w: u32| {
+                            let view = (w - side, 1440 - below);
+                            world_fov_y(degrees * DEG_TO_RAD, pref, (w, 1440), view).to_degrees()
+                        };
+                        // The widest shapes are at the limit already.
+                        if pref == AspectPreference::Normal || wide < 5120 {
+                            assert!(
+                                near(up(wide), up(2560)),
+                                "{wide} {side} {below} {pref:?} {degrees}: {} {}",
+                                up(wide),
+                                up(2560)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// However wide the setting and the window, and in a view narrower than any interface leaves.
+    ///
+    /// Behaviour: rendering.ultrawide.the-view-has-a-widest-angle
+    #[test]
+    fn an_ultrawide_view_opens_to_130_degrees_across_and_is_never_less_tall_than_the_setting() {
+        let mut limited = 0;
+        for window in [(3440, 1440), (5120, 1440), (7680, 1440)] {
+            for (view, most) in [(window, 160_u8), ((1200, 1400), 130)] {
+                for degrees in 10..=most {
+                    let (up, across) = drawn(window, view, f32::from(degrees));
+                    // The same view in a window of its own shape, where the setting alone counts.
+                    let (alone, _) = drawn((1, 1), view, f32::from(degrees));
+                    let at = format!("{window:?} {view:?} {degrees}: {up} {across} {alone}");
+                    assert!(up >= alone, "{at}");
+                    let at_limit = (across - WIDEST_ULTRAWIDE_DEGREES).abs() < 0.01;
+                    assert!(
+                        across < WIDEST_ULTRAWIDE_DEGREES || at_limit || up == alone,
+                        "{at}"
+                    );
+                    limited += u32::from(at_limit);
+                }
+            }
+        }
+        assert!(limited > 0, "no setting reached the limit");
     }
 
     // Observed view-distance conversion: fov = 2*atan(1/d) and

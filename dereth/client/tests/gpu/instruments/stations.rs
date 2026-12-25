@@ -2276,6 +2276,36 @@ impl Shot {
         }
     }
 
+    /// The object a click on pixel `(x, y)` of the frame just drawn finds, in a window of `screen`
+    /// pixels: the client's own pick, over the objects the frame drew.
+    pub(crate) fn click(
+        &self,
+        (x, y): (i32, i32),
+        screen: (u32, u32),
+    ) -> dereth_primitives::ObjectId {
+        let viewport = dereth_primitives::Viewport {
+            x: 0,
+            y: 0,
+            width: screen.0,
+            height: screen.1,
+        };
+        let mut picker = dereth_client_runtime::pick::WorldPicker::new();
+        assert!(
+            picker.find_object(x, y, viewport),
+            "({x}, {y}) is in the view"
+        );
+        picker
+            .draw_no_blit(
+                &self.store,
+                &self.scene,
+                &self.stream,
+                screen,
+                viewport,
+                dereth_client_runtime::interaction::SearchReason::Select,
+            )
+            .expect("a pick was asked for")
+    }
+
     /// Apply the scene's own preferences poll, as the application does once a frame.
     pub(crate) fn poll(&mut self, gpu: &mut Gpu) {
         self.scene

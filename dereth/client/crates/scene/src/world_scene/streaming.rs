@@ -316,6 +316,7 @@ impl SceneDraw {
             skin_frame: 0,
             host_meshes: BTreeMap::new(),
             game_viewport: None,
+            window: gpu.size(),
             particle_gfx: ParticleGeometry::default(),
             frame_particles: std::cell::Cell::new(ParticleStats::default()),
             frame_material_parts: std::cell::Cell::new((0, 0)),
@@ -758,6 +759,7 @@ impl SceneDraw {
         store: &RetailDatStore,
         gpu: &mut Gpu,
     ) -> Result<(), WorldError> {
+        self.window = gpu.size();
         self.land.rooms_held = ws.character.as_ref().map(|c| Arc::clone(c.land()));
         let r = self.stream_blocks(ws, store, gpu).and_then(|()| {
             self.wait_for_the_steps_rooms(ws);

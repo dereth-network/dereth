@@ -28,10 +28,7 @@ impl<S: Shell> App<S> {
     /// distance the animation ramps away from is the one the world is actually drawn at.
     pub(super) fn game_view_distance(&self) -> f32 {
         use dereth_client_contract::camera as cam;
-        let (w, h) = self.present.size();
-        #[allow(clippy::cast_precision_loss)]
-        // LINT-OK: a back-buffer extent, at most a few thousand.
-        let (fw, fh) = (w as f32, h as f32);
+        let window = self.present.size();
         // `Render.AspectRatio` and `Render.FieldOfView`, from the live scene when
         // there is one; the `Config` copy is the answer before a world is loaded, matching the
         // process render preferences at that point.
@@ -39,9 +36,7 @@ impl<S: Shell> App<S> {
             .present
             .scene(self.world.as_ref())
             .map_or(self.cfg.render, |s| s.render_preferences());
-        let display = prefs.aspect().display_aspect_ratio(fw, fh);
-        let aspect = cam::compute_aspect_for_viewport(fw, fh, display, false);
-        let fov = cam::fov_y_from_preference(prefs.game_fov_rad(), aspect);
+        let fov = cam::world_fov_y(prefs.game_fov_rad(), prefs.aspect(), window, window);
         cam::view_distance_from_fov(fov)
     }
 

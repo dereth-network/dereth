@@ -79,11 +79,69 @@ pub fn compute_aspect_for_viewport(
     }
 }
 
-/// The FOV actually handed to the projection: `pref_fov_rad / (viewport_aspect − 0.1)`.
-/// `pref_fov_rad` is `Render.FieldOfView * 0.017453292`.
+/// The vertical angle the Field of View setting gives a view of this shape:
+/// `pref_fov_rad / (viewport_aspect − 0.1)`.
+/// `pref_fov_rad` is `Render.FieldOfView * 0.017453292`. The world is drawn at [`world_fov_y`].
 #[must_use]
 pub fn fov_y_from_preference(pref_fov_rad: f32, viewport_aspect: f32) -> f32 {
     pref_fov_rad / (viewport_aspect - FOV_ASPECT_BIAS)
+}
+
+/// The widest an ultrawide window's view opens, side to side, in degrees. Past this the picture's
+/// edges stretch more than fivefold, and the near plane's corners come close to leaving the space
+/// the camera keeps clear of walls.
+pub const WIDEST_ULTRAWIDE_DEGREES: f32 = 130.0;
+
+/// Whether a window, in pixels, is wider than 16:9.
+#[must_use]
+pub const fn is_ultrawide((width, height): (u32, u32)) -> bool {
+    width * 9 > height * 16
+}
+
+/// The width the world view `viewport` would have in a 16:9 window of the same height, with the
+/// same panels beside it; square at the narrowest, so there is always something to draw. In a
+/// window no wider than 16:9, its own width.
+#[must_use]
+#[allow(clippy::cast_precision_loss)] // pixels of a window
+pub fn width_at_16_9(window: (u32, u32), viewport: (u32, u32)) -> f32 {
+    let (width, height) = (viewport.0 as f32, viewport.1 as f32);
+    if !is_ultrawide(window) {
+        return width;
+    }
+    let extra = window.0 as f32 - window.1 as f32 * 16.0 / 9.0;
+    (width - extra).max(height)
+}
+
+/// The angle the world is drawn with from the bottom of its view to the top, in radians.
+///
+/// The Field of View setting is an angle across, so the wider a view, the less tall it is drawn.
+/// In a window wider than 16:9 that would leave a low strip, so there the view is as tall as in a
+/// 16:9 window and shows more to the sides instead, up to [`WIDEST_ULTRAWIDE_DEGREES`] across. It
+/// is never less tall than the setting alone has it.
+#[must_use]
+#[allow(clippy::cast_precision_loss)] // pixels of a window
+pub fn world_fov_y(
+    pref_fov_rad: f32,
+    aspect_pref: AspectPreference,
+    window: (u32, u32),
+    viewport: (u32, u32),
+) -> f32 {
+    let aspect = |window: (u32, u32), width: f32| {
+        let display = aspect_pref.display_aspect_ratio(window.0 as f32, window.1 as f32);
+        compute_aspect_for_viewport(width, viewport.1 as f32, display, false)
+    };
+    let own_aspect = aspect(window, viewport.0 as f32);
+    let own = fov_y_from_preference(pref_fov_rad, own_aspect);
+    if !is_ultrawide(window) {
+        return own;
+    }
+    let tall = fov_y_from_preference(
+        pref_fov_rad,
+        aspect((16, 9), width_at_16_9(window, viewport)),
+    );
+    let widest = math::tanf(WIDEST_ULTRAWIDE_DEGREES * 0.5 * DEG_TO_RAD);
+    let limit = 2.0 * math::atanf(widest / own_aspect);
+    tall.min(limit).max(own)
 }
 
 /// The alternative "view distance" projection used by the
@@ -150,7 +208,7 @@ pub struct LightBlock {
 pub struct ViewParams {
     /// Built from a `Frame` with the Z-up ↔ D3D y/z swap; see `view_from_frame`.
     pub view: Mat4,
-    /// `= pref_fov / (viewport_aspect − 0.1)`.
+    /// For the world, [`world_fov_y`].
     pub fov_y_rad: f32,
     /// `display_aspect_ratio × viewport ratio × 0.75`.
     pub aspect: f32,
