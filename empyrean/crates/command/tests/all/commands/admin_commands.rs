@@ -1040,3 +1040,47 @@ fn a_god_state_missing_a_vital_or_of_another_length_is_refused() {
     cut.push('0');
     assert!(!ok(&cut, true), "no trailing entry");
 }
+
+/// Divergence: V-modifyskill-without-the-skill
+///
+/// `@modifyskill` on a player who doesn't have the skill answers with a line, and
+/// the skill is not added.
+#[test]
+fn modifyskill_on_a_player_without_the_skill_says_so() {
+    use empyrean_entity::enums::Skill;
+    use empyrean_world::network::game_messages::game_message::{start_capture, take_sent};
+    let _table = super::command_manager::initialized_table();
+    let mut ts = TestServer::new();
+    let me = super::playtest_character::in_world(&mut ts, "Unskilled");
+    let session = ts.world.sessions.iter().next().expect("a session").0;
+    ts.world
+        .objects
+        .get_mut(me)
+        .expect("in the world")
+        .set_requested_appraisal_target(Some(me.full()));
+    let known = |ts: &TestServer| {
+        ts.world
+            .objects
+            .get(me)
+            .expect("in the world")
+            .skills()
+            .contains_key(&Skill::FinesseWeapons)
+    };
+    let answer = |ts: &mut TestServer| {
+        start_capture();
+        let parameters = ["FinesseWeapons".to_owned(), "400".to_owned()];
+        ac::handle_modify_skill(&mut ts.world, Some(session), &parameters);
+        take_sent()
+            .into_iter()
+            .map(|(_, _, body)| String::from_utf8_lossy(&body).into_owned())
+            .collect::<Vec<_>>()
+    };
+    assert!(!known(&ts), "a new character without the skill");
+    let said = answer(&mut ts);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("Unskilled doesn't have the Finesse Weapons skill."),
+        "{said:?}"
+    );
+    assert!(!known(&ts), "nothing is added");
+}

@@ -392,7 +392,10 @@ fn console_says(ts: &mut empyrean_testkit::TestServer, words: &[&str]) -> Vec<St
 
 /// A character in the world named `name`, on a session of a player's access level, standing on
 /// flat land in landblock A9B4.
-fn in_world(ts: &mut empyrean_testkit::TestServer, name: &str) -> empyrean_entity::ObjectGuid {
+pub(crate) fn in_world(
+    ts: &mut empyrean_testkit::TestServer,
+    name: &str,
+) -> empyrean_entity::ObjectGuid {
     use empyrean_entity::enums::{AccessLevel, PropertyString, WeenieType};
     use empyrean_world::entity::i_player::IPlayer;
     use empyrean_world::managers::player_manager::OrdinalIgnoreCase;

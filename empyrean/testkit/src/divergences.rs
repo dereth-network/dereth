@@ -5660,6 +5660,13 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::magic::spellcasting::launch_projectiles::a_casters_imbues_grow_from_150_skill_to_400_until_july_2004`",
     },
     Divergence {
+        id: "V-modifyskill-without-the-skill",
+        kind: "fix",
+        headline: "`@modifyskill` on a player who doesn't have the skill says so, where ACE's \
+                   command fails with no answer.",
+        tests: "`empyrean-command::all::commands::admin_commands::modifyskill_on_a_player_without_the_skill_says_so`",
+    },
+    Divergence {
         id: "V-moonstone-mana",
         kind: "era",
         headline: "A world can say how much maximum mana moonstone adds: 100 at first, 250 from August \

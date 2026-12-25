@@ -5131,9 +5131,17 @@ pub fn handle_modify_skill(w: &mut World, session: Option<SessionId>, parameters
 
     let o = obj_mut(w, creature);
     let creature_skill = if o.player.is_some() {
-        *o.skills()
-            .get(&skill)
-            .unwrap_or_else(|| panic!("KeyNotFoundException: Skills[{}]", skill.to_dotnet_string()))
+        let Some(&known) = o.skills().get(&skill) else {
+            // DIVERGE: V-modifyskill-without-the-skill, where ACE's lookup throws.
+            let message = format!(
+                "{} doesn't have the {} skill.",
+                name_of(w, creature),
+                skill.to_sentence()
+            );
+            send_server_message(w, session, &message, ChatMessageType::Broadcast);
+            return;
+        };
+        known
     } else {
         o.get_creature_skill(skill, true)
             .expect("GetCreatureSkill(skill) adds the skill")
