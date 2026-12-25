@@ -1107,9 +1107,11 @@ ac1999=Classic
     )
     .unwrap();
     let mut app = start("ac1999", Interface::Horizon);
+    // Said in the chat, not on the status line, which a chat window leaves out.
     let said = app.objects.world.scroll.drain().into_iter().any(|l| {
-        l.body
-            .contains("Classic needs Classic data files: starting in Horizon.")
+        l.chat_type != dereth_client_model::scroll::LOCAL_ERROR_TYPE
+            && l.body
+                .contains("Classic needs Classic data files: starting in Horizon.")
     });
     if classic_files {
         assert_eq!(Interface::chosen(), Interface::Classic);

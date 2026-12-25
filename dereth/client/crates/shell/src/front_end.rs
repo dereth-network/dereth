@@ -1748,7 +1748,7 @@ impl<H: Host> ClientShell<H> {
                     tracing::info!("{}", refusal.notice());
                     cx.add_scroll_line(
                         &refusal.notice(),
-                        dereth_client_model::scroll::LOCAL_ERROR_TYPE,
+                        dereth_client_model::chat::text_type::SYSTEM,
                     );
                     self.horizon.told_loading = true;
                 }
@@ -1759,7 +1759,7 @@ impl<H: Host> ClientShell<H> {
             tracing::warn!("{}", refusal.notice());
             cx.add_scroll_line(
                 &refusal.notice(),
-                dereth_client_model::scroll::LOCAL_ERROR_TYPE,
+                dereth_client_model::chat::text_type::SYSTEM,
             );
             self.classic.refused(shown);
             return;

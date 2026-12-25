@@ -389,12 +389,16 @@ impl Host for ArtLater {
     }
 }
 
-/// How many of the chat lines the interfaces were handed say `text`.
+/// How many of the lines the interfaces were handed say `text` in the chat, not on the status
+/// line, whose type a chat window leaves out.
 fn lines_saying(shell: &ClientShell<ArtLater>, text: &str) -> usize {
     shell
         .classic
         .history()
-        .filter(|l| l.body.contains(text))
+        .filter(|l| {
+            u32::from(l.ty) != dereth_client_model::scroll::LOCAL_ERROR_TYPE
+                && l.body.contains(text)
+        })
         .count()
 }
 

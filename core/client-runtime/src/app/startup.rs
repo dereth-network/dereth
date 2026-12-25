@@ -680,9 +680,11 @@ impl<S: Shell> App<S> {
         if start.classic_missing {
             let notice = interface::classic_missing_notice(started);
             tracing::info!("{notice}");
+            // A system line: the chat window keeps it, where the status line shows an error for
+            // moments and may have another window over it.
             self.objects.world.scroll.add_text_to_scroll(
                 &notice,
-                dereth_client_model::scroll::LOCAL_ERROR_TYPE,
+                dereth_client_model::chat::text_type::SYSTEM,
                 true,
                 0,
             );
