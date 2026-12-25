@@ -19,10 +19,13 @@
 //!    not be freed, unlocked again, or read; on failure this module still owns it and frees it.
 //!    This is the invariant a leak-free transcription depends on, and it is why the `GlobalFree`
 //!    calls are all on error paths.
-//! 4. **The clipboard is a process-wide lock.** Every path that reaches a successful
-//!    `OpenClipboard` also reaches `CloseClipboard`, including early returns and a panic -- which
-//!    is what the `Close` guard exists to guarantee. Holding it open would freeze copy and paste
-//!    for every other application on the desktop.
+//! 4. **One thread of this process has the clipboard open at a time, and always closes it.**
+//!    `OpenClipboard` with a null owner does not see to the first: it succeeds for a second thread
+//!    while the first still has the clipboard open, and the one that closes it first frees the
+//!    block the other is reading, which corrupts the heap. So [`Open`] holds a lock of our own
+//!    from before the open until after the close. It closes on every path, early returns and a
+//!    panic included: holding the clipboard open would freeze copy and paste for every other
+//!    application on the desktop.
 //! 5. **`GetClipboardData`'s handle belongs to the clipboard, not to us.** It is valid only until
 //!    `CloseClipboard`, so the code units are copied into a `Vec` *before* the guard drops, and
 //!    that handle is never freed here.
@@ -33,6 +36,7 @@
 
 use super::Error;
 use core::ffi::c_void;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// `GMEM_MOVEABLE | GMEM_ZEROINIT` -- the `push 42h` in both legs. The zero-init is
 /// load-bearing: it is what terminates the string, because the copy loop does not.
@@ -76,15 +80,31 @@ fn last_error() -> u32 {
     unsafe { GetLastError() }
 }
 
-/// Closes the clipboard on every exit path, including a panic unwinding through the copy.
-///
-/// Invariant 4. Constructed *only* after `OpenClipboard` returned non-zero, so `CloseClipboard` is
-/// never called without a matching open.
-struct Close;
-impl Drop for Close {
+/// Whose turn it is to have the clipboard open, among this process's threads.
+static TURN: Mutex<()> = Mutex::new(());
+
+/// The clipboard, open for this thread alone (invariant 4). Closed on every exit path, including a
+/// panic unwinding through the copy, and only then is it the next thread's turn.
+struct Open {
+    /// Released after `drop` below has closed the clipboard: a value's fields go after it.
+    _turn: MutexGuard<'static, ()>,
+}
+impl Open {
+    fn new() -> Result<Self, Error> {
+        // The lock guards no data, so a thread that panicked holding it left nothing half-done.
+        let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        // SAFETY: no pointers -- retail passes its window, this passes null for the current task
+        // (see the crate docs). Non-zero means the clipboard is open, to be closed in `drop`.
+        if unsafe { OpenClipboard(core::ptr::null_mut()) } == 0 {
+            return Err(Error::OpenFailed(last_error()));
+        }
+        Ok(Self { _turn: turn })
+    }
+}
+impl Drop for Open {
     fn drop(&mut self) {
-        // SAFETY: no pointers. This value exists only on a path where `OpenClipboard` succeeded
-        // and has not yet been closed, so the open/close pairing is one-to-one.
+        // SAFETY: no pointers. This value exists only where `OpenClipboard` succeeded and the
+        // clipboard has not yet been closed, so the open/close pairing is one-to-one.
         unsafe { CloseClipboard() };
     }
 }
@@ -154,15 +174,14 @@ pub fn set_unicode_text(units: &[u16]) -> Result<(), Error> {
         // is retail's order too (GlobalUnlock, then OpenClipboard).
     }
 
-    // SAFETY: no pointers -- retail passes, this passes null for the current task
-    // (see the crate docs). Non-zero means this process now holds the clipboard lock.
-    if unsafe { OpenClipboard(core::ptr::null_mut()) } == 0 {
-        let e = last_error();
-        // SAFETY: the block was never handed anywhere; invariant 3's transfer has not happened.
-        unsafe { GlobalFree(handle) };
-        return Err(Error::OpenFailed(e));
-    }
-    let _close = Close; // invariant 4
+    let _open = match Open::new() {
+        Ok(open) => open,
+        Err(e) => {
+            // SAFETY: the block was never handed anywhere; invariant 3's transfer has not happened.
+            unsafe { GlobalFree(handle) };
+            return Err(e);
+        }
+    };
 
     // SAFETY: no pointers. Frees whatever the previous owner left on the clipboard; it is required
     // before `SetClipboardData` and it is what makes this process the owner. Retail does the same.
@@ -191,11 +210,7 @@ pub fn get_unicode_text() -> Result<Option<String>, Error> {
         return Ok(None);
     }
 
-    // SAFETY: no pointers; see the write path.
-    if unsafe { OpenClipboard(core::ptr::null_mut()) } == 0 {
-        return Err(Error::OpenFailed(last_error()));
-    }
-    let _close = Close; // invariant 4
+    let _open = Open::new()?;
 
     // SAFETY: no pointers. The returned `HGLOBAL` belongs to the clipboard (invariant 5): it is
     // read-only to us, must not be freed, and dies at `CloseClipboard`.
@@ -226,4 +241,41 @@ pub fn get_unicode_text() -> Result<Option<String>, Error> {
     drop(locked);
 
     super::decode_units(&units).map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (what the operating system's clipboard asks of this process's threads)
+    use super::Open;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// Two threads never have the clipboard open together, which Windows itself allows. The
+    /// clipboard is only opened and closed: what is on it is neither read nor replaced.
+    #[test]
+    fn one_thread_at_a_time_has_the_clipboard_open() {
+        static INSIDE: AtomicU32 = AtomicU32::new(0);
+        let together: u32 = std::thread::scope(|s| {
+            let threads: Vec<_> = (0..4)
+                .map(|_| {
+                    s.spawn(|| {
+                        let mut together = 0;
+                        for _ in 0..200 {
+                            // Another program may have the clipboard open: that turn is skipped.
+                            let Ok(open) = Open::new() else { continue };
+                            together += INSIDE.fetch_add(1, Ordering::SeqCst);
+                            std::thread::yield_now();
+                            INSIDE.fetch_sub(1, Ordering::SeqCst);
+                            drop(open);
+                        }
+                        together
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .map(|t| t.join().expect("no panic"))
+                .sum()
+        });
+        assert_eq!(together, 0);
+    }
 }
