@@ -21,7 +21,7 @@ use dereth_dat::RetailDatStore;
 use dereth_primitives::{DataId, IncomingMessage, NetBlobId, NetQueue, RecipientId};
 use dereth_protocol::admin::{
     DddBeginDdd, DddBulkDecline, DddBulkOffer, DddData, DddDataPart, DddEndDdd, DddInterrogation,
-    DddInterrogationResponse, DddOverlayManifest, OverlayFileManifest, OverlayRecord,
+    DddInterrogationResponse, DddOverlayManifest, ManifestPart, OverlayFileManifest, OverlayRecord,
     PatchRevision,
 };
 use dereth_protocol::{read_body, write_body, Message};
@@ -752,6 +752,81 @@ fn a_streamed_patch_whose_manifest_never_comes_is_declined_a_minute_after_the_st
             "{:#010X}",
             d.resource_id
         );
+    }
+}
+
+/// Behaviour: net.dat-patch.a-bulk-stream-whose-manifest-never-comes-is-declined
+/// A manifest sent in parts that is slower than the stream isn't given up on while its parts
+/// come in: with 50 s between them the stream waits two and a half minutes, and is applied when
+/// the last one is there. When that one never comes, the stream is declined a minute after the
+/// one before it.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_streamed_patch_waits_a_minute_more_for_each_part_of_its_manifest() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let store = retail_store();
+    let (manifest, begin, records) = world(&store, 12);
+    let parts: Vec<Vec<u8>> = (0..3u32)
+        .map(|index| {
+            let mut part = manifest.clone();
+            let names = manifest.files[0].records.chunks(4).nth(index as usize);
+            part.files[0].records = names.expect("a third of the records").to_vec();
+            part.part = Some(ManifestPart { index, count: 3 });
+            blob(&part)
+        })
+        .collect();
+    for whole in [true, false] {
+        let scratch = dereth_dat::testing::ScratchDir::new("bulk-slow-manifest").expect("scratch");
+        let (port, server) = serve(&records);
+        let settings = scratch.path().join("settings");
+        std::fs::create_dir_all(&settings).unwrap();
+        let mut app = app(&store, &settings, scratch.path().join("overlay"), true);
+        let millis = Arc::new(AtomicU64::new(0));
+        let clock = Arc::clone(&millis);
+        app.patch_clock = crate::bulk_patch::WorkClock::new(move || {
+            Duration::from_millis(clock.load(Ordering::Relaxed))
+        });
+        let mut state = DddState::default();
+        frame(&mut app, &mut state, &[blob(&DddInterrogation::default())]);
+        frame(&mut app, &mut state, &[blob(&begin)]);
+        frame(&mut app, &mut state, &[blob(&offer_of(port, &records))]);
+        server.join().unwrap();
+        all_read(&app, records.iter().map(|d| d.data.len()).sum());
+        app.apply_bulk_records();
+        let _ = (sent(&mut app), downloaded(&mut app));
+
+        for (part, at) in parts.iter().zip([50_000, 100_000]) {
+            millis.store(at, Ordering::Relaxed);
+            frame(&mut app, &mut state, std::slice::from_ref(part));
+            app.apply_bulk_records();
+            assert!(app.bulk.is_some(), "{at} ms: the stream waits");
+        }
+        let last = if whole { 150_000 } else { 159_999 };
+        millis.store(last, Ordering::Relaxed);
+        app.apply_bulk_records();
+        assert!(app.bulk.is_some(), "{last} ms: the stream still waits");
+        assert_eq!(downloaded(&mut app), 0, "nothing is applied");
+        assert!(declines(&sent(&mut app)).is_empty(), "nothing is declined");
+
+        if whole {
+            frame(&mut app, &mut state, &parts[2..]);
+            app.apply_bulk_records();
+            assert!(app.bulk.is_none(), "the stream is done with");
+            assert!(declines(&sent(&mut app)).is_empty(), "nothing is declined");
+            assert_eq!(app.ddd().pending(), 0, "every record is applied");
+        } else {
+            millis.store(160_000, Ordering::Relaxed);
+            app.apply_bulk_records();
+            assert!(app.bulk.is_none(), "the stream is given up on");
+            let named: usize = declines(&sent(&mut app))
+                .iter()
+                .map(|d| d.pending.len())
+                .sum();
+            assert_eq!(named, records.len(), "every record is declined");
+        }
     }
 }
 

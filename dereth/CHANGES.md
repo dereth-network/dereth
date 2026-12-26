@@ -38,6 +38,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Classic: the Field of View slider now works.
 - Classic: taking a pack out of a chest now shows the chest's own items again.
 - Ultrawide screens now show more to the sides, instead of less above and below.
+- Fixed a very slow first join to some worlds with a very large patch.
 
 ## 0.5.10 (2026-12-24)
 

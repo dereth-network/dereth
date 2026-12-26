@@ -32,13 +32,15 @@ pub fn frame_share(
     floor.max(spacing)
 }
 
-/// How long a stream that has brought all it can waits for what its records wait for, the
-/// world's manifest and the start of the patch, before it is declined, so that its records come
-/// as `0xF7E2`s, which wait for neither. The server sends both ahead of its offer, so by the time
-/// a stream has brought every record, or as many as the client holds, they have had the whole
-/// stream's time already; a minute more lets the longest manifest, about 28 MiB, cross a slow
-/// line, and declines well before the server gives up on a stream the client has stopped reading
-/// (five minutes). Measured by [`App::patch_clock`](crate::app::App::patch_clock).
+/// How long a stream that has brought all it can waits for what its records wait for, the world's
+/// manifest and the start of the patch, before it is declined, so that its records come as
+/// `0xF7E2`s, which wait for neither. The server sends both ahead of its offer, so by the time a
+/// stream has brought every record, or as many as the client holds, they have had the whole
+/// stream's time already. A manifest sent in parts starts the wait again with each part, so a long
+/// one, 20 MiB and more, can cross a slow line, where the stream may have been far quicker than the
+/// game's own messages. A server that stops writing to a client that isn't reading (after five
+/// minutes, Empyrean's) breaks the stream, whose records are then declined too. Measured by
+/// [`App::patch_clock`](crate::app::App::patch_clock).
 pub const PATCH_START_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The clock the stream's time is measured by, a frame's share of it and the time a record may

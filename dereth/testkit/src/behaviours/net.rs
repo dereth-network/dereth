@@ -493,8 +493,9 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "net.dat-patch.a-bulk-stream-whose-manifest-never-comes-is-declined",
         says: "A patch stream that has brought all it can while the world's manifest has not come \
-               waits a minute by the patch's clock, applying nothing, then is declined with every \
-               record still pending; they come the old way and the patch completes.",
+               waits a minute by the patch's clock, applying nothing, and a minute more after each \
+               part of a manifest sent in parts, then is declined with every record still \
+               pending; they come the old way and the patch completes.",
         since: THIS_CLIENT,
         divergence: "CD-bulk-patch",
         evidence: Evidence::Private("AC-EVID-BULK-PATCH-LOST-MANIFEST"),

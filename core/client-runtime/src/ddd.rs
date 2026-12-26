@@ -570,6 +570,9 @@ pub struct DddPatcher {
     /// When, by the caller's clock, the `0xF7EA` was first seen waiting since the last part came
     /// in ([`Self::end_if_parts_stall`]).
     end_held_since: Option<std::time::Duration>,
+    /// When, by the caller's clock, the last part of the manifest to come in was first seen here
+    /// ([`Self::parts_quiet_for`]).
+    parts_quiet_since: Option<std::time::Duration>,
     /// The files a manifest that came after the patch's end wrote deletions to, for the caller to
     /// read again.
     late_changed: BTreeSet<DatTarget>,
@@ -755,6 +758,7 @@ impl DddPatcher {
             record_parts: BTreeMap::new(),
             end_held: false,
             end_held_since: None,
+            parts_quiet_since: None,
             late_changed: BTreeSet::new(),
             answered: None,
             switched: false,
@@ -974,6 +978,17 @@ impl DddPatcher {
         }
     }
 
+    /// How long, by the caller's clock at `now`, no part of a manifest sent in parts has come in,
+    /// as far as the calls have seen; `None` while none of its parts is held.
+    pub fn parts_quiet_for(&mut self, now: std::time::Duration) -> Option<std::time::Duration> {
+        if self.manifest_parts.is_empty() {
+            self.parts_quiet_since = None;
+            return None;
+        }
+        let since = *self.parts_quiet_since.get_or_insert(now);
+        Some(now.saturating_sub(since))
+    }
+
     fn take_manifest_part(&mut self, m: &DddOverlayManifest) {
         let Some(part) = m.part else {
             self.manifest_parts.clear();
@@ -997,8 +1012,9 @@ impl DddPatcher {
             self.manifest_parts.clear();
         }
         self.manifest_parts.insert(part.index, m.clone());
-        // A part came in: the `0xF7EA` waits afresh for the rest.
+        // A part came in: the `0xF7EA`, and a stream's records, wait afresh for the rest.
         self.end_held_since = None;
+        self.parts_quiet_since = None;
         if u32::try_from(self.manifest_parts.len()).is_ok_and(|n| n == part.count) {
             let joined = join_manifest(std::mem::take(&mut self.manifest_parts));
             self.on_manifest(&joined);

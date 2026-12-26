@@ -1229,7 +1229,8 @@ impl<S: Shell> App<S> {
     /// its offer, but the manifest is large and can come after the stream has begun, and a record
     /// saved before it would be kept for a world the client had not yet been told of; a stream
     /// that has brought all it can and still waits for them after
-    /// [`crate::bulk_patch::PATCH_START_WAIT`] is declined. Once a stream has ended and every
+    /// [`crate::bulk_patch::PATCH_START_WAIT`], with no part of the manifest coming in, is
+    /// declined. Once a stream has ended and every
     /// record it brought is applied, one that broke, or ended with records still pending, is
     /// declined, and the server sends what is pending as `0xF7E2`s.
     pub(super) fn apply_bulk_records(&mut self) {
@@ -1257,11 +1258,14 @@ impl<S: Shell> App<S> {
         if !ready {
             // A stream that has brought all it can, and whose records still wait after
             // [`crate::bulk_patch::PATCH_START_WAIT`], is declined: what is pending comes as
-            // `0xF7E2`s, which wait for neither. With no start of the patch, nothing is pending, and
-            // the decline names nothing: the whole offer.
+            // `0xF7E2`s, which wait for neither. Each part of a manifest sent in parts starts the
+            // wait again. With no start of the patch, nothing is pending, and the decline names
+            // nothing: the whole offer.
             let now = self.patch_clock.now();
+            let quiet = self.ddd.parts_quiet_for(now);
             let Some(held) = download
                 .held_for(now)
+                .map(|h| quiet.map_or(h, |q| q.min(h)))
                 .filter(|h| *h >= crate::bulk_patch::PATCH_START_WAIT)
             else {
                 return;
