@@ -424,8 +424,10 @@ function legs.step()
 				task.sleep(0)
 			end
 			done = waypoints.reached(r, p)
-		elseif why == "stuck" or why == "timeout" or string.find(tostring(why), "^door_shut") then
-			-- A door the leg could not open is a way to find round, as being stuck is.
+		elseif why == "stuck" or why == "timeout" or string.find(tostring(why), "^door_shut")
+			or string.find(tostring(why), "^blocked") then
+			-- A door the leg could not open, or a creature it could not pass, is a way to find round, as
+			-- being stuck is.
 			if state.stuck_route ~= r or state.stuck_at ~= at then
 				state.stuck_route, state.stuck_at, state.stuck_count = r, at, 0
 			end

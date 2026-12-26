@@ -580,6 +580,8 @@ pub struct ScriptedTravel {
     pub moves: Vec<String>,
     /// The door that stopped the journey ending now: what its failure carries.
     shut_door: Option<ShutDoor>,
+    /// The creature that stopped it.
+    blocker: Option<(dereth_primitives::ObjectId, String)>,
 }
 
 impl Default for ScriptedTravel {
@@ -595,6 +597,7 @@ impl Default for ScriptedTravel {
             status: TravelStatus::default(),
             moves: Vec::new(),
             shut_door: None,
+            blocker: None,
         }
     }
 }
@@ -603,6 +606,9 @@ impl Default for ScriptedTravel {
 fn realm(p: &Position) -> Option<Realm> {
     land_realm(p.cell).or_else(|| u16::try_from(p.cell.0 >> 16).ok().map(Realm::Dungeon))
 }
+
+/// How near the character comes to a creature that lets nobody by before it is stopped, metres.
+const BLOCKER_REACH: f64 = 2.0;
 
 /// The distance between two places, in metres: across the map outdoors, within the cell's space
 /// in a dungeon.
@@ -774,6 +780,7 @@ impl ScriptedTravel {
                     reason: reason.to_owned(),
                     stats: t.stats,
                     door: self.shut_door.take(),
+                    creature: self.blocker.take(),
                 });
                 self.moves.push(format!("travel failed {reason}"));
             }
@@ -878,6 +885,7 @@ impl ScriptedTravel {
                             reason: String::from("no_target"),
                             stats: TripStats::default(),
                             door: None,
+                            creature: None,
                         });
                         continue;
                     };
@@ -922,6 +930,7 @@ impl ScriptedTravel {
                     reason: String::from("no_recalls"),
                     stats: TripStats::default(),
                     door: None,
+                    creature: None,
                 }),
             }
         }
@@ -1027,6 +1036,19 @@ impl ScriptedTravel {
                     }
                 }
                 let corner = route.and_then(|r| r.points.get(1).copied()).unwrap_or(to);
+                // So does a creature that lets nobody by, once the character is up to it.
+                let blocker = places.blockers.iter().find(|(id, _)| {
+                    places.objects.get(id).is_some_and(|c| {
+                        distance(&p, c) < BLOCKER_REACH
+                            && distance(c, &corner) < distance(&p, &corner)
+                    })
+                });
+                if let Some((id, name)) = blocker {
+                    let why = format!("blocked: {name}");
+                    self.blocker = Some((dereth_primitives::ObjectId(*id), name.clone()));
+                    self.end(events, now, Some(&p), Some(&why));
+                    return;
+                }
                 let next = toward(&p, &corner, RUN_SPEED * dt);
                 if let Some(t) = self.trip.as_mut() {
                     #[allow(clippy::cast_possible_truncation)]

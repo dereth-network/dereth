@@ -450,6 +450,8 @@ pub enum TravelEvent {
         reason: String,
         stats: TripStats,
         door: Option<ShutDoor>,
+        /// The creature that stood in the way, by id and name, when a creature stopped it.
+        creature: Option<(ObjectId, String)>,
     },
 }
 
@@ -777,6 +779,8 @@ const PORTAL_FALLBACK_REACH: f32 = 1.5;
 
 /// What a journey fails with when its walk has no route and a door on the way would not open.
 const DOOR_SHUT: &str = "door_shut";
+/// What a journey fails with when creatures stand on every way its walk found.
+const BLOCKED: &str = "blocked";
 
 /// How near the door a lever's place names a door stands to be that door, metres; and how near
 /// the lever's place an object stands to be the lever.
@@ -1044,6 +1048,13 @@ struct Trip {
     unwalkable: Vec<Position>,
     /// Something solid appeared near the route since it was planned.
     route_dirty: Option<String>,
+    /// The creatures the walk turned away from, where each was last seen: they are planned round
+    /// from any distance, so that the way one stands on doesn't look free again once the body
+    /// has gone far enough for another.
+    turned_from: BTreeMap<u32, WorldObstacle>,
+    /// The creatures that stopped the body, and where each stood, the last one's id last: while
+    /// one stands there no walk goes through it.
+    stopped_by: Vec<(ObjectId, String, Vec3)>,
     stats: TripStats,
     started: f64,
     started_wall: f64,
@@ -1108,6 +1119,10 @@ impl Trip {
 const MAX_REPLANS: u32 = 8;
 /// A creature farther than this from the body is not planned round: it will have moved.
 const CREATURE_REACH: f32 = 20.0;
+/// How near a creature stands to the body, across, when it is taken to have stopped it.
+const STOPPED_REACH: f32 = 3.0;
+/// How far a creature that stopped the body moves before the way it stood on is tried again.
+const STOPPED_MOVED: f32 = 1.0;
 /// A creature moving faster than this (metres per second of game time) is not planned round.
 const CREATURE_SLOW: f32 = 1.5;
 /// Wall seconds a portal has to land before it counts as refused.
@@ -1413,6 +1428,8 @@ const CACHE_FILES: usize = 1024;
 /// How near the way ahead a new obstacle has to come, metres, for the walk to be planned again
 /// round it: a body's width and a little more.
 const IN_THE_WAY: f32 = 1.0;
+/// How near the way ahead a creature stands to be in it.
+const IN_THE_WAY_CREATURE: f32 = 2.0;
 
 /// The longest step a journey's shown way takes between two places along a planned walk,
 /// metres: a long straight stretch of a route is shown as places this far apart at most, so what
@@ -1946,7 +1963,14 @@ impl Travel {
             .obstacles
             .iter()
             .filter(|o| self.kept_off(o))
-            .map(|o| o.obstacle.clone())
+            .map(|o| {
+                let mut o = o.obstacle.clone();
+                let stops = |t: &Trip| t.stopped_by.iter().any(|(id, ..)| *id == o.id);
+                if o.kind == ObstacleKind::Creature && self.trip.as_ref().is_some_and(stops) {
+                    o.kind = ObstacleKind::Solid;
+                }
+                o
+            })
             .collect();
         let Some(planning) = self.planning.as_mut() else {
             return;
@@ -2245,12 +2269,29 @@ impl Travel {
                     let h = global(a);
                     hypotf(h.x - g.x, h.y - g.y) < CREATURE_REACH
                 });
-                if !self.creatures || !near || speed > CREATURE_SLOW {
+                // One the walk turned away from stays planned round, near or far, until it is seen
+                // to run; one just come back into sight has no speed yet, and stands where it did.
+                let turned = self.trip.as_mut().and_then(|t| {
+                    let was = t.turned_from.get_mut(&o.obstacle.id.0)?;
+                    let q = global(&was.obstacle.position);
+                    let stays = speed <= CREATURE_SLOW
+                        || (speed == f32::MAX
+                            && hypotf(g.x - q.x, g.y - q.y) < IN_THE_WAY_CREATURE);
+                    if stays {
+                        was.clone_from(&o);
+                    } else {
+                        t.turned_from.remove(&o.obstacle.id.0);
+                    }
+                    Some(stays)
+                });
+                let keep = turned.unwrap_or(near && speed <= CREATURE_SLOW);
+                if !self.creatures || !keep {
                     continue;
                 }
             }
             kept.push(o);
         }
+        self.keep_creatures_out_of_sight(&mut kept, at);
         self.creature_track = seen.into_iter().collect();
         // A new obstacle in the way of the route ahead, or a door that has closed on it, sends the
         // body round by a new route before it walks into it.
@@ -2287,14 +2328,18 @@ impl Travel {
                     // where they cross it.
                     let in_the_way = if o.obstacle.kind == ObstacleKind::Creature {
                         let q = global(&o.obstacle.position);
-                        route
-                            .iter()
-                            .any(|r| hypotf(r.x - q.x, r.y - q.y) < 2.0 && (r.z - q.z).abs() < 3.0)
+                        route.iter().any(|r| {
+                            hypotf(r.x - q.x, r.y - q.y) < IN_THE_WAY_CREATURE
+                                && (r.z - q.z).abs() < 3.0
+                        })
                     } else {
                         o.obstacle.near_way(&way, IN_THE_WAY)
                     };
                     if in_the_way {
                         t.route_dirty = Some(format!("{} {:08X}", o.name, o.obstacle.id.0));
+                        if o.obstacle.kind == ObstacleKind::Creature {
+                            t.turned_from.insert(o.obstacle.id.0, o.clone());
+                        }
                         break;
                     }
                 }
@@ -2302,6 +2347,66 @@ impl Travel {
         }
         self.obstacles = kept;
         self.send_obstacles();
+    }
+
+    /// Add to `kept` the creatures the walk turned away from that are out of the client's sight,
+    /// where they were last seen; one the body at `at` is near enough to see, and doesn't, is
+    /// gone. A creature that stopped the body and has since moved or gone no longer closes its
+    /// way.
+    fn keep_creatures_out_of_sight(
+        &mut self,
+        kept: &mut Vec<WorldObstacle>,
+        at: Option<&Position>,
+    ) {
+        let Some(t) = self.trip.as_mut() else { return };
+        t.turned_from.retain(|id, o| {
+            if kept.iter().any(|k| k.obstacle.id.0 == *id) {
+                return true;
+            }
+            let far = at.is_none_or(|a| {
+                let (h, q) = (global(a), global(&o.obstacle.position));
+                hypotf(h.x - q.x, h.y - q.y) >= CREATURE_REACH
+            });
+            if far {
+                kept.push(o.clone());
+            }
+            far
+        });
+        t.stopped_by.retain(|(id, _, p)| {
+            kept.iter().any(|k| {
+                let q = global(&k.obstacle.position);
+                k.obstacle.id == *id && hypotf(p.x - q.x, p.y - q.y) < STOPPED_MOVED
+            })
+        });
+    }
+
+    /// Remember the creature that stopped the body at `p` on its way `toward` a place, if one
+    /// stands there: the nearest within reach of it, on that side of it.
+    fn stopped_by_a_creature(&mut self, p: &Position, toward: Option<&Position>) {
+        let here = global(p);
+        let way = toward.map(|w| {
+            let g = global(w);
+            (g.x - here.x, g.y - here.y)
+        });
+        let found = self
+            .obstacles
+            .iter()
+            .filter(|o| o.obstacle.kind == ObstacleKind::Creature)
+            .filter_map(|o| {
+                let q = global(&o.obstacle.position);
+                let (x, y) = (q.x - here.x, q.y - here.y);
+                let d = hypotf(x, y);
+                let ahead = way.is_none_or(|(wx, wy)| x * wx + y * wy > 0.0);
+                (d < STOPPED_REACH && (q.z - here.z).abs() < 3.0 && ahead).then_some((d, o, q))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, o, q)| (o.clone(), q));
+        let (Some((o, q)), Some(t)) = (found, self.trip.as_mut()) else {
+            return;
+        };
+        t.stopped_by.retain(|(id, ..)| *id != o.obstacle.id);
+        t.stopped_by.push((o.obstacle.id, o.name.clone(), q));
+        t.turned_from.insert(o.obstacle.id.0, o);
     }
 
     /// The cells a house's barrier keeps the character out of now, replacing the last. A newly
@@ -2428,12 +2533,21 @@ impl Travel {
                 });
             }
             Some(reason) => {
+                // A walk that found no way, or got no nearer, with a creature standing where it
+                // stopped the body: that is what is in the way.
+                let creature = t.stopped_by.last().filter(|_| {
+                    let reason = reason.split(':').next().unwrap_or(reason);
+                    ["stuck", "no_route", "no_path", "too_many_replans"].contains(&reason)
+                });
+                let blocked = creature.map(|(_, name, _)| format!("{BLOCKED}: {name}"));
+                let reason = blocked.as_deref().unwrap_or(reason);
                 tracing::warn!(target: "travel", "journey {} failed: {reason}; {:?}", t.id, t.stats);
                 self.events.push(TravelEvent::Failed {
                     id: t.id,
                     reason: reason.to_owned(),
                     stats: t.stats,
                     door: t.shut_door.filter(|_| reason.starts_with(DOOR_SHUT)),
+                    creature: creature.map(|(id, name, _)| (*id, name.clone())),
                 });
             }
         }
@@ -4935,6 +5049,7 @@ impl Travel {
                     p.frame.origin,
                     self.near(p, 4.0)
                 );
+                self.stopped_by_a_creature(p, toward.as_ref());
                 if give_up {
                     self.end(out, Some(p), Some("stuck"));
                     return;
@@ -5096,6 +5211,8 @@ impl Trip {
             disabled: BTreeSet::new(),
             unwalkable: Vec::new(),
             route_dirty: None,
+            turned_from: BTreeMap::new(),
+            stopped_by: Vec::new(),
             stats: TripStats::default(),
             started: now,
             started_wall: wall,
@@ -6789,6 +6906,185 @@ mod tests {
         assert_eq!(
             travel.near(&body, 4.0),
             ["creature Scrivener of War Magic at 1.0 m"]
+        );
+    }
+
+    /// A journey between two ways, a creature standing on each 21 m from where it starts, so
+    /// that from the one's side the other is out of reach. The way east is the shorter. `gone`
+    /// says when, in seconds, the eastern creature is gone. What the journey ended with, by when,
+    /// and how often it turned away from a creature.
+    fn between_two_creatures(gone: f64) -> (Option<TravelEvent>, f64, u32) {
+        use at_a_lever_door::at;
+        // Straight there, by the places a metre apart.
+        let route = |from: f32, to: f32| NavPath {
+            waypoints: [from, to]
+                .map(|x| dereth_navigation::Waypoint {
+                    position: at(x),
+                    action: None,
+                })
+                .to_vec(),
+            legs: vec![(0..=30_u8)
+                .map(|n| at(from + (to - from) * f32::from(n) / 30.0))
+                .collect()],
+            goal_offset: 0.0,
+            cuts: Vec::new(),
+        };
+        const EAST: u32 = 1;
+        const WEST: u32 = 2;
+        let mut travel = Travel::new(StoreFiles::default());
+        travel.planning = Some(Planning::held());
+        let target = at(30.0);
+        let mut trip = Trip::new(
+            1,
+            Purpose::Go,
+            TravelTarget::Place(target),
+            TravelAllow::default(),
+            0.0,
+            0.0,
+        );
+        trip.step = Some(Step::Walk { target, last: true });
+        travel.trip = Some(trip);
+        let creature = |id: u32, x: f32| WorldObstacle {
+            obstacle: Obstacle {
+                id: ObjectId(id),
+                position: at(x),
+                setup: Arc::new(SetupGeometry::default()),
+                scale: 1.0,
+                kind: ObstacleKind::Creature,
+            },
+            name: String::from(if id == EAST { "Eviscerator" } else { "Soldier" }),
+        };
+        travel.follow_route(route(0.0, 30.0), true);
+        let (mut body, mut east) = (0.0_f32, true);
+        let mut turns = 0;
+        for tick in 1..=1200_u32 {
+            let now = f64::from(tick) * 0.25;
+            (travel.now, travel.wall) = (now, now);
+            let mut there = vec![creature(WEST, -21.0)];
+            if now < gone {
+                there.push(creature(EAST, 21.0));
+            }
+            let standing: Vec<f32> = there
+                .iter()
+                .map(|o| if o.obstacle.id.0 == EAST { 21.0 } else { -21.0 })
+                .collect();
+            // The client knows of those within 20.5 m, so of one at a time.
+            there.retain(|o| (o.obstacle.position.frame.origin.x - body).abs() < 20.5);
+            travel.set_obstacles(there, Some(&at(body)));
+            let mut out = Vec::new();
+            // Facing the way it goes.
+            let mut here = at(body);
+            dereth_primitives::frame::set_heading(&mut here.frame, if east { 90.0 } else { 270.0 });
+            travel.trip_frame(&here, true, &mut out);
+            while let Some((_, toward)) = travel.trip.as_mut().and_then(|t| t.walking.take()) {
+                // The planner's answer: the cheaper way, 30 m dearer through a creature it was
+                // told of, and none through one it was told is solid.
+                let cost = |id: u32, length: f32| match travel
+                    .obstacles_sent
+                    .iter()
+                    .find(|o| o.0 == id)
+                    .map(|o| o.1)
+                {
+                    Some(ObstacleKind::Creature) => Some(length + 30.0),
+                    Some(_) => None,
+                    None => Some(length),
+                };
+                let (e, w) = (cost(EAST, 30.0 - body), cost(WEST, 35.0 + body));
+                let way = match (e, w) {
+                    (None, None) => Err(NoPath::Unreachable),
+                    (Some(e), Some(w)) => Ok(e <= w),
+                    (e, _) => Ok(e.is_some()),
+                };
+                let answer = way.map(|to_the_east| {
+                    if to_the_east != east {
+                        turns += 1;
+                    }
+                    east = to_the_east;
+                    (route(body, if east { 30.0 } else { -30.0 }), true)
+                });
+                travel.walked(&at(body), toward, answer, 0.0, &mut out);
+            }
+            if let Some(end) = travel
+                .events
+                .iter()
+                .find(|e| matches!(e, TravelEvent::Arrived { .. } | TravelEvent::Failed { .. }))
+            {
+                return (Some(end.clone()), now, turns);
+            }
+            // The body runs on, and stops at a creature in its way.
+            let next = body + if east { 1.0 } else { -1.0 };
+            if !standing.iter().any(|c| (next - c).abs() < 1.5) {
+                body = next;
+            }
+        }
+        (None, f64::MAX, turns)
+    }
+
+    /// Behaviour: plugins.nav.a-journey-creatures-stop-says-which-and-does-not-go-back-and-forth
+    /// A creature the walk turned away from is planned round where it is seen now, though it is
+    /// farther than others are; once it is seen to run it is not.
+    #[test]
+    fn a_creature_turned_away_from_is_planned_round_where_it_is_seen_until_it_runs() {
+        use at_a_lever_door::at;
+        let creature = |x: f32| WorldObstacle {
+            obstacle: Obstacle {
+                id: ObjectId(1),
+                position: at(x),
+                setup: Arc::new(SetupGeometry::default()),
+                scale: 1.0,
+                kind: ObstacleKind::Creature,
+            },
+            name: String::from("Soldier"),
+        };
+        let mut travel = Travel::new(StoreFiles::default());
+        travel.planning = Some(Planning::held());
+        let mut trip = Trip::new(
+            1,
+            Purpose::Go,
+            TravelTarget::Place(at(40.0)),
+            TravelAllow::default(),
+            0.0,
+            0.0,
+        );
+        trip.turned_from.insert(1, creature(25.0));
+        travel.trip = Some(trip);
+        let mut seen = |now: f64, x: f32| {
+            (travel.now, travel.wall) = (now, now);
+            travel.set_obstacles(vec![creature(x)], Some(&at(0.0)));
+            travel
+                .obstacles
+                .iter()
+                .map(|o| o.obstacle.position.frame.origin.x)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(seen(1.0, 25.0), [25.0]);
+        assert_eq!(seen(2.0, 25.5), [25.5], "a step in a second");
+        assert!(seen(3.0, 31.0).is_empty(), "five metres in a second");
+    }
+
+    /// Behaviour: plugins.nav.a-journey-creatures-stop-says-which-and-does-not-go-back-and-forth
+    /// With a creature on each of two ways, out of reach of each other's, the walk doesn't go
+    /// back and forth between them: it tries each way once, finds neither lets it by, and fails
+    /// `blocked` with the creature that stopped it last. When one of them has gone, its way is
+    /// walked.
+    #[test]
+    fn a_journey_with_a_creature_on_each_way_tries_each_and_says_what_blocks_it() {
+        let (end, at, turns) = between_two_creatures(f64::MAX);
+        let Some(TravelEvent::Failed {
+            reason, creature, ..
+        }) = end
+        else {
+            panic!("the journey fails: {end:?}, {turns} turns");
+        };
+        assert_eq!(reason, "blocked: Eviscerator");
+        assert_eq!(creature, Some((ObjectId(1), String::from("Eviscerator"))));
+        assert!(turns <= 4 && at < 120.0, "{turns} turns in {at} s");
+
+        // The eastern one goes while the body is at the other, out of sight of it.
+        let (end, at, turns) = between_two_creatures(10.0);
+        assert!(
+            matches!(end, Some(TravelEvent::Arrived { .. })),
+            "{end:?} at {at} s, {turns} turns"
         );
     }
 

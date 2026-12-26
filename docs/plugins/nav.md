@@ -303,6 +303,8 @@ fails `no_path` (nothing known reaches the target), `no_target`, `no_route` (a w
 `door_shut: <door> is locked, the server says` or `door_shut: <door> did not open after 4 uses` (a
 door on the way would not open and no walk goes round it; the last `door` leg names it too, and the
 failure carries the door: see [A shut door](#a-shut-door)),
+`blocked: <creature>` (a creature stands on every way the walk found, or on the only one: see
+[A creature in the way](#a-creature-in-the-way)),
 `refused: …` (a portal on the only way refuses the character, saying why: a level it needs, a quest
 it asks, or what the server said when it refused it before), `only_by_drop: …` (only a drop the body
 would not land from unhurt, or within `max_fall_health_share`, leads on), `drop_blocked: …` (the
@@ -328,6 +330,15 @@ A journey's progress arrives as events, to the plugin whose journey it is:
   meters: a hop off a ledge, taken one way and only where nothing else reaches the target);
 - `nav.journey_learned` `{ id, kind, … }`: `portal` (`name`, `to`), `refusal` (`name`, `reason`) or
   `recall` (`recall`, `to`).
+
+### A creature in the way
+
+A journey goes round a creature standing on its way where another way is not much longer, and
+otherwise up to it, and past it where there is room. A way a creature stops the character on is left
+until the creature moves, so with one on each way both are tried and the journey ends. The failure
+says `blocked:` with the creature's name, and `p.creature` (also the `creature` of its
+`action.failed`) is `{ object, name }`: the creature that stopped the character last. A plugin that
+kills it, or waits for it to go, asks for the journey again.
 
 ### A shut door
 

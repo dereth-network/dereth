@@ -4069,6 +4069,23 @@
         "action": {
           "type": "string"
         },
+        "creature": {
+          "description": "for a journey a creature stopped (nav)",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "object": {
+              "description": "the creature",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "object",
+            "name"
+          ],
+          "type": "object"
+        },
         "door": {
           "$ref": "#/$defs/shape.door",
           "description": "for a journey a shut door stopped"

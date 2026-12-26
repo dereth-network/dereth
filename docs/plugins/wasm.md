@@ -53,7 +53,7 @@ What a Lua plugin receives through the Lua API's own dispatch arrives here as ev
 |---|---|---|
 | `task.timer` | `{ "id": <timer id> }` | the function given to `task.every`/`task.after` |
 | `command` | `{ "name", "args", "words" }` | the function given to `commands.add` |
-| `action.completed`, `action.failed` | `{ "id", "action", "value" }` / `{ "id", "action", "reason" }`, and `door` for a journey a shut door stopped | a promise settling |
+| `action.completed`, `action.failed` | `{ "id", "action", "value" }` / `{ "id", "action", "reason" }`, and `door` for a journey a shut door stopped, or `creature` for one a creature did | a promise settling |
 | `ui.clicked`, `ui.changed`, ... | as in [ui.md](ui.md) | `on("ui.clicked", ...)` |
 
 The WIT file's interface `events` has a record for each event's data, named as the event is

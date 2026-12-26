@@ -317,6 +317,8 @@ pub struct Nav {
     /// The door each failed journey could not get through, by plugin and promise: what its
     /// `action.failed` carries.
     shut_doors: std::collections::BTreeMap<(String, i64), Value>,
+    /// The creatures that stopped journeys, by plugin and promise, until their failures are told.
+    blockers: std::collections::BTreeMap<(String, i64), Value>,
 }
 
 /// The appraised property a door's lock is picked against (its resistance, as an appraisal
@@ -763,7 +765,11 @@ impl Nav {
                     }
                 }
                 TravelEvent::Failed {
-                    id, reason, door, ..
+                    id,
+                    reason,
+                    door,
+                    creature,
+                    ..
                 } => {
                     if let Some(j) = self.journey.take_if(|j| j.travel == *id) {
                         if let Some(d) = door {
@@ -771,6 +777,12 @@ impl Nav {
                                 (j.plugin.clone(), j.id),
                                 door_value(frame.world, d.object).with("why", d.why.word()),
                             );
+                        }
+                        if let Some((object, name)) = creature {
+                            let value = Value::map()
+                                .with("object", object.0)
+                                .with("name", name.as_str());
+                            self.blockers.insert((j.plugin.clone(), j.id), value);
                         }
                         settled_out.push(Settled {
                             plugin: j.plugin,
@@ -789,6 +801,12 @@ impl Nav {
     /// `action.failed` says of it.
     pub fn take_shut_door(&mut self, plugin: &str, id: i64) -> Option<Value> {
         self.shut_doors.remove(&(plugin.to_owned(), id))
+    }
+
+    /// The creature that stopped `plugin`'s failed journey `id`, once: what its `action.failed`
+    /// says of it.
+    pub fn take_blocker(&mut self, plugin: &str, id: i64) -> Option<Value> {
+        self.blockers.remove(&(plugin.to_owned(), id))
     }
 
     /// `plugin` stops movement (`nav.stop()`): its running movement fails `stopped`, and the run

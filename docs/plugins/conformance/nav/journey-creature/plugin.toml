@@ -1,0 +1,10 @@
+id = "conformance.journey-creature"
+name = "Conformance: a journey a creature stops"
+version = "0.1.0"
+api = "0.18"
+
+[permissions]
+"act.interactive" = "Travels where you ask."
+
+[capabilities]
+required = ["nav.journey"]

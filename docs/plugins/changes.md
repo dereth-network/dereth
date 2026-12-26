@@ -21,9 +21,13 @@ message that reads differently, or a limit the spec now states as hosts always k
 - `session.logout` takes a `notice`, a short text the character screen shows after the plugin's name
   ([pregame.md](pregame.md#a-notice-with-the-log-out)), on a host with the capability
   `session.notice`. Other hosts log out without it.
+- A journey creatures stop fails with `blocked: <creature>`, and its promise's `creature` says which
+  ([nav.md](nav.md#a-creature-in-the-way)).
 
 ### Changed
 
+- A journey no longer goes back and forth between two ways with a creature on each; and one a
+  creature stopped, which failed with `stuck`, `no_route` or `too_many_replans`, fails with `blocked`.
 - A `nav.jump`, or a `nav.motion` with `ms`, asked for just after a teleport waits for the character
   to be shown again, and fails with `hidden` after 30 s ([nav.md](nav.md)). It used to answer `true` with the character not having moved.
 

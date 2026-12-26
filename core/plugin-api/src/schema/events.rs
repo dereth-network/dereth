@@ -635,6 +635,7 @@ pub const EVENTS: &[EventDef] = &[
         f("action", STR, ""),
         f("reason", STR, "see [actions](actions.md#how-an-action-ends)"),
         some("door", Shape::Named(&DOOR), "for a journey a shut door stopped"),
+        some("creature", Shape::Record(&[f("object", INT, "the creature"), f("name", STR, "")]), "for a journey a creature stopped ([nav](nav.md#a-creature-in-the-way))"),
     ], ""),
     own("nav.point_reached", &[
         f("id", INT, "the move along's promise"),

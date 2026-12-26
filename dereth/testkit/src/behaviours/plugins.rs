@@ -2622,6 +2622,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "plugins.nav.a-journey-creatures-stop-says-which-and-does-not-go-back-and-forth",
+        says: "A journey with a creature standing on each of two ways tries each once and fails, \
+               saying `blocked` and which creature stopped the character last; it does not go \
+               back and forth between them, however far apart they stand. A way a creature \
+               stopped the character on is taken again once that creature has moved or gone.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-CREATURE-BLOCKS"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_journey_a_creature_stops_says_which_creature",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.nav.a-journey-needs-its-domain-and-ends-when-stopped-or-interrupted",
         says: "A journey with no gesture behind it needs the world's leave for navigation; \
                stopping ends it as stopped, and the player's own movement as interrupted.",

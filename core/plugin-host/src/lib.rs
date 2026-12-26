@@ -2924,6 +2924,10 @@ impl PluginHost {
                     if let Some(door) = self.shared.nav.take_shut_door(&s.plugin, s.id) {
                         v = v.with("door", door);
                     }
+                    // Or a creature.
+                    if let Some(creature) = self.shared.nav.take_blocker(&s.plugin, s.id) {
+                        v = v.with("creature", creature);
+                    }
                     Event::new("action.failed", v)
                 }
             };

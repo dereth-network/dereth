@@ -707,6 +707,7 @@ fn scripted_object(o: &Value, path: &Path) -> ScriptedObject {
             Some(_) => Some(crate::plugins::ScriptedDoor { locked: false }),
             None => None,
         },
+        blocks: o.get("blocks").as_bool() == Some(true),
         place: o
             .get("place")
             .get("ns")

@@ -5878,6 +5878,66 @@ end)
     }
 }
 
+/// Behaviour: plugins.samples.the-tank-maps-a-patrol-of-connected-dungeon-rooms
+#[test]
+fn a_patrol_whose_walk_a_creature_blocks_goes_on_to_the_next_waypoint() {
+    // The way to the far waypoint is through a door in a wall, off the straight line, and the walk
+    // there answers that a creature stands in it.
+    let mut package = read_package(&samples().join("tank"));
+    package
+        .files
+        .get_mut("main.lua")
+        .expect("entry")
+        .extend_from_slice(
+            br#"
+commands.add("patrol", "", function()
+    local p = game.player.position
+    local function at(x, y)
+        return { cell = p.cell, x = p.x + x, y = p.y + y, z = p.z }
+    end
+    require("walk").along = function() return false, "blocked: Guard" end
+    E.set_route_edited(true)
+    E.set_route({kind = "circular", dungeon = patrol.block(p),
+        points = {{kind = "point", position = at(60, 0)}, {kind = "point", position = at(4, 0)}}}, "Test")
+    start()
+end)
+"#,
+        );
+    let door = ScriptedObject {
+        id: 0x8000_0402,
+        name: "Door".into(),
+        obj_type: item_type::MISC,
+        place: Some(off(20.0, 9.0)),
+        door: Some(dereth_testkit::plugins::ScriptedDoor { locked: false }),
+        ..ScriptedObject::default()
+    };
+    let mut run = PluginRun::new();
+    run.host().set_world_policy(
+        dereth_plugin_host::policy_doc::parse(
+            "policy_version = 1\n[automation]\ndefault = \"allow\"\n",
+        )
+        .expect("a policy"),
+    );
+    run.load(package);
+    run.scripted_world("Tester", vec![door]);
+    let mut p = dereth_plugin_host::places::from_coords(42.2, 33.8, 0.0).expect("start");
+    p.cell.0 = (p.cell.0 & 0xFFFF_0000) | 0x0100;
+    run.place_player_at(p);
+    run.wall(off(20.0, -60.0), off(20.0, 8.0));
+    run.wall(off(20.0, 10.0), off(20.0, 60.0));
+    run.advance(0.5);
+    run.type_line("/tank set StuckTries 0");
+    run.type_line("/tank set EnableBuffing false");
+    run.type_line("/patrol");
+    run.advance(30.0);
+    let lines = run.console(TANK);
+    assert!(!logged(&run, "waypoint 1: blocked"), "{lines:#?}");
+    assert!(
+        logged(&run, "patrol: no way round to waypoint 1; skipping it"),
+        "{lines:#?}"
+    );
+}
+
 /// Behaviour: plugins.samples.the-tank-favors-melee-threats-and-wounded-monsters
 #[test]
 fn a_route_through_a_crowd_ignored_by_a_monster_rule_keeps_moving_within_budget() {

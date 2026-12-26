@@ -415,7 +415,7 @@ type ServiceCallEvent = { id: number, from: string, service: string, args: any, 
 type StatusChangedEvent = { plugin: string, key: string, value: any }
 
 -- `action.failed`
-type ActionFailedEvent = { id: number, action: string, reason: string, door: Door? }
+type ActionFailedEvent = { id: number, action: string, reason: string, door: Door?, creature: { object: number, name: string }? }
 
 -- `nav.point_reached`: a move along of this plugin's reached one of its points (nav)
 type NavPointReachedEvent = { id: number, index: number }

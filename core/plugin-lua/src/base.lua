@@ -822,7 +822,8 @@ local function dispatch(name, data)
 					p.value = p.transform(p.value)
 				end
 			else
-				p.state, p.reason, p.door = "failed", data.reason, data.door
+				p.state, p.reason = "failed", data.reason
+				p.door, p.creature = data.door, data.creature
 			end
 			for _, cb in ipairs(p.callbacks) do
 				local f = cb[1]

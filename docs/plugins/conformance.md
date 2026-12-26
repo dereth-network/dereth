@@ -84,6 +84,7 @@ value = 900                # its value in pyreals, the whole stack's; 0 when abs
 # material = 7             # its material, `workmanship` (a number) and `structure` (its uses left:
                            # a salvage bag's units, of at most 100)
 # door = "closed"          # a door: "locked", or any other word for one that opens when used
+# blocks = true            # a creature that lets nobody by: a journey past it stops at it
 # vendor = { buys = "gem", sell_rate = 1.5, buy_rate = 0.5, currency = { name = "Trade Note", wcid = 2621 } }
                            # a vendor: what it buys (item types, as `type`), what it charges and pays
                            # as a multiple of an item's value (1 when absent), and the item it takes as

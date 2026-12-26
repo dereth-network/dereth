@@ -257,6 +257,9 @@ pub struct ScriptedPlaces {
     pub closed_doors: std::collections::BTreeMap<u32, Position>,
     /// Those of them that are locked, by id: a journey that would go through one stops at it.
     pub locked_doors: std::collections::BTreeSet<u32>,
+    /// The creatures that let nobody by, by id, with their names: a journey stops at one that
+    /// stands on its only way.
+    pub blockers: std::collections::BTreeMap<u32, String>,
     /// The doors that were closed and have opened, by id. As on the desktop, a door's opening
     /// makes the body the client simulates for it ethereal and leaves the state the server
     /// described as it was: the server tells it by the door's motion alone.
@@ -984,6 +987,8 @@ pub struct ScriptedObject {
     pub worn: bool,
     /// A door: closed until it is used, then open, unless it is locked.
     pub door: Option<ScriptedDoor>,
+    /// A creature that lets nobody by.
+    pub blocks: bool,
     /// The most one stack of it holds, for an item that stacks.
     pub max_stack: Option<u16>,
     /// Its material (what it salvages into; a salvage bag's material).
@@ -3906,6 +3911,11 @@ impl PluginRun {
             .iter()
             .filter(|o| o.door.is_some_and(|d| d.locked))
             .map(|o| o.id)
+            .collect();
+        self.places.blockers = objects
+            .iter()
+            .filter(|o| o.blocks)
+            .map(|o| (o.id, o.name.clone()))
             .collect();
         self.scripted = Some(Scripted { player, objects });
         self.session.phase = SessionPhase::InWorld;

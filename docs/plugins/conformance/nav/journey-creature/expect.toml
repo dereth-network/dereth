@@ -1,0 +1,23 @@
+says = "A journey a creature stops fails with `blocked` and the creature's name, and says which creature it is."
+[case]
+profile = "nav"
+since = "0.18"
+game = "dereth"
+needs = ["input.say", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 10
+[[object]]
+id = 0x80000050
+name = "Olthoi Soldier"
+type = "creature"
+blocks = true
+place = { ns = 42.2, ew = 33.779167 }
+[[step]]
+after = 0.5
+say = "/go"
+[expect]
+status = "running"
+console = [
+	"stopped\tfalse\tblocked: Olthoi Soldier\ttrue\tOlthoi Soldier\tnil",
+]
