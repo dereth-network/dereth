@@ -1518,11 +1518,13 @@ impl Folding {
                             })
                         }
                         Some(Restored::NotChecked(why)) => {
+                            files.not_checked(names);
                             o.reports.push(why.clone());
                             own[n] = o;
                             return;
                         }
                         Some(Restored::Wrong(_)) | None => {
+                            files.not_checked(names);
                             o.reports.push(
                                 "closure not checked: the layer's month is restored, and its restore wasn't built"
                                     .into(),

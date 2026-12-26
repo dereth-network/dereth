@@ -1424,6 +1424,12 @@ impl Checker {
         Ok(Some(out))
     }
 
+    /// A layer whose world names `named` and whose files aren't checked: a record of those that a
+    /// layer above lacks is the world below's gap, and not that layer's own.
+    pub fn not_checked(&mut self, named: &Named) {
+        self.below.named = named.records.keys().copied().collect();
+    }
+
     /// The layer whose world names `named` and whose files are `iterations` (`portal`, `highres`
     /// and `cell`), or the land's where it names none and a land is given: closure, said as
     /// [`Said`] says, and its rooms held to the files below's. A snapshot's problems are its own.

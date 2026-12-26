@@ -1937,6 +1937,50 @@ fn a_record_the_world_below_named_where_no_files_were_checked_is_a_warning_not_t
     );
 }
 
+/// A host of one month builds that month's files alone. A record the months below name, and the
+/// month's files lack, is a gap from below there too, and no error of a written month's own.
+#[test]
+fn a_gap_of_a_restored_month_that_wasnt_built_is_no_error_of_the_month_above() {
+    use dereth_dat::container::PORTAL_DATFILE;
+    let dir = Scratch::new("closure-below-unbuilt");
+    let path = world(&dir.0, &drawn(), &[("1999-12-sudden-season", None)]);
+    append(&path, "\n[land]\nportal_iteration = 102\n");
+    std::fs::write(
+        dir.0.join("restore.toml"),
+        "[portal]\nbase = 5\nsteps = [{ whole = \"portal-1999-10-09\", removes = true }]\n",
+    )
+    .expect("restore.toml");
+    append(
+        &dir.0
+            .join("patches")
+            .join("1999-12-sudden-season")
+            .join("patch.toml"),
+        "status = \"written\"\nportal_iteration = 1\n",
+    );
+    let dats = dir.0.join("dats");
+    dat(
+        &dats,
+        "client_portal.dat",
+        PORTAL_DATFILE,
+        1,
+        &[0x0200_0001],
+    );
+    let checks = super::open(&path, None, &[dats]).expect("opened").check();
+    assert!(
+        checks[0]
+            .reports
+            .iter()
+            .any(|r| r.starts_with("closure not checked: the layer's month is restored")),
+        "{:?}",
+        checks[0].reports
+    );
+    assert!(checks[1].errors().is_empty(), "{:?}", checks[1].errors());
+    assert_eq!(
+        checks[1].warnings,
+        ["portal 0x06000001: in no portal file of iteration 1 (named by weenie 10 did.Icon); named below, where no files were checked for it"]
+    );
+}
+
 /// A cell file in `dir` at `iteration` holding `records`; whole, with the land of every landblock
 /// besides, or partial.
 fn cell_file(dir: &Path, iteration: u32, whole: bool, mut records: Vec<(u32, Vec<u8>)>) {
