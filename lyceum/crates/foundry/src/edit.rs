@@ -388,8 +388,11 @@ pub struct Spawn {
     pub cell: u32,
     /// Landblock meters and rotation.
     pub frame: Frame,
-    /// The setup the weenie is drawn with, when the session knows it.
+    /// The weenie's setup, when the session knows it.
     pub setup: Option<DataId>,
+    /// The model it is drawn, clicked and outlined as: its setup, or the stand-in for it at its
+    /// class's size and in its clothing ([`crate::looks`]).
+    pub drawn: Option<DataId>,
     /// The line of `file` its values start on.
     pub line: usize,
     /// Whether it is one of the server's own the packs leave as it is: `file` is then the
@@ -583,6 +586,8 @@ pub struct Session {
     /// by symbol: read the first time it is wanted after a change.
     pack_class_facts: std::cell::OnceCell<BTreeMap<u32, sql_ids::WeenieFacts>>,
     pack_weenie_facts: std::cell::OnceCell<BTreeMap<String, sql_ids::WeenieFacts>>,
+    /// What each weenie's spawns are drawn as.
+    pub(crate) drawing: std::cell::RefCell<crate::looks::Drawing>,
     /// The player's Asheron's Call 2 install, when given: AC2's dungeon kits are made from it.
     ac2: Option<dereth_ac2_convert::source::Ac2>,
 }
@@ -1612,6 +1617,7 @@ impl Session {
             ac2_voxels: std::cell::RefCell::default(),
             pack_class_facts: std::cell::OnceCell::new(),
             pack_weenie_facts: std::cell::OnceCell::new(),
+            drawing: std::cell::RefCell::default(),
             record_checks: std::cell::RefCell::default(),
             scenery: std::cell::OnceCell::new(),
             ac2,
@@ -1955,6 +1961,7 @@ impl Session {
         self.retail_uses.extend(content.uses);
         self.retail_body_parts.extend(content.body_parts);
         self.retail_quest_uses.extend(content.quest_uses);
+        self.drawing.get_mut().changed();
     }
 
     /// The typical row of body part `key` among the server's weenies, every column but its own
@@ -2447,17 +2454,23 @@ impl Session {
     }
 
     /// [`Self::pack_classes`], read once for each change of the packs' SQL.
-    fn pack_class_facts(&self) -> &BTreeMap<u32, sql_ids::WeenieFacts> {
+    pub(crate) fn pack_class_facts(&self) -> &BTreeMap<u32, sql_ids::WeenieFacts> {
         self.pack_class_facts
             .get_or_init(|| self.read_pack_classes())
+    }
+
+    /// What the server's own SQL says of class `c`.
+    pub(crate) fn server_facts(&self, c: u32) -> Option<&sql_ids::WeenieFacts> {
+        self.retail.get(&c)
     }
 
     fn read_pack_classes(&self) -> BTreeMap<u32, sql_ids::WeenieFacts> {
         let mut out = BTreeMap::new();
         for p in &self.packs {
             for f in &p.sql {
-                for (w, x) in sql_ids::weenie_facts(&f.text) {
+                for (w, mut x) in sql_ids::weenie_facts(&f.text) {
                     if let Some(c) = sql_ids::number(&w) {
+                        crate::looks::in_pack(&mut x, &p.name);
                         out.insert(c, x);
                     }
                 }
@@ -2683,20 +2696,27 @@ impl Session {
     /// What the packs' own weenies are, by symbol (`pack:name`), as their SQL says.
     #[must_use]
     pub fn pack_weenies(&self) -> BTreeMap<String, sql_ids::WeenieFacts> {
+        self.pack_weenie_facts().clone()
+    }
+
+    /// [`Self::pack_weenies`], read once for each change of the packs' SQL.
+    pub(crate) fn pack_weenie_facts(&self) -> &BTreeMap<String, sql_ids::WeenieFacts> {
         self.pack_weenie_facts
             .get_or_init(|| self.read_pack_weenies())
-            .clone()
     }
 
     fn read_pack_weenies(&self) -> BTreeMap<String, sql_ids::WeenieFacts> {
         let mut out: BTreeMap<String, sql_ids::WeenieFacts> = BTreeMap::new();
         for p in &self.packs {
             for f in &p.sql {
-                for (w, x) in sql_ids::weenie_facts(&f.text) {
+                for (w, mut x) in sql_ids::weenie_facts(&f.text) {
                     let Some(sym) = token_symbol(&p.name, &w) else {
                         continue;
                     };
+                    crate::looks::in_pack(&mut x, &p.name);
                     let e = out.entry(sym).or_default();
+                    crate::looks::merge(e, x.look.take());
+                    e.clothing_base = x.clothing_base.or(e.clothing_base);
                     e.name = x.name.or(e.name.take());
                     e.setup = x.setup.or(e.setup);
                     e.icon = x.icon.or(e.icon);
@@ -2741,7 +2761,11 @@ impl Session {
         let mut out: BTreeMap<u32, Vec<sql_ids::WeenieFacts>> = BTreeMap::new();
         let mut add = |f: &sql_ids::WeenieFacts| {
             if let (Some(setup), Some(_)) = (f.setup, &f.name) {
-                out.entry(setup).or_default().push(f.clone());
+                // Two that differ in their looks alone are one to who reads these.
+                out.entry(setup).or_default().push(sql_ids::WeenieFacts {
+                    look: None,
+                    ..f.clone()
+                });
             }
         };
         for f in self.retail.values() {
@@ -3469,16 +3493,30 @@ impl Session {
                 }
             }
         }
+        // Each weenie's setup and what it is drawn as, looked up once for all its spawns.
+        type Model = (Option<u32>, Option<DataId>);
+        let mut models: std::collections::HashMap<(usize, &str), Model> =
+            std::collections::HashMap::new();
+        let model = |pack: &str, w: &str| -> Model {
+            let (setup, weenie) = match token_symbol(pack, w) {
+                Some(sym) => (setups.get(&sym).copied(), Some(Weenie::Symbol(sym))),
+                None => {
+                    let c = sql_ids::number(w);
+                    let setup = c.and_then(|c| self.class_setup(classes, c));
+                    (setup, c.map(Weenie::Class))
+                }
+            };
+            let drawn = weenie.filter(|_| setup.is_some());
+            let drawn = drawn.and_then(|w| self.drawn(&w));
+            (setup, drawn.or(setup.map(DataId)))
+        };
         let mut out = Vec::new();
         for (pi, p) in self.packs.iter().enumerate() {
             for f in &p.sql {
                 for i in f.instances() {
-                    let setup = match token_symbol(&p.name, &i.weenie) {
-                        Some(sym) => setups.get(&sym).copied(),
-                        None => {
-                            sql_ids::number(&i.weenie).and_then(|c| self.class_setup(classes, c))
-                        }
-                    };
+                    let (setup, drawn) = *models
+                        .entry((pi, &i.weenie))
+                        .or_insert_with(|| model(&p.name, &i.weenie));
                     let [w, x, y, z] = i.angles;
                     // A pack's cell, named by its symbol: the number the lockfile gave it.
                     let cell = i
@@ -3503,6 +3541,7 @@ impl Session {
                             Quat::new(w, x, y, z),
                         ),
                         setup: setup.map(DataId),
+                        drawn,
                         line: i.line,
                         server: false,
                     });
@@ -3554,6 +3593,9 @@ impl Session {
         self.server_reads.set(self.server_reads.get() + 1);
         let g = sql_ids::number(&i.guid).filter(|g| !taken.contains(g))?;
         let [w, x, y, z] = i.angles;
+        let class = sql_ids::number(&i.weenie);
+        let setup = class.and_then(|c| self.class_setup(classes, c));
+        let drawn = class.filter(|_| setup.is_some());
         Some(Spawn {
             pack: self.target,
             file: self.override_file(lb),
@@ -3564,9 +3606,10 @@ impl Session {
                 Vec3::new(i.origin[0], i.origin[1], i.origin[2]),
                 Quat::new(w, x, y, z),
             ),
-            setup: sql_ids::number(&i.weenie)
-                .and_then(|c| self.class_setup(classes, c))
-                .map(DataId),
+            setup: setup.map(DataId),
+            drawn: drawn
+                .and_then(|c| self.drawn(&Weenie::Class(c)))
+                .or(setup.map(DataId)),
             line: 0,
             server: true,
         })
@@ -3846,6 +3889,7 @@ impl Session {
         self.retail_body_parts.clear();
         self.retail_quest_uses.clear();
         self.link_table = std::cell::OnceCell::new();
+        self.drawing.get_mut().changed();
     }
 
     /// What the pack's files hold, gathered again the next time it is wanted.
@@ -3855,6 +3899,7 @@ impl Session {
         self.link_table = std::cell::OnceCell::new();
         self.pack_class_facts = std::cell::OnceCell::new();
         self.pack_weenie_facts = std::cell::OnceCell::new();
+        self.drawing.get_mut().changed();
     }
 
     /// The SQL the world serves filled anew from the packs' files.
@@ -3920,6 +3965,7 @@ impl Session {
         for (class, facts) in content.weenies {
             self.retail.entry(class).or_insert(facts);
         }
+        self.drawing.get_mut().changed();
     }
 
     /// Whether class `class` is a weenie the repository's layer being edited makes: its file is
@@ -4159,6 +4205,7 @@ impl Session {
         {
             self.invalidate();
         }
+        self.drawing.get_mut().changed();
         for (path, text) in texts {
             self.sources.put(&DiskStore, path, text.clone());
             if self.is_rows(path) {
@@ -7194,14 +7241,15 @@ impl Session {
     /// The overlay the editor draws: the compiled world, with every spawn whose setup the
     /// session knows stood where it will stand: outdoors in its landblock's statics record, in a
     /// building's or a dungeon's cell among that cell's statics, which the client draws with the
-    /// cell. Never a build's: a build places no spawn in the files.
+    /// cell; and the models that stand in for a spawn's setup at its size and in its clothing.
+    /// Never a build's: a build places no spawn in the files.
     #[must_use]
     pub fn scratch_records(&self) -> Records {
         self.scratch_records_in(None)
     }
 
     /// [`Self::scratch_records`] of the landblocks `only`: each one's terrain and statics records
-    /// the scratch overlay holds. Every record when `None`.
+    /// the scratch overlay holds, and every stand-in it does. Every record when `None`.
     #[must_use]
     pub fn scratch_records_in(&self, only: Option<&BTreeSet<u16>>) -> Records {
         let mut records = match only {
@@ -7222,13 +7270,15 @@ impl Session {
         };
         let mut by_block: BTreeMap<u16, Vec<ObjectEntry>> = BTreeMap::new();
         let mut by_cell: BTreeMap<u32, Vec<ObjectEntry>> = BTreeMap::new();
+        let mut models: BTreeSet<DataId> = BTreeSet::new();
         for s in self.spawns() {
+            models.extend(s.drawn.filter(|_| s.drawn != s.setup));
             if only.is_some_and(|o| !o.contains(&s.landblock())) {
                 continue;
             }
-            if let Some(setup) = s.setup {
+            if let Some(model) = s.drawn {
                 let o = ObjectEntry {
-                    id: setup,
+                    id: model,
                     frame: s.frame,
                 };
                 if s.cell & 0xFFFF >= u32::from(crate::cells::FIRST_CELL) {
@@ -7238,6 +7288,7 @@ impl Session {
                 }
             }
         }
+        self.put_stand_ins(&models, &mut records);
         for (id, extra) in by_cell {
             let version = records
                 .get(&ModernDat::Cell)
@@ -7344,18 +7395,28 @@ impl Session {
         records
     }
 
-    /// Write the scratch overlay ([`Self::scratch_records`]) into `dir`, made fresh.
+    /// Write the scratch overlay ([`Self::scratch_records`]) into `dir`, made fresh. Answers the
+    /// stand-ins in it.
     ///
     /// # Errors
     /// The writer's errors.
-    pub fn write_scratch(&self, dir: &Path) -> Result<(), Error> {
+    pub fn write_scratch(&self, dir: &Path) -> Result<BTreeSet<u32>, Error> {
+        let records = self.scratch_records();
         compile::write_records(
-            &self.scratch_records(),
+            &records,
             &self.compiled.tombstones,
             &self.base,
             &self.world.key,
             dir,
-        )
+        )?;
+        let compiled = self.compiled.records.get(&ModernDat::Portal);
+        Ok(records
+            .get(&ModernDat::Portal)
+            .into_iter()
+            .flat_map(BTreeMap::keys)
+            .filter(|id| compiled.is_none_or(|c| !c.contains_key(id)))
+            .copied()
+            .collect())
     }
 
     /// The checks over the compiled world, as a build runs them, with the overlay in `dir` (a

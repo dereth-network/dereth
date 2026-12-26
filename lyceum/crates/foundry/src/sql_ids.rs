@@ -1306,6 +1306,8 @@ pub struct WeenieFacts {
     /// The quests its emotes ask whether a player has (or has solved some number of times), as
     /// the actions name them.
     pub tests_quests: Vec<String>,
+    /// Its size and what it is dressed by, beyond the fields above.
+    pub look: Option<std::sync::Arc<crate::looks::LookFacts>>,
 }
 
 /// The emote actions that ask after a quest of the player's: whether it has it, how many times
@@ -1366,7 +1368,7 @@ pub const WIELD_PROPERTIES: [u32; 12] =
     [158, 159, 160, 270, 271, 272, 273, 274, 275, 276, 277, 278];
 
 /// A bool property's value as written: `0`, `false` and a dump's zero bit are false.
-fn truth(v: &str) -> bool {
+pub(crate) fn truth(v: &str) -> bool {
     let v = v.trim();
     !(v == "0" || v.eq_ignore_ascii_case("false") || v == "'\\0'" || v == "'\0'" || v == "b'0'")
 }
@@ -1396,10 +1398,18 @@ fn fact(out: &mut BTreeMap<String, WeenieFacts>, row: &Row<'_>) {
             | "weenie_properties_float"
             | "weenie_properties_int64"
             | "weenie_properties_position" => "object_Id",
+            // Rows of a weenie's look alone say nothing of a weenie not met yet.
+            t if crate::looks::TABLES.contains(&t) => {
+                if let Some(e) = row.get("object_Id").and_then(|w| out.get_mut(w)) {
+                    crate::looks::fact(e, row);
+                }
+                return;
+            }
             _ => return,
         };
         let Some(w) = row.get(key) else { return };
         let e = out.entry(w.to_owned()).or_default();
+        crate::looks::fact(e, row);
         let ty = row.get("type").and_then(number);
         let value = row.get("value");
         match (row.table, ty) {
@@ -1461,7 +1471,7 @@ fn fact(out: &mut BTreeMap<String, WeenieFacts>, row: &Row<'_>) {
 
 /// A quoted SQL string's text: the quotes taken off, `\'`, `''` and `\\` read as the one
 /// character.
-fn unquote_string(v: &str) -> String {
+pub(crate) fn unquote_string(v: &str) -> String {
     let v = v.trim();
     if v.eq_ignore_ascii_case("NULL") {
         return String::new();

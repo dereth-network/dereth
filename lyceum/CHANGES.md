@@ -13,6 +13,7 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 ## Unreleased
 
 - Published world maps are sharper, and show the buildings.
+- The World view draws and clicks every placement at its class's size and in its clothing.
 
 ## 0.3.9 (2026-12-24)
 

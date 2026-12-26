@@ -204,6 +204,7 @@ impl Default for BakeCache {
             // `FULL_RES`; `Render.EnvironmentTextureDetail`'s registered default is 1,
             // which `max(v,1)-1` also makes `FULL_RES`, so the two agree on a fresh install.
             image_scale: dereth_render::texture::ImageScale::FullRes,
+            dressed: Arc::default(),
             pending_surfaces: 0,
             surface_detail: None,
             room_light: None,
@@ -375,12 +376,16 @@ impl BakeCache {
         // `image_scale` is at the moment
         // the device texture is created, and `built` is what actually went to the device.
         let mut built = None;
-        // A picture a bake off the frame decoded at this detail and scale, for a surface with no
-        // appearance of its own.
+        // The picture a bake off the frame decoded at this detail and scale.
         let prefetched = key
             .surface
-            .filter(|_| key.appearance == SurfaceAppearance::default())
-            .and_then(|s| self.prefetched.get(&s))
+            .filter(|_| !self.prefetched.is_empty())
+            .and_then(|surface| {
+                self.prefetched.get(&PictureKey {
+                    surface,
+                    appearance: key.appearance.clone(),
+                })
+            })
             .filter(|p| p.made_at == (self.environment_texture_detail, self.image_scale))
             .cloned();
         self.prefetched_used += u64::from(prefetched.is_some());
@@ -614,6 +619,21 @@ impl BakeCache {
             _ => None,
         };
         SurfaceAppearance { texture, palette }
+    }
+
+    /// The pictures resolved already, which a bake off the frame needs not decode: every
+    /// surface's own, and those of the models a tool dresses, where there are any.
+    pub(super) fn pictures_known(&self) -> HashSet<PictureKey> {
+        self.surfaces
+            .keys()
+            .filter(|k| !self.dressed.is_empty() || k.appearance == SurfaceAppearance::default())
+            .filter_map(|k| {
+                Some(PictureKey {
+                    surface: k.surface?,
+                    appearance: k.appearance.clone(),
+                })
+            })
+            .collect()
     }
 
     /// The mip chain resolving `group`'s surface (with `overrides`) would make in its upload, as a
@@ -1205,8 +1225,8 @@ impl SceneDraw {
         (asked, from, pictures, rooms, light, knobs): bake_worker::RoomsAheadMade,
     ) {
         self.rooms_ahead_answered = self.rooms_ahead_answered.max(asked);
-        for (surface, t) in pictures {
-            self.ahead_pictures.insert(surface, Arc::new(t));
+        for (picture, t) in pictures {
+            self.ahead_pictures.insert(picture, Arc::new(t));
         }
         land.offer_rooms_ahead(
             rooms
@@ -1295,15 +1315,8 @@ impl SceneDraw {
             lod_object_guard: self.cfg.lod_object_guard,
         };
         let from = self.bake_from(store, knobs);
-        let known: HashSet<DataId> = self
-            .land
-            .bake
-            .surfaces
-            .keys()
-            .filter(|k| k.appearance == SurfaceAppearance::default())
-            .filter_map(|k| k.surface)
-            .chain(self.ahead_pictures.keys().copied())
-            .collect();
+        let mut known = self.land.bake.pictures_known();
+        known.extend(self.ahead_pictures.keys().cloned());
         if let Some(worker) = self.land.rooms_ahead.as_ref() {
             let block = cell.landblock().0;
             self.stats.rooms_asked_ahead += 1;
@@ -1481,11 +1494,14 @@ impl SceneDraw {
         self.land.chains_kept = ready.is_some();
         self.land.bake.prefetched.clear();
         if ready.is_some() {
-            for (surface, t) in &self.ahead_pictures {
+            for (picture, t) in &self.ahead_pictures {
                 if let Some((key, chain)) = &t.chain {
                     self.land.mip_worker.offer(*key, Arc::clone(chain));
                 }
-                self.land.bake.prefetched.insert(*surface, Arc::clone(t));
+                self.land
+                    .bake
+                    .prefetched
+                    .insert(picture.clone(), Arc::clone(t));
             }
         }
         let (mut emitters, mut restrictions) = (Vec::new(), Vec::new());

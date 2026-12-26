@@ -1700,7 +1700,7 @@ pub struct SceneDraw {
     /// Rooms made ahead and made ready to draw, a few a frame, not yet taken in.
     ready_draws: baking::KeptDraws,
     /// The pictures the rooms made ahead draw with, made with them.
-    ahead_pictures: HashMap<DataId, Arc<PrefetchedTexture>>,
+    ahead_pictures: HashMap<PictureKey, Arc<PrefetchedTexture>>,
     /// The last ask the rooms-ahead thread has answered.
     rooms_ahead_answered: u64,
     /// What the scene's own parts of the last frame took on the processor.
@@ -3142,6 +3142,11 @@ struct GroundChoice {
     drawn: u32,
 }
 
+/// What models drawn as fixed objects wear, by model: each of its parts' texture swaps and
+/// palette, `None` for a part that keeps its own. A tool that stands a world's creatures in its
+/// landblocks gives it ([`SceneDraw::dress_models`]); a client's is empty.
+pub type DressedModels = HashMap<DataId, Arc<[Option<dereth_animation::parts::SurfaceOverrides>]>>;
+
 /// The three memos an [`ObjectBaker`] would otherwise hold for the length of one bake, kept for
 /// the length of the session because a block can enter the window at any time.
 pub(crate) struct BakeCache {
@@ -3235,6 +3240,8 @@ pub(crate) struct BakeCache {
     /// resulting value: the value the *live* preference holds, re-read by
     /// [`WorldScene::update_from_preferences`] on every frame the option moves.
     pub(crate) image_scale: dereth_render::texture::ImageScale,
+    /// What the fixed objects' models wear, which each of their parts is baked in.
+    pub(crate) dressed: Arc<DressedModels>,
     /// How many surface resolves were left pending on the mip worker, ever. A bake compares it
     /// before and after to learn whether it has to be taken again.
     pub(crate) pending_surfaces: u64,
@@ -3259,8 +3266,8 @@ pub(crate) struct BakeCache {
     /// The pictures of the surfaces a bake off the frame decoded, by surface, while the frame
     /// finishes that bake: a surface resolved then takes its picture from here instead of
     /// decoding it. Empty at any other time.
-    // ORDER-OK: looked up by surface only.
-    pub(crate) prefetched: HashMap<DataId, Arc<PrefetchedTexture>>,
+    // ORDER-OK: looked up by picture only.
+    pub(crate) prefetched: HashMap<PictureKey, Arc<PrefetchedTexture>>,
     /// While the remaster draws the world: the one texel every textured surface this cache
     /// resolves takes in place of its picture, which is then neither decoded nor uploaded.
     /// `None` while the scene draws the world itself.
@@ -3409,6 +3416,23 @@ pub(crate) struct SurfaceAppearance {
     /// The shift palette, as the recipe that builds it. `None` leaves the `RenderSurface`'s own
     /// `default_palette_id` in place.
     pub(crate) palette: Option<PaletteComposition>,
+}
+
+/// A picture a surface draws with: its own, or its own under what the model wears.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct PictureKey {
+    pub(crate) surface: DataId,
+    pub(crate) appearance: SurfaceAppearance,
+}
+
+impl From<DataId> for PictureKey {
+    /// `surface`'s own picture.
+    fn from(surface: DataId) -> Self {
+        Self {
+            surface,
+            appearance: SurfaceAppearance::default(),
+        }
+    }
 }
 
 /// A shift palette as modified-palette construction plus the build:
@@ -3630,6 +3654,8 @@ struct ObjectBaker<'a> {
     parts: Option<Vec<CellStaticPart>>,
     /// The index among the cell's statics of the object being placed.
     object: u32,
+    /// What the part being placed wears ([`BakeCache::dressed`]).
+    wears: Option<dereth_animation::parts::SurfaceOverrides>,
     /// Bounding spheres worked out ahead of [`Self::finish`], by surface.
     // ORDER-OK: looked up by key only.
     spheres: HashMap<BatchKey, (Vec3, f32)>,
@@ -3685,6 +3711,7 @@ impl<'a> ObjectBaker<'a> {
             instances: 0,
             parts: None,
             object: 0,
+            wears: None,
             spheres: HashMap::new(),
             #[cfg(feature = "remaster")]
             placed: Vec::new(),
@@ -3740,7 +3767,9 @@ impl<'a> ObjectBaker<'a> {
             .or_insert_with(|| resolve_parts(store, obj_id))
             .clone();
         let s = Vec3::new(scale, scale, scale);
+        let dress = self.cache.dressed.get(&obj_id).cloned();
         for (index, part) in parts.into_iter().enumerate() {
+            self.wears = dress.as_ref().and_then(|d| d.get(index)?.clone());
             // The part draw guard `if (gfxobj[deg_level] != NULL)`.
             // A baked mesh stands for the near band, and at `d = 0` eleven of the retail
             // dat's degrade records select their `FLT_MAX` terminator, whose `gfxobj_id` is 0:
@@ -3961,13 +3990,23 @@ impl<'a> ObjectBaker<'a> {
                 })
             });
             // Scenery, buildings and statics carry no object-description overrides; block
-            // initialization makes them straight from the dat.
+            // initialization makes them straight from the dat. Only a tool's models wear any.
+            let appearance = if self.wears.is_some() {
+                let textures = TextureStore::with_environment_texture_detail(
+                    store,
+                    self.cache.environment_texture_detail,
+                );
+                self.cache
+                    .appearance_for(store, &textures, g.surface, self.wears.as_ref())
+            } else {
+                SurfaceAppearance::default()
+            };
             let key = BatchKey {
                 material: GroupKey {
                     surface: g.surface,
                     two_sided: g.two_sided,
                     tiled: g.tiled,
-                    appearance: SurfaceAppearance::default(),
+                    appearance,
                 },
                 building_pass,
                 instance: blends.then_some(self.instances),
@@ -4227,18 +4266,14 @@ impl BakerAssembly {
         }
     }
 
-    /// The surfaces whose pictures [`ObjectBaker::finish`] resolves, with no appearance of
-    /// their own: the surface records, each once.
-    pub(super) fn surfaces(&self) -> Vec<DataId> {
-        let mut out: Vec<DataId> = self
-            .order
-            .iter()
-            .filter(|k| k.material.appearance == SurfaceAppearance::default())
-            .filter_map(|k| k.material.surface)
-            .collect();
-        out.sort_unstable_by_key(|id| id.0);
-        out.dedup();
-        out
+    /// The pictures [`ObjectBaker::finish`] resolves its surfaces to.
+    pub(super) fn pictures(&self) -> impl Iterator<Item = PictureKey> + '_ {
+        self.order.iter().filter_map(|k| {
+            Some(PictureKey {
+                surface: k.material.surface?,
+                appearance: k.material.appearance.clone(),
+            })
+        })
     }
 }
 

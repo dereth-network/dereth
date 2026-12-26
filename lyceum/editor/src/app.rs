@@ -1132,13 +1132,7 @@ impl EditorApp {
                     .next()
             })
             .unwrap_or(cfg.landblock);
-        let scratch_root = session.world().out.join(".editor");
-        let _ = std::fs::remove_dir_all(&scratch_root);
-        let (scratch, first) =
-            Scratch::create(&scratch_root, &session).map_err(|e| e.to_string())?;
-        let first = first.dir;
         cfg.landblock = landblock;
-        cfg.overlay_dat_dir = Some(first.clone());
         cfg.width = args.size.0;
         cfg.height = args.size.1;
         // The files as the player has them; the runtime lays the overlay over them, and again
@@ -1152,6 +1146,13 @@ impl EditorApp {
             dereth_client_runtime::assets::open_store(&base_cfg).map_err(|e| e.cause.clone())?,
         );
         let base_store = imported_store(&base, &session.world().imports);
+        session.draw_from(Arc::clone(&base_store));
+        let scratch_root = session.world().out.join(".editor");
+        let _ = std::fs::remove_dir_all(&scratch_root);
+        let (scratch, first) =
+            Scratch::create(&scratch_root, &session).map_err(|e| e.to_string())?;
+        let first = first.dir;
+        cfg.overlay_dat_dir = Some(first.clone());
         let mut shell = EditorShell::default();
         let events = std::rc::Rc::clone(&shell.events);
         let headless = cfg.headless;
@@ -1188,6 +1189,9 @@ impl EditorApp {
             options.set(option::DISABLE_MOST_WEATHER_EFFECTS, true);
             // The body runs, as a character does by default; Shift walks it.
             options.set(option::TOGGLE_RUN, true);
+        }
+        if let Some(r) = core.present.as_any_mut().downcast_mut::<Renderer>() {
+            r.dress_models(session.worn_by_models());
         }
         let scene = core.cfg.scene_config();
         core.load_static_scene(scene).map_err(|e| e.to_string())?;
@@ -1784,12 +1788,12 @@ impl EditorApp {
         })
     }
 
-    /// Each spawn's landblock and the setup it is drawn with, by its file and guid.
+    /// Each spawn's landblock and the model it is drawn as, by its file and guid.
     fn spawn_looks(&self) -> Looks {
         self.session
             .spawns()
             .into_iter()
-            .map(|s| ((s.file.clone(), s.guid.clone()), (s.landblock(), s.setup)))
+            .map(|s| ((s.file.clone(), s.guid.clone()), (s.landblock(), s.drawn)))
             .collect()
     }
 
@@ -1998,6 +2002,7 @@ impl EditorApp {
             present.as_any_mut().downcast_mut::<Renderer>(),
             world.as_mut(),
         ) {
+            r.dress_models(self.session.worn_by_models());
             if let Some(draw) = r.world_mut() {
                 self.stats.blocks_reread += draw.reread_blocks(ws, &blocks) as u64;
             }
@@ -3731,7 +3736,7 @@ impl EditorApp {
                     Selection::Building { landblock, index } => {
                         self.session.statics(*landblock)?.buildings.get(*index)?.id
                     }
-                    Selection::Spawn { .. } => self.selected_spawn_of(sel)?.setup?,
+                    Selection::Spawn { .. } => self.selected_spawn_of(sel)?.drawn?,
                     _ => return None,
                 };
                 Some((lb, model, self.shown_frame(sel, *start)))

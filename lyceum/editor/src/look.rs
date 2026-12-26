@@ -6,17 +6,14 @@
 //! create list always wields. The description that gives is the one the client draws, so the
 //! preview applies it exactly as the client applies a server's.
 
-use std::cell::{OnceCell, RefCell};
-use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::collections::BTreeMap;
 
 use dereth_assets::motion::ClothingTable;
-use dereth_assets::tables::CharGen;
 use dereth_assets::Decode;
 use dereth_dat::{DbType, RetailDatStore};
-use dereth_primitives::DataId;
 use dereth_rules::appearance::{self, Look, LookFiles, OwnChanges, Properties, Wield};
 use lyceum_foundry::content::{self, PropertyKind, SqlDoc};
+pub use lyceum_foundry::looks::DatFiles;
 use lyceum_foundry::sql_ids::number;
 
 /// The create list's table.
@@ -172,121 +169,6 @@ pub fn wields_of(
     (out, unknown)
 }
 
-/// A clothing table read, and the color scheme its file lists first.
-type Table = Option<(Arc<ClothingTable>, Option<u32>)>;
-
-/// The data files a look is read from: `store`'s clothing tables, palette sets, setups and
-/// character creation table, each read once.
-pub struct DatFiles {
-    store: Arc<RetailDatStore>,
-    tables: RefCell<HashMap<u32, Table>>,
-    sets: RefCell<HashMap<u32, Vec<u32>>>,
-    setups: RefCell<HashMap<u32, Vec<u32>>>,
-    palettes: RefCell<HashMap<u32, Option<Arc<Vec<u32>>>>>,
-    char_gen: OnceCell<Option<CharGen>>,
-}
-
-impl std::fmt::Debug for DatFiles {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DatFiles")
-            .field("tables", &self.tables.borrow().len())
-            .finish_non_exhaustive()
-    }
-}
-
-/// Record `id` of `store`, decoded in its files' layout.
-fn read<T: Decode>(store: &RetailDatStore, kind: DbType, id: u32) -> Option<(T, Vec<u8>)> {
-    let bytes = store.read_typed(kind, DataId(id)).ok()?;
-    let v = T::decode_payload_in(store.era_of(DataId(id)), DataId(id), &bytes).ok()?;
-    Some((v, bytes))
-}
-
-impl DatFiles {
-    #[must_use]
-    pub fn new(store: Arc<RetailDatStore>) -> Self {
-        Self {
-            store,
-            tables: RefCell::default(),
-            sets: RefCell::default(),
-            setups: RefCell::default(),
-            palettes: RefCell::default(),
-            char_gen: OnceCell::new(),
-        }
-    }
-
-    /// The files read.
-    #[must_use]
-    pub fn store(&self) -> &Arc<RetailDatStore> {
-        &self.store
-    }
-
-    fn table(&self, id: u32) -> Table {
-        if let Some(t) = self.tables.borrow().get(&id) {
-            return t.clone();
-        }
-        let t = read::<ClothingTable>(&self.store, DbType::Clothing, id).map(|(t, bytes)| {
-            let first =
-                ClothingTable::palette_template_order(&bytes).and_then(|o| o.first().copied());
-            (Arc::new(t), first)
-        });
-        self.tables.borrow_mut().insert(id, t.clone());
-        t
-    }
-
-    /// Palette `id`'s colors, each `0xAARRGGBB`; `None` for one the files do not have.
-    #[must_use]
-    pub fn palette(&self, id: u32) -> Option<Arc<Vec<u32>>> {
-        if let Some(p) = self.palettes.borrow().get(&id) {
-            return p.clone();
-        }
-        let p = read::<dereth_assets::material::Palette>(&self.store, DbType::Palette, id)
-            .map(|(p, _)| Arc::new(p.colors_argb));
-        self.palettes.borrow_mut().insert(id, p.clone());
-        p
-    }
-}
-
-impl LookFiles for DatFiles {
-    fn clothing(&self, id: u32) -> Option<Arc<ClothingTable>> {
-        self.table(id).map(|(t, _)| t)
-    }
-
-    fn first_palette_template(&self, id: u32) -> Option<u32> {
-        self.table(id).and_then(|(_, f)| f)
-    }
-
-    fn palette_set(&self, id: u32) -> Vec<u32> {
-        if let Some(s) = self.sets.borrow().get(&id) {
-            return s.clone();
-        }
-        let s: Vec<u32> =
-            read::<dereth_assets::material::PaletteSet>(&self.store, DbType::PalSet, id)
-                .map(|(s, _)| s.palette_ids.iter().map(|p| p.0).collect())
-                .unwrap_or_default();
-        self.sets.borrow_mut().insert(id, s.clone());
-        s
-    }
-
-    fn setup_parts(&self, id: u32) -> Vec<u32> {
-        if let Some(s) = self.setups.borrow().get(&id) {
-            return s.clone();
-        }
-        let s: Vec<u32> = read::<dereth_assets::Setup>(&self.store, DbType::Setup, id)
-            .map(|(s, _)| s.parts.iter().map(|p| p.0).collect())
-            .unwrap_or_default();
-        self.setups.borrow_mut().insert(id, s.clone());
-        s
-    }
-
-    fn char_gen(&self) -> Option<&CharGen> {
-        self.char_gen
-            .get_or_init(|| {
-                read::<CharGen>(&self.store, DbType::CharGen, 0x0E00_0002).map(|(c, _)| c)
-            })
-            .as_ref()
-    }
-}
-
 /// The colors color scheme `key` of clothing table `table` gives at `shade`: one for each of its
 /// palette changes, `[r, g, b]`. A range holds a ramp from dark to light, of which the cloth
 /// mostly shows the lighter part, so each is the mean of the lighter half of its ranges' colors.
@@ -349,7 +231,11 @@ impl ClothingIndex {
     pub fn read(store: &RetailDatStore) -> Self {
         let mut by_setup: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         for id in store.ids_of(DbType::Clothing) {
-            let Some((t, _)) = read::<ClothingTable>(store, DbType::Clothing, id.0) else {
+            let Some(t) = store
+                .read_typed(DbType::Clothing, id)
+                .ok()
+                .and_then(|b| ClothingTable::decode_payload_in(store.era_of(id), id, &b).ok())
+            else {
                 continue;
             };
             for setup in t.clothing_bases.keys() {

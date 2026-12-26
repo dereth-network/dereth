@@ -6,6 +6,7 @@ mod edit;
 mod fit;
 mod heightmap;
 mod links;
+mod looks;
 mod loot;
 mod map;
 mod mirror;

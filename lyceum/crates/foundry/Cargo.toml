@@ -36,6 +36,9 @@ dereth-landscape.workspace = true
 # The map pages' picture a converted land brings, drawn again on publish from the world's land as
 # the land converter draws it (no device: the scene builds without a backend).
 dereth-scene.workspace = true
+# How a weenie looks, worked out as a server does, and its parts dressed as the client does.
+dereth-rules = { workspace = true, features = ["proto"] }
+dereth-animation.workspace = true
 # A model's collision walked into by the client's own movement.
 dereth-physics.workspace = true
 dereth-world-data.workspace = true

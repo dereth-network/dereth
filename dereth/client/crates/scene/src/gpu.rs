@@ -104,6 +104,8 @@ mod imp {
         /// look with them.
         object_identity:
             Option<std::sync::Arc<dereth_client_runtime::object_identity::ObjectIdentity>>,
+        /// What models drawn as fixed objects wear ([`Self::dress_models`]).
+        dressed: std::sync::Arc<crate::world_scene::DressedModels>,
         /// The art pack the application named ([`Self::offer_art_packs`]), once it is open: the
         /// remaster of the world loaded now and of every one after draws it as its switches say,
         /// on a land it is made for.
@@ -364,6 +366,7 @@ mod imp {
                 world_bands: Vec::new(),
                 marker_pipeline: None,
                 object_identity: None,
+                dressed: std::sync::Arc::default(),
                 #[cfg(feature = "remaster")]
                 art_pack: None,
                 #[cfg(feature = "remaster")]
@@ -400,6 +403,7 @@ mod imp {
                 &mut self.gpu,
                 cfg,
                 self.object_identity.clone(),
+                std::sync::Arc::clone(&self.dressed),
             )?;
             #[cfg(feature = "remaster")]
             scene.set_remaster_look_file(self.look_file.clone());
@@ -664,6 +668,15 @@ mod imp {
                 world.offer_object_identity(std::sync::Arc::clone(&identity));
             }
             self.object_identity = Some(identity);
+        }
+
+        /// What models drawn as fixed objects wear: in every world loaded from now on, and in the
+        /// blocks the one loaded now builds from now on.
+        pub fn dress_models(&mut self, dressed: std::sync::Arc<crate::world_scene::DressedModels>) {
+            if let Some(world) = self.world.as_mut() {
+                world.dress_models(std::sync::Arc::clone(&dressed));
+            }
+            self.dressed = dressed;
         }
 
         /// Exchange the drawn world with another world built on this device.

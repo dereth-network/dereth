@@ -12,6 +12,8 @@ use dereth_protocol::types::ObjDesc;
 use dereth_protocol::Message;
 use lyceum_editor::look::{look_of, DatFiles};
 use lyceum_foundry::content::SqlDoc;
+use lyceum_foundry::looks;
+use lyceum_foundry::sql_ids::{weenie_facts, WeenieFacts};
 
 /// A class's look as ACE's world database has it.
 struct Known {
@@ -167,6 +169,10 @@ fn a_known_weenies_look_is_the_description_the_retail_server_sent_for_it() {
     for k in CLASSES {
         let doc = SqlDoc::parse(&sql(k));
         let ours = dereth_rules::appearance::object_description(&look_of(&doc), &[], &files);
+        // The World view dresses it by what one pass over the SQL kept of it: the same.
+        let kept = &weenie_facts(&sql(k))[&k.class.to_string()];
+        let drawn = dereth_rules::appearance::object_description(&looks::look(kept), &[], &files);
+        assert_eq!(drawn, ours, "class {}", k.class);
         let theirs = sent.get(&k.class).map_or(&[][..], Vec::as_slice);
         assert!(
             !theirs.is_empty(),
@@ -393,6 +399,10 @@ fn a_vendor_wears_what_its_create_list_wields_as_the_retail_server_dressed_it() 
         .iter()
         .map(|p| (p.class.to_string(), SqlDoc::parse(&piece_sql(p))))
         .collect();
+    let kept: BTreeMap<String, WeenieFacts> = PIECES
+        .iter()
+        .flat_map(|p| weenie_facts(&piece_sql(p)))
+        .collect();
     let mut checked = 0;
     let mut wrong = Vec::new();
     for v in VENDORS {
@@ -409,6 +419,12 @@ fn a_vendor_wears_what_its_create_list_wields_as_the_retail_server_dressed_it() 
             assert_eq!(unknown, 0);
             let worn = dereth_rules::appearance::dress(&wields);
             let ours = dereth_rules::appearance::object_description(&look_of(&doc), &worn, &files);
+            // The World view dresses it by what one pass over the SQL kept of it: the same.
+            let own = &weenie_facts(&vendor_sql(v, one))[&v.class.to_string()];
+            let worn = dereth_rules::appearance::dress(&looks::wields(own, &mut |c| kept.get(c)));
+            let drawn =
+                dereth_rules::appearance::object_description(&looks::look(own), &worn, &files);
+            assert_eq!(drawn, ours, "class {}", v.class);
             checked += 1;
             if ours != *one {
                 wrong.push(format!("class {}: ours {ours:?}\nsent {one:?}", v.class));

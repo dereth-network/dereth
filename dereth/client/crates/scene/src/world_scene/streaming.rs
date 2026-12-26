@@ -54,13 +54,14 @@ impl SceneDraw {
         gpu: &mut Gpu,
         cfg: SceneConfig,
     ) -> Result<(Self, WorldState), WorldError> {
-        Self::load_with_identity(store, gpu, cfg, None)
+        Self::load_with_identity(store, gpu, cfg, None, Arc::default())
     }
 
     /// [`Self::load`], with the object identity verdicts the application already has for
     /// this store (`identity`), which the other era's look is drawn with. Without them and
     /// with [`SceneConfig::object_identity_budget`], the objects start in the world's own look
-    /// and take the one asked for when they arrive ([`Self::offer_object_identity`]).
+    /// and take the one asked for when they arrive ([`Self::offer_object_identity`]). Its fixed
+    /// objects wear `dressed` from the first ([`Self::dress_models`]).
     ///
     /// # Errors
     /// As [`Self::load`].
@@ -69,6 +70,7 @@ impl SceneDraw {
         gpu: &mut Gpu,
         cfg: SceneConfig,
         identity: Option<Arc<dereth_client_runtime::object_identity::ObjectIdentity>>,
+        dressed: Arc<DressedModels>,
     ) -> Result<(Self, WorldState), WorldError> {
         // The world's own region: the world's hardware region where it has one, as a client of
         // the world's time drawing with 3D hardware loaded it.
@@ -113,6 +115,7 @@ impl SceneDraw {
                 ),
             ),
             environment_texture_detail: cfg.render.environment_texture_detail,
+            dressed,
             // Held from the start when the remaster is asked for on a device that can draw it,
             // so its world's pictures are never made; the first preference poll makes them if
             // it does not start.
@@ -600,6 +603,18 @@ impl SceneDraw {
         // read the new one.
         self.land.bake_epoch += 1;
         resident.len()
+    }
+
+    /// Have the models drawn as fixed objects wear `dressed` in every block built from here on.
+    /// A block built already keeps what it was built with until it is built again
+    /// ([`Self::reread_blocks`]).
+    pub fn dress_models(&mut self, dressed: Arc<DressedModels>) {
+        // The same as before: the blocks being built off the frame are as good as they were.
+        if Arc::ptr_eq(&self.land.bake.dressed, &dressed) {
+            return;
+        }
+        self.land.bake.dressed = dressed;
+        self.land.bake_epoch += 1;
     }
 
     /// Release the merged terrain surfaces for one block: one reference released

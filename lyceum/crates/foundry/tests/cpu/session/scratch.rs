@@ -23,9 +23,9 @@ VALUES (7924, 1, 'Test Drudge') /* Name */;
 
 /// Every record of every container in the overlay folder `dir`: its header fields and its bytes,
 /// by container and id.
-type Held = BTreeMap<&'static str, BTreeMap<u32, (u32, u32, u32, Vec<u8>)>>;
+pub type Held = BTreeMap<&'static str, BTreeMap<u32, (u32, u32, u32, Vec<u8>)>>;
 
-fn held(dir: &Path) -> Held {
+pub fn held(dir: &Path) -> Held {
     let mut out = Held::new();
     for t in ModernDat::ALL {
         let name = dereth_dat::overlay::container_name(t);

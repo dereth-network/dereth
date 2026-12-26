@@ -241,16 +241,18 @@ impl Models {
         self.get_from(&|id| set.read_portal(id), set.era, id)
     }
 
-    /// Model `id`, read the first time as `session` compiles the world: from its imports and
-    /// packs over the base files.
+    /// Model `id`, read the first time as `session` draws the world: from its imports and
+    /// packs over the base files, and what stands in for a spawn's setup.
     pub fn get_compiled(&mut self, session: &Session, id: DataId) -> Option<Arc<Model>> {
         let read = |id: DataId| {
-            crate::compile::read_compiled(
-                session.compiled(),
-                session.base(),
-                ModernDat::Portal,
-                id.raw(),
-            )
+            session.stand_in(id).or_else(|| {
+                crate::compile::read_compiled(
+                    session.compiled(),
+                    session.base(),
+                    ModernDat::Portal,
+                    id.raw(),
+                )
+            })
         };
         self.get_from(&read, session.base().era, id)
     }
@@ -419,7 +421,7 @@ pub fn pick(
             if !landblocks.contains(&s.landblock()) {
                 continue;
             }
-            let model = s.setup.and_then(|id| models.get_compiled(session, id));
+            let model = s.drawn.and_then(|id| models.get_compiled(session, id));
             let local = into_frame(ray, s.landblock(), &s.frame);
             let d = match model.filter(|m| !m.triangles.is_empty()) {
                 Some(m) => m

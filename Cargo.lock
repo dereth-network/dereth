@@ -4405,6 +4405,7 @@ name = "lyceum-foundry"
 version = "0.3.9"
 dependencies = [
  "dereth-ac2-convert",
+ "dereth-animation",
  "dereth-assets",
  "dereth-builder",
  "dereth-dat",
@@ -4413,6 +4414,7 @@ dependencies = [
  "dereth-pack",
  "dereth-physics",
  "dereth-primitives",
+ "dereth-rules",
  "dereth-scene",
  "dereth-scenery",
  "dereth-terrain",

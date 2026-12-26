@@ -24,7 +24,9 @@ INSERT INTO `weenie_properties_generator` VALUES (13,8,-1,5);
 #[test]
 fn a_dumps_weenie_rows_say_its_name_setup_icon_type_flags_level_death_treasure_bond_and_whether_it_makes_things(
 ) {
-    let f = weenie_facts(DUMP);
+    let mut f = weenie_facts(DUMP);
+    // Its look is told by tests of its own.
+    f.values_mut().for_each(|w| w.look = None);
     assert_eq!(
         f.get("5"),
         Some(&WeenieFacts {
@@ -74,6 +76,7 @@ fn a_dumps_weenie_rows_say_its_name_setup_icon_type_flags_level_death_treasure_b
             augmentation_cost: None,
             quest_restriction: None,
             tests_quests: Vec::new(),
+            look: None,
         })
     );
     // A generator by its most at once, and one by its generator rows alone.

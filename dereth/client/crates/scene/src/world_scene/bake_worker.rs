@@ -57,6 +57,8 @@ pub(super) struct BakeFrom {
     pub(super) pictures: (u32, dereth_render::texture::ImageScale, bool),
     /// The world's room light, which lights the interior cells' meshes.
     pub(super) room_light: Option<Arc<dereth_assets::ac2_content::room_light::RoomLights>>,
+    /// What the fixed objects' models wear ([`BakeCache::dressed`]).
+    pub(super) dressed: Arc<DressedModels>,
 }
 
 /// What a bake off the frame was made for: compared with what the frame would bake the block for
@@ -73,8 +75,8 @@ pub(super) struct BakeKey {
 pub(super) struct BakeJob {
     pub(super) key: BakeKey,
     pub(super) from: Arc<BakeFrom>,
-    /// The surfaces the frame has resolved already: their pictures are not decoded again.
-    pub(super) known: Arc<HashSet<DataId>>,
+    /// The pictures the frame has resolved already, which are not decoded again.
+    pub(super) known: Arc<HashSet<PictureKey>>,
     /// The body's land, whose physics takes the block's interior cells; `None` with no body.
     pub(super) land: Option<Arc<DatLandSource>>,
 }
@@ -295,8 +297,8 @@ struct Shared<F, P> {
     from: Option<Arc<F>>,
     /// How many bakes are under way.
     bakes: usize,
-    /// Each surface's picture, or the one decoding it: `None` for one with no picture.
-    pictures: HashMap<DataId, Arc<std::sync::OnceLock<Option<Arc<P>>>>>,
+    /// Each picture, or the one decoding it: `None` for a surface with no picture.
+    pictures: HashMap<PictureKey, Arc<std::sync::OnceLock<Option<Arc<P>>>>>,
 }
 
 impl<F, P> Default for SharedPictures<F, P> {
@@ -321,12 +323,12 @@ impl<F, P> SharedPictures<F, P> {
         Underway(self)
     }
 
-    /// Surface `surface`'s picture from `from`: the one another bake under way has decoded or is
-    /// decoding, waited for, or `decode`d here.
+    /// Picture `key` from `from`: the one another bake under way has decoded or is decoding,
+    /// waited for, or `decode`d here.
     fn picture(
         &self,
         from: &Arc<F>,
-        surface: DataId,
+        key: &PictureKey,
         decode: impl FnOnce() -> Option<P>,
     ) -> Option<Arc<P>> {
         let cell = {
@@ -335,10 +337,10 @@ impl<F, P> SharedPictures<F, P> {
                 drop(s);
                 return decode().map(Arc::new);
             }
-            if s.pictures.len() >= SHARED_PICTURES && !s.pictures.contains_key(&surface) {
+            if s.pictures.len() >= SHARED_PICTURES && !s.pictures.contains_key(key) {
                 s.pictures.clear();
             }
-            Arc::clone(s.pictures.entry(surface).or_default())
+            Arc::clone(s.pictures.entry(key.clone()).or_default())
         };
         cell.get_or_init(|| decode().map(Arc::new)).clone()
     }
@@ -462,6 +464,7 @@ impl RoomsWorker {
                 let block = ((job.block.0 as u16) << 8) | (job.block.1 as u16);
                 let cells = dereth_world_data::env_cells::EnvCellLoader::new()
                     .load_block(&job.from.store, block);
+                cache.dressed = Arc::clone(&job.from.dressed);
                 let rooms = ReadyRooms::of(
                     &cells,
                     job.from.room_light.clone(),
@@ -482,7 +485,7 @@ struct RoomsAheadJob {
     from: Arc<BakeFrom>,
     asked: u64,
     /// The pictures the frame holds already, which are not made again.
-    known: Arc<HashSet<DataId>>,
+    known: Arc<HashSet<PictureKey>>,
 }
 
 impl ForBlock for RoomsAheadJob {
@@ -496,7 +499,7 @@ impl ForBlock for RoomsAheadJob {
 pub(super) type RoomsAheadMade = (
     u64,
     Arc<BakeFrom>,
-    Vec<(DataId, PrefetchedTexture)>,
+    Vec<(PictureKey, PrefetchedTexture)>,
     Vec<(
         dereth_world_data::env_cells::DecodedCell,
         Arc<dereth_physics::source::EnvCellGeometry>,
@@ -532,20 +535,18 @@ impl RoomsAheadWorker {
                     .iter()
                     .filter_map(|c| loader.load_cell(&job.from.store, *c))
                     .collect();
+                cache.dressed = Arc::clone(&job.from.dressed);
                 let ready = ReadyRooms::of(
                     &cells,
                     job.from.room_light.clone(),
                     Some((&job.from.store, cache, job.from.knobs)),
                 );
                 // Their pictures too, but those the frame holds already.
-                let mut surfaces = room_surfaces(&job.from.store, &cells);
-                surfaces.sort_unstable_by_key(|id| id.0);
-                surfaces.dedup();
-                let pictures: Vec<(DataId, PrefetchedTexture)> = surfaces
-                    .into_iter()
-                    .filter(|s| !job.known.contains(s))
-                    .filter_map(|s| prefetch(&job.from, s).map(|t| (s, t)))
-                    .collect();
+                let pictures: Vec<(PictureKey, PrefetchedTexture)> =
+                    wanted(room_pictures(&job.from, cache, &cells), &job.known)
+                        .into_iter()
+                        .filter_map(|k| prefetch(&job.from, &k).map(|t| (k, t)))
+                        .collect();
                 let (light, knobs, rooms) = ready.into_rooms();
                 let made = cells
                     .into_iter()
@@ -568,7 +569,7 @@ impl RoomsAheadWorker {
         rooms: Vec<CellId>,
         from: Arc<BakeFrom>,
         asked: u64,
-        known: Arc<HashSet<DataId>>,
+        known: Arc<HashSet<PictureKey>>,
     ) {
         self.0.ask(
             RoomsAheadJob {
@@ -647,6 +648,7 @@ fn bake(
 ) -> Option<BakeDone> {
     let _underway = pictures.enter(&job.from);
     let from = &*job.from;
+    cache.dressed = Arc::clone(&from.dressed);
     let spec = job.key.spec;
     let (bx, by) = (spec.block_x, spec.block_y);
     let lb = read_landblock_on(&from.store, &from.region.land_defs.land_grid(), bx, by)?;
@@ -667,12 +669,12 @@ fn bake(
         scenery_shift,
     );
     let mut gathered = land::gather_objects(&from.store, cache, None, &placed, from.knobs);
-    let mut surfaces = Vec::new();
+    let mut drawn = Vec::new();
     for (_, assembly) in &mut gathered.sides {
         assembly.work_out_spheres();
-        surfaces.extend(assembly.surfaces());
+        drawn.extend(assembly.pictures());
     }
-    // The surfaces of the block's indoor cells too: a dungeon's walls are most of its pictures.
+    // The pictures of the block's indoor cells too: a dungeon's walls are most of its pictures.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let block = ((bx as u16) << 8) | (by as u16);
     let mut cell_loader = dereth_world_data::env_cells::EnvCellLoader::new();
@@ -686,13 +688,8 @@ fn bake(
             !dereth_physics::LandSource::landblock_resident(land.as_ref(), LandblockId(block))
         })
         .map(|land| land.prepare_decoded_cells(LandblockId(block), &cells, cell_loader.stats));
-    surfaces.extend(room_surfaces(&from.store, &cells));
-    surfaces.sort_unstable_by_key(|id| id.0);
-    surfaces.dedup();
-    let wanted: Vec<DataId> = surfaces
-        .into_iter()
-        .filter(|s| !job.known.contains(s))
-        .collect();
+    drawn.extend(room_pictures(from, cache, &cells));
+    let wanted = wanted(drawn, &job.known);
     // The rooms are made ready on a thread of their own while the pictures are made.
     let (textures, rooms) = std::thread::scope(|scope| {
         let rooms = scope.spawn(|| {
@@ -703,10 +700,10 @@ fn bake(
                 Some((&from.store, &mut *cache, from.knobs)),
             )
         });
-        let textures: Vec<_> = in_parallel(&wanted, picture_threads, |&s| {
+        let textures: Vec<_> = in_parallel(&wanted, picture_threads, |k| {
             pictures
-                .picture(&job.from, s, || prefetch(from, s))
-                .map(|t| (s, t))
+                .picture(&job.from, k, || prefetch(from, k))
+                .map(|t| (k.clone(), t))
         })
         .into_iter()
         .flatten()
@@ -733,12 +730,23 @@ fn bake(
     })
 }
 
-/// The pictures `cells` draw with: their own surfaces and those of the parts of what stands in
-/// them.
-fn room_surfaces(
-    store: &RetailDatStore,
+/// `drawn`, each picture once and in the order of their surfaces, but those in `known`.
+fn wanted(mut drawn: Vec<PictureKey>, known: &HashSet<PictureKey>) -> Vec<PictureKey> {
+    drawn.sort_by_key(|k| k.surface.0);
+    // ORDER-OK: looked up only.
+    let mut seen: HashSet<PictureKey> = HashSet::new();
+    drawn.retain(|k| !known.contains(k) && seen.insert(k.clone()));
+    drawn
+}
+
+/// The pictures `cells` draw with: their own surfaces' and those of the parts of what stands in
+/// them, under what they wear.
+fn room_pictures(
+    from: &BakeFrom,
+    cache: &mut BakeCache,
     cells: &[dereth_world_data::env_cells::DecodedCell],
-) -> Vec<DataId> {
+) -> Vec<PictureKey> {
+    let store = &*from.store;
     let mut surfaces: Vec<DataId> = Vec::new();
     let mut models: HashSet<DataId> = HashSet::new();
     for d in cells {
@@ -747,31 +755,46 @@ fn room_surfaces(
     }
     // And of what stands in them: each setup's parts, or the graphics object itself.
     let mut parts: HashSet<DataId> = HashSet::new();
+    let mut worn = Vec::new();
     for m in models {
-        match dereth_dat::divine_type(m) {
-            Some(DbType::Setup) => {
-                if let Some(setup) = store.read_typed(DbType::Setup, m).ok().and_then(|b| {
-                    dereth_assets::Setup::decode_payload_in(store.era_of(m), m, &b).ok()
-                }) {
-                    parts.extend(setup.parts);
+        let of_model = match dereth_dat::divine_type(m) {
+            Some(DbType::Setup) => store
+                .read_typed(DbType::Setup, m)
+                .ok()
+                .and_then(|b| dereth_assets::Setup::decode_payload_in(store.era_of(m), m, &b).ok())
+                .map_or_else(Vec::new, |s| s.parts),
+            Some(DbType::GfxObj) => vec![m],
+            _ => Vec::new(),
+        };
+        let wears = from.dressed.get(&m);
+        for (i, part) in of_model.into_iter().enumerate() {
+            match wears.and_then(|w| w.get(i)?.as_ref()) {
+                Some(w) => worn.push((part, w)),
+                None => {
+                    parts.insert(part);
                 }
             }
-            Some(DbType::GfxObj) => {
-                parts.insert(m);
-            }
-            _ => {}
         }
     }
-    for p in parts {
-        if let Some(o) = store
+    let surfaces_of = |p: DataId| {
+        store
             .read_typed(DbType::GfxObj, p)
             .ok()
             .and_then(|b| dereth_assets::GfxObj::decode_payload_in(store.era_of(p), p, &b).ok())
-        {
-            surfaces.extend(o.surfaces);
-        }
+            .map_or_else(Vec::new, |o| o.surfaces)
+    };
+    for p in parts {
+        surfaces.extend(surfaces_of(p));
     }
-    surfaces
+    let mut pictures: Vec<PictureKey> = surfaces.into_iter().map(PictureKey::from).collect();
+    let textures = TextureStore::with_environment_texture_detail(store, from.pictures.0);
+    for (p, wears) in worn {
+        pictures.extend(surfaces_of(p).into_iter().map(|surface| PictureKey {
+            surface,
+            appearance: cache.appearance_for(store, &textures, Some(surface), Some(wears)),
+        }));
+    }
+    pictures
 }
 
 /// `f` of each of `items`, in their order, made on up to `threads` background threads at once, each taking
@@ -814,20 +837,27 @@ fn in_parallel<T: Sync, R: Send>(
     made.into_iter().flatten().collect()
 }
 
-/// Surface `surface`'s picture, decoded as texture resolution decodes it for a surface with no
-/// appearance of its own: scaled to the image scale, and a compressed picture's mip chain built.
-/// `None` where it has no picture, or it does not decode: the frame then does as it would.
-fn prefetch(from: &BakeFrom, surface: DataId) -> Option<PrefetchedTexture> {
+/// Picture `key`, decoded as texture resolution decodes it: scaled to the image scale, and a
+/// compressed picture's mip chain built. `None` where the surface has no picture, or it does not
+/// decode: the frame then does as it would.
+fn prefetch(from: &BakeFrom, key: &PictureKey) -> Option<PrefetchedTexture> {
     let (detail, scale, _) = from.pictures;
     let textures = TextureStore::with_environment_texture_detail(&from.store, detail);
-    let clip_map = read_surface(&from.store, surface)?.surface_type
+    let clip_map = read_surface(&from.store, key.surface)?.surface_type
         & dereth_render::surface::surface_type::BASE1_CLIPMAP
         != 0;
+    let texture = key.appearance.texture.unwrap_or(key.surface);
+    let shift = key
+        .appearance
+        .palette
+        .as_ref()
+        .and_then(|p| p.build(&textures))
+        .map(|(palette, _)| palette);
     let data = textures
-        .texture_data_shifted(surface, clip_map, None)
+        .texture_data_shifted(texture, clip_map, shift.as_ref())
         .ok()?;
     let scaled = dereth_render::texture::scale_surface(&data, scale).ok()?;
-    let (key, _) = combined_key(&textures, Some(surface), None);
+    let (key, _) = combined_key(&textures, Some(texture), shift.as_ref());
     let chain = if crate::mip_worker::MipWorker::needs_chain(&scaled) && !key.is_uncached() {
         dereth_render::mip::compressed_system_chain(&scaled)
             .ok()
@@ -1088,14 +1118,7 @@ impl SceneDraw {
             return OffFrame::OnFrame;
         };
         let viewer = ws.streamer.window.viewer_block().unwrap_or(block);
-        let known = self
-            .land
-            .bake
-            .surfaces
-            .keys()
-            .filter(|k| k.appearance == SurfaceAppearance::default())
-            .filter_map(|k| k.surface)
-            .collect();
+        let known = self.land.bake.pictures_known();
         worker.ask(
             BakeJob {
                 key: key.clone(),
@@ -1156,6 +1179,7 @@ impl SceneDraw {
             knobs,
             pictures,
             room_light,
+            dressed: Arc::clone(&land.bake.dressed),
         });
         land.bake_from = Some(Arc::clone(&from));
         from
@@ -1262,6 +1286,150 @@ mod tests {
         assert_eq!(met, [true; 3], "each job was under way with the other two");
     }
 
+    /// What a tool's models wear is decoded off the frame with the rest, for a model standing
+    /// outdoors and for one in a room: the texture swapped in, in its shift palette, and not the
+    /// one it takes the place of.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_bake_decodes_what_its_models_wear() {
+        use dereth_animation::parts::SurfaceOverrides;
+
+        let store = dereth_dat::testing::open_store().expect("the retail dats");
+        let detail = BakeCache::default().environment_texture_detail;
+        let textures = TextureStore::with_environment_texture_detail(&store, detail);
+        let region = world_region(&store).unwrap();
+        let ground = ground_for(&store, &region, None).unwrap();
+        let table = height_table(&region);
+        let knobs = ObjectKnobs {
+            part_degrades: true,
+            degrade_levels: true,
+            static_billboards: true,
+            lod_object_guard: true,
+        };
+        let bake_with = |dressed: DressedModels| {
+            let from = Arc::new(BakeFrom {
+                epoch: 0,
+                store: Arc::new(store.clone()),
+                region: Arc::new(region.clone()),
+                ground: None,
+                drawn: ground.drawn,
+                table: Box::new(table),
+                knobs,
+                pictures: (detail, dereth_render::texture::ImageScale::FullRes, false),
+                room_light: None,
+                dressed: Arc::new(dressed),
+            });
+            // Holtburg.
+            let job = BakeJob {
+                key: BakeKey {
+                    spec: SlotSpec {
+                        block_x: 0xA9,
+                        block_y: 0xB4,
+                        lod_div: 1,
+                        dir: dereth_terrain::land::mesh::Direction::InViewerBlock,
+                    },
+                    epoch: 0,
+                    knobs,
+                },
+                from,
+                known: Arc::default(),
+                land: None,
+            };
+            bake(
+                job,
+                &mut BakeCache::default(),
+                &SharedPictures::default(),
+                2,
+            )
+            .expect("the block's record")
+        };
+        let plain = bake_with(DressedModels::new());
+        // A model of each kind, by one of its surfaces with a picture.
+        let surface_of = |model: DataId| {
+            let mut parts = dereth_client_runtime::models::resolve_parts(&store, model).into_iter();
+            parts.find_map(|p| {
+                build_gfxobj(&store, p.gfxobj)
+                    .iter()
+                    .filter_map(|g| g.surface)
+                    .find_map(|s| Some((s, read_surface(&store, s)?.orig_texture_id?)))
+            })
+        };
+        let outdoors = plain.objects.placed.items.iter().map(|i| i.0);
+        let rooms = plain.objects.cells.as_ref().unwrap();
+        let indoors = rooms
+            .iter()
+            .flat_map(|d| d.cell.static_objects.iter().map(|o| o.id));
+        let picked = |mut models: Box<dyn Iterator<Item = DataId> + '_>| {
+            models
+                .find_map(|m| Some((m, surface_of(m)?)))
+                .expect("a model with a picture")
+        };
+        let picked = [picked(Box::new(outdoors)), picked(Box::new(indoors))];
+        // Each wears another texture, one a palette recolors, in a palette of its own.
+        let other = store
+            .ids_of(DbType::SurfaceTexture)
+            .into_iter()
+            .find(|t| {
+                textures.is_palettised(*t).unwrap_or(false)
+                    && picked.iter().all(|(_, (_, own))| own != t)
+            })
+            .expect("a texture a palette recolors");
+        let own_colors = textures.texture_data_shifted(other, false, None).unwrap();
+        let recolored = |base: DataId| {
+            let recipe = PaletteComposition {
+                base,
+                ranges: Vec::new(),
+                from_look: Vec::new(),
+            };
+            let shift = recipe.build(&textures)?.0;
+            let data = textures
+                .texture_data_shifted(other, false, Some(&shift))
+                .ok()?;
+            (data.levels != own_colors.levels).then_some((recipe, shift))
+        };
+        let (recipe, shift) = store
+            .ids_of(DbType::Palette)
+            .into_iter()
+            .find_map(recolored)
+            .expect("a palette that recolors it");
+        let dressed = picked
+            .iter()
+            .map(|(model, (_, own))| {
+                let wears = SurfaceOverrides {
+                    texture_maps: vec![(*own, other)],
+                    shift_palette: Some(recipe.base),
+                    subpalettes: Vec::new(),
+                };
+                let parts = dereth_client_runtime::models::resolve_parts(&store, *model).len();
+                (*model, vec![Some(wears); parts].into())
+            })
+            .collect();
+        let made = bake_with(dressed).objects.textures;
+        for (model, (surface, _)) in picked {
+            let worn = PictureKey {
+                surface,
+                appearance: SurfaceAppearance {
+                    texture: Some(other),
+                    palette: Some(recipe.clone()),
+                },
+            };
+            let (_, picture) = made
+                .iter()
+                .find(|(k, _)| *k == worn)
+                .unwrap_or_else(|| panic!("{model}'s picture is not made off the frame"));
+            let clip_map = read_surface(&store, surface).unwrap().surface_type
+                & dereth_render::surface::surface_type::BASE1_CLIPMAP
+                != 0;
+            let drawn = textures
+                .texture_data_shifted(other, clip_map, Some(&shift))
+                .unwrap();
+            assert_eq!(picture.data.levels, drawn.levels, "{model}'s picture");
+        }
+    }
+
     /// Blocks baked side by side share their pictures: a picture two bakes under way want is
     /// decoded once. A bake made from anything else decodes its own, and so does a bake after the
     /// last one under way has finished, the pictures being forgotten then.
@@ -1275,18 +1443,19 @@ mod tests {
             decodes.fetch_add(1, Relaxed);
             Some(7)
         };
-        let (from, other, surface) = (Arc::new(0), Arc::new(0), DataId(0x0800_0001));
+        let (from, other) = (Arc::new(0), Arc::new(0));
+        let picture = &PictureKey::from(DataId(0x0800_0001));
         {
             let _one = shared.enter(&from);
             let _two = shared.enter(&from);
-            assert_eq!(shared.picture(&from, surface, decode).as_deref(), Some(&7));
-            assert_eq!(shared.picture(&from, surface, decode).as_deref(), Some(&7));
+            assert_eq!(shared.picture(&from, picture, decode).as_deref(), Some(&7));
+            assert_eq!(shared.picture(&from, picture, decode).as_deref(), Some(&7));
             assert_eq!(decodes.load(Relaxed), 1, "two bakes under way, one decode");
-            assert_eq!(shared.picture(&other, surface, decode).as_deref(), Some(&7));
+            assert_eq!(shared.picture(&other, picture, decode).as_deref(), Some(&7));
             assert_eq!(decodes.load(Relaxed), 2, "made from something else");
         }
         let _three = shared.enter(&from);
-        assert_eq!(shared.picture(&from, surface, decode).as_deref(), Some(&7));
+        assert_eq!(shared.picture(&from, picture, decode).as_deref(), Some(&7));
         assert_eq!(
             decodes.load(Relaxed),
             3,

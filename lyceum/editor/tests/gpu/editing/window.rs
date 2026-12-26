@@ -6,13 +6,17 @@
 //! draws and names its models.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use dereth_input::host::HostEvent;
 use dereth_input::keys::MouseButton;
 use dereth_primitives::Vec3;
-use lyceum_editor::app::{EditorApp, Selection};
+use dereth_rules::appearance::LookFiles;
+use lyceum_editor::app::{EditorApp, FormEdit, Selection};
 use lyceum_editor::gizmo::{self, Handle};
+use lyceum_editor::look::DatFiles;
 use lyceum_foundry::brush::Brush;
+use lyceum_foundry::content::PropertyKind;
 use lyceum_foundry::models::Category;
 use lyceum_foundry::pick;
 use lyceum_foundry::script::Action as Edit;
@@ -1914,6 +1918,98 @@ fn the_servers_own_spawn_is_drawn_and_moving_or_deleting_it_writes_the_packs_ove
         !text.contains("INSERT INTO `landblock_instance` ("),
         "{text}"
     );
+}
+
+/// A server banderling captain, in its colors and twice the size of its setup (1.2 m), standing
+/// where [`SERVER_SPAWN`] does.
+const CAPTAIN: &str = "\
+INSERT INTO `weenie` (`class_Id`, `class_Name`, `type`, `last_Modified`)
+VALUES (90006, 'banderlingcaptain', 10, '2005-02-09 10:00:00');
+INSERT INTO `weenie_properties_string` (`object_Id`, `type`, `value`)
+VALUES (90006, 1, 'Banderling Captain');
+INSERT INTO `weenie_properties_int` (`object_Id`, `type`, `value`)
+VALUES (90006, 1, 16), (90006, 3, 17);
+INSERT INTO `weenie_properties_float` (`object_Id`, `type`, `value`)
+VALUES (90006, 12, 0.5), (90006, 39, 2);
+INSERT INTO `weenie_properties_d_i_d` (`object_Id`, `type`, `value`)
+VALUES (90006, 1, 0x02000E08), (90006, 6, 0x04001425), (90006, 7, 0x10000412);
+INSERT INTO `landblock_instance` (`guid`, `weenie_Class_Id`, `obj_Cell_Id`, `origin_X`, `origin_Y`, `origin_Z`, `angles_W`, `angles_X`, `angles_Y`, `angles_Z`, `is_Link_Child`, `last_Modified`)
+VALUES (0x7A9B4051, 90006, 0xA9B40011, 60, 60, 0, 1, 0, 0, 0, False, '2019-05-16 00:00:00');
+";
+
+#[test]
+fn a_spawn_is_drawn_and_clicked_at_its_classs_size_in_its_clothing_and_a_change_of_them_shows() {
+    let _gpu = gpu_lock();
+    let (dir, world) = sample("editor-spawn-look");
+    let z = {
+        let s = lyceum_foundry::edit::Session::open(&world, &dereth_dat::testing::dat_dir(), None)
+            .unwrap();
+        s.ground(HOLTBURG, 60.0, 60.0).unwrap()
+    };
+    let sql = dir.path().join("server.sql");
+    std::fs::write(
+        &sql,
+        CAPTAIN.replace("60, 60, 0,", &format!("60, 60, {z},")),
+    )
+    .unwrap();
+    let mut ed = editor_with(&world, &["--weenies", sql.to_str().unwrap()]);
+    ed.look_at(HOLTBURG, Vec3::new(60.0, 60.0, z + 1.2), 7.0, 180.0, -10.0);
+    for _ in 0..3 {
+        ed.frame();
+    }
+    let o = pick::block_origin(HOLTBURG);
+    let up = |ed: &EditorApp, m: f32| {
+        let at = Vec3::new(o.x + 60.0, o.y + 60.0, z + m);
+        ed.view().unwrap().project(at).unwrap()
+    };
+    // Over the head of one of the setup's own size, and in the chest of one of either size.
+    let (head, chest) = (up(&ed, 2.1), up(&ed, 0.9));
+    let shot = |ed: &mut EditorApp, name: &str| {
+        for _ in 0..3 {
+            ed.frame();
+        }
+        let shot = capture(ed, dir.path());
+        let kept = shots("spawn-look").join(name);
+        std::fs::copy(dir.path().join("frame.png"), kept).unwrap();
+        shot
+    };
+    let twice = shot(&mut ed, "twice.png");
+    let captain = |ed: &EditorApp| match &ed.selection {
+        Some(Selection::Spawn { guid, .. }) => guid == "0x7A9B4051",
+        _ => false,
+    };
+    click(&mut ed, head);
+    assert!(captain(&ed), "{:?}", ed.selection);
+    ed.selection = None;
+    // The class written again by the pack at the setup's own size: nothing is left up there.
+    let class = lyceum_foundry::edit::Weenie::Class(90006);
+    ed.copy_class(90006).unwrap();
+    let set = |ed: &mut EditorApp, kind: PropertyKind, id: u32, value: &str| {
+        let value = Some(value.to_owned());
+        ed.form_edit(&class, &FormEdit::Property { kind, id, value })
+            .unwrap();
+    };
+    set(&mut ed, PropertyKind::Float, 39, "1");
+    let once = shot(&mut ed, "once.png");
+    assert!(difference(&twice, &once, head, 4.0) > 10.0);
+    click(&mut ed, head);
+    assert!(!captain(&ed), "{:?}", ed.selection);
+    ed.selection = None;
+    // In another color scheme it is drawn in other colors.
+    let plain = shot(&mut ed, "once-again.png");
+    assert!(difference(&once, &plain, chest, 4.0) < 2.0);
+    let files = DatFiles::new(Arc::new(dereth_dat::testing::open_store_or_fail()));
+    let colors = |k: u32| lyceum_editor::look::scheme_colors(&files, 0x1000_0412, k, 0.5);
+    let table = files.clothing(0x1000_0412).expect("its clothing");
+    let other = table
+        .palette_templates
+        .keys()
+        .find(|k| colors(**k) != colors(17));
+    set(&mut ed, PropertyKind::Int, 3, &other.unwrap().to_string());
+    let recolored = shot(&mut ed, "other-scheme.png");
+    assert!(difference(&once, &recolored, chest, 4.0) > 10.0);
+    click(&mut ed, chest);
+    assert!(captain(&ed), "{:?}", ed.selection);
 }
 
 /// A few of the server's names, as `empyrean-import schema` writes them.

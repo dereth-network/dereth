@@ -403,11 +403,11 @@ impl LandContext {
         // The pictures decoded off the frame, for the surfaces resolved below, and their mip
         // chains for the mip worker.
         self.bake.prefetched.clear();
-        for (surface, t) in textures {
+        for (picture, t) in textures {
             if let Some((key, chain)) = &t.chain {
                 self.mip_worker.offer(*key, Arc::clone(chain));
             }
-            self.bake.prefetched.insert(surface, t);
+            self.bake.prefetched.insert(picture, t);
         }
         let PlacedObjects {
             lbi,
@@ -1399,8 +1399,8 @@ pub(super) struct PreparedObjects {
     pub(super) gathered: GatheredObjects,
     /// Whether another era's look was set when they were placed.
     pub(super) objects_visual: bool,
-    /// The pictures of their surfaces, decoded off the frame, by surface.
-    pub(super) textures: Vec<(DataId, Arc<PrefetchedTexture>)>,
+    /// The pictures of their surfaces, decoded off the frame.
+    pub(super) textures: Vec<(PictureKey, Arc<PrefetchedTexture>)>,
     /// The block's indoor cells, read off the frame; `None` for a bake on the frame, which reads
     /// them itself.
     pub(super) cells: Option<Vec<dereth_world_data::env_cells::DecodedCell>>,
