@@ -1067,7 +1067,7 @@ message = "A fixed flag"
         ..Default::default()
     };
     // Unacknowledged, the fix the later world lacks is drift.
-    let (folded, _, _) = fold_inputs(layers(Vec::new())).expect("folded");
+    let (folded, _, _) = fold_inputs(layers(Vec::new()), c.era).expect("folded");
     let drift: Vec<String> = folded.errors().map(|(_, f)| f.to_string()).collect();
     assert_eq!(drift.len(), 1, "{drift:?}");
     assert!(

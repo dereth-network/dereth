@@ -1662,11 +1662,12 @@ impl Read {
 
 /// `layers` folded: the world at the last and what each layer's fold found; every item's kind;
 /// and the classes some snapshot has, which a world's own weenies needn't take from its range.
+/// `era` is the base's, whose systems the patches switch from.
 ///
 /// # Errors
 /// What reading the base or a patch finds.
-pub fn fold_inputs(layers: Layers) -> R<(Folded<Value>, Kinds, BTreeSet<u32>)> {
-    let mut f = Folding::new(layers, EraId::default(), DotNetDateTime::default())?;
+pub fn fold_inputs(layers: Layers, era: EraId) -> R<(Folded<Value>, Kinds, BTreeSet<u32>)> {
+    let mut f = Folding::new(layers, era, DotNetDateTime::default())?;
     let inputs = last_checkpoint(std::mem::take(&mut f.inputs));
     let read = f.read();
     let folded = fold(read.layers(inputs));

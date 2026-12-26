@@ -290,7 +290,7 @@ fn checkpoints(at: &Path, fresh: bool, dumps: Option<&Path>) -> Result<bool, Str
     } else {
         KeysFrom::Files
     };
-    let (layers, _, read) = layers_of(at, from, dumps)?;
+    let (layers, m, read) = layers_of(at, from, dumps)?;
     let dir = at.parent().unwrap_or(Path::new("."));
     if fresh {
         for c in &read {
@@ -345,7 +345,7 @@ fn checkpoints(at: &Path, fresh: bool, dumps: Option<&Path>) -> Result<bool, Str
         prev = (p.id.clone(), &c.snapshot);
     }
     drop(base);
-    let (folded, _, _) = fold_inputs(layers)?;
+    let (folded, _, _) = fold_inputs(layers, m.era)?;
     let mut clean = true;
     println!("\n## What the fold finds");
     for l in &folded.layers {
@@ -391,5 +391,54 @@ fn main() -> ExitCode {
             eprintln!("empyrean-world-db: {e}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (the tool's own reports).
+    use super::*;
+    use std::collections::BTreeMap;
+
+    /// `checkpoints` folds from the base's era, so a patch may turn on a system that era lacks,
+    /// though the newest era has it.
+    #[test]
+    fn checkpoints_folds_a_world_whose_first_patch_turns_a_system_on() {
+        let dir =
+            std::env::temp_dir().join(format!("empyrean-world-db-era-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let base = empyrean_content::import::WorldContent {
+            era: empyrean_common::era::EraId::Launch,
+            ..Default::default()
+        };
+        let mut rows = empyrean_world_db::files::write(&base, Default::default()).expect("rows");
+        rows.insert(
+            "pack.toml".into(),
+            "name = \"base\"\nversion = \"0.1.0\"\n".into(),
+        );
+        let patch = BTreeMap::from([
+            (
+                "patch.toml".to_owned(),
+                "id = \"2000-05-second\"\ntitle = \"Second\"\ndate = \"2000-05-01\"\nafter = \"\"\npacks = []\n".to_owned(),
+            ),
+            (
+                "features.toml".to_owned(),
+                "features_on = [\"spell_tabs\"]\n".to_owned(),
+            ),
+        ]);
+        let world = BTreeMap::from([(
+            "world.toml".to_owned(),
+            "format_version = 1\ngame = \"ac1\"\npacks = [\"base\"]\nlineage = [\"2000-05-second\"]\n".to_owned(),
+        )]);
+        for (at, files) in [
+            (dir.clone(), &world),
+            (dir.join("base"), &rows),
+            (dir.join("patches").join("2000-05-second"), &patch),
+        ] {
+            empyrean_world_db::write_dir(&at, files).expect("written");
+        }
+        let got = checkpoints(&dir.join("world.toml"), false, None);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(got, Ok(true));
     }
 }
