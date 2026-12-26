@@ -743,6 +743,20 @@ mod real_content {
         p
     }
 
+    /// The world, ten seconds of ticks later.
+    fn ten_seconds_on(w: &mut World) {
+        use empyrean_world::managers::landblock_manager;
+        for _ in 0..100 {
+            let ticks = empyrean_world::entity::timers::advance_portal_year_ticks(
+                w,
+                empyrean_common::dotnet::datetime::TimeSpan::from_seconds(0.1),
+            );
+            w.now.portal_year_ticks = ticks;
+            w.now.monotonic += Duration::from_millis(100);
+            landblock_manager::tick(w, ticks);
+        }
+    }
+
     fn assert_at(at: &empyrean_entity::Position, recorded: &empyrean_entity::Position, what: &str) {
         assert_eq!(at.cell(), recorded.cell(), "{what}: in its recorded cell");
         assert!(
@@ -792,18 +806,9 @@ mod real_content {
     /// Divergence: V445
     #[test]
     fn a_world_database_portal_put_where_it_is_recorded_stays_there() {
-        use empyrean_world::managers::landblock_manager;
         let mut w = content_world();
         created_at(&mut w, 0x211F, 0x7211_F000).expect("the portal is created");
-        for _ in 0..100 {
-            let ticks = empyrean_world::entity::timers::advance_portal_year_ticks(
-                &mut w,
-                empyrean_common::dotnet::datetime::TimeSpan::from_seconds(0.1),
-            );
-            w.now.portal_year_ticks = ticks;
-            w.now.monotonic += Duration::from_millis(100);
-            landblock_manager::tick(&mut w, ticks);
-        }
+        ten_seconds_on(&mut w);
         let at = w
             .objects
             .get(empyrean_entity::ObjectGuid::new(0x7211_F000))
@@ -945,6 +950,96 @@ mod real_content {
             &placed,
             &recorded,
             "the portal across from the landblock object",
+        );
+    }
+
+    /// A hot spot of the world database whose sphere the room refuses is created where it is
+    /// recorded, touches its room, and stays there: Chilly Air in the dungeon `0x0138` (wcid
+    /// 4999) is recorded on the floor, which its sphere is half inside.
+    /// Divergence: V-hotspot-stands-as-recorded
+    #[test]
+    fn a_world_database_hotspot_the_room_refuses_is_created_where_it_is_recorded() {
+        let mut w = content_world();
+        let at = created_at(&mut w, 0x0138, 0x7013_80CF).expect("the hot spot is created");
+        let recorded = recorded_at(&mut w, 0x0138, 0x7013_80CF);
+        assert_at(&at, &recorded, "the cold air");
+        ten_seconds_on(&mut w);
+        let spot = w
+            .objects
+            .get(empyrean_entity::ObjectGuid::new(0x7013_80CF))
+            .expect("still in the world");
+        assert_at(
+            &spot.location().expect("a place"),
+            &recorded,
+            "the cold air, ten seconds on",
+        );
+        let body = spot.phys.expect("it has a body");
+        assert!(
+            registered(&w, body).contains(&recorded.cell()),
+            "whoever walks into its room can meet it"
+        );
+    }
+
+    /// A hot spot of the world database that finds room is placed as any other object: another
+    /// Chilly Air of `0x0138` slides 3 m to where its sphere fits.
+    /// ACE: Source/ACE.Server/WorldObjects/WorldObject.cs::AddPhysicsObj
+    #[test]
+    fn a_world_database_hotspot_with_room_near_is_placed_there() {
+        let mut w = content_world();
+        let at = created_at(&mut w, 0x0138, 0x7013_808E).expect("the hot spot is created");
+        let recorded = recorded_at(&mut w, 0x0138, 0x7013_808E);
+        let (x, y) = (
+            at.position_x - recorded.position_x,
+            at.position_y - recorded.position_y,
+        );
+        let moved = (x * x + y * y).sqrt();
+        assert!(moved > 3.0 && moved < 4.0, "{moved} m from its record");
+    }
+
+    /// A hot spot under gravity settles on the floor under its record and stays: the fire (wcid
+    /// 4179) recorded 5 mm over a floor in `0x1D14` stands at 2.4, where retail's server had it.
+    /// ACE: Source/ACE.Server/WorldObjects/WorldObject.cs::AddPhysicsObj
+    #[test]
+    fn a_world_database_hotspot_under_gravity_settles_on_its_floor_and_stays() {
+        let mut w = content_world();
+        let at = created_at(&mut w, 0x1D14, 0x71D1_4000).expect("the fire is created");
+        assert!((at.position_z - 2.4).abs() < 1e-5, "at {}", at.position_z);
+        ten_seconds_on(&mut w);
+        let later = w
+            .objects
+            .get(empyrean_entity::ObjectGuid::new(0x71D1_4000))
+            .and_then(|o| o.location())
+            .expect("still in the world");
+        assert_at(&later, &at, "the fire, ten seconds on");
+    }
+
+    /// Only hot spots stand in a wall or a floor: a portal of the world database recorded in the
+    /// wall of its room (`0x701C9000`) is refused, as ACE refuses it.
+    /// ACE: Source/ACE.Server/WorldObjects/WorldObject.cs::AddPhysicsObj
+    #[test]
+    fn a_world_database_portal_recorded_in_a_wall_is_not_created() {
+        let mut w = content_world();
+        assert!(created_at(&mut w, 0x01C9, 0x701C_9000).is_none());
+    }
+
+    /// Only the world database's own hot spots stand where they are put: one made in play at the
+    /// same spot of `0x0138` is refused by the floor, as ACE refuses it.
+    /// ACE: Source/ACE.Server/WorldObjects/WorldObject.cs::AddPhysicsObj
+    #[test]
+    fn a_hotspot_made_in_play_half_in_the_floor_is_not_created() {
+        use empyrean_world::factories::world_object_factory as factory;
+        let mut w = content_world();
+        phys_ext::load_landblock(&mut w, 0x0138);
+        let recorded = recorded_at(&mut w, 0x0138, 0x7013_80CF);
+        let mut o = factory::create_new_world_object_by_wcid_in_world(&mut w, 4999)
+            .expect("the hot spot's weenie");
+        assert!(o.guid.is_dynamic(), "a new object");
+        o.set_location(Some(recorded));
+        let guid = o.guid;
+        w.objects.insert(o).expect("fresh guid");
+        assert!(
+            !empyrean_world::dispatch::enter_world::enter_world(&mut w, guid),
+            "the new hot spot is refused"
         );
     }
 

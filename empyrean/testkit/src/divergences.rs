@@ -5603,6 +5603,19 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::content::object_use::hotspot_cycle::a_hotspot_lets_go_of_whoever_walks_out_between_two_cycles`",
     },
     Divergence {
+        id: "V-hotspot-stands-as-recorded",
+        kind: "retail",
+        headline: "A hot spot of the world database that has no free room, with its sphere half in \
+                   the floor or a wall, stands where it is recorded, as retail's did. ACE doesn't \
+                   create it: at the end of retail that leaves out 819 hot spots, all indoors. One \
+                   that finds room is placed as ACE places it.",
+        tests: "`empyrean-world::all::physics::dat_statics::real_content::a_world_database_hotspot_the_room_refuses_is_created_where_it_is_recorded`, \
+                `empyrean-world::all::physics::dat_statics::real_content::a_world_database_hotspot_with_room_near_is_placed_there`, \
+                `empyrean-world::all::physics::dat_statics::real_content::a_world_database_hotspot_under_gravity_settles_on_its_floor_and_stays`, \
+                `empyrean-world::all::physics::dat_statics::real_content::a_world_database_portal_recorded_in_a_wall_is_not_created`, \
+                `empyrean-world::all::physics::dat_statics::real_content::a_hotspot_made_in_play_half_in_the_floor_is_not_created`",
+    },
+    Divergence {
         id: "V-hotspot-without-a-cycle-hits-once",
         kind: "retail",
         headline: "A hotspot whose cycle time is 0, such as Frore's blast of cold or a palisade's \

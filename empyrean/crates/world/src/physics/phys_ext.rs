@@ -870,13 +870,18 @@ pub fn set_ethereal(w: &mut World, h: PhysHandle, ethereal: bool, send_event: bo
 /// landblock while entering the world, the entry is discarded (ACE's custom check).
 // ACE: PhysicsObj.enter_world
 pub fn enter_world(w: &mut World, h: PhysHandle, pos: &PPosition) -> bool {
+    let forced = ext(w, h).is_some_and(|e| e.weenie_obj.is_storage || e.weenie_obj.is_corpse);
+    enter_world_by(w, h, pos, forced)
+}
+
+/// [`enter_world`], put into its cell at `pos` as it is when `forced`, whatever stands there.
+fn enter_world_by(w: &mut World, h: PhysHandle, pos: &PPosition, forced: bool) -> bool {
     prepare_mover(w, h);
     let Some(e) = ext_mut(w, h) else { return false };
     if !e.has_part_array {
         return false;
     }
     e.entering_world = true;
-    let storage_or_corpse = e.weenie_obj.is_storage || e.weenie_obj.is_corpse;
 
     // enter_world(bool slide): `UpdateTime = PhysicsTimer.CurrentTime`
     let now = physics_timer_current_time(w);
@@ -884,7 +889,7 @@ pub fn enter_world(w: &mut World, h: PhysHandle, pos: &PPosition) -> bool {
         o.update_time = now;
     }
 
-    let mut success = if storage_or_corpse {
+    let mut success = if forced {
         // SetPosition: `if (WeenieObj.IsStorage || WeenieObj.IsCorpse) return ForceIntoCell(...)`
         w.physics.force_into_cell(h, pos);
         let placed = w.physics.get(h).is_some_and(|o| o.cell.is_some());
@@ -1013,24 +1018,48 @@ pub fn enter_world_as_recorded(w: &mut World, h: PhysHandle, pos: &PPosition) ->
     }
     if !now(w).is_some_and(|p| at(&p, &target)) {
         w.physics.force_into_cell(h, &target);
-        // It rests there as on a level floor at its feet: the contact it has is the one of a
-        // placement somewhere else, against which gravity would take it off the spot.
-        if let Some(o) = w.physics.get_mut(h) {
-            o.contact_plane = dereth_primitives::shape::Plane {
-                normal: Vec3::new(0.0, 0.0, 1.0),
-                d: -target.frame.origin.z,
-            };
-            o.contact_plane_cell_id = target.cell;
-            o.transient_state.set_contact(true);
-            o.transient_state.set_on_walkable_bit(true);
-            o.transient_state.set_sliding(false);
-            o.velocity_vector = Vec3::ZERO;
-            o.calc_acceleration();
-        }
+        rest_at(w, h, &target);
         sync_cell(w, h);
         process_notices(w);
     }
     now(w).is_some_and(|p| at(&p, &target))
+}
+
+/// The body put at `target` rests there as on a level floor at its feet: the contact it has is
+/// the one of a placement somewhere else, or none, against which gravity would take it off the
+/// spot.
+fn rest_at(w: &mut World, h: PhysHandle, target: &PPosition) {
+    if let Some(o) = w.physics.get_mut(h) {
+        o.contact_plane = dereth_primitives::shape::Plane {
+            normal: Vec3::new(0.0, 0.0, 1.0),
+            d: -target.frame.origin.z,
+        };
+        o.contact_plane_cell_id = target.cell;
+        o.transient_state.set_contact(true);
+        o.transient_state.set_on_walkable_bit(true);
+        o.transient_state.set_sliding(false);
+        o.velocity_vector = Vec3::ZERO;
+        o.calc_acceleration();
+    }
+}
+
+/// [`enter_world`] for a hot spot of the world database that [`enter_world_as_recorded`] found no
+/// room for: it stands where it is recorded, in the room that holds the spot. It hurts what comes
+/// within its reach, so it needs no free room of its own.
+// DIVERGE (V-hotspot-stands-as-recorded): ACE doesn't create a hot spot whose sphere is partly in
+// the floor or a wall with no free room near.
+pub fn enter_world_at_its_record(w: &mut World, h: PhysHandle, pos: &PPosition) -> bool {
+    let target = w
+        .physics
+        .adjust_position(pos, Vec3::ZERO)
+        .map_or(*pos, |(p, _)| p);
+    w.physics.leave_cell(h);
+    w.physics.remove_shadows_from_cells(h);
+    if !enter_world_by(w, h, &target, true) {
+        return false;
+    }
+    rest_at(w, h, &target);
+    true
 }
 
 /// Not ACE (V534): whether a body not yet in the world, placed at `pos` as entering the world
