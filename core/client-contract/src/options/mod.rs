@@ -6,6 +6,7 @@
 
 pub mod classic;
 pub mod config;
+pub mod drawn_map;
 pub mod fidelity;
 pub mod frame_rate;
 pub mod interface;

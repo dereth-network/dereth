@@ -777,6 +777,35 @@ impl Canvas {
         self.runtime_pixels.clear();
         self.world_indexed.clear();
     }
+    /// Take `land`, red, green, blue and alpha of `width` by `height`, as the map page's drawn land
+    /// ([`crate::panels::services::world::DRAWN_LAND`]), in place of the one it had.
+    pub fn set_drawn_land<P: Presentation + ?Sized>(
+        &mut self,
+        present: &mut P,
+        (width, height): (u32, u32),
+        rgba: Vec<u8>,
+    ) {
+        let name = crate::panels::services::world::DRAWN_LAND;
+        for slot in self.textures.remove(name).unwrap_or_default().into_values() {
+            let _ = present.overlay_release(slot);
+        }
+        self.runtime_pixels.insert(name.to_owned(), rgba);
+        self.manifest.assets.insert(
+            name.to_owned(),
+            Image {
+                width,
+                height,
+                rgba_file: name.to_owned(),
+            },
+        );
+    }
+    /// Whether the canvas holds the map page's drawn land.
+    #[must_use]
+    pub fn has_drawn_land(&self) -> bool {
+        self.manifest
+            .assets
+            .contains_key(crate::panels::services::world::DRAWN_LAND)
+    }
     pub fn resize(&mut self, size: (u32, u32)) {
         self.size = size;
     }

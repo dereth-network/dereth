@@ -27,6 +27,7 @@ pub use dereth_map_picture::Pixels;
 
 pub mod draw;
 pub mod lines;
+pub mod page;
 pub mod picture;
 pub mod places;
 pub use dereth_client_contract::panels::map::MapFrame;
@@ -227,9 +228,7 @@ impl MapGrid {
             self.add_building((bx, by), b.id.0, at);
             let covers = match self.covers.entry(b.id.0) {
                 Entry::Occupied(known) => Some(*known.get()),
-                Entry::Vacant(new) => model(b.id)
-                    .and_then(|m| covers(&m))
-                    .map(|c| *new.insert(c)),
+                Entry::Vacant(new) => model(b.id).and_then(|m| covers(&m)).map(|c| *new.insert(c)),
             };
             if covers.is_some() {
                 self.stand_building((bx, by), b.id.0, at, b.frame.rotation);
@@ -904,6 +903,12 @@ pub struct FrameKeeper {
 }
 
 impl FrameKeeper {
+    /// Whether no frame is being worked out: what [`Self::keep`] last answered stands.
+    #[must_use]
+    pub const fn settled(&self) -> bool {
+        self.build.is_none()
+    }
+
     /// The frame of `store`'s world when `wanted`, worked out the first time it is asked for and
     /// again for other data.
     pub fn keep(&mut self, store: &Arc<RetailDatStore>, wanted: bool) -> Option<MapFrame> {

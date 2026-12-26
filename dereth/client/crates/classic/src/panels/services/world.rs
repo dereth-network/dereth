@@ -102,6 +102,14 @@ struct MapHouse {
 /// The map's picture on the map page, from the map's origin: `(x, y, w, h)`.
 pub const MAP_AREA: (i32, i32, i32, i32) = (22, 33, 257, 267);
 
+/// The part of the page that shows the world ([`PAGE_WORLD`]), from the map's origin, as
+/// [`map_marker`] places its marks: `(x, y, w, h)`.
+pub const LAND_AREA: (i32, i32, i32, i32) = (28, 44, 245, 245);
+
+/// What the page names the drawn land it draws there: a picture its canvas is handed, not one of
+/// the files' ([`crate::renderer::Canvas::set_drawn_land`]).
+pub const DRAWN_LAND: &str = "drawn:land";
+
 /// Whether a point from the map's origin falls on the map's picture.
 #[must_use]
 pub fn on_map((x, y): (i32, i32)) -> bool {
@@ -258,6 +266,20 @@ impl Panel for MapHouse {
                 f.image(map_picture(&names), r, false, false);
                 if let Some(Command::Image { clip: c, .. }) = f.screen.commands.last_mut() {
                     *c = Some(clip);
+                }
+            }
+            // The drawn land over the picture's world, its border kept about it, and the marks the
+            // picture has under the game's notes, which the land has none of.
+            if shared_map::drawn_map(c.game) {
+                let (x, y, w, h) = LAND_AREA;
+                f.image(DRAWN_LAND, rect(x, y, w, h), false, false);
+                if let shared_map::PageNames::Notes(map) = &names {
+                    for note in shared_map::notes(*map) {
+                        for (x, y, w, color) in note.mark_runs() {
+                            let (mx, my) = (MAP_AREA.0 + note.x + x, MAP_AREA.1 + note.y + y);
+                            f.fill(rect(mx, my, w, 1), color);
+                        }
+                    }
                 }
             }
             let (date, time) = c.game.game_date_time().unwrap_or((" ".into(), " ".into()));

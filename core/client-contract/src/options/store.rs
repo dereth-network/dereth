@@ -292,6 +292,8 @@ pub fn init() -> usize {
     super::status_bars::register();
     // How players of other worlds are drawn.
     super::other_worlds::register();
+    // Whether the map pages show the drawn map.
+    super::drawn_map::register();
     super::classic::register();
     // The renderer the next start comes up on, which only the Horizon interface's page chooses.
     super::renderer::register();
@@ -1249,13 +1251,13 @@ mod tests {
         assert_eq!(init(), 34, "the 34 attached preferences all register");
         // ...beside this client's three presentation options from another era, its interface, its
         // performance panel, its two frame rate limits, Horizon's two status-bar options, how
-        // players of other worlds are drawn, the classic interface's six, the renderer and the
+        // players of other worlds are drawn, the drawn map, the classic interface's six, the renderer and the
         // landscape detail texture, and in a build with the remaster its box, its own boxes and its
         // three menus.
         #[cfg(not(feature = "fidelity"))]
-        assert_eq!(len(), 52);
+        assert_eq!(len(), 53);
         #[cfg(feature = "fidelity")]
-        assert_eq!(len(), 52 + 5 + super::super::remaster::FEATURES.len());
+        assert_eq!(len(), 53 + 5 + super::super::remaster::FEATURES.len());
         // The registration defaults are in force before any file is read.
         assert_eq!(
             inq_value("Input.MouseLookSensitivity"),

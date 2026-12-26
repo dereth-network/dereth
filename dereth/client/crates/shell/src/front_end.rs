@@ -12,6 +12,7 @@ use dereth_primitives::DataId;
 use crate::platform::host::Host;
 use crate::present::ClientPresentation;
 
+mod drawn_map;
 mod explore;
 mod frame;
 mod horizon;
@@ -201,6 +202,8 @@ pub struct ClientShell<H: Host> {
     pub(crate) explore: explore::ExploreFace,
     /// The part of the world the map pages show, for a world whose land is its own.
     map_frame: dereth_scene::world_map::FrameKeeper,
+    /// The drawn map, while the map pages show it.
+    drawn_map: drawn_map::DrawnMap,
 }
 
 /// Widget state, dialogs and preview caches owned by the modern interface.
@@ -393,6 +396,7 @@ impl<H: Host> ClientShell<H> {
             plugins: plugins::PluginSurface::default(),
             explore: explore::ExploreFace::default(),
             map_frame: dereth_scene::world_map::FrameKeeper::default(),
+            drawn_map: drawn_map::DrawnMap::default(),
         }
     }
 }
@@ -2526,6 +2530,7 @@ impl<H: Host> Shell for ClientShell<H> {
         let own = cx.hud().era.draws_own_map();
         let frame = self.map_frame.keep(cx.store(), own);
         cx.hud_mut().era.map_frame = frame;
+        self.follow_drawn_map(cx);
         if self.classic.active {
             self.sync_classic_input(cx, false, None, false);
             if let Some(input) = self.shared.input.as_mut() {

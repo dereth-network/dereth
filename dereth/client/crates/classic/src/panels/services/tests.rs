@@ -2573,3 +2573,75 @@ fn a_map_window_without_a_house_tab_has_a_title_and_no_tab_art() {
     let with = names(&View::default(), &*p);
     assert!(with.iter().any(|n| n == "060022BC" || n == "060022BD"));
 }
+
+/// The drawn map is laid over the part of the page's picture that shows the world, the game's
+/// picture and its border kept under it, with the places' marks over it, and the notes named where
+/// they were; without it the page is the game's picture alone.
+///
+/// Behaviour: map.drawn.lies-inside-the-game-s-frame-with-its-places-marked
+#[test]
+fn the_drawn_land_lies_over_the_picture_s_world_with_the_places_marked() {
+    use dereth_client_contract::panels::map::{notes, GameMap, MARK_INSIDE, MARK_RIM};
+    let mut panel = make("map").unwrap();
+    let mut v = View {
+        era: Some(dereth_client_contract::EraView::default()),
+        coords: Some((42.5, 33.5)),
+        ..Default::default()
+    };
+    // Each picture of the map and of the player, in order, and how many runs of marks.
+    let drawn = |f: &PanelFrame| {
+        let pictures: Vec<_> = f
+            .screen
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                Command::Image {
+                    did,
+                    x,
+                    y,
+                    width,
+                    height,
+                    ..
+                } if did.ends_with("0600127D") || did == world::DRAWN_LAND || did == "0600127C" => {
+                    Some((did.clone(), *x, *y, *width, *height))
+                }
+                _ => None,
+            })
+            .collect();
+        let marks = f
+            .screen
+            .commands
+            .iter()
+            .filter(|c| {
+                matches!(c, Command::Fill { color, .. } if *color == MARK_RIM || *color == MARK_INSIDE)
+            })
+            .count();
+        (pictures, marks)
+    };
+    let (game, marks) = drawn(&with_context(&v, |c| panel.frame(c)));
+    assert_eq!((game.len(), marks), (2, 0), "{game:?}");
+    if let Some(era) = v.era.as_mut() {
+        era.drawn_map = true;
+    }
+    let (with_land, marks) = drawn(&with_context(&v, |c| panel.frame(c)));
+    assert_eq!(
+        with_land,
+        [
+            game[0].clone(),
+            (world::DRAWN_LAND.to_owned(), 28, 44 + 25, 245, 245),
+            game[1].clone(),
+        ]
+    );
+    let all: usize = notes(GameMap::LAST).map(|n| n.mark_runs().len()).sum();
+    assert_eq!(marks, all);
+    event(
+        &mut *panel,
+        ControlEvent::Pointer {
+            x: 78,
+            y: 46 + 25,
+            pressed: false,
+        },
+        &v,
+    );
+    assert!(with_context(&v, |c| texts(&panel.frame(c))).contains(&"Fiun Outpost".to_owned()));
+}

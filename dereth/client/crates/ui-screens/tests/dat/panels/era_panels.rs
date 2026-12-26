@@ -1382,3 +1382,68 @@ fn the_character_sheet_has_a_chess_rank_only_with_chess() {
     assert!(!sheet.text.contains("Chess"), "{}", sheet.text);
     assert!(sheet.text.contains("Fishing"), "{}", sheet.text);
 }
+
+/// The drawn map is a picture over the part of the map image that shows the world, under every note
+/// and mark, and each note carries its mark; without it the page is the game's picture and its
+/// notes alone, as it was.
+///
+/// Behaviour: map.drawn.lies-inside-the-game-s-frame-with-its-places-marked
+#[test]
+fn the_drawn_land_lies_under_the_marks_and_goes_when_the_game_s_map_is_chosen() {
+    use dereth_client_contract::panels::map::notes;
+    use dereth_ui::region::ImageSource;
+    use dereth_ui_screens::mapradar::map::GameMap;
+    let (mut ui, _flow, store) =
+        crate::common::layout::load((800, 600), RegistrationOrder::BeforeResolver);
+    ui.assets = Some(store);
+    let mut s = GamePlayScreen::default();
+    s.create(&mut dereth_ui::framework::ScreenCx::new(&mut ui))
+        .expect("gameplay layout");
+    pump(&mut ui, &mut s);
+    let mut w = MapWorld {
+        era: EraView::default(),
+        coords: (0.0, 0.0),
+    };
+    s.refresh_map_profile(&mut ui, &w);
+    let image = s.map.map_image.expect("the map image");
+    let picture = |ui: &UiSystem| {
+        let g = ui.node(image).and_then(|n| n.region.image.clone());
+        g.map(|g| (g.did, g.source, g.op))
+    };
+    let (was, before) = (picture(&ui), note_rows(&ui, &s));
+    assert!(s.map.land.is_none());
+
+    w.era.drawn_map = true;
+    assert!(s.refresh_map_profile(&mut ui, &w));
+    assert!(!s.refresh_map_profile(&mut ui, &w), "unchanged, untouched");
+    let land = s.map.land.expect("the land");
+    let node = ui.node(land).expect("the land");
+    assert!(node.region.flags.visible);
+    let g = node.region.image.as_ref().expect("its picture");
+    assert_eq!(
+        (g.source, g.width, g.height),
+        (ImageSource::Drawn, 242, 251)
+    );
+    let (b, m) = (ui.screen_box(land), ui.screen_box(image));
+    assert_eq!(
+        (b.x0 - m.x0, b.y0 - m.y0, b.width(), b.height()),
+        (6, 8, 242, 251)
+    );
+    // Under every other child of the map image: the player's mark, the house's and the notes.
+    let children = &ui.node(image).expect("the map image").region.children;
+    assert_eq!(children.first(), Some(&land));
+    assert!(children.len() > 50);
+    assert_eq!(picture(&ui), was, "the game's picture stays under it");
+    let marks: Vec<usize> = notes(GameMap::LAST).map(|n| n.mark_runs().len()).collect();
+    let rows = note_rows(&ui, &s);
+    assert_eq!(rows.iter().map(|r| r.2).collect::<Vec<_>>(), marks);
+    assert!(rows
+        .iter()
+        .zip(&before)
+        .all(|(a, b)| (&a.0, a.1) == (&b.0, b.1)));
+
+    w.era.drawn_map = false;
+    assert!(s.refresh_map_profile(&mut ui, &w));
+    assert!(!ui.node(land).expect("the land").region.flags.visible);
+    assert_eq!(note_rows(&ui, &s), before);
+}

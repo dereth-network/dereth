@@ -44,6 +44,29 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "map.drawn.is-chosen-on-the-options-page-and-off-at-first",
+        says: "The Client Options pages of the modern, fixed and classic interfaces have a Drawn \
+               World Map box under Display, off at first and after Defaults, which the profile \
+               keeps. Horizon, whose map is always the drawn one, has none.",
+        since: THIS_CLIENT,
+        divergence: "CD-drawn-world-map",
+        evidence: Evidence::Private("AC-EVID-DRAWN-WORLD-MAP-OPTION"),
+        station: "dereth-client-contract::lib::options::drawn_map::tests::the_box_is_on_the_pages_of_the_interfaces_with_the_game_s_map_and_off_at_first",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "map.drawn.lies-inside-the-game-s-frame-with-its-places-marked",
+        says: "With Drawn World Map on, the map page shows the world drawn from its land inside \
+               the game's own picture's frame, once it is drawn and the game's until then. Every \
+               place, the player and a press on the map fall on the same spots as on the game's \
+               picture, and the places are marked and named as they are on it.",
+        since: THIS_CLIENT,
+        divergence: "CD-drawn-world-map",
+        evidence: Evidence::Private("AC-EVID-DRAWN-WORLD-MAP-PAGE"),
+        station: "dereth-client-shell::lib::front_end::drawn_map::tests::the_drawn_land_lies_where_each_page_marks_it",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "map.page.a-freshly-opened-map-highlights-no-town-at-all",
         says: "A map page the player has just opened shows every town resting: no frame is drawn \
                round any of them, each is inside the map picture, and the frame each one carries \

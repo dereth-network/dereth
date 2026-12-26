@@ -87,6 +87,13 @@ pub trait ClientPresentation: Presentation {
     );
     fn release_ui_textures(&mut self) -> UiReleaseReport;
     fn set_movie_frame(&mut self, id: DataId, texture: &dereth_primitives::TextureData);
+    /// Take `picture` as what the UI draws for `id` from [`dereth_ui::ImageSource::Drawn`], in
+    /// place of the one it had. Call it outside the frame bracket.
+    fn set_drawn_picture(
+        &mut self,
+        id: DataId,
+        picture: std::sync::Arc<dereth_primitives::TextureData>,
+    );
     /// Where a tracked object projects on screen, for the target reticule.
     fn target_projection(
         &self,
@@ -171,6 +178,13 @@ macro_rules! counted_ui {
             }
             fn set_movie_frame(&mut self, _id: DataId, _texture: &dereth_primitives::TextureData) {
                 self.counts_mut().set_movie_frame += 1;
+            }
+            fn set_drawn_picture(
+                &mut self,
+                _id: DataId,
+                _picture: std::sync::Arc<dereth_primitives::TextureData>,
+            ) {
+                self.counts_mut().set_drawn_picture += 1;
             }
             fn target_projection(
                 &self,

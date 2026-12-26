@@ -210,7 +210,15 @@ pub const NOTE_ROLLOVER_STATE: u32 = 2;
 ///
 /// Returns the notes it created, in [`notes`] order. An empty vector is one of the client's
 /// two skip arms: the map image carries neither attribute, or the layout will not load.
-pub fn create_map_notes(ui: &mut UiSystem, map: ElemHandle, shown: GameMap) -> Vec<ElemHandle> {
+///
+/// On the drawn map (`drawn`) each note carries the mark the game's picture has under it
+/// ([`MapNote::mark_runs`]), since the drawn land has none.
+pub fn create_map_notes(
+    ui: &mut UiSystem,
+    map: ElemHandle,
+    shown: GameMap,
+    drawn: bool,
+) -> Vec<ElemHandle> {
     let Some(element) = crate::bind::attr_enum(ui, map, attr::NOTE_ELEMENT_ENUM) else {
         return Vec::new();
     };
@@ -219,8 +227,52 @@ pub fn create_map_notes(ui: &mut UiSystem, map: ElemHandle, shown: GameMap) -> V
     };
     let element = ElementId(element);
     notes(shown)
-        .filter_map(|n| add_map_note(ui, map, layout, element, n))
+        .filter_map(|n| {
+            let h = add_map_note(ui, map, layout, element, n)?;
+            if drawn {
+                mark_note(ui, h, n.mark_runs());
+            }
+            Some(h)
+        })
         .collect()
+}
+
+/// Draw `runs`, a mark's pixels from its note's top-left corner, on the note `h`.
+fn mark_note(ui: &mut UiSystem, h: ElemHandle, runs: Vec<(i32, i32, i32, u32)>) {
+    if let Some(node) = ui.node_mut(h) {
+        node.region.surface_fills = runs
+            .into_iter()
+            .map(|(x, y, w, color)| dereth_ui::UiFill {
+                x,
+                y,
+                w,
+                h: 1,
+                color,
+            })
+            .collect();
+    }
+}
+
+/// Lay the drawn land over `map`'s picture, on the area its marks are placed in and under every
+/// mark: the client's own picture for the map ([`dereth_ui::region::ImageSource::Drawn`]).
+pub fn create_land(ui: &mut UiSystem, map: ElemHandle, area: MarkerArea) -> ElemHandle {
+    let marks: Vec<ElemHandle> = ui
+        .node(map)
+        .map(|n| n.region.children.clone())
+        .unwrap_or_default();
+    let land = ui.create_hollow(Some(map));
+    let (w, h) = (area.x1 - area.x0 + 1, area.y1 - area.y0 + 1);
+    ui.move_to(land, area.x0, area.y0);
+    ui.resize_to(land, w, h);
+    if let Some(n) = ui.node_mut(land) {
+        let mut g = dereth_ui::region::GraphicRef::opaque_surface(graphic::MAP_IMAGE, w, h);
+        g.source = dereth_ui::region::ImageSource::Drawn;
+        n.region.image = Some(g);
+    }
+    for mark in marks {
+        ui.bring_child_to_top(map, mark);
+    }
+    land
 }
 
 /// The notes of a world's own `places`, made as [`create_map_notes`] makes the game's: each where
@@ -247,18 +299,7 @@ pub fn create_own_notes(
         .into_iter()
         .filter_map(|n| {
             let h = add_note(ui, map, layout, element, (n.x, n.y, n.w, n.h), &n.name)?;
-            if let Some(node) = ui.node_mut(h) {
-                node.region.surface_fills = mark_runs(n.kind)
-                    .into_iter()
-                    .map(|(x, y, w, color)| dereth_ui::UiFill {
-                        x,
-                        y,
-                        w,
-                        h: 1,
-                        color,
-                    })
-                    .collect();
-            }
+            mark_note(ui, h, mark_runs(n.kind));
             Some(h)
         })
         .collect()

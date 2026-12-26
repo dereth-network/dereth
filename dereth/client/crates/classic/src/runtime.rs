@@ -171,6 +171,8 @@ pub struct ClassicUi {
     pub resources: crate::resources::Resources,
     pub paths: crate::art::ClassicPaths,
     canvas: Option<Canvas>,
+    /// The map page's drawn land, as the canvas was last handed it.
+    drawn_land: Option<std::sync::Arc<dereth_scene::world_map::Pixels>>,
     screen: Screen,
     last_in_world: bool,
     /// A character has just entered the world and has yet to be welcomed.
@@ -305,6 +307,7 @@ impl ClassicUi {
             resources,
             paths,
             canvas: None,
+            drawn_land: None,
             screen: Screen {
                 width: size.0,
                 height: size.1,
@@ -1551,6 +1554,31 @@ impl ClassicUi {
             canvas.forget_pictures(cx.present_mut());
         }
         self.previews.forget_built();
+    }
+    /// Take `land` as what the map page draws for the drawn map, where the canvas doesn't hold it
+    /// already. Whether the canvas holds it now.
+    pub fn take_drawn_land<S: Host>(
+        &mut self,
+        cx: &mut Cx<'_, S>,
+        land: &std::sync::Arc<dereth_scene::world_map::Pixels>,
+    ) -> bool {
+        let Some(canvas) = &mut self.canvas else {
+            return false;
+        };
+        let held = |had: &std::sync::Arc<_>| std::sync::Arc::ptr_eq(had, land);
+        if canvas.has_drawn_land() && self.drawn_land.as_ref().is_some_and(held) {
+            return true;
+        }
+        let rgba = land
+            .bgra
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|[b, g, r, a]| [*r, *g, *b, *a])
+            .collect();
+        canvas.set_drawn_land(cx.present_mut(), (land.width, land.height), rgba);
+        self.drawn_land = Some(std::sync::Arc::clone(land));
+        true
     }
     /// What the next new character is made from.
     ///

@@ -10,6 +10,7 @@ mod commerce;
 mod settings;
 mod social;
 pub(crate) mod world;
+pub use world::{page_marker, LAND_AREA, PAGE_WORLD};
 
 pub fn make(id: &str) -> Option<Box<dyn Panel>> {
     match id {

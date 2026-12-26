@@ -27,6 +27,8 @@ impl GamePlayScreen {
         self.map.house_icon = find(ui, child::HOUSE_LOCATION_ICON);
         self.map.map_image = find(ui, child::MAP_IMAGE);
         self.map.frame = None;
+        self.map.land = None;
+        self.map.drawn = false;
         self.map_notes.clear();
         self.map_profile = Some(dereth_client_contract::panels::map::PageNames::Notes(
             crate::mapradar::map::GameMap::LAST,
@@ -42,8 +44,12 @@ impl GamePlayScreen {
             // The set-up's own next statement: read enum attribute `0x47` and data-id attribute
             // `0x48`, load that layout, then add the map notes. It reads both
             // attributes off the map image, which is why it is inside this block and not beside it.
-            self.map_notes =
-                crate::mapradar::map::create_map_notes(ui, m, crate::mapradar::map::GameMap::LAST);
+            self.map_notes = crate::mapradar::map::create_map_notes(
+                ui,
+                m,
+                crate::mapradar::map::GameMap::LAST,
+                false,
+            );
         }
         // Hiding the house icon is not in retail's set-up; the icon comes up however the layout
         // left it and the first update decides. A zeroed house position is not valid, so the first
@@ -53,10 +59,12 @@ impl GamePlayScreen {
     }
 
     /// Rebuild location rollovers when world content changes, independently of feature flags, and
-    /// draw the map of the world's month; a world that names its own places has those in their place. A world framed to its land has
+    /// draw the map of the world's month, or the drawn one over it; a world that names its own places has those in their place. A world framed to its land has
     /// its picture and its notes drawn for the frame.
     pub fn refresh_map_profile(&mut self, ui: &mut UiSystem, view: &dyn GameView) -> bool {
-        use dereth_client_contract::panels::map::{map_frame, page_names, GameMap, PageNames};
+        use dereth_client_contract::panels::map::{
+            drawn_map, map_frame, page_names, GameMap, PageNames,
+        };
         use dereth_ui::region::ImageSource;
         let names = page_names(view);
         let frame = map_frame(view);
@@ -84,8 +92,22 @@ impl GamePlayScreen {
                 .map(dereth_ui::region::SurfaceOp::Zoom);
             }
         }
-        if self.map_profile.as_ref() == Some(&names) && self.map.frame == frame {
+        let drawn = drawn_map(view);
+        if self.map_profile.as_ref() == Some(&names)
+            && self.map.frame == frame
+            && self.map.drawn == drawn
+        {
             return false;
+        }
+        self.map.drawn = drawn;
+        if drawn && self.map.land.is_none() {
+            self.map.land = self
+                .map
+                .map_image
+                .map(|m| crate::mapradar::map::create_land(ui, m, area));
+        }
+        if let Some(land) = self.map.land {
+            ui.set_visible(land, drawn);
         }
         if self.map.frame != frame {
             self.map.frame = frame;
@@ -98,7 +120,9 @@ impl GamePlayScreen {
         }
         if let Some(map) = self.map.map_image {
             self.map_notes = match &names {
-                PageNames::Notes(shown) => crate::mapradar::map::create_map_notes(ui, map, *shown),
+                PageNames::Notes(shown) => {
+                    crate::mapradar::map::create_map_notes(ui, map, *shown, drawn)
+                }
                 PageNames::Own(own) => crate::mapradar::map::create_own_notes(
                     ui,
                     map,

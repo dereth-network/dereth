@@ -1246,6 +1246,9 @@ pub struct EraView {
     /// The part of the world its maps frame, its land with a margin about it, where that is less
     /// than the whole world; `None` for a world whose land fills it, and until it is worked out.
     pub map_frame: Option<crate::panels::map::MapFrame>,
+    /// Whether the map page shows the land drawn from the world's own ground in place of the
+    /// game's picture of it: the player chose it, and it is drawn.
+    pub drawn_map: bool,
 }
 
 impl EraView {

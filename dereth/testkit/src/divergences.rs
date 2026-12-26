@@ -633,6 +633,17 @@ pub static DIVERGENCES: &[Divergence] = &[
               player and a bug report something to go on instead of a client that vanished.",
     },
     Divergence {
+        id: "CD-drawn-world-map",
+        title: "The map page can show a map drawn from the world's land",
+        change: "The Drawn World Map option of the modern, fixed and classic interfaces, off at \
+                 first, shows the world drawn from its own land on the map page in place of the \
+                 game's picture, inside that picture's frame, with a mark on every place the page \
+                 names. The game's picture stays until the land is drawn. The final client had its \
+                 picture only.",
+        why: "The game's picture is small and shows one month's world; a drawn one is sharper and \
+              shows the land the player is walking on, on any world.",
+    },
+    Divergence {
         id: "CD-era-action-availability",
         title: "Commands follow the world's era",
         change: "Commands for systems the world announces it lacks (the Marketplace and PK arena recalls, PK Lite, @die, housing, @corpse, corpse permits, @log, the later allegiance commands) are refused locally, and help leaves them out. Where @lifestone is no recall, as at launch, it asks whether to kill the character, sends only on a Yes, and its help says so. A world without spell tabs keeps one bar of favorites. Navigation only offers the recalls the world has. On a world announced as from before March 2002, a monster is on the radar only while it moves, and players and people are on it always. On one from before November 2001 the fellowship panel gives fellows who share evenly an even part of the experience each.",

@@ -64,6 +64,9 @@ mod imp {
             crate::ui_draw::ImageKey,
             Option<(OverlayTexture, (u32, u32))>,
         >,
+        /// The pictures the client drew itself, by the id the UI draws them under.
+        ui_drawn:
+            std::collections::BTreeMap<DataId, std::sync::Arc<dereth_primitives::TextureData>>,
         /// One opaque white texel, so a flat-colour fill can go through the same
         /// `TEXOP_MODULATE(TEXTURE, diffuse)` pipeline as every other UI quad and come out as the
         /// vertex colour. A fill has no source image at all, and
@@ -171,6 +174,7 @@ mod imp {
             Self {
                 device,
                 ui_textures: std::collections::BTreeMap::new(),
+                ui_drawn: std::collections::BTreeMap::new(),
                 ui_white: None,
                 ui_fonts: std::collections::BTreeMap::new(),
                 ui_release: UiReleaseReport::default(),
@@ -267,6 +271,11 @@ mod imp {
                 let decoded =
                     if let Some(r) = op.and_then(dereth_ui::region::SurfaceOp::icon_recipe) {
                         crate::ui_draw::composite(r, &|d| content.icon_data(d).ok())
+                            .ok_or(dereth_scene::textures::TextureError::NotATexture(id))
+                    } else if source == dereth_ui::ImageSource::Drawn {
+                        self.ui_drawn
+                            .get(&id)
+                            .map(|p| p.as_ref().clone())
                             .ok_or(dereth_scene::textures::TextureError::NotATexture(id))
                     } else {
                         // The blit-and-recolour the colour-spot and gradient-disk passes do into
@@ -899,6 +908,27 @@ mod imp {
             }
         }
 
+        /// Take `picture` as the UI's drawn picture `id` ([`dereth_ui::ImageSource::Drawn`]), in
+        /// place of the one it had: uploaded when an element next draws it, and again after a
+        /// screen change lets the textures go. Call it outside `begin_frame`/`end_frame`.
+        pub fn set_drawn_picture(
+            &mut self,
+            id: DataId,
+            picture: std::sync::Arc<dereth_primitives::TextureData>,
+        ) {
+            const DRAWN: dereth_ui::ImageSource = dereth_ui::ImageSource::Drawn;
+            if let Some(Some((texture, _))) = self.ui_textures.remove(&(id, None, DRAWN)) {
+                match self.device.overlay_release(texture) {
+                    OverlayReleased::Freed => self.ui_release.freed += 1,
+                    OverlayReleased::StillLinked => self.ui_release.still_linked += 1,
+                    OverlayReleased::Unknown | OverlayReleased::Absent => {
+                        self.ui_release.unknown += 1;
+                    }
+                }
+            }
+            self.ui_drawn.insert(id, picture);
+        }
+
         /// How many distinct UI images are resident, for the descriptor-heap note in the report.
         #[must_use]
         pub fn ui_texture_count(&self) -> usize {
@@ -1464,6 +1494,14 @@ mod imp {
 
         fn set_movie_frame(&mut self, id: DataId, texture: &dereth_primitives::TextureData) {
             Renderer::set_movie_frame(self, id, texture);
+        }
+
+        fn set_drawn_picture(
+            &mut self,
+            id: DataId,
+            picture: std::sync::Arc<dereth_primitives::TextureData>,
+        ) {
+            Renderer::set_drawn_picture(self, id, picture);
         }
 
         fn target_projection(

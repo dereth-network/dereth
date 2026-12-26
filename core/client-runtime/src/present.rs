@@ -646,6 +646,7 @@ pub struct NullPresentationCounts {
     pub prepare_ui: u64,
     pub release_ui_textures: u64,
     pub set_movie_frame: u64,
+    pub set_drawn_picture: u64,
     pub capture_png: u64,
     pub load_world: u64,
     pub release_world: u64,

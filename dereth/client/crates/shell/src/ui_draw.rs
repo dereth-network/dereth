@@ -418,7 +418,7 @@ pub fn image_key(id: DataId, op: Option<SurfaceOp>) -> dereth_render::TextureKey
 /// [`image_key`] for an image read from `source`'s files. An interface image keeps its key. A world
 /// image's key sets bit 1 of the operation half: a plain world image has half `2`, which no
 /// operation produces (every operation's half is odd), so it never shares a texture with the
-/// interface's picture under the same id. A composed icon is always read from the world's files,
+/// interface's picture under the same id. A picture the client drew sets bit 2 the same way. A composed icon is always read from the world's files,
 /// so its key is its recipe's alone.
 #[must_use]
 pub fn image_key_from(
@@ -430,7 +430,8 @@ pub fn image_key_from(
     if source == ImageSource::Interface || matches!(op, Some(SurfaceOp::Icon(_))) {
         return key;
     }
-    dereth_render::TextureKey::ui(key.raw() ^ (2u64 << 32))
+    let files = if source == ImageSource::Drawn { 4 } else { 2 };
+    dereth_render::TextureKey::ui(key.raw() ^ (files << 32))
 }
 
 /// A UI image, its operation and its files as an overlay texture: [`image_key_from`]'s payload,
@@ -507,6 +508,8 @@ pub fn derive_plain(
     let plain = match source {
         ImageSource::Interface => chrome.texture_data(id),
         ImageSource::World => content.icon_data(id),
+        // No file has it: the presentation is handed it.
+        ImageSource::Drawn => Err(dereth_scene::textures::TextureError::NotATexture(id)),
     }?;
     Ok(match op {
         Some(op) => derive(plain, op),
@@ -1319,5 +1322,12 @@ mod tests {
             image_key_from(DataId(2), None, ImageSource::World),
             image_key_from(DataId(2), e.image_op, ImageSource::Interface),
         );
+        // So is one the client drew.
+        for other in [ImageSource::World, ImageSource::Interface] {
+            assert_ne!(
+                image_key_from(DataId(2), None, ImageSource::Drawn),
+                image_key_from(DataId(2), None, other),
+            );
+        }
     }
 }

@@ -433,6 +433,10 @@ pub struct MapChildren {
     pub date_time_text: Option<ElemHandle>,
     /// The map image, the element the marker area is read off.
     pub map_image: Option<ElemHandle>,
+    /// The drawn land over the image's marker area, once a page has shown it.
+    pub land: Option<ElemHandle>,
+    /// Whether the page shows it now.
+    pub drawn: bool,
     /// The player location icon — the green circle.
     pub player_icon: Option<ElemHandle>,
     /// The house location icon.

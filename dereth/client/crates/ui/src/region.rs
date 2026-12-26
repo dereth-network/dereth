@@ -773,6 +773,9 @@ pub enum ImageSource {
     Interface,
     /// The world's files: a picture a world's records name.
     World,
+    /// No file: a picture the client drew itself and handed the presentation under this id. Until
+    /// it has, the element draws nothing.
+    Drawn,
 }
 
 impl GraphicRef {

@@ -1892,99 +1892,142 @@ impl Client {
     ignore = "reads retail and classic interface data"
 )]
 fn a_press_on_each_interfaces_map_reaches_the_plugins_with_the_place_under_the_pointer() {
-    use dereth_horizon::ui::panels::WindowId;
     let mut c = Client::new("map");
     c.install(plugin_host(vec![package("test.map", MAPPED, "")]));
     c.frames(3);
     for interface in Interface::ALL {
         c.choose(interface);
-        let placing = match interface {
-            Interface::Modern | Interface::Fixed => {
-                // The toolbar's map page brought up, as its button brings it.
-                let shell = c.shell.modern.ui.as_mut().expect("the modern interface");
-                let screen = crate::hud_drive::game_screen(&mut shell.flow).expect("gameplay");
-                let any: &mut dyn std::any::Any = screen;
-                let screen = any
-                    .downcast_mut::<dereth_ui_screens::screens::gameplay::GamePlayScreen>()
-                    .expect("the gameplay screen");
-                let panel = screen
-                    .panels
-                    .pages
-                    .iter()
-                    .find(|p| p.element == dereth_ui_screens::panels::house::PAGE)
-                    .map(|p| p.panel_id)
-                    .expect("the map's page on the toolbar");
-                screen.recv_set_panel_visibility(&mut shell.ui, panel, true);
-                c.frames(3);
-                let ui = &c.shell.modern.ui.as_ref().expect("the modern interface").ui;
-                let image = ui
-                    .get_child_recursive(
-                        ui.root(),
-                        dereth_ui_screens::mapradar::map::child::MAP_IMAGE,
-                    )
-                    .filter(|h| ui.is_visible(*h))
-                    .expect("the map page is open");
-                MapPlacing::Modern(ui.screen_box(image))
-            }
-            Interface::Classic => {
-                // The map page opened, as its key opens it in the world (with no server, the
-                // classic interface is not in the world here).
-                let ui = c.shell.classic.ui.as_mut().expect("the classic interface");
-                let cx = c.app.ui_context();
-                let view = cx.hud().view(cx.objects());
-                let context = dereth_classic_ui::panels::Context {
-                    resources: &ui.resources,
-                    layout: ui.desktop.layout(),
-                    now: dereth_primitives::LocalTime(0.0),
-                    game: &view,
-                    pregame: cx.pregame(),
-                    keyboard: &ui.keyboard,
-                    settings: &ui.settings,
-                    map_teleport_allowed: false,
-                    classic: &ui.classic,
-                };
-                ui.desktop.open("map", &context);
-                c.frames(3);
-                MapPlacing::Classic
-            }
-            _ => {
-                let ui = c.shell.horizon.ui.as_mut().expect("Horizon");
-                ui.ui.windows.open(WindowId::Map, 0.0);
-                c.frames(3);
-                let ui = c.shell.horizon.ui.as_ref().expect("Horizon");
-                let area = ui.ui.windows.map_picture.expect("the map window is open");
-                MapPlacing::Horizon(area)
-            }
-        };
-        let pixel = c.map_pixel(placing, 42.2, 33.8);
-        let before = c.console("test.map").len();
-        c.click(Client::map_press_point(pixel));
-        c.frames(2);
-        let said = c.console("test.map")[before..].to_vec();
-        let told: Vec<&str> = said
-            .first()
-            .map(|l| l.split('\t').collect())
-            .unwrap_or_default();
-        let place = |i: usize| told.get(i).and_then(|v| v.parse::<f64>().ok());
-        let (Some(ns), Some(ew)) = (place(1), place(2)) else {
-            panic!("{interface:?}: the press told, with a place: {said:?}");
-        };
-        assert_eq!(
-            (said.len(), told[0]),
-            (1, "left"),
-            "{interface:?}: one left press: {said:?}"
-        );
-        assert!(
-            (ns - 42.2).abs() < 0.85 && (ew - 33.8).abs() < 0.85,
-            "{interface:?}: Holtburg to within a pixel: {ns}, {ew}"
-        );
-        assert_eq!(
-            c.map_pixel(placing, ns, ew),
-            pixel,
-            "{interface:?}: a mark at {ns}, {ew} is drawn on the pixel pressed"
-        );
+        press_the_map(&mut c, interface);
     }
     c.finish();
+}
+
+/// With the drawn map chosen, each interface that has the game's map keeps showing it until the
+/// land is drawn, then shows the land; a press on it is told with the same place, from the same
+/// pixel, as on the game's. Horizon's own map is left alone, and the option off brings the game's
+/// back at once.
+///
+/// Behaviour: map.drawn.lies-inside-the-game-s-frame-with-its-places-marked
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats and the classic portal: --features retail-dats"
+)]
+fn the_drawn_map_shows_once_it_is_drawn_and_a_press_on_it_names_the_same_place() {
+    use dereth_client_contract::options::drawn_map::DRAWN_MAP;
+    let mut c = Client::new("drawn-map");
+    c.install(plugin_host(vec![package("test.map", MAPPED, "")]));
+    c.frames(3);
+    let shows = |c: &mut Client| c.app.ui_context().hud().era.drawn_map;
+    for interface in Interface::ALL {
+        c.choose(interface);
+        assert!(!shows(&mut c), "{interface:?}: off at first");
+        assert!(store::set_value(DRAWN_MAP, PrefValue::Bool(true)));
+        c.frames(1);
+        c.shell.drawn_map.keeper.finish();
+        c.frames(2);
+        assert_eq!(
+            shows(&mut c),
+            interface != Interface::Horizon,
+            "{interface:?}"
+        );
+        press_the_map(&mut c, interface);
+        assert!(store::set_value(DRAWN_MAP, PrefValue::Bool(false)));
+        c.frames(1);
+        assert!(!shows(&mut c), "{interface:?}: off again");
+    }
+    c.finish();
+}
+
+/// Open `interface`'s map, the one shown, press Holtburg's pixel on it, and check that the plugin
+/// is told of one press there.
+fn press_the_map(c: &mut Client, interface: Interface) {
+    use dereth_horizon::ui::panels::WindowId;
+    let placing = match interface {
+        Interface::Modern | Interface::Fixed => {
+            // The toolbar's map page brought up, as its button brings it.
+            let shell = c.shell.modern.ui.as_mut().expect("the modern interface");
+            let screen = crate::hud_drive::game_screen(&mut shell.flow).expect("gameplay");
+            let any: &mut dyn std::any::Any = screen;
+            let screen = any
+                .downcast_mut::<dereth_ui_screens::screens::gameplay::GamePlayScreen>()
+                .expect("the gameplay screen");
+            let panel = screen
+                .panels
+                .pages
+                .iter()
+                .find(|p| p.element == dereth_ui_screens::panels::house::PAGE)
+                .map(|p| p.panel_id)
+                .expect("the map's page on the toolbar");
+            screen.recv_set_panel_visibility(&mut shell.ui, panel, true);
+            c.frames(3);
+            let ui = &c.shell.modern.ui.as_ref().expect("the modern interface").ui;
+            let image = ui
+                .get_child_recursive(
+                    ui.root(),
+                    dereth_ui_screens::mapradar::map::child::MAP_IMAGE,
+                )
+                .filter(|h| ui.is_visible(*h))
+                .expect("the map page is open");
+            MapPlacing::Modern(ui.screen_box(image))
+        }
+        Interface::Classic => {
+            // The map page opened, as its key opens it in the world (with no server, the
+            // classic interface is not in the world here).
+            let ui = c.shell.classic.ui.as_mut().expect("the classic interface");
+            let cx = c.app.ui_context();
+            let view = cx.hud().view(cx.objects());
+            let context = dereth_classic_ui::panels::Context {
+                resources: &ui.resources,
+                layout: ui.desktop.layout(),
+                now: dereth_primitives::LocalTime(0.0),
+                game: &view,
+                pregame: cx.pregame(),
+                keyboard: &ui.keyboard,
+                settings: &ui.settings,
+                map_teleport_allowed: false,
+                classic: &ui.classic,
+            };
+            ui.desktop.open("map", &context);
+            c.frames(3);
+            MapPlacing::Classic
+        }
+        _ => {
+            let ui = c.shell.horizon.ui.as_mut().expect("Horizon");
+            ui.ui.windows.open(WindowId::Map, 0.0);
+            c.frames(3);
+            let ui = c.shell.horizon.ui.as_ref().expect("Horizon");
+            let area = ui.ui.windows.map_picture.expect("the map window is open");
+            MapPlacing::Horizon(area)
+        }
+    };
+    let pixel = c.map_pixel(placing, 42.2, 33.8);
+    let before = c.console("test.map").len();
+    c.click(Client::map_press_point(pixel));
+    c.frames(2);
+    let said = c.console("test.map")[before..].to_vec();
+    let told: Vec<&str> = said
+        .first()
+        .map(|l| l.split('\t').collect())
+        .unwrap_or_default();
+    let place = |i: usize| told.get(i).and_then(|v| v.parse::<f64>().ok());
+    let (Some(ns), Some(ew)) = (place(1), place(2)) else {
+        panic!("{interface:?}: the press told, with a place: {said:?}");
+    };
+    assert_eq!(
+        (said.len(), told[0]),
+        (1, "left"),
+        "{interface:?}: one left press: {said:?}"
+    );
+    assert!(
+        (ns - 42.2).abs() < 0.85 && (ew - 33.8).abs() < 0.85,
+        "{interface:?}: Holtburg to within a pixel: {ns}, {ew}"
+    );
+    assert_eq!(
+        c.map_pixel(placing, ns, ew),
+        pixel,
+        "{interface:?}: a mark at {ns}, {ew} is drawn on the pixel pressed"
+    );
 }
 
 /// Programs that connect as plugins, from a listener of this test's own: each arrives as it proves

@@ -157,6 +157,31 @@ impl MapNote {
         x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
     }
 }
+impl MapNote {
+    /// The mark the game's picture has under the note, as [`mark_runs`] draws it, from the note's
+    /// top-left corner: a town's or a lesser place's, by the note's size. None for an island, which
+    /// is its own mark. The drawn map has none of its own, so the page draws these over it.
+    #[must_use]
+    pub fn mark_runs(self) -> Vec<(i32, i32, i32, u32)> {
+        let kind = match (self.w, self.h) {
+            (5, 5) => MapPlaceKind::Landmark,
+            (7, 6) | (9, 8) => MapPlaceKind::Town,
+            _ => return Vec::new(),
+        };
+        // A smaller town's note is a larger one's without its clear edge.
+        let edge = i32::from((self.w, self.h) == (7, 6));
+        mark_runs(kind)
+            .into_iter()
+            .map(|(x, y, w, color)| (x - edge, y - edge, w, color))
+            .collect()
+    }
+}
+
+/// Whether the map page on `view`'s world shows the drawn map ([`crate::EraView::drawn_map`]).
+#[must_use]
+pub fn drawn_map(view: &dyn crate::GameView) -> bool {
+    view.era().is_some_and(|era| era.drawn_map)
+}
 struct Region {
     note: MapNote,
     /// Its left edge on the pictures from before Throne of Destiny.
@@ -498,6 +523,26 @@ mod tests {
         assert_eq!(early.iter().find(|n| n.name == "Yanshi").unwrap().x, 179);
         assert_eq!(later.iter().find(|n| n.name == "Yanshi").unwrap().x, 175);
         assert_eq!(game_map(&crate::EmptyGameView), GameMap::LAST);
+    }
+
+    /// Every note has its mark inside it, a town's at either size and a lesser place's cross, but
+    /// for the two islands.
+    ///
+    /// Behaviour: map.drawn.lies-inside-the-game-s-frame-with-its-places-marked
+    #[test]
+    fn every_note_but_an_islands_has_a_mark_inside_it() {
+        for n in notes(GameMap::LAST) {
+            let runs = n.mark_runs();
+            let island = ["Aerlinthe Island", "Singularity Caul Island"].contains(&n.name);
+            assert_eq!(runs.is_empty(), island, "{}", n.name);
+            for (x, y, w, _) in runs {
+                assert!(
+                    x >= 0 && y >= 0 && x + w <= n.w && y < n.h,
+                    "{}: {x} {y} {w}",
+                    n.name
+                );
+            }
+        }
     }
 
     /// Behaviour: map.regions.follow-world-profile

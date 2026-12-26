@@ -78,6 +78,8 @@ pub struct Heading {
 pub enum Shown {
     Both,
     Only(Interface),
+    /// By every interface but this one.
+    Not(Interface),
     /// By the modern interface while its windows float, and not by its fixed panels.
     Floating,
     /// By no interface: what the row sets draws nothing on this build's devices.
@@ -95,6 +97,10 @@ impl Shown {
             (self, face),
             (Self::Both, _)
                 | (Self::Floating, Interface::Modern | Interface::Horizon)
+                | (
+                    Self::Not(Interface::Horizon),
+                    Interface::Modern | Interface::Fixed | Interface::Classic
+                )
                 | (
                     Self::Only(Interface::Modern),
                     Interface::Modern | Interface::Fixed | Interface::Horizon
@@ -986,6 +992,17 @@ const CLIENT_SHARED: [Heading; 5] = [
                     crate::options::other_worlds::CAPTION,
                     Value::Menu(crate::options::other_worlds::PLAYERS_OF_OTHER_WORLDS),
                     Int(0),
+                ),
+            ),
+            only(
+                Shown::Not(Interface::Horizon),
+                noted(
+                    crate::options::drawn_map::NOTE,
+                    pref(
+                        crate::options::drawn_map::CAPTION,
+                        Value::Check(crate::options::drawn_map::DRAWN_MAP),
+                        Bool(false),
+                    ),
                 ),
             ),
             only(
