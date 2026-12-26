@@ -19,6 +19,8 @@
     clippy::cast_possible_wrap
 )] // C# casts
 
+use dereth_physics::PhysHandle;
+use dereth_primitives::{CellId, Position as PPosition};
 use dereth_protocol::types::PublicWeenieDesc;
 use empyrean_common::dotnet::datetime::DotNetDateTime;
 use empyrean_common::dotnet::CsCast;
@@ -38,6 +40,7 @@ use crate::entity::actions::i_actor::Actor;
 use crate::network::game_messages::game_message::{
     self, ace_str, known_type_did, ushort_sequence, BinaryWriter, GameMessage,
 };
+use crate::network::game_messages::game_message_opcode::GameMessageOpcode;
 use crate::network::game_messages::messages::{
     game_message_private_update_property_int, game_message_update_motion,
     game_message_update_position,
@@ -45,7 +48,7 @@ use crate::network::game_messages::messages::{
 use crate::network::motion::movement_data::{self, Motion, MovementData};
 use crate::network::sequence::sequence_type::SequenceType;
 use crate::network::structure::restriction_db::{self, restriction_db_new};
-use crate::physics::phys_ext;
+use crate::physics::{object_maint, phys_ext};
 use crate::world_objects::world_object::WorldObject;
 use crate::world_objects::world_object_properties;
 use crate::World;
@@ -1442,7 +1445,7 @@ pub fn enqueue_action_broadcast(
 /// Not ACE's (retail captures, V286): [`enqueue_action_broadcast`] to
 /// the object's broadcast reach ([`reach_players`]) rather than to the players who know it, for the
 /// actions that tell a player an object is gone (retail's decay deletes reached players who had
-/// forgotten the corpse). Actions that create an object for the player stay on
+/// forgotten the corpse), and to those players too. Actions that create an object for the player stay on
 /// [`enqueue_action_broadcast`]: a create belongs to the create window, not the reach.
 pub fn enqueue_action_broadcast_to_reach(
     w: &mut World,
@@ -1450,7 +1453,13 @@ pub fn enqueue_action_broadcast_to_reach(
     delegate_action: impl Fn(&mut World, ObjectGuid) + Clone + Send + 'static,
     exclude_self: bool,
 ) {
-    enqueue_action_broadcast_to(w, this, delegate_action, exclude_self, Recipients::Reach);
+    enqueue_action_broadcast_to(
+        w,
+        this,
+        delegate_action,
+        exclude_self,
+        Recipients::ReachAndKnown,
+    );
 }
 
 /// Which players a broadcast goes to.
@@ -1458,14 +1467,50 @@ pub fn enqueue_action_broadcast_to_reach(
 enum Recipients {
     /// The players who know the object (ACE's set for every broadcast; kept for creates).
     Known,
-    /// Not ACE's (V286): the object's landblock reach.
+    /// Not ACE's (V286): the object's broadcast reach.
     Reach,
+    /// Not ACE's (V286): the object's broadcast reach, and the players who know the object.
+    ReachAndKnown,
+}
+
+/// Not ACE's (retail captures, V286): the players `msgs`, updates of an object, go to. Retail's
+/// players were not told of the motions, positions, states, sounds and effects of what stood in a
+/// room they could not see. Anything else (a delete, a pickup, a change of looks) goes to whoever
+/// still knows the object too: their client still holds it, and nothing would tell it later.
+fn update_recipients(msgs: &[GameMessage]) -> Recipients {
+    let is_held_back = |m: &GameMessage| {
+        matches!(
+            m.opcode,
+            GameMessageOpcode::Motion
+                | GameMessageOpcode::UpdatePosition
+                | GameMessageOpcode::SetState
+                | GameMessageOpcode::VectorUpdate
+                | GameMessageOpcode::Sound
+                | GameMessageOpcode::PlayEffect
+                | GameMessageOpcode::PlayScriptId
+        )
+    };
+    if msgs.iter().all(is_held_back) {
+        Recipients::Reach
+    } else {
+        Recipients::ReachAndKnown
+    }
 }
 
 fn recipients(w: &World, this: ObjectGuid, to: Recipients) -> Vec<ObjectGuid> {
     match to {
         Recipients::Known => known_players(w, this),
         Recipients::Reach => reach_players(w, this),
+        Recipients::ReachAndKnown => {
+            let mut players = reach_players(w, this);
+            for player in known_players(w, this) {
+                if player != this && !players.contains(&player) {
+                    players.push(player);
+                }
+            }
+            players.sort_by_key(|g| g.full());
+            players
+        }
     }
 }
 
@@ -2054,9 +2099,9 @@ pub fn players_in_range(w: &mut World, this: ObjectGuid, range: f32) -> bool {
             location.cell(),
         );
     let visibility = obj(w, this).visibility();
-    // Not ACE's (retail captures, V286): the range test runs over the
-    // broadcast reach, not only the players who know the object.
-    for player in reach_players(w, this) {
+    // Not ACE's (retail captures, V286): the range test runs over every player in the landblocks
+    // around, not only the players who know the object.
+    for player in landblock_players(w, this) {
         let player_location = obj(w, player)
             .location()
             .expect("ACE: player.Location is null");
@@ -2187,8 +2232,9 @@ fn broadcast_within_range(
 /// ACE's `null` (neither).
 ///
 /// Not ACE's (retail captures, V286): sent to the object's broadcast
-/// reach ([`reach_players`], its 3×3 landblocks), whether or not each player knows the object, as
-/// retail sent its updates and deletes; ACE sent to the known players only. A CreateObject or an
+/// reach ([`reach_players`]), whether or not each player knows the object, as retail sent its
+/// updates and deletes, and what is not a passing update to the players who know it too
+/// ([`update_recipients`]); ACE sent to the known players only. A CreateObject or an
 /// UpdateObject (the cloak's re-create, a hook's or a tinkered item's full update) still goes to
 /// the known players only: either one creates the object on a client that does not have it, and a
 /// create belongs to the create window, not the reach (the server would not know that player had
@@ -2211,7 +2257,7 @@ pub fn enqueue_broadcast(
         if creates {
             Recipients::Known
         } else {
-            Recipients::Reach
+            update_recipients(msgs)
         },
     )
 }
@@ -2280,7 +2326,7 @@ pub fn enqueue_broadcast_excluding(
 
     // Not ACE's (retail captures, V286): the broadcast reach, not only
     // the players who know the object.
-    let nearby_players = reach_players(w, this);
+    let nearby_players = recipients(w, this, update_recipients(msgs));
     let visibility = obj(w, this).visibility();
     // `nearbyPlayers.Except(excludePlayers)`: set difference, keeping first occurrences in order.
     let mut seen: Vec<ObjectGuid> = Vec::new();
@@ -2353,14 +2399,85 @@ fn known_players(w: &World, this: ObjectGuid) -> Vec<ObjectGuid> {
 }
 
 /// Not ACE's (retail captures, V286): the players an object's updates
-/// and deletes reach. Every player in the object's landblock and its adjacent landblocks (the 3×3
+/// reach. Every player in the object's landblock and its adjacent landblocks (the 3×3
 /// outdoors; a dungeon has no adjacents), whether or not that player has been sent the object or
-/// has since forgotten it; nobody past them. The object itself is left out (each broadcast sends
+/// has since forgotten it; nobody past them. Where the player or the object is in a room that does
+/// not see outside (a dungeon, a cellar), only a player whose create set has the object: one in
+/// its room or in a room that sees it, and one it has just moved away from
+/// ([`object_maint::is_leaving`]). A client keeps only the rooms its player can see, so it would
+/// lose the rest: a door opened out of sight would never be marked as one to walk through. The
+/// player is sent what it missed on coming back
+/// ([`object_maint::note_updates_out_of_reach`]). The object itself is left out (each broadcast sends
 /// to itself separately). An object off the landblock lists (a wielded item, one just taken out
 /// of the world) reaches from its wielder's or container's landblock, or else from the landblock
 /// of its last location; one with no landblock at all falls back to the players who know it.
 /// ACE sent every broadcast to the known players only.
 pub fn reach_players(w: &World, this: ObjectGuid) -> Vec<ObjectGuid> {
+    let mut players = landblock_players(w, this);
+    if let Some(at) = reach_place(w, this) {
+        let body = w.objects.get(this).and_then(|o| o.phys);
+        players.retain(|&player| rooms_let_through(w, player, body, &at));
+    }
+    players
+}
+
+/// Whether an update of an object at `at`, whose body is `body`, goes to `player` as far as rooms
+/// are concerned ([`reach_players`]).
+fn rooms_let_through(
+    w: &World,
+    player: ObjectGuid,
+    body: Option<PhysHandle>,
+    at: &PPosition,
+) -> bool {
+    let Some((me, here)) = w
+        .objects
+        .get(player)
+        .and_then(|o| o.phys)
+        .and_then(|me| Some((me, body_place(w, me)?)))
+    else {
+        return true;
+    };
+    let land = w.physics.land();
+    let is_closed = |cell: CellId| {
+        phys_ext::is_env_cell(cell) && land.env_cell(cell).is_some_and(|room| !room.seen_outside)
+    };
+    if !is_closed(here.cell) && !is_closed(at.cell) {
+        return true;
+    }
+    object_maint::create_set_contains(land, &here, at)
+        || body.is_some_and(|body| object_maint::is_leaving(w, me, body))
+}
+
+/// Where a body stands: its position, in the cell it is in; `None` when it is in no cell.
+fn body_place(w: &World, body: PhysHandle) -> Option<PPosition> {
+    let cell = phys_ext::cur_cell(w, body)?;
+    Some(PPosition {
+        cell,
+        ..phys_ext::position(w, body)?
+    })
+}
+
+/// The place [`reach_players`] measures from: the object's body, or its wielder's or container's,
+/// or else the object's last location.
+fn reach_place(w: &World, this: ObjectGuid) -> Option<PPosition> {
+    let mut at = this;
+    // wielder / container chains are short; the bound only guards a cycle
+    for _ in 0..8 {
+        let o = w.objects.get(at)?;
+        if let Some(place) = o.phys.and_then(|body| body_place(w, body)) {
+            return Some(place);
+        }
+        match o.wielder.or(o.wo.world_object_properties.container) {
+            Some(next) if next != at => at = next,
+            _ => break,
+        }
+    }
+    let location = w.objects.get(this)?.location()?;
+    Some(phys_ext::to_physics_position(&location))
+}
+
+/// Every player in the object's landblock and its adjacent landblocks, whatever room they are in.
+fn landblock_players(w: &World, this: ObjectGuid) -> Vec<ObjectGuid> {
     reach_landblock(w, this)
         .and_then(|centre| players_around(w, this, centre))
         .unwrap_or_else(|| known_players(w, this))

@@ -50,8 +50,8 @@ pub const EXEMPTIONS: [(&str, &str, &str); 4] = [
         "known-object",
         "ours only (V286): an update about an object the client was never sent or has forgotten, while the \
          object lay in the client's landblock or one adjacent to it: every object update goes to the players \
-         there, as retail sent it, whether or not they have the object. One about an object beyond that reach \
-         stays a violation",
+         there, as retail sent it, whether or not they have the object (in a dungeon, to those who can see its \
+         room). One about an object beyond that reach stays a violation",
     ),
 ];
 

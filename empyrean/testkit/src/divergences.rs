@@ -2240,11 +2240,17 @@ pub static DIVERGENCES: &[Divergence] = &[
         id: "V286",
         kind: "retail",
         headline: "Object updates and deletes go to every player in the object's landblock and \
-                   its neighbours, as retail broadcast them; a teleport's position also reaches \
-                   the players around its destination.",
+                   its neighbours, as retail broadcast them; in a dungeon or a cellar only to \
+                   players who can see its room. A teleport's position also reaches the players \
+                   around its destination.",
         tests: "`empyrean-world::all::physics::server_physics::an_update_reaches_every_player_in_the_3x3_landblocks_known_or_not`, \
                 `empyrean-world::all::physics::server_physics::a_create_broadcast_stays_with_the_players_who_know_the_object`, \
                 `empyrean-world::all::physics::server_physics::a_delete_reaches_players_in_the_reach_who_never_knew_or_forgot_the_object`, \
+                `empyrean-world::all::physics::server_physics::a_door_opened_out_of_sight_in_a_dungeon_is_not_told_to_the_player`, \
+                `empyrean-world::all::physics::server_physics::a_door_opened_while_the_player_was_out_of_its_sight_is_told_as_they_come_back`, \
+                `empyrean-world::all::physics::server_physics::an_object_that_walks_out_of_sight_in_a_dungeon_is_followed_one_position_further`, \
+                `empyrean-world::all::physics::server_physics::a_delete_in_a_dungeon_reaches_a_player_who_still_knows_the_object`, \
+                `empyrean-world::all::physics::server_physics::a_cellar_and_the_land_above_it_are_not_told_of_each_other`, \
                 `empyrean-world::all::physics::server_physics::a_ranged_motion_broadcast_reaches_players_in_range_who_do_not_know_the_object`, \
                 `empyrean-world::all::physics::server_physics::a_ranged_broadcast_goes_to_the_known_players_within_range`, \
                 `empyrean-world::all::physics::server_physics::a_ranged_broadcast_does_not_reach_a_player_in_range_who_was_never_sent_the_speaker`, \
@@ -4828,7 +4834,7 @@ pub static DIVERGENCES: &[Divergence] = &[
         tests: "`empyrean-testkit::all::movement::position_cadence::far_observers::outdoors_an_observer_outside_the_window_gets_a_players_position_only_in_a_new_cell`, \
                 `empyrean-testkit::all::movement::position_cadence::far_observers::the_window_is_round_in_cells_not_a_distance`, \
                 `empyrean-testkit::all::movement::position_cadence::far_observers::an_observer_whose_window_the_player_enters_gets_every_position_again`, \
-                `empyrean-testkit::all::movement::position_cadence::far_observers::indoors_every_observer_gets_every_position`",
+                `empyrean-testkit::all::movement::position_cadence::far_observers::indoors_an_observer_who_can_see_the_room_gets_every_position_however_far`",
     },
     Divergence {
         id: "V550",

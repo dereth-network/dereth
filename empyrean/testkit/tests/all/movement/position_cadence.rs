@@ -239,7 +239,8 @@ mod far_observers {
     //! Divergence: V548
     //! Outdoors, an observer whose create window (the round window of outdoor cells around it) a
     //! player is outside gets its position only when the player enters a new cell; one with the
-    //! player in its window gets every position, and so does everyone while the player is indoors.
+    //! player in its window gets every position, and so does everyone who is sent the player's
+    //! position while the player is indoors, however far off (V286 has who that is).
     use super::*;
     use dereth_physics::geom::{BspNode, BspNodeKind, BspTree, Plane, Sphere};
     use empyrean_world::physics::phys_ext;
@@ -449,22 +450,26 @@ mod far_observers {
     }
 
     #[test]
-    fn indoors_every_observer_gets_every_position() {
+    fn indoors_an_observer_who_can_see_the_room_gets_every_position_however_far() {
         let inside = |y: f32| {
             let mut p = facing(outdoor(HOME, 48.5, y, 20.0), true);
             p.set_landblock_id(empyrean_entity::LandblockId::new(CELLAR));
             p
         };
-        // four cells north of the cellar's spot: out of its window were it outdoors
-        let observer = outdoor(HOME, 48.5, 144.5, 20.0);
+        // both four cells north of the mover: out of its window were it outdoors. One is in the
+        // mover's room, the other outside it, where the room can't be seen
         let (mut ts, clients) = world_with(
-            &[("mover", RUNNER, inside(50.0)), ("far", FAR, observer)],
+            &[
+                ("mover", RUNNER, inside(50.0)),
+                ("far", FAR, inside(144.5)),
+                ("out", OBSERVER_3, outdoor(HOME, 48.5, 144.5, 20.0)),
+            ],
             with_cellar,
         );
-        let [mover, far] = clients[..] else {
+        let [mover, far, out] = clients[..] else {
             unreachable!()
         };
-        let mark = ts.received_raw(far).len();
+        let marks = [far, out].map(|id| ts.received_raw(id).len());
 
         let ys = [51.0, 52.0, 53.0, 54.0];
         for y in ys {
@@ -481,7 +486,12 @@ mod far_observers {
             Some((CELLAR, 54.0)),
             "the mover moved in the cellar"
         );
-        assert_eq!(got_of(&ts, far, mark, &ys), ys, "every report");
+        assert_eq!(got_of(&ts, far, marks[0], &ys), ys, "every report");
+        assert_eq!(
+            got_of(&ts, out, marks[1], &ys),
+            Vec::<f32>::new(),
+            "none outside the closed room"
+        );
     }
 }
 

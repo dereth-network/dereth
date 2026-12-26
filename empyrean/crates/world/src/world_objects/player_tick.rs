@@ -1259,8 +1259,8 @@ pub fn update_player_position(
 /// its broadcast reach as `WorldObject.SendUpdatePosition` sends it, except that while the player
 /// is outdoors an observer whose create window it is outside (the round window of outdoor cells,
 /// [`object_maint::create_set_contains`]) gets it only when its cell differs from that of the last
-/// position sent that far. Indoors every observer gets every position. ACE sent every position to
-/// every observer.
+/// position sent that far. Indoors every observer in that reach gets every position. ACE sent every
+/// position to every observer.
 pub fn send_player_update_position(w: &mut World, this: ObjectGuid) {
     if w.objects.get(this).is_none_or(|o| o.phys.is_none()) {
         world_object_networking::send_update_position(w, this, false);

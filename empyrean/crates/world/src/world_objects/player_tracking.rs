@@ -452,8 +452,9 @@ pub fn enqueue_action_broadcast_remove_tracked_object(
     }
     let snapshot = TrackedObjectSnapshot::take(w, wo);
     // Not ACE's (retail captures, V286): the delete (or pickup) goes to
-    // every player in the object's 3×3 landblocks, whether or not each knows it (retail's corpse
-    // decay deletes reached players who had forgotten the corpse); ACE told the known players only.
+    // every player in the object's reach, whether or not each knows it (retail's corpse decay
+    // deletes reached players who had forgotten the corpse), and to every player who knows it; ACE
+    // told the known players only.
     world_object_networking::enqueue_action_broadcast_to_reach(
         w,
         wo,
@@ -480,7 +481,7 @@ pub fn enqueue_action_broadcast_remove_tracked_equipped_object(
     let snapshot = EquippedObjectSnapshot::take(w, world_object)
         .expect("ACE: worldObject is null (NullReferenceException)");
     // Not ACE's (retail captures, V286): the item's delete goes to the
-    // former wielder's 3×3 landblock reach, as other deletes do.
+    // former wielder's reach, as other deletes do.
     world_object_networking::enqueue_action_broadcast_to_reach(
         w,
         former_wielder,

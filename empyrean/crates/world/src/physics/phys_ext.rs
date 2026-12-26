@@ -1825,7 +1825,7 @@ pub fn handle_visible_obj(w: &mut World, h: PhysHandle, obj: PhysHandle) -> bool
         // (`enter_create_set`).
         object_maint::enter_create_set(w, h, obj)
     } else {
-        object_maint::leave_create_set(w, h, obj);
+        object_maint::move_out_of_create_set(w, h, obj);
 
         false
     }
