@@ -1524,6 +1524,7 @@ mod tests {
             ("placement", "class", "weenie"),
             ("placement", "links[]", "spawn"),
             ("placement", "links[].child", "spawn"),
+            ("poi", "weenie_class_id", "weenie"),
             ("recipe", "fail_wcid", "weenie"),
             ("recipe", "success_wcid", "weenie"),
             ("recipe_vital", "recipe", "recipe"),

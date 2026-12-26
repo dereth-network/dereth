@@ -6,12 +6,13 @@
 use std::collections::BTreeMap;
 
 use empyrean_content::models::world::{
-    Encounter, LandblockInstance, LandblockInstanceLink, Quest, TreasureWielded, Weenie,
-    WeeniePropertiesCreateList, WeeniePropertiesDID, WeeniePropertiesEmote,
+    Encounter, LandblockInstance, LandblockInstanceLink, PointsOfInterest, Quest, TreasureWielded,
+    Weenie, WeeniePropertiesCreateList, WeeniePropertiesDID, WeeniePropertiesEmote,
     WeeniePropertiesEmoteAction, WeeniePropertiesFloat, WeeniePropertiesInt,
     WeeniePropertiesPosition, WeeniePropertiesSpellBook, WeeniePropertiesString,
 };
 use empyrean_content::WorldContent;
+use empyrean_entity::enums::PositionType;
 
 use crate::files::default_stamp;
 use crate::{number, world, write};
@@ -740,6 +741,50 @@ fn a_link_child_needs_a_path_from_a_direct_placement_in_its_landblock() {
     assert_eq!(remote.len(), 3);
     assert!(remote[0].contains("another landblock"));
     assert_eq!(remote[1..], missing);
+}
+
+/// A named place is where its class leads: it needs a class the world has, with a destination.
+#[test]
+fn a_named_places_class_is_in_the_world_and_leads_somewhere() {
+    let place = |name: &str, class| PointsOfInterest {
+        name: name.into(),
+        weenie_class_id: class,
+        ..PointsOfInterest::default()
+    };
+    let class = |class_id, positions: &[PositionType]| Weenie {
+        class_id,
+        weenie_properties_position: positions
+            .iter()
+            .map(|p| WeeniePropertiesPosition {
+                position_type: p.0,
+                ..WeeniePropertiesPosition::default()
+            })
+            .collect(),
+        ..Weenie::default()
+    };
+    let mut c = WorldContent {
+        weenies: vec![
+            class(1, &[PositionType::Location, PositionType::Destination]),
+            class(2, &[PositionType::Location]),
+        ],
+        points_of_interest: vec![place("Arwic", 1), place("Swank", 1)],
+        ..WorldContent::default()
+    };
+    assert!(crate::refs::dangling(&c).is_empty());
+    c.points_of_interest = vec![
+        place("Arwic", 1),
+        place("Night Club", 3),
+        place("Outpost", 0),
+        place("TN", 2),
+    ];
+    assert_eq!(
+        crate::refs::dangling(&c),
+        [
+            "poi night club: class 3 is in no weenie",
+            "poi outpost: class 0 is in no weenie",
+            "poi tn: class 2 has no Destination",
+        ]
+    );
 }
 
 #[test]

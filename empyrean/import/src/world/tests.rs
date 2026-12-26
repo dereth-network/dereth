@@ -16,10 +16,11 @@ use empyrean_content::import::{self, patch};
 use empyrean_content::models::world::{
     CookBook, LandblockInstance, PointsOfInterest, Quest, Recipe, Spell, TreasureGemCount,
     TreasureWielded, Version, Weenie, WeeniePropertiesCreateList, WeeniePropertiesInt,
-    WeeniePropertiesSpellBook, WeeniePropertiesString,
+    WeeniePropertiesPosition, WeeniePropertiesSpellBook, WeeniePropertiesString,
 };
 use empyrean_content::pack::Pack;
 use empyrean_content::WorldContent;
+use empyrean_entity::enums::PositionType;
 use empyrean_world_db::compare::differences;
 use empyrean_world_db::files::{default_stamp, set_source};
 
@@ -76,6 +77,16 @@ fn sample() -> WorldContent {
     chest.weenie_properties_spell_book = vec![WeeniePropertiesSpellBook {
         spell: 1,
         probability: 2.0,
+        ..Default::default()
+    }];
+    // The named place below is where its class leads.
+    chest.weenie_properties_position = vec![WeeniePropertiesPosition {
+        position_type: PositionType::Destination.0,
+        obj_cell_id: 0xA9B4_0021,
+        origin_x: 12.5,
+        origin_y: 33.25,
+        origin_z: 94.0,
+        angles_w: 1.0,
         ..Default::default()
     }];
     let mut c = WorldContent {
@@ -830,6 +841,51 @@ fn a_checkpoints_own_references_to_nothing_are_its_sources_and_a_patchs_are_erro
     assert_eq!(
         e,
         "2005-03-later: spawn 0x7A9B4002: class 4001 is in no weenie"
+    );
+}
+
+/// A named place whose class the world lacks, or whose class leads nowhere, is an error of the
+/// layer that names it, once.
+#[test]
+fn a_named_place_that_leads_nowhere_is_said_once_where_it_is_named() {
+    let dir = Scratch::new("named-places");
+    let place = |name: &str, class: u32| {
+        format!("[[poi]]\nname = \"{name}\"\nweenie_class_id = {class}\n\n")
+    };
+    let wrong = place("Night Club", 4000) + &place("Pantry", 12) + &place("Cellar", 10);
+    let path = world(
+        &dir.0,
+        &sample(),
+        &[
+            ("1999-12-sudden-season", Some(&wrong)),
+            (
+                "2000-01-dark-thaw",
+                Some("[[weenie]]\nclass = 11\nint = { Value = 5 }\n"),
+            ),
+        ],
+    );
+    let f = empyrean_world_db::world::open(&path, None).expect("opened");
+    let (said, ..) = super::check_said(f);
+    let errors: Vec<_> = said
+        .iter()
+        .filter(|s| s.severity == "error")
+        .map(|s| (s.layer.as_str(), s.item.as_deref(), s.text.as_str()))
+        .collect();
+    let first = "1999-12-sudden-season";
+    assert_eq!(
+        errors,
+        [
+            (
+                first,
+                Some("poi night club"),
+                "poi night club: class 4000 is in no weenie"
+            ),
+            (
+                first,
+                Some("poi pantry"),
+                "poi pantry: class 12 has no Destination"
+            ),
+        ]
     );
 }
 

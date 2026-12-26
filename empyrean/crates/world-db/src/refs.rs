@@ -1,10 +1,11 @@
 //! What a world names that it doesn't have: a placement's class, a create list's, a generator's,
 //! an emote's, a recipe's result, a cook book's recipe, a spell a weenie knows or an emote casts,
 //! a placement's links in either direction, a weenie's death or wielded treasure type, a treasure generator's
-//! treasure type, a class in one of the world's own loot pools; and the scripts its loot is made
-//! with.
+//! treasure type, a class in one of the world's own loot pools, a named place's class; and the
+//! scripts its loot is made with.
 //!
-//! Each is one line, `<what names it>: <what it names> is in no <table>`, in the world's order.
+//! Each is one line, `<what names it>: <what it names> is in no <table>`, in the world's order. A
+//! named place is where its class leads, so one whose class has no `Destination` is said too.
 //!
 //! A generator row with the Treasure flag (`where_create` 64) names no class: its id is a treasure
 //! type, which the server looks up as death treasure and then as wielded treasure. Under the
@@ -17,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use empyrean_common::era::{EraExt, LootRules};
 use empyrean_content::models::world::Weenie;
 use empyrean_content::WorldContent;
-use empyrean_entity::enums::{PropertyDataId, RegenLocationType, WeenieType};
+use empyrean_entity::enums::{PositionType, PropertyDataId, RegenLocationType, WeenieType};
 
 /// The rules `c`'s treasure drops its amounts by: its era's, or its own rules' over them.
 fn drop_amounts(c: &WorldContent) -> LootRules {
@@ -256,8 +257,34 @@ pub(crate) fn for_layer(c: &WorldContent) -> (Vec<String>, Vec<String>) {
             ));
         }
     }
+    named_places(c, &mut out);
     let children = placement_links(c, &mut out);
     (out, children)
+}
+
+/// `@telepoi` sends an admin to the `Destination` of a named place's class.
+fn named_places(c: &WorldContent, out: &mut Vec<String>) {
+    let leads: BTreeMap<u32, bool> = c
+        .weenies
+        .iter()
+        .map(|w| {
+            let mut positions = w.weenie_properties_position.iter();
+            let to = positions.any(|p| p.position_type == PositionType::Destination.0);
+            (w.class_id, to)
+        })
+        .collect();
+    for p in &c.points_of_interest {
+        let problem = match leads.get(&p.weenie_class_id) {
+            None => "is in no weenie",
+            Some(false) => "has no Destination",
+            Some(true) => continue,
+        };
+        out.push(format!(
+            "poi {}: class {} {problem}",
+            p.name.trim().to_lowercase(),
+            p.weenie_class_id
+        ));
+    }
 }
 
 /// The server creates the direct placements of one landblock, then follows their links.
