@@ -245,7 +245,7 @@ pub fn draw(game: &[u8], grid: MapGrid) -> Result<Drawn, String> {
     let grid = grid.finish_read()?;
     let rgb: Vec<u8> = px.chunks(3).flat_map(|p| [p[2], p[1], p[0]]).collect();
     let map = grid.prepare();
-    let overview = map.overview();
+    let overview = map.page_overview();
     // The map pages stretch the part of the world the land takes over the whole box: the picture
     // is drawn twice as many times as large, so they show it at its own size on an interface
     // drawn up to twice as large.

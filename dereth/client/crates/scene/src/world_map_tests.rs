@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use dereth_map_picture::Rows as _;
+
 use super::*;
 
 /// A world of sea over these terrains, each height-table step four metres.
@@ -36,8 +38,29 @@ fn pixel(map: &WorldMap, (x, y): (usize, usize)) -> [u8; 3] {
     [p.bgra[2], p.bgra[1], p.bgra[0]]
 }
 
-fn near(a: [u8; 3], b: [u8; 3]) -> bool {
-    a.iter().zip(&b).all(|(a, b)| a.abs_diff(*b) <= 1)
+/// The mean color of the thirteen vertices' width about vertex `(x, y)`: the ground has a grain,
+/// which evens out over it.
+fn mean(map: &WorldMap, (x, y): (usize, usize)) -> [f64; 3] {
+    let side = 13 * CELL_PX;
+    let at = (CELL_PX * (x - 6), CELL_PX * (LAST - y - 6));
+    let p = map.window(at, (side, side));
+    let mut sum = [0.0; 3];
+    for px in p.bgra.as_chunks::<4>().0 {
+        for c in 0..3 {
+            sum[c] += f64::from(px[2 - c]);
+        }
+    }
+    #[allow(clippy::cast_precision_loss)] // LINT-OK: a few hundred pixels.
+    sum.map(|c| c / (side * side) as f64)
+}
+
+fn near(a: [f64; 3], b: [f64; 3]) -> bool {
+    a.iter().zip(&b).all(|(a, b)| (a - b).abs() <= 9.0)
+}
+
+/// Whether a pixel is water: bluer than it is red.
+fn watery(p: [u8; 3]) -> bool {
+    p[2] > p[0].saturating_add(15)
 }
 
 const NAMES: [&str; 4] = ["WaterDeepSea", "Snow", "Unheard Of", "Grassland"];
@@ -54,12 +77,18 @@ fn each_terrain_is_drawn_in_its_name_s_colour_whatever_its_index() {
         _ => (GRASS, 10),
     });
     let map = grid.prepare();
-    assert!(near(pixel(&map, (410, 420)), [185, 185, 185]), "Snow's");
     assert!(
-        near(pixel(&map, (430, 420)), [128, 128, 128]),
-        "no name: grey"
+        near(mean(&map, (410, 420)), [204.0, 203.0, 198.0]),
+        "Snow's"
     );
-    assert!(near(pixel(&map, (450, 420)), [68, 79, 39]), "Grassland's");
+    assert!(
+        near(mean(&map, (430, 420)), [128.0, 128.0, 128.0]),
+        "no name: gray"
+    );
+    assert!(
+        near(mean(&map, (450, 420)), [112.0, 114.0, 48.0]),
+        "Grassland's"
+    );
 }
 
 #[test]
@@ -73,11 +102,14 @@ fn a_slope_facing_the_north_west_light_is_lighter_and_one_facing_away_darker() {
     });
     let map = grid.prepare();
     let (east, west, flat) = (
-        pixel(&map, (420, 420)),
-        pixel(&map, (520, 420)),
-        pixel(&map, (610, 420)),
+        mean(&map, (420, 420)),
+        mean(&map, (520, 420)),
+        mean(&map, (610, 420)),
     );
-    assert!(near(flat, [68, 79, 39]), "flat: its own colour {flat:?}");
+    assert!(
+        near(flat, [112.0, 114.0, 48.0]),
+        "flat: its own color {flat:?}"
+    );
     assert!(
         east.iter().zip(&flat).all(|(a, b)| a > b),
         "rising to the east it faces the light: {east:?}"
@@ -88,36 +120,155 @@ fn a_slope_facing_the_north_west_light_is_lighter_and_one_facing_away_darker() {
     );
 }
 
+/// However steep a slope faces away from the light, its ground can still be told: no darker than
+/// half its color on the flat.
 #[test]
-fn the_sea_is_lighter_along_the_shore() {
+fn the_steepest_slope_away_from_the_light_is_not_black() {
     let mut grid = world(&NAMES);
-    land(&mut grid, 1000..1010, 1000..1010, |x, _| {
-        (GRASS, u8::try_from(x - 1000).unwrap_or(0))
+    land(&mut grid, 400..408, 400..440, |x, _| {
+        (GRASS, u8::try_from((407 - x) * 36).unwrap_or(0))
+    });
+    land(&mut grid, 500..540, 400..440, |x, _| {
+        (GRASS, u8::try_from(x % 2).unwrap_or(0) + 20)
     });
     let map = grid.prepare();
-    assert_eq!(pixel(&map, (1010, 1005)), SHORE, "a landcell out");
-    assert_eq!(pixel(&map, (1012, 1005)), SHORE, "three out");
-    assert_eq!(pixel(&map, (1013, 1005)), SEA, "four out, the open sea");
+    let steep = pixel(&map, (404, 420));
+    assert!(steep[0] < 112 && steep[1] < 114, "in shade: {steep:?}");
+    assert!(steep[0] >= 56 && steep[1] >= 57, "not black: {steep:?}");
 }
 
+/// The sea is light along the shore and darker away from it, with a ring round the coast; a lake,
+/// whose shores are near on every side, has no ring.
 #[test]
-fn a_grid_line_is_drawn_every_five_units_through_0e_and_0n() {
+fn the_sea_darkens_from_the_shore_and_only_the_sea_has_rings() {
+    let mut grid = world(&NAMES);
+    let hilly = |x: usize, y: usize| (GRASS, u8::try_from((x + y) % 7).unwrap_or(0));
+    land(&mut grid, 1000..1100, 1000..1100, hilly);
+    // A lake in the middle of it, thirty landcells across.
+    for x in 1035..1065 {
+        for y in 1035..1065 {
+            grid.set((x, y), 0, 0, false);
+        }
+    }
+    let map = grid.prepare();
+    let blue = |x: usize| pixel(&map, (x, 1053));
+    let (shore, sea, deep) = (blue(1102), blue(1128), blue(1200));
+    assert!(
+        shore[1] > sea[1] && sea[1] > deep[1],
+        "{shore:?} {sea:?} {deep:?}"
+    );
+    // A ring: somewhere on the way out the water grows lighter again.
+    let lighter = |mut at: std::ops::Range<usize>| at.any(|x| blue(x + 1)[1] > blue(x)[1] + 2);
+    assert!(lighter(1102..1112), "a ring in the sea");
+    assert!(!lighter(1037..1048), "none in the lake");
+}
+
+/// The grid is a faint line every five units, through 0E and 0N, over whatever is there.
+#[test]
+fn a_faint_grid_line_is_drawn_every_five_units_through_0e_and_0n() {
     let map = world(&NAMES).prepare();
     let at = |x: usize, y: usize| {
         let p = map.window((x, y), (1, 1));
         [p.bgra[2], p.bgra[1], p.bgra[0]]
     };
+    let sea = at(3135, 137);
+    assert_eq!(sea, draw::open_sea());
     for (x, y) in [
-        (3060, 100),
-        (3210, 100),
+        (3060, 137),
+        (3210, 137),
         (2910, 4000),
         (100, 3063),
         (100, 2913),
     ] {
-        assert_eq!(at(x, y), GRID_COLOUR, "({x}, {y})");
+        let on = at(x, y);
+        assert!(on[2] < sea[2], "({x}, {y}) {on:?}");
+        assert!(on[2] > sea[2] / 2, "faint: ({x}, {y}) {on:?}");
     }
-    assert_eq!(at(3061, 100), SEA);
-    assert_eq!(at(100, 3064), SEA);
+    assert_eq!(at(3063, 137), sea);
+    assert_eq!(at(100, 3066), sea);
+}
+
+/// A map page's picture has the open sea in its one color, which is how the pages find a world's
+/// land on it.
+#[test]
+fn the_open_sea_of_a_page_s_picture_is_plain() {
+    let map = island();
+    let page = map.page_overview();
+    let at = |x: usize, y: usize| {
+        let i = (y * OVERVIEW + x) * 4;
+        [page.bgra[i + 2], page.bgra[i + 1], page.bgra[i]]
+    };
+    // Off the grid lines, a few landcells from the island and across the world from it.
+    for (x, y) in [(730, 330), (1480, 1480), (1910, 1130)] {
+        assert_eq!(at(x, y), sea_colour(), "({x}, {y})");
+    }
+}
+
+/// A coast that climbs one vertex in three is drawn as the slope it stands for, not as steps: its
+/// edge keeps within seven tenths of a landcell across the slope, where steps would take one whole.
+#[test]
+fn a_coast_that_steps_across_the_vertices_is_drawn_as_a_slope() {
+    let mut grid = world(&NAMES);
+    land(&mut grid, 900..1000, 900..1000, |x, y| {
+        (
+            if y < 920 + (x - 900) / 3 { GRASS } else { 0 },
+            u8::try_from((x + y) % 5).unwrap_or(0),
+        )
+    });
+    let map = grid.prepare();
+    let px = CELL_PX * FINE;
+    // The edge's height up each column of pixels, in landcells.
+    let (left, top) = (915 * px, (LAST - 960) * px);
+    let part = map.window_at(FINE, (left, top), (60 * px, 50 * px));
+    let width = part.width as usize;
+    #[allow(clippy::cast_precision_loss)] // LINT-OK: a few hundred pixels.
+    let edge: Vec<f64> = (0..width)
+        .map(|x| {
+            let down = (0..part.height as usize)
+                .find(|y| {
+                    let i = (y * width + x) * 4;
+                    !watery([part.bgra[i + 2], part.bgra[i + 1], part.bgra[i]])
+                })
+                .expect("land below the sea");
+            down as f64 / px as f64 + x as f64 / px as f64 / 3.0
+        })
+        .collect();
+    let (low, high) = edge.iter().fold((f64::MAX, f64::MIN), |(low, high), e| {
+        (low.min(*e), high.max(*e))
+    });
+    assert!(high - low < 0.7, "{low} to {high}");
+}
+
+/// A stream one vertex wide runs unbroken, across the vertices' corners as well as along them.
+#[test]
+fn a_stream_a_vertex_wide_is_drawn_unbroken() {
+    let mut grid = world(&NAMES);
+    let hilly = |x: usize, y: usize| (GRASS, u8::try_from((x + y) % 7).unwrap_or(0));
+    land(&mut grid, 900..1000, 900..1000, hilly);
+    for i in 0..30 {
+        grid.set((920 + i, 920 + i), 0, 0, false);
+        grid.set((950 + i, 949), 0, 0, false);
+    }
+    let map = grid.prepare();
+    let px = CELL_PX * FINE;
+    let wet = |x: f64, y: f64| {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss
+        )]
+        // LINT-OK: within the picture.
+        let at = |v: f64| ((v + 0.5) * px as f64) as usize;
+        #[allow(clippy::cast_precision_loss)] // LINT-OK: 2040.
+        let p = map.window_at(FINE, (at(x), at(LAST as f64 - y)), (1, 1));
+        watery([p.bgra[2], p.bgra[1], p.bgra[0]])
+    };
+    // But for its very ends, which are rounded.
+    for step in 4..112u32 {
+        let i = f64::from(step) / 4.0;
+        assert!(wet(920.0 + i, 920.0 + i), "across the corners at {i}");
+        assert!(wet(950.0 + i, 949.0), "along at {i}");
+    }
 }
 
 #[test]
@@ -146,11 +297,11 @@ fn placeholder_land_is_left_out_and_real_land_kept() {
     );
     let map = grid.prepare();
     for gone in [(10, 510), (1807, 1817), (815, 815)] {
-        assert_eq!(pixel(&map, gone), SEA, "{gone:?}");
+        assert!(watery(pixel(&map, gone)), "{gone:?}");
     }
-    assert!(near(pixel(&map, (905, 815)), [185, 185, 185]));
-    assert_ne!(pixel(&map, (1015, 815)), SEA);
-    assert!(near(pixel(&map, (1104, 805)), [185, 185, 185]));
+    for kept in [(905, 815), (1015, 815), (1104, 805)] {
+        assert!(!watery(pixel(&map, kept)), "{kept:?}");
+    }
 }
 
 /// A map with something on it, as the tests below compare its pictures.
@@ -241,62 +392,113 @@ fn a_frame_stays_inside_the_picture_and_land_across_it_is_the_whole() {
 }
 
 #[test]
-fn the_tiles_are_the_picture_cut_up_and_the_last_are_short() {
+fn the_tiles_are_the_picture_cut_up_at_either_size_and_the_last_are_short() {
     let map = island();
-    let tile = map.tile((0, 1));
-    assert_eq!((tile.width, tile.height), (1024, 1024));
-    let across = map.window((512, 1024), (1024, 4));
-    for r in 0..4 {
-        let row = &tile.bgra[(r * 1024 + 512) * 4..(r * 1024 + 1024) * 4];
-        assert_eq!(row, &across.bgra[r * 4096..r * 4096 + 2048], "row {r}");
+    for (times, col, row) in [(1, 2, 1), (FINE, 6, 4)] {
+        let tile = map.tile(times, (col, row));
+        assert_eq!((tile.width, tile.height), (512, 512));
+        let across = map.window_at(times, (col * 512 + 256, row * 512), (512, 4));
+        for r in 0..4 {
+            let row = &tile.bgra[(r * 512 + 256) * 4..(r * 512 + 512) * 4];
+            assert_eq!(row, &across.bgra[r * 2048..r * 2048 + 1024], "row {r}");
+        }
+        let last = SIDE * times / TILE;
+        let corner = map.tile(times, (last, last));
+        let rest = u32::try_from(SIDE * times - last * TILE).unwrap_or(0);
+        assert_eq!((corner.width, corner.height), (rest, rest));
     }
-    let corner = map.tile((TILES - 1, TILES - 1));
-    assert_eq!((corner.width, corner.height), (1003, 1003));
 }
 
+/// The picture shows the same place at the same spot whatever size it is drawn at: a snowfield's
+/// edges stand at the same share of the way across, to within a pixel and the coast's outline.
 #[test]
-fn the_overview_is_the_picture_shrunk_and_drawn_alike_in_bands_or_whole() {
+fn a_place_stands_on_the_same_spot_at_every_size() {
+    let mut grid = world(&NAMES);
+    land(&mut grid, 800..1200, 800..1200, |x, y| {
+        (SNOW, u8::try_from((x + y) % 5).unwrap_or(0))
+    });
+    let map = grid.prepare();
+    for side in [500, 1024, OVERVIEW, SIDE] {
+        let picture = map.whole(side);
+        // Landcell 1095 up, between two grid lines.
+        let row = (VERTS - 1096) * side / VERTS;
+        let row = &picture.bgra[row * side * 4..][..side * 4];
+        let snow: Vec<usize> = (row.as_chunks::<4>().0.iter())
+            .enumerate()
+            .filter(|(_, p)| p[2] > 150)
+            .map(|(x, _)| x)
+            .collect();
+        #[allow(clippy::cast_precision_loss)] // LINT-OK: a few thousand pixels.
+        let cells = |x: usize| (x as f64 + 0.5) * VERTS as f64 / side as f64 - 0.5;
+        let (first, last) = (cells(snow[0]), cells(snow[snow.len() - 1]));
+        #[allow(clippy::cast_precision_loss)] // LINT-OK: as above.
+        let pixel = VERTS as f64 / side as f64;
+        assert!((first - 799.5).abs() < pixel + 1.0, "{side}: {first}");
+        assert!((last - 1199.5).abs() < pixel + 1.0, "{side}: {last}");
+    }
+}
+
+/// Built a slice of a frame at a time the overview is what it is drawn whole.
+#[test]
+fn the_overview_is_drawn_alike_in_bands_or_whole() {
     let map = island();
     let overview = map.overview();
     assert_eq!((overview.width, overview.height), (2048, 2048));
-    let spans = spans(SIDE, OVERVIEW);
-    // Each overview pixel against the picture's pixels it covers.
-    for (ox, oy) in [
-        (200, 200),
-        (300, 140),
-        (420, 300),
-        (433, 341),
-        (500, 400),
-        (1500, 1500),
-    ] {
-        let (xs, ys) = (&spans[ox], &spans[oy]);
-        let picture = map.window((xs[0].0, ys[0].0), (xs.len(), ys.len()));
-        let mut want = [0.0f64; 3];
-        for (r, &(_, cy)) in ys.iter().enumerate() {
-            for (c, &(_, cx)) in xs.iter().enumerate() {
-                for (ch, w) in want.iter_mut().enumerate() {
-                    let at = (r * xs.len() + c) * 4 + 2 - ch;
-                    *w += f64::from(picture.bgra[at]) * cx * cy;
-                }
-            }
-        }
-        let at = (oy * OVERVIEW + ox) * 4;
-        let got = [
-            overview.bgra[at + 2],
-            overview.bgra[at + 1],
-            overview.bgra[at],
-        ];
-        for (g, w) in got.iter().zip(want) {
-            assert!(
-                (f64::from(*g) - w).abs() <= 0.5 + 1e-3,
-                "({ox}, {oy}): {got:?} {want:?}"
-            );
+    let sheet = map.sheet(OVERVIEW);
+    for row in [300, 301, 450] {
+        let mut alone = vec![0; OVERVIEW * 4];
+        sheet.draw_row(row, 0, &mut alone);
+        assert_eq!(alone, overview.bgra[row * OVERVIEW * 4..][..OVERVIEW * 4]);
+    }
+}
+
+/// The buildings a world's landblocks stand are drawn at their size and turned as they are, and
+/// the pieces of a bridge that stand on its banks are bridge like those over the water.
+#[test]
+fn a_building_covers_its_model_s_ground_and_a_bridge_is_one_from_bank_to_bank() {
+    let mut grid = world(&NAMES);
+    let hilly = |x: usize, y: usize| (GRASS, u8::try_from((x + y) % 7).unwrap_or(0));
+    land(&mut grid, 800..900, 800..900, hilly);
+    for y in 800..900 {
+        for x in 850..854 {
+            grid.set((x, y), 0, 0, false);
         }
     }
-    // A band drawn alone, as a build in the frame's own thread draws it.
-    let mut band = vec![0; 16 * OVERVIEW * 4];
-    map.overview_rows(&spans, 300, &mut band);
-    assert_eq!(band, overview.bgra[300 * OVERVIEW * 4..316 * OVERVIEW * 4]);
+    let (house, piece) = (1, 2);
+    // A house 48 meters by 24, its middle 12 meters east of where it stands.
+    grid.covers
+        .insert(house, Covers([-12.0, -12.0], [36.0, 12.0]));
+    grid.covers
+        .insert(piece, Covers([-12.0, -12.0], [12.0, 12.0]));
+    let turned = |degrees: f32| dereth_primitives::Quat::from_heading(degrees);
+    // Landblock (102, 102) starts at landcell 816.
+    grid.stand_building((102, 102), house, (96.0, 96.0), turned(0.0));
+    grid.stand_building((103, 102), house, (96.0, 96.0), turned(90.0));
+    // A row of pieces from two landcells west of the water to two east of it, and one standing elsewhere.
+    for x in 0..8 {
+        #[allow(clippy::cast_precision_loss)] // LINT-OK: under eight.
+        let at = (24.0 * x as f32, 120.0);
+        grid.stand_building((106, 102), piece, at, turned(0.0));
+    }
+    grid.stand_building((104, 100), piece, (24.0, 24.0), turned(0.0));
+    let ground = grid.footprints(&grid.water_kinds());
+    let close = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3;
+    assert!(close(ground[0].middle, [820.5, 820.0]), "{:?}", ground[0]);
+    assert!(close(ground[0].half, [1.0, 0.5]), "{:?}", ground[0]);
+    // Turned a quarter its own east points north or south, and its middle with it.
+    assert!(
+        (ground[1].middle[0] - 828.0).abs() < 1e-3,
+        "{:?}",
+        ground[1]
+    );
+    assert!((ground[1].middle[1] - 820.0).abs() > 0.4, "{:?}", ground[1]);
+    assert!(ground[1].east[0].abs() < 1e-3, "{:?}", ground[1]);
+    assert!(!ground[0].over_water && !ground[1].over_water);
+    let bridge: Vec<bool> = ground[2..10].iter().map(|b| b.over_water).collect();
+    // Landcells 848 to 855, the water 850 to 853: a piece on each bank is part of it.
+    let want = [false, true, true, true, true, true, true, false];
+    assert_eq!(bridge, want);
+    assert!(!ground[10].over_water, "one standing apart is not");
 }
 
 /// FNV-1a over the pixels' red, green and blue.
@@ -310,21 +512,24 @@ fn rgb_hash(p: &Pixels) -> u64 {
     h
 }
 
-/// The later data draws the pictures the map was first drawn with offline, to the byte, and its
-/// land fills the picture, so the map frames the whole of it.
+/// The later data draws the same pictures on every machine, to the byte, and its land fills the
+/// picture, so the map frames the whole of it.
 #[test]
 #[cfg_attr(
     not(feature = "retail-dats"),
     ignore = "reads the retail dats: --features retail-dats"
 )]
-fn the_retail_data_draws_the_map_s_first_pictures() {
+fn the_retail_data_draws_the_same_pictures_to_the_byte() {
     let store = Arc::new(dereth_dat::testing::open_store().expect("the retail dats"));
     let built = MapBuild::start(Arc::clone(&store), true)
         .wait()
         .expect("the map builds");
-    assert_eq!(rgb_hash(&built.map.tile((3, 2))), 0x253a_3e35_21ac_301c);
+    assert_eq!(
+        rgb_hash(&built.map.tile(FINE, (23, 10))),
+        0x0ef3_3bcd_23ce_9a95
+    );
     let overview = built.overview.expect("the overview");
-    assert_eq!(rgb_hash(&overview), 0x10b8_2333_5c20_6c04);
+    assert_eq!(rgb_hash(&overview), 0xbf83_67ba_600b_006a);
     assert_eq!(built.map.frame(), Square::WHOLE);
     // The map pages' frame is the picture's, so they show the whole world as they always have.
     assert_eq!(FrameBuild::start(store).wait(), Ok(Square::WHOLE));
@@ -363,36 +568,36 @@ fn instrument_world_map_timings() {
         let distance = grid.shore_distance(&water);
         let shore = ms(t);
         let t = Instant::now();
-        let shade = grid.shading();
+        let light = grid.shading();
         let shading = ms(t);
         let blocks = grid.blocks;
-        let map = WorldMap::new(grid, water, distance, shade);
+        let map = WorldMap::new(grid, water, &distance, &light);
         let t = Instant::now();
         let overview = map.overview();
         let whole = ms(t);
         assert_eq!(overview, built.overview.clone().expect("overview"));
         let mut tiles = Vec::new();
-        for (col, row) in [(3, 2), (4, 1), (5, 5)] {
+        for (times, col, row) in [(1, 7, 5), (1, 8, 3), (FINE, 23, 10), (FINE, 21, 17)] {
             let t = Instant::now();
-            std::hint::black_box(map.tile((col, row)));
-            tiles.push(format!("{col}-{row} {:.1}", ms(t)));
+            std::hint::black_box(map.tile(times, (col, row)));
+            tiles.push(format!("{times}-{col}-{row} {:.1}", ms(t)));
         }
         let t = Instant::now();
         let serial: Vec<u8> = (0..TILE)
             .flat_map(|r| {
                 let mut row = vec![0; TILE * 4];
-                map.draw_row(2 * TILE + r, 3 * TILE, &mut row);
+                map.sheet(SIDE).draw_row(5 * TILE + r, 7 * TILE, &mut row);
                 row
             })
             .collect();
         let tile_serial = ms(t);
-        assert_eq!(serial, map.tile((3, 2)).bgra);
+        assert_eq!(serial, map.tile(1, (7, 5)).bgra);
         eprintln!(
             "{label}: {} landblocks; first overview {first:.0} ms (read {read:.0}, placeholders \
              {placeholders:.0}, shore {shore:.0}, shading {shading:.0}, overview {whole:.0}); \
-             tiles ms {tiles:?}, 3-2 on one thread {tile_serial:.1}; tile 3-2 {:#x}",
+             tiles ms {tiles:?}, 1-7-5 on one thread {tile_serial:.1}; tile 3-23-10 {:#x}",
             blocks,
-            rgb_hash(&map.tile((3, 2)))
+            rgb_hash(&map.tile(FINE, (23, 10)))
         );
         for d in &dropped {
             eprintln!("  left out {d:?}");

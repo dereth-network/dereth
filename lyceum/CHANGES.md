@@ -12,6 +12,8 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
 
+- Published world maps are sharper, and show the buildings.
+
 ## 0.3.9 (2026-12-24)
 
 - Roads are full width on lands with a 12 or 8 m grid; build your world again to get them.

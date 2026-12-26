@@ -605,8 +605,8 @@ fn stage_map_picture(
     c: &crate::compile::Compiled,
     base: &crate::dats::DatSet,
 ) -> Result<(), Error> {
-    use dereth_assets::world::CellLandblock;
-    use dereth_assets::Region;
+    use dereth_assets::world::{CellLandblock, LandblockInfo};
+    use dereth_assets::{GfxObj, Region};
     use dereth_primitives::DataId;
     use dereth_scene::world_map::{picture, MapGrid};
     let picture_in = |r: &crate::compile::Records| {
@@ -639,6 +639,20 @@ fn stage_map_picture(
                 continue;
             };
             grid.add_landblock((usize::from(bx), usize::from(by)), &land);
+            // The buildings the block stands, drawn as the land's own are.
+            let info = DataId(id - 1);
+            if land.lbi_exists == 0 {
+                continue;
+            }
+            let Some(info) = crate::compile::read_compiled(c, base, ModernDat::Cell, info.raw())
+                .and_then(|b| base.decode::<LandblockInfo>(info, &b).ok())
+            else {
+                continue;
+            };
+            grid.add_buildings((bx.into(), by.into()), &info.buildings, |model| {
+                crate::compile::read_compiled(c, base, ModernDat::Portal, model.raw())
+                    .and_then(|b| base.decode::<GfxObj>(model, &b).ok())
+            });
         }
     }
     let drawn = picture::draw(&game, grid).map_err(refused)?;

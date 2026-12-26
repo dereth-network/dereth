@@ -9,7 +9,7 @@ use dereth_horizon::draw::{DrawList, Rect};
 use dereth_horizon::options::HorizonOptions;
 use dereth_horizon::ui::game::GameState;
 use dereth_horizon::ui::input::InputFrame;
-use dereth_horizon::ui::panels::map::{colour, map_pixel, tile_key, OVERVIEW_KEY};
+use dereth_horizon::ui::panels::map::{colour, map_pixel, tile_key, OVERVIEW_KEY, SMALL_KEY};
 use dereth_horizon::ui::panels::WindowId;
 use dereth_horizon::ui::HorizonUi;
 use dereth_scene::world_map::{Built, MapGrid, Pixels, Place, PlaceKind, WorldMap};
@@ -247,18 +247,29 @@ fn the_map_is_the_sea_until_its_picture_is_drawn_and_then_the_whole() {
         .iter()
         .find(|q| q.tex.is_none() && q.dst == area)
         .expect("the plain ground");
-    assert_eq!(sea.colour, 0xFF70_859F, "the sea's colour");
+    assert_eq!(sea.colour, 0xFF42_6185, "the sea's colour");
     assert!(art.lookup(OVERVIEW_KEY).is_none(), "no data, no picture");
+    assert!(art.lookup(SMALL_KEY).is_none(), "of either size");
 
     h.ui.windows.map_view.show(drawn());
     h.frame(&state);
-    assert_eq!(drawn_from(&h, &art, OVERVIEW_KEY), 1, "the whole");
-    let picture = art
-        .lookup(OVERVIEW_KEY)
-        .flatten()
-        .and_then(|s| art.image(s.tex))
-        .expect("its pixels");
-    assert_eq!((picture.width, picture.height), (2048, 2048));
+    // Drawn from the size nearest the window's: a small window's from the smaller, so it is not
+    // shrunk so far that roads break up, and closer in from the larger.
+    let size = |key: &str| {
+        let picture = art
+            .lookup(key)
+            .flatten()
+            .and_then(|s| art.image(s.tex))
+            .expect("its pixels");
+        (picture.width, picture.height)
+    };
+    assert_eq!(size(SMALL_KEY), (1024, 1024));
+    assert_eq!(size(OVERVIEW_KEY), (2048, 2048));
+    let sizes = |h: &Harness| [SMALL_KEY, OVERVIEW_KEY].map(|key| drawn_from(h, &art, key));
+    assert_eq!(sizes(&h), [1, 0], "a small window");
+    h.ui.windows.map_view.zoom = 3.0;
+    h.frame(&state);
+    assert_eq!(sizes(&h), [0, 1], "closer in");
 }
 
 /// The frame the map opens on data whose picture is not drawn yet says so over the sea; with no
@@ -309,8 +320,12 @@ fn tiles_are_drawn_for_a_close_view_one_a_frame_and_let_go_when_the_map_closes()
     h.frame(&state);
     assert!(art.lookup(OVERVIEW_KEY).is_some(), "the whole, at the fit");
     let kept = |art: &Art| {
-        (0..6)
-            .flat_map(|c| (0..6).map(move |r| tile_key(c, r)))
+        let all = |times: u32| {
+            let side = 12 * times;
+            (0..side).flat_map(move |c| (0..side).map(move |r| tile_key((times, c, r))))
+        };
+        all(1)
+            .chain(all(3))
             .filter(|t| art.lookup(t).is_some())
             .count()
     };
@@ -325,9 +340,20 @@ fn tiles_are_drawn_for_a_close_view_one_a_frame_and_let_go_when_the_map_closes()
         h.frame(&state);
     }
     assert_eq!(
-        drawn_from(&h, &art, &tile_key(3, 1)),
+        drawn_from(&h, &art, &tile_key((1, 7, 3))),
         1,
         "the tile under Holtburg"
+    );
+
+    // Closer still the tiles are of the picture made three times as large.
+    h.ui.windows.map_view.zoom = 30.0;
+    for _ in 0..5 {
+        h.frame(&state);
+    }
+    assert_eq!(
+        drawn_from(&h, &art, &tile_key((3, 23, 10))),
+        1,
+        "the finer tile under Holtburg"
     );
 
     h.ui.windows.close(WindowId::Map);
