@@ -2589,7 +2589,11 @@ pub static ROWS: &[Behaviour] = &[
         id: "plugins.nav.a-held-motion-presses-a-movement-control-for-the-time-asked",
         says: "A held motion presses one of the game's movement controls (a step forward or back, \
                a sidestep or a turn), with the walk key when asked, for the time asked and then \
-               lets it go; an unknown motion, or one held longer than ten seconds, is refused.",
+               lets it go; an unknown motion, or one held longer than ten seconds, is refused. \
+               One asked for while the server hides the character, as it does from a teleport \
+               until the client's portal screen ends, is pressed once it is shown again, and so \
+               is a jump; a turn's three seconds are counted from then too. One the character isn't \
+               shown for within thirty seconds fails.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-MOTION"),

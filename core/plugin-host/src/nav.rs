@@ -20,11 +20,16 @@
 //! | `nav.move_along(points, range)` | having come within `range` of each point in turn, opening a shut door on the way | `stuck` (no nearer for 6 s), `door_shut: …`, `no_position`, `interrupted`, `stopped`, `replaced` |
 //! | `nav.follow(object, range)` | never; it keeps within `range` until stopped | `lost` (the object gone for 3 s), `interrupted`, `stopped`, `replaced` |
 //! | `nav.face(heading, { at_once })` | facing within 5° of the heading; `at_once`, the heading set the frame it is asked | `timeout` (3 s), `interrupted`, `stopped`, `replaced` |
-//! | `nav.jump{ ms, heading, walk, direction }` | a frame after the leap | `timeout` (3 s to face), `interrupted`, `stopped`, `replaced` |
-//! | `nav.motion(kind, ms, { walk })` | once the control has been held `ms` | `interrupted`, `stopped`, `replaced` |
+//! | `nav.jump{ ms, heading, walk, direction }` | a frame after the leap | `timeout` (3 s to face), `hidden`, `interrupted`, `stopped`, `replaced` |
+//! | `nav.motion(kind, ms, { walk })` | once the control has been held `ms` | `hidden`, `interrupted`, `stopped`, `replaced` |
 //!
 //! A turn the plugin asks for while it holds a control with no time (`nav.face` beside a held
 //! `nav.motion`) is made beside it: the control stays held and its motion pending.
+//!
+//! After a teleport the server hides the character until the client's portal screen ends, and
+//! nothing moves it on its legs until then: a jump, or a motion with a time, asked for meanwhile
+//! presses its controls once the character is shown again, and fails `hidden` if it isn't within
+//! [`HIDDEN_SECS`].
 //!
 //! A jump and a held motion press the game's own movement controls, as the client's own steering:
 //! a jump faces its heading first, then presses the jump, and while it charges holds the walk key
@@ -83,6 +88,9 @@ pub const LOST_SECS: f64 = 3.0;
 pub const SLOWEST_PACE: f64 = 2.0;
 /// How long a face may take.
 pub const FACE_SECS: f64 = 3.0;
+/// How long a movement waits for a character the server hides to be shown: longer than any
+/// portal screen that ends.
+pub const HIDDEN_SECS: f64 = 30.0;
 /// A move running at its target goes on running without turning when it passes the target by
 /// no more than this share of its range: it arrives without the stop.
 pub const PASS_WITHIN: f64 = 0.95;
@@ -224,6 +232,8 @@ struct Running {
     turned: Option<(f64, f64)>,
     /// When the host pressed the movement's controls (a jump's charge, a held motion).
     pressed: Option<f64>,
+    /// Since when it has waited for the character, which the server hides, to be shown.
+    hidden_since: Option<f64>,
     /// When a jump leapt.
     leapt: Option<f64>,
     /// A move along's steering, once it has set out.
@@ -312,6 +322,14 @@ pub struct Nav {
 /// The appraised property a door's lock is picked against (its resistance, as an appraisal
 /// tells it).
 const RESIST_LOCKPICK: u32 = 173;
+
+/// Whether the server hides the player's character.
+fn hidden(world: &dereth_client_model::World) -> bool {
+    world
+        .player
+        .and_then(|id| world.physics(id))
+        .is_some_and(|p| p.state & dereth_protocol::objects::physics_state::HIDDEN_PS != 0)
+}
 
 /// What the client knows of `door`: its id, its name, and its lock's resistance to picking once
 /// it has been appraised.
@@ -406,6 +424,7 @@ impl Nav {
             seen: now,
             turned: None,
             pressed: None,
+            hidden_since: None,
             leapt: None,
             follower: None,
             before,
@@ -1061,6 +1080,25 @@ impl Nav {
                 None
             };
         };
+        // A body the server hides, as it does from a teleport until the client's portal
+        // screen ends, isn't moved by its legs: a control held for a time isn't pressed until it is
+        // shown again, and a turn's time to face is counted from then.
+        // It doesn't wait for ever: the server may hide a character for as long as it likes.
+        if hidden(frame.world) {
+            let long = now - *r.hidden_since.get_or_insert(now) > HIDDEN_SECS;
+            match r.goal {
+                Goal::Jump { .. } | Goal::Motion { secs: Some(_), .. } if r.pressed.is_none() => {
+                    if long {
+                        return Some(settled(&r, Err("hidden".into())));
+                    }
+                    r.started = now;
+                    self.running = Some(r);
+                    return None;
+                }
+                Goal::Face { .. } if !long => r.started = now,
+                _ => {}
+            }
+        }
         let end = match r.goal {
             Goal::Sit if in_combat => Some(Err("in_combat".into())),
             Goal::Sit => {

@@ -22,6 +22,11 @@ message that reads differently, or a limit the spec now states as hosts always k
   ([pregame.md](pregame.md#a-notice-with-the-log-out)), on a host with the capability
   `session.notice`. Other hosts log out without it.
 
+### Changed
+
+- A `nav.jump`, or a `nav.motion` with `ms`, asked for just after a teleport waits for the character
+  to be shown again, and fails with `hidden` after 30 s ([nav.md](nav.md)). It used to answer `true` with the character not having moved.
+
 ## API 0.17
 
 ### Added

@@ -906,3 +906,144 @@ fn a_move_asks_a_second_turn_in_place_at_once_toward_the_heading_of_its_first() 
         "it turned in place again as soon as it stopped: {faces:?}"
     );
 }
+
+const ME: ObjectId = ObjectId(0x5000_0001);
+
+/// A world with the player's character in it, which the server hides.
+fn with_a_hidden_character() -> World {
+    let mut world = World::new();
+    world.set_player(ME);
+    world
+        .create_or_merge_with_dispatch_and_requests(
+            &dereth_protocol::objects::ObjectCreatePayload {
+                id: ME,
+                ..Default::default()
+            },
+            dereth_primitives::ServerTime(0.0),
+            &mut |_, _| {},
+            &mut dereth_client_model::NullRequests,
+        )
+        .expect("the character is made");
+    assert!(world.set_physics_state(ME, dereth_protocol::objects::physics_state::HIDDEN_PS));
+    world
+}
+
+/// Behaviour: plugins.nav.a-held-motion-presses-a-movement-control-for-the-time-asked
+/// A walk of a quarter second asked for while the server hides the character, as it does after a
+/// teleport, presses nothing until the character is shown, then holds its control for the whole
+/// time; a jump waits the same way; and a turn's three seconds are counted from then. A walk
+/// with no time is pressed at once, as a player's key is.
+#[test]
+fn a_control_asked_for_while_the_character_is_hidden_is_held_once_it_is_shown() {
+    let view = NoView;
+    let table = CommandInterp::new();
+    let scene = Scene::new((0.0, 0.0, 0.0), (5.0, 0.0));
+    let walk = |secs| Goal::Motion {
+        key: NavKey::Forward,
+        also: None,
+        secs,
+        walk: true,
+    };
+    let jump = Goal::Jump {
+        heading: None,
+        hold: 0.25,
+        walk: false,
+        direction: None,
+    };
+    let turn = Goal::Face {
+        heading: 90.0,
+        at_once: false,
+    };
+    // Each goal, the control it presses, when it is pressed and when it ends, in seconds; the
+    // character is shown at 5 s.
+    for (goal, key, pressed, ended) in [
+        (walk(Some(0.25)), Some(NavKey::Forward), Some(5.0), 5.25),
+        (jump, Some(NavKey::Jump), Some(5.0), 5.375),
+        (walk(None), Some(NavKey::Forward), Some(0.0), f64::MAX),
+        (turn, None, None, 8.0),
+    ] {
+        let name = format!("{goal:?}");
+        let mut world = with_a_hidden_character();
+        let mut nav = Nav::default();
+        assert!(nav.start(PLUGIN, 1, goal, 0.0).is_none());
+        let (mut first, mut end) = (None, f64::MAX);
+        // An eighth of a second a frame, which a time in seconds holds exactly.
+        for frame in 0..80 {
+            let now = f64::from(frame) / 8.0;
+            if frame == 40 {
+                world.set_physics_state(ME, 0);
+            }
+            let mut frame =
+                HookFrame::new(&view, &world, &table, now, now, &[], &[]).with_places(&scene);
+            let settled = nav.step(&mut frame);
+            let out = frame.into_output();
+            if first.is_none()
+                && out
+                    .nav
+                    .iter()
+                    .any(|r| matches!(r, NavRequest::Hold(k, true) if Some(*k) == key))
+            {
+                first = Some(now);
+            }
+            if settled.is_some() {
+                end = now;
+                break;
+            }
+        }
+        assert_eq!(first, pressed, "{name}: when its control is pressed");
+        assert!((end - ended).abs() <= 0.125, "{name}: ended at {end}");
+    }
+}
+
+/// Behaviour: plugins.nav.a-held-motion-presses-a-movement-control-for-the-time-asked
+/// A character the server never shows doesn't keep a plugin waiting for ever: a walk for a time
+/// and a jump fail with `hidden` after half a minute, having pressed nothing, and a turn times
+/// out three seconds after that.
+#[test]
+fn a_control_asked_for_while_the_character_stays_hidden_fails_after_half_a_minute() {
+    let view = NoView;
+    let table = CommandInterp::new();
+    let scene = Scene::new((0.0, 0.0, 0.0), (5.0, 0.0));
+    let world = with_a_hidden_character();
+    let walk = Goal::Motion {
+        key: NavKey::Forward,
+        also: None,
+        secs: Some(0.25),
+        walk: false,
+    };
+    let jump = Goal::Jump {
+        heading: Some(90.0),
+        hold: 0.25,
+        walk: false,
+        direction: None,
+    };
+    let turn = Goal::Face {
+        heading: 90.0,
+        at_once: false,
+    };
+    for (goal, ended, why) in [
+        (walk, 30.0, "hidden"),
+        (jump, 30.0, "hidden"),
+        (turn, 33.0, "timeout"),
+    ] {
+        let mut nav = Nav::default();
+        assert!(nav.start(PLUGIN, 1, goal, 0.0).is_none());
+        let end = (0..400).find_map(|frame| {
+            let now = f64::from(frame) / 8.0;
+            let mut frame =
+                HookFrame::new(&view, &world, &table, now, now, &[], &[]).with_places(&scene);
+            let settled = nav.step(&mut frame);
+            let out = frame.into_output();
+            assert!(
+                !out.nav
+                    .iter()
+                    .any(|r| matches!(r, NavRequest::Hold(_, true))),
+                "nothing is pressed"
+            );
+            settled.map(|s| (now, s.result))
+        });
+        let (at, result) = end.expect("it ends");
+        assert_eq!(result.expect_err("it fails"), why);
+        assert!((at - ended).abs() <= 0.25, "{why} at {at}");
+    }
+}

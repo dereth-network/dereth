@@ -94,9 +94,9 @@ starting another fails the one running with `replaced`.
 | `nav.move_along(points [, { range, on_point }])` | having come within `range` meters on the ground (default 2) of each point in turn; answers `{ points, distance }` (how many, and how far from the last) | `stuck` (no nearer the next point for 6 s), `door_shut: …` (as a journey's: see below), `no_position`, `interrupted`, `stopped`, `replaced` |
 | `nav.follow(object, range)` | never: it keeps within about `range` (default 3) of the object, as [following](#following) says | `lost` (the object out of sight for 3 s), `interrupted`, `stopped`, `replaced` |
 | `nav.face(heading [, { at_once }])` | facing within 5° of the heading; with `at_once`, the frame it is asked, the heading set exactly | `timeout` (3 s), `interrupted`, `stopped`, `replaced` |
-| `nav.jump{ ms, heading, walk, direction }` | a frame after the leap; answers `{ held, heading }` (`held`: the milliseconds charged) | `timeout` (3 s to face the heading), `interrupted`, `stopped`, `replaced` |
+| `nav.jump{ ms, heading, walk, direction }` | a frame after the leap; answers `{ held, heading }` (`held`: the milliseconds charged) | `timeout` (3 s to face the heading), `hidden` (the character not shown for 30 s), `interrupted`, `stopped`, `replaced` |
 | `nav.sit()` | stays pending while seated in peace mode | `interrupted`, `in_combat`, `stopped`, `replaced` |
-| `nav.motion(kind, ms [, { walk }])` | once the control has been held `ms`, or with no `ms` once `nav.release(kind)` lets it go; answers `{ held }` | `interrupted`, `stopped`, `replaced` |
+| `nav.motion(kind, ms [, { walk }])` | once the control has been held `ms`, or with no `ms` once `nav.release(kind)` lets it go; answers `{ held }` | `hidden` (with `ms`: the character not shown for 30 s), `interrupted`, `stopped`, `replaced` |
 | `nav.autorun(on)` | at once | |
 
 **A turn at once** (`nav.face(heading, { at_once = true })`) sets the heading on the spot,
@@ -224,6 +224,10 @@ own movement under any interface, the way a player holds them:
   until they let it go; the plugin's
   `nav.face` meanwhile turns the character as it moves, and leaves the control held (any other
   movement of its own replaces the motion).
+- After a teleport the server keeps the character hidden until the client's portal
+  screen ends, which can be seconds after `session.portal_exit`, and it can't walk, turn or jump until
+  then. A `nav.jump`, or a `nav.motion` with `ms`, asked for meanwhile presses its controls once the
+  character is shown again, and fails with `hidden` if that takes more than 30 s.
 
 Whatever the host holds for a movement it lets go of when the movement ends, however it ends:
 finished, failed, replaced, stopped, interrupted by the player or the server, or the plugin's
