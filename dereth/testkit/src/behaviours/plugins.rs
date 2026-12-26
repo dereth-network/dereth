@@ -2538,6 +2538,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "plugins.nav.a-dungeon-walked-into-from-the-land-is-planned-whole",
+        says: "A dungeon that goes on under a building is planned over every one of its rooms, \
+               though the character walked in from the land and holds only the building's rooms \
+               and those in sight: a walk from deep inside it is found.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-DUNGEON-FROM-LAND"),
+        station: "dereth-navigation::dat::steering::a_walk_goes_on_inside_a_dungeon_walked_into_from_the_land",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "plugins.nav.a-dungeons-drops-are-links-of-its-mesh-marked-and-never-walked",
         says: "The client's planner finds a dungeon's drops off its ledges when it builds the dungeon's \
                mesh and holds them as links of it, kept with it between sessions: marked, never \

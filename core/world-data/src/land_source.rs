@@ -615,7 +615,9 @@ impl DatLandSource {
     }
 
     /// Take `block`'s rooms, building shells and wiring from the source this one reads beside,
-    /// where that one holds them: `true` when it did.
+    /// where that one holds them all: `true` when it did. One that holds rooms as the game holds
+    /// them has a block's buildings' rooms and those in the player's sight, and no more of a
+    /// dungeon that goes on under a building; such a block is read whole instead.
     fn take_from_aside(&self, block: LandblockId) -> bool {
         let Some(body) = self.aside.as_ref() else {
             return false;
@@ -655,6 +657,9 @@ impl DatLandSource {
                     .collect()
             })
             .unwrap_or_default();
+        if body.rooms_by_sight() && cells.len() < self.rooms_in(block) {
+            return false;
+        }
         if let Ok(mut c) = self.cells.lock() {
             c.extend(cells);
         }
@@ -665,6 +670,25 @@ impl DatLandSource {
             c.extend(shells);
         }
         true
+    }
+
+    /// How many rooms the files give `block`.
+    fn rooms_in(&self, block: LandblockId) -> usize {
+        let lbi_id = crate::landblock::lbi_did(block.0);
+        let store = self.store();
+        store
+            .read_typed(DbType::Lbi, lbi_id)
+            .ok()
+            .and_then(|bytes| {
+                dereth_assets::world::LandblockInfo::decode_payload_in(
+                    store.era_of(lbi_id),
+                    lbi_id,
+                    &bytes,
+                )
+                .ok()
+            })
+            .and_then(|lbi| usize::try_from(lbi.num_cells).ok())
+            .unwrap_or(0)
     }
 
     /// The world's converted Asheron's Call 2 dungeon blocks.

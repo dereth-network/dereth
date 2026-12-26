@@ -100,6 +100,42 @@ fn the_dry_wells_tunnels_are_driven_from_its_portal_to_its_far_end() {
     driven_at_every_frame_rate(&mut d, "dry well", &from, &to);
 }
 
+/// The excavation under the Direlands, whose rooms go on from a building's stairs. The character
+/// has walked in, so its land holds the building's rooms and those in sight.
+///
+/// Behaviour: plugins.nav.a-dungeon-walked-into-from-the-land-is-planned-whole
+#[test]
+fn a_walk_goes_on_inside_a_dungeon_walked_into_from_the_land() {
+    use dereth_client_runtime::planning::{Answer, Goal, Job, Planning};
+    use dereth_physics::source::LandSource;
+    use dereth_world_data::land_source::DatLandSource;
+
+    let from = at(0x2172_0300, 58.5, 116.7, 150.405);
+    let to = at(0x2172_0277, 52.9, 143.8, 144.405);
+    let region = dereth_world_data::landblock::load_region(&store()).expect("the region");
+    let body = std::sync::Arc::new(DatLandSource::new(store(), &region).expect("the land"));
+    body.set_rooms_by_sight(true);
+    body.load_block_cells(dereth_primitives::LandblockId(0x2172));
+    assert!(
+        body.env_cell(CellId(0x2172_032D)).is_some() && body.env_cell(from.cell).is_none(),
+        "the character's land holds the way in and not the rooms far inside"
+    );
+    let mut planning = Planning::in_frame(&body, &store(), None).expect("planner");
+    planning.ask(Job::Route {
+        id: 1,
+        from,
+        to: Goal::Place(to),
+        reach: None,
+        snap: None,
+        from_snap: None,
+    });
+    let Some(Answer::Route { route, .. }) = planning.answers_waited().pop() else {
+        panic!("the planner answers with a route");
+    };
+    let (path, whole) = route.expect("a walk leads on inside");
+    assert!(whole && path.length() > 20.0, "{} m", path.length());
+}
+
 /// Behaviour: plugins.nav.a-walking-route-on-the-retail-data-goes-round-a-building-and-a-line-of-sight-stops-at-it
 #[test]
 fn a_long_walk_to_holtburg_goes_around_the_casino_between_the_two_ends() {

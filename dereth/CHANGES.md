@@ -42,6 +42,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Ultrawide screens now show more to the sides, instead of less above and below.
 - Fixed a very slow first join to some worlds with a very large patch.
 - Travel no longer walks back and forth between two creatures in its way.
+- Travel now finds its way in dungeons you walk into.
 
 ## 0.5.10 (2026-12-24)
 
