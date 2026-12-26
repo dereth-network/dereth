@@ -75,6 +75,7 @@ use dereth_dat::{ContainerEra, DatFile};
 use dereth_primitives::{DataId, Frame, Quat, Vec3};
 use empyrean_content::models::world::Weenie;
 use empyrean_content::WorldContent;
+use empyrean_entity::enums::ext::skill_extensions::RETIRED_WEAPONS;
 use empyrean_entity::enums::{
     EmoteType, PositionType, PropertyDataId, PropertyInt, WeenieType, WieldRequirement,
 };
@@ -825,7 +826,8 @@ pub struct Closure {
 /// Closure: a record a layer's files lack is the layer's error where the layer's rows name it
 /// newly or the files below it held it; the world below's, a warning, where the world below named
 /// it and no files below were checked for it; a warning where only the destinations of portals
-/// nothing places name it; a snapshot's own, at the base or a checkpoint. A record lacked below
+/// nothing places name it, or where it is a weapon skill Master of Arms retired; a snapshot's own,
+/// at the base or a checkpoint. A record lacked below
 /// too was said there.
 ///
 /// Rooms: a placed portal's destination outside its changed room is the layer's error (a
@@ -837,6 +839,16 @@ pub struct Said {
     pub warnings: Vec<String>,
     pub inherited: Vec<String>,
     pub reports: Vec<String>,
+}
+
+/// Whether a record is one of the weapon skills Master of Arms retired. The skill table lacks them
+/// from then on, and the server uses the skill that took each one's place, so an item that still
+/// names one works.
+fn retired((file, id): (File, u32)) -> bool {
+    file == File::Skill
+        && RETIRED_WEAPONS
+            .iter()
+            .any(|s| u32::try_from(s.0).is_ok_and(|s| s == id))
 }
 
 /// What closure knew of the layers below: the records the world named there, and of those, what
@@ -861,6 +873,10 @@ impl Below {
             } else if named.records.get(k).is_some_and(|n| n.only_unplaced) {
                 out.warnings.push(format!(
                     "{line}; named only by the destination of a portal nothing places"
+                ));
+            } else if retired(*k) {
+                out.warnings.push(format!(
+                    "{line}; a retired weapon skill, which the server converts from Master of Arms on"
                 ));
             } else if !self.named.contains(k) || known == Some(true) {
                 out.errors.push(line.clone());
@@ -1589,13 +1605,14 @@ impl Checker {
 
 #[cfg(test)]
 mod tests {
-    //! Behaviour: none (tooling: the walls of a room and whether a point is in it, and which
-    //! portals something places)
+    //! Behaviour: none (tooling: the walls of a room and whether a point is in it, which portals
+    //! something places, and what is only a warning)
     use super::*;
     use empyrean_content::models::world::{
         Spell, Weenie, WeeniePropertiesDID, WeeniePropertiesEmote, WeeniePropertiesEmoteAction,
         WeeniePropertiesPosition,
     };
+    use empyrean_entity::enums::Skill;
 
     #[test]
     fn world_migrations_check_every_room_of_a_destination_against_the_months_files() {
@@ -1658,6 +1675,36 @@ mod tests {
                 What::Destination { placed } => Some(placed),
                 What::Other => None,
             })
+    }
+
+    #[test]
+    fn a_retired_weapon_skill_the_files_lack_is_a_warning() {
+        let named = |skills: &[u32]| {
+            let mut n = Named::default();
+            for &s in skills {
+                n.add(File::Skill, s, false, || {
+                    "weenie 1 int.WeaponSkill".to_owned()
+                });
+            }
+            n
+        };
+        let sword = u32::try_from(Skill::Sword.0).unwrap();
+        let nothing = 999;
+        let world = named(&[sword, nothing]);
+        let mut found = Closure::default();
+        found.checked.insert(File::Skill);
+        for s in [sword, nothing] {
+            found
+                .missing
+                .insert((File::Skill, s), format!("skill {s}: not in the file"));
+        }
+        let mut said = Said::default();
+        Below::default().say(&world, &found, false, &mut said);
+        assert_eq!(said.errors, ["skill 999: not in the file"]);
+        assert_eq!(
+            said.warnings,
+            [format!("skill {sword}: not in the file; a retired weapon skill, which the server converts from Master of Arms on")]
+        );
     }
 
     /// A world of a portal (class 30) sending its user to room `A9B40100`, and a weenie (class 40)
