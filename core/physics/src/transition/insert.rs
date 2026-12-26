@@ -764,13 +764,16 @@ pub fn find_transitional_position(
     state == TransitionState::Ok
 }
 
-/// On `OK_TS` accept; on a blocking
-/// state with sliding allowed, reset all collision information and return the state unchanged so
-/// the caller can try a different scatter point.
+/// A check position in no cell is a collision, whatever the state. Otherwise, on `OK_TS` accept; on
+/// a blocking state with sliding allowed, reset all collision information and return the state
+/// unchanged so the caller can try a different scatter point.
 pub fn validate_placement_transition(
     t: &mut Transition,
     state: TransitionState,
 ) -> TransitionState {
+    if t.sphere_path.check_cell.is_none() {
+        return TransitionState::Collided;
+    }
     if state == TransitionState::Ok {
         t.sphere_path.curr_pos = t.sphere_path.check_pos;
         t.sphere_path.curr_cell = t.sphere_path.check_cell;
@@ -787,13 +790,16 @@ pub fn validate_placement_transition(
     state
 }
 
-/// The placement validation.
+/// The placement validation. Here too a check position in no cell is a collision.
 pub fn validate_placement(
     ctx: &TransitionCtx<'_>,
     t: &mut Transition,
     state: TransitionState,
     retry: bool,
 ) -> TransitionState {
+    if t.sphere_path.check_cell.is_none() {
+        return TransitionState::Collided;
+    }
     if state == TransitionState::Ok {
         t.sphere_path.curr_pos = t.sphere_path.check_pos;
         t.sphere_path.curr_cell = t.sphere_path.check_cell;

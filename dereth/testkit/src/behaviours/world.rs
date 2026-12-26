@@ -1360,6 +1360,24 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "physics.transition.a-body-without-spheres-is-a-small-ball-at-any-size",
+        says: "A body whose model has no spheres to collide with moves and is placed as a ball of \
+               0.1 m radius, the same however large the body is drawn.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-PHYS-DUMMY-SPHERE-UNSCALED"),
+        station: "dereth-physics::cpu::transition::placement_samples::a_body_without_spheres_is_placed_as_the_same_small_ball_at_any_scale",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "physics.transition.a-placement-point-in-no-room-is-not-free",
+        says: "Placing a body where it does not fit passes over the points around it that are in no \
+               room, though nothing is in the way there, and goes on to the next.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-PHYS-PLACEMENT-NO-ROOM"),
+        station: "dereth-physics::cpu::transition::placement_samples::a_placement_passes_over_the_points_outside_every_room",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "physics.transition.a-world-chooses-whether-each-cell-is-retried",
         says: "The transition asks a cell for its collisions again after each adjustment, up to its \
                attempt budget, before it looks at the other cells; a world may instead ask each \

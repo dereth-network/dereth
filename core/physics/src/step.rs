@@ -1496,11 +1496,13 @@ impl PhysicsWorld {
                 TransitionSeed::Sweep { admin, .. } => self.get_object_info(o, &mut t, admin),
                 TransitionSeed::Placement { .. } => 0,
             };
-            let spheres: Vec<crate::geom::Sphere> = if o.geometry.path_spheres().is_empty() {
-                vec![crate::geom::Sphere::dummy()]
-            } else {
-                o.geometry.path_spheres().to_vec()
-            };
+            // The ball that stands in for a body without spheres is the same at every scale.
+            let (spheres, scale): (Vec<crate::geom::Sphere>, f32) =
+                if o.geometry.path_spheres().is_empty() {
+                    (vec![crate::geom::Sphere::dummy()], 1.0)
+                } else {
+                    (o.geometry.path_spheres().to_vec(), o.scale)
+                };
             // The stationary-fall counter is re-seeded into a fresh transition from the transient
             // state each time.
             let ts = o.transient_state;
@@ -1513,7 +1515,7 @@ impl PhysicsWorld {
             } else {
                 0
             };
-            (s, spheres, o.scale, o.state, f)
+            (s, spheres, scale, o.state, f)
         };
         if let Some(o) = self.objects.get(h) {
             t.init_object(o, h, state);
