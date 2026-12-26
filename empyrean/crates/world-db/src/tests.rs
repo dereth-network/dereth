@@ -2291,7 +2291,7 @@ fn a_checkpoint_says_what_its_sources_own_numbers_become() {
 /// order, read from the world's files; a refund in anything but pyreals is refused.
 #[test]
 fn a_pack_at_a_layer_carries_the_migrations_up_to_it() {
-    use empyrean_content::world_migrations::{Held, LayerMigrations, Migration};
+    use empyrean_content::world_migrations::{Held, LayerMigrations, Migration, Month};
     let dir = std::env::temp_dir().join(format!("world-db-migrations-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut base = write(&sample(), default_stamp()).expect("written");
@@ -2376,8 +2376,10 @@ fn a_pack_at_a_layer_carries_the_migrations_up_to_it() {
     let overlap = at(ids[1]);
     let _ = std::fs::remove_dir_all(&dir);
     // Each layer that changes anything is named, with its lines or none; the first changes nothing.
+    // A base whose world file gives no date is no month.
     let base = LayerMigrations {
         layer: "base".into(),
+        month: None,
         migrations: Vec::new(),
     };
     assert_eq!(first.expect("read"), std::slice::from_ref(&base));
@@ -2409,6 +2411,10 @@ fn a_pack_at_a_layer_carries_the_migrations_up_to_it() {
         third.expect("read")[1..],
         [LayerMigrations {
             layer: ids[1].into(),
+            month: Some(Month {
+                title: ids[1].into(),
+                date: "2000-01-01".into(),
+            }),
             migrations: vec![
                 Migration {
                     item: Held::Weenie(509),

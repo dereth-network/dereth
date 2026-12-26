@@ -19,7 +19,7 @@
 //! asks a minute, at most [`MAX_ADDRESSES`] addresses are counted in a minute, and the server sends
 //! at most [`Limits::replies_per_second`] replies a second in all: the rest are dropped without an
 //! answer, and their count is logged once a minute. Asheron's Call 2 has no era, so the status
-//! names none and no systems.
+//! names none, no systems and no month.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -170,6 +170,7 @@ impl StatusPing {
             software: self.facts.software.clone(),
             software_version: self.facts.version.clone(),
             world_name: self.facts.world_name.clone(),
+            month: None,
         }
         .encode()
     }

@@ -15,6 +15,8 @@
 //! This module builds the datagrams and reads the answers; the socket and the waiting are the
 //! caller's.
 
+use serde::{Deserialize, Serialize};
+
 /// The first dword of every status-ping datagram, in place of a packet's sequence number.
 pub const STATUS_MAGIC: [u8; 4] = *b"ACSP";
 
@@ -130,6 +132,21 @@ pub fn status_token_reply(token: &[u8; TOKEN_LEN]) -> Vec<u8> {
     out
 }
 
+/// The month of the game a world plays: what a world says of itself, and what a listing names.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Month {
+    /// Its layer's id in the world's repository (`2002-11-the-iron-coast`; `base` for the first).
+    pub id: String,
+    /// What a person calls it (`The Iron Coast`).
+    pub title: String,
+    /// The day it began, `YYYY-MM-DD`.
+    pub date: String,
+}
+
+/// The layout of the status answer that first carries the month.
+const MONTH_FROM: u8 = 2;
+
 /// What a world says of itself in answer to the status ping's ask.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Status {
@@ -147,6 +164,9 @@ pub struct Status {
     pub version: String,
     /// The world's name.
     pub name: String,
+    /// The month the world plays; `None` when it names none, as a server of the first layout
+    /// never does.
+    pub month: Option<Month>,
 }
 
 struct Reader<'a> {
@@ -193,15 +213,15 @@ fn put_str(out: &mut Vec<u8>, s: &str) {
 
 impl Status {
     /// Reads the answer to an ask: the state, the players, the era and its systems, the software,
-    /// its version and the world's name. Bytes after them are a later version's and are
-    /// ignored. `None` for anything else, for one cut short, and for one over
+    /// its version, the world's name and, from layout 2 on, its month. Bytes after them are a later
+    /// version's and are ignored. `None` for anything else, for one cut short, and for one over
     /// [`MAX_ANSWER_LEN`].
     #[must_use]
     pub fn parse(datagram: &[u8]) -> Option<Self> {
         if datagram.len() > MAX_ANSWER_LEN {
             return None;
         }
-        let (STATUS, _) = status_kind(datagram)? else {
+        let (STATUS, layout) = status_kind(datagram)? else {
             return None;
         };
         let mut r = Reader {
@@ -221,6 +241,12 @@ impl Status {
             software: r.string()?,
             version: r.string()?,
             name: r.string()?,
+            month: if layout < MONTH_FROM {
+                None
+            } else {
+                let (id, title, date) = (r.string()?, r.string()?, r.string()?);
+                (!id.is_empty()).then_some(Month { id, title, date })
+            },
         })
     }
 
@@ -228,7 +254,7 @@ impl Status {
     /// written.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = status_header(STATUS, 1);
+        let mut out = status_header(STATUS, MONTH_FROM);
         out.push(self.state);
         out.extend_from_slice(&self.players.to_le_bytes());
         put_str(&mut out, &self.era);
@@ -239,6 +265,10 @@ impl Status {
         put_str(&mut out, &self.software);
         put_str(&mut out, &self.version);
         put_str(&mut out, &self.name);
+        let Month { id, title, date } = self.month.clone().unwrap_or_default();
+        for s in [id, title, date] {
+            put_str(&mut out, &s);
+        }
         out
     }
 }
@@ -281,7 +311,8 @@ mod tests {
     }
 
     /// Spec: hub: a world's status answer is read for its state, players, era, systems, software,
-    /// version and name, a later version's bytes after them ignored, and one cut short refused.
+    /// version, name and month, a later version's bytes after them ignored, and one cut short
+    /// refused.
     #[test]
     fn a_status_answer_reads_back_and_ignores_what_a_later_version_appends() {
         let status = Status {
@@ -293,6 +324,11 @@ mod tests {
             software: "Empyrean".into(),
             version: "0.3.3".into(),
             name: "Stand-in".into(),
+            month: Some(Month {
+                id: "2002-11-the-iron-coast".into(),
+                title: "The Iron Coast".into(),
+                date: "2002-11-12".into(),
+            }),
         };
         let mut bytes = status.encode();
         assert_eq!(Status::parse(&bytes), Some(status.clone()));
@@ -303,6 +339,25 @@ mod tests {
         let mut long = bytes.clone();
         long.resize(MAX_ANSWER_LEN + 1, 0);
         assert_eq!(Status::parse(&long), None, "over the limit");
+    }
+
+    /// Spec: hub: a world whose server is from before the month (the first layout, which ends at
+    /// the world's name), and one that plays none, are read with none.
+    #[test]
+    fn a_status_answer_without_the_month_reads_with_none() {
+        let none = Status {
+            state: 1,
+            era: "eor".into(),
+            name: "Stand-in".into(),
+            ..Status::default()
+        };
+        let mut bytes = none.encode();
+        assert_eq!(Status::parse(&bytes), Some(none.clone()));
+        // The first layout: the version it says, and nothing after the name.
+        bytes[HEADER_LEN + 1] = 1;
+        bytes.truncate(bytes.len() - 3);
+        assert!(bytes.ends_with(b"Stand-in"));
+        assert_eq!(Status::parse(&bytes), Some(none));
     }
 
     /// Spec: hub: the server-tracker login is one well-formed login packet for the tracker account

@@ -210,6 +210,7 @@ fn a_month_of_a_layered_world_lists_the_corrections_it_lacks_at_debug_only() {
     let plain = world();
     let month = world().migrations(LayerMigrations {
         layer: "2012-01-depths-of-the-dead".into(),
+        month: None,
         migrations: Vec::new(),
     });
 

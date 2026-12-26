@@ -6,7 +6,7 @@
 
 use dereth_primitives::era::{EraFeatureBits, EraFeatures};
 use dereth_transport::status_ping::{self, StatusReply, Token, WorldState};
-use empyrean_net::status_ping::{StatusFacts, StatusPing, StatusPingConfig};
+use empyrean_net::status_ping::{Month, StatusFacts, StatusPing, StatusPingConfig};
 use empyrean_net::{ClockSnapshot, ClockSnapshotExt, NetConfig, Outgoing, PortKind, ServerNet};
 
 use crate::common::{client_addr, server};
@@ -23,6 +23,11 @@ fn with_ping(config: StatusPingConfig) -> ServerNet {
             software: "Empyrean".into(),
             software_version: "0.2.0".into(),
             world_name: "Loopback".into(),
+            month: Some(Month {
+                id: "2014-05-master-of-design".into(),
+                title: "Master of Design".into(),
+                date: "2014-05-20".into(),
+            }),
         },
         Box::new(|| [9; 32]),
     ));
@@ -59,6 +64,11 @@ fn a_hello_gets_a_token_and_the_ask_with_it_gets_the_status_without_a_session() 
     assert_eq!(
         (s.state, s.players, s.era.as_str(), s.world_name.as_str()),
         (WorldState::Open, 7, "eor", "Loopback")
+    );
+    let month = s.month.expect("the month its world plays");
+    assert_eq!(
+        (month.id.as_str(), month.title.as_str(), month.date.as_str()),
+        ("2014-05-master-of-design", "Master of Design", "2014-05-20")
     );
     let bits = EraFeatureBits {
         table_version: s.era_table_version,

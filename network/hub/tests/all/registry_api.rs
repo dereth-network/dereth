@@ -1109,8 +1109,8 @@ mod status_ping {
     }
 
     /// Spec: hub: the hub asks a listed Empyrean world with the status ping and lists its state,
-    /// players, era, systems, software, version and name; a world whose emulator is not Empyrean is
-    /// never sent it.
+    /// players, era, month, systems, software, version and name; a world whose emulator is not
+    /// Empyrean is never sent it.
     #[test]
     fn the_hub_lists_what_an_empyrean_world_says_and_never_asks_another() {
         let empyrean = StandIn::new(Some(Status {
@@ -1122,6 +1122,11 @@ mod status_ping {
             software: "Empyrean".into(),
             version: "0.3.7".into(),
             name: "Stand-in".into(),
+            month: Some(probe::Month {
+                id: "2002-11-the-iron-coast".into(),
+                title: "The Iron Coast".into(),
+                date: "2002-11-12".into(),
+            }),
         }));
         let ace = StandIn::new(None);
         let registry = Registry::open(":memory:", "dereth.network", Box::new(SystemTime::now))
@@ -1163,6 +1168,7 @@ mod status_ping {
         assert_eq!(said["software"], "Empyrean");
         assert_eq!(said["version"], "0.3.7");
         assert_eq!(said["name"], "Stand-in");
+        assert_eq!(said["month"]["title"], "The Iron Coast");
         assert!(said["expiresAt"].is_string() && said["askedAt"].is_string());
         assert_eq!(
             get(addr, "/v1/servers/inf")["statusPing"]["era"],

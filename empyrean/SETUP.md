@@ -409,8 +409,9 @@ With `status_address` set (or `--status <ip>:<port>`), the server answers:
   check;
 - `GET /status` (also `GET /v1/world`, the address a launcher's world registry names): the same,
   with a JSON body (world name, version, uptime, connections, players online, the world data's
-  content hash and corrections digest, the era and the systems the world has, the dats' iterations
-  and whether the server patches them, and the client versions it admits).
+  content hash and corrections digest, the era and the month the world plays and the systems it
+  has, the dats' iterations and whether the server patches them, and the client versions it
+  admits).
 
 It has **no authentication**. Bind it to `127.0.0.1` (or a private network) and do not open its port
 in the firewall.
@@ -429,7 +430,7 @@ connect to (`null` when the endpoint is off). A web page on an origin in
 
 **The status ping**, unlike the endpoint, is on by default and needs no address of its own: a
 launcher asks on the game port itself, in two small datagrams, whether the world is open, how
-many are on, its era and systems, the server software and the world's name. The first step is
+many are on, its era, month and systems, the server software and the world's name. The first step is
 answered with a short-lived token only, never more bytes than it was sent, and the second must
 carry that token from the same address, so the server cannot be used to flood a third party. Each
 address may ask a few times a minute (`[status] hellos_per_minute`, `asks_per_minute`, 4 each by

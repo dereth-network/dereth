@@ -77,7 +77,7 @@ The token is the server's own business; the asker only echoes it. Empyrean's is 
 
 | Field | Type |
 |---|---|
-| The header, kind `82`; byte 21 is the reply format version (`1`). | 22 bytes |
+| The header, kind `82`; byte 21 is the reply format version (`2`). | 22 bytes |
 | The world's state: `1` open, `2` starting (not open yet), `3` shutting down. Another value is a later version's. | `u8` |
 | Players online. | `u16` |
 | The era the world plays, as configuration names it (`eor`, `infiltration`). | string |
@@ -86,6 +86,14 @@ The token is the server's own business; the asker only echoes it. Empyrean's is 
 | The server software (`Empyrean`). | string |
 | Its version. | string |
 | The world's name. | string |
+| *Version 2.* The month the world plays: its layer's id in the world's repository (`2002-11-the-iron-coast`; `base` for the first). | string |
+| *Version 2.* What the month is called (`The Iron Coast`). | string |
+| *Version 2.* The day it began, `YYYY-MM-DD`. | string |
+
+A world that names no month sends the last three empty: one whose pack holds no layers, one whose
+base is no month of the game's, and one whose pack was made before packs named their months. So
+does a world whose month's id is longer than 64 bytes, as an id cut short would name nothing. A
+reply of version 1 ends at the world's name, and says nothing of a month.
 
 Integers are little endian. A **string** is a length byte and that many bytes of UTF-8, at most
 64; a longer one is cut at a character boundary. The whole reply is therefore always under 1,200
@@ -158,4 +166,5 @@ nothing), the launcher asks with the status ping first: two tries at each step, 
 Silence means the server does not answer it, and the launcher falls back to the server-tracker
 login, which says only up or down. A world that answered is asked again once a minute, within the
 default limits. The launcher shows the state, the players, the era and its systems, the software
-and its version, and, for a server the player added without naming it, the world's own name.
+and its version, and, for a server the player added without naming it, the world's own name. It
+keeps the month with the world's facts.

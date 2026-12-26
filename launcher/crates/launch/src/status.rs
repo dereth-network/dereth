@@ -1,12 +1,13 @@
 //! A world's live status, from Empyrean's public status document (`GET /v1/world`) or from its
 //! status ping on the game port (`dereth_transport::status_ping`).
 //!
-//! The document is small and public: whether the world is open, how many are on, the era it plays
-//! and the systems it has, and what its dats are. The dats matter most. They are what the server will compare, so when the document says them
-//! they win over the registry's published numbers.
+//! The document is small and public: whether the world is open, how many are on, the era and the
+//! month it plays and the systems it has, and what its dats are. The dats matter most. They are
+//! what the server will compare, so when the document says them they win over the registry's
+//! published numbers.
 //!
 //! The status ping says less, and needs no web address: whether the world is open, how many are
-//! on, its era and systems, the server software and its version, and the world's name.
+//! on, its era, month and systems, the server software and its version, and the world's name.
 
 use dereth_primitives::EraFeatureBits;
 use dereth_transport::status_ping::{StatusReply, WorldState as PingState};
@@ -14,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::datset::Iterations;
-use crate::world::{parse_iterations, WorldState};
+use crate::world::{parse_iterations, Month, WorldState};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct LiveStatus {
@@ -28,6 +29,9 @@ pub struct LiveStatus {
     /// The era the world plays (`"eor"`, `"infiltration"`, ...).
     #[serde(default)]
     pub era: Option<String>,
+    /// The month the world plays, when it names one.
+    #[serde(default)]
+    pub month: Option<Month>,
     /// The systems the world has, as the document's `features` object lists them, in the form the
     /// Dereth client's `--era-features` reads (`ratings=false,trade=true,...`).
     #[serde(default)]
@@ -67,6 +71,7 @@ pub fn from_status_reply(r: &StatusReply) -> LiveStatus {
         players: Some(u32::from(r.players)),
         version: some(&r.software_version),
         era: some(&r.era),
+        month: (r.month.as_ref()).and_then(|m| Month::of(&m.id, &m.title, &m.date)),
         era_features: systems_named(&bits),
         software: some(&r.software),
         world_name: some(&r.world_name),
@@ -164,6 +169,7 @@ pub fn parse_world_document(body: &[u8]) -> Option<LiveStatus> {
             .and_then(Value::as_str)
             .filter(|e| !e.is_empty())
             .map(str::to_owned),
+        month: v.get("month").and_then(Month::read),
         era_features: v.get("features").and_then(era_features),
         heritages: v.get("heritages").and_then(heritages),
         // Yalain names itself; Empyrean's document names no server.
@@ -223,6 +229,33 @@ mod tests {
         assert_eq!(s.era_features, None);
     }
 
+    /// A month is read whole: a document from before the month, a world that plays none, and a
+    /// month without its title or date all say none, and the rest of the document still reads.
+    #[test]
+    fn empyrean_names_the_month_its_world_plays() {
+        let month = |said: &str| {
+            let doc = format!(r#"{{"world_open":true,"era":"infiltration"{said}}}"#);
+            let s = parse_world_document(doc.as_bytes()).unwrap();
+            assert_eq!(s.era.as_deref(), Some("infiltration"), "{said}");
+            s.month
+        };
+        let coast = r#","month":{"id":"2002-11-the-iron-coast","title":"The Iron Coast","date":"2002-11-12"}"#;
+        let m = month(coast).expect("its month");
+        assert_eq!(
+            [m.id, m.title, m.date],
+            ["2002-11-the-iron-coast", "The Iron Coast", "2002-11-12"]
+        );
+        for none in [
+            "",
+            r#","month":null"#,
+            r#","month":"2002-11""#,
+            r#","month":{"id":"base"}"#,
+            r#","month":{"id":"base","title":" ","date":"1999-11-23"}"#,
+        ] {
+            assert_eq!(month(none), None, "{none}");
+        }
+    }
+
     #[test]
     fn yalain_s_document_names_its_state_and_itself() {
         let s = parse_world_document(
@@ -278,8 +311,18 @@ mod tests {
             software: "Empyrean".into(),
             software_version: "0.2.0".into(),
             world_name: "Loopback".into(),
+            month: Some(dereth_transport::status_ping::Month {
+                id: "2005-02-infiltration".into(),
+                title: "Infiltration".into(),
+                date: "2005-02-09".into(),
+            }),
         };
         let s = from_status_reply(&r);
+        let m = s.month.expect("its month");
+        assert_eq!(
+            [m.id, m.title, m.date],
+            ["2005-02-infiltration", "Infiltration", "2005-02-09"]
+        );
         assert_eq!(s.state, WorldState::Online);
         assert_eq!(s.players, Some(7));
         assert_eq!(s.era.as_deref(), Some("infiltration"));
@@ -306,7 +349,9 @@ mod tests {
         // A Yalain world names no era (its game has one): no era, not an empty one.
         r.era = String::new();
         r.software = "Yalain".into();
+        r.month = None;
         let s = from_status_reply(&r);
+        assert_eq!(s.month, None);
         assert_eq!((s.era, s.software.as_deref()), (None, Some("Yalain")));
     }
 

@@ -561,9 +561,41 @@ fn check_layer_changes(layers: &[LayerDef]) -> R<()> {
     Ok(())
 }
 
+/// What layer `l` of the world whose file is `world` is called, and the day it began
+/// (`YYYY-MM-DD`): a patch's own title and date, and for the base, which has no title of its own and
+/// is its era's first month, the era's name and `[base] date`, empty when the file gives none.
+///
+/// # Errors
+/// An era that isn't one.
+pub fn title_and_date(l: &LayerDef, world: &toml::Table) -> R<(String, String)> {
+    if let Some(p) = &l.patch {
+        return Ok((p.title.clone(), p.date.clone()));
+    }
+    let era = Ac1World::era(world.get("era").and_then(toml::Value::as_str))?;
+    let mut title = era.name().to_owned();
+    title[..1].make_ascii_uppercase();
+    let date = world.get("base").and_then(|b| b.get("date"));
+    let date = date.and_then(toml::Value::as_str).unwrap_or_default();
+    Ok((title, date.to_owned()))
+}
+
+/// The month layer `l` is ([`title_and_date`]); `None` for a base whose world file gives no date: a
+/// world of its own, which plays no month of the game's.
+///
+/// # Errors
+/// As [`title_and_date`].
+pub fn month_of(
+    l: &LayerDef,
+    world: &toml::Table,
+) -> R<Option<empyrean_content::world_migrations::Month>> {
+    let (title, date) = title_and_date(l, world)?;
+    let dated = !date.is_empty();
+    Ok(dated.then_some(empyrean_content::world_migrations::Month { title, date }))
+}
+
 /// What becomes of characters' things, as a pack built at layer `layer` carries it: each layer up
-/// to it that changes anything, in lineage order, with its `migrations.toml`'s lines or none. The
-/// layers with none say how far a character has come. No dump is read, and nothing is checked
+/// to it that changes anything, in lineage order, with its month and its `migrations.toml`'s lines or
+/// none. The layers with none say how far a character has come. No dump is read, and nothing is checked
 /// against the world ([`crate::layers::Folding::check`] does that).
 ///
 /// # Errors
@@ -581,6 +613,11 @@ pub fn migrations_at(
         .iter()
         .position(|l| l.id == layer)
         .ok_or_else(|| format!("{}: no layer {layer}", world_toml.display()))?;
+    let at = |e: String| format!("{}: {e}", world_toml.display());
+    let text = std::fs::read_to_string(world_toml).map_err(|e| at(e.to_string()))?;
+    let file: toml::Table = text
+        .parse()
+        .map_err(|e: toml::de::Error| at(e.to_string()))?;
     let mut out = Vec::new();
     check_layer_changes(&lineage.layers[..=n])?;
     for l in &lineage.layers[..=n] {
@@ -626,6 +663,7 @@ pub fn migrations_at(
         }
         out.push(LayerMigrations {
             layer: l.id.clone(),
+            month: month_of(l, &file).map_err(at)?,
             migrations,
         });
     }

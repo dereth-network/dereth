@@ -58,7 +58,8 @@ use sha2::{Digest, Sha256};
 
 use dereth_pack::lineage::Lineage;
 use dereth_pack::store::DiskStore;
-use empyrean_world_db::world::Ac1World;
+use empyrean_content::world_migrations::Month;
+use empyrean_world_db::world::{month_of, Ac1World};
 
 use super::release::hex;
 
@@ -80,6 +81,9 @@ const ART: &str = "art";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayerInputs {
     pub id: String,
+    /// What its month is called and when it began; `None` for a base that is no month of the
+    /// game's.
+    pub month: Option<Month>,
     pub written: bool,
     /// Whether a release holds its world as a pack: the base, a checkpoint, and in a world without
     /// checkpoints every written patch. The months between checkpoints are built where they are
@@ -272,6 +276,7 @@ fn layers_of(world: &Path) -> Result<(Inputs, Vec<String>), String> {
         let digest = hex(&Sha256::digest(text.as_bytes()));
         layers.push(LayerInputs {
             id: def.id.clone(),
+            month: month_of(def, &file).map_err(|e| format!("{}: {e}", world.display()))?,
             written,
             packed: written && (!checkpoints || below.is_none() || def.is_checkpoint()),
             digest: digest.clone(),

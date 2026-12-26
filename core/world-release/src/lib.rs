@@ -76,6 +76,11 @@ pub struct WorldSql {
 pub struct Layer {
     /// `base`, or the patch's id, `<yyyy-mm>-<name>`.
     pub id: String,
+    /// What a person calls its month (`The Iron Coast`); `None` in a manifest from before layers had
+    /// one, and for a base that is no month of the game's.
+    pub title: Option<String>,
+    /// The day its month began, `YYYY-MM-DD`, when it has a title.
+    pub date: Option<String>,
     /// Its world, by the hash of its rows as the builder writes them.
     pub dataset_id: String,
     pub era: String,
@@ -178,6 +183,8 @@ impl Manifest {
             };
             layers.push(Layer {
                 id: s(l, "id")?,
+                title: opt(l, "title"),
+                date: opt(l, "date"),
                 dataset_id: s(l, "dataset_id")?,
                 era: s(l, "era")?,
                 written: l["written"].as_bool().unwrap_or(false),

@@ -1942,6 +1942,7 @@ mod tests {
                     software: "Empyrean".into(),
                     software_version: "9.9.9".into(),
                     world_name: "Stand-in".into(),
+                    month: None,
                 }
                 .encode(),
                 _ => continue,

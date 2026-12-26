@@ -1013,6 +1013,7 @@ fn a_character_enters_with_what_its_worlds_layers_made_of_its_things_and_the_sha
         |w| {
             w.content = Arc::new(content().weenie(gift).migrations(LayerMigrations {
                 layer: "2000-01-first".into(),
+                month: None,
                 migrations: vec![Migration {
                     item: Held::Weenie(50),
                     to: Some(Held::Weenie(52)),
@@ -1054,6 +1055,7 @@ fn refund(coins: bool) -> Arc<MemContent> {
     use empyrean_content::world_migrations::{Held, LayerMigrations, Migration};
     let mut content = content().migrations(LayerMigrations {
         layer: "2000-01-first".into(),
+        month: None,
         migrations: vec![
             Migration {
                 item: Held::Spell(10),

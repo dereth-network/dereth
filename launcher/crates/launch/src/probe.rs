@@ -253,6 +253,7 @@ mod tests {
             software: "Empyrean".into(),
             software_version: "0.2.0".into(),
             world_name: "Loopback".into(),
+            month: None,
         };
         let live = status_reply(&reply.encode()).expect("the status");
         assert_eq!(live.players, Some(2));
@@ -265,11 +266,11 @@ mod tests {
 
     /// The hub asks a world with its own copy of both probes: the same tracker login and
     /// status-ping hello, byte for byte, the same ask for a token, and the same reading of a
-    /// world's status, its era and systems included.
+    /// world's status, its era, month and systems included.
     #[test]
     fn the_hubs_probes_are_the_launchers() {
         use dereth_network_protocol::probe as hub;
-        use dereth_transport::status_ping::{StatusReply, Token, WorldState};
+        use dereth_transport::status_ping::{Month, StatusReply, Token, WorldState};
         assert_eq!(hub::TRACKER_LOGIN.as_slice(), request().as_slice());
         assert_eq!(hub::status_hello(), status_hello());
         let token = Token {
@@ -281,7 +282,7 @@ mod tests {
         assert_eq!(Some(hub::status_ask(&hub_token)), status_ask(&reply));
         assert_eq!(hub::status_token_reply(&hub_token), reply);
         let status = StatusReply {
-            format_version: 1,
+            format_version: status_ping::REPLY_FORMAT_VERSION,
             state: WorldState::Open,
             players: 4,
             era: "eor".into(),
@@ -290,6 +291,11 @@ mod tests {
             software: "Empyrean".into(),
             software_version: "0.3.3".into(),
             world_name: "Loopback".into(),
+            month: Some(Month {
+                id: "2002-11-the-iron-coast".into(),
+                title: "The Iron Coast".into(),
+                date: "2002-11-12".into(),
+            }),
         };
         let read = hub::Status::parse(&status.encode()).expect("the hub reads the status");
         assert_eq!((read.state, read.players), (1, 4));
@@ -298,6 +304,11 @@ mod tests {
             ("Empyrean", "0.3.3")
         );
         assert_eq!(read.name, "Loopback");
+        let month = read.month.expect("its month");
+        assert_eq!(
+            [month.id, month.title, month.date],
+            ["2002-11-the-iron-coast", "The Iron Coast", "2002-11-12"]
+        );
         assert_eq!(
             (read.era.as_str(), read.table, read.systems.as_slice()),
             ("eor", 1, [0xff, 0x0f].as_slice())
@@ -311,10 +322,16 @@ mod tests {
             software: "Empyrean".into(),
             version: "1.0.0".into(),
             name: "Stand-in".into(),
+            month: Some(hub::Month {
+                id: "2005-02-infiltration".into(),
+                title: "Infiltration".into(),
+                date: "2005-02-09".into(),
+            }),
         };
         let live = status_reply(&stand_in.encode()).expect("a stand-in's answer is a status");
         assert_eq!(live.world_name.as_deref(), Some("Stand-in"));
         assert_eq!(live.era.as_deref(), Some("infiltration"));
+        assert_eq!(live.month.expect("its month").title, "Infiltration");
         assert!(live.era_features.is_some(), "its systems are read");
     }
 

@@ -11,8 +11,9 @@
 //!   version, where the server's source is, uptime, whether the world is open or shutting down, connections, players online and
 //!   loaded landblocks (the counts `serverstatus` reports), the world pack's content hash and the
 //!   corrections digest (which together name the world data served), the era the world plays
-//!   (`[era] profile`) and the systems it has (`features`: every system by name, the era's table
-//!   with the world's `[era]` settings over it), the heritages a new character may be (`heritages`:
+//!   (`[era] profile`), the month its pack is of (`month`: its layer's `id`, `title` and `date`;
+//!   `null` for a pack that names none) and the systems it has (`features`: every system by name,
+//!   the era's table with the world's `[era]` settings over it), the heritages a new character may be (`heritages`:
 //!   the world's own list when its rules name one, else its systems', else every one its dats
 //!   define), the iterations of the dats it compares a client's against and whether it
 //!   patches them, the client versions it admits, the WebSocket endpoint's URL (`null` when it is
@@ -43,6 +44,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use empyrean_net::status_ping::Month;
 use empyrean_world::managers::world_manager::WorldStatusState;
 use empyrean_world::managers::{landblock_manager, player_manager};
 use empyrean_world::World;
@@ -72,6 +74,19 @@ impl DatIterations {
             highres: dats.high_res_dat().map(|d| d.iteration()),
         }
     }
+}
+
+/// The month the world plays: its pack's own layer, the last its records name, when they say what
+/// that month is called. `None` for a world made another way, and for a pack from before packs said.
+#[must_use]
+pub fn month_of(w: &World) -> Option<Month> {
+    let layer = w.content.get_world_migrations().pop()?;
+    let month = layer.month?;
+    Some(Month {
+        id: layer.layer,
+        title: month.title,
+        date: month.date,
+    })
 }
 
 /// What `GET /status` reports.
@@ -104,6 +119,8 @@ pub struct StatusSnapshot {
     pub corrections_digest: String,
     /// The era the world plays (`[era] profile`), by its configuration name.
     pub era: String,
+    /// The month the world plays ([`month_of`]).
+    pub month: Option<Month>,
     /// The systems the world has: the era's table with the world's `[era]` settings over it.
     pub features: empyrean_common::era::EraFeatures,
     /// The heritages a new character may be, by number: the world's rules' (its own list, or its
@@ -143,6 +160,7 @@ impl StatusSnapshot {
             content_hash: w.content.content_hash(),
             corrections_digest: empyrean_content::corrections::digest().to_owned(),
             era: w.era.id.name().to_owned(),
+            month: month_of(w),
             features: w.era.features,
             heritages: w.era.heritages.map_or_else(
                 || {
@@ -187,6 +205,13 @@ impl StatusSnapshot {
             iteration(self.dats.highres),
             self.dat_patching
         );
+        let month = self.month.as_ref().map_or_else(
+            || "null".to_owned(),
+            |m| {
+                let [id, title, date] = [&m.id, &m.title, &m.date].map(|s| json_string(s));
+                format!("{{\"id\":{id},\"title\":{title},\"date\":{date}}}")
+            },
+        );
         let features: Vec<String> = self
             .features
             .iter()
@@ -199,7 +224,7 @@ impl StatusSnapshot {
             .map(|v| json_string(v))
             .collect();
         format!(
-            "{{\"world_name\":{},\"version\":{},\"source_url\":{},\"uptime_seconds\":{},\"world_open\":{},\"shutting_down\":{},\"connections\":{},\"authenticated_connections\":{},\"players_online\":{},\"landblocks_loaded\":{},\"content_hash\":{},\"corrections_digest\":{},\"era\":{},\"features\":{{{}}},\"heritages\":[{}],\"dats\":{dats},\"client_versions\":[{}],\"websocket_url\":{},\"portals\":{},\"places\":{},\"not_ported\":{{{}}}}}\n",
+            "{{\"world_name\":{},\"version\":{},\"source_url\":{},\"uptime_seconds\":{},\"world_open\":{},\"shutting_down\":{},\"connections\":{},\"authenticated_connections\":{},\"players_online\":{},\"landblocks_loaded\":{},\"content_hash\":{},\"corrections_digest\":{},\"era\":{},\"month\":{month},\"features\":{{{}}},\"heritages\":[{}],\"dats\":{dats},\"client_versions\":[{}],\"websocket_url\":{},\"portals\":{},\"places\":{},\"not_ported\":{{{}}}}}\n",
             json_string(&self.world_name),
             json_string(&self.version),
             json_string(&self.source_url),

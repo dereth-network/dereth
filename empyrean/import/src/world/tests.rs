@@ -3389,6 +3389,7 @@ fn each_layer_builds_in_the_era_its_last_checkpoint_names() {
             .zip(folding.written())
             .map(|(id, &written)| super::digest::LayerInputs {
                 id: id.clone(),
+                month: None,
                 written,
                 packed: written,
                 digest: format!("digest of {id}"),
@@ -5377,11 +5378,14 @@ fn a_worlds_creation_rows_ride_in_its_pack() {
 
 /// A release's pack carries what becomes of characters' things up to its layer, so a layer that
 /// only migrates them has a pack of its own while its world is the one below; that pack is the one
-/// `world build` makes at the layer, and a pack below it carries none of its lines.
+/// `world build` makes at the layer, and a pack below it carries none of its lines. Each layer's
+/// record in a pack, and its entry in the manifest, say what its month is called and when it began:
+/// a patch's own title and date, and the base's era's name with `[base] date`.
 #[test]
 fn a_layer_that_only_migrates_characters_things_has_a_pack_of_its_own() {
+    use super::release::Manifest;
     use empyrean_content::pack::TableId;
-    use empyrean_content::world_migrations::{Held, LayerMigrations, Migration};
+    use empyrean_content::world_migrations::{Held, LayerMigrations, Migration, Month};
     let dir = Scratch::new("migrations-release");
     let path = world(
         &dir.0,
@@ -5395,6 +5399,9 @@ fn a_layer_that_only_migrates_characters_things_has_a_pack_of_its_own() {
             "status = \"written\"\n",
         );
     }
+    let text = std::fs::read_to_string(&path).expect("world.toml");
+    let text = format!("era = \"launch\"\n{text}\n[base]\ndate = \"1999-11-23\"\n");
+    std::fs::write(&path, text).expect("world.toml");
     std::fs::write(
         patches.join("2000-01-dark-thaw").join("migrations.toml"),
         "[[migrate]]\nitem = \"weenie 11\"\nto = \"weenie 12\"\nreason = \"Apples are pies now\"\n",
@@ -5416,8 +5423,15 @@ fn a_layer_that_only_migrates_characters_things_has_a_pack_of_its_own() {
             .map(|(_, m)| m)
             .collect::<Vec<_>>()
     };
+    let month = |title: &str, date: &str| {
+        Some(Month {
+            title: title.into(),
+            date: date.into(),
+        })
+    };
     let base = LayerMigrations {
         layer: "base".into(),
+        month: month("Launch", "1999-11-23"),
         migrations: Vec::new(),
     };
     assert_eq!(carried(&pack(0).asset), std::slice::from_ref(&base));
@@ -5427,6 +5441,7 @@ fn a_layer_that_only_migrates_characters_things_has_a_pack_of_its_own() {
             base,
             LayerMigrations {
                 layer: "2000-01-dark-thaw".into(),
+                month: month("2000-01-dark-thaw", "2000-01-01"),
                 migrations: vec![Migration {
                     item: Held::Weenie(11),
                     to: Some(Held::Weenie(12)),
@@ -5436,6 +5451,31 @@ fn a_layer_that_only_migrates_characters_things_has_a_pack_of_its_own() {
             }
         ]
     );
+    // The manifest names them as a host reads it; one from before it did reads with none.
+    let text = std::fs::read_to_string(out.join("manifest.json")).expect("the manifest");
+    assert_eq!(Manifest::parse(&text).expect("reads"), m);
+    let named = |text: &str| {
+        let host = dereth_world_release::Manifest::parse(text).expect("a host reads it");
+        let layers = host.layers.into_iter();
+        layers.map(|l| l.title.zip(l.date)).collect::<Vec<_>>()
+    };
+    let said = |title: &str, date: &str| Some((title.to_owned(), date.to_owned()));
+    assert_eq!(
+        named(&text),
+        [
+            said("Launch", "1999-11-23"),
+            said("1999-12-sudden-season", "1999-12-01"),
+            said("2000-01-dark-thaw", "2000-01-01"),
+        ]
+    );
+    let mut old: serde_json::Value = serde_json::from_str(&text).expect("json");
+    for l in old["layers"].as_array_mut().expect("layers") {
+        let l = l.as_object_mut().expect("a layer");
+        assert!(l.remove("title").is_some() && l.remove("date").is_some());
+    }
+    assert_eq!(named(&old.to_string()), [None, None, None]);
+    let old = Manifest::parse(&old.to_string()).expect("reads");
+    assert!(old.layers.iter().all(|l| l.month.is_none()));
     let built = dir.0.join("built.pack");
     let args: Vec<String> = [
         "--world",
@@ -6098,6 +6138,7 @@ fn a_release_carries_a_layers_restore_recipe_and_its_digest() {
     );
     let layer = super::release::Layer {
         id: "1999-12-sudden-season".into(),
+        month: None,
         dataset_id: "d".into(),
         era: "launch".into(),
         written: true,

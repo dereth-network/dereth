@@ -25,8 +25,8 @@ use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 
 use dereth_primitives::era::{EraFeatureBits, EraFeatures};
-pub use dereth_transport::status_ping::WorldState;
 use dereth_transport::status_ping::{self, Request, StatusReply, Token};
+pub use dereth_transport::status_ping::{Month, WorldState};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
@@ -76,6 +76,8 @@ pub struct StatusFacts {
     pub software: String,
     pub software_version: String,
     pub world_name: String,
+    /// The month the world plays, when its pack names one.
+    pub month: Option<Month>,
 }
 
 impl Default for StatusFacts {
@@ -88,6 +90,7 @@ impl Default for StatusFacts {
             software: String::new(),
             software_version: String::new(),
             world_name: String::new(),
+            month: None,
         }
     }
 }
@@ -210,6 +213,7 @@ impl StatusPing {
             software: self.facts.software.clone(),
             software_version: self.facts.software_version.clone(),
             world_name: self.facts.world_name.clone(),
+            month: self.facts.month.clone(),
         }
         .encode()
     }
@@ -354,6 +358,11 @@ mod tests {
                 software: "Empyrean".into(),
                 software_version: "0.2.0".into(),
                 world_name: "Test".into(),
+                month: Some(Month {
+                    id: "2002-11-the-iron-coast".into(),
+                    title: "The Iron Coast".into(),
+                    date: "2002-11-12".into(),
+                }),
             },
             counting_secrets(),
         )
@@ -398,6 +407,8 @@ mod tests {
         assert_eq!(s.software, "Empyrean");
         assert_eq!(s.software_version, "0.2.0");
         assert_eq!(s.world_name, "Test");
+        assert_eq!(s.month, p.facts.month, "the month its world plays");
+        assert_eq!(s.month.expect("a month").title, "The Iron Coast");
         assert_eq!(s.era_table_version, EraFeatures::TABLE_VERSION);
         let bits = EraFeatureBits {
             table_version: s.era_table_version,

@@ -375,6 +375,7 @@ fn the_places_are_served_and_the_status_document_names_both_documents() {
             content_hash: None,
             corrections_digest: String::new(),
             era: "eor".to_owned(),
+            month: None,
             features: empyrean_common::era::EraFeatures::default(),
             heritages: Vec::new(),
             dats: empyrean_server::status_endpoint::DatIterations::default(),

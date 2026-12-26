@@ -29,8 +29,8 @@
 //! world's link coming or going since has made stale.
 //!
 //! It brings, too, what an Empyrean world said when the hub asked it with the status ping (a row's
-//! `statusPing`): its state and players, the era it plays and its systems, its software and that
-//! software's version. That is read as the launcher reads the world's own answer
+//! `statusPing`): its state and players, the era and month it plays and its systems, its software
+//! and that software's version. That is read as the launcher reads the world's own answer
 //! ([`crate::status::from_status_reply`]), kept by the same key, and taken only until its
 //! `expiresAt`. It stands in for the world's own answer while the launcher has none: a browser
 //! cannot send the ping, and the desktop has not sent it yet.
@@ -141,7 +141,7 @@ impl HubStatus {
 /// (a row's `statusPing`), read as the launcher reads the world's own answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HubSaid {
-    /// What it said: its state and players, era and systems, software, version and name.
+    /// What it said: its state and players, era, month and systems, software, version and name.
     pub live: LiveStatus,
     /// When the answer stops counting, in seconds since the epoch.
     pub expires_at: u64,
@@ -181,6 +181,7 @@ impl HubSaid {
                 .map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
             version: text("version"),
             era: text("era"),
+            month: said.get("month").and_then(crate::world::Month::read),
             era_features,
             software: text("software"),
             world_name: text("name"),
@@ -663,6 +664,8 @@ mod tests {
     /// `--era-features` bits), counting until `expires` seconds after [`NOW`].
     fn said(era: Option<&str>, systems: Option<&str>, expires: u64) -> Value {
         json!({"state": "open", "playersOnline": 4, "era": era, "eraFeatures": systems,
+               "month": {"id": "2005-02-infiltration", "title": "Infiltration",
+                         "date": "2005-02-09"},
                "software": "Empyrean", "version": "0.3.7", "name": "Ironwood",
                "askedAt": at(0), "expiresAt": at(expires)})
     }
@@ -676,7 +679,7 @@ mod tests {
     #[test]
     fn what_a_world_told_the_hub_reads_as_its_own_answer_over_udp_does() {
         use dereth_primitives::{EraFeatureBits, EraFeatures};
-        use dereth_transport::status_ping::{StatusReply, WorldState as PingState};
+        use dereth_transport::status_ping::{Month, StatusReply, WorldState as PingState};
         let bits = EraFeatureBits::of(EraFeatures::INFILTRATION);
         let said_bits = said(Some("infiltration"), Some(&bits.to_string()), 180);
         let read = HubSaid::read(&said_bits).expect("an answer");
@@ -691,10 +694,23 @@ mod tests {
             software: "Empyrean".into(),
             software_version: "0.3.7".into(),
             world_name: "Ironwood".into(),
+            month: Some(Month {
+                id: "2005-02-infiltration".into(),
+                title: "Infiltration".into(),
+                date: "2005-02-09".into(),
+            }),
         });
         assert_eq!(read.live, over_udp);
         assert_eq!(read.expires_at, NOW + 180);
         assert!(read.live.era_features.is_some(), "its systems, by name");
+        let month = read.live.month.map(|m| m.title);
+        assert_eq!(month.as_deref(), Some("Infiltration"));
+        // A hub from before the month, and a world that says none, name none.
+        let mut old = said_bits.clone();
+        old.as_object_mut().unwrap().remove("month");
+        assert_eq!(HubSaid::read(&old).unwrap().live.month, None);
+        old["month"] = Value::Null;
+        assert_eq!(HubSaid::read(&old).unwrap().live.month, None);
 
         let state = |word: &str| {
             let mut s = said(None, None, 180);

@@ -6737,6 +6737,7 @@ mod tests {
                         software: "Empyrean".into(),
                         software_version: "0.2.0".into(),
                         world_name: "Loopback".into(),
+                        month: None,
                     }
                     .encode(),
                     _ => return,

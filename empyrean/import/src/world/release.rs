@@ -84,9 +84,9 @@ use empyrean_world_db::files::default_stamp;
 use super::digest::{Inputs, Land};
 
 /// The manifest's format: 2 gives each layer its era. The fields added since (`version`,
-/// `previous`, `format_version`, `builder`, `land`, a layer's `digest` and `version`, and a pack's
-/// `min_empyrean`, `table_rows`, `migrations` and `world_sql`) are left out of older manifests, and a reader that doesn't know
-/// them passes them over.
+/// `previous`, `format_version`, `builder`, `land`, a layer's `digest`, `version`, `title` and
+/// `date`, and a pack's `min_empyrean`, `table_rows`, `migrations` and `world_sql`) are left out of
+/// older manifests, and a reader that doesn't know them passes them over.
 pub const FORMAT: u64 = 2;
 
 /// Where a world's pack is: the release holding it, its asset, its SHA-256 and size, its SQL, and
@@ -133,6 +133,9 @@ pub const EMPYREAN: &str = env!("CARGO_PKG_VERSION");
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layer {
     pub id: String,
+    /// What its month is called and when it began, `title` and `date` in the manifest; `None` for a
+    /// base that is no month of the game's, and in a manifest made before layers had them.
+    pub month: Option<empyrean_content::world_migrations::Month>,
     pub dataset_id: String,
     /// The era its world's pack records, by name (`launch`, `eor`, …).
     pub era: String,
@@ -216,6 +219,10 @@ impl Manifest {
                         o
                     }),
                 });
+                if let Some(m) = &l.month {
+                    o["title"] = m.title.clone().into();
+                    o["date"] = m.date.clone().into();
+                }
                 if let Some(d) = &l.digest {
                     o["digest"] = d.clone().into();
                 }
@@ -302,6 +309,9 @@ impl Manifest {
             };
             layers.push(Layer {
                 id: s(l, "id")?,
+                month: opt(l, "title")
+                    .zip(opt(l, "date"))
+                    .map(|(title, date)| empyrean_content::world_migrations::Month { title, date }),
                 dataset_id: s(l, "dataset_id")?,
                 era: s(l, "era")?,
                 written: l["written"].as_bool().unwrap_or(false),
@@ -879,6 +889,7 @@ pub fn release(
         });
         layers.push(Layer {
             id: id.clone(),
+            month: of.inputs.layers[n].month.clone(),
             dataset_id: dataset.clone(),
             era: era.to_owned(),
             written: written.get(n).copied().unwrap_or(false),

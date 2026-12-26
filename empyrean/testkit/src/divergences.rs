@@ -3690,9 +3690,9 @@ pub static DIVERGENCES: &[Divergence] = &[
         id: "V442",
         kind: "dereth",
         headline: "A launcher can ask a world on its game port whether it is open, how many are \
-                   on, its era and systems, its software and its name, with no login, through a \
-                   two-step token exchange that other servers ignore; `[status] udp_ping` turns \
-                   it off.",
+                   on, its era, month and systems, its software and its name, with no login, \
+                   through a two-step token exchange that other servers ignore; `[status] \
+                   udp_ping` turns it off.",
         tests: "empyrean-net \
                 `empyrean-net::all::net::status_ping::a_hello_gets_a_token_and_the_ask_with_it_gets_the_status_without_a_session`, \
                 `empyrean-net::all::net::status_ping::an_ask_without_a_token_or_with_a_stale_one_gets_nothing`, \

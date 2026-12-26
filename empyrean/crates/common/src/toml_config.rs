@@ -556,8 +556,9 @@ pub const SECTIONS: &[Section] = &[
         array: false,
         help: "The status ping: a launcher that knows only the world's host and port asks, in two small\n\
                datagrams on the game port and with no login, whether the world is open, how many are on,\n\
-               its era and systems, the server software and the world's name. The first step answers\n\
-               with a short-lived token only, never more bytes than it was sent; the second must carry it.",
+               its era, month and systems, the server software and the world's name. The first step\n\
+               answers with a short-lived token only, never more bytes than it was sent; the second must\n\
+               carry it.",
         keys: &[
             Key {
                 unset: "true",

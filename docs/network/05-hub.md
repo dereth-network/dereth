@@ -60,6 +60,15 @@ below only make it slower and costlier).
   that names no era. The hub keeps the era in the world's registry record, as it keeps the game,
   and every world in the public answers carries its `era`. A launcher uses it to choose the data
   files and the systems the world has, and the places it builds for the world's travel.
+- **A world's month** is the month of Asheron's Call its world plays, for a world made in months:
+  `{"id": "2002-11-the-iron-coast", "title": "The Iron Coast", "date": "2002-11-12"}`, its layer's
+  id in the world's repository (`base` for the first), what it is called and the day it began. A
+  registration may name it (`"month"`) beside its era; all three are named or none, the id 1 to 64
+  of `a-z`, `0-9` and hyphens, the title 1 to 64 bytes of plain text. A month without an era, or
+  of an Asheron's Call 2 world, is refused (`400`). A world that names none is listed with
+  `"month": null`, and only its era is known. A replaced registration that names none leaves the
+  month as it was, unless it changes the era, which takes the month away. The hub keeps it where it
+  keeps the era. What the world itself says when it is asked (`statusPing`, below) counts over it.
 - **A world's phase group** bounds which worlds it phases with (section 3): a short name the hub's
   operator gives it, 2 to 12 of `a-z`, `0-9` and single inner hyphens (as a slug on the network is
   spelled; anything else is refused, `400`). A world given none is in no group, and every world in
@@ -287,7 +296,7 @@ nothing more than that it is there. The address is the caller's own, so a launch
 **What a world says when the hub asks it.** The hub asks each Empyrean world of the public lists
 how it is, with the status ping alone ([networking 06](../networking/06-status-ping.md)), and
 lists what it said. A launcher on the desktop asks each world itself; a launcher's web page, which
-cannot send a datagram, reads the world's era, systems and version here instead.
+cannot send a datagram, reads the world's era, month, systems and version here instead.
 
 - **Which worlds.** A world of `dereth` whose emulator family is `Empyrean` (in any case), with an
   address and a game port from 1024 to 65535. Every other server drops the status ping unread, so
@@ -299,9 +308,10 @@ cannot send a datagram, reads the world's era, systems and version here instead.
   times a second apart, within 4 seconds: one hello and one ask a minute for a world that answers,
   within Empyrean's own limits. At most four worlds are asked at once.
 - **What is listed.** Each world in the public answers carries `statusPing`: `null` until the world
-  has answered, or `{"state", "playersOnline", "era", "eraFeatures", "software", "version",
-  "name", "askedAt", "expiresAt"}`, as it said: `state` is `open`, `starting`, `shutting-down` or
+  has answered, or `{"state", "playersOnline", "era", "month", "eraFeatures", "software",
+  "version", "name", "askedAt", "expiresAt"}`, as it said: `state` is `open`, `starting`, `shutting-down` or
   `unknown`; `era` is the era it plays (`eor`, `infiltration`), `null` when it names none;
+  `month` its month, as section 1 spells one, `null` when it names none;
   `eraFeatures` its systems as the Dereth client's `--era-features` takes them (`1:0000ff`), `null`
   when it names none. An answer is listed until `expiresAt`, as long as a heartbeat counts (180
   seconds), and only while the world's endpoint is the one that answered. The world's text is
@@ -539,7 +549,7 @@ The registration body is the same as the command line's `register` file:
 }
 ```
 
-`game` and `era` may be left out (section 1). An Asheron's Call 2 world names `"game": "auberean"` and its
+`game` and `era` may be left out, and `month` may be named beside them (section 1). An Asheron's Call 2 world names `"game": "auberean"` and its
 own ruleset, such as `"ruleset": "KvK"`.
 
 - **The operator's Discord account** must be at least 30 days old (the hub's setting
@@ -847,7 +857,7 @@ Every operator action is a registry event of the world it acts on, with the oper
 registered, claimed, claim withdrawn, verification issued, verification attempted (its method and
 outcome), verified, endpoint changed, federation set (and by whom: an operator, the approval, the
 hub's operator), the game set by a registration (`game-set`) or named by a heartbeat
-(`game-reported`), the era set by a registration (`era-set`), the world's phase group set (`phase-group`, section 1), by an admin or the
+(`game-reported`), the era or the month set by a registration (`era-set`, `month-set`), the world's phase group set (`phase-group`, section 1), by an admin or the
 hub's operator, key issued, rotated or revoked, reported, report resolved, locked and unlocked,
 a room of the world's mirrored into Discord or no longer (`discord-mirror`, section 5.7), by its
 operator, by the admin who took it away, or by the hub as the room that carries the Global room

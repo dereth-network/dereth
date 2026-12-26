@@ -1,6 +1,7 @@
 //! Not ACE (V-layer-migrations). A layer can change a character's items, spells, training
 //! or saved positions. A pack names the layers up to its own in lineage order, each with its
-//! changes or none. The server applies each change once when a character enters the world.
+//! changes or none. The server applies each change once when a character enters the world. The last
+//! layer is the pack's own, whose month the world plays.
 
 mod rooms;
 
@@ -123,11 +124,23 @@ pub struct Migration {
     pub reason: String,
 }
 
-/// One layer's migrations; none, for a layer that is only named as one the world has had.
+/// What a layer's month is called, and the day it began.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Month {
+    pub title: String,
+    /// `YYYY-MM-DD`.
+    pub date: String,
+}
+
+/// One layer's migrations; none, for a layer that is only named as one the world has had.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LayerMigrations {
     /// The layer, by its id.
     pub layer: String,
+    /// Its month; `None` for a base that is no month of the game's, and in a pack made before packs
+    /// said it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub month: Option<Month>,
     pub migrations: Vec<Migration>,
 }
 

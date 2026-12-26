@@ -2,9 +2,10 @@
 //! (`docs/networking/06-status-ping.md`), and lists what each said (`docs/network/05-hub.md`
 //! section 1, "What a world says when the hub asks it").
 //!
-//! The status ping tells what a world's heartbeat does not: the era it plays, its systems, its
-//! software and that software's version. A launcher on the desktop asks each world itself; a
-//! browser cannot send a datagram, so a launcher's web page reads what the hub heard instead.
+//! The status ping tells what a world's heartbeat does not: the era and the month it plays, its
+//! systems, its software and that software's version. A launcher on the desktop asks each world
+//! itself; a browser cannot send a datagram, so a launcher's web page reads what the hub heard
+//! instead.
 //!
 //! **Which worlds.** Only a world of the public lists that runs Asheron's Call, names `Empyrean`
 //! as its emulator, and has an address and a game port from 1024 to 65535. Every other server
@@ -20,9 +21,9 @@
 //!
 //! **What is kept.** Each world's last answer, in memory only, with the endpoint it came from and
 //! when. It is listed for [`COUNTS_FOR`] after it was given, as a heartbeat counts, and only while
-//! the world's endpoint is the one that answered. The world's own words (its era, software,
-//! version and name) are listed with their hidden characters taken out ([`crate::text`]). Nothing
-//! is written or logged.
+//! the world's endpoint is the one that answered. The world's own words (its era, month,
+//! software, version and name) are listed with their hidden characters taken out
+//! ([`crate::text`]). Nothing is written or logged.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -30,7 +31,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
-use dereth_network_protocol::probe::Status;
+use dereth_network_protocol::probe::{Month, Status};
 use serde_json::{json, Value};
 
 use crate::registry::{iso, HEARTBEAT_TTL_SECS};
@@ -191,10 +192,19 @@ fn listing(said: &Said, expires: SystemTime) -> Value {
         let hex: String = s.systems.iter().map(|b| format!("{b:02x}")).collect();
         format!("{}:{hex}", s.table)
     });
+    // A month is listed whole or not at all.
+    let month = s.month.as_ref().and_then(|m| {
+        Some(Month {
+            id: text(&m.id)?,
+            title: text(&m.title)?,
+            date: text(&m.date)?,
+        })
+    });
     json!({
         "state": crate::probe::state_word(s.state),
         "playersOnline": s.players,
         "era": text(&s.era),
+        "month": month,
         "eraFeatures": systems,
         "software": text(&s.software),
         "version": text(&s.version),
@@ -278,6 +288,11 @@ mod tests {
             software: "Empyrean".into(),
             version: "0.3.7".into(),
             name: "Ironwood\u{200b}".into(),
+            month: Some(Month {
+                id: "2002-11-the-iron-coast".into(),
+                title: "The Iron\u{200b} Coast".into(),
+                date: "2002-11-12".into(),
+            }),
         }
     }
 
@@ -393,6 +408,11 @@ mod tests {
         assert_eq!(said["software"], "Empyrean");
         assert_eq!(said["version"], "0.3.7");
         assert_eq!(said["name"], "Ironwood", "the hidden character taken out");
+        assert_eq!(
+            said["month"],
+            json!({"id": "2002-11-the-iron-coast", "title": "The Iron Coast", "date": "2002-11-12"}),
+            "and so for its month"
+        );
         assert_eq!(said["askedAt"], iso(at));
         assert_eq!(said["expiresAt"], iso(at + COUNTS_FOR));
 
@@ -409,16 +429,18 @@ mod tests {
         answers.list(&mut moved, at);
         assert!(moved["statusPing"].is_null());
 
-        // A world that names no era and no table says nothing of them.
+        // A world that names no era, no table and no month says nothing of them.
         let bare = Status {
             era: String::new(),
             table: 0,
             systems: Vec::new(),
+            month: None,
             ..status()
         };
         answers.record(&t, Some(bare), at, start, (EVERY, AFTER_SILENCE));
         answers.list(&mut w, at);
         assert!(w["statusPing"]["era"].is_null());
         assert!(w["statusPing"]["eraFeatures"].is_null());
+        assert!(w["statusPing"]["month"].is_null());
     }
 }

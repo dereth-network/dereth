@@ -261,6 +261,37 @@ pub enum Told {
     Host,
 }
 
+/// The month of the game a world plays, as the world says it, or its row in the hub's list.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Month {
+    /// Its layer's id in the world's repository: `2002-11-the-iron-coast`, or `base` for the first.
+    pub id: String,
+    /// What a person calls it: `The Iron Coast`.
+    pub title: String,
+    /// The day it began, `YYYY-MM-DD`.
+    pub date: String,
+}
+
+impl Month {
+    /// A `month` read: `{"id", "title", "date"}`, all three. `None` for anything else.
+    #[must_use]
+    pub fn read(v: &Value) -> Option<Self> {
+        let text = |at: &str| v.get(at).and_then(Value::as_str);
+        Self::of(text("id")?, text("title")?, text("date")?)
+    }
+
+    /// The month of these; `None` when one of them says nothing.
+    #[must_use]
+    pub fn of(id: &str, title: &str, date: &str) -> Option<Self> {
+        let said = |s: &str| (!s.trim().is_empty()).then(|| s.trim().to_owned());
+        Some(Self {
+            id: said(id)?,
+            title: said(title)?,
+            date: said(date)?,
+        })
+    }
+}
+
 /// How sure a world's shown era is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -296,6 +327,10 @@ pub struct World {
     /// `None` when neither says: the world plays the end of retail.
     #[serde(default)]
     pub era: Option<String>,
+    /// The month the world plays, from the same places; nobody else names one. `None` when the
+    /// world says none, as most do: only its era is known.
+    #[serde(default)]
+    pub month: Option<Month>,
     /// The systems the world has (`ratings=false,trade=true,...`), from its status document when
     /// it answers; each one over the era's table. `None` when it does not say: it has the era's
     /// whole table.
@@ -543,6 +578,7 @@ pub fn parse_world(row: &Value) -> Option<World> {
     w.ruleset = string_at(row, &["ruleset"]);
     w.era = string_at(row, &["era"]);
     w.era_source = w.era.is_some().then_some(Told::World);
+    w.month = row.get("month").and_then(Month::read);
     // The directory spells the emulator as a string, or as `{"family": ...}` with `software` too.
     w.emulator = str_at(row, &["emulator"])
         .or_else(|| str_at(row, &["emulator", "family"]))
@@ -882,6 +918,23 @@ mod tests {
             world(r#"{"slug":"a","era":"eor"}"#).era_source,
             Some(Told::World)
         );
+    }
+
+    /// A row of a directory from before the month, or whose world names none, has none.
+    #[test]
+    fn a_directory_row_may_name_its_worlds_month() {
+        let w = world(
+            r#"{"slug":"a","era":"launch","month":{"id":"base","title":"Launch","date":"1999-11-23"}}"#,
+        );
+        assert_eq!(w.month, Month::of("base", "Launch", "1999-11-23"));
+        assert!(w.month.is_some());
+        for row in [
+            r#"{"slug":"a","era":"launch"}"#,
+            r#"{"slug":"a","era":"launch","month":null}"#,
+            r#"{"slug":"a","era":"launch","month":{"id":"base"}}"#,
+        ] {
+            assert_eq!(world(row).month, None, "{row}");
+        }
     }
 
     #[test]

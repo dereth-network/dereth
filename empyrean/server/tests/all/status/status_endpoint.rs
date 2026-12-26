@@ -1,5 +1,5 @@
 //! Vectors: local synthetic world snapshots and HTTP request/response cases in this module
-//! Status snapshot of a fresh/opened world, exact escaped JSON, GET answers, health follows the
+//! Status snapshot of a fresh/opened world, the month its pack names, exact escaped JSON, GET answers, health follows the
 //! world thread, other requests, address from CLI/config, source URL reported, the WebSocket URL
 //! reported and readable from an admitted page origin only, a shut-down endpoint frees its
 //! address.
@@ -7,7 +7,10 @@
 
 use empyrean_common::clock::{ClockSnapshot, VirtualClock};
 use empyrean_common::era::EraExt as _;
+use empyrean_content::world_migrations::{self, LayerMigrations};
+use empyrean_content::MemContent;
 use empyrean_dat::FakeDats;
+use empyrean_net::status_ping::Month;
 use empyrean_server::status_endpoint::{
     cors_header, respond, status_address, DatIterations, StatusSnapshot,
 };
@@ -37,6 +40,11 @@ fn sample() -> StatusSnapshot {
         content_hash: Some("ab12".to_owned()),
         corrections_digest: "v1:0123456789abcdef".to_owned(),
         era: "infiltration".to_owned(),
+        month: Some(Month {
+            id: "2005-02-infiltration".to_owned(),
+            title: "\"Infiltration\"".to_owned(),
+            date: "2005-02-09".to_owned(),
+        }),
         features: empyrean_common::era::EraFeatures::INFILTRATION,
         heritages: vec![1, 2, 3],
         dats: DatIterations {
@@ -105,11 +113,56 @@ fn snapshot_of_a_fresh_world_then_opened() {
     assert!(StatusSnapshot::take(&w, "Dereth", 9).shutting_down);
 }
 
+/// The month is the pack's own layer, the last its records name. A world with no layers names none,
+/// and neither does a pack whose last record says no month: one made before they did, or a base
+/// that is no month of the game's.
+#[test]
+fn a_world_names_the_month_its_pack_is_of() {
+    let layer = |id: &str, month: Option<(&str, &str)>| LayerMigrations {
+        layer: id.to_owned(),
+        month: month.map(|(title, date)| world_migrations::Month {
+            title: title.to_owned(),
+            date: date.to_owned(),
+        }),
+        migrations: Vec::new(),
+    };
+    let base = layer("base", Some(("Launch", "1999-11-23")));
+    let coast = Some(("The Iron Coast", "2002-11-12"));
+    let coast = layer("2002-11-the-iron-coast", coast);
+    let month = |layers: &[&LayerMigrations]| {
+        let content = layers.iter().fold(MemContent::new(), |c, l| {
+            c.migrations(LayerMigrations::clone(l))
+        });
+        let mut w = world();
+        w.content = std::sync::Arc::new(content);
+        StatusSnapshot::take(&w, "Dereth", 7).month
+    };
+    let named = |id: &str, title: &str, date: &str| {
+        Some(Month {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            date: date.to_owned(),
+        })
+    };
+    assert_eq!(month(&[&base]), named("base", "Launch", "1999-11-23"));
+    assert_eq!(
+        month(&[&base, &coast]),
+        named("2002-11-the-iron-coast", "The Iron Coast", "2002-11-12")
+    );
+    assert_eq!(month(&[]), None);
+    assert_eq!(month(&[&layer("base", None)]), None);
+    let none = StatusSnapshot {
+        month: None,
+        ..sample()
+    };
+    assert!(none.to_json().contains("\"month\":null,"));
+}
+
 #[test]
 fn status_json_is_exact_and_escaped() {
     assert_eq!(
         sample().to_json(),
-        "{\"world_name\":\"Test \\\"Shard\\\"\",\"version\":\"0.0.0\",\"source_url\":\"https://example.org/src\",\"uptime_seconds\":42,\"world_open\":true,\"shutting_down\":false,\"connections\":3,\"authenticated_connections\":2,\"players_online\":1,\"landblocks_loaded\":5,\"content_hash\":\"ab12\",\"corrections_digest\":\"v1:0123456789abcdef\",\"era\":\"infiltration\",\"features\":{\"ratings\":false,\"consolidated_weapon_skills\":false,\"item_spell_auras\":false,\"assessed_armor_and_ratings\":false,\"swear_to_lower_level\":false,\"pre_order_items_and_rares\":false,\"dual_wield\":false,\"weapon_masteries\":false,\"innate_augmentations\":false,\"aetheria\":false,\"luminance\":false,\"contracts\":false,\"titles\":false,\"cloaks\":false,\"trinkets\":false,\"journal\":false,\"trade\":true,\"housing\":true,\"apartments\":true,\"tinkering\":true,\"cantrips\":true,\"spell_research\":false,\"chess\":true,\"swear_xp_cost\":true,\"lifestone_protection\":true,\"creation_credit_carry_over\":true,\"skill_alteration\":true,\"augmentations\":false,\"pk_lite\":true,\"marketplace_recall\":true,\"endurance_benefits\":true,\"lifestone_recall\":true,\"pk_arena_recalls\":false,\"player_corpse_hour_minimum\":true,\"component_burn_skill_discount\":true,\"war_and_life_projectile_criticals\":true,\"war_magic_skill_damage_bonus\":true,\"transfer_overflow_reduces_source\":true,\"item_enchantment_redirection\":true,\"spell_tabs\":true,\"fellowship_options\":true,\"corpse_permissions\":true,\"corpse_location_notices\":true,\"chat_log\":true,\"corpse_command\":true,\"allegiance_messages\":true,\"allegiance_oath_confirmation\":true,\"allegiance_boot\":true,\"appraisal_without_skills\":true,\"trade_notes_cash_anywhere\":true,\"allegiance_officers_and_bans\":true,\"allegiance_name\":false,\"fellowship_share_loot\":true,\"fellowship_auto_accept\":true,\"fellowship_open\":true,\"allegiance_chat\":true,\"creation_skill_bonus_as_experience\":false,\"global_chat_rooms\":false,\"spell_charge\":false,\"spell_economy\":false,\"allegiance_titles_and_lock\":false,\"allegiance_house_commands\":false,\"heritage_viamontian\":false,\"heritage_umbraen\":false,\"heritage_gear_knight\":false,\"heritage_tumerok\":false,\"heritage_lugian\":false,\"heritage_empyrean\":false,\"heritage_penumbraen\":false,\"heritage_undead\":false,\"heritage_olthoi\":false,\"heritage_olthoi_spitter\":false,\"character_restore\":true,\"squelch_filters\":true,\"multi_strike_attacks\":true,\"salvaging\":true,\"two_handed_combat\":false,\"void_magic\":false,\"shield_skill\":false,\"recklessness\":false,\"sneak_attack\":false,\"dirty_fighting\":false,\"summoning\":false,\"mansion_recall\":true,\"house_available\":true,\"allegiance_storage\":true,\"still_creatures_on_radar\":true,\"fellowship_bonus\":true,\"seven_spell_tabs\":true,\"eighth_spell_tab\":false,\"level_eight_filter\":false,\"enlightenment\":false},\"heritages\":[1,2,3],\"dats\":{\"portal\":2072,\"cell\":982,\"local\":994,\"highres\":null,\"patching\":false},\"client_versions\":[\"1802\"],\"websocket_url\":\"wss://play.example.org/ws\",\"portals\":null,\"places\":\"/places\",\"not_ported\":{\"ACE: A.B\":2,\"ACE: C.D\":1}}\n"
+        "{\"world_name\":\"Test \\\"Shard\\\"\",\"version\":\"0.0.0\",\"source_url\":\"https://example.org/src\",\"uptime_seconds\":42,\"world_open\":true,\"shutting_down\":false,\"connections\":3,\"authenticated_connections\":2,\"players_online\":1,\"landblocks_loaded\":5,\"content_hash\":\"ab12\",\"corrections_digest\":\"v1:0123456789abcdef\",\"era\":\"infiltration\",\"month\":{\"id\":\"2005-02-infiltration\",\"title\":\"\\\"Infiltration\\\"\",\"date\":\"2005-02-09\"},\"features\":{\"ratings\":false,\"consolidated_weapon_skills\":false,\"item_spell_auras\":false,\"assessed_armor_and_ratings\":false,\"swear_to_lower_level\":false,\"pre_order_items_and_rares\":false,\"dual_wield\":false,\"weapon_masteries\":false,\"innate_augmentations\":false,\"aetheria\":false,\"luminance\":false,\"contracts\":false,\"titles\":false,\"cloaks\":false,\"trinkets\":false,\"journal\":false,\"trade\":true,\"housing\":true,\"apartments\":true,\"tinkering\":true,\"cantrips\":true,\"spell_research\":false,\"chess\":true,\"swear_xp_cost\":true,\"lifestone_protection\":true,\"creation_credit_carry_over\":true,\"skill_alteration\":true,\"augmentations\":false,\"pk_lite\":true,\"marketplace_recall\":true,\"endurance_benefits\":true,\"lifestone_recall\":true,\"pk_arena_recalls\":false,\"player_corpse_hour_minimum\":true,\"component_burn_skill_discount\":true,\"war_and_life_projectile_criticals\":true,\"war_magic_skill_damage_bonus\":true,\"transfer_overflow_reduces_source\":true,\"item_enchantment_redirection\":true,\"spell_tabs\":true,\"fellowship_options\":true,\"corpse_permissions\":true,\"corpse_location_notices\":true,\"chat_log\":true,\"corpse_command\":true,\"allegiance_messages\":true,\"allegiance_oath_confirmation\":true,\"allegiance_boot\":true,\"appraisal_without_skills\":true,\"trade_notes_cash_anywhere\":true,\"allegiance_officers_and_bans\":true,\"allegiance_name\":false,\"fellowship_share_loot\":true,\"fellowship_auto_accept\":true,\"fellowship_open\":true,\"allegiance_chat\":true,\"creation_skill_bonus_as_experience\":false,\"global_chat_rooms\":false,\"spell_charge\":false,\"spell_economy\":false,\"allegiance_titles_and_lock\":false,\"allegiance_house_commands\":false,\"heritage_viamontian\":false,\"heritage_umbraen\":false,\"heritage_gear_knight\":false,\"heritage_tumerok\":false,\"heritage_lugian\":false,\"heritage_empyrean\":false,\"heritage_penumbraen\":false,\"heritage_undead\":false,\"heritage_olthoi\":false,\"heritage_olthoi_spitter\":false,\"character_restore\":true,\"squelch_filters\":true,\"multi_strike_attacks\":true,\"salvaging\":true,\"two_handed_combat\":false,\"void_magic\":false,\"shield_skill\":false,\"recklessness\":false,\"sneak_attack\":false,\"dirty_fighting\":false,\"summoning\":false,\"mansion_recall\":true,\"house_available\":true,\"allegiance_storage\":true,\"still_creatures_on_radar\":true,\"fellowship_bonus\":true,\"seven_spell_tabs\":true,\"eighth_spell_tab\":false,\"level_eight_filter\":false,\"enlightenment\":false},\"heritages\":[1,2,3],\"dats\":{\"portal\":2072,\"cell\":982,\"local\":994,\"highres\":null,\"patching\":false},\"client_versions\":[\"1802\"],\"websocket_url\":\"wss://play.example.org/ws\",\"portals\":null,\"places\":\"/places\",\"not_ported\":{\"ACE: A.B\":2,\"ACE: C.D\":1}}\n"
     );
 }
 

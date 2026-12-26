@@ -4,9 +4,8 @@ use std::path::Path;
 
 use dereth_pack::lineage::{LayerDef, Lineage, RestoreStep};
 use dereth_pack::store::DiskStore;
-use dereth_pack::Dialect as _;
 use empyrean_world_db::checkpoint::{pin_of, Pin};
-use empyrean_world_db::world::Ac1World;
+use empyrean_world_db::world::{title_and_date, Ac1World};
 
 /// One month: a layer of the world, and what hosting it needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,10 +64,11 @@ pub(super) fn read(world: &Path) -> Result<Vec<Month>, String> {
 }
 
 fn month(l: &LayerDef, world: &toml::Table, pins: Vec<Pin>) -> Result<Month, String> {
-    let of_base = |table: &str, key: &str| world.get(table).and_then(|t| t.get(key));
     let own = |file: &str| match &l.patch {
         Some(p) => p.iterations.get(file).copied(),
-        None => of_base("land", &format!("{file}_iteration"))
+        None => world
+            .get("land")
+            .and_then(|t| t.get(format!("{file}_iteration")))
             .and_then(toml::Value::as_integer)
             .and_then(|n| u32::try_from(n).ok()),
     };
@@ -93,17 +93,8 @@ fn month(l: &LayerDef, world: &toml::Table, pins: Vec<Pin>) -> Result<Month, Str
             _ => None,
         })
         .collect();
-    let (title, date, written) = match &l.patch {
-        Some(p) => (p.title.clone(), p.date.clone(), p.written),
-        None => {
-            let era = Ac1World::era(world.get("era").and_then(toml::Value::as_str))?;
-            let date = of_base("base", "date").and_then(toml::Value::as_str);
-            // A base has no title of its own: it is its era's first month.
-            let mut title = era.name().to_owned();
-            title[..1].make_ascii_uppercase();
-            (title, date.unwrap_or_default().to_owned(), true)
-        }
-    };
+    let (title, date) = title_and_date(l, world)?;
+    let written = l.patch.as_ref().is_none_or(|p| p.written);
     Ok(Month {
         id: l.id.clone(),
         title,

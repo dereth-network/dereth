@@ -51,13 +51,14 @@ pub fn take_hub_count(w: &mut World, count: Option<&HubCount>, own_count: bool) 
 }
 
 /// `w` as it is shown, with what it says of itself (`live`: its state, players, software, era,
-/// systems and files).
+/// month, systems and files).
 ///
 /// It plays the era it says; else the one its row gives it (the launcher's table of worlds that
 /// run a client of their own speaks for the world there); else the end of retail, which is no era
 /// named: the Dereth client then plays the end of retail from the later files its world is drawn
 /// from. Its systems are the ones it names over that era's table, or the era's whole table. A world
 /// of Asheron's Call 2 that names no era plays the end of retail, named, as that game has no other.
+/// Its month is the one it says; else its row's, while the world says no other era than the row.
 ///
 /// Whether it is up and how many are on is the world's own word (`live`) when it has one; else
 /// the hub's from the world's heartbeat (`hub`, while it counts), for a world of the list; else
@@ -133,6 +134,10 @@ pub fn shown(
         if l.dats.is_some() {
             w.dats.served = l.dats;
         }
+        // Its month is its own, too: its row's stands only beside the era the row names.
+        if l.month.is_some() || (l.era.is_some() && l.era != w.era) {
+            w.month.clone_from(&l.month);
+        }
         // An era it names is its own, with the systems it names over that era's table, or that
         // era's whole table: never systems said for another era.
         if l.era.is_some() {
@@ -180,7 +185,7 @@ pub fn era_state(w: &World, heard: bool, may_answer: bool) -> EraState {
 mod tests {
     //! Behaviour: none (the launcher's worlds as shown: their own word, the hub's, the probe's).
     use super::*;
-    use crate::world::Emulator;
+    use crate::world::{Emulator, Month};
 
     #[test]
     fn a_world_is_shown_with_its_status_over_its_row() {
@@ -649,6 +654,36 @@ mod tests {
             &state,
         );
         assert_eq!(told(&w), ["--era", "infiltration"]);
+    }
+
+    /// The month a world plays is the one it says, over its row's; its row's stands while the world
+    /// is not heard from, or says the same era and no month, as an older server does, and not
+    /// beside another era. A world nobody names a month for has none.
+    #[test]
+    fn a_world_plays_the_month_it_says_else_its_rows() {
+        let state = crate::testing::without_built_in_worlds();
+        let coast = Month::of("2002-11-the-iron-coast", "The Iron Coast", "2002-11-12");
+        let launch = Month::of("base", "Launch", "1999-11-23");
+        assert!(coast.is_some() && launch.is_some());
+        let mut row = listed("ironwood", Emulator::Empyrean, None);
+        row.era = Some("launch".into());
+        row.month.clone_from(&launch);
+        let says = |era: Option<&str>, month: &Option<Month>| LiveStatus {
+            state: WorldState::Online,
+            era: era.map(str::to_owned),
+            month: month.clone(),
+            ..LiveStatus::default()
+        };
+        let month =
+            |w: &World, live: Option<&LiveStatus>| shown(w.clone(), None, live, None, &state).month;
+        assert_eq!(month(&row, None), launch, "not heard from");
+        assert_eq!(month(&row, Some(&says(Some("launch"), &coast))), coast);
+        assert_eq!(month(&row, Some(&says(Some("launch"), &None))), launch);
+        assert_eq!(month(&row, Some(&says(None, &None))), launch);
+        assert_eq!(month(&row, Some(&says(Some("eor"), &None))), None);
+        let plain = listed("achard", Emulator::Ace, None);
+        assert_eq!(month(&plain, None), None);
+        assert_eq!(month(&plain, Some(&says(Some("eor"), &None))), None);
     }
 
     /// Behaviour: none (what a launcher shows of a world).

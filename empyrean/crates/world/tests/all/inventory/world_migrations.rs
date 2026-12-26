@@ -90,6 +90,7 @@ fn layers() -> [LayerMigrations; 2] {
     [
         LayerMigrations {
             layer: "2000-01-first".into(),
+            month: None,
             migrations: vec![
                 migrate(
                     Held::Weenie(OLD_SWORD),
@@ -107,6 +108,7 @@ fn layers() -> [LayerMigrations; 2] {
         },
         LayerMigrations {
             layer: "2000-02-second".into(),
+            month: None,
             migrations: vec![
                 migrate(Held::Weenie(GEM), None, 100, "gems are gone"),
                 migrate(Held::Spell(10), Some(Held::Spell(11)), 0, "spell 10 is 11"),
@@ -363,6 +365,7 @@ fn spell_bar(w: &World, player: ObjectGuid) -> Vec<(u32, u32)> {
 fn training_world(heritage: HeritageGroup, logins: i32) -> (World, ObjectGuid) {
     let transition = LayerMigrations {
         layer: "2012-02-weapons".into(),
+        month: None,
         migrations: vec![migrate(
             Held::IndividualSkills,
             Some(Held::ConsolidatedSkills),
@@ -555,6 +558,7 @@ fn on_the_second_set(heritage: HeritageGroup, set: &[(&str, i32)]) -> (World, Ob
         .collect();
     let may = LayerMigrations {
         layer: "2014-05-may".into(),
+        month: None,
         migrations: vec![migrate(Held::Weenie(GEM), None, 0, "gems are gone")],
     };
     let february = w.content.get_world_migrations()[0].clone();
@@ -803,10 +807,12 @@ fn each_saved_location_moves_once_per_layer_even_when_two_dungeons_trade_places(
     let moves = [
         LayerMigrations {
             layer: "base".into(),
+            month: None,
             migrations: Vec::new(),
         },
         LayerMigrations {
             layer: "first".into(),
+            month: None,
             migrations: vec![movement(
                 "rooms 00070110-00070114",
                 "rooms 00070120-00070124 shift 0 -20 0",
@@ -814,6 +820,7 @@ fn each_saved_location_moves_once_per_layer_even_when_two_dungeons_trade_places(
         },
         LayerMigrations {
             layer: "second".into(),
+            month: None,
             migrations: vec![
                 movement("rooms 00070100-000702F1", "rooms 8A040100-8A0402F1"),
                 movement(
@@ -889,6 +896,7 @@ fn a_room_move_added_later_applies_only_to_a_place_whose_room_is_gone() {
     use empyrean_entity::position::Position;
     let layer = |name: &str, moves: &[(&str, &str)]| LayerMigrations {
         layer: name.into(),
+        month: None,
         migrations: moves
             .iter()
             .map(|(from, to)| migrate(Held::parse(from).unwrap(), Held::parse(to), 0, name))
@@ -949,6 +957,7 @@ fn classic_world(
     ]
     .map(|(name, from, to)| LayerMigrations {
         layer: name.to_owned(),
+        month: None,
         migrations: vec![migrate(
             Held::parse(from).unwrap(),
             Held::parse(to),
@@ -1253,6 +1262,7 @@ fn a_character_away_for_several_releases_has_every_line_in_order() {
     let line = |from, to, why| migrate(Held::Weenie(from), Some(Held::Weenie(to)), 0, why);
     let had = [LayerMigrations {
         layer: "2000-01-first".into(),
+        month: None,
         migrations: vec![line(OLD_SWORD, NEW_SWORD, "new")],
     }];
     // Two releases on: a line more in the layer it had, and two layers after it.
@@ -1267,6 +1277,7 @@ fn a_character_away_for_several_releases_has_every_line_in_order() {
     ] {
         now.push(LayerMigrations {
             layer: layer.into(),
+            month: None,
             migrations: vec![m],
         });
     }
@@ -1293,10 +1304,12 @@ fn what_a_later_line_makes_follows_the_lines_the_character_has_already_had() {
     let had = [
         LayerMigrations {
             layer: "2000-01-first".into(),
+            month: None,
             migrations: Vec::new(),
         },
         LayerMigrations {
             layer: "2000-02-second".into(),
+            month: None,
             migrations: vec![line(PIE, None, 7, "stale")],
         },
     ];
@@ -1316,6 +1329,7 @@ fn what_a_later_line_makes_follows_the_lines_the_character_has_already_had() {
 fn a_thing_that_keeps_its_name_is_only_said_to_be_updated() {
     let now = [LayerMigrations {
         layer: "2000-01-first".into(),
+        month: None,
         migrations: vec![migrate(
             Held::Weenie(APPLE),
             Some(Held::Weenie(OTHER_APPLE)),
@@ -1335,6 +1349,7 @@ fn a_thing_whose_new_class_the_world_lacks_stays_until_a_world_has_it() {
     let becomes = |to| {
         [LayerMigrations {
             layer: "2000-01-first".into(),
+            month: None,
             migrations: vec![migrate(
                 Held::Weenie(APPLE),
                 Some(Held::Weenie(to)),

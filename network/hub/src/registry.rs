@@ -22,6 +22,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dereth_network_protocol::address::is_network_slug;
+use dereth_network_protocol::probe::Month;
 use dereth_network_protocol::{heartbeat, Federation, Game};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -246,6 +247,11 @@ pub struct Registration {
     /// registry record, as the game is.
     #[serde(default, skip_serializing)]
     pub era: Option<String>,
+    /// The month of the game the world plays, named with its era. A new world that names none is
+    /// listed with none; a replaced registration that names none leaves the world's month as it was,
+    /// unless it names another era. Kept in the registry record, as the era is.
+    #[serde(default, skip_serializing)]
+    pub month: Option<Month>,
 }
 
 /// The eras a world of Asheron's Call may say it plays, spelled exactly so: the end of retail,
@@ -261,6 +267,49 @@ fn era_refused(game: Game, era: &str) -> Option<&'static str> {
         Some("era: an Asheron's Call 2 world plays the end of retail (eor)")
     } else {
         None
+    }
+}
+
+/// Why a world may not say it plays `month`, if it may not: an id is lowercase letters, digits and
+/// hyphens, a title plain text, each at most 64 bytes, as a world says them itself, and the date a
+/// day.
+fn month_refused(month: &Month) -> Option<&'static str> {
+    let fits = |s: &str| !s.trim().is_empty() && s.len() <= 64;
+    let id = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+    let day = |d: &str| {
+        d.len() == 10
+            && d.bytes().enumerate().all(|(i, b)| match i {
+                4 | 7 => b == b'-',
+                _ => b.is_ascii_digit(),
+            })
+    };
+    if !fits(&month.id) || !month.id.bytes().all(id) {
+        Some("month.id: 1-64 lowercase letters, digits and hyphens")
+    } else if !fits(&month.title) || !crate::text::is_plain(&month.title, false) {
+        Some("month.title: 1-64 bytes of plain text")
+    } else if !day(&month.date) {
+        Some("month.date: a day, YYYY-MM-DD")
+    } else {
+        None
+    }
+}
+
+/// The month a world's registry record names, when it names one.
+fn month_of(registry: &Value) -> Option<Month> {
+    serde_json::from_value(registry["month"].clone()).ok()
+}
+
+/// Writes `month` into a world's registry record, or takes it out for none.
+fn set_month(registry: &mut Value, month: Option<&Month>) {
+    if let Some(record) = registry.as_object_mut() {
+        match month {
+            Some(m) => {
+                record.insert("month".to_owned(), json!(m));
+            }
+            None => {
+                record.remove("month");
+            }
+        }
     }
 }
 
@@ -362,6 +411,7 @@ impl Registration {
                     },
                     game: None,
                     era: None,
+                    month: None,
                 },
                 Err(_) => return Err(RegistryError::bad(first.to_string())),
             },
@@ -488,11 +538,22 @@ impl Registration {
     /// The registration as a world of `game` keeps it, its ruleset as [`ruleset_of`] reads it.
     ///
     /// # Errors
-    /// A 400 for a ruleset the game's worlds may not name ([`Self::check_ruleset`]).
+    /// A 400 for a ruleset the game's worlds may not name ([`Self::check_ruleset`]), or an era or a
+    /// month they may not say they play.
     fn for_game(&self, game: Game) -> Result<Self> {
         self.check_ruleset(game)?;
         if let Some(why) = self.era.as_deref().and_then(|e| era_refused(game, e)) {
             return Err(RegistryError::bad(why));
+        }
+        if let Some(month) = &self.month {
+            if game != Game::Dereth || self.era.is_none() {
+                return Err(RegistryError::bad(
+                    "month: a month of Asheron's Call, named with its era",
+                ));
+            }
+            if let Some(why) = month_refused(month) {
+                return Err(RegistryError::bad(why));
+            }
         }
         Ok(Self {
             ruleset: ruleset_of(game, &self.ruleset).to_owned(),
@@ -1449,6 +1510,7 @@ impl Registry {
         });
         set_game(&mut registry, r.game.unwrap_or_default());
         set_era(&mut registry, r.era.as_deref());
+        set_month(&mut registry, r.month.as_ref());
         self.db.execute(
             "INSERT INTO servers(id, slug, metadata, key_hash, created_at, registry) VALUES (?, ?, ?, ?, ?, ?)",
             params![
@@ -1491,16 +1553,24 @@ impl Registry {
             ));
         }
         let game = r.game.unwrap_or(row.game);
-        let was_era = era_of(&row.registry);
+        let (was_era, was_month) = (era_of(&row.registry), month_of(&row.registry));
         let mut named = r.clone();
         named.era = r.era.clone().or_else(|| was_era.clone());
+        // A month stands only with the era it was named with.
+        if r.month.is_none() && game == row.game && named.era == was_era {
+            named.month.clone_from(&was_month);
+        }
         let kept = named.for_game(game)?;
         let r = &kept;
         let mut registry = row.registry.clone();
         set_game(&mut registry, game);
         set_era(&mut registry, r.era.as_deref());
+        set_month(&mut registry, r.month.as_ref());
         if r.era != was_era {
             self.event_by(&row.id, "era-set", actor, &json!({ "era": r.era }))?;
+        }
+        if r.month != was_month {
+            self.event_by(&row.id, "month-set", actor, &json!({ "month": r.month }))?;
         }
         if game != row.game {
             self.event_by(&row.id, "game-set", actor, &json!({ "game": game }))?;
@@ -2026,6 +2096,7 @@ impl Registry {
             "federation": row.federation.word(),
             "game": row.game,
             "era": row.registry["era"],
+            "month": row.registry["month"],
             "ip": ip, "port": port, "software": software, "transport": "udp",
             "createdAt": row.created_at,
             "status": self.status(row, at),
@@ -3629,6 +3700,69 @@ mod tests {
         shard["game"] = json!("auberean");
         shard["ruleset"] = json!("Standard");
         shard["era"] = json!("infiltration");
+        let shard = Registration::from_json(&shard).expect("read");
+        assert_eq!(r.register(&shard).map_err(|e| e.status).err(), Some(400));
+    }
+
+    /// Spec: hub: a world's registration may name the month it plays, with its era; it is shown with
+    /// the world and kept in its registry record, never in its registration's column, and the change
+    /// is audited. A replaced registration that names none keeps the month while the era stands, and
+    /// loses it with another era. A month without an era, of an Asheron's Call 2 world, or not
+    /// spelled as a month is refused.
+    #[test]
+    fn a_registration_names_the_month_its_world_plays() {
+        let (_, c) = clock();
+        let r = Registry::open(":memory:", "dereth.network", c).expect("open");
+        let coast = json!({
+            "id": "2002-11-the-iron-coast", "title": "The Iron Coast", "date": "2002-11-12",
+        });
+        let naming = |slug: &str, era: &Value, month: &Value| {
+            let mut v = serde_json::to_value(reg(slug)).expect("a registration");
+            v["era"] = era.clone();
+            v["month"] = month.clone();
+            Registration::from_json(&v).expect("read")
+        };
+        let launch = json!("launch");
+        r.register(&reg("coldeve")).expect("registered");
+        r.register(&naming("frostfell", &launch, &coast))
+            .expect("registered");
+        let month = |slug: &str| r.server(slug).expect("read").expect("present")["month"].clone();
+        assert_eq!(
+            month("coldeve"),
+            Value::Null,
+            "named none: listed with none"
+        );
+        assert_eq!(month("frostfell"), coast);
+        let (metadata, record) = columns(&r, "frostfell");
+        assert!(metadata.get("month").is_none(), "{metadata}");
+        assert_eq!(record["month"], coast);
+        // Replaced by an operator's page that knows no months: kept, while the era stands.
+        r.update(&reg("frostfell")).expect("replaced");
+        assert_eq!(month("frostfell"), coast);
+        r.update(&naming("frostfell", &json!("infiltration"), &Value::Null))
+            .expect("replaced");
+        assert_eq!(month("frostfell"), Value::Null, "another era's");
+        let log = r.audit("frostfell").expect("the log");
+        let set = log.as_array().expect("events").iter();
+        assert_eq!(set.filter(|e| e["kind"] == "month-set").count(), 1);
+
+        let refused = |era: &Value, field: &str, said: &str| {
+            let mut m = coast.clone();
+            m[field] = json!(said);
+            let r = r.register(&naming("tusker", era, &m));
+            assert_eq!(r.map_err(|e| e.status).err(), Some(400), "{era} {m}");
+        };
+        refused(&Value::Null, "id", "2002-11-the-iron-coast");
+        refused(&launch, "id", "The Iron Coast");
+        refused(&launch, "id", &"a".repeat(65));
+        refused(&launch, "title", " ");
+        refused(&launch, "title", "The Iron\u{202e} Coast");
+        refused(&launch, "date", "November 2002");
+        let mut shard = serde_json::to_value(reg("shardfall")).expect("a registration");
+        shard["game"] = json!("auberean");
+        shard["ruleset"] = json!("Standard");
+        shard["era"] = json!("eor");
+        shard["month"] = coast.clone();
         let shard = Registration::from_json(&shard).expect("read");
         assert_eq!(r.register(&shard).map_err(|e| e.status).err(), Some(400));
     }

@@ -1,8 +1,8 @@
 //! Not ACE: `[status]`, how the world answers questions about itself without a login.
 //!
 //! The status ping is answered on the game port: a launcher that knows only a world's host and
-//! port learns whether it is open, how many are on, the era and systems it plays, the server
-//! software and the world's name, in two small datagrams and with no session. It is on unless
+//! port learns whether it is open, how many are on, the era and month it plays and its systems, the
+//! server software and the world's name, in two small datagrams and with no session. It is on unless
 //! turned off; off, the ping is dropped as a server without it drops it.
 
 use serde::{Deserialize, Serialize};

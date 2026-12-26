@@ -3,13 +3,14 @@
 //! without them declares no table of them; a record that doesn't read is refused.
 //! Fixture: migrations built in memory.
 
-use empyrean_content::pack::{Pack, TableId};
-use empyrean_content::world_migrations::{Held, LayerMigrations, Migration};
+use empyrean_content::pack::{Codec, Cursor, Pack, TableId};
+use empyrean_content::world_migrations::{Held, LayerMigrations, Migration, Month};
 use empyrean_content::{MemContent, WorldContent};
 
 fn layer(id: &str, migrations: Vec<Migration>) -> LayerMigrations {
     LayerMigrations {
         layer: id.into(),
+        month: None,
         migrations,
     }
 }
@@ -25,7 +26,7 @@ fn becomes(item: Held, to: Option<Held>, refund_pyreals: u64) -> Migration {
 
 #[test]
 fn a_worlds_migrations_ride_in_its_pack_in_lineage_order() {
-    let layers = vec![
+    let mut layers = vec![
         layer(
             "2000-01-first",
             vec![becomes(Held::Weenie(4001), Some(Held::Weenie(4005)), 0)],
@@ -38,6 +39,10 @@ fn a_worlds_migrations_ride_in_its_pack_in_lineage_order() {
             ],
         ),
     ];
+    layers[1].month = Some(Month {
+        title: "Later".into(),
+        date: "2001-06-05".into(),
+    });
     let mut content = MemContent::new();
     for l in &layers {
         content = content.migrations(l.clone());
@@ -52,6 +57,27 @@ fn a_worlds_migrations_ride_in_its_pack_in_lineage_order() {
         .iter()
         .all(|t| t.table_id != TableId::MIGRATIONS.0));
     assert!(MemContent::new().db().get_world_migrations().is_empty());
+}
+
+/// A pack made before its layers' records said their month reads with none, and one whose records
+/// say more than this server knows reads for the rest, as an older server reads the month.
+#[test]
+fn a_layers_record_reads_with_and_without_what_later_ones_say() {
+    let read = |json: &str| {
+        let mut bytes = u32::try_from(json.len()).unwrap().to_le_bytes().to_vec();
+        bytes.extend_from_slice(json.as_bytes());
+        <LayerMigrations as Codec>::get(&mut Cursor::new(&bytes)).expect("reads")
+    };
+    let old = r#"{"layer":"2002-11-the-iron-coast","migrations":[]}"#;
+    let plain = layer("2002-11-the-iron-coast", Vec::new());
+    assert_eq!(read(old), plain);
+    assert_eq!(
+        serde_json::to_string(&plain).unwrap(),
+        old,
+        "written the same"
+    );
+    let later = r#"{"layer":"2002-11-the-iron-coast","later":{"title":"x"},"migrations":[]}"#;
+    assert_eq!(read(later), plain);
 }
 
 #[test]

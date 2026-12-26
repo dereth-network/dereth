@@ -1180,6 +1180,7 @@ fn status_ping(config: &MasterConfiguration, world: &World) -> StatusPing {
             software: empyrean_common::brand::PRODUCT.to_owned(),
             software_version: env!("CARGO_PKG_VERSION").to_owned(),
             world_name: config.server.world_name.clone(),
+            month: empyrean_server::status_endpoint::month_of(world),
         },
         Box::new(|| {
             let mut secret = [0u8; 32];
