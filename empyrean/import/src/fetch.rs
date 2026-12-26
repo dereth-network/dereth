@@ -320,12 +320,40 @@ fn get_json(world: &WorldLine, agent: &ureq::Agent, url: &str) -> Result<String,
         .map_err(|e| http_error(world, "asking GitHub for the release", url, &e))
 }
 
-fn get_bytes(world: &WorldLine, agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, String> {
-    agent
-        .get(url)
-        .call()
-        .and_then(|mut r| r.body_mut().with_config().limit(ZIP_LIMIT).read_to_vec())
-        .map_err(|e| http_error(world, "downloading the release", url, &e))
+fn get_bytes(
+    world: &WorldLine,
+    agent: &ureq::Agent,
+    url: &str,
+    progress: &mut Progress<'_>,
+) -> Result<Vec<u8>, String> {
+    let failed = |e: &ureq::Error| http_error(world, "downloading the release", url, e);
+    let mut r = agent.get(url).call().map_err(|e| failed(&e))?;
+    let total = r.body().content_length();
+    let body = r.body_mut().with_config().limit(ZIP_LIMIT).reader();
+    read_telling(body, total, progress).map_err(|e| failed(&ureq::Error::Io(e)))
+}
+
+/// What is told how far a download has got: its bytes so far, and of how many when the address says.
+pub type Progress<'a> = dyn FnMut(u64, Option<u64>) + 'a;
+
+/// All of `body`, `total` bytes long when that is known, telling `progress` as it comes in.
+///
+/// # Errors
+/// The body couldn't be read to its end.
+pub fn read_telling(
+    mut body: impl Read,
+    total: Option<u64>,
+    progress: &mut Progress<'_>,
+) -> std::io::Result<Vec<u8>> {
+    let mut all = Vec::new();
+    let mut piece = vec![0; 256 * 1024];
+    loop {
+        progress(all.len() as u64, total);
+        match body.read(&mut piece)? {
+            0 => return Ok(all),
+            n => all.extend_from_slice(&piece[..n]),
+        }
+    }
 }
 
 /// Which release of `world` `version` names: the pin needs no network; the others ask GitHub's
@@ -345,6 +373,11 @@ fn resolve(world: &WorldLine, agent: &ureq::Agent, version: &Version) -> Result<
 /// Fetches the release into the cache (or `--dir`), and returns the dump's path. For `--latest`
 /// it also prints the tag and the zip's SHA-256.
 pub fn fetch(opts: &Options) -> Result<PathBuf, String> {
+    fetch_telling(opts, &mut |_, _| {})
+}
+
+/// [`fetch`], telling `progress` how far the download has got.
+pub fn fetch_telling(opts: &Options, progress: &mut Progress<'_>) -> Result<PathBuf, String> {
     let dir = match &opts.dir {
         Some(d) => d.clone(),
         None => world_release::cache_dir().ok_or(
@@ -362,7 +395,7 @@ pub fn fetch(opts: &Options) -> Result<PathBuf, String> {
     } else {
         println!("downloading {}", release.url);
         let t0 = std::time::Instant::now();
-        let zip = get_bytes(world, &agent, &release.url)?;
+        let zip = get_bytes(world, &agent, &release.url, progress)?;
         let actual = sha256_of(&zip);
         let asset = release.url.rsplit('/').next().unwrap_or(&release.url);
         verify(&release, asset, &actual)?;
@@ -569,6 +602,23 @@ mod tests {
             .contains("GitHub publishes"));
         r.expected = Expected::Unknown;
         assert!(verify(&r, &zip, &actual).is_ok());
+    }
+
+    #[test]
+    fn a_download_says_how_far_it_has_got() {
+        let body = vec![7u8; 600 * 1024];
+        let mut said = Vec::new();
+        let all = read_telling(
+            body.as_slice(),
+            Some(body.len() as u64),
+            &mut |done, total| {
+                said.push((done, total));
+            },
+        );
+        assert_eq!(all.unwrap(), body);
+        let total = Some(600 * 1024);
+        let at = [0, 256, 512, 600].map(|k| (k * 1024, total));
+        assert_eq!(said, at);
     }
 
     #[test]

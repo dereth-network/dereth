@@ -48,6 +48,10 @@
 //! among them, its files through the releases API with the token ([`drafts_release`]). The world's
 //! pack is still fetched by its own `empyrean-import`, from published releases alone.
 //!
+//! A world on a month of its own ([`crate::host_months`], [`Record::month`]) serves that layer
+//! whatever its era's line names. It never downloads or swaps a world here: a release that changed
+//! its month is offered, and taking it makes the month again in its folder.
+//!
 //! The network is behind [`Releases`] and the download and build behind [`Fetcher`], so how a world
 //! follows its releases is checked without either.
 //!
@@ -88,7 +92,7 @@ pub struct Line {
 
 /// `empyrean-world`, AC1's world from 1999 to 2017 as monthly layers, whose written layers are the
 /// Launch, Infiltration and end-of-retail worlds.
-const EMPYREAN_WORLD: &str = "dereth-network/empyrean-world";
+pub const EMPYREAN_WORLD: &str = "dereth-network/empyrean-world";
 
 /// The world database every Yalain world plays: `yalain-world`, released as one archive with its
 /// manifest beside it, whose one layer is its base.
@@ -200,6 +204,10 @@ pub struct Offer {
 pub struct Record {
     /// What it serves.
     pub served: Option<Served>,
+    /// The month it was made on or moved to ([`crate::host_months`]), which it keeps whatever its
+    /// era's line names; `None` for a world that plays that line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub month: Option<String>,
     /// The change log entries of the release the layer served last changed in.
     pub notes: String,
     /// A newer world found, which waits for the host to take it.
@@ -318,6 +326,8 @@ pub struct View {
     /// The layer served and the release it was taken from, once known.
     pub layer: Option<String>,
     pub release: Option<String>,
+    /// For a world kept on a month: that month's id.
+    pub month: Option<String>,
     /// The change log entries of the release the layer last changed in.
     pub notes: String,
     /// A newer release found, waiting for the host, and its change log entries.
@@ -347,12 +357,13 @@ pub fn view(dir: &Path) -> Option<View> {
     let line = line_in(dir)?;
     let r = record(dir);
     Some(View {
-        name: line.name.to_owned(),
+        name: name_of(line, r.month.as_deref()),
         // A world of one layer names none.
         layer: (line.game == Game::Dereth)
             .then(|| r.served.as_ref().map(|s| s.layer.clone()))
             .flatten(),
         release: r.served.as_ref().map(|s| s.release.clone()),
+        month: r.month,
         notes: r.notes,
         offered: r.offer.as_ref().map(|o| o.to.release.clone()),
         offered_notes: r.offer.map(|o| o.notes).unwrap_or_default(),
@@ -365,6 +376,11 @@ pub fn view(dir: &Path) -> Option<View> {
         checked: r.checked,
         releases_from: releases_from(releases_folder().as_deref()),
     })
+}
+
+/// What a world of `line` is called: the month it is kept on (`June 2001`), else its line's name.
+fn name_of(line: &Line, month: Option<&str>) -> String {
+    month.map_or_else(|| line.name.to_owned(), crate::host_months::called)
 }
 
 /// The release a world's next stop or start puts in, when one is downloaded.
@@ -447,6 +463,39 @@ pub fn fetched(dir: &Path, said: &str) -> Result<(), String> {
             ..Record::default()
         },
     )
+}
+
+/// The world in `dir` was put on a month: it serves `served` now, whose change log entries are
+/// `notes`. What an update waiting or Undo would have put in is dropped: the world they were made
+/// against is gone.
+///
+/// # Errors
+/// A record that can't be written.
+pub fn on_month(dir: &Path, served: Served, notes: String) -> Result<(), String> {
+    let _held = host_updates::hold(dir)?;
+    let _ = std::fs::remove_file(dir.join(CANDIDATE));
+    let record = Record {
+        month: Some(served.layer.clone()),
+        served: Some(served),
+        notes,
+        checked: record(dir).checked,
+        ..Record::default()
+    };
+    save(dir, &record)
+}
+
+/// The world in `dir` no longer plays its month's data files (its host chose other game data): the
+/// next check offers or builds them again.
+///
+/// # Errors
+/// A record that can't be written.
+pub fn without_month_files(dir: &Path) -> Result<(), String> {
+    let _held = host_updates::hold(dir)?;
+    let mut r = record(dir);
+    match r.served.as_mut().and_then(|s| s.restore.take()) {
+        Some(_) => save(dir, &r),
+        None => Ok(()),
+    }
 }
 
 /// What a check reads from the network: GitHub's releases API answer about a release, and a file.
@@ -1038,7 +1087,9 @@ pub fn hold_of(text: &str, dir: &Path) -> Option<Hold> {
     let plays = host_config::plays(text, dir);
     if plays.database == "lyceum" || plays.content_overlay.is_some() {
         Some(Hold::HostEdits)
-    } else if plays.database != "era" || (plays.dat_overlay.is_some() && !plays.data_set) {
+    } else if plays.database != "era"
+        || (plays.dat_overlay.is_some() && !plays.data_set && !plays.month_files)
+    {
         Some(Hold::OwnWorld)
     } else {
         None
@@ -1143,7 +1194,7 @@ fn check_held(
         return Ok(());
     }
     let pack = crate::host_publication::pack_path(dir);
-    if r.served.is_none() && !pack.is_file() {
+    if r.served.is_none() && (r.month.is_some() || !pack.is_file()) {
         r.message = Some("Get the world database first.".into());
         return Ok(());
     }
@@ -1175,7 +1226,7 @@ fn check_held(
         &manifest,
         &release::Host {
             served: &served,
-            wanted: line.layer,
+            wanted: r.month.as_deref().unwrap_or(line.layer),
             server: release::Server::Empyrean(&empyrean),
             hold,
         },
@@ -1226,6 +1277,20 @@ fn check_held(
     };
     let tag = swap.to.release.clone();
     if r.pending.as_ref().is_some_and(|p| p.to.release == tag) {
+        return Ok(());
+    }
+    // A month is made again in the world's folder, by its host's word.
+    if r.month.is_some() {
+        r.message = Some(format!("{tag} changes the month this world plays."));
+        r.offer = Some(Offer {
+            notes: notes_for(&changed_in(&swap.to)),
+            build: true,
+            land_only: false,
+            land: None,
+            restore_changed: false,
+            restore: None,
+            to: swap.to,
+        });
         return Ok(());
     }
     // A land that changed is built again before the world goes in, when it can be here; else the
@@ -1336,20 +1401,20 @@ pub(crate) fn settle(
     server: &str,
     notes_for: &dyn Fn(&str) -> String,
 ) -> Option<release::Swap> {
+    let name = name_of(line, r.month.as_deref());
     match step {
         Step::Current => {
             if r.notes.is_empty() {
                 r.notes = notes_for(&changed_in(served));
             }
             r.offer = None;
-            r.message = Some(format!("{} {newest} is the newest.", line.name));
+            r.message = Some(format!("{name} {newest} is the newest."));
             None
         }
         Step::Record(to) => {
             r.notes = notes_for(&changed_in(&to));
             r.message = Some(format!(
-                "{} {newest} is the newest, and changes nothing this world plays.",
-                line.name
+                "{name} {newest} is the newest, and changes nothing this world plays."
             ));
             r.served = Some(to);
             r.offer = None;
@@ -1357,14 +1422,13 @@ pub(crate) fn settle(
         }
         Step::Held(hold) => {
             r.offer = None;
-            r.message = Some(hold.words(line.name));
+            r.message = Some(hold.words(&name));
             None
         }
         Step::WaitsForServer { release, needs } => {
             r.offer = None;
             r.message = Some(format!(
-                "{} {release} needs {server} {needs} or newer. It goes in after {server}'s update.",
-                line.name
+                "{name} {release} needs {server} {needs} or newer. It goes in after {server}'s update.",
             ));
             None
         }

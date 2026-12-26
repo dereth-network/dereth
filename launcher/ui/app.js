@@ -1254,8 +1254,9 @@ function settingsPage() {
   // A world that plays a Lyceum world keeps the era and data files it was published for, and a
   // published one sends its data to Dereth players. One that plays the New Dereth data set is held
   // to neither, and sends its land.
-  const locked = !!plays.dat_overlay && !plays.data_set;
-  const sends = !!plays.published || !!plays.data_set;
+  const built = !!plays.data_set || !!plays.month_files;
+  const locked = !!plays.dat_overlay && !built;
+  const sends = !!plays.published || built;
   const era = eraOf(s.era);
   const id = h.id;
   // The file the world keeps its settings in.
@@ -1331,12 +1332,13 @@ function settingsPage() {
 
   const patching = `<details class="notes" id="set-patching-${id}"><summary>Patching</summary>
       <div class="form long-labels" style="margin-top:8px">
-        ${checkRow("set-patch-on", "SEND TO DERETH CLIENTS", "patching.enabled", sends || (s.patching?.enabled ?? true), { tip: "Sends the Lyceum world's data to a Dereth client that joins without it. Off, such a client is turned away.", locked: sends, note: sends ? (plays.data_set ? "This is how players get New Dereth's land." : "This is how players get the Lyceum world.") : "" })}
+        ${checkRow("set-patch-on", "SEND TO DERETH CLIENTS", "patching.enabled", sends || (s.patching?.enabled ?? true), { tip: "Sends the Lyceum world's data to a Dereth client that joins without it. Off, such a client is turned away.", locked: sends, note: sends ? (plays.data_set ? "This is how players get New Dereth's land." : plays.month_files ? "This is how players get the month's data files." : "This is how players get the Lyceum world.") : "" })}
         ${formRow("set-patch-records", "RECORDS A MINUTE", `<input id="set-patch-records" class="field narrow-field" type="number" min="0" data-srv-field="patching.records_per_minute" value="${esc(s.patching?.records_per_minute ?? 60000)}">`)}
         ${formRow("set-patch-bytes", "BYTES A SECOND", `<input id="set-patch-bytes" class="field narrow-field" type="number" min="1" data-srv-field="patching.bytes_per_second" value="${esc(s.patching?.bytes_per_second ?? 1048576)}">`)}
       </div></details>`;
   const lyceum = `${h.publication ? `<p class="small" title="${esc(h.publication.source)}">Plays the Lyceum world <b>${esc(h.publication.key)}</b>${h.publication.revision ? ` version ${h.publication.revision}` : ""}${plays.published ? `, published ${esc(dateOf(plays.published))}` : ""}.</p>`
       : plays.data_set ? `<p class="small" title="${esc(plays.dat_overlay)}">Plays the New Dereth data set from your Library.</p>`
+      : plays.month_files ? `<p class="small">Plays its month's own data files.</p>`
       : plays.dat_overlay ? `<p class="small">Plays the data overlay in <code>${esc(plays.dat_overlay)}</code>.</p>`
       : `<p class="small muted">Plays no Lyceum world. Publish one from the world's page, under Lyceum.</p>`}
     ${plays.content_overlay ? `<p class="small muted">Changes to its content made in the world are kept in <code>${esc(plays.content_overlay)}</code>.</p>` : ""}

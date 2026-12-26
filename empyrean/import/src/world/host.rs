@@ -4,7 +4,8 @@
 //! empyrean-import world host --list [--world <world.toml>]
 //! empyrean-import world host <month> --out <folder> [--world <world.toml>] [--name <world name>]
 //!             [--listen <address>[:<port>]] [--dats <folder>]... [--captures <folder>]...
-//!             [--dumps <folder>] [--rows <folder> [--unchanged <folder>]] [--offline] [--json]
+//!             [--dumps <folder>] [--keep <folder>] [--offline]
+//!             [--rows <folder> [--unchanged <folder>]] [--serves <layer>|none] [--json] [--progress]
 //! ```
 //!
 //! `<month>` is a year and month (`2003-06`), a layer's id or a patch's name ([`months`]). The world
@@ -21,7 +22,12 @@
 //! made again in its folder keeps its data files. What the rows name that the month doesn't have is
 //! listed in its folder; with `--unchanged`, the same month's rows as they were before the change, a
 //! name missing only now refuses it ([`super::names`]). `--json` has the last line say how its server is
-//! started and joined, for a program.
+//! started and joined, for a program; `--progress` has a line of JSON say each step on the way
+//! ([`crate::steps`]).
+//!
+//! `--serves` is for a folder another program keeps a world in, as the launcher does: the layer that
+//! world serves, or `none` while it has served nothing. The month is hosted there by the same rules
+//! as in a folder of this command's own.
 //!
 //! Hosting a month in a folder that already hosts one moves the world on to it. The new month's data
 //! files are written as a revision of those the folder served, so a returning player's client is
@@ -44,6 +50,7 @@ use empyrean_world_db::closure::Dats;
 
 use super::names::{self, Missing, Stop};
 use super::stage::Stage;
+use crate::steps::{self, Steps};
 use files::{Need, Places};
 use folder::{Hosted, Joining, Record, Setting, BACKUPS, CONFIG, MONTHS, README, RECORD};
 use months::{Month, Pair};
@@ -54,7 +61,7 @@ mod months;
 #[cfg(test)]
 mod tests;
 
-const USAGE: &str = "usage: empyrean-import world host --list [--world <world.toml>]\n       empyrean-import world host <month> --out <folder> [--world <world.toml>] [--name <world name>] [--listen <address>[:<port>]] [--dats <folder>]... [--captures <folder>]... [--dumps <folder>] [--rows <folder> [--unchanged <folder>]] [--offline] [--json]";
+const USAGE: &str = "usage: empyrean-import world host --list [--world <world.toml>]\n       empyrean-import world host <month> --out <folder> [--world <world.toml>] [--name <world name>] [--listen <address>[:<port>]] [--dats <folder>]... [--captures <folder>]... [--dumps <folder>] [--keep <folder>] [--offline] [--rows <folder> [--unchanged <folder>]] [--serves <layer>|none] [--json] [--progress]";
 
 /// The end-of-retail set's id in the archive's list: the Dereth client draws its interface from
 /// these files whatever the month.
@@ -78,8 +85,12 @@ struct Options {
     rows: Option<PathBuf>,
     /// The same rows before a person changed them.
     unchanged: Option<PathBuf>,
+    /// What the world another program keeps in the folder serves: a layer, or [`folder::NOTHING`].
+    serves: Option<String>,
     /// A program asks: the last line says how to start and join it, as JSON.
     json: bool,
+    /// A program asks: a line of JSON says each step.
+    progress: bool,
 }
 
 /// `world host ...`.
@@ -91,14 +102,22 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
                 println!("{}", m.line());
             }
         }
-        Asked::Host(o) => match host(&o, &places, &Catalogue::built_in(), &files::Https::new()) {
-            Ok(said) => println!("{said}"),
-            Err(Stop::NewNames(said)) => {
-                eprintln!("{said}");
-                return Ok(false);
+        Asked::Host(o) => {
+            let steps = if o.progress {
+                Steps::to(|line| println!("{line}"))
+            } else {
+                Steps::default()
+            };
+            let net = files::Https::new();
+            match host(&o, &places, &Catalogue::built_in(), &net, &steps) {
+                Ok(said) => println!("{said}"),
+                Err(Stop::NewNames(said)) => {
+                    eprintln!("{said}");
+                    return Ok(false);
+                }
+                Err(Stop::Why(why)) => return Err(why),
             }
-            Err(Stop::Why(why)) => return Err(why),
-        },
+        }
     }
     Ok(true)
 }
@@ -108,7 +127,7 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
 enum Asked {
     /// Name every month of a world.
     List(PathBuf),
-    Host(Options),
+    Host(Box<Options>),
 }
 
 /// Read the command line; the folders it names are looked in before those of `places`.
@@ -137,8 +156,11 @@ fn asked(args: &[String], places: &mut Places) -> Result<Asked, String> {
             "--dats" => places.dats.push(absolute(value()?)?),
             "--captures" => places.captures.push(value()?.into()),
             "--dumps" => places.dumps = Some(value()?.into()),
+            "--keep" => places.fetched = absolute(value()?)?,
             "--offline" => places.offline = true,
+            "--serves" => o.serves = Some(value()?),
             "--json" => o.json = true,
+            "--progress" => o.progress = true,
             "--list" => list = true,
             _ if a.starts_with('-') || month.is_some() => return Err(USAGE.into()),
             _ => month = Some(a.clone()),
@@ -155,22 +177,25 @@ fn asked(args: &[String], places: &mut Places) -> Result<Asked, String> {
     }
     o.month = month;
     o.out = out;
-    Ok(Asked::Host(o))
+    Ok(Asked::Host(Box::new(o)))
 }
 
-/// Host the month `o` names in its folder; what to do next, for the person.
+/// Host the month `o` names in its folder, each step told to `steps`; what to do next, for the
+/// person.
 fn host(
     o: &Options,
     places: &Places,
     catalogue: &Catalogue,
     net: &dyn Net,
+    steps: &Steps,
 ) -> Result<String, Stop> {
     let months = months::read(&o.world)?;
     let month = months::find(&months, &o.month)?;
     // Looked at before it is held, so that nothing is written in a folder of something else.
-    folder::read(&o.out)?;
+    let serves = o.serves.as_deref();
+    folder::read(&o.out, serves)?;
     let _held = folder::hold(&o.out)?;
-    let hosted = folder::read(&o.out)?;
+    let hosted = folder::read(&o.out, serves)?;
     if let Some(h) = &hosted {
         may_move(&months, month, h, &o.out)?;
     }
@@ -191,7 +216,7 @@ fn host(
     if let Need::Here(dir) = &needs.pair {
         println!("Base data files: {}", dir.display());
     }
-    let files = needs.get(month, places, net)?;
+    let files = needs.get(month, places, net, steps)?;
     let pair = month.pair.ok_or("no base pair")?;
     let base = files::pair_files(&files.pair, pair)
         .ok_or_else(|| format!("{}: the base data files are gone", files.pair.display()))?;
@@ -199,34 +224,39 @@ fn host(
     let language = ModernDat::Local.in_dir(&files.pair);
     let mut base = base.to_vec();
     base.extend(language.is_file().then_some(language));
-    println!("Building the month's world ...");
 
     let made = Made::new(&o.out, month, hosted.as_ref())?;
+    if !made.fresh {
+        steps.begin(steps::BACKING_UP);
+    }
     let backup = made.back_up(hosted.as_ref())?;
+    println!("Building the month's world ...");
+    steps.begin(steps::BUILDING);
     // Files made for the same month by the same recipe are the same.
     let again = |h: &&Hosted| {
-        o.rows.is_some() && h.record.layer == month.id && h.record.recipe == month.recipe
+        let same = |r: &Record| r.layer == month.id && r.recipe == month.recipe;
+        o.rows.is_some() && h.record.as_ref().is_some_and(same)
     };
     // A month over the pair the folder already serves follows on from its files, so a returning
     // player is sent what changed. Another pair is another world to the client.
-    let follows = hosted.as_ref().filter(|h| {
-        (Pair {
-            portal: h.record.portal,
-            cell: h.record.cell,
-        }) == pair
-            && (!made.fresh || again(h))
-    });
-    let key = follows.map_or_else(new_key, |h| h.record.world_key.clone());
+    let follows = hosted
+        .as_ref()
+        .filter(|h| h.pair() == Some(pair) && (!made.fresh || again(h)));
+    let key = follows
+        .and_then(|h| h.record.as_ref())
+        .map(|r| r.world_key.clone())
+        .filter(|k| !k.is_empty())
+        .unwrap_or_else(new_key);
     let stage = Stage::new(
         made.month.clone(),
         key.clone(),
-        follows.and_then(Hosted::overlay),
+        follows.and_then(|h| h.overlay.clone()),
         backup.clone(),
     )?;
     let capture = |id: &str| files.captures.get(id).cloned();
     let dats = Dats::of_files(&base)?;
     let (content, features, id) = if let Some(rows) = &o.rows {
-        let built = follows.filter(again).and_then(Hosted::overlay);
+        let built = follows.filter(again).and_then(|h| h.overlay.clone());
         let from = (built.as_deref(), catalogue, &dats);
         let (c, f, id) = stage.given(&o.world, &month.id, rows, from, &capture)?;
         (c, f, Some(id))
@@ -257,13 +287,16 @@ fn host(
     };
     let record_text = serde_json::to_string_pretty(&record).map_err(|e| e.to_string())? + "\n";
     stage.write(RECORD, &record_text)?;
+    if backup.is_some() {
+        steps.begin(steps::CHECKING);
+    }
     stage.publish(pack.bytes())?;
     if let Some(missing) = missing.filter(|_| list.is_some()) {
         println!("{}", missing.said(&content, &made.month.join(names::LIST)));
     }
 
     let text = folder::configure(
-        hosted.as_ref().map(|h| (h.text.as_str(), &h.record)),
+        hosted.as_ref(),
         &Setting {
             month,
             era: content.era,
@@ -290,17 +323,21 @@ fn host(
         },
     };
     let name = &config.server.world_name;
-    let readme = folder::readme(&o.out, month, &files.pair, name, &join);
-    folder::replace(&o.out, README, &readme)?;
+    // Another program's world is started and joined its own way.
+    if serves.is_none() {
+        let readme = folder::readme(&o.out, month, &files.pair, name, &join);
+        folder::replace(&o.out, README, &readme)?;
+    }
     if o.json {
         return Ok(join.json(&o.out).to_string());
     }
     let moved = match (&hosted, &backup) {
         (Some(h), Some(b)) => {
-            let what = if h.record.layer == month.id {
+            let was = h.record.as_ref().map_or("", |r| r.layer.as_str());
+            let what = if was == month.id {
                 "Made again".to_owned()
             } else {
-                format!("Moved on from {}", h.record.layer)
+                format!("Moved on from {was}")
             };
             format!(
                 "\n{what}. The characters as they were are in {}.",
@@ -326,21 +363,21 @@ fn may_move(months: &[Month], month: &Month, h: &Hosted, out: &Path) -> Result<(
             out.display()
         ));
     }
-    if h.shard.is_none() {
+    let (Some(_), Some(was)) = (&h.shard, &h.record) else {
         return Ok(());
-    }
-    let from = months::place(months, &h.record.layer).ok_or_else(|| {
+    };
+    let from = months::place(months, &was.layer).ok_or_else(|| {
         format!(
             "{} hosts {}, which this world doesn't have, and it has characters. Name another folder with --out.",
             out.display(),
-            h.record.layer
+            was.layer
         )
     })?;
     if months::place(months, &month.id) < Some(from) {
         return Err(format!(
             "{} has characters who have reached {}, and they can't go back to {}. Host it in another folder.",
             out.display(),
-            h.record.layer,
+            was.layer,
             month.id
         ));
     }

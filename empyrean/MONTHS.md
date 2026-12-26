@@ -33,7 +33,8 @@ here:
 | The captures of that month's data files | the launcher's Library | `--captures <folder>`, each in a folder of its id |
 | ACE's world databases, from February 2005 on | the folder `empyrean-import fetch` keeps them in | `--dumps <folder>` |
 
-Downloads are kept beside the world databases, in `data-files`, and serve every later month.
+Downloads are kept beside the world databases, in `data-files`, or in the folder `--keep` names, and serve every
+later month.
 `--offline` downloads nothing, and says everything that is missing instead.
 
 ## What it makes
@@ -96,8 +97,16 @@ with `--unchanged`. A name that is missing only with the change then stops the c
 empyrean-import world host 2003-06 --rows <folder> --unchanged <folder> --out ~/dereth-2003-06
 ```
 
-With `--json`, the last line printed is for a program: the address, the configuration and the client's
-switches.
+## For a program
+
+The Dereth launcher hosts months with this command, in the folders it keeps its worlds in:
+
+- `--serves <layer>` hosts the month in a folder another program made. It says which month that world serves
+  now, by its folder's name in `patches/` (`base` for the launch), or `none` while it has served nothing. The
+  same rules go for it: characters are backed up and checked, and never go back. No `README.txt` is written.
+- `--progress` prints a line of JSON for each step: `downloading` (with `what`, `done` and `total` in bytes),
+  `unpacking`, `backing-up`, `building` and `checking`.
+- `--json` makes the last line one of JSON: the address, the configuration and the client's switches.
 
 ## Earlier months
 

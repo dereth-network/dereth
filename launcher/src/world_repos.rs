@@ -284,6 +284,22 @@ impl GitHub<'_> {
         let bytes = crate::components::download(&url, 4 * 1024 * 1024, &mut |_, _| {})?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
+
+    /// [`Remote::archive_reporting`], ended when `progress` answers false.
+    ///
+    /// # Errors
+    /// The address that won't answer, or a download that was ended.
+    pub fn archive_while(
+        &self,
+        commit: &str,
+        progress: &mut dyn FnMut(u64, Option<u64>) -> bool,
+    ) -> Result<Vec<u8>, String> {
+        let url = format!(
+            "https://codeload.github.com/{}/{}/tar.gz/{commit}",
+            self.owner, self.repo
+        );
+        crate::components::download_while(&url, MAX_ARCHIVE, progress)
+    }
 }
 
 impl Remote for GitHub<'_> {
@@ -303,11 +319,10 @@ impl Remote for GitHub<'_> {
         commit: &str,
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Vec<u8>, String> {
-        let url = format!(
-            "https://codeload.github.com/{}/{}/tar.gz/{commit}",
-            self.owner, self.repo
-        );
-        crate::components::download(&url, MAX_ARCHIVE, progress)
+        self.archive_while(commit, &mut |done, total| {
+            progress(done, total);
+            true
+        })
     }
 
     fn tags(&self) -> Result<BTreeMap<String, String>, String> {
@@ -1219,7 +1234,7 @@ pub fn update(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     //! Behaviour: none (tooling: the launcher fetching a world repository for the player)
     use super::*;
     use std::cell::RefCell;
@@ -1250,19 +1265,19 @@ mod tests {
     type Release = (String, String, String);
 
     /// A repository as a test has it: its branch's commits and its releases, newest last.
-    struct Fake {
+    pub(crate) struct Fake {
         commits: RefCell<Vec<Commit>>,
         releases: RefCell<Vec<Release>>,
     }
 
     impl Fake {
-        fn new(files: Vec<(&'static str, &'static str)>) -> Self {
+        pub(crate) fn new(files: Vec<(&'static str, &'static str)>) -> Self {
             Self {
                 commits: RefCell::new(vec![(format!("{:040x}", 1), files)]),
                 releases: RefCell::new(Vec::new()),
             }
         }
-        fn commit(&self, files: Vec<(&'static str, &'static str)>) {
+        pub(crate) fn commit(&self, files: Vec<(&'static str, &'static str)>) {
             let mut c = self.commits.borrow_mut();
             let n = c.len() + 1;
             c.push((format!("{n:040x}"), files));
@@ -1274,7 +1289,7 @@ mod tests {
                 .borrow_mut()
                 .push((tag.to_owned(), head, says.to_owned()));
         }
-        fn release(&self, tag: &str) {
+        pub(crate) fn release(&self, tag: &str) {
             self.release_as(tag, tag);
         }
         fn manifest(says: &str) -> String {

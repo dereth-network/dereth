@@ -505,17 +505,19 @@ pub fn check_game_data(era: &str, dats: &Path) -> Result<(), String> {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Plays {
     /// Which world database: `era` (its era's own: `world.pack`, `world.pack.infiltration` or
-    /// `world.pack.launch`),
+    /// `world.pack.launch`, or the month's made in its folder, [`month_made`]),
     /// `lyceum` (one a Lyceum world was published as) or `own` (another its configuration names).
     pub database: &'static str,
     /// That world database, as the configuration names it.
     pub pack: String,
     /// The data overlay folder it plays, when it plays one.
     pub dat_overlay: Option<String>,
-    /// That folder is one the launcher built, which the world plays without being held to its era
-    /// or game data: the New Dereth data set, or a month built from the world's release's restore
-    /// ([`crate::release_restore`]).
+    /// That folder is the New Dereth data set the launcher built.
     pub data_set: bool,
+    /// That folder is the month's own data files, over the base ones the world plays: made in its
+    /// folder with its world ([`month_made`]), or built from its release's restore
+    /// ([`crate::release_restore`]).
+    pub month_files: bool,
     /// The content overlay, where changes to content made in the world are kept, when it has one.
     pub content_overlay: Option<String>,
     /// When the Lyceum world it plays was published, in seconds since 1970.
@@ -527,6 +529,70 @@ pub struct Plays {
     pub base: Option<WorldBase>,
     /// The releases the eras' own world databases in its folder were made from, those known.
     pub era_bases: Vec<WorldBase>,
+}
+
+/// A month made in a world's folder by its Empyrean's `empyrean-import world host`, as the
+/// `month.json` beside its world database says.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct MonthMade {
+    /// The month's layer.
+    pub layer: String,
+    /// The iterations of the portal and cell files its data files lie over.
+    pub portal: u32,
+    pub cell: u32,
+}
+
+/// The month the world database `pack` of the world in `dir` was made with, when it is one made
+/// there.
+#[must_use]
+pub fn month_made(pack: &Path, dir: &Path) -> Option<MonthMade> {
+    let folder = pack
+        .parent()
+        .filter(|p| p.starts_with(dir.join("months")))?;
+    let text = std::fs::read(folder.join("month.json")).ok()?;
+    serde_json::from_slice(&text).ok()
+}
+
+/// Whether the folder `dats` holds a portal file of iteration `portal` beside a cell file of
+/// iteration `cell`, under the names they had before Throne of Destiny or from it on.
+#[must_use]
+pub fn holds_pair(dats: &Path, portal: u32, cell: u32) -> bool {
+    use dereth_dat::{DatFile, ModernDat};
+    let is = |file: PathBuf, iteration: u32| {
+        DatFile::read_iterations(&file).is_ok_and(|i| i.highest == iteration)
+    };
+    let older = [dats.join("portal.dat"), dats.join("cell.dat")];
+    let later = [ModernDat::Portal, ModernDat::Cell].map(|f| f.in_dir(dats));
+    [older, later]
+        .into_iter()
+        .any(|[p, c]| is(p, portal) && is(c, cell))
+}
+
+/// The configuration `text` of a world with data files of its own, sending them to every Dereth
+/// player who joins.
+///
+/// # Errors
+/// A configuration that does not read.
+pub fn with_files_sent(text: &str) -> Result<String, String> {
+    let mut doc = text.parse::<DocumentMut>().map_err(|e| e.to_string())?;
+    if let Some(overlay) = doc
+        .get_mut("dat_overlay")
+        .and_then(toml_edit::Item::as_table_like_mut)
+    {
+        overlay.remove("patching");
+    }
+    Ok(doc.to_string())
+}
+
+/// The configuration `text` of a new world on one month, whose portals its era's list doesn't
+/// have right: every one is sent to its players' clients, so that plugins can plan routes.
+///
+/// # Errors
+/// A configuration that does not read.
+pub fn with_portals_sent(text: &str) -> Result<String, String> {
+    let mut doc = text.parse::<DocumentMut>().map_err(|e| e.to_string())?;
+    doc["server"]["publish_portals"] = value(true);
+    Ok(doc.to_string())
 }
 
 /// What the world in `dir`, configured by `text`, plays. A Lyceum world is one whose data overlay
@@ -560,9 +626,12 @@ pub fn plays(text: &str, dir: &Path) -> Plays {
         .and_then(|m| m.modified().ok())
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs());
-    let plays_era_pack = eras()
-        .iter()
-        .any(|e| pack == era_pack(e) || pack.strip_prefix("./") == Some(era_pack(e)));
+    let month_folder = month_made(&resolve(&pack), dir)
+        .and_then(|_| resolve(&pack).parent().map(Path::to_path_buf));
+    let plays_era_pack = month_folder.is_some()
+        || eras()
+            .iter()
+            .any(|e| pack == era_pack(e) || pack.strip_prefix("./") == Some(era_pack(e)));
     let key_file =
         string(doc.get("federation"), "key_file").unwrap_or_else(|| NETWORK_KEY_FILE.into());
     // A published Lyceum world names the dump it was built over in its publication.
@@ -593,9 +662,13 @@ pub fn plays(text: &str, dir: &Path) -> Plays {
             .filter_map(|(e, pack)| recorded_base(&pack).filter(|b| b.era == e))
             .collect(),
         pack,
-        data_set: dat_overlay.as_deref().is_some_and(|o| {
-            dereth_launch::newdereth::is_data_set(&resolve(o))
-                || crate::release_restore::read_built(&resolve(o)).is_some()
+        data_set: dat_overlay
+            .as_deref()
+            .is_some_and(|o| dereth_launch::newdereth::is_data_set(&resolve(o))),
+        month_files: dat_overlay.as_deref().is_some_and(|o| {
+            let overlay = resolve(o);
+            month_folder.is_some_and(|m| overlay.parent() == Some(m.as_path()))
+                || crate::release_restore::read_built(&overlay).is_some()
         }),
         dat_overlay,
         content_overlay: string(server, "world_overlay_path"),
@@ -607,8 +680,9 @@ pub fn plays(text: &str, dir: &Path) -> Plays {
 /// Whether `next` may replace the settings the configuration `text` of the world in `dir` holds.
 /// A world links to the Dereth Network only once its key is kept. A world that plays a data
 /// overlay, as a published Lyceum world does, keeps the era and game data the overlay was made
-/// for, unless the overlay is the New Dereth data set the launcher built; any other world plays
-/// the game data its era is drawn from ([`check_game_data`]).
+/// for, unless the overlay is the New Dereth data set the launcher built or a month's files; a
+/// world on a month made in its folder keeps that month's base files, wherever they are;
+/// any other world plays the game data its era is drawn from ([`check_game_data`]).
 ///
 /// # Errors
 /// Why not, in words for a person.
@@ -618,18 +692,28 @@ pub fn check_change(text: &str, dir: &Path, next: &Settings) -> Result<(), Strin
     if next.federation.enabled && !plays.network_key {
         return Err("Save the world's key before linking it to the Dereth Network.".into());
     }
-    if plays.dat_overlay.is_some() && !plays.data_set {
+    if plays.dat_overlay.is_some() && !plays.data_set && !plays.month_files {
         if before.era != next.era || before.dats != next.dats {
             return Err("The Lyceum world this world plays was built for its era and game data, so those stay as they are.".into());
         }
         return Ok(());
+    }
+    if let Some(month) = month_made(&dir.join(&plays.pack), dir) {
+        if before.dats != next.dats && !holds_pair(&next.dats, month.portal, month.cell) {
+            return Err(format!(
+                "This world's month is made over other game data (portal {}, cell {}): choose a folder holding those files.",
+                month.portal, month.cell
+            ));
+        }
     }
     check_game_data(&next.era, &next.dats)
 }
 
 /// The configuration `text` of the world in `dir` with the settings `next` saved over it, as
 /// [`check_change`] allows, the status endpoint kept where the launcher put it. A published Lyceum
-/// world keeps sending its data to Dereth players: that is how they get it.
+/// world and one on a month with files of its own keep sending their data to Dereth players: that is
+/// how they get it. A month's files built for the world's release go with the era or the game data
+/// they were built for.
 ///
 /// # Errors
 /// Why not, in words for a person.
@@ -638,11 +722,28 @@ pub fn save_over(text: &str, dir: &Path, next: &Settings) -> Result<String, Stri
     let before = Settings::from_config(text)?;
     next.status_port = before.status_port;
     next.status_host = before.status_host;
-    if plays(text, dir).published.is_some() {
+    let plays = plays(text, dir);
+    if plays.published.is_some() || plays.month_files {
         next.patching.enabled = true;
     }
     check_change(text, dir, &next)?;
+    let made_here = month_made(&dir.join(&plays.pack), dir).is_some();
+    if plays.month_files && !made_here && (before.era != next.era || before.dats != next.dats) {
+        return next.update_config(&without_overlay(text)?);
+    }
     next.update_config(text)
+}
+
+/// The configuration `text` playing no data overlay.
+fn without_overlay(text: &str) -> Result<String, String> {
+    let mut doc = text.parse::<DocumentMut>().map_err(|e| e.to_string())?;
+    if let Some(overlay) = doc
+        .get_mut("dat_overlay")
+        .and_then(toml_edit::Item::as_table_like_mut)
+    {
+        overlay.remove("path");
+    }
+    Ok(doc.to_string())
 }
 
 /// What a New Dereth world is told when there is no New Dereth data set to play.
@@ -681,12 +782,7 @@ pub fn with_data_set(text: &str, dir: &Path, land: Option<&Path>) -> Result<Stri
         // The land is sent to every Dereth player who joins: that is how they get it.
         doc["dat_overlay"]["patching"] = value(true);
     } else if plays.data_set {
-        if let Some(overlay) = doc
-            .get_mut("dat_overlay")
-            .and_then(toml_edit::Item::as_table_like_mut)
-        {
-            overlay.remove("path");
-        }
+        return without_overlay(text);
     }
     Ok(doc.to_string())
 }

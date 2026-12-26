@@ -379,7 +379,7 @@ pub struct Snapshot {
 }
 
 /// The data sets the Library downloads, the list built in, read once.
-fn catalogue() -> &'static Catalogue {
+pub(crate) fn catalogue() -> &'static Catalogue {
     static LIST: std::sync::OnceLock<Catalogue> = std::sync::OnceLock::new();
     LIST.get_or_init(Catalogue::built_in)
 }
@@ -2536,6 +2536,12 @@ impl Backend {
     /// Stop the download that is going; what it downloaded is kept for the next try.
     pub fn cancel_get_dats(&mut self) {
         self.download_cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// How the last download goes, or went.
+    #[must_use]
+    pub fn download_status(&self) -> Option<crate::downloads::Status> {
+        self.download.clone()
     }
 
     /// Forget how the last download went, once it is over.

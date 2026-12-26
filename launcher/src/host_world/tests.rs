@@ -1251,7 +1251,8 @@ fn a_release_that_restores_the_month_builds_it_and_the_world_plays_it() {
         plays.dat_overlay.as_deref(),
         Some(month.to_string_lossy().as_ref())
     );
-    assert!(plays.data_set, "a month the launcher built");
+    assert!(plays.month_files, "a month the launcher built");
+    assert!(!plays.data_set, "and no New Dereth data set");
     assert_eq!(hold_of(&text, dir), None);
     assert!(text.contains(&*base_pair.to_string_lossy()), "{text}");
     assert_eq!(
@@ -1291,6 +1292,64 @@ fn a_release_that_restores_the_month_builds_it_and_the_world_plays_it() {
     assert_eq!(rollback(dir).unwrap(), "v0.2.0");
     let text = std::fs::read_to_string(dir.join("empyrean.toml")).unwrap();
     assert_eq!(files(&text), files(&restored));
+}
+
+/// A world on a month its release's restore built starts, and is played and saved, with that month's
+/// data files; another era leaves them, and the world then serves none.
+#[test]
+fn a_world_on_a_restored_month_keeps_its_data_files_until_its_era_changes() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let classic = dir.join("classic");
+    dereth_launch::testing::write_classic_set(&classic, 2112, 1593);
+    let month = dir.join("restores").join("r1");
+    std::fs::create_dir_all(&month).unwrap();
+    let built = crate::release_restore::Built {
+        digest: "r1".into(),
+        folder: month.clone(),
+        dats: classic.clone(),
+        without: false,
+    };
+    std::fs::write(
+        month.join(crate::release_restore::MARKER),
+        serde_json::to_string(&built).unwrap(),
+    )
+    .unwrap();
+    let settings = host_config::Settings {
+        era: "infiltration".into(),
+        dats: classic,
+        ..Default::default()
+    };
+    let text = format!(
+        "{}\n[dat_overlay]\npath = '{}'\n",
+        settings.update_config("").unwrap(),
+        month.display()
+    );
+    std::fs::write(dir.join("empyrean.toml"), &text).unwrap();
+    let served = |text: &str| host_config::plays(text, dir).month_files;
+    assert!(served(&text));
+    let started = host_config::with_data_set(&text, dir, None).unwrap();
+    assert!(served(&started), "{started}");
+    assert!(crate::host_publication::selected(dir).unwrap().is_none());
+    let to = |era: &str, name: &str| host_config::Settings {
+        era: era.into(),
+        name: name.into(),
+        ..settings.clone()
+    };
+    let saved = |next| host_config::save_over(&text, dir, &next).unwrap();
+    assert!(served(&saved(to("infiltration", "Renamed"))));
+    assert!(!served(&saved(to("launch", "Renamed"))));
+    let record_of = |restore: Option<&str>| Record {
+        served: Some(Served {
+            layer: "2005-02-infiltration".into(),
+            restore: restore.map(Into::into),
+            ..Served::default()
+        }),
+        ..Record::default()
+    };
+    save(dir, &record_of(Some("r1"))).unwrap();
+    without_month_files(dir).unwrap();
+    assert_eq!(record(dir), record_of(None));
 }
 
 /// The data files the configuration `text` plays.

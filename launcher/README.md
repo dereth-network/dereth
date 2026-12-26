@@ -374,6 +374,28 @@ picks from 9100 up and never shows. Settings keeps every other key and comment i
 **Open empyrean.toml** opens it for the rest. A world reads its settings when it starts. Closing the
 launcher asks to stop the worlds it started.
 
+**Any month of the game.** A world can also play one month of `empyrean-world`, from the launch in
+1999 to the end in 2014, and be moved on to a later one. Making a month is the world's own
+Empyrean's work ([MONTHS.md](../empyrean/MONTHS.md)): the launcher says what has to be downloaded and
+the room it takes before it starts, says each step as it goes, and keeps what it downloaded for the
+next month. A move needs the world stopped. The characters are copied to `backups` first and checked
+against the new month, and players are sent only the data files that changed. Once a world has
+characters it never goes back to an earlier month or era. When a new release changes the month a
+world plays, its page offers it, and taking it makes the month again; nothing changes by itself. The
+page has no list of months yet. For scripts, each of these answers with a line of JSON:
+
+```sh
+dereth --hosted-month list                          # every month, its era, and whether it is written
+dereth --hosted-month needs 2001-06-chains-of-command
+dereth --hosted-month create 2001-06-chains-of-command "My world" 9000
+dereth --hosted-month moves <world id>              # the months a world can be moved to
+dereth --hosted-month move 2001-07-lost-in-the-new-horizon <world id>
+```
+
+To try a release that isn't published, set `DERETH_WORLD_RELEASES` to a folder holding it
+(`<tag>/manifest.json` and its packs) and `DERETH_WORLD_REPOSITORY` to a copy of the world
+repository it was made from.
+
 **Can friends reach it?** The launcher asks the router over UPnP for its outside address and which
 computer it forwards each game port to; it changes nothing on the router. Friends elsewhere need the
 router to forward the game port and the one after it (UDP) to this computer. An internet provider
@@ -441,8 +463,10 @@ For scripts, with Lyceum closed, `dereth --publish-host <world-folder> <world.to
 | the world on this computer (Auberean's realm) | `auberean/yalain.sqlite` (accounts and characters) and `auberean/yalain.log` (its log, the one before it as `yalain.log.old`) in the launcher's data folder |
 | Athenaeum's worlds | `Athenaeum` in your Documents; the ones the launcher made or opened, in `athenaeum-worlds.json` in its data folder |
 | what Auberean says as it plays | `auberean/auberean-<account>.log` in the launcher's data folder, written again at each start; when Auberean stops with an error as it starts, the page shows its last line |
-| each world you host | `hosts/<id>` in the launcher's data folder: `empyrean.toml`, `auth.db` (accounts), `shard.db` (characters), `world.pack` and `world.pack.base` (the ACE release it came from), `server.log` and `server.log.old`, `server` (its own Empyrean, one path whatever release it runs; an older world's `runtime/<version>` moves there at its next start or update), `published/snapshot-<n>` (published Lyceum worlds), `client-overlays` (the launcher's client's patches); a Yalain world's, in `hosts-auberean/<id>` beside it, where a launcher from before Auberean's realm never looks (one an earlier build made in `hosts` moves there at start while it is stopped and runs no system service): `yalain.toml`, `yalain.sqlite` (accounts and characters) and its update backups, its log, `server` (its own Yalain) and `server-previous` (the release its last update replaced, for Undo), and `published/snapshot-<n>` (published Athenaeum worlds) |
+| each world you host | `hosts/<id>` in the launcher's data folder: `empyrean.toml`, `auth.db` (accounts), `shard.db` (characters), `world.pack` and `world.pack.base` (the ACE release it came from), `server.log` and `server.log.old`, `server` (its own Empyrean, one path whatever release it runs; an older world's `runtime/<version>` moves there at its next start or update), `published/snapshot-<n>` (published Lyceum worlds), `months/<month>` (the month it plays: its world database and data files), `client-overlays` (the launcher's client's patches); a Yalain world's, in `hosts-auberean/<id>` beside it, where a launcher from before Auberean's realm never looks (one an earlier build made in `hosts` moves there at start while it is stopped and runs no system service): `yalain.toml`, `yalain.sqlite` (accounts and characters) and its update backups, its log, `server` (its own Yalain) and `server-previous` (the release its last update replaced, for Undo), and `published/snapshot-<n>` (published Athenaeum worlds) |
 | backups | `auth.db.backup-update-v<old>-v<new>-<time>` and the same for `shard.db`, made before each update; the newest three are kept |
+| the characters before a world was moved to a later month or era | `backups` in the world's folder |
+| the game month by month, as downloaded | `worlds/empyrean-world` in the Library's folder, with the data files a month is made from in `captures` there |
 | ACE's world release, as downloaded | Empyrean's cache: `%LOCALAPPDATA%\Empyrean\world-database`, `~/Library/Caches/Empyrean/world-database`, `$XDG_CACHE_HOME/empyrean/world-database` |
 | a world running in the background | Windows: the service `dereth-<id>`; Linux: `~/.config/systemd/user/dereth-<id>.service`; macOS: `~/Library/LaunchAgents/dereth-<id>.plist` |
 | other Empyrean worlds the launcher remembers, and their output | `local-worlds.json` and `local-logs/` in the launcher's data folder |

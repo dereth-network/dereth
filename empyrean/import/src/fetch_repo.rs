@@ -4,7 +4,7 @@
 //! `newdereth-emergence`); ACE's world databases are fetched by naming them ([`crate::fetch`]).
 //!
 //! ```text
-//! empyrean-import fetch [--world <line> | --era <era>] [--layer <id>] [--version <n> | --latest] [--dir <folder>] [--pack [--out <world.pack>]]
+//! empyrean-import fetch [--world <line> | --era <era>] [--layer <id>] [--version <n> | --latest] [--dir <folder>] [--pack [--out <world.pack>]] [--progress]
 //! ```
 //!
 //! A line (`empyrean_common::world_release::WORLD_REPOS`) is a repository and the layer it serves (a
@@ -23,7 +23,8 @@
 //! A pack is cached by its world's dataset id, so layers and releases of one world share the file;
 //! a cached pack is used again once its dataset id is checked, and the manifest is kept beside it
 //! (`<world>-<tag>.manifest.json`), which is how the tests find the release they pin. `--pack`
-//! copies the pack to `--out` (`world.pack` when left out).
+//! copies the pack to `--out` (`world.pack` when left out). `--progress` says how far the download is
+//! ([`crate::steps`]).
 //!
 //! With `DERETH_WORLD_RELEASES` naming a folder of releases
 //! ([`world_release::RELEASES_VAR`]), the releases are read from it in place of GitHub's
@@ -33,7 +34,8 @@ use std::path::{Path, PathBuf};
 
 use empyrean_common::world_release::{self, WorldRepo, MANIFEST};
 
-use crate::fetch::{sha256_of, verify, Expected, Release, Version};
+use crate::fetch::{read_telling, sha256_of, verify, Expected, Release, Version};
+use crate::steps::Steps;
 use crate::world::release::{Layer, Manifest};
 
 /// The largest pack `fetch` accepts: GitHub's largest asset (an end-of-retail pack is about
@@ -522,17 +524,22 @@ pub fn fetch(opts: &RepoOptions, get: &dyn Get) -> Result<PathBuf, String> {
 }
 
 /// The network as `fetch` reaches it.
-struct Network(ureq::Agent);
+struct Network<'a> {
+    agent: ureq::Agent,
+    /// What is told how far a pack's download has got.
+    steps: &'a Steps,
+}
 
-impl Network {
-    fn new() -> Self {
-        Self(
-            ureq::Agent::config_builder()
+impl<'a> Network<'a> {
+    fn new(steps: &'a Steps) -> Self {
+        Self {
+            agent: ureq::Agent::config_builder()
                 .user_agent(concat!("empyrean-import/", env!("CARGO_PKG_VERSION")))
                 .timeout_global(Some(std::time::Duration::from_secs(1800)))
                 .build()
                 .into(),
-        )
+            steps,
+        }
     }
 }
 
@@ -551,9 +558,9 @@ fn said(url: &str, e: &ureq::Error) -> String {
     }
 }
 
-impl Get for Network {
+impl Get for Network<'_> {
     fn json(&self, url: &str) -> Result<String, String> {
-        self.0
+        self.agent
             .get(url)
             .header("Accept", "application/vnd.github+json")
             .call()
@@ -562,11 +569,18 @@ impl Get for Network {
     }
 
     fn bytes(&self, url: &str, limit: u64) -> Result<Vec<u8>, String> {
-        self.0
-            .get(url)
-            .call()
-            .and_then(|mut r| r.body_mut().with_config().limit(limit).read_to_vec())
-            .map_err(|e| said(url, &e))
+        let mut r = self.agent.get(url).call().map_err(|e| said(url, &e))?;
+        let total = r.body().content_length();
+        let body = r.body_mut().with_config().limit(limit).reader();
+        let name = url.rsplit('/').next().unwrap_or(url);
+        let download = self.steps.download(name);
+        let pack = Path::new(name).extension().is_some_and(|e| e == "pack");
+        read_telling(body, total, &mut |done, total| {
+            if pack {
+                download.at(done, total);
+            }
+        })
+        .map_err(|e| said(url, &ureq::Error::Io(e)))
     }
 }
 
@@ -681,18 +695,18 @@ fn reading_from(folder: &Path) -> String {
     )
 }
 
-/// `empyrean-import fetch --world <a world repository's line> …`.
+/// `empyrean-import fetch --world <a world repository's line> …`, its download told to `steps`.
 ///
 /// # Errors
 /// What [`parse_args`] and [`fetch`] refuse, and a pack that can't be copied to `--out`.
-pub fn run(args: &[String]) -> Result<(), String> {
+pub fn run(args: &[String], steps: &Steps) -> Result<(), String> {
     let opts = parse_args(args)?;
     let path = match opts.line.release_folder() {
         Some(folder) => {
             println!("{}", reading_from(&folder));
             fetch(&opts, &Folder(folder))?
         }
-        None => fetch(&opts, &Network::new())?,
+        None => fetch(&opts, &Network::new(steps))?,
     };
     if let Some(out) = &opts.out {
         std::fs::copy(&path, out).map_err(|e| format!("{}: {e}", out.display()))?;

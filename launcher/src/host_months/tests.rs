@@ -1,0 +1,737 @@
+//! Behaviour: none (tooling: a hosted world put on a month of the game, against stand-ins for its releases and its import tool).
+
+use super::*;
+use std::cell::{Cell, RefCell};
+
+use dereth_launch::testing::{write_classic_set, write_dat_set};
+
+use crate::world_repos::tests::Fake;
+
+const JUNE: &str = "2001-06-chains-of-command";
+const JULY: &str = "2001-07-lost-in-the-new-horizon";
+const AUGUST: &str = "2001-08-crests-of-a-turbulent-sea";
+const APRIL_2005: &str = "2005-04-a-month-after-infiltration";
+
+/// A capture the archive offers, and one of its pair before Throne of Destiny.
+const CAPTURE: &str = "cell-2001-03-26";
+
+/// The releases of the repository, the newest alone: its manifest.
+struct Published(RefCell<String>);
+
+impl Releases for Published {
+    fn release(&self, repository: &str, _tag: Option<&str>) -> Result<String, String> {
+        assert_eq!(repository, "dereth-network/empyrean-world");
+        let manifest = self.0.borrow();
+        let release: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        let tag = release["release"].as_str().unwrap();
+        Ok(serde_json::json!({
+            "tag_name": tag,
+            "body": format!("- The changes of {tag}."),
+            "assets": [{
+                "name": "manifest.json",
+                "browser_download_url": "https://github.com/dereth-network/empyrean-world/releases/download/manifest.json",
+                "digest": format!("sha256:{}", host_world::sha256_hex(manifest.as_bytes())),
+            }],
+        })
+        .to_string())
+    }
+
+    fn bytes(&self, _url: &str, _limit: u64) -> Result<Vec<u8>, String> {
+        Ok(self.0.borrow().clone().into_bytes())
+    }
+}
+
+/// The manifest of release `tag`: the three eras' own worlds, three months of 2001 between them,
+/// the last not finished, and one of 2005; June 2001's digest is `june`, and it alone is named.
+fn manifest(tag: &str, june: &str) -> String {
+    let restore = |portal: u32, cell: u32| {
+        serde_json::json!({ "digest": "r", "recipe": {
+            "portal": { "base": portal, "steps": [{ "up_to": portal }] },
+            "cell": { "base": cell, "steps": [{ "whole": CAPTURE }] },
+        }})
+    };
+    let layer = |id: &str, era: &str, digest: &str, pack: bool, restore: serde_json::Value| {
+        let pack = pack.then(|| {
+            serde_json::json!({ "release": tag, "asset": format!("{id}.pack"),
+                "sha256": "00", "size": 40_000_000, "sql": [] })
+        });
+        serde_json::json!({ "id": id, "dataset_id": digest, "era": era, "written": id != AUGUST,
+            "digest": digest, "version": tag.trim_start_matches('v'), "pack": pack,
+            "restore": restore })
+    };
+    let mut named = layer(JUNE, "launch", june, false, restore(2112, 1593));
+    named["title"] = "Chains of Command".into();
+    named["date"] = "2001-06-19".into();
+    let none = serde_json::Value::Null;
+    serde_json::json!({
+        "format": 2, "world": "empyrean-world", "release": tag,
+        "version": tag.trim_start_matches('v'), "land": null,
+        "layers": [
+            layer("base", "launch", "d0", true, restore(2112, 1593)),
+            named,
+            layer(JULY, "launch", "d2", false, restore(2112, 1593)),
+            layer(AUGUST, "launch", "d3", false, restore(2112, 1593)),
+            layer("2005-02-infiltration", "infiltration", "d4", true, restore(2112, 1593)),
+            layer(APRIL_2005, "infiltration", "d5", false, restore(2112, 1593)),
+            layer("2014-05-may-patch", "eor", "d6", true, none),
+        ],
+    })
+    .to_string()
+}
+
+fn parsed() -> Manifest {
+    Manifest::parse(&manifest("v0.3.0", "d1")).unwrap()
+}
+
+fn ids(months: &[Month]) -> Vec<&str> {
+    months.iter().map(|m| m.id.as_str()).collect()
+}
+
+/// A stopped world of the era `era` in `dir`, as the launcher makes one, its data files in `dats`.
+fn world(dir: &Path, era: &str, dats: &Path) {
+    let definition = host_runtime::Definition {
+        id: "host-test".into(),
+        version: "0.3.19".into(),
+        program: dir.join("server/empyrean-server.exe"),
+        wrapper: dir.join("manager/dereth-host.exe"),
+        checkout: false,
+        game: Game::Dereth,
+    };
+    std::fs::create_dir_all(dir).unwrap();
+    host_runtime::write_json(&dir.join("host.json"), &definition).unwrap();
+    let settings = Settings {
+        era: era.into(),
+        dats: dats.to_path_buf(),
+        ..Settings::default()
+    };
+    std::fs::write(
+        dir.join("empyrean.toml"),
+        settings.update_config("").unwrap(),
+    )
+    .unwrap();
+}
+
+fn config(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join("empyrean.toml")).unwrap()
+}
+
+/// A Library with the data files of before Throne of Destiny, a world, the releases, the repository
+/// and an import tool that makes months as the real one leaves them.
+struct Stage {
+    temp: tempfile::TempDir,
+    published: Published,
+    repository: Fake,
+    newest: Newest,
+    /// The arguments each run of the import tool had.
+    ran: RefCell<Vec<Vec<String>>>,
+    told: RefCell<Vec<Step>>,
+    /// What the import tool fails with.
+    fails: Cell<Option<&'static str>>,
+    stopped: Cell<bool>,
+}
+
+impl Stage {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let sets = temp.path().join("library/infiltration");
+        write_classic_set(&sets, 2112, 1593);
+        world(&temp.path().join("world"), "launch", &sets);
+        let repository = Fake::new(vec![("world.toml", "key = \"empyrean-world\"\n")]);
+        repository.release("v0.3.0");
+        Self {
+            temp,
+            published: Published(RefCell::new(manifest("v0.3.0", "d1"))),
+            repository,
+            newest: Newest::default(),
+            ran: RefCell::default(),
+            told: RefCell::default(),
+            fails: Cell::default(),
+            stopped: Cell::default(),
+        }
+    }
+
+    fn dir(&self) -> PathBuf {
+        self.temp.path().join("world")
+    }
+
+    fn here(&self) -> Here {
+        Here {
+            library: self.temp.path().join("library"),
+            ..Here::default()
+        }
+    }
+
+    /// Its characters.
+    fn played(&self) {
+        std::fs::write(self.dir().join("shard.db"), b"the characters").unwrap();
+    }
+
+    fn import(&self, args: &[OsString], line: &mut dyn FnMut(&str)) -> Result<(), String> {
+        let args = args.iter().map(|a| a.to_string_lossy().replace('\\', "/"));
+        let args: Vec<String> = args.collect();
+        self.ran.borrow_mut().push(args.clone());
+        line(r#"{"step":"downloading","what":"a capture","done":5,"total":20}"#);
+        line("a line for a person");
+        if let Some(why) = self.fails.get() {
+            return Err(why.into());
+        }
+        let dir = self.dir();
+        if dir.join("shard.db").is_file() {
+            line(r#"{"step":"backing-up"}"#);
+            std::fs::create_dir_all(dir.join("backups")).unwrap();
+            std::fs::copy(dir.join("shard.db"), dir.join("backups/shard.db")).unwrap();
+        }
+        line(r#"{"step":"building"}"#);
+        let month = &args[2];
+        let folder = dir.join("months").join(month);
+        std::fs::create_dir_all(folder.join("overlay")).unwrap();
+        std::fs::write(folder.join("world.pack"), month).unwrap();
+        std::fs::write(
+            folder.join("month.json"),
+            serde_json::json!({ "layer": month, "portal": 2112, "cell": 1593 }).to_string(),
+        )
+        .unwrap();
+        let mut doc: toml_edit::DocumentMut = config(&dir).parse().unwrap();
+        doc["server"]["world_pack_path"] = toml_edit::value(format!("months/{month}/world.pack"));
+        let overlay = format!("months/{month}/overlay");
+        doc["dat_overlay"]["path"] = toml_edit::value(overlay);
+        std::fs::write(dir.join("empyrean.toml"), doc.to_string()).unwrap();
+        Ok(())
+    }
+
+    fn host(&self, month: &str) -> Result<String, String> {
+        let by = Means {
+            here: self.here(),
+            catalogue: backend::catalogue(),
+            newest: &self.newest,
+            releases: &self.published,
+            remote: &self.repository,
+            data_set: &|set| panic!("{} is in the Library", set.id),
+            import: &|args, line| self.import(args, line),
+            tell: &|step| self.told.borrow_mut().push(step),
+            stopped: &|| self.stopped.get(),
+        };
+        host(&self.dir(), month, &by)
+    }
+
+    /// The value of the option `name` in the last run of the import tool.
+    fn option(&self, name: &str) -> String {
+        let ran = self.ran.borrow();
+        let args = ran.last().unwrap();
+        let at = args.iter().position(|a| a == name).unwrap();
+        args[at + 1].clone()
+    }
+
+    fn moves(&self) -> Moves {
+        moves(&self.dir(), &parsed()).unwrap()
+    }
+}
+
+#[test]
+fn every_month_is_listed_oldest_first_with_its_era_and_whether_it_is_written() {
+    let months = Months::of(&parsed());
+    assert_eq!(months.release, "v0.3.0");
+    let listed: Vec<_> = months
+        .months
+        .iter()
+        .map(|m| (m.id.as_str(), m.era.as_str(), m.written))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("base", "launch", true),
+            (JUNE, "launch", true),
+            (JULY, "launch", true),
+            (AUGUST, "launch", false),
+            ("2005-02-infiltration", "infiltration", true),
+            (APRIL_2005, "infiltration", true),
+            ("2014-05-may-patch", "eor", true),
+        ]
+    );
+}
+
+#[test]
+fn a_month_is_called_by_its_date_until_its_release_names_it() {
+    assert_eq!(called(JUNE), "June 2001");
+    assert_eq!(called("base"), "Launch");
+    assert_eq!(called("something-else"), "something-else");
+    let months = Months::of(&parsed()).months;
+    assert_eq!(months[1].title.as_deref(), Some("Chains of Command"));
+    assert_eq!(months[1].date.as_deref(), Some("2001-06-19"));
+    assert_eq!(months[1].name(), "Chains of Command (June 2001)");
+    assert_eq!(months[2].title, None);
+    assert_eq!(months[2].name(), "July 2001");
+}
+
+#[test]
+fn a_month_says_what_it_needs_downloaded_until_it_is_here() {
+    let stage = Stage::new();
+    let catalogue = backend::catalogue();
+    let empty = Here {
+        library: stage.temp.path().join("empty"),
+        ..Here::default()
+    };
+    let kinds = |n: &Needs| n.downloads.iter().map(|d| d.kind).collect::<Vec<_>>();
+    let need = |here: &Here, month| needs(here, catalogue, &parsed(), month, true, None);
+    let june = need(&empty, JUNE).unwrap();
+    assert_eq!(kinds(&june), ["data-files", "months", "capture"]);
+    let known: u64 = june.downloads.iter().filter_map(|d| d.bytes).sum();
+    assert_eq!(june.bytes, known);
+    assert!(june.bytes > REPOSITORY_BYTES.0 && june.disk > june.bytes);
+    // What is here isn't downloaded again.
+    let with_files = need(&stage.here(), JUNE).unwrap();
+    assert_eq!(kinds(&with_files), ["months", "capture"]);
+    let named = Here {
+        repository: Some(stage.temp.path().join("a copy")),
+        ..stage.here()
+    };
+    assert_eq!(kinds(&need(&named, JUNE).unwrap()), ["capture"]);
+    assert!(need(&empty, AUGUST).unwrap_err().contains("August 2001"));
+    assert!(need(&empty, "2030-01-no-such-month").is_err());
+}
+
+#[test]
+fn a_month_from_2005_on_needs_aces_world_database_once() {
+    let stage = Stage::new();
+    let databases = stage.temp.path().join("databases");
+    std::fs::create_dir_all(&databases).unwrap();
+    let here = Here {
+        databases: Some(databases.clone()),
+        ..stage.here()
+    };
+    let wanted = |month: &str| {
+        let need = needs(&here, backend::catalogue(), &parsed(), month, false, None).unwrap();
+        need.downloads
+            .iter()
+            .filter(|d| d.kind == "database")
+            .count()
+    };
+    assert_eq!(wanted(JUNE), 0);
+    assert_eq!(wanted(APRIL_2005), 1);
+    assert_eq!(wanted("2014-05-may-patch"), 2);
+    std::fs::write(databases.join("ACE-World-16PY-db-v0.8.8.sql"), "").unwrap();
+    assert_eq!(wanted(APRIL_2005), 0);
+    assert_eq!(wanted("2014-05-may-patch"), 1);
+}
+
+/// The month a release packs whole is a new world's as Get world database gets it: its pack, not
+/// the repository. A world moved to it is made it from the repository, as any other month is.
+#[test]
+fn a_new_world_on_an_eras_own_month_needs_its_built_world_alone() {
+    let stage = Stage::new();
+    let kinds = |new| {
+        let need = needs(
+            &stage.here(),
+            backend::catalogue(),
+            &parsed(),
+            "base",
+            new,
+            None,
+        );
+        let need = need.unwrap();
+        need.downloads.iter().map(|d| d.kind).collect::<Vec<_>>()
+    };
+    assert_eq!(kinds(true), ["world", "capture"]);
+    assert_eq!(kinds(false), ["months", "capture"]);
+    let manifest = parsed();
+    let own = |id: &str| own_line(manifest.layer(id).unwrap()).map(|l| l.era);
+    assert_eq!(own("base"), Some("launch"));
+    assert_eq!(own("2005-02-infiltration"), Some("infiltration"));
+    assert_eq!(own("2014-05-may-patch"), Some("eor"));
+    assert_eq!(own(JUNE), None);
+}
+
+#[test]
+fn a_new_world_is_put_on_a_month_between_the_eras_own() {
+    let stage = Stage::new();
+    let said = stage.host(JUNE).unwrap();
+    assert_eq!(said, "This world plays Chains of Command (June 2001).");
+    let library = stage.temp.path().join("library");
+    let repository = library.join("worlds/empyrean-world/world.toml");
+    assert!(
+        repository.is_file(),
+        "the repository is kept in the Library"
+    );
+    let path = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    assert_eq!(
+        stage.ran.borrow()[0],
+        [
+            "world",
+            "host",
+            JUNE,
+            "--world",
+            &path(&repository),
+            "--out",
+            &path(&stage.dir()),
+            "--serves",
+            "none",
+            "--dats",
+            &path(&library.join("infiltration")),
+            "--keep",
+            &path(&library),
+            "--progress",
+        ]
+    );
+    let record = host_world::record(&stage.dir());
+    assert_eq!(record.month.as_deref(), Some(JUNE));
+    let served = record.served.unwrap();
+    assert_eq!(
+        (served.layer.as_str(), served.release.as_str()),
+        (JUNE, "v0.3.0")
+    );
+    let plays = host_config::plays(&config(&stage.dir()), &stage.dir());
+    assert_eq!(plays.database, "era");
+    assert!(plays.month_files && !plays.data_set);
+    assert!(host_publication::prepared(&stage.dir()));
+    assert!(host_publication::selected(&stage.dir()).unwrap().is_none());
+    // Each step is told as it comes, a download with its bytes.
+    let told = stage.told.borrow();
+    let steps: Vec<_> = told.iter().map(|s| s.step.as_str()).collect();
+    assert_eq!(steps.first(), Some(&"looking"));
+    assert_eq!(steps.last(), Some(&"building"));
+    assert!(told.contains(&Step::downloading("a capture", 5, Some(20))));
+    assert!(told
+        .iter()
+        .any(|s| s.what.as_deref() == Some("the game, month by month") && s.done > Some(0)));
+}
+
+#[test]
+fn a_world_moves_on_with_its_characters_from_the_month_it_served() {
+    let stage = Stage::new();
+    stage.host(JUNE).unwrap();
+    stage.played();
+    let moves = stage.moves();
+    assert_eq!(moves.on.map(|m| m.id).as_deref(), Some(JUNE));
+    assert_eq!(
+        ids(&moves.to),
+        [
+            JULY,
+            "2005-02-infiltration",
+            APRIL_2005,
+            "2014-05-may-patch"
+        ],
+        "the later months that are written"
+    );
+    let said = stage.host(JULY).unwrap();
+    assert!(said.starts_with("This world plays July 2001."), "{said}");
+    assert!(said.contains("backups"), "{said}");
+    assert_eq!(
+        stage.option("--serves"),
+        JUNE,
+        "whose files' key is carried on"
+    );
+    let shard = |at: &str| std::fs::read(stage.dir().join(at)).unwrap();
+    assert_eq!(shard("shard.db"), b"the characters");
+    assert_eq!(shard("backups/shard.db"), b"the characters");
+    let record = host_world::record(&stage.dir());
+    assert_eq!(record.month.as_deref(), Some(JULY));
+    assert_eq!(record.served.unwrap().layer, JULY);
+}
+
+#[test]
+fn a_world_never_goes_back_once_it_has_characters() {
+    let stage = Stage::new();
+    stage.host(JULY).unwrap();
+    assert!(
+        ids(&stage.moves().to).contains(&JUNE),
+        "nobody has played yet"
+    );
+    stage.host(JUNE).unwrap();
+    stage.host(JULY).unwrap();
+    stage.played();
+    let before = config(&stage.dir());
+    let runs = stage.ran.borrow().len();
+    let why = stage.host(JUNE).unwrap_err();
+    assert_eq!(
+        why,
+        "This world has characters who have played July 2001, and they can't go back to Chains of Command (June 2001). Make another world for it."
+    );
+    assert_eq!(stage.ran.borrow().len(), runs, "nothing was made");
+    assert_eq!(config(&stage.dir()), before);
+    assert_eq!(
+        host_world::record(&stage.dir()).month.as_deref(),
+        Some(JULY)
+    );
+    assert!(!ids(&stage.moves().to).contains(&JUNE));
+}
+
+/// What today's launcher saved: no month in the world's record, its database its era's own.
+#[test]
+fn a_world_saved_before_there_were_months_plays_on_and_can_move() {
+    let stage = Stage::new();
+    let dir = stage.dir();
+    std::fs::write(dir.join("world.pack.launch"), b"launch").unwrap();
+    std::fs::write(
+        dir.join("world-release.json"),
+        r#"{"served":{"world":"empyrean-world","release":"v0.2.0","layer":"base",
+            "dataset_id":"d0","digest":"d0","version":"0.2.0"},"notes":"- Launch.","checked":5}"#,
+    )
+    .unwrap();
+    stage.played();
+    assert_eq!(host_runtime::read_definition(&dir).unwrap().id, "host-test");
+    let view = host_world::view(&dir).unwrap();
+    assert_eq!(view.layer.as_deref(), Some("base"));
+    assert_eq!(view.month, None, "it follows its era's own world");
+    assert!(host_publication::prepared(&dir));
+    assert_eq!(host_config::plays(&config(&dir), &dir).database, "era");
+    let record = host_world::record(&dir);
+    host_world::save(&dir, &record).unwrap();
+    let saved = std::fs::read_to_string(dir.join("world-release.json")).unwrap();
+    assert!(!saved.contains("\"month\""), "{saved}");
+    let moves = stage.moves();
+    assert_eq!(moves.on.map(|m| m.id).as_deref(), Some("base"));
+    assert_eq!(ids(&moves.to)[..2], [JUNE, JULY]);
+    stage.host(JUNE).unwrap();
+    assert_eq!(stage.option("--serves"), "base");
+}
+
+/// A world on ACE's own world database for its era has no record of a release: it is its era's
+/// own month.
+#[test]
+fn a_world_on_aces_world_database_moves_on_from_its_eras_month() {
+    let stage = Stage::new();
+    let dir = stage.dir();
+    world(
+        &dir,
+        "infiltration",
+        &stage.here().library.join("infiltration"),
+    );
+    std::fs::write(dir.join("world.pack.infiltration"), b"ACE's").unwrap();
+    stage.played();
+    assert_eq!(ids(&stage.moves().to), [APRIL_2005, "2014-05-may-patch"]);
+    stage.host(APRIL_2005).unwrap();
+    assert_eq!(stage.option("--serves"), "2005-02-infiltration");
+}
+
+#[test]
+fn a_new_dereth_world_has_no_other_months() {
+    let stage = Stage::new();
+    world(&stage.dir(), "newdereth", &stage.here().library);
+    let moves = stage.moves();
+    assert!(moves.to.is_empty());
+    assert!(moves.why.unwrap().contains("New Dereth"));
+    assert!(stage.host(JUNE).is_err());
+    assert!(stage.ran.borrow().is_empty());
+}
+
+#[test]
+fn a_running_world_is_not_moved() {
+    let stage = Stage::new();
+    let running = std::fs::File::create(stage.dir().join("run.lock")).unwrap();
+    running.lock().unwrap();
+    assert_eq!(
+        stage.host(JUNE).unwrap_err(),
+        "Stop the world before changing its month."
+    );
+    assert!(stage.ran.borrow().is_empty());
+}
+
+#[test]
+fn a_month_that_cant_be_made_leaves_the_world_on_the_one_it_plays() {
+    let stage = Stage::new();
+    stage.host(JUNE).unwrap();
+    stage.played();
+    let (text, record) = (config(&stage.dir()), host_world::record(&stage.dir()));
+    stage.fails.set(Some("Two houses would move."));
+    assert_eq!(stage.host(JULY).unwrap_err(), "Two houses would move.");
+    assert_eq!(config(&stage.dir()), text);
+    assert_eq!(host_world::record(&stage.dir()), record);
+    // Stopped before the import tool runs, it doesn't.
+    stage.fails.set(None);
+    stage.stopped.set(true);
+    let runs = stage.ran.borrow().len();
+    assert_eq!(stage.host(JULY).unwrap_err(), STOPPED);
+    assert_eq!(stage.ran.borrow().len(), runs);
+}
+
+/// The repository is got once and kept; a newer release brings it up to date.
+#[test]
+fn the_repository_is_downloaded_again_only_for_a_newer_release() {
+    let stage = Stage::new();
+    let downloads = || {
+        let told = stage.told.borrow();
+        let is = |s: &&Step| {
+            s.what.as_deref() == Some("the game, month by month") && s.step == "unpacking"
+        };
+        told.iter().any(|s| is(&s))
+    };
+    stage.host(JUNE).unwrap();
+    assert!(downloads());
+    stage.told.borrow_mut().clear();
+    stage.host(JULY).unwrap();
+    assert!(!downloads(), "it is here");
+    stage
+        .repository
+        .commit(vec![("world.toml", "key = \"empyrean-world\"\nnew = 1\n")]);
+    stage.repository.release("v0.4.0");
+    *stage.published.0.borrow_mut() = manifest("v0.4.0", "d1b");
+    stage.host(JUNE).unwrap();
+    let kept = stage.here().library.join("worlds/empyrean-world");
+    assert!(std::fs::read_to_string(kept.join("world.toml"))
+        .unwrap()
+        .contains("new = 1"));
+    let served = host_world::record(&stage.dir()).served.unwrap();
+    assert_eq!(served.release, "v0.4.0");
+}
+
+/// A person's own files where the repository goes, or their changes to it, are never replaced or
+/// deleted: the month isn't made, and they are told of the folder.
+#[test]
+fn a_persons_own_files_in_the_repositorys_folder_are_left_alone() {
+    let stage = Stage::new();
+    let kept = stage.here().library.join("worlds/empyrean-world");
+    let toml = kept.join("world.toml");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(&toml, "my own").unwrap();
+    let why = stage.host(JUNE).unwrap_err();
+    assert!(why.contains("was not downloaded by the launcher"), "{why}");
+    assert_eq!(std::fs::read_to_string(&toml).unwrap(), "my own");
+
+    std::fs::remove_dir_all(&kept).unwrap();
+    stage.host(JUNE).unwrap();
+    std::fs::write(&toml, "my change").unwrap();
+    stage
+        .repository
+        .commit(vec![("world.toml", "key = \"empyrean-world\"\nnew = 1\n")]);
+    stage.repository.release("v0.4.0");
+    *stage.published.0.borrow_mut() = manifest("v0.4.0", "d1b");
+    let why = stage.host(JULY).unwrap_err();
+    assert!(why.contains("has changed files in it"), "{why}");
+    assert_eq!(std::fs::read_to_string(&toml).unwrap(), "my change");
+    let served = host_world::record(&stage.dir()).served.unwrap();
+    assert_eq!(served.release, "v0.3.0", "it plays the month it did");
+}
+
+/// Downloads and builds nothing.
+struct NoFetch;
+
+impl host_world::Fetcher for NoFetch {
+    fn pack(&self, _: &Line, _: &Served, _: &Path) -> Result<(), String> {
+        panic!("a month is never downloaded by itself")
+    }
+    fn build(&self, _: &Line, _: &Served, _: &Path) -> Result<(), String> {
+        panic!("a month is never built by itself")
+    }
+}
+
+#[test]
+fn a_release_that_changes_a_worlds_month_is_offered_and_never_put_in_by_itself() {
+    let stage = Stage::new();
+    stage.host(JUNE).unwrap();
+    let check = |at| {
+        let dir = stage.dir();
+        host_world::check(&dir, &stage.published, &NoFetch, true, None, at).unwrap();
+        host_world::view(&dir).unwrap()
+    };
+    // A release that changed other months alone says nothing.
+    *stage.published.0.borrow_mut() = manifest("v0.4.0", "d1");
+    let view = check(1);
+    assert_eq!(view.offered, None);
+    assert_eq!(view.name, "June 2001");
+    let said = view.message.unwrap();
+    assert!(said.starts_with("June 2001 v0."), "{said}");
+    *stage.published.0.borrow_mut() = manifest("v0.5.0", "d1b");
+    let view = check(2);
+    assert_eq!(view.offered.as_deref(), Some("v0.5.0"));
+    assert_eq!(view.layer.as_deref(), Some(JUNE));
+    assert_eq!(host_world::pending_release(&stage.dir()), None);
+    // Taking it makes the month again.
+    stage.repository.release("v0.5.0");
+    stage.played();
+    stage.host(JUNE).unwrap();
+    assert_eq!(stage.option("--serves"), JUNE);
+    assert_eq!(check(3).offered, None);
+}
+
+#[test]
+fn a_worlds_settings_never_take_its_characters_back_to_an_earlier_era() {
+    let stage = Stage::new();
+    let dir = stage.dir();
+    world(&dir, "infiltration", &stage.here().library);
+    let text = config(&dir);
+    may_change_era(&dir, &text, "launch").unwrap();
+    stage.played();
+    may_change_era(&dir, &text, "infiltration").unwrap();
+    may_change_era(&dir, &text, "eor").unwrap();
+    let why = may_change_era(&dir, &text, "launch").unwrap_err();
+    assert!(
+        why.contains("Infiltration") && why.contains("Launch"),
+        "{why}"
+    );
+    // Set to a later era whose world it never got, it goes back to the one it played.
+    std::fs::write(dir.join("world.pack.infiltration"), "ACE's").unwrap();
+    world(&dir, "eor", &stage.here().library);
+    let text = config(&dir);
+    may_change_era(&dir, &text, "infiltration").unwrap();
+    assert!(may_change_era(&dir, &text, "launch").is_err());
+    assert_eq!(serves(&dir, &text).as_deref(), Some("2005-02-infiltration"));
+}
+
+#[test]
+fn a_world_on_a_month_keeps_its_era_and_its_base_files_in_its_settings() {
+    let stage = Stage::new();
+    stage.host(JUNE).unwrap();
+    let dir = stage.dir();
+    let text = config(&dir);
+    let settings = Settings::from_config(&text).unwrap();
+    assert!(may_change_era(&dir, &text, "infiltration").is_err());
+    let other = stage.temp.path().join("other");
+    write_dat_set(&other, dereth_launch::Iterations::END_OF_RETAIL);
+    let to = |dats: &Path| Settings {
+        name: "Renamed".into(),
+        dats: dats.to_path_buf(),
+        ..settings.clone()
+    };
+    assert!(host_config::save_over(&text, &dir, &to(&other)).is_err());
+    let same = stage.temp.path().join("same");
+    write_classic_set(&same, 2112, 1593);
+    let saved = host_config::save_over(&text, &dir, &to(&same)).unwrap();
+    let plays = host_config::plays(&saved, &dir);
+    assert!(plays.month_files, "{saved}");
+    // Starting it leaves the month's files where they are.
+    assert_eq!(
+        host_config::with_data_set(&saved, &dir, None).unwrap(),
+        saved
+    );
+}
+
+#[test]
+fn only_the_import_tools_steps_are_read_from_what_it_prints() {
+    let said = Step::said(r#"{"step":"downloading","what":"a capture","done":3,"total":null}"#);
+    assert_eq!(said, Some(Step::downloading("a capture", 3, None)));
+    assert_eq!(
+        Step::said(r#"{"step":"checking"}"#),
+        Some(Step::named("checking"))
+    );
+    assert_eq!(Step::said("June 2001 is ready."), None);
+    assert_eq!(Step::said(r#"{"month":"base"}"#), None);
+}
+
+/// Not a test: the program [`stopping_a_making_ends_its_program`] stops.
+#[test]
+#[ignore = "runs until it is ended: another test runs it"]
+fn runs_until_it_is_ended() {
+    println!("started");
+    loop {
+        std::thread::park();
+    }
+}
+
+#[test]
+fn stopping_a_making_ends_its_program() {
+    let stop = Stop::default();
+    let args = [
+        "--exact",
+        "host_months::tests::runs_until_it_is_ended",
+        "--ignored",
+        "--nocapture",
+    ]
+    .map(OsString::from);
+    let program = std::env::current_exe().unwrap();
+    let ended = stop.run(&program, &args, &std::env::temp_dir(), &mut |line| {
+        if line.contains("started") {
+            stop.stop();
+        }
+    });
+    assert_eq!(ended.unwrap_err(), STOPPED);
+}

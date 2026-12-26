@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead as _, BufReader, Write as _};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use dereth_dat::container::{CELL_DATFILE, PORTAL_DATFILE};
 use dereth_dat::overlay::OverlayDir;
@@ -131,11 +131,15 @@ impl Fixture {
     }
 
     fn host(&self, month: &str) -> Result<String, String> {
+        self.host_telling(month, &Steps::default())
+    }
+
+    fn host_telling(&self, month: &str, steps: &Steps) -> Result<String, String> {
         let o = Options {
             month: month.into(),
             ..self.options.clone()
         };
-        let said = host(&o, &self.places, &Catalogue::built_in(), &NoArchive);
+        let said = host(&o, &self.places, &Catalogue::built_in(), &NoArchive, steps);
         said.map_err(|e| match e {
             Stop::NewNames(why) | Stop::Why(why) => why,
         })
@@ -155,7 +159,8 @@ impl Fixture {
     }
 
     fn record(&self) -> Record {
-        folder::read(&self.options.out).unwrap().unwrap().record
+        let hosted = folder::read(&self.options.out, None).unwrap().unwrap();
+        hosted.record.unwrap()
     }
 
     /// A shard, as the folder's server makes one, changed by `sql`.
@@ -192,6 +197,17 @@ impl Fixture {
             .collect();
         (read, over.own_iterations().len())
     }
+}
+
+/// Steps for a program, and what it is told.
+fn told() -> (Steps, Arc<Mutex<Vec<serde_json::Value>>>) {
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let to = Arc::clone(&said);
+    let line = move |line: &str| {
+        let line = serde_json::from_str(line).unwrap();
+        to.lock().unwrap().push(line);
+    };
+    (Steps::to(line), said)
 }
 
 fn month(id: &str, title: &str, date: &str) -> Month {
@@ -472,7 +488,21 @@ fn a_capture_that_is_not_here_is_downloaded_once_and_the_month_is_hosted() {
     let list = Catalogue::parse(&list.to_string()).unwrap();
     f.places.offline = false;
     f.options.month = FIRST.into();
-    host(&f.options, &f.places, &list, &net).unwrap();
+    let (steps, said) = told();
+    host(&f.options, &f.places, &list, &net, &steps).unwrap();
+    // A program is told the download as it comes in, by its bytes, and what comes after it.
+    let said = said.lock().unwrap().clone();
+    let [downloads @ .., whole, unpacking, building] = said.as_slice() else {
+        panic!("{said:?}");
+    };
+    assert!(downloads.iter().all(|d| d["step"] == "downloading"));
+    assert_eq!(unpacking["step"], "unpacking");
+    assert_eq!(unpacking["what"], whole["what"]);
+    assert_eq!(building, &serde_json::json!({ "step": "building" }));
+    assert_eq!(whole["step"], "downloading");
+    assert!(whole["what"].as_str().unwrap().starts_with("the capture "));
+    assert_eq!(whole["done"], whole["total"]);
+    assert!(whole["total"].as_u64() > Some(0), "{whole}");
     assert_eq!(*net.asked.lock().unwrap(), 1);
     assert_eq!(f.served("pair").0[&ICON], "winter");
     let kept = f
@@ -485,7 +515,7 @@ fn a_capture_that_is_not_here_is_downloaded_once_and_the_month_is_hosted() {
 
     // The next time it is here.
     f.options.out = f.dir.0.join("again");
-    host(&f.options, &f.places, &list, &NoArchive).unwrap();
+    host(&f.options, &f.places, &list, &NoArchive, &Steps::default()).unwrap();
 }
 
 /// An address the test answers for: a status, and a body sent a piece at a time.
@@ -600,7 +630,14 @@ fn a_month_is_hosted_without_a_picture_that_cannot_be_got() {
         ("here", OneFile::new(200, b"a picture")),
     ] {
         f.options.out = root.join(out);
-        host(&f.options, &f.places, &Catalogue::built_in(), &net).unwrap();
+        host(
+            &f.options,
+            &f.places,
+            &Catalogue::built_in(),
+            &net,
+            &Steps::default(),
+        )
+        .unwrap();
         assert_eq!(*net.asked.lock().unwrap(), ["https://a.example/a.jpg"]);
         let shown = &f.served("pair").0[&ICON];
         assert!(
@@ -610,7 +647,14 @@ fn a_month_is_hosted_without_a_picture_that_cannot_be_got() {
     }
     // Kept now, so the next setup asks for nothing.
     f.options.out = root.join("again");
-    host(&f.options, &f.places, &Catalogue::built_in(), &NoArchive).unwrap();
+    host(
+        &f.options,
+        &f.places,
+        &Catalogue::built_in(),
+        &NoArchive,
+        &Steps::default(),
+    )
+    .unwrap();
 }
 
 /// A server that sends every request on to `to`, over a connection that is never made.
@@ -770,13 +814,14 @@ fn folders_named_from_where_a_person_stands_are_known_from_anywhere() {
         let mut places = Places::default();
         asked(&args, &mut places).map(|a| (a, places))
     };
-    let (Asked::Host(o), places) = ask("2003-06 --out hosted --dats old --dats dats").unwrap()
-    else {
+    let line = "2003-06 --out hosted --dats old --dats dats --keep library";
+    let (Asked::Host(o), places) = ask(line).unwrap() else {
         panic!("asked for the list")
     };
     let here = std::env::current_dir().unwrap();
     assert_eq!((o.month.as_str(), o.out), ("2003-06", here.join("hosted")));
     assert_eq!(places.dats, [here.join("old"), here.join("dats")]);
+    assert_eq!(places.fetched, here.join("library"));
     assert_eq!(o.world, Path::new("world.toml"));
     assert!(matches!(ask("--list"), Ok((Asked::List(_), _))));
     for wrong in [
@@ -964,6 +1009,94 @@ fn characters_never_go_back_to_an_earlier_month() {
     assert!(why.contains("can't go back"), "{why}");
     assert_eq!(fs::read_to_string(f.out(CONFIG)).unwrap(), before);
     assert!(!f.out(BACKUPS).exists());
+}
+
+/// A folder as the launcher keeps a world in: its own files, a configuration naming the world's
+/// pack, its data files and the pair by their folders, and no `month.json`. It plays `base`, its
+/// data files built elsewhere under the key `restore one`.
+fn kept_by_another(f: &Fixture) -> String {
+    let elsewhere = Fixture {
+        options: Options {
+            out: f.dir.0.join("made"),
+            ..f.options.clone()
+        },
+        places: f.places.clone(),
+        dir: Scratch(f.dir.0.join("nothing")),
+    };
+    elsewhere.host("base").unwrap();
+    fs::create_dir_all(&f.options.out).unwrap();
+    let made = elsewhere.out("months/base");
+    fs::copy(made.join("world.pack"), f.out("world.pack.launch")).unwrap();
+    let library = f.dir.0.join("library");
+    fs::rename(made.join("overlay"), &library).unwrap();
+    let key = elsewhere.record().world_key;
+    let text = format!(
+        "# Mine.\n[server]\nworld_name = \"Mine\"\ndat_files_directory = '{}'\n\
+         world_pack_path = \"world.pack.launch\"\ninteractive_console = true\n\n\
+         [dat_overlay]\npath = '{}'\n\n[era]\nprofile = \"launch\"\n",
+        f.dir.0.join("dats/pair").display(),
+        library.display(),
+    );
+    fs::write(f.out(CONFIG), text).unwrap();
+    fs::write(f.out("host.json"), "{}").unwrap();
+    key
+}
+
+#[test]
+fn a_world_another_program_keeps_moves_on_by_the_same_rules() {
+    let mut f = Fixture::new("kept");
+    let key = kept_by_another(&f);
+    f.played("CREATE TABLE marker (a); INSERT INTO marker VALUES (1);");
+    assert!(f.host(FIRST).unwrap_err().contains("something else"));
+    f.options.serves = Some("base".into());
+    let (steps, said) = told();
+    f.host_telling(FIRST, &steps).unwrap();
+    let said: Vec<String> = said.lock().unwrap().iter().map(|l| l.to_string()).collect();
+    let steps = ["backing-up", "building", "checking"];
+    assert_eq!(said, steps.map(|s| format!("{{\"step\":\"{s}\"}}")));
+    // The same key and one revision more, so a returning player is sent what changed.
+    assert_eq!(f.record().world_key, key);
+    let (icons, revisions) = f.served("pair");
+    assert_eq!((icons[&ICON].as_str(), revisions), ("winter", 2));
+    let backups = f.names(BACKUPS);
+    assert_eq!(backups.len(), 1);
+    assert_eq!(markers(&f.out(BACKUPS).join(&backups[0])), 1);
+    assert_eq!(markers(&f.out("shard.db")), 1);
+    let text = fs::read_to_string(f.out(CONFIG)).unwrap();
+    assert!(text.starts_with("# Mine.") && text.contains("interactive_console = true"));
+    assert_eq!(f.config().server.world_name, "Mine");
+    assert!(
+        !f.names("").contains(&README.to_owned()),
+        "{:?}",
+        f.names("")
+    );
+    assert!(f.out("host.json").is_file() && f.out("world.pack.launch").is_file());
+
+    // The month says itself what it is from then on, whatever is said of it.
+    let why = f.host("base").unwrap_err();
+    assert!(why.contains("can't go back to base"), "{why}");
+    assert_eq!(fs::read_to_string(f.out(CONFIG)).unwrap(), text);
+}
+
+#[test]
+fn a_world_another_program_keeps_that_served_nothing_takes_any_month() {
+    let mut f = Fixture::new("kept-new");
+    kept_by_another(&f);
+    let text = fs::read_to_string(f.out(CONFIG)).unwrap();
+    let without = text.split("[dat_overlay]").next().unwrap();
+    fs::write(f.out(CONFIG), without).unwrap();
+    f.options.serves = Some(folder::NOTHING.into());
+    f.host(FIRST).unwrap();
+    assert_eq!(f.record().layer, FIRST);
+    assert_eq!(f.config().server.world_name, "Mine");
+    assert_eq!(f.served("pair").0[&ICON], "winter");
+    assert!(!f.out(BACKUPS).exists());
+
+    // One with characters has served something.
+    fs::write(f.out(CONFIG), without).unwrap();
+    f.played("");
+    let why = f.host(FIRST).unwrap_err();
+    assert!(why.contains("--serves"), "{why}");
 }
 
 #[test]

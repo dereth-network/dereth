@@ -11,6 +11,10 @@
 //! making.lock                   held by the command that is making a month here
 //! ```
 //!
+//! A folder another program keeps a world in (the launcher's, `--serves`) has more in it, which is
+//! left alone, no README, and until its first move the world and its data files wherever its
+//! configuration names them.
+//!
 //! `empyrean.toml` alone says which month is served, and it is replaced in one step once
 //! everything else is in place. Until then the folder still serves the month it did, and a making
 //! that is stopped there leaves nothing the next one minds.
@@ -21,6 +25,7 @@ use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use dereth_dat::overlay::OverlayDir;
 use dereth_primitives::era::EraFeatureBits;
 use empyrean_common::config_paths::PathBase;
 use empyrean_common::era::{EraFeatures, EraId};
@@ -30,7 +35,8 @@ use empyrean_common::toml_config;
 use serde::{Deserialize, Serialize};
 use toml_edit::{value, DocumentMut, Item, Table};
 
-use super::months::Month;
+use super::files;
+use super::months::{Month, Pair};
 use crate::world::stage::{OVERLAY, PACK, UNFINISHED};
 
 /// The server's configuration, by the name it looks for.
@@ -58,6 +64,9 @@ pub(super) const README: &str = "README.txt";
 /// Where a new folder's server listens: this computer alone.
 const LISTEN: ([u8; 4], u16) = ([127, 0, 0, 1], 9000);
 
+/// What `--serves` says of a world that has served nothing yet.
+pub(super) const NOTHING: &str = "none";
+
 /// What the month in a folder is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Record {
@@ -65,7 +74,8 @@ pub(super) struct Record {
     pub(super) layer: String,
     pub(super) title: String,
     /// The world's key in its overlays, by which a returning player's client knows the files it
-    /// has. A base pair's months all carry one key.
+    /// has. A base pair's months all carry one key. Empty for a world with no overlay that this
+    /// command didn't make.
     pub(super) world_key: String,
     /// The base pair, by its files' iterations.
     pub(super) portal: u32,
@@ -80,17 +90,23 @@ pub(super) struct Record {
 pub(super) struct Hosted {
     /// The text of its `empyrean.toml`.
     pub(super) text: String,
-    pub(super) record: Record,
+    /// What it serves; `None` for a world another program made that has served nothing yet.
+    pub(super) record: Option<Record>,
     /// The month's folder.
     pub(super) month: PathBuf,
+    /// The overlay it serves; `None` for a month whose files are the base pair as it is.
+    pub(super) overlay: Option<PathBuf>,
     /// Its characters' database, once a server has made it.
     pub(super) shard: Option<PathBuf>,
 }
 
 impl Hosted {
-    /// The overlay it serves; `None` for a month whose files are the base pair as it is.
-    pub(super) fn overlay(&self) -> Option<PathBuf> {
-        Some(self.month.join(OVERLAY)).filter(|d| d.is_dir())
+    /// The base pair its data files are, or lie over.
+    pub(super) fn pair(&self) -> Option<Pair> {
+        self.record.as_ref().map(|r| Pair {
+            portal: r.portal,
+            cell: r.cell,
+        })
     }
 }
 
@@ -101,11 +117,13 @@ pub(super) fn parse(text: &str) -> Result<MasterConfiguration, String> {
         .map_err(|e| format!("{CONFIG}: {e}"))
 }
 
-/// What the folder `out` hosts: `None` for a new or an empty one.
+/// What the folder `out` hosts: `None` for a new or an empty one. `serves` is what another program
+/// says of a world it keeps there: the layer it serves, or [`NOTHING`]. It goes for a month this
+/// command didn't make; one it did says so itself.
 ///
 /// # Errors
-/// A folder holding anything else.
-pub(super) fn read(out: &Path) -> Result<Option<Hosted>, String> {
+/// A folder holding anything else, or one that has served nothing and has characters.
+pub(super) fn read(out: &Path, serves: Option<&str>) -> Result<Option<Hosted>, String> {
     let there: Vec<_> = match std::fs::read_dir(out) {
         Ok(d) => d.flatten().map(|e| e.file_name()).collect(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
@@ -134,15 +152,50 @@ pub(super) fn read(out: &Path) -> Result<Option<Hosted>, String> {
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(not_ours)?;
-    let record = std::fs::read_to_string(month.join(RECORD)).map_err(|_| not_ours())?;
-    let record = serde_json::from_str(&record)
-        .map_err(|e| format!("{}: {e}", month.join(RECORD).display()))?;
-    let shard = base.resolve(&parsed.database.shard_db_path);
+    let shard = Some(base.resolve(&parsed.database.shard_db_path)).filter(|s| s.is_file());
+    let own = std::fs::read_to_string(month.join(RECORD)).ok();
+    let (record, overlay) = match (own, serves) {
+        (Some(own), _) => {
+            let record = serde_json::from_str(&own)
+                .map_err(|e| format!("{}: {e}", month.join(RECORD).display()))?;
+            let overlay = month.join(OVERLAY);
+            (Some(record), overlay.is_dir().then_some(overlay))
+        }
+        (None, None) => return Err(not_ours()),
+        (None, Some(NOTHING)) if shard.is_some() => {
+            return Err(format!(
+                "{} has characters. Say which month it serves with --serves.",
+                out.display()
+            ))
+        }
+        (None, Some(NOTHING)) => (None, None),
+        (None, Some(layer)) => {
+            // The overlay says whose it is; one that doesn't is none a month can follow on from.
+            let served = Some(parsed.dat_overlay.path.as_str())
+                .filter(|p| !p.trim().is_empty())
+                .and_then(|p| OverlayDir::new(&base.resolve(p)).ok())
+                .and_then(|o| Some((o.world_key()?, o.path().to_path_buf())));
+            let (world_key, overlay) = served.unzip();
+            let dats = base.resolve(&parsed.server.dat_files_directory);
+            let pair = files::pair_in(&dats, parsed.era.profile.container_era());
+            let pair = pair.unwrap_or(Pair { portal: 0, cell: 0 });
+            let record = Record {
+                layer: layer.to_owned(),
+                title: String::new(),
+                world_key: world_key.unwrap_or_default(),
+                portal: pair.portal,
+                cell: pair.cell,
+                recipe: None,
+            };
+            (Some(record), overlay)
+        }
+    };
     Ok(Some(Hosted {
         text,
         record,
         month,
-        shard: shard.is_file().then_some(shard),
+        overlay,
+        shard,
     }))
 }
 
@@ -331,13 +384,14 @@ path = ""
 profile = ""
 "#;
 
-/// `was`, a folder's `empyrean.toml` (`None` for a new folder's), serving `to` in place of the
-/// month `from` it served.
+/// What `was` hosted, its `empyrean.toml` (`None`: a new folder's), serving `to` in place of the
+/// month it served.
 ///
 /// # Errors
 /// A file that isn't TOML.
-pub(super) fn configure(was: Option<(&str, &Record)>, to: &Setting<'_>) -> Result<String, String> {
-    let (text, from) = was.map_or((TEMPLATE, None), |(t, r)| (t, Some(r)));
+pub(super) fn configure(was: Option<&Hosted>, to: &Setting<'_>) -> Result<String, String> {
+    let text = was.map_or(TEMPLATE, |h| h.text.as_str());
+    let from = was.and_then(|h| h.record.as_ref());
     let mut doc: DocumentMut = text.parse().map_err(|e| format!("{CONFIG}: {e}"))?;
     let set = |doc: &mut DocumentMut, path: &[&str], v: Item| {
         let (key, tables) = path.split_last().expect("a key");
@@ -371,7 +425,7 @@ pub(super) fn configure(was: Option<(&str, &Record)>, to: &Setting<'_>) -> Resul
     }
     let listen = to
         .listen
-        .or_else(|| from.is_none().then(|| SocketAddr::from(LISTEN)));
+        .or_else(|| was.is_none().then(|| SocketAddr::from(LISTEN)));
     if let Some(at) = listen {
         let port = at.port();
         // Beside the game's own two ports, so that two worlds on one computer differ in both.

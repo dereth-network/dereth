@@ -9,6 +9,7 @@
 //! it is stopped and runs no system service ([`move_yalain_worlds`]).
 
 use crate::host_config::Settings;
+use crate::host_months::{Step, Stop, STOPPED, TOO_OLD};
 use crate::host_runtime::{self, Definition, Status};
 use dereth_launch::world::Game;
 use serde::Serialize;
@@ -26,6 +27,9 @@ pub struct Store {
     messages: BTreeMap<String, String>,
     closing: bool,
     creating: bool,
+    /// The world whose month is being made, how far that is, and what stops it. One at a time: it
+    /// fills the disk and the processor.
+    making: Option<(String, Step, Arc<Stop>)>,
 }
 pub type Shared = Arc<Mutex<Store>>;
 struct CreationGuard(Shared);
@@ -45,6 +49,8 @@ pub struct View {
     pub checkout: bool,
     pub status: Status,
     pub busy: Option<String>,
+    /// While its month is made ([`crate::host_months`]): how far that is.
+    pub making: Option<Step>,
     pub message: Option<String>,
     pub logs: Vec<String>,
     pub prepared: bool,
@@ -127,6 +133,7 @@ pub fn new(root: PathBuf) -> Shared {
         messages: BTreeMap::new(),
         closing: false,
         creating: false,
+        making: None,
     }))
 }
 /// Move each Yalain world in `hosts` to `to` (its own folder, [`AUBEREAN_HOSTS`]) while it is
@@ -333,6 +340,11 @@ pub fn views(shared: &Shared) -> Vec<View> {
             .then(|| crate::host_yalain::register_link(&settings));
         views.push(View {
             busy: store.busy.get(&definition.id).cloned(),
+            making: store
+                .making
+                .as_ref()
+                .filter(|(id, ..)| *id == definition.id)
+                .map(|(_, step, _)| step.clone()),
             message: store.messages.get(&definition.id).cloned().or(unread),
             id: definition.id,
             game: definition.game,
@@ -461,7 +473,7 @@ pub async fn create_host(
 
 /// The status endpoint the launcher counts a new world's players at, on this computer: a port no
 /// other world of either game names and nothing holds now, kept from here on.
-fn free_status_port(shared: &Shared) -> Result<u16, String> {
+pub(crate) fn free_status_port(shared: &Shared) -> Result<u16, String> {
     let taken: Vec<u16> = views(shared)
         .iter()
         .map(|h| h.settings.status_port)
@@ -491,7 +503,7 @@ pub async fn create_yalain_host(
 /// Make a world of `game` run by `server`: its folder, its copy of the server, the supervisor
 /// that runs it, its settings (`write`, given the server's program and the folder), and its
 /// definition. The world's identity.
-async fn create(
+pub(crate) async fn create(
     shared: &Shared,
     server: crate::components::Server,
     game: Game,
@@ -585,9 +597,52 @@ fn begin(shared: &Shared, id: &str, message: &str) -> Result<PathBuf, String> {
     store.messages.remove(id);
     Ok(dir)
 }
-fn finish(shared: &Shared, id: &str, result: Result<(), String>, message: &str) {
+/// Whether a world's month can be made now: one is made at a time.
+///
+/// # Errors
+/// Another's is being made.
+pub(crate) fn may_make_month(shared: &Shared) -> Result<(), String> {
+    match lock(shared).making {
+        Some(_) => {
+            Err("Another world is being put on its month. Try again when that is done.".into())
+        }
+        None => Ok(()),
+    }
+}
+/// The world `id` is busy while its month is made; its folder, and what stops that.
+pub(crate) fn begin_month(shared: &Shared, id: &str) -> Result<(PathBuf, Arc<Stop>), String> {
+    let dir = begin(shared, id, "Getting its month ready...")?;
+    let mut store = lock(shared);
+    if store.making.is_some() {
+        store.busy.remove(id);
+        return Err("Another world is being put on its month. Try again when that is done.".into());
+    }
+    let stop = Arc::new(Stop::default());
+    let step = Step::named("looking");
+    store.making = Some((id.to_owned(), step, stop.clone()));
+    Ok((dir, stop))
+}
+/// How far making the world `id`'s month is.
+pub(crate) fn at_step(shared: &Shared, id: &str, step: Step) {
+    if let Some((of, at, _)) = lock(shared).making.as_mut() {
+        if of == id {
+            *at = step;
+        }
+    }
+}
+/// Stop making the world `id`'s month.
+pub(crate) fn stop_month(shared: &Shared, id: &str) -> Result<(), String> {
+    let stop = match &lock(shared).making {
+        Some((of, _, stop)) if of == id => stop.clone(),
+        _ => return Err("This world's month is not being made.".into()),
+    };
+    stop.stop();
+    Ok(())
+}
+pub(crate) fn finish(shared: &Shared, id: &str, result: Result<(), String>, message: &str) {
     let mut store = lock(shared);
     store.busy.remove(id);
+    store.making.take_if(|(of, ..)| of == id);
     match result {
         Err(error) => {
             store.messages.insert(id.into(), error);
@@ -603,14 +658,21 @@ fn finish(shared: &Shared, id: &str, result: Result<(), String>, message: &str) 
 /// world takes ACE's world database instead, the operator's choice. A New Dereth world's is built
 /// from the New Dereth world fetched for Lyceum instead when `source` is `checkout`, and when the
 /// release cannot be fetched (as while nothing is published); an AC1 era's whose `empyrean-world`
-/// release cannot be fetched takes the world database the era played before.
+/// release cannot be fetched takes the world database the era played before. A world made on a
+/// month that isn't ready yet has it made ([`crate::host_months`]).
 #[tauri::command]
 pub fn prepare_host(
     shared: State<'_, Shared>,
     backend: State<'_, crate::backend::Shared>,
+    newest: State<'_, crate::host_months::Shared>,
     id: String,
     source: Option<String>,
 ) -> Result<(), String> {
+    let dir = dir_of(&shared, &id)?;
+    let on_month = crate::host_world::record(&dir).month.is_some();
+    if on_month && !crate::host_publication::prepared(&dir) {
+        return crate::host_months::ask(&shared, &backend, &newest).start(&id, None);
+    }
     let shared = shared.inner().clone();
     let checkout = crate::backend::lock(&backend).newdereth_world();
     let chosen = match source.as_deref() {
@@ -663,86 +725,192 @@ pub fn prepare_host(
         return Ok(());
     }
     std::thread::spawn(move || {
-        let mut said = String::new();
-        let result = (|| {
-            let definition = host_runtime::read_definition(&dir)?;
-            let import = definition
-                .program
-                .with_file_name(format!("empyrean-import{}", std::env::consts::EXE_SUFFIX));
-            if !import.is_file() {
-                return Err(if definition.checkout {
-                    "This checkout has no build of empyrean-import beside empyrean-server."
-                        .to_owned()
-                } else {
-                    "empyrean-import is missing beside empyrean-server.".to_owned()
-                });
-            }
-            // The era's own world database; the end of retail's is the default.
-            let text =
-                std::fs::read_to_string(dir.join("empyrean.toml")).map_err(|e| e.to_string())?;
-            let era = Settings::from_config(&text)?.era;
-            let pack = crate::host_publication::pack_path(&dir);
-            let record = crate::host_config::base_record(&pack);
-            let lines = has_world_lines(&definition);
-            let fetch = |arguments: &[String]| {
-                let output = crate::components::command(&import)
-                    .arg("fetch")
-                    .args(arguments)
-                    .args(["--pack", "--out"])
-                    .arg(&pack)
-                    .current_dir(&dir)
-                    .output()
-                    .map_err(|e| e.to_string())?;
-                if !output.status.success() {
-                    return Err(crate::host_config::redact(&String::from_utf8_lossy(
-                        &output.stderr,
-                    )));
-                }
-                // A world repository's layer, as the import tool named it: what the world serves,
-                // which its releases are compared with from now on.
-                crate::host_world::fetched(&dir, &String::from_utf8_lossy(&output.stdout))?;
-                // The release the world database was made from, as the import tool named it,
-                // kept beside it for the world's page.
-                match crate::host_config::fetched_dump(&String::from_utf8_lossy(&output.stdout)) {
-                    Some(dump) => {
-                        std::fs::write(&record, format!("{dump}\n")).map_err(|e| e.to_string())?;
-                    }
-                    None => {
-                        let _ = std::fs::remove_file(&record);
-                    }
-                }
-                Ok(())
-            };
-            let build = |world: &Path| {
-                // Never over a published world's database: only the era's own is built.
-                if crate::host_config::plays(&text, &dir).database != "era" {
-                    return Err(
-                        "This world plays a published world: unpublish it to build its world database."
-                            .to_owned(),
-                    );
-                }
-                let output = crate::components::command(&import)
-                    .args(checkout_build_arguments(world, &pack))
-                    .current_dir(&dir)
-                    .output()
-                    .map_err(|e| e.to_string())?;
-                if !output.status.success() {
-                    return Err(crate::host_config::redact(&String::from_utf8_lossy(
-                        &output.stderr,
-                    )));
-                }
-                let _ = std::fs::remove_file(&record);
-                Ok(())
-            };
-            said = said_with_releases(
-                get_database(&era, chosen, lines, checkout.as_deref(), fetch, build)?,
-                chosen,
-                crate::host_world::releases_from(crate::host_world::releases_folder().as_deref()),
-            );
-            Ok(())
-        })();
+        let result =
+            get_world_database(&dir, chosen, checkout.as_deref(), &Stop::default(), &|_| {});
+        let (result, said) = match result {
+            Ok(said) => (Ok(()), said),
+            Err(why) => (Err(why), String::new()),
+        };
         finish(&shared, &id, result, &said);
     });
+    Ok(())
+}
+
+/// Get the world database of the world in `dir` from `source` ([`prepare_host`]); `checkout` is the
+/// New Dereth world fetched for Lyceum, when there is one. What its page says. A world whose
+/// characters played another world's before has them backed up, and its saved houses checked
+/// against the new one: a world database they don't fit is not kept. How far its download is goes
+/// to `tell`, and `stop` ends it.
+pub(crate) fn get_world_database(
+    dir: &Path,
+    chosen: Source,
+    checkout: Option<&Path>,
+    stop: &Stop,
+    tell: &dyn Fn(Step),
+) -> Result<String, String> {
+    let definition = host_runtime::read_definition(dir)?;
+    let import = definition
+        .program
+        .with_file_name(format!("empyrean-import{}", std::env::consts::EXE_SUFFIX));
+    if !import.is_file() {
+        return Err(if definition.checkout {
+            "This checkout has no build of empyrean-import beside empyrean-server.".to_owned()
+        } else {
+            "empyrean-import is missing beside empyrean-server.".to_owned()
+        });
+    }
+    // The era's own world database; the end of retail's is the default.
+    let text = std::fs::read_to_string(dir.join("empyrean.toml")).map_err(|e| e.to_string())?;
+    let era = Settings::from_config(&text)?.era;
+    let pack = crate::host_publication::pack_path(dir);
+    let record = crate::host_config::base_record(&pack);
+    let lines = has_world_lines(&definition);
+    let fetch = |arguments: &[String]| {
+        let mut args: Vec<std::ffi::OsString> = vec!["fetch".into()];
+        args.extend(arguments.iter().map(Into::into));
+        args.extend(["--pack".into(), "--out".into(), pack.clone().into()]);
+        let output = fetch_telling(args, tell, |args, line| stop.run(&import, args, dir, line))?;
+        // A world repository's layer, as the import tool named it: what the world serves,
+        // which its releases are compared with from now on.
+        crate::host_world::fetched(dir, &output)?;
+        // The release the world database was made from, as the import tool named it,
+        // kept beside it for the world's page.
+        match crate::host_config::fetched_dump(&output) {
+            Some(dump) => {
+                std::fs::write(&record, format!("{dump}\n")).map_err(|e| e.to_string())?;
+            }
+            None => {
+                let _ = std::fs::remove_file(&record);
+            }
+        }
+        Ok(())
+    };
+    let build = |world: &Path| {
+        // Never over a published world's database: only the era's own is built.
+        if crate::host_config::plays(&text, dir).database != "era" {
+            return Err(
+                "This world plays a published world: unpublish it to build its world database."
+                    .to_owned(),
+            );
+        }
+        let output = crate::components::command(&import)
+            .args(checkout_build_arguments(world, &pack))
+            .current_dir(dir)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err(crate::host_config::redact(&String::from_utf8_lossy(
+                &output.stderr,
+            )));
+        }
+        let _ = std::fs::remove_file(&record);
+        Ok(())
+    };
+    let said = with_characters_checked(
+        dir,
+        &era,
+        &pack,
+        || get_database(&era, chosen, lines, checkout, fetch, build),
+        |pack, shard| {
+            let import = crate::host_world::Import {
+                program: import.clone(),
+            };
+            import.guard(pack, shard)
+        },
+    )
+    .map_err(|why| if stop.stopped() { STOPPED.into() } else { why })?;
+    Ok(said_with_releases(
+        said,
+        chosen,
+        crate::host_world::releases_from(crate::host_world::releases_folder().as_deref()),
+    ))
+}
+
+/// [`get_world_database`] from the era's own release.
+pub(crate) fn get_own_database(
+    dir: &Path,
+    stop: &Stop,
+    tell: &dyn Fn(Step),
+) -> Result<String, String> {
+    get_world_database(dir, Source::Release, None, stop, tell)
+}
+
+/// Fetch a world database with `run`, the world's own import tool given the arguments `args`: what
+/// it said, its steps told to `tell`. One from before it told them is asked again without.
+fn fetch_telling(
+    mut args: Vec<std::ffi::OsString>,
+    tell: &dyn Fn(Step),
+    run: impl Fn(&[std::ffi::OsString], &mut dyn FnMut(&str)) -> Result<(), String>,
+) -> Result<String, String> {
+    let ask = |args: &[std::ffi::OsString]| -> Result<String, String> {
+        let mut said = String::new();
+        run(args, &mut |line| match Step::said(line) {
+            Some(step) => tell(step),
+            None => said.extend([line, "\n"]),
+        })?;
+        Ok(said)
+    };
+    args.push("--progress".into());
+    match ask(&args) {
+        Err(why) if why == TOO_OLD || why.contains("unknown argument") => {
+            args.pop();
+            ask(&args)
+        }
+        done => done,
+    }
+}
+
+/// Get the world database `pack` of the era `era` for the world in `dir` with `get`. When its
+/// characters played another era's world until now, they are backed up first, and `guard` says
+/// whether their saved houses keep their places on the new one: if not, it isn't kept, and the
+/// world is as it was.
+fn with_characters_checked(
+    dir: &Path,
+    era: &str,
+    pack: &Path,
+    get: impl FnOnce() -> Result<String, String>,
+    guard: impl FnOnce(&Path, &Path) -> Result<(), String>,
+) -> Result<String, String> {
+    let shard = crate::host_world::shard_path(dir);
+    // A world whose own era's database is here already goes on with it.
+    if !shard.is_file() || pack.is_file() || !crate::host_months::has_months(era) {
+        return get();
+    }
+    back_up(&shard, &dir.join("backups"), era)?;
+    let before = crate::host_world::record(dir);
+    let said = get()?;
+    if let Err(why) = guard(pack, &shard) {
+        let _ = std::fs::remove_file(pack);
+        let _ = std::fs::remove_file(crate::host_config::base_record(pack));
+        crate::host_world::save(dir, &before)?;
+        return Err(format!(
+            "{why}\nThe world database was not kept. Set the world back to the era it played in its settings."
+        ));
+    }
+    Ok(said)
+}
+
+/// Copy the stopped world's character database `shard` into `folder`, as it is before the world
+/// plays `era`'s world, beside any copy made before.
+fn back_up(shard: &Path, folder: &Path, era: &str) -> Result<(), String> {
+    std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let name = shard.file_name().unwrap_or_default().to_string_lossy();
+    let copy = (1_u32..)
+        .map(|n| match n {
+            1 => format!("{name}.before-{era}"),
+            n => format!("{name}.before-{era}-{n}"),
+        })
+        .find(|copy| !folder.join(copy).exists())
+        .unwrap_or_default();
+    // Beside it, what a server that was cut short had not written into it yet.
+    for part in ["", "-wal"] {
+        let from = shard.with_file_name(format!("{name}{part}"));
+        if from.is_file() {
+            let to = folder.join(format!("{copy}{part}"));
+            std::fs::copy(&from, &to)
+                .map_err(|e| format!("Could not back up the characters: {e}"))?;
+        }
+    }
     Ok(())
 }
 
@@ -759,7 +927,7 @@ fn said_with_releases(said: String, source: Source, from: Option<String>) -> Str
 
 /// Where Get world database takes a world's database from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Source {
+pub(crate) enum Source {
     /// Its era's published release.
     Release,
     /// ACE's world database for its era, from ACE's own releases: the operator's choice for
@@ -974,17 +1142,20 @@ pub async fn save_host(
         let text = std::fs::read_to_string(dir.join("empyrean.toml")).map_err(|e| e.to_string())?;
         let before = Settings::from_config(&text)?;
         crate::host_config::check_era_offered(&settings.era, Some(&before.era), new_dereth)?;
+        crate::host_months::may_change_era(&dir, &text, &settings.era)?;
         if cfg!(windows) && crate::host_service::installed(&dir) && before.dats != settings.dats {
             return Err(
                 "Turn off running in the background before changing the game data folder.".into(),
             );
         }
         let saved = crate::host_config::save_over(&text, &dir, &settings)?;
-        validate_config(
-            &definition.program,
-            &dir,
-            &crate::host_config::with_data_set(&saved, &dir, land.as_deref())?,
-        )
+        let saved = crate::host_config::with_data_set(&saved, &dir, land.as_deref())?;
+        validate_config(&definition.program, &dir, &saved)?;
+        let month_files = |text: &str| crate::host_config::plays(text, &dir).month_files;
+        if month_files(&text) && !month_files(&saved) {
+            crate::host_world::without_month_files(&dir)?;
+        }
+        Ok(())
     })
     .await
     .map_err(|e| e.to_string())
@@ -1067,7 +1238,7 @@ pub async fn save_host_key(
     finish(&shared, &id, Ok(()), "");
     result
 }
-fn dir_of(shared: &Shared, id: &str) -> Result<PathBuf, String> {
+pub(crate) fn dir_of(shared: &Shared, id: &str) -> Result<PathBuf, String> {
     host_dir(&lock(shared).root, id)
 }
 #[tauri::command]
@@ -1434,13 +1605,20 @@ pub async fn rollback_host_update(
 }
 
 /// Take the newer world `release` found for the world `id`'s world repository: it downloads now,
-/// and goes in the next time the world stops or starts.
+/// and goes in the next time the world stops or starts. A stopped world on a month of its own has
+/// that month made again from it.
 #[tauri::command]
 pub async fn take_world_update(
     shared: State<'_, Shared>,
+    backend: State<'_, crate::backend::Shared>,
+    newest: State<'_, crate::host_months::Shared>,
     id: String,
     release: String,
 ) -> Result<(), String> {
+    let on_month = crate::host_world::record(&dir_of(&shared, &id)?).month;
+    if on_month.is_some() {
+        return crate::host_months::ask(&shared, &backend, &newest).start(&id, None);
+    }
     let shared = shared.inner().clone();
     let dir = begin(
         &shared,
@@ -1783,6 +1961,118 @@ mod tests {
         assert!(has_world_lines(&definition("0.4.0", false)));
         assert!(!has_world_lines(&definition("0.3.18", false)));
         assert!(has_world_lines(&definition("0.3.18", true)));
+    }
+
+    /// A world set to a later era gets that era's world database with its characters backed up and
+    /// checked against it. One they don't fit isn't kept, and the world serves what it did.
+    #[test]
+    fn a_later_eras_world_is_kept_only_when_the_characters_fit_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let (pack, shard) = (dir.join("world.pack.infiltration"), dir.join("shard.db"));
+        let served = crate::host_world::Record {
+            notes: "- Launch.".into(),
+            ..Default::default()
+        };
+        crate::host_world::save(dir, &served).unwrap();
+        let get = || {
+            std::fs::write(&pack, "infiltration").unwrap();
+            crate::host_world::save(dir, &crate::host_world::Record::default()).unwrap();
+            Ok("Ready.".to_owned())
+        };
+        // Nobody has played: there is nothing to check.
+        let ready = with_characters_checked(dir, "infiltration", &pack, get, |_, _| {
+            panic!("no characters")
+        });
+        assert_eq!(ready.unwrap(), "Ready.");
+        assert!(!dir.join("backups").exists());
+        std::fs::remove_file(&pack).unwrap();
+        crate::host_world::save(dir, &served).unwrap();
+        std::fs::write(&shard, "the characters").unwrap();
+        let refused = with_characters_checked(dir, "infiltration", &pack, get, |p, s| {
+            assert_eq!((p, s), (pack.as_path(), shard.as_path()));
+            Err("A house would move.".into())
+        });
+        assert!(refused.unwrap_err().starts_with("A house would move."));
+        assert!(!pack.exists());
+        assert_eq!(crate::host_world::record(dir), served);
+        let backup = |name: &str| std::fs::read(dir.join("backups").join(name));
+        let first = backup("shard.db.before-infiltration").unwrap();
+        assert_eq!(first, b"the characters");
+        // Tried again, it fits; the backup made before stays.
+        std::fs::write(&shard, "the characters, later").unwrap();
+        with_characters_checked(dir, "infiltration", &pack, get, |_, _| Ok(())).unwrap();
+        assert!(pack.is_file());
+        assert_eq!(backup("shard.db.before-infiltration").unwrap(), first);
+        assert_eq!(
+            backup("shard.db.before-infiltration-2").unwrap(),
+            b"the characters, later"
+        );
+        // Its own era's database is here: getting it again checks nothing.
+        with_characters_checked(dir, "infiltration", &pack, get, |_, _| {
+            panic!("the characters play this one")
+        })
+        .unwrap();
+    }
+
+    /// A download's bytes are told apart from what the import tool says of it; one that doesn't
+    /// tell them yet still fetches.
+    #[test]
+    fn a_world_databases_download_is_told_when_the_import_tool_tells_it() {
+        let step = r#"{"step":"downloading","what":"base.pack","done":1,"total":2}"#;
+        let told = std::cell::RefCell::new(Vec::new());
+        let tell = |s: Step| told.borrow_mut().push((s.done, s.total));
+        let fetch = |knows: bool| {
+            let args = vec!["fetch".into(), "--pack".into()];
+            fetch_telling(args, &tell, |args, line| {
+                let asked = args.last().is_some_and(|a| a == "--progress");
+                if asked && !knows {
+                    return Err("unknown argument \"--progress\"".into());
+                }
+                if asked {
+                    line(step);
+                }
+                line("wrote world.pack");
+                Ok(())
+            })
+        };
+        assert_eq!(fetch(true).unwrap(), "wrote world.pack\n");
+        assert_eq!(told.take(), [(Some(1), Some(2))]);
+        assert_eq!(fetch(false).unwrap(), "wrote world.pack\n");
+        assert!(told.take().is_empty());
+        let fails = fetch_telling(Vec::new(), &tell, |_, _| Err("No network.".into()));
+        assert_eq!(fails.unwrap_err(), "No network.");
+    }
+
+    /// One month is made at a time, and its world says how far that is until it is made.
+    #[test]
+    fn one_worlds_month_is_made_at_a_time() {
+        let temp = tempfile::tempdir().unwrap();
+        let shared = new(temp.path().to_path_buf());
+        let (one, two) = ("host-1", "host-2");
+        for id in [one, two] {
+            world_in(&temp.path().join("hosts").join(id), Game::Dereth);
+        }
+        let making = |id: &str| {
+            let views = views(&shared);
+            views.into_iter().find(|v| v.id == id).unwrap().making
+        };
+        assert!(stop_month(&shared, one).is_err());
+        let (_, stop) = begin_month(&shared, one).unwrap();
+        assert_eq!(making(one), Some(Step::named("looking")));
+        let step = Step::named("building");
+        at_step(&shared, one, step.clone());
+        assert_eq!(making(one), Some(step));
+        assert_eq!(making(two), None);
+        assert!(begin_month(&shared, two).unwrap_err().contains("Another"));
+        assert!(may_make_month(&shared).is_err());
+        assert!(begin_month(&shared, one).unwrap_err().contains("busy"));
+        stop_month(&shared, one).unwrap();
+        assert!(stop.stopped());
+        finish(&shared, one, Err("Stopped.".into()), "");
+        assert_eq!(making(one), None);
+        may_make_month(&shared).unwrap();
+        begin_month(&shared, two).unwrap();
     }
 
     /// Get world database says when a world's own release came from a folder of releases in place

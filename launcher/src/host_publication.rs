@@ -203,7 +203,8 @@ pub fn pack_path(dir: &Path) -> PathBuf {
 
 /// The published snapshot the world in `dir` plays, and its publication, when it plays one: a
 /// Lyceum world's data overlay, or (a Yalain world) an Athenaeum world's served folder. The New
-/// Dereth data set the Library built, which a New Dereth world plays, is no publication.
+/// Dereth data set the Library built, which a New Dereth world plays, is no publication, nor are a
+/// month's own data files.
 ///
 /// # Errors
 /// A configuration that does not read, or an overlay outside the world's published snapshots.
@@ -218,13 +219,15 @@ pub fn selected(dir: &Path) -> Result<Option<(PathBuf, Publication)>, String> {
         .get("dat_overlay")
         .and_then(|d| d.get("path"))
         .and_then(|p| p.as_str())
+        .filter(|p| !p.trim().is_empty())
     else {
         return Ok(None);
     };
-    let overlay = resolved(dir, overlay);
-    if dereth_launch::newdereth::is_data_set(&overlay) {
+    let plays = host_config::plays(&config, dir);
+    if plays.data_set || plays.month_files {
         return Ok(None);
     }
+    let overlay = resolved(dir, overlay);
     let folder = overlay.parent().ok_or("Invalid published overlay path")?;
     let published = dir.join("published");
     let root = published.canonicalize().map_err(|e| at(&published, &e))?;
@@ -353,6 +356,13 @@ pub fn publish(
     let mut doc = config.parse::<DocumentMut>().map_err(|e| e.to_string())?;
     if let Some(why) = content_overlay_refusal(&doc, "Publishing") {
         return Err(why);
+    }
+    let on_month = host_config::month_made(&pack_path(dir), dir).is_some();
+    if on_month || host_config::plays(&config, dir).month_files {
+        return Err(
+            "This world plays one month of the game, with its own data files. Publish to another world."
+                .into(),
+        );
     }
     let settings = host_config::Settings::from_config(&config)?;
     if crate::lyceum_world::is_repository(world) {

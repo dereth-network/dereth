@@ -23,6 +23,7 @@ mod discord;
 mod downloads;
 mod github;
 mod host_config;
+mod host_months;
 mod host_publication;
 mod host_runtime;
 mod host_service;
@@ -1101,6 +1102,33 @@ fn main() {
     {
         return;
     }
+    // `--hosted-month <what> ...`: the months a hosted world can play, for scripts, with no window
+    // ([`host_months::USAGE`]).
+    if args.first().is_some_and(|a| a == "--hosted-month") {
+        let backend = Backend::new(
+            folders.clone(),
+            Vec::new(),
+            None,
+            Box::new(dereth_launch::vault::MemoryVault::default()),
+            "memory",
+            None,
+        );
+        let ask = host_months::Ask {
+            hosts: hosts::new(folders.data.clone()),
+            backend: std::sync::Arc::new(std::sync::Mutex::new(backend)),
+            newest: host_months::Shared::default(),
+        };
+        let checkout = components::uses_checkout(components::DEVELOPMENT, &args);
+        let components = components::new(folders.data.clone(), &here, checkout, false);
+        match host_months::command(&ask, &components, &args[1..]) {
+            Ok(said) => println!("{said}"),
+            Err(why) => {
+                eprintln!("{why}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if !webview_present() {
         std::process::exit(1);
     }
@@ -1189,6 +1217,7 @@ fn main() {
             new_dereth,
         ))
         .manage(hosts::new(folders.data.clone()))
+        .manage(host_months::Shared::default())
         .manage(local::new(folders.data.clone()))
         .manage(share::Shared::default())
         .manage(auberean::new(folders.data.clone(), friends_dll))
@@ -1464,6 +1493,12 @@ fn main() {
             hosts::cancel_world_update,
             hosts::undo_world_update,
             hosts::move_world,
+            host_months::world_months,
+            host_months::month_needs,
+            host_months::create_month_host,
+            host_months::host_moves,
+            host_months::move_host_month,
+            host_months::cancel_host_month,
             hosts::choose_host_dats,
             hosts::create_host,
             hosts::create_yalain_host,
@@ -2093,8 +2128,10 @@ mod tests {
         assert!(page.contains(r#"case "newdereth-build": await buildNewDereth(); break;"#));
         assert!(page_function("buildNewDereth").contains(r#"api("build_newdereth")"#));
         // A hosted world playing the data set may change its era, and always sends the land.
-        assert!(page.contains("const locked = !!plays.dat_overlay && !plays.data_set;"));
-        assert!(page.contains("const sends = !!plays.published || !!plays.data_set;"));
+        // So does one playing a month's data files, which the host may not change the era of itself.
+        assert!(page.contains("const built = !!plays.data_set || !!plays.month_files;"));
+        assert!(page.contains("const locked = !!plays.dat_overlay && !built;"));
+        assert!(page.contains("const sends = !!plays.published || built;"));
     }
 
     /// The launcher's window can be resized by its edges and minimized, and never maximized.

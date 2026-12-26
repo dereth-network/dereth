@@ -9,8 +9,9 @@
 //! | an image file | as a capture | its own address, once; a month is hosted without one that can't be got |
 //! | a world database | the `--dumps` folder, or the per-user cache | its release, as `empyrean-import fetch` does |
 //!
-//! What is fetched here is kept beside the world databases in the per-user cache, laid out as the
-//! launcher's Library is; nothing is written in the launcher's own folders.
+//! What is fetched here is kept beside the world databases in the per-user cache, or in the `--keep`
+//! folder, laid out as the launcher's Library is. The launcher names its Library, and nobody else
+//! writes there.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -24,11 +25,13 @@ use dereth_datfetch::files::{
     capture_held, image, image_held, Answer, End, Net, Place, Run, CAPTURES,
 };
 use dereth_datfetch::{CaptureSource, Catalogue, Fetch, Progress, SetSource, Stage, INCOMPLETE};
+use dereth_primitives::ContainerEra;
 use empyrean_common::world_release;
 use empyrean_world_db::checkpoint::{Pin, DUMPS_VAR};
 
 use super::months::{Month, Pair};
 use crate::fetch;
+use crate::steps::Steps;
 use crate::world::restores::capture_file;
 
 /// The names a pair's portal and cell file have: before Throne of Destiny, and from it on.
@@ -149,6 +152,23 @@ pub(super) fn pair_files(dir: &Path, pair: Pair) -> Option<[PathBuf; 2]> {
         .iter()
         .map(|(portal, cell)| [dir.join(portal), dir.join(cell)])
         .find(|[portal, cell]| is(portal, pair.portal) && is(cell, pair.cell))
+}
+
+/// The pair in the folder `dir` a server of the era `era`'s files opens; `None` where there is none.
+pub(super) fn pair_in(dir: &Path, era: ContainerEra) -> Option<Pair> {
+    let [older, later] = PAIR_FILES;
+    let (portal, cell) = match era {
+        ContainerEra::Classic => older,
+        ContainerEra::Modern => later,
+    };
+    let highest = |name: &str| {
+        let read = DatFile::read_iterations(&dir.join(name));
+        read.ok().map(|i| i.highest)
+    };
+    Some(Pair {
+        portal: highest(portal)?,
+        cell: highest(cell)?,
+    })
 }
 
 /// The folder holding `pair`: `dir`, or one below it.
@@ -319,7 +339,8 @@ fn pair(month: &Month, places: &Places, catalogue: &Catalogue) -> Result<Need<Se
 }
 
 impl Needs {
-    /// The files, whatever isn't here got first through `net` and kept in `places`' folder.
+    /// The files, whatever isn't here got first through `net` and kept in `places`' folder, each
+    /// download told to `steps`.
     ///
     /// # Errors
     /// A download that fails, or is the wrong file.
@@ -328,19 +349,23 @@ impl Needs {
         month: &Month,
         places: &Places,
         net: &dyn Net,
+        steps: &Steps,
     ) -> Result<Files, String> {
         for pin in &self.dumps {
+            let what = format!("the world database {}", pin.world.sql_name(&pin.tag));
+            let told = steps.download(&what);
             let version = if pin.tag == pin.world.pinned_tag {
                 fetch::Version::Pinned
             } else {
                 fetch::Version::Tag(pin.tag.clone())
             };
-            fetch::fetch(&fetch::Options {
+            let options = fetch::Options {
                 world: pin.world,
                 version,
                 dir: None,
                 pack: None,
-            })?;
+            };
+            fetch::fetch_telling(&options, &mut |done, total| told.at(done, total))?;
         }
         let pair = match self.pair {
             Need::Here(dir) => dir,
@@ -351,8 +376,13 @@ impl Needs {
                     Some(p) if pair_files(dir, p).is_some() => Ok(()),
                     _ => Err("the files are not the ones listed".to_owned()),
                 };
+                println!(
+                    "Downloading the {} data files ({}) ...",
+                    source.label,
+                    size(source.download_bytes())
+                );
                 let what = format!("the {} data files", source.label);
-                run(&what, source.download_bytes(), &place, fetch, net, &check)?;
+                run(&what, steps, &place, fetch, net, &check)?;
                 place.set
             }
         };
@@ -366,8 +396,12 @@ impl Needs {
                         Fetch::capture(source.clone(), &place.kept(&source.archive_names()));
                     // Its hash is the check: it was compared as the file was written.
                     let check = |_: &Path| Ok(());
+                    println!(
+                        "Downloading the capture {id} ({}) ...",
+                        size(source.download_bytes())
+                    );
                     let what = format!("the capture {id}");
-                    run(&what, source.download_bytes(), &place, fetch, net, &check)?;
+                    run(&what, steps, &place, fetch, net, &check)?;
                     capture_file(&place.set)
                         .ok_or_else(|| format!("{}: no data file in it", place.set.display()))?
                 }
@@ -389,19 +423,24 @@ impl Needs {
     }
 }
 
-/// Get one thing, telling the person how it goes.
+/// Get one thing, telling the person and the program that asked how it goes.
 fn run(
     what: &str,
-    bytes: u64,
+    steps: &Steps,
     place: &Place,
     fetch: Fetch,
     net: &dyn Net,
     check: &dyn Fn(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
-    println!("Downloading {what} ({}) ...", size(bytes));
+    let told = steps.download(what);
     // A line at each quarter of a large download.
     let quarter = AtomicU64::new(1);
     let report = |p: Progress| {
+        match p.stage {
+            Stage::Downloading => told.at(p.done, Some(p.total)),
+            Stage::Checking | Stage::Unpacking => told.unpacking(),
+            Stage::Asking | Stage::Done | Stage::Failed => {}
+        }
         if p.stage == Stage::Downloading && p.total > 50_000_000 {
             let at = p.done * 4 / p.total;
             if at < 4 && at == quarter.load(Ordering::Relaxed) {

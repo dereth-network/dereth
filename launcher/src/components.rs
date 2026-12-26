@@ -912,6 +912,18 @@ pub(crate) fn download(
     limit: u64,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<Vec<u8>, String> {
+    download_while(url, limit, &mut |done, total| {
+        progress(done, total);
+        true
+    })
+}
+
+/// [`download`], ended when `progress` answers false.
+pub(crate) fn download_while(
+    url: &str,
+    limit: u64,
+    progress: &mut dyn FnMut(u64, Option<u64>) -> bool,
+) -> Result<Vec<u8>, String> {
     use std::io::Read;
     if !url.starts_with("https://") {
         return Err("Downloads need HTTPS.".into());
@@ -937,7 +949,9 @@ pub(crate) fn download(
             break;
         }
         bytes.extend_from_slice(&buf[..n]);
-        progress(bytes.len() as u64, total);
+        if !progress(bytes.len() as u64, total) {
+            return Err("The download was stopped.".into());
+        }
     }
     Ok(bytes)
 }
