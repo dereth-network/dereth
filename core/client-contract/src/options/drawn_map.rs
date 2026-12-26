@@ -15,7 +15,8 @@ pub const DRAWN_MAP: &str = crate::options::names::DRAWN_MAP;
 pub const CAPTION: &str = "Drawn World Map";
 
 /// What the option does, where a page explains it.
-pub const NOTE: &str = "Shows a map drawn from the world's land instead of the game's own.";
+pub const NOTE: &str = "Shows a map drawn from the world's land instead of the game's own. \
+                        The wheel zooms it, and dragging moves it.";
 
 /// Register the option in the option value store, off.
 pub fn register() -> usize {

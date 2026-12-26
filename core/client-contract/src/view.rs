@@ -1249,9 +1249,18 @@ pub struct EraView {
     /// Whether the map page shows the land drawn from the world's own ground in place of the
     /// game's picture of it: the player chose it, and it is drawn.
     pub drawn_map: bool,
+    /// The part of the drawn map the page is zoomed in on; `None` while it shows the whole.
+    pub map_zoom: Option<crate::panels::map::MapZoom>,
 }
 
 impl EraView {
+    /// The square of the world the map page shows, where it shows only part of it: the part the
+    /// drawn map is zoomed in on, or the part the world's map frames.
+    #[must_use]
+    pub fn map_page_frame(&self) -> Option<crate::panels::map::MapFrame> {
+        self.map_zoom.as_ref().map(|z| z.shown).or(self.map_frame)
+    }
+
     /// The systems the world has: the server's announcement over the era's table. A front end
     /// hides the panels of those it lacks (ratings, aetheria, luminance, trade, ...) before any
     /// state arrives.

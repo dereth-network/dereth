@@ -1447,3 +1447,76 @@ fn the_drawn_land_lies_under_the_marks_and_goes_when_the_game_s_map_is_chosen() 
     assert!(!ui.node(land).expect("the land").region.flags.visible);
     assert_eq!(note_rows(&ui, &s), before);
 }
+
+/// Zoomed in, the drawn map's page has the notes of the places it shows, where it shows them, and
+/// the player's mark with them; the whole again, it has every note where the game's picture does.
+///
+/// Behaviour: map.drawn.zooms-with-the-wheel-and-moves-with-a-drag
+#[test]
+fn a_drawn_map_zoomed_in_has_the_notes_and_the_player_where_it_shows_them() {
+    use dereth_client_contract::panels::map::{
+        MapFrame, MapPlace, MapPlaceKind, MapZoom, WorldPlaces,
+    };
+    use dereth_ui_screens::mapradar::map::{framed_marker, SHIPPED_NOTE_BINDING};
+    let (mut ui, _flow, store) =
+        crate::common::layout::load((800, 600), RegistrationOrder::BeforeResolver);
+    ui.assets = Some(store);
+    let mut s = GamePlayScreen::default();
+    s.create(&mut dereth_ui::framework::ScreenCx::new(&mut ui))
+        .expect("gameplay layout");
+    pump(&mut ui, &mut s);
+    let mut w = MapWorld {
+        era: EraView {
+            drawn_map: true,
+            ..EraView::default()
+        },
+        coords: (42.2, 33.8),
+    };
+    s.update_map(&mut ui, &w);
+    let whole = note_rows(&ui, &s);
+    let shown = MapFrame {
+        west: 23.6,
+        south: 32.0,
+        side: 20.48,
+    };
+    w.era.map_zoom = Some(MapZoom {
+        shown,
+        places: WorldPlaces(
+            vec![MapPlace {
+                kind: MapPlaceKind::Town,
+                name: "Holtburg".into(),
+                ns: 42.2,
+                ew: 33.8,
+            }]
+            .into(),
+        ),
+    });
+    assert!(s.refresh_map_profile(&mut ui, &w));
+    assert!(
+        s.map_update_due(ui.now.0),
+        "the player's mark moves at once"
+    );
+    s.update_map(&mut ui, &w);
+    let rows = note_rows(&ui, &s);
+    assert!(rows.len() < 12, "{rows:?}");
+    let image = s.map.map_image.expect("the map image");
+    let from = ui.screen_box(image);
+    let middle = |ui: &UiSystem, h, (w, h2): (i32, i32)| {
+        let b = ui.screen_box(h);
+        (b.x0 - from.x0 + w / 2, b.y0 - from.y0 + h2 / 2)
+    };
+    let at = framed_marker(SHIPPED_NOTE_BINDING.2, Some(shown), 33.8, 42.2, (0, 0))
+        .expect("on the page");
+    let holtburg = rows
+        .iter()
+        .position(|r| r.0 == "Holtburg")
+        .map(|i| s.map_notes[i])
+        .expect("Holtburg's note");
+    assert_eq!(middle(&ui, holtburg, (9, 8)), at);
+    let icon = s.map.player_icon.expect("the player's mark");
+    assert_eq!(middle(&ui, icon, (17, 16)), at);
+
+    w.era.map_zoom = None;
+    assert!(s.refresh_map_profile(&mut ui, &w));
+    assert_eq!(note_rows(&ui, &s), whole);
+}

@@ -216,7 +216,7 @@ pub const NOTE_ROLLOVER_STATE: u32 = 2;
 pub fn create_map_notes(
     ui: &mut UiSystem,
     map: ElemHandle,
-    shown: GameMap,
+    notes: impl IntoIterator<Item = MapNote>,
     drawn: bool,
 ) -> Vec<ElemHandle> {
     let Some(element) = crate::bind::attr_enum(ui, map, attr::NOTE_ELEMENT_ENUM) else {
@@ -226,7 +226,8 @@ pub fn create_map_notes(
         return Vec::new();
     };
     let element = ElementId(element);
-    notes(shown)
+    notes
+        .into_iter()
         .filter_map(|n| {
             let h = add_map_note(ui, map, layout, element, n)?;
             if drawn {
@@ -416,6 +417,24 @@ pub fn framed_coords_at(
 ) -> Option<(f64, f64)> {
     let at = map_coords_at(area, x, y)?;
     Some(frame.map_or(at, |frame| frame.unstretched(PAGE_WORLD, at)))
+}
+
+/// The notes of one of the game's maps as `view`'s page shows them
+/// ([`dereth_client_contract::panels::map::page_notes`]): on the drawn map zoomed in, where it
+/// shows their places.
+pub fn shown_notes(
+    view: &dyn dereth_client_contract::GameView,
+    map: GameMap,
+    area: MarkerArea,
+) -> Vec<MapNote> {
+    use dereth_client_contract::panels::map::{map_frame, page_notes};
+    let frame = map_frame(view);
+    page_notes(
+        view,
+        map,
+        |x, y| map_coords_at(area, f64::from(x) + 0.5, f64::from(y) + 0.5),
+        |ns, ew| framed_marker(area, frame, ew, ns, (0, 0)),
+    )
 }
 
 /// How the map image, `size` across and down, is drawn for `frame`: the frame's part of the

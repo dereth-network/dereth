@@ -2645,3 +2645,76 @@ fn the_drawn_land_lies_over_the_picture_s_world_with_the_places_marked() {
     );
     assert!(with_context(&v, |c| texts(&panel.frame(c))).contains(&"Fiun Outpost".to_owned()));
 }
+
+/// Zoomed in, the drawn map's page marks the places of the part it shows where that part has them,
+/// names them there, and marks the player there; the game's picture under it stays as it was.
+///
+/// Behaviour: map.drawn.zooms-with-the-wheel-and-moves-with-a-drag
+#[test]
+fn a_drawn_map_zoomed_in_marks_and_names_the_places_it_shows() {
+    use dereth_client_contract::panels::map::{
+        MapFrame, MapPlace, MapPlaceKind, MapZoom, WorldPlaces, MARK_RIM,
+    };
+    let mut panel = make("map").unwrap();
+    let shown = MapFrame {
+        west: 23.6,
+        south: 32.0,
+        side: 20.48,
+    };
+    let v = View {
+        era: Some(dereth_client_contract::EraView {
+            drawn_map: true,
+            map_zoom: Some(MapZoom {
+                shown,
+                places: WorldPlaces(
+                    vec![MapPlace {
+                        kind: MapPlaceKind::Town,
+                        name: "Holtburg".into(),
+                        ns: 42.2,
+                        ew: 33.8,
+                    }]
+                    .into(),
+                ),
+            }),
+            ..Default::default()
+        }),
+        coords: Some((42.2, 33.8)),
+        ..Default::default()
+    };
+    let f = with_context(&v, |c| panel.frame(c));
+    let (x, y) = world::page_marker(Some(shown), 42.2, 33.8).expect("on the page");
+    let picture = |name: &str| {
+        f.screen.commands.iter().find_map(|c| match c {
+            Command::Image { did, x, y, .. } if did.ends_with(name) => Some((*x, *y)),
+            _ => None,
+        })
+    };
+    // Everything on the page is a tab's height, 25, further down.
+    assert_eq!(picture("0600127C"), Some((x - 8, y - 8 + 25)));
+    assert_eq!(picture("0600127D"), Some((22, 33 + 25)));
+    let rims: Vec<_> = f
+        .screen
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            Command::Fill { color, x, y, .. } if *color == MARK_RIM => Some((*x, *y - 25)),
+            _ => None,
+        })
+        .collect();
+    let about = |(rx, ry): &(i32, i32)| (rx - x).abs() <= 4 && (ry - y).abs() <= 4;
+    assert!(
+        rims.iter().any(about),
+        "Holtburg's mark at {x}, {y}: {rims:?}"
+    );
+    assert!(rims.len() < 60, "the rest of the world is off the page");
+    event(
+        &mut *panel,
+        ControlEvent::Pointer {
+            x,
+            y: y + 25,
+            pressed: false,
+        },
+        &v,
+    );
+    assert!(with_context(&v, |c| texts(&panel.frame(c))).contains(&"Holtburg".to_owned()));
+}

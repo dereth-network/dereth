@@ -2062,6 +2062,14 @@ impl<H: Host> ClientShell<H> {
         } else {
             route_host_event(cx, self, event, time_ms);
         }
+        if let dereth_input::host::HostEvent::Focused(false)
+        | dereth_input::host::HostEvent::MouseInput {
+            button: dereth_input::keys::MouseButton::Left,
+            pressed: false,
+        } = event
+        {
+            self.let_go_of_map();
+        }
     }
 
     /// The window lost the focus: Shift, Control and Alt are let go everywhere they are followed,
@@ -2110,6 +2118,22 @@ impl<H: Host> ClientShell<H> {
         if plugins::route_to_layer(cx, self, event, time_ms) {
             return;
         }
+        match self.drawn_map_input(cx, event) {
+            drawn_map::MapInput::Pass => {}
+            drawn_map::MapInput::Kept => return,
+            drawn_map::MapInput::Click => self.classic_input(cx, &LEFT_PRESS, time_ms),
+        }
+        self.classic_input(cx, event, time_ms);
+    }
+
+    /// One of the window's events that is the classic interface's own.
+    fn classic_input(
+        &mut self,
+        cx: &mut Cx<'_, H>,
+        event: &dereth_input::host::HostEvent,
+        time_ms: u32,
+    ) {
+        use dereth_input::host::HostEvent;
         let key = match event {
             HostEvent::KeyboardInput { key, .. } => u16::try_from(key.virtual_key).ok(),
             _ => None,
@@ -3037,6 +3061,28 @@ pub(crate) fn route_host_event<H: Host>(
     if plugins::route_to_layer(cx, shell, event, time_ms) {
         return;
     }
+    match shell.drawn_map_input(cx, event) {
+        drawn_map::MapInput::Pass => {}
+        drawn_map::MapInput::Kept => return,
+        drawn_map::MapInput::Click => modern_input(cx, shell, &LEFT_PRESS, time_ms),
+    }
+    modern_input(cx, shell, event, time_ms);
+}
+
+/// The press of a click on the drawn map, which the interface is told as the button is let go.
+const LEFT_PRESS: dereth_input::host::HostEvent = dereth_input::host::HostEvent::MouseInput {
+    button: dereth_input::keys::MouseButton::Left,
+    pressed: true,
+};
+
+/// One of the window's events that is the modern interface's own.
+fn modern_input<H: Host>(
+    cx: &mut Cx<'_, H>,
+    shell: &mut ClientShell<H>,
+    event: &dereth_input::host::HostEvent,
+    time_ms: u32,
+) {
+    use dereth_input::host::HostEvent;
     // A press on the map page's picture is told to the plugins, and goes on to the interface.
     if let HostEvent::MouseInput {
         button,

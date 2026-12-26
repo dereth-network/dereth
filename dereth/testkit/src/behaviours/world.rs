@@ -67,6 +67,20 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "map.drawn.zooms-with-the-wheel-and-moves-with-a-drag",
+        says: "With Drawn World Map on, the wheel over the map page's land zooms it about the \
+               pointer, up to 64 times, and dragging it with the left button moves it. The \
+               places' marks, the player's, the coordinates and the plugins' marks follow, and \
+               the places stand where the world's land has them. A press the pointer does not \
+               move from is a click as before. The page opens on the whole world, and the game's \
+               own picture neither zooms nor moves.",
+        since: THIS_CLIENT,
+        divergence: "CD-drawn-world-map",
+        evidence: Evidence::Private("AC-EVID-DRAWN-WORLD-MAP-ZOOM"),
+        station: "dereth-client-shell::lib::front_end::drawn_map::tests::a_press_is_a_click_until_the_pointer_moves_and_then_it_moves_the_map",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "map.page.a-freshly-opened-map-highlights-no-town-at-all",
         says: "A map page the player has just opened shows every town resting: no frame is drawn \
                round any of them, each is inside the map picture, and the frame each one carries \

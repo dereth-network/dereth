@@ -47,7 +47,7 @@ impl GamePlayScreen {
             self.map_notes = crate::mapradar::map::create_map_notes(
                 ui,
                 m,
-                crate::mapradar::map::GameMap::LAST,
+                dereth_client_contract::panels::map::notes(crate::mapradar::map::GameMap::LAST),
                 false,
             );
         }
@@ -59,11 +59,12 @@ impl GamePlayScreen {
     }
 
     /// Rebuild location rollovers when world content changes, independently of feature flags, and
-    /// draw the map of the world's month, or the drawn one over it; a world that names its own places has those in their place. A world framed to its land has
-    /// its picture and its notes drawn for the frame.
+    /// draw the map of the world's month, or the drawn one over it; a world that names its own
+    /// places has those in their place. A world framed to its land has its picture and its notes
+    /// drawn for the frame, and a drawn map zoomed in has the notes of the part it shows.
     pub fn refresh_map_profile(&mut self, ui: &mut UiSystem, view: &dyn GameView) -> bool {
         use dereth_client_contract::panels::map::{
-            drawn_map, map_frame, page_names, GameMap, PageNames,
+            drawn_map, land_frame, map_frame, page_names, GameMap, PageNames,
         };
         use dereth_ui::region::ImageSource;
         let names = page_names(view);
@@ -84,7 +85,7 @@ impl GamePlayScreen {
             let size = [b.x1 - b.x0 + 1, b.y1 - b.y0 + 1];
             if let Some(g) = n.region.image.as_mut() {
                 g.source = source;
-                g.op = match frame {
+                g.op = match land_frame(view) {
                     Some(frame) => Some(crate::mapradar::map::framed_picture(area, frame, size)),
                     None if own => Some(dereth_ui::region::Zoom::whole(size)),
                     None => None,
@@ -121,7 +122,8 @@ impl GamePlayScreen {
         if let Some(map) = self.map.map_image {
             self.map_notes = match &names {
                 PageNames::Notes(shown) => {
-                    crate::mapradar::map::create_map_notes(ui, map, *shown, drawn)
+                    let notes = crate::mapradar::map::shown_notes(view, *shown, area);
+                    crate::mapradar::map::create_map_notes(ui, map, notes, drawn)
                 }
                 PageNames::Own(own) => crate::mapradar::map::create_own_notes(
                     ui,

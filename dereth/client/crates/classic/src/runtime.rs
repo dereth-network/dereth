@@ -3046,10 +3046,23 @@ impl ClassicUi {
         }
     }
 
-    /// Where coordinates north and east fall on screen on the map page's map, while it shows.
+    /// Where coordinates north and east fall on screen on the map page's map, while it shows,
+    /// `frame` of the world where it shows only part of it.
     #[must_use]
-    pub fn map_point(&self, north: f64, east: f64) -> Option<(i32, i32)> {
-        self.desktop.map_point(north, east)
+    pub fn map_point(
+        &self,
+        frame: Option<dereth_client_contract::panels::map::MapFrame>,
+        north: f64,
+        east: f64,
+    ) -> Option<(i32, i32)> {
+        self.desktop.map_point(frame, north, east)
+    }
+
+    /// Where on screen the map page's map shows the world, while it does, and whether the pointer
+    /// is over it ([`crate::desktop::Desktop::map_land`]).
+    #[must_use]
+    pub fn map_land(&self, pointer: (i32, i32)) -> Option<((i32, i32, i32, i32), bool)> {
+        self.desktop.map_land(pointer)
     }
 
     /// The presses on the map page's map since the last call: the place under the pointer, the

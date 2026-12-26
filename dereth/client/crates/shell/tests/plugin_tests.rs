@@ -1867,7 +1867,7 @@ impl Client {
                 .shell
                 .classic
                 .active()
-                .and_then(|ui| ui.map_point(ns, ew))
+                .and_then(|ui| ui.map_point(None, ns, ew))
                 .expect("the place is on the classic map"),
             MapPlacing::Horizon(area) => {
                 let (x, y) = dereth_horizon::ui::panels::map::MapView::default()
@@ -1939,6 +1939,202 @@ fn the_drawn_map_shows_once_it_is_drawn_and_a_press_on_it_names_the_same_place()
     c.finish();
 }
 
+/// On the drawn map the wheel zooms about the pointer and a drag moves the map with it, which is
+/// no press; a click tells the plugins the place now under the pointer, and a mark of theirs there
+/// is drawn on that pixel. Zoomed out and opened again the page shows the whole world. On the
+/// game's own map, and off the drawn one, the wheel and a drag do nothing to the map.
+///
+/// Behaviour: map.drawn.zooms-with-the-wheel-and-moves-with-a-drag
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats and the classic portal: --features retail-dats"
+)]
+fn the_drawn_map_zooms_with_the_wheel_and_moves_with_a_drag() {
+    use dereth_client_contract::options::drawn_map::DRAWN_MAP;
+    let mut c = Client::new("drawn-map-zoom");
+    c.install(plugin_host(vec![package("test.map", MAPPED, "")]));
+    c.frames(3);
+    for interface in [Interface::Modern, Interface::Fixed, Interface::Classic] {
+        c.choose(interface);
+        press_the_map(&mut c, interface);
+        let ((x, y, w, h), _) = c.shell.map_land((0.0, 0.0)).expect("the map is open");
+        let at = |across: f64, down: f64| {
+            (
+                (f64::from(x) + f64::from(w) * across).floor() + 0.5,
+                (f64::from(y) + f64::from(h) * down).floor() + 0.5,
+            )
+        };
+        let start = at(0.665, 0.29);
+        c.wheel(start, 5.0);
+        assert_eq!(c.zoom(), None, "{interface:?}: the game's map");
+
+        assert!(store::set_value(DRAWN_MAP, PrefValue::Bool(true)));
+        c.settle_map();
+        let first = c.told_at(start);
+        c.wheel(start, 5.0);
+        let part = c.zoom().expect("zoomed in");
+        assert!((part.side - 204.8 / 1.25_f64.powi(5)).abs() < 1e-6);
+        let second = c.told_at(start);
+        // A pixel of the whole map is most of a unit across.
+        assert!(
+            (first.0 - second.0).abs() < 0.9 && (first.1 - second.1).abs() < 0.9,
+            "{interface:?}: {first:?} stays under the pointer: {second:?}"
+        );
+
+        // Dragged, what was under the pointer goes with it, and nothing is told.
+        let end = at(0.8, 0.45);
+        let said = c.console("test.map").len();
+        c.drag(start, end);
+        assert_eq!(c.console("test.map").len(), said, "{interface:?}: no press");
+        assert!((c.zoom().expect("zoomed in").side - part.side).abs() < 1e-9);
+        let third = c.told_at(end);
+        assert!(
+            (third.0 - second.0).abs() < 0.3 && (third.1 - second.1).abs() < 0.3,
+            "{interface:?}: {second:?} came along: {third:?}"
+        );
+        let marked = c.marked(interface, third);
+        assert!(
+            (f64::from(marked.0) + 0.5 - end.0).abs() <= 1.0
+                && (f64::from(marked.1) + 0.5 - end.1).abs() <= 1.0,
+            "{interface:?}: a mark there is on the pixel pressed: {marked:?} for {end:?}"
+        );
+
+        // The wheel off the land is not the map's.
+        let part = c.zoom();
+        c.wheel((f64::from(x) - 3.0, f64::from(y) + 20.0), 2.0);
+        assert_eq!(c.zoom(), part, "{interface:?}: beside the land");
+
+        c.wheel(end, -20.0);
+        assert_eq!(c.zoom(), None, "{interface:?}: the whole again");
+        c.wheel(end, 3.0);
+        assert!(c.zoom().is_some());
+        c.close_map(interface);
+        c.frames(2);
+        assert_eq!(c.zoom(), None, "{interface:?}: closed");
+        press_the_map(&mut c, interface);
+        assert_eq!(c.zoom(), None, "{interface:?}: opened on the whole");
+        assert!(store::set_value(DRAWN_MAP, PrefValue::Bool(false)));
+        c.close_map(interface);
+        c.frames(1);
+    }
+    c.finish();
+}
+
+impl Client {
+    /// Frames until the page shows the land asked for.
+    fn settle_map(&mut self) {
+        for _ in 0..3 {
+            self.frame();
+            self.shell.drawn_map.keeper.finish();
+        }
+        self.frames(2);
+    }
+
+    /// The part of the world the map page shows, zoomed in.
+    fn zoom(&mut self) -> Option<dereth_client_contract::panels::map::MapFrame> {
+        let cx = self.app.ui_context();
+        let era = &cx.hud().era;
+        era.map_zoom.as_ref().map(|z| z.shown)
+    }
+
+    fn wheel(&mut self, (x, y): (f64, f64), notches: f32) {
+        self.event(HostEvent::CursorMoved { x, y });
+        self.event(HostEvent::MouseWheel { notches });
+        self.settle_map();
+    }
+
+    /// The left button pressed at one place, taken to another and let go.
+    fn drag(&mut self, (x, y): (f64, f64), to: (f64, f64)) {
+        let button = |pressed| HostEvent::MouseInput {
+            button: MouseButton::Left,
+            pressed,
+        };
+        self.event(HostEvent::CursorMoved { x, y });
+        self.frame();
+        self.event(button(true));
+        self.frame();
+        for (x, y) in [(f64::midpoint(x, to.0), f64::midpoint(y, to.1)), to] {
+            self.event(HostEvent::CursorMoved { x, y });
+            self.frame();
+        }
+        self.event(button(false));
+        self.settle_map();
+    }
+
+    /// Click at `at`: the place the plugin is told, once.
+    fn told_at(&mut self, at: (f64, f64)) -> (f64, f64) {
+        let before = self.console("test.map").len();
+        self.click(at);
+        self.frames(2);
+        let said = self.console("test.map")[before..].to_vec();
+        let [line] = &said[..] else {
+            panic!("one press told: {said:?}");
+        };
+        let told: Vec<f64> = line.split('\t').filter_map(|v| v.parse().ok()).collect();
+        (told[0], told[1])
+    }
+
+    /// The screen pixel the interface draws a plugin's mark at `(ns, ew)` on.
+    fn marked(&mut self, interface: Interface, (ns, ew): (f64, f64)) -> (i32, i32) {
+        use dereth_ui_screens::mapradar::map::{framed_marker, SHIPPED_NOTE_BINDING};
+        let frame = self.app.ui_context().hud().era.map_page_frame();
+        if interface == Interface::Classic {
+            let ui = self.shell.classic.active().expect("the classic interface");
+            return ui.map_point(frame, ns, ew).expect("on the map");
+        }
+        let ((x, y, ..), _) = self.shell.map_land((0.0, 0.0)).expect("the map is open");
+        let area = SHIPPED_NOTE_BINDING.2;
+        let at = framed_marker(area, frame, ew, ns, (0, 0)).expect("on the map");
+        (x - area.x0 + at.0, y - area.y0 + at.1)
+    }
+
+    /// Open the classic interface's map page, or put it away.
+    fn classic_map(&mut self, open: bool) {
+        let ui = self.shell.classic.ui.as_mut().expect("the interface");
+        let cx = self.app.ui_context();
+        let view = cx.hud().view(cx.objects());
+        let context = dereth_classic_ui::panels::Context {
+            resources: &ui.resources,
+            layout: ui.desktop.layout(),
+            now: dereth_primitives::LocalTime(0.0),
+            game: &view,
+            pregame: cx.pregame(),
+            keyboard: &ui.keyboard,
+            settings: &ui.settings,
+            map_teleport_allowed: false,
+            classic: &ui.classic,
+        };
+        if open {
+            ui.desktop.open("map", &context);
+        } else {
+            ui.desktop.close("map", &context);
+        }
+    }
+
+    /// Put `interface`'s map page away.
+    fn close_map(&mut self, interface: Interface) {
+        if interface == Interface::Classic {
+            self.classic_map(false);
+            return;
+        }
+        let shell = self.shell.modern.ui.as_mut().expect("the interface");
+        let screen = crate::hud_drive::game_screen(&mut shell.flow).expect("gameplay");
+        let any: &mut dyn std::any::Any = screen;
+        let screen = any
+            .downcast_mut::<dereth_ui_screens::screens::gameplay::GamePlayScreen>()
+            .expect("the gameplay screen");
+        let panel = screen
+            .panels
+            .pages
+            .iter()
+            .find(|p| p.element == dereth_ui_screens::panels::house::PAGE)
+            .map(|p| p.panel_id)
+            .expect("the map's page on the toolbar");
+        screen.recv_set_panel_visibility(&mut shell.ui, panel, false);
+    }
+}
+
 /// Open `interface`'s map, the one shown, press Holtburg's pixel on it, and check that the plugin
 /// is told of one press there.
 fn press_the_map(c: &mut Client, interface: Interface) {
@@ -1974,21 +2170,7 @@ fn press_the_map(c: &mut Client, interface: Interface) {
         Interface::Classic => {
             // The map page opened, as its key opens it in the world (with no server, the
             // classic interface is not in the world here).
-            let ui = c.shell.classic.ui.as_mut().expect("the classic interface");
-            let cx = c.app.ui_context();
-            let view = cx.hud().view(cx.objects());
-            let context = dereth_classic_ui::panels::Context {
-                resources: &ui.resources,
-                layout: ui.desktop.layout(),
-                now: dereth_primitives::LocalTime(0.0),
-                game: &view,
-                pregame: cx.pregame(),
-                keyboard: &ui.keyboard,
-                settings: &ui.settings,
-                map_teleport_allowed: false,
-                classic: &ui.classic,
-            };
-            ui.desktop.open("map", &context);
+            c.classic_map(true);
             c.frames(3);
             MapPlacing::Classic
         }

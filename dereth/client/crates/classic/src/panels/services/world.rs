@@ -261,7 +261,7 @@ impl Panel for MapHouse {
             }
             // A world framed to its land: the frame's part of the picture over the part that shows
             // the world, the picture's own border kept about it.
-            if let Some(frame) = frame {
+            if let Some(frame) = shared_map::land_frame(c.game) {
                 let (r, clip) = framed_picture(frame);
                 f.image(map_picture(&names), r, false, false);
                 if let Some(Command::Image { clip: c, .. }) = f.screen.commands.last_mut() {
@@ -274,7 +274,7 @@ impl Panel for MapHouse {
                 let (x, y, w, h) = LAND_AREA;
                 f.image(DRAWN_LAND, rect(x, y, w, h), false, false);
                 if let shared_map::PageNames::Notes(map) = &names {
-                    for note in shared_map::notes(*map) {
+                    for note in game_notes(c.game, *map) {
                         for (x, y, w, color) in note.mark_runs() {
                             let (mx, my) = (MAP_AREA.0 + note.x + x, MAP_AREA.1 + note.y + y);
                             f.fill(rect(mx, my, w, 1), color);
@@ -418,7 +418,7 @@ impl Panel for MapHouse {
                 let frame = shared_map::map_frame(c.game);
                 let name = match &names {
                     shared_map::PageNames::Notes(map) => {
-                        map_region(x, y, *map).map(|note| note.name.to_owned())
+                        map_region(x, y, c.game, *map).map(|note| note.name.to_owned())
                     }
                     shared_map::PageNames::Own(own) => own_region(frame, x, y, &own.0),
                 };
@@ -464,8 +464,29 @@ impl Panel for MapHouse {
 /// The colour of a side page's title.
 const MAP_TITLE: u32 = 0xffd2_d2c8;
 
-fn map_region(x: i32, y: i32, map: GameMap) -> Option<MapNote> {
-    shared_map::notes(map)
+/// The notes of one of the game's maps as the page on `view`'s world shows them, in the picture's
+/// own pixels ([`shared_map::page_notes`]).
+fn game_notes(view: &dyn dereth_client_contract::GameView, map: GameMap) -> Vec<MapNote> {
+    let frame = shared_map::map_frame(view);
+    shared_map::page_notes(
+        view,
+        map,
+        |x, y| map_coords(x + MAP_AREA.0, y + MAP_AREA.1),
+        |ns, ew| {
+            let (x, y) = page_marker(frame, ns, ew)?;
+            Some((x - MAP_AREA.0, y - MAP_AREA.1))
+        },
+    )
+}
+
+fn map_region(
+    x: i32,
+    y: i32,
+    view: &dyn dereth_client_contract::GameView,
+    map: GameMap,
+) -> Option<MapNote> {
+    game_notes(view, map)
+        .into_iter()
         .rev()
         .find(|note| note.contains(x - 22, y - 33))
 }
@@ -528,9 +549,12 @@ mod tests {
     #[test]
     fn map_hover_has_profile_regions_and_excludes_right_bottom_edges() {
         assert_eq!(shared_map::notes(GameMap::FEB_2005).count(), 50);
-        let note = map_region(200, 53, GameMap::FEB_2005).unwrap();
+        #[derive(Debug)]
+        struct Bare;
+        impl dereth_client_contract::GameView for Bare {}
+        let note = map_region(200, 53, &Bare, GameMap::FEB_2005).unwrap();
         assert_eq!(note.name, "Aerlinthe Island");
-        assert_eq!(map_region(211, 65, GameMap::FEB_2005), None);
+        assert_eq!(map_region(211, 65, &Bare, GameMap::FEB_2005), None);
     }
     #[test]
     fn map_markers_follow_integer_projection_and_inverted_north() {

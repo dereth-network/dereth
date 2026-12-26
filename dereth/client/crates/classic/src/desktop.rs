@@ -98,12 +98,42 @@ impl Desktop {
             .find_map(|w| w.panel.map_origin().map(|(dx, dy)| (w.x + dx, w.y + dy)))
     }
 
-    /// Where coordinates north and east fall on screen on the map page's map, while a window shows
-    /// it; `None` for a place off the map's picture.
+    /// Where on screen the part of the map page's map that shows the world is, `(x, y, w, h)`,
+    /// while a window shows it, and whether the pointer at `(x, y)` is over it with nothing of
+    /// the interface's between.
     #[must_use]
-    pub fn map_point(&self, north: f64, east: f64) -> Option<(i32, i32)> {
+    pub fn map_land(&self, (x, y): (i32, i32)) -> Option<((i32, i32, i32, i32), bool)> {
         let (ox, oy) = self.map_origin()?;
-        let at = crate::panels::services::world::map_marker(north, east);
+        let (lx, ly, w, h) = crate::panels::services::LAND_AREA;
+        let land = rect(ox + lx, oy + ly, w, h);
+        let visible = self.visible_tokens();
+        let top = self.windows.iter().rev().find(|window| {
+            let (w, h) = (window.frame.screen.width, window.frame.screen.height);
+            visible.contains(&window.token)
+                && if window.key == "hud" {
+                    window.controls.contains_control(x - window.x, y - window.y)
+                } else {
+                    rect(window.x, window.y, w as i32, h as i32).contains(x, y)
+                }
+        });
+        let over = self.modal.is_none()
+            && land.contains(x, y)
+            && top.is_some_and(|w| w.panel.map_origin().is_some());
+        Some(((land.x, land.y, land.w, land.h), over))
+    }
+
+    /// Where coordinates north and east fall on screen on the map page's map, `frame` of the
+    /// world where it shows only part of it, while a window shows it; `None` for a place off the
+    /// map's picture.
+    #[must_use]
+    pub fn map_point(
+        &self,
+        frame: Option<dereth_client_contract::panels::map::MapFrame>,
+        north: f64,
+        east: f64,
+    ) -> Option<(i32, i32)> {
+        let (ox, oy) = self.map_origin()?;
+        let at = crate::panels::services::world::page_marker(frame, north, east)?;
         crate::panels::services::world::on_map(at).then_some((ox + at.0, oy + at.1))
     }
 
@@ -2420,17 +2450,17 @@ mod tests {
     fn a_place_off_the_map_s_picture_is_nowhere_on_it() {
         context_test(|c| {
             let mut d = Desktop::new(crate::panels::factory, (800, 600));
-            assert_eq!(d.map_point(0.0, 0.0), None, "no map shown");
+            assert_eq!(d.map_point(None, 0.0, 0.0), None, "no map shown");
             d.open("hud", c);
             d.open("map", c);
             let (ox, oy) = d.map_origin().expect("the map shows");
-            let middle = d.map_point(0.0, 0.0).expect("the middle of the map");
+            let middle = d.map_point(None, 0.0, 0.0).expect("the middle of the map");
             assert!(crate::panels::services::world::on_map((
                 middle.0 - ox,
                 middle.1 - oy
             )));
-            assert_eq!(d.map_point(250.0, 0.0), None, "far north of the map");
-            assert_eq!(d.map_point(0.0, -250.0), None, "far west of it");
+            assert_eq!(d.map_point(None, 250.0, 0.0), None, "far north of the map");
+            assert_eq!(d.map_point(None, 0.0, -250.0), None, "far west of it");
         });
     }
 

@@ -133,11 +133,71 @@ impl MapFrame {
         (self.south..=self.south + self.side).contains(&ns)
             && (self.west..=self.west + self.side).contains(&ew)
     }
+
+    /// This frame, a part of `whole`, shown `times` as large: the place `across` and `down` it,
+    /// each from 0 to 1, stays where it is as far as `whole`'s edges let it, and it grows no
+    /// larger than `whole` and no smaller than a [`MOST_ZOOM`]th of it.
+    #[must_use]
+    pub fn zoomed(self, whole: Self, (across, down): (f64, f64), times: f64) -> Self {
+        let side = (self.side / times).clamp(whole.side / MOST_ZOOM, whole.side);
+        let grown = side - self.side;
+        Self {
+            west: self.west - grown * across,
+            south: self.south - grown * (1.0 - down),
+            side,
+        }
+        .within(whole)
+    }
+
+    /// This frame, a part of `whole`, with what it shows moved `across` and `down` by a share of
+    /// its side, as far as `whole`'s edges let it.
+    #[must_use]
+    pub fn dragged(self, whole: Self, (across, down): (f64, f64)) -> Self {
+        Self {
+            west: self.west - self.side * across,
+            south: self.south + self.side * down,
+            ..self
+        }
+        .within(whole)
+    }
+
+    fn within(self, whole: Self) -> Self {
+        let room = whole.side - self.side;
+        if room <= 0.0 {
+            return whole;
+        }
+        Self {
+            west: self.west.clamp(whole.west, whole.west + room),
+            south: self.south.clamp(whole.south, whole.south + room),
+            ..self
+        }
+    }
 }
 
-/// The square a world's map frames on `view`'s world, where it shows only part of the world.
+/// How many times its whole size a map page's drawn map is shown at most: a town's streets and
+/// houses can be told apart there.
+pub const MOST_ZOOM: f64 = 64.0;
+
+/// The part of the drawn map a map page shows while it is zoomed in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapZoom {
+    /// The square of the world the page shows.
+    pub shown: MapFrame,
+    /// The towns and landmarks where the world's land has them. The game's notes are as coarse as
+    /// its small picture, up to three units from the places they name, which only shows zoomed in.
+    pub places: WorldPlaces,
+}
+
+/// The square of the world the map page shows on `view`'s world, where it shows only part of it:
+/// the part a drawn map is zoomed in on, or the part the world's map frames ([`land_frame`]).
 #[must_use]
 pub fn map_frame(view: &dyn crate::GameView) -> Option<MapFrame> {
+    view.era().and_then(crate::EraView::map_page_frame)
+}
+
+/// The square a world's map frames on `view`'s world, where its land lies in part of the world.
+#[must_use]
+pub fn land_frame(view: &dyn crate::GameView) -> Option<MapFrame> {
     view.era().and_then(|era| era.map_frame)
 }
 
@@ -175,6 +235,43 @@ impl MapNote {
             .map(|(x, y, w, color)| (x - edge, y - edge, w, color))
             .collect()
     }
+}
+
+/// `map`'s notes as the page on `view`'s world shows them: where the game's picture has them, or,
+/// on a drawn map zoomed in, each about its place where the page now shows it, and none that it
+/// does not. `place` is where the picture's pixel lies in the world, and `at` the picture's pixel
+/// the page shows map coordinates `(ns, ew)` on.
+pub fn page_notes(
+    view: &dyn crate::GameView,
+    map: GameMap,
+    place: impl Fn(i32, i32) -> Option<(f64, f64)>,
+    at: impl Fn(f64, f64) -> Option<(i32, i32)>,
+) -> Vec<MapNote> {
+    /// How far from its note a place of its name is still the one it means, in map units.
+    const NEAR: f64 = 6.0;
+    let Some(zoom) = view.era().and_then(|era| era.map_zoom.as_ref()) else {
+        return notes(map).collect();
+    };
+    notes(map)
+        .filter_map(|note| {
+            let (w, h) = (note.w / 2, note.h / 2);
+            let (ns, ew) = place(note.x + w, note.y + h)?;
+            let off = |p: &MapPlace| dereth_primitives::num::math::hypot(p.ns - ns, p.ew - ew);
+            let (ns, ew) = zoom
+                .places
+                .0
+                .iter()
+                .filter(|p| p.name == note.name && off(p) < NEAR)
+                .min_by(|a, b| off(a).total_cmp(&off(b)))
+                .map_or((ns, ew), |p| (p.ns, p.ew));
+            let (x, y) = at(ns, ew)?;
+            Some(MapNote {
+                x: x - w,
+                y: y - h,
+                ..note
+            })
+        })
+        .collect()
 }
 
 /// Whether the map page on `view`'s world shows the drawn map ([`crate::EraView::drawn_map`]).
@@ -501,6 +598,92 @@ mod tests {
     use super::*;
     use dereth_primitives::num::to_i32_f64;
     use dereth_primitives::EraId;
+
+    /// Zoomed, the place under the pointer stays where it is, the frame never shows past the
+    /// world's edge, and it is never larger than the world or smaller than the closest zoom.
+    ///
+    /// Behaviour: map.drawn.zooms-with-the-wheel-and-moves-with-a-drag
+    #[test]
+    fn zooming_keeps_the_place_under_the_pointer_and_stays_in_the_world() {
+        let whole = MapFrame {
+            west: -102.4,
+            south: -102.5,
+            side: 204.8,
+        };
+        let under = |f: MapFrame, (across, down): (f64, f64)| {
+            (f.south + f.side * (1.0 - down), f.west + f.side * across)
+        };
+        let near =
+            |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9;
+        let at = (0.7, 0.2);
+        let part = whole.zoomed(whole, at, 8.0);
+        assert!((part.side - 25.6).abs() < 1e-9);
+        assert!(near(under(part, at), under(whole, at)));
+        let closest = whole.zoomed(whole, at, 1.0e9);
+        assert!((closest.side - whole.side / MOST_ZOOM).abs() < 1e-9);
+        // Out about another place: the world's edge stops it.
+        let out = part.zoomed(whole, (1.0, 0.0), 0.25);
+        assert!((out.side - 102.4).abs() < 1e-9);
+        assert!((out.west - whole.west).abs() < 1e-9 || out.west > whole.west);
+        assert!(out.south + out.side <= whole.south + whole.side + 1e-9);
+        assert_eq!(part.zoomed(whole, at, 1.0e-9), whole);
+        // Dragged right and down, the map shows what lies west and north.
+        let moved = part.dragged(whole, (0.5, 0.25));
+        assert!((moved.west - (part.west - 12.8)).abs() < 1e-9);
+        assert!((moved.south - (part.south + 6.4)).abs() < 1e-9);
+        assert_eq!(whole.dragged(whole, (0.5, 0.25)), whole);
+    }
+
+    /// Zoomed in, a note stands about its place in the world's land, which the picture's own spot
+    /// is only near; one the land names nowhere near keeps the picture's spot, and one off the part
+    /// shown is left out. On the whole map every note is where the picture has it.
+    ///
+    /// Behaviour: map.drawn.zooms-with-the-wheel-and-moves-with-a-drag
+    #[test]
+    fn zoomed_in_the_notes_stand_about_their_places_in_the_land() {
+        // A picture a unit a pixel, north up, seen as it is and four times as large about (170, 80).
+        let spot = |x: i32, y: i32| Some((f64::from(-y), f64::from(x)));
+        let at = |ns: f64, ew: f64| {
+            let (x, y) = ((ew - 150.0) * 4.0, (-ns - 60.0) * 4.0);
+            let on = (0.0..160.0).contains(&x) && (0.0..160.0).contains(&y);
+            on.then(|| (to_i32_f64(x), to_i32_f64(y)))
+        };
+        let town = |name: &str, x: f64, y: f64| place(MapPlaceKind::Town, name, -y, x);
+        let mut view = World(crate::EraView::default());
+        let shown = |view: &World| page_notes(view, GameMap::LAST, spot, at);
+        assert_eq!(shown(&view), notes(GameMap::LAST).collect::<Vec<_>>());
+        view.0.map_zoom = Some(MapZoom {
+            shown: MapFrame {
+                west: 150.0,
+                south: -100.0,
+                side: 40.0,
+            },
+            places: WorldPlaces(
+                vec![
+                    town("Holtburg", 169.0, 82.0),
+                    town("Cragstone", 160.0, 200.0),
+                ]
+                .into(),
+            ),
+        });
+        let close = shown(&view);
+        assert!(close.len() < 20 && !close.iter().any(|n| n.name == "Kara"));
+        let note = |name: &str| *close.iter().find(|n| n.name == name).expect(name);
+        // Its middle, four pixels each way from its corner, on the place.
+        let holtburg = note("Holtburg");
+        assert_eq!((holtburg.x + 4, holtburg.y + 4), (76, 88));
+        assert_eq!((holtburg.w, holtburg.h), (9, 8));
+        let on_picture = notes(GameMap::LAST)
+            .find(|n| n.name == "Cragstone")
+            .expect("the note");
+        let kept = close
+            .iter()
+            .find(|n| n.name == "Cragstone")
+            .map(|n| n.x + 4);
+        let expected =
+            at(f64::from(-(on_picture.y + 4)), f64::from(on_picture.x + 4)).map(|(x, _)| x);
+        assert_eq!(kept, expected);
+    }
 
     /// Behaviour: map.regions.follow-world-profile
     #[test]

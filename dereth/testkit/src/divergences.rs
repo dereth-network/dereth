@@ -638,8 +638,9 @@ pub static DIVERGENCES: &[Divergence] = &[
         change: "The Drawn World Map option of the modern, fixed and classic interfaces, off at \
                  first, shows the world drawn from its own land on the map page in place of the \
                  game's picture, inside that picture's frame, with a mark on every place the page \
-                 names. The game's picture stays until the land is drawn. The final client had its \
-                 picture only.",
+                 names. The game's picture stays until the land is drawn. The wheel zooms the drawn \
+                 map and dragging moves it. The final client had its picture only, which did \
+                 neither.",
         why: "The game's picture is small and shows one month's world; a drawn one is sharper and \
               shows the land the player is walking on, on any world.",
     },
