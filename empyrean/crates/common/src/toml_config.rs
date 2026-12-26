@@ -208,10 +208,11 @@ pub const SECTIONS: &[Section] = &[
             e(
                 "publish_portals",
                 "PublishPortals",
-                "Also serve GET /portals on the status endpoint: every portal placed in the world,\n\
-                 with its destination and level limits, as a tab-separated table that clients use to\n\
-                 route through portals; and GET /places: its lifestones, portals, vendors and people,\n\
-                 for clients' maps. Off by default; it needs status_address.",
+                "Send Dereth clients every portal placed in the world, with its destination and level\n\
+                 limits, to route through portals, and its lifestones, portals, vendors and people,\n\
+                 for their maps. With status_address set, the status endpoint also serves both, as\n\
+                 GET /portals and GET /places. Off by default, because it shows the hidden portals\n\
+                 too; `empyrean-import world host` turns it on for the months it hosts.",
             ),
             e(
                 "interactive_console",

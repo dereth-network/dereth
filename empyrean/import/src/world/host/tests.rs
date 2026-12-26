@@ -712,6 +712,10 @@ fn a_hosted_month_is_a_folder_its_server_starts_from() {
     assert_eq!(c.server.network.host, "127.0.0.1");
     assert_eq!(c.server.network.port, 9040);
     assert_eq!(c.server.status_address, "127.0.0.1:9140");
+    assert!(
+        c.server.publish_portals,
+        "plugins plan over the month's own portals"
+    );
     assert_eq!(c.era.profile, EraId::Launch);
     let pair = f.dir.0.join("dats").join("pair");
     assert_eq!(Path::new(&c.server.dat_files_directory), pair);
@@ -807,6 +811,7 @@ fn a_world_moves_on_with_its_characters_copied_aside_and_its_settings_kept() {
     let text = fs::read_to_string(f.out(CONFIG)).unwrap();
     let text = text
         .replace("port = 9000", "port = 9050 # mine")
+        .replace("publish_portals = true", "publish_portals = false")
         .replace("/overlay\"", "/overlay\" # its files")
         + "\n[server.accounts]\nallow_auto_account_creation = false\n";
     fs::write(f.out(CONFIG), &text).unwrap();
@@ -816,6 +821,7 @@ fn a_world_moves_on_with_its_characters_copied_aside_and_its_settings_kept() {
     let c = f.config();
     assert_eq!(c.server.world_name, "My Dereth");
     assert_eq!(c.server.network.port, 9050);
+    assert!(!c.server.publish_portals, "turned off, it stays off");
     assert!(!c.server.accounts.allow_auto_account_creation);
     let now = fs::read_to_string(f.out(CONFIG)).unwrap();
     assert!(now.contains("port = 9050 # mine"), "{now}");

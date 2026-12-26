@@ -309,6 +309,9 @@ dat_files_directory = ""
 world_pack_path = ""
 # The status page, for this computer alone. It has no password: keep it on 127.0.0.1.
 status_address = ""
+# Players' clients are sent every portal of this month, the hidden ones too, so that their plugins
+# can plan routes. With false, plugins only know the portals of the whole era.
+publish_portals = true
 
 [server.network]
 # 127.0.0.1 lets only this computer in; 0.0.0.0 lets others in.

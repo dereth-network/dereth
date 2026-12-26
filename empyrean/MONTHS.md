@@ -49,10 +49,10 @@ It listens on this computer alone, on port 9000. To let others in, or to use ano
 `--listen 0.0.0.0` or `--listen 0.0.0.0:9010`; the ports to open are in [SETUP.md](SETUP.md), section 3.5.
 `--name` gives the world a name.
 
-For the client's plugins to plan routes over the month's own portals, set `publish_portals = true` under
-`[server]` in `empyrean.toml`. Without it they use the portals of the whole era, some of which the month
-didn't have yet. It lets players' clients see every portal in the world, those they are meant to find too,
-so it is off unless you turn it on.
+Players' clients are sent the month's own portals, so that their plugins can plan routes over them. That
+includes the portals players are meant to find. To keep those secret, set `publish_portals = false` under
+`[server]` in `empyrean.toml`: plugins then use the portals of the whole era, some of which the month didn't
+have yet. A folder made before this was on by default keeps the setting it has.
 
 ## Joining
 
