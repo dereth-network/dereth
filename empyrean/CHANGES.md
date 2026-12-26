@@ -22,6 +22,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Armor, shields and weapons from loot now weigh what they did on retail.
 - Fixed holiday Presents and stamped Silveran Ingots vanishing without giving anything.
 - `@modifyskill` now says when the player doesn't have the skill.
+- Hot spots now hurt or heal over their whole size, as on retail.
 
 ## 0.6.3 (2026-12-24)
 

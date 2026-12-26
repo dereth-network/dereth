@@ -2768,6 +2768,43 @@ impl PhysicsWorld {
         hit
     }
 
+    /// Does the body of `h`, standing exactly where it is, reach into the shape of `target`?
+    ///
+    /// The shape is the one a contact is found with: `target`'s part meshes when it has any, else
+    /// its cylinder spheres, else its spheres, at its own scale and in its current pose, against
+    /// the two spheres `h` moves with at its scale. Only the shapes are asked about. Whether the
+    /// two may pass through each other, which cells they are registered in and which landblock
+    /// each is on make no difference, so this answers yes where [`Self::check_collision`] says no
+    /// of a target that is ethereal.
+    #[must_use]
+    pub fn overlaps(&self, h: PhysHandle, target: PhysHandle) -> bool {
+        let (Some(o), Some(other)) = (self.objects.get(h), self.objects.get(target)) else {
+            return false;
+        };
+        let mut t = Transition::default();
+        let spheres = o.geometry.path_spheres();
+        if spheres.is_empty() {
+            t.sphere_path.init_sphere(&[Sphere::dummy()], 1.0);
+        } else {
+            t.sphere_path.init_sphere(spheres, o.scale);
+        }
+        // With no beginning this is a placement, which asks only whether the shapes meet.
+        t.sphere_path.init_path(o.cell, None, &o.position);
+        t.sphere_path.set_check_pos(&o.position, o.cell);
+        crate::transition::collide::object_geometry(
+            &self.transition_ctx(Some(h)),
+            &mut t,
+            other.state,
+            crate::transition::collide::ObjGeometry::Setup(
+                &other.geometry,
+                other.part_frames.as_deref().map(Vec::as_slice),
+            ),
+            other.scale,
+            &other.position,
+            false,
+        ) != crate::TransitionState::Ok
+    }
+
     /// The land source, for callers that need to resolve a cell themselves.
     #[must_use]
     pub fn land(&self) -> &dyn LandSource {

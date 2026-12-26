@@ -5588,6 +5588,21 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::players::chargen::a_heritage_weapon_is_required_until_the_old_weapon_skills_retire`",
     },
     Divergence {
+        id: "V-hotspot-reach",
+        kind: "retail",
+        headline: "A hotspot goes on hitting whoever stands inside its shape at its own size, or \
+                   inside its collision mesh, as retail's did. After the first touch ACE \
+                   measures every hotspot at its setup's size and knows no meshes, so a large \
+                   one hits only in its middle.",
+        tests: "`empyrean-world::all::content::object_use::hotspot_cycle::a_hotspot_larger_than_its_setup_hits_over_its_whole_size`, \
+                `empyrean-world::all::content::object_use::hotspot_cycle::a_hotspot_smaller_than_its_setup_hits_only_inside_its_own_size`, \
+                `empyrean-world::all::content::object_use::hotspot_cycle::a_hotspot_at_its_setups_size_reaches_as_far_as_its_setup`, \
+                `empyrean-world::all::content::object_use::hotspot_cycle::a_very_large_hotspot_hits_in_land_cells_its_setup_would_not_reach`, \
+                `empyrean-world::all::content::object_use::hotspot_cycle::a_hotspot_hits_across_a_landblock_edge`, \
+                `empyrean-world::all::content::object_use::hotspot_cycle::a_hotspot_with_a_collision_mesh_hits_by_the_mesh`, \
+                `empyrean-world::all::content::object_use::hotspot_cycle::a_hotspot_lets_go_of_whoever_walks_out_between_two_cycles`",
+    },
+    Divergence {
         id: "V-hotspot-without-a-cycle-hits-once",
         kind: "retail",
         headline: "A hotspot whose cycle time is 0, such as Frore's blast of cold or a palisade's \

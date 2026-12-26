@@ -1507,20 +1507,40 @@ fn healing_another_pk_type_is_refused() {
 
 mod hotspot_cycle {
     use crate::support::content_interactions::*;
-    use empyrean_entity::enums::{DamageType, PropertyBool};
+    use std::sync::Arc;
+
+    use dereth_physics::geom::bsp::{BspNode, BspNodeKind, BspTree};
+    use dereth_physics::geom::{CylSphere, Plane, Polygon, Sphere};
+    use dereth_physics::source::SetupPart;
+    use dereth_physics::SetupGeometry;
+    use dereth_primitives::{Frame, Quat, Vec3};
+    use empyrean_entity::enums::{DamageType, PhysicsState, PropertyBool};
+    use empyrean_entity::LandblockId;
     use empyrean_world::physics::phys_ext;
     use empyrean_world::world_objects::{creature_vitals, world_object_tick};
 
     const SPOT: u32 = 0x8000_0400;
+    /// The setup of a hotspot that is not a plain sphere.
+    const SPOT_SETUP: u32 = 0x0200_0F01;
+    /// The landblock east of the test landblock.
+    const NEXT_BLOCK: u16 = 0xAAB4;
 
     /// A hotspot three times its setup's size that takes 8 stamina, with the tester
     /// inside it, 1.5 m from its middle: touching the body, but not the setup's own small sphere.
     fn spot_and_player(cycle: f64) -> (H, ObjectGuid) {
-        let mut h = H::new();
+        spot_of(land::test_setup_geometry(), 3.0, cycle)
+    }
+
+    /// [`spot_and_player`] with a hotspot of `shape` at `scale`.
+    fn spot_of(shape: SetupGeometry, scale: f64, cycle: f64) -> (H, ObjectGuid) {
+        let mut h = H::on_land(&[0xA9B4, NEXT_BLOCK]);
+        let meshed = shape.caches_physics_bsp();
+        phys_ext::register_setup(&mut h.w, SPOT_SETUP, shape);
         let spot = object(&mut h.w, Class::Hotspot, SPOT);
         let s = o(&mut h.w, spot);
+        s.set_property(PropertyDataId::Setup, SPOT_SETUP);
         s.set_property(PropertyFloat::HotspotCycleTime, cycle);
-        s.set_property(PropertyFloat::DefaultScale, 3.0);
+        s.set_property(PropertyFloat::DefaultScale, scale);
         s.set_property(PropertyInt::Damage, 8);
         s.set_property(PropertyInt::DamageType, DamageType::Stamina.0);
         s.set_property(PropertyBool::IsHot, true);
@@ -1532,6 +1552,12 @@ mod hotspot_cycle {
             world_object_tick::reinitialize_heartbeats(&mut h.w, g);
         }
         assert!(lm::add_object(&mut h.w, spot, false), "the spot is placed");
+        if meshed {
+            // the setup's record in the data files says so, and a made-up setup has none
+            let body = phys_ext::physics_obj(&h.w, spot).expect("a body");
+            let state = phys_ext::state(&h.w, body);
+            phys_ext::set_state(&mut h.w, body, state | PhysicsState::HasPhysicsBSP);
+        }
         assert!(lm::add_object(&mut h.w, P1, false), "the tester is placed");
         stand(&mut h, 25.5);
         (h, spot)
@@ -1595,8 +1621,6 @@ mod hotspot_cycle {
     #[test]
     fn a_hotspot_with_a_cycle_time_hits_again_each_cycle() {
         let (mut h, spot) = spot_and_player(2.0);
-        // near enough to the middle for ACE's own test, which leaves the size out
-        stand(&mut h, 24.5);
         hotspot::hotspot_on_collide_object(&mut h.w, spot, P1);
         h.run(0.1);
         assert_eq!(hits(&mut h), 0, "the first cycle is waited out");
@@ -1604,6 +1628,179 @@ mod hotspot_cycle {
             h.run(2.0);
             assert_eq!(hits(&mut h), 1);
         }
+    }
+
+    /// How often a hotspot of `shape` at `scale` hits the tester in three cycles, the tester
+    /// having touched it and stopped `from_middle` meters from its middle.
+    fn hits_in_three_cycles(shape: SetupGeometry, scale: f64, from_middle: f32) -> u32 {
+        let (mut h, spot) = spot_of(shape, scale, 2.0);
+        hotspot::hotspot_on_collide_object(&mut h.w, spot, P1);
+        stand(&mut h, 24.0 + from_middle);
+        hits_over_three_cycles(&mut h)
+    }
+
+    /// How often the tester is hit in the next three cycles of two seconds.
+    fn hits_over_three_cycles(h: &mut H) -> u32 {
+        h.run(0.1);
+        let mut hit = 0;
+        for _ in 0..3 {
+            h.run(2.0);
+            hit += hits(h);
+        }
+        hit
+    }
+
+    /// A hotspot larger than its setup hurts over all of its size, every cycle, and no farther.
+    /// The setup's sphere would reach the tester at 1 m; at three times the size it does at 1.73 m.
+    #[test]
+    fn a_hotspot_larger_than_its_setup_hits_over_its_whole_size() {
+        let shape = land::test_setup_geometry;
+        assert_eq!(hits_in_three_cycles(shape(), 3.0, 0.5), 3, "the middle");
+        assert_eq!(hits_in_three_cycles(shape(), 3.0, 1.7), 3, "the outer part");
+        assert_eq!(hits_in_three_cycles(shape(), 3.0, 1.8), 0, "outside");
+    }
+
+    /// A hotspot smaller than its setup lets go of whoever stands outside its own size: at half
+    /// the size its reach is 0.7 m, not the setup's 1 m.
+    #[test]
+    fn a_hotspot_smaller_than_its_setup_hits_only_inside_its_own_size() {
+        let shape = land::test_setup_geometry;
+        assert_eq!(hits_in_three_cycles(shape(), 0.5, 0.65), 3, "inside");
+        assert_eq!(hits_in_three_cycles(shape(), 0.5, 0.75), 0, "outside");
+    }
+
+    /// At its setup's own size a hotspot's reach is the setup's.
+    #[test]
+    fn a_hotspot_at_its_setups_size_reaches_as_far_as_its_setup() {
+        let shape = land::test_setup_geometry;
+        assert_eq!(hits_in_three_cycles(shape(), 1.0, 0.95), 3, "inside");
+        assert_eq!(hits_in_three_cycles(shape(), 1.0, 1.05), 0, "outside");
+    }
+
+    /// A column a meter high and a meter wide.
+    fn column() -> SetupGeometry {
+        SetupGeometry {
+            cyl_spheres: vec![CylSphere {
+                low_pt: Vec3::ZERO,
+                height: 1.0,
+                radius: 0.5,
+            }],
+            ..SetupGeometry::default()
+        }
+    }
+
+    /// A very large hotspot goes on hitting someone two land cells from its middle, where its
+    /// setup's own size would not register it.
+    #[test]
+    fn a_very_large_hotspot_hits_in_land_cells_its_setup_would_not_reach() {
+        assert_eq!(hits_in_three_cycles(column(), 60.0, 30.0), 3, "inside");
+        assert_eq!(hits_in_three_cycles(column(), 60.0, 31.0), 0, "outside");
+    }
+
+    /// A hotspot by a landblock's edge goes on hitting whoever stands in it on the next landblock.
+    /// It is 2 m from the edge and reaches 5.5 m.
+    #[test]
+    fn a_hotspot_hits_across_a_landblock_edge() {
+        for (x, expected) in [(3.0, 3), (4.0, 0)] {
+            let (mut h, spot) = spot_of(column(), 10.0, 2.0);
+            lm::get_landblock(&mut h.w, LandblockId::new(LB | 0xFFFF), true, false);
+            move_to(&mut h, spot, LB | 0x0001, 190.0);
+            move_to(&mut h, P1, u32::from(NEXT_BLOCK) << 16 | 0x0001, x);
+            let block = |g| {
+                h.w.objects
+                    .get(g)
+                    .expect("live object")
+                    .current_landblock
+                    .map(LandblockId::landblock)
+            };
+            assert_eq!((block(spot), block(P1)), (Some(0xA9B4), Some(NEXT_BLOCK)));
+
+            hotspot::hotspot_on_collide_object(&mut h.w, spot, P1);
+            assert_eq!(hits_over_three_cycles(&mut h), expected, "at {x}");
+        }
+    }
+
+    /// Moves an object's body to `x` in `cell`'s landblock, and the object after it.
+    fn move_to(h: &mut H, g: ObjectGuid, cell: u32, x: f32) {
+        let at = Position::from_components(cell, x, 24.0, 0.0, 0.0, 0.0, 0.0, 1.0, false);
+        let body = phys_ext::physics_obj(&h.w, g).expect("a body");
+        let to = phys_ext::to_physics_position(&at);
+        assert!(phys_ext::set_position(&mut h.w, body, &to), "moved to {x}");
+        o(&mut h.w, g).set_location(Some(at));
+        lm::relocate_object_for_physics(&mut h.w, g, true);
+        h.run(0.1);
+    }
+
+    /// A hotspot's collision mesh, a plate two meters square 0.3 m off the ground, with `spheres`
+    /// in its setup.
+    fn plate(spheres: Vec<Sphere>) -> SetupGeometry {
+        let square = Polygon::new(vec![
+            Vec3::new(-1.0, -1.0, 0.0),
+            Vec3::new(1.0, -1.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(-1.0, 1.0, 0.0),
+        ]);
+        let mesh = BspTree {
+            nodes: vec![BspNode {
+                sphere: Sphere::new(Vec3::ZERO, 1.5),
+                splitting_plane: Plane {
+                    normal: Vec3::new(0.0, 0.0, 1.0),
+                    d: 0.0,
+                },
+                pos_child: None,
+                neg_child: None,
+                kind: BspNodeKind::Leaf {
+                    leaf_index: 0,
+                    solid: false,
+                },
+                in_polys: vec![0],
+            }],
+            polygons: vec![square].into(),
+        };
+        SetupGeometry {
+            spheres,
+            parts: vec![SetupPart {
+                placement_frame: Frame::new(Vec3::new(0.0, 0.0, 0.3), Quat::IDENTITY),
+                physics_bsp: Some(Arc::new(mesh)),
+                ..SetupPart::default()
+            }],
+            ..SetupGeometry::default()
+        }
+    }
+
+    /// A hotspot with a collision mesh hits by the mesh, at the hotspot's size, whether its setup
+    /// has no spheres at all or one much smaller than the mesh.
+    #[test]
+    fn a_hotspot_with_a_collision_mesh_hits_by_the_mesh() {
+        // resting on the ground, or the hotspot would drop onto it
+        let small = Sphere::new(Vec3::new(0.0, 0.0, 0.1), 0.1);
+        for spheres in [vec![], vec![small]] {
+            let shape = || plate(spheres.clone());
+            assert_eq!(hits_in_three_cycles(shape(), 1.0, 1.4), 3, "inside");
+            assert_eq!(hits_in_three_cycles(shape(), 1.0, 1.5), 0, "outside");
+            assert_eq!(hits_in_three_cycles(shape(), 2.0, 2.4), 3, "twice the size");
+        }
+    }
+
+    /// Whoever walks out between two cycles is not hit by the next, though no end of the contact
+    /// was reported, and is not hit again until they touch it again.
+    #[test]
+    fn a_hotspot_lets_go_of_whoever_walks_out_between_two_cycles() {
+        let (mut h, spot) = spot_and_player(2.0);
+        hotspot::hotspot_on_collide_object(&mut h.w, spot, P1);
+        h.run(2.1);
+        assert_eq!(hits(&mut h), 1, "inside for the first cycle");
+
+        stand(&mut h, 26.5);
+        h.run(2.0);
+        assert_eq!(hits(&mut h), 0, "out before the second");
+
+        stand(&mut h, 25.5);
+        h.run(2.0);
+        assert_eq!(hits(&mut h), 0, "back in, with no contact yet");
+        hotspot::hotspot_on_collide_object(&mut h.w, spot, P1);
+        h.run(2.1);
+        assert_eq!(hits(&mut h), 1, "touching it again");
     }
 
     /// A creature touching a hotspot starts one loop, which draws its cycle time once. ACE built a

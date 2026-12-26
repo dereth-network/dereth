@@ -374,6 +374,11 @@ pub(crate) struct H {
 
 impl H {
     pub(crate) fn new() -> Self {
+        Self::on_land(&[0xA9B4])
+    }
+
+    /// [`H::new`] with flat land on all of `landblocks`, the first the one everyone is on.
+    pub(crate) fn on_land(landblocks: &[u16]) -> Self {
         let clock = VirtualClock::default();
         let timers = TimersState::new(&clock);
         let now = ClockSnapshot::take(&clock, timers.portal_year_ticks);
@@ -386,7 +391,7 @@ impl H {
         w.timers = timers;
         w.content = Arc::new(MemContent::new());
         gm::initialize(&mut w, &mut EmptyShard);
-        land::use_flat_land_with_test_setup(&mut w, &[0xA9B4], 0);
+        land::use_flat_land_with_test_setup(&mut w, landblocks, 0);
         pm::initialize(&mut w, true);
         ThreadSafeRandom::seed(u64::from(SEED.unsigned_abs()));
         let mut h = H { w, clock };

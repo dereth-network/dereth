@@ -2,8 +2,6 @@
 //! Port of `Source/ACE.Server/WorldObjects/Hotspot.cs`: a volume that periodically damages (or
 //! drains, or heals) the creatures touching it.
 
-use dereth_physics::PhysHandle;
-use empyrean_common::dotnet::numerics::{Quaternion, Vector3};
 use empyrean_common::dotnet::{math, CsCast, DotNetHashSet};
 use empyrean_common::thread_safe_random::ThreadSafeRandom;
 use empyrean_entity::enums::{ActivationResponse, ChatMessageType, DamageType, Sound};
@@ -195,85 +193,13 @@ pub fn damage_type(o: &WorldObject) -> DamageType {
     )
 }
 
-/// `PhysicsObj.is_touching(obj)` (ACE's custom helper for hotspots in `Physics/PhysicsObj.cs`):
-/// on the same landblock, one of this body's spheres meets one of `obj`'s spheres or
-/// cylinder-spheres, in landblock coordinates. ACE measures both at their setups' own size; `scaled`
-/// measures them at the bodies' sizes, as the contact that reports a collision does.
-fn is_touching(w: &World, this: PhysHandle, obj: PhysHandle, scaled: bool) -> bool {
-    // ensure same landblock
-    // no cross-landblock collision detection here,
-    // although it could be added if needed
-    if phys_ext::cur_landblock(w, this) != phys_ext::cur_landblock(w, obj) {
-        return false;
-    }
-
-    let (Some(a), Some(b)) = (w.physics.get(this), w.physics.get(obj)) else {
-        return false;
-    };
-
-    let p_spheres = &a.geometry.spheres;
-    let spheres = &b.geometry.spheres;
-    let cylspheres = &b.geometry.cyl_spheres;
-
-    if p_spheres.is_empty() || (spheres.is_empty() && cylspheres.is_empty()) {
-        return false;
-    }
-
-    let (a_scale, b_scale) = if scaled {
-        (a.scale, b.scale)
-    } else {
-        (1.0, 1.0)
-    };
-
-    let local_to_global =
-        |frame: &dereth_primitives::Frame, p: dereth_primitives::Vec3, scale: f32| -> Vector3 {
-            let q = Quaternion::new(
-                frame.rotation.x,
-                frame.rotation.y,
-                frame.rotation.z,
-                frame.rotation.w,
-            );
-            let o = Vector3::new(frame.origin.x, frame.origin.y, frame.origin.z);
-            o + Vector3::transform(Vector3::new(p.x * scale, p.y * scale, p.z * scale), q)
-        };
-
-    for p_sphere in p_spheres {
-        let p_radius = p_sphere.radius * a_scale;
-        for sphere in spheres {
-            // convert to landblock coordinates
-            let player_center = local_to_global(&a.position.frame, p_sphere.center, a_scale);
-            let glob_center = local_to_global(&b.position.frame, sphere.center, b_scale);
-
-            // `Sphere.Intersects`
-            let delta = glob_center - player_center;
-            let rad_sum = p_radius + sphere.radius * b_scale;
-            if delta.length_squared() < rad_sum * rad_sum {
-                return true;
-            }
-        }
-
-        for cylsphere in cylspheres {
-            // convert to landblock coordinates
-            let center = local_to_global(&a.position.frame, p_sphere.center, a_scale);
-            let lowpoint = local_to_global(&b.position.frame, cylsphere.low_pt, b_scale);
-            let half_height = cylsphere.height * b_scale * 0.5;
-
-            let disp = center - lowpoint;
-            let radsum = p_radius + cylsphere.radius * b_scale - dereth_physics::globals::EPSILON;
-
-            // `CylSphere.CollidesWithSphere(pSphere, disp, radsum)`
-            if disp.x * disp.x + disp.y * disp.y <= radsum * radsum
-                && p_radius - dereth_physics::globals::EPSILON + half_height
-                    >= (half_height - disp.z).abs()
-            {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// The creature, if it is on the hotspot's landblock and touches the hotspot now.
+/// The creature, if it is on the hotspot's landblock or one beside it and is inside the hotspot's
+/// shape now.
+///
+/// DIVERGE: V-hotspot-reach, the shape is the one the contact that started it met. ACE has a helper
+/// of its own for this (`PhysicsObj.is_touching`), which leaves both bodies' scales out, knows no
+/// part meshes, and answers no across a landblock's edge.
+/// Nobody can stand inside a hotspot that is solid (the Volcanic Vent), so it hits no one, as in ACE.
 fn still_touching(w: &World, this: ObjectGuid, creature: ObjectGuid) -> Option<ObjectGuid> {
     // `CurrentLandblock.GetObject(creatureGuid) as Creature`
     let landblock = object(w, this)
@@ -288,7 +214,7 @@ fn still_touching(w: &World, this: ObjectGuid, creature: ObjectGuid) -> Option<O
     ) else {
         panic!("ACE: PhysicsObj is null (NullReferenceException)")
     };
-    is_touching(w, ch, h, hits_on_entering(object(w, this))).then_some(creature)
+    w.physics.overlaps(ch, h).then_some(creature)
 }
 
 // ACE: Hotspot.Activate
