@@ -668,6 +668,7 @@ mod rooms_lost;
 mod teleport_arrival;
 mod travel_feed;
 mod travel_rounds;
+mod world_lists;
 mod world_refusal;
 mod world_watch;
 

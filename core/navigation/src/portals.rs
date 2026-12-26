@@ -506,6 +506,58 @@ pub(crate) fn read_opt<T: std::str::FromStr>(s: &str) -> Result<Option<T>, ()> {
     }
 }
 
+/// A store's edges by where they stand, a square of the distance that makes two the same portal at
+/// a time: an edge's same portal is in its square or one beside it.
+struct Squares {
+    // ORDER-OK: looked up by square; the edges near one are sorted before use.
+    edges: std::collections::HashMap<(i64, i64), Vec<usize>>,
+}
+
+impl Squares {
+    fn of(portals: &[PortalEdge]) -> Self {
+        let mut squares = Self {
+            edges: Default::default(),
+        };
+        for (i, e) in portals.iter().enumerate() {
+            squares.stands(i, &e.from);
+        }
+        squares
+    }
+
+    fn square(at: &Position) -> (i64, i64) {
+        let g = crate::path::global(at);
+        #[allow(clippy::cast_possible_truncation)]
+        (
+            (g.x / SAME_PORTAL).floor() as i64,
+            (g.y / SAME_PORTAL).floor() as i64,
+        )
+    }
+
+    /// Edge `i` stands `at`. One that moved is still found from where it stood, so a caller
+    /// checks what it finds.
+    fn stands(&mut self, i: usize, at: &Position) {
+        let there = self.edges.entry(Self::square(at)).or_default();
+        if !there.contains(&i) {
+            there.push(i);
+        }
+    }
+
+    /// The edges that may stand at `at`, in the store's order, as a search over every edge takes
+    /// them.
+    fn near(&self, at: &Position) -> Vec<usize> {
+        let (sx, sy) = Self::square(at);
+        let mut near: Vec<usize> = Vec::new();
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                near.extend(self.edges.get(&(sx + dx, sy + dy)).into_iter().flatten());
+            }
+        }
+        near.sort_unstable();
+        near.dedup();
+        near
+    }
+}
+
 impl PortalStore {
     /// An empty store for `world`.
     #[must_use]
@@ -554,6 +606,15 @@ impl PortalStore {
             refused: self.refused.clone(),
             forgotten: self.forgotten.clone(),
             revision: 0,
+        }
+    }
+
+    /// Lets go of the portal edges of one source.
+    pub fn drop_source(&mut self, source: EdgeSource) {
+        let had = self.portals.len();
+        self.portals.retain(|e| e.source != source);
+        if self.portals.len() != had {
+            self.revision += 1;
         }
     }
 
@@ -704,11 +765,17 @@ impl PortalStore {
     /// portal; it never replaces a more trusted one, which stays beside it and wins at routing.
     pub fn merge(&mut self, edges: impl IntoIterator<Item = PortalEdge>) {
         self.revision += 1;
+        let mut squares = Squares::of(&self.portals);
         for e in edges {
-            if let Some(old) = self.find_mut(e.source, e.wcid, &e.from) {
-                *old = e;
-            } else {
-                self.portals.push(e);
+            let same = squares.near(&e.from).into_iter().find(|&i| {
+                let old = &self.portals[i];
+                old.source == e.source && old.same_portal(e.wcid, &e.from)
+            });
+            let i = same.unwrap_or(self.portals.len());
+            squares.stands(i, &e.from);
+            match self.portals.get_mut(i) {
+                Some(old) => *old = e,
+                None => self.portals.push(e),
             }
         }
     }
@@ -782,36 +849,11 @@ impl PortalStore {
     }
 
     fn routable_where(&self, admits: impl Fn(&PortalEdge) -> bool) -> Vec<&PortalEdge> {
-        // Edges by where they stand, a square of the distance that makes two the same portal at a
-        // time: an edge's same portal is in its square or one beside it.
-        let square = |e: &PortalEdge| {
-            let g = crate::path::global(&e.from);
-            #[allow(clippy::cast_possible_truncation)]
-            (
-                (g.x / SAME_PORTAL).floor() as i64,
-                (g.y / SAME_PORTAL).floor() as i64,
-            )
-        };
-        // ORDER-OK: looked up by square; the edges near one are sorted before use.
-        let mut squares: std::collections::HashMap<(i64, i64), Vec<usize>> =
-            std::collections::HashMap::new();
-        for (i, e) in self.portals.iter().enumerate() {
-            squares.entry(square(e)).or_default().push(i);
-        }
+        let squares = Squares::of(&self.portals);
         let mut out: Vec<&PortalEdge> = Vec::new();
         for e in &self.portals {
-            let (sx, sy) = square(e);
-            let mut near: Vec<usize> = Vec::new();
-            for dy in -1..=1 {
-                for dx in -1..=1 {
-                    if let Some(v) = squares.get(&(sx + dx, sy + dy)) {
-                        near.extend(v);
-                    }
-                }
-            }
-            // In the store's order, as the search over every edge took them.
-            near.sort_unstable();
-            let same: Vec<&PortalEdge> = near
+            let same: Vec<&PortalEdge> = squares
+                .near(&e.from)
                 .into_iter()
                 .map(|i| &self.portals[i])
                 .filter(|o| o.same_portal(e.wcid, &e.from))
@@ -1089,6 +1131,50 @@ mod tests {
             position: at(0xA9B4_0011, x, 20.0),
             shape: None,
         }
+    }
+
+    /// A merge finds the portal an edge is for among those near it, and takes it as a search
+    /// over every edge would: portals side by side, across landblocks' edges, of a class or none,
+    /// one moved within the merge, and each source for itself.
+    #[test]
+    fn a_merge_takes_each_edge_for_the_portal_a_search_over_all_would() {
+        let mut n = 7u32;
+        let mut next = |most: u32| {
+            n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (n >> 8) % most
+        };
+        let mut edges: Vec<PortalEdge> = Vec::new();
+        for i in 0..1_500u32 {
+            let block = [0xA9B4_0011, 0xAAB4_0011, 0xA9B5_0011][next(3) as usize];
+            #[allow(clippy::cast_precision_loss)]
+            let (x, y) = (next(400) as f32 * 0.5 - 4.0, next(24) as f32 * 0.5 - 4.0);
+            edges.push(PortalEdge {
+                wcid: [None, Some(1), Some(2)][next(3) as usize],
+                name: i.to_string(),
+                source: [EdgeSource::Hint, EdgeSource::Published][next(2) as usize],
+                from: at(block, x, y),
+                to: None,
+                verified: 0,
+                uses: 0,
+                failures: 0,
+                levels: (None, None),
+                retired: None,
+                requires: Vec::new(),
+                shape: None,
+            });
+        }
+        let mut merged = PortalStore::new("w");
+        merged.merge(edges[..700].iter().cloned());
+        merged.merge(edges[700..].iter().cloned());
+        let mut searched = PortalStore::new("w");
+        for e in edges {
+            match searched.find_mut(e.source, e.wcid, &e.from) {
+                Some(old) => *old = e,
+                None => searched.portals.push(e),
+            }
+        }
+        assert!(searched.portals.len() < 1_400, "some are the same portal");
+        assert_eq!(merged.portals, searched.portals);
     }
 
     #[test]

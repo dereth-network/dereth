@@ -23,6 +23,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed holiday Presents and stamped Silveran Ingots vanishing without giving anything.
 - `@modifyskill` now says when the player doesn't have the skill.
 - Hot spots now hurt or heal over their whole size, as on retail.
+- `publish_portals` now reaches every Dereth client, with no status address needed.
 
 ## 0.6.3 (2026-12-24)
 

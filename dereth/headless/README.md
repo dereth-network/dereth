@@ -86,6 +86,8 @@ machine, each with its own account, store and log.
   they connect, with the token they prove, to `<file>` (readable by you alone). Any plugin that
   proves the token is let in.
 - `--exit-with-plugin <id>`: once that plugin has run, log out and end when it goes.
+- `--nav-hints <dir>`: the portals and places of the world's era (a folder `dereth-places` makes), for
+  journeys until the server gives its own.
 - `--nav-published <file>`: the server's published portal table or places, for journeys and the
   world's places.
 - `--world-status <url>`: the world's status document (`http://`), and the portal table and places

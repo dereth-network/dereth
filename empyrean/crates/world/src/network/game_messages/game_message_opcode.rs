@@ -106,4 +106,6 @@ impl GameMessageOpcode {
     pub const WorldPlaces: Self = Self(0xF7F2);
     /// Not ACE (V597): `0xF7F3`, one part of a record too long for one `0xF7E2`.
     pub const DDD_DataPart: Self = Self(0xF7F3);
+    /// Not ACE (V-world-lists): the answer to a client's question about the world's lists.
+    pub const WorldListAnswer: Self = Self(0xF7F5);
 }

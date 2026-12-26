@@ -175,7 +175,7 @@ replaces; Empyrean's own are marked `(Empyrean only)`. The main ones:
 | `server.log_level` | `info` | `error`, `warn`, `info`, `debug` or `trace`. Anything else logs a warning and uses `info`. |
 | `server.status_address` | empty (off) | The status endpoint's `<ip>:<port>`. |
 | `server.status_public_url` | empty | Where players reach `/status` from outside. With the Dereth Network on, the world tells its hub this and its WebSocket URL. |
-| `server.publish_portals` | `false` | The status endpoint also serves `GET /portals` and `GET /places` (below). |
+| `server.publish_portals` | `false` | Dereth clients are sent the world's portals and places, and the status endpoint also serves them as `GET /portals` and `GET /places` (below). |
 | `server.interactive_console` | `true` | Read console commands from standard input. |
 | `server.admin_channel` | `true` | A console for programs on this computer, on loopback. Its address and secret are in `admin-channel.json` in the server's folder (SETUP.md, "The console"). |
 | `server.source_url` | empty (the repository the build came from) | Where players are told the source is (see [License](#license)). |
@@ -271,6 +271,11 @@ client can route a character through portals. ACE publishes nothing like it. Wit
 it), once, as the server starts; until it is ready, `/portals` answers `503`. A launcher builds the
 same table, with the same code (`dereth-world-places`), from the public database of a world's era
 (`dereth-places build --era <era>`), so a world that publishes nothing still has one.
+
+A Dereth client that plays on the world gets the same table, and the places below, over its game
+connection, with or without a status endpoint: a few parts a second once it is in, and only when
+they have changed since it last asked. No other client is sent anything. The table shows every
+placed portal, those players are meant to find for themselves too, which is why the switch is off.
 
 It is `text/tab-separated-values; charset=utf-8`, fields separated by a tab, every line ending in a
 line feed:

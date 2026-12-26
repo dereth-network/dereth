@@ -369,6 +369,58 @@ fn the_places_a_server_publishes_load_under_those_seen_and_are_never_written() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The era's package gives way to what the server publishes, whichever comes first, and is what
+/// there is until then: a server's list with nothing in it changes nothing.
+#[test]
+fn the_eras_hints_give_way_to_what_the_server_publishes() {
+    const PORTALS: &str = "dereth-navigation-store\t3\nworld\tServer\n\
+portal\tpublished\t999\tThe Month's\t0xA9B40021 86.000 8.000 94.000\t0xC6A9000D 30.000 100.000 12.500\t0\t0\t0\t-\t-\t-\t-\t-\n";
+    const ERA_PORTALS: &str = "dereth-navigation-store\t3\nworld\tEra\n\
+portal\tpublished\t998\tAnother Month's\t0x12340039 191.900 0.500 10.000\t0xC6A9000D 30.000 100.000 12.500\t0\t0\t0\t-\t-\t-\t-\t-\n";
+    const ERA_PLACES: &str = "dereth-places-store\t1\nworld\tEra\n\
+place\tnpc\tpublished\t1102\tGone By Then\t0xA9B40011 90.000 10.000 0.000\t0\t0\t-\t-\n";
+    let held = |t: &Travel| -> Vec<(String, EdgeSource)> {
+        let portals = t.portals.portals().iter();
+        let places = t.places().places().iter();
+        portals
+            .map(|e| (e.name.clone(), e.source))
+            .chain(places.map(|p| (p.name.clone(), p.source)))
+            .collect()
+    };
+    let hints = [
+        ("Another Month's".to_owned(), EdgeSource::Hint),
+        ("Gone By Then".to_owned(), EdgeSource::Hint),
+    ];
+    for published_first in [false, true] {
+        let mut t = Travel::new(StoreFiles::default());
+        t.note_world("Server@10.0.0.1:9000");
+        if !published_first {
+            t.take_hints(ERA_PORTALS).unwrap();
+            t.take_hints(ERA_PLACES).unwrap();
+            assert_eq!(held(&t), hints);
+            t.take_published("dereth-navigation-store\t3\nworld\tServer\n")
+                .unwrap();
+            t.take_published("dereth-places-store\t1\nworld\tServer\n")
+                .unwrap();
+            assert_eq!(held(&t), hints, "nothing published, nothing let go of");
+        }
+        let before = (t.portals.revision(), t.places_revision());
+        t.take_published(PORTALS).unwrap();
+        t.take_published(PUBLISHED).unwrap();
+        assert!(before.0 < t.portals.revision() && before.1 < t.places_revision());
+        if published_first {
+            t.take_hints(ERA_PORTALS).unwrap();
+            t.take_hints(ERA_PLACES).unwrap();
+        }
+        let now = held(&t);
+        assert_eq!(now.len(), 4, "{now:?}");
+        assert!(now.iter().all(|(_, s)| *s == EdgeSource::Published));
+        // Another world publishes its own or none, and the era's hints serve it again.
+        t.note_world("Elsewhere@10.0.0.2:9000");
+        assert_eq!(held(&t), hints);
+    }
+}
+
 /// A town the content of a retail world was read to name, as a server publishes it.
 const RETAIL_TOWN: &str =
     "place\ttown\tpublished\t-\tHoltburg\t0xA9B40011 40.000 10.000 0.000\t0\t0\t-\t-\n";

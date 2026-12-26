@@ -45,8 +45,10 @@ use dereth_world_data::land_source::DatLandSource;
 use crate::planning::{Answer, Goal, Job, Planning};
 
 pub mod feed;
+mod lists;
 mod places;
 mod recalls;
+pub use lists::{Did, Errand, Errands, Got, Kept, KeptCopy, ListReading, Packed, Table};
 pub use places::{PlaceSeen, PlacesFrame, RECALL_KINDS};
 pub use recalls::{recall_set_off, TIES};
 mod published;
@@ -2021,6 +2023,7 @@ impl Travel {
         }
         self.portals.merge(self.hinted.iter().cloned());
         self.portals.merge(self.published.iter().cloned());
+        self.drop_portal_hints();
         let learned = self
             .portals
             .portals()
@@ -2042,10 +2045,15 @@ impl Travel {
     /// # Errors
     /// The text is neither.
     pub fn take_published(&mut self, text: &str) -> Result<usize, String> {
-        if text.starts_with("dereth-places-store") {
-            self.set_published_places(text)
-        } else {
-            self.set_published(text)
+        Ok(self.take_published_table(Table::of(text)?))
+    }
+
+    /// Take in what the server publishes, read already ([`Table::of`]), so that only the merge
+    /// is left to the frame. How many portals or places it holds.
+    pub fn take_published_table(&mut self, table: Table) -> usize {
+        match table {
+            Table::Portals(t) => self.take_published_portals(&t),
+            Table::Places(t) => self.take_published_places(&t),
         }
     }
 
@@ -2090,6 +2098,7 @@ impl Travel {
             })
             .collect();
         self.portals.merge(self.hinted.iter().cloned());
+        self.drop_portal_hints();
         tracing::info!(
             target: "travel",
             "the era's portals: {} as hints",
@@ -2099,25 +2108,38 @@ impl Travel {
     }
 
     /// Take in the portal table the server publishes (the store's text form, its edges of
-    /// source `published`): merged now, and into each world's store as it loads.
+    /// source `published`): merged now, and into each world's store as it loads. The era's hints
+    /// give way to it: they are another build's of the same world, or another month's.
     ///
     /// # Errors
     /// The text is not a store.
     pub fn set_published(&mut self, text: &str) -> Result<usize, String> {
         let table = PortalStore::from_text(text).map_err(|e| e.to_string())?;
+        Ok(self.take_published_portals(&table))
+    }
+
+    fn take_published_portals(&mut self, table: &PortalStore) -> usize {
         self.published = table
             .portals()
             .iter()
             .filter(|e| e.source == EdgeSource::Published)
             .cloned()
             .collect();
+        self.drop_portal_hints();
         self.portals.merge(self.published.iter().cloned());
         tracing::info!(
             target: "travel",
             "the server publishes {} portals",
             self.published.len()
         );
-        Ok(self.published.len())
+        self.published.len()
+    }
+
+    /// Lets go of the hinted portals once the server's own table is held.
+    fn drop_portal_hints(&mut self) {
+        if !self.published.is_empty() {
+            self.portals.drop_source(EdgeSource::Hint);
+        }
     }
 
     fn save_store(&mut self) {
@@ -2475,8 +2497,12 @@ impl Travel {
 
     /// The teleports the character can use now under `allow`, less those that failed on `trip`.
     /// The spells that send to a fixed place, as the place package and the server's places say
-    /// them: where a recall spell or item the character has never used lands it.
+    /// them: where a recall spell or item the character has never used lands it. The package's
+    /// give way to the server's, as its places do.
     fn sendings(&self) -> Vec<dereth_navigation::Sending> {
+        if !self.published_places.is_empty() {
+            return self.published_sendings.clone();
+        }
         self.package_sendings
             .iter()
             .chain(&self.hinted_sendings)

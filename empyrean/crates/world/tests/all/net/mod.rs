@@ -12,3 +12,4 @@ pub(crate) mod protocol_identity;
 #[cfg(feature = "real-content")]
 pub(crate) mod public_description_mirror;
 pub(crate) mod serialization;
+pub(crate) mod world_lists;

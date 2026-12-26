@@ -828,6 +828,10 @@ op! {
         WORLD_PLACES = 0xF7F2;
         /// `0xF7F3` DDD_DataPartMessage: not a retail message ([`crate::admin::DddDataPart`]).
         DDD_DATA_PART = 0xF7F3;
+        /// `0xF7F4` WorldListQuery: not a retail message ([`crate::admin::WorldListQuery`]).
+        WORLD_LIST_QUERY = 0xF7F4;
+        /// `0xF7F5` WorldListAnswer: not a retail message ([`crate::admin::WorldListAnswer`]).
+        WORLD_LIST_ANSWER = 0xF7F5;
     }
 }
 
@@ -891,6 +895,20 @@ pub static EXTENSION_OPCODES: &[OpcodeInfo] = &[
         send_queue: None,
         recv_queue: Some(NetQueue::ClientCache),
     },
+    OpcodeInfo {
+        opcode: Opcode::WORLD_LIST_QUERY,
+        name: "WorldListQuery",
+        direction: Direction::C2S,
+        send_queue: Some(NetQueue::ClientCache),
+        recv_queue: None,
+    },
+    OpcodeInfo {
+        opcode: Opcode::WORLD_LIST_ANSWER,
+        name: "WorldListAnswer",
+        direction: Direction::S2C,
+        send_queue: None,
+        recv_queue: Some(NetQueue::ClientCache),
+    },
 ];
 
 impl Opcode {
@@ -937,7 +955,7 @@ mod tests {
     fn the_extensions_messages_are_listed_apart_and_none_is_a_retail_row() {
         use crate::admin::{
             DddBulkDecline, DddBulkOffer, DddDataPart, DddOverlayManifest, ExtensionOffer,
-            RecipeAnswer, RecipeQuery, WorldPlaces,
+            RecipeAnswer, RecipeQuery, WorldListAnswer, WorldListQuery, WorldPlaces,
         };
         use crate::Message;
         assert_eq!(
@@ -954,6 +972,8 @@ mod tests {
                 RecipeAnswer::OPCODE,
                 WorldPlaces::OPCODE,
                 DddDataPart::OPCODE,
+                WorldListQuery::OPCODE,
+                WorldListAnswer::OPCODE,
             ]
         );
         for i in EXTENSION_OPCODES {

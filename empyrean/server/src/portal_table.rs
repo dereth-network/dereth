@@ -1,5 +1,6 @@
-//! Not ACE: the world's portal table and its places, published by the status endpoint as
-//! `GET /portals` and `GET /places` when `server.publish_portals` is on.
+//! Not ACE: the world's portal table and its places, published when `server.publish_portals` is
+//! on: by the status endpoint as `GET /portals` and `GET /places`, and over the game connection to
+//! a client that asks for them ([`PortalTable::lists`]).
 //!
 //! ACE publishes nothing like them. A client that routes a character through portals needs to know
 //! where each placed portal stands, where it leads and who may use it; a client that draws a map of
@@ -27,6 +28,7 @@ use dereth_world_places::{GameEvent, Landmark, Placement, Sending, Spawn, Spot, 
 use empyrean_common::era::EraRules;
 use empyrean_content::models::world::{LandblockInstance, Weenie};
 use empyrean_content::WorldDatabase;
+use empyrean_world::managers::world_lists::{Lists, PublishedLists};
 
 pub use dereth_world_places::documents::{HEADER, PLACES_HEADER};
 pub use dereth_world_places::Documents;
@@ -226,10 +228,11 @@ fn weenie(w: &Weenie) -> dereth_world_places::Weenie {
 
 /// The documents for one world, built once, on a thread of their own, from the moment they are
 /// made: the status endpoint's own thread never builds them, so `/status` and `/health` never wait
-/// on them.
-#[derive(Debug)]
+/// on them. Copies of it share the one building.
+#[derive(Debug, Clone)]
 pub struct PortalTable {
     documents: Arc<OnceLock<Documents>>,
+    lists: Lists,
 }
 
 impl PortalTable {
@@ -289,11 +292,13 @@ impl PortalTable {
     #[must_use]
     pub fn building(build: impl FnOnce() -> Documents + Send + 'static) -> Self {
         let documents = Arc::new(OnceLock::new());
-        let cell = Arc::clone(&documents);
+        let lists = Lists::default();
+        let (cell, packed) = (Arc::clone(&documents), Arc::clone(&lists));
         let build = std::sync::Mutex::new(Some(build));
         let run = move || {
             if let Some(f) = build.lock().ok().and_then(|mut b| b.take()) {
-                let _ = cell.set(f());
+                let d = cell.get_or_init(f);
+                let _ = packed.set(PublishedLists::of(&d.portals, &d.places));
             }
         };
         let run = Arc::new(run);
@@ -305,7 +310,14 @@ impl PortalTable {
             log::warn!("The portal table is built in place: no thread started ({e})");
             run();
         }
-        Self { documents }
+        Self { documents, lists }
+    }
+
+    /// The same two documents, packed for the world to send over the game connection
+    /// ([`empyrean_world::managers::world_lists`]); empty until they are built.
+    #[must_use]
+    pub fn lists(&self) -> Lists {
+        Arc::clone(&self.lists)
     }
 
     /// The portal table once it is built; `None` while it is being built.

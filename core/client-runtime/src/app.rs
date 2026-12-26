@@ -46,6 +46,7 @@ mod startup;
 mod teleport;
 mod ui;
 mod world;
+mod world_lists;
 
 use motion::command_interpreter_control_transfer_with_finish;
 pub use motion::{
@@ -897,6 +898,8 @@ pub struct App<S: Shell> {
     /// the world's status names, `--world-status`): its portal table and its places, each taken
     /// into the travel at the next frame.
     pub published: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    /// The same two documents, read over the game connection from a server that sends them there.
+    world_lists: world_lists::WorldLists,
     /// The documents of the era's place package, as a host fetched them (the web client's, from
     /// the relay it plays through): taken into the travel at the next frame as hints.
     pub hinted: std::sync::Arc<std::sync::Mutex<Vec<String>>>,

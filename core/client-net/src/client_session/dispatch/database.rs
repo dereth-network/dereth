@@ -18,7 +18,8 @@ use crate::client_session::{DropReason, SessionEvent};
 use dereth_primitives::IncomingMessage;
 use dereth_protocol::admin::{
     DddBeginDdd, DddBulkOffer, DddData, DddDataPart, DddError, DddInterrogation,
-    DddInterrogationResponse, DddOverlayManifest, ExtensionOffer, RecipeAnswer, WorldPlaces,
+    DddInterrogationResponse, DddOverlayManifest, ExtensionOffer, RecipeAnswer, WorldListAnswer,
+    WorldPlaces,
 };
 use dereth_protocol::{read_body, Message, Opcode};
 
@@ -65,6 +66,8 @@ pub enum DddEvent {
     RecipeAnswer(Box<RecipeAnswer>),
     /// `0xF7F2` — the world's own places document, whose towns and landmarks name its maps.
     WorldPlaces(Box<WorldPlaces>),
+    /// `0xF7F5` — the answer to a question about the lists the world publishes.
+    WorldList(Box<WorldListAnswer>),
 }
 
 /// The queue-5 dispatcher's decision: an event for the caller, and optionally a reply to send.
@@ -141,6 +144,9 @@ pub fn dispatch(state: &mut DddState, m: &IncomingMessage) -> DddDispatch {
         })),
         o if o == WorldPlaces::OPCODE => decoded(decode!(WorldPlaces, |v| {
             DddEvent::WorldPlaces(Box::new(v))
+        })),
+        o if o == WorldListAnswer::OPCODE => decoded(decode!(WorldListAnswer, |v| {
+            DddEvent::WorldList(Box::new(v))
         })),
         _ => DddDispatch {
             event: SessionEvent::Dropped {

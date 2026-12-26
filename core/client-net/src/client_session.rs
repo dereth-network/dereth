@@ -1173,6 +1173,14 @@ impl<T: Transport> Session<T> {
         }
     }
 
+    /// `0xF7F4` on queue 5: a part of one of the lists the world publishes, asked of a server that
+    /// said it publishes them (`0xF7EF`). Framed here as `0xF7F0` is.
+    pub fn send_world_list_query(&mut self, query: &dereth_protocol::admin::WorldListQuery) {
+        if let Ok(blob) = dereth_protocol::write_blob(query) {
+            self.transmit(NetQueue::ClientCache, false, &blob);
+        }
+    }
+
     /// The cache's async get from other sources -- ask the server for one resource the dat
     /// files do not hold, as `0xF7E3 DDD_RequestDataMessage` on queue 5.
     ///

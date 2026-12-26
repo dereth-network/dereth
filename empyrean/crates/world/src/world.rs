@@ -132,6 +132,9 @@ pub struct World {
     /// and again after a reload of the overlay.
     pub second_heritage_skills:
         std::sync::OnceLock<Option<Box<crate::world_objects::heritage_skills::SecondSets>>>,
+    /// Not ACE (V-world-lists): the lists the world publishes, sent to a client that asks; `None`
+    /// for a world that publishes none. The server sets it at start.
+    pub world_lists: Option<crate::managers::world_lists::Lists>,
 }
 
 /// `DatabaseManager.Authentication` and `DatabaseManager.AutoPromoteNextAccountToAdmin`.
@@ -236,6 +239,7 @@ impl World {
             dungeons_by_cells: false,
             served_layer: None,
             second_heritage_skills: std::sync::OnceLock::new(),
+            world_lists: None,
         }
     }
 }

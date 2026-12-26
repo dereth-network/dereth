@@ -336,6 +336,7 @@ impl<S: Shell> App<S> {
             travel_fizzles: 0,
             travel_portal_refused: None,
             published: std::sync::Arc::default(),
+            world_lists: super::world_lists::WorldLists::keeping(crate::travel::Kept::in_cache()),
             hinted: std::sync::Arc::default(),
             player_moves: 0,
             hook_player_moves: 0,

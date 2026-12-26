@@ -95,6 +95,9 @@ pub struct Options {
     /// `--password`; the script's `enter` then takes a character into the world.
     pub connect: Option<String>,
     pub password: String,
+    /// `--nav-hints <dir>`: the place package of the world's era, taken into the client's journeys
+    /// as hints: under what the character learns, and let go of once the server gives its own.
+    pub nav_hints: Option<PathBuf>,
     /// `--nav-published <file>`: the server's published portal table or places, read at start
     /// and taken into the client's journeys and its record of the world's places as the
     /// server's knowledge.
@@ -145,6 +148,7 @@ impl Default for Options {
             peers: None,
             connect: None,
             password: String::new(),
+            nav_hints: None,
             nav_published: None,
             world_status: None,
             plugin_call_budget_ms: None,
@@ -426,6 +430,7 @@ impl<'a> Run<'a> {
             era: opts.era,
             world_base: opts.world_base,
             preferences_file: opts.preferences_file.clone(),
+            nav_hints: opts.nav_hints.clone(),
             width: opts.width,
             height: opts.height,
             ..Config::default()

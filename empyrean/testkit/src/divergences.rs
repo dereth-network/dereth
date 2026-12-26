@@ -5819,6 +5819,20 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::content::world_pack_corrections::recorded_content_real::real_content::eighteen_weapons_are_made_with_retails_attack_skill`",
     },
     Divergence {
+        id: "V-world-lists",
+        kind: "dereth",
+        headline: "A world that publishes its portals and places sends them to a Dereth client \
+                   that asks, over the game connection.",
+        tests: "`empyrean-world::all::net::world_lists::only_a_client_that_takes_the_lists_is_told_the_world_publishes_them`, \
+                `empyrean-world::all::net::world_lists::a_client_that_does_not_take_the_lists_is_sent_the_same_by_a_world_that_publishes_them`, \
+                `empyrean-world::all::net::world_lists::a_client_reads_both_lists_whole_and_a_kept_copy_is_one_short_answer`, \
+                `empyrean-world::all::net::world_lists::a_part_of_a_list_that_changed_or_one_past_its_end_is_answered_start_again`, \
+                `empyrean-world::all::net::world_lists::lists_not_made_yet_are_asked_for_again_and_come_once_they_are`, \
+                `empyrean-world::all::net::world_lists::a_session_is_sent_so_many_parts_a_second_and_no_more`, \
+                `empyrean-world::all::net::world_lists::a_world_that_publishes_no_lists_does_not_answer_for_them`, \
+                `empyrean-testkit::all::net::world_lists_in_world::a_character_in_the_world_is_answered_for_the_worlds_lists`",
+    },
+    Divergence {
         id: "V-world-rares",
         kind: "era",
         headline: "A world can say which items each tier of rares drops; the tiers it leaves out \

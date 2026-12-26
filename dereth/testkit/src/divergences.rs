@@ -912,6 +912,21 @@ pub static DIVERGENCES: &[Divergence] = &[
               on landing would get nothing.",
     },
     Divergence {
+        id: "CD-world-lists",
+        title: "A world's own portals and places come over the game connection",
+        change: "The client says in its answer to a server's update exchange that it takes the \
+                 lists the world publishes, its portals and its places, and a server that \
+                 publishes them (Empyrean, when its operator turns it on) says so. The client \
+                 then asks for them a small part at a time while it plays, for its maps and for \
+                 the routes its plugins plan, and keeps them on disk by world, so a list that \
+                 has not changed is not sent again. The built-in lists of the world's era give \
+                 way to them. A server that says nothing is asked nothing. The final client had \
+                 neither lists nor routes.",
+        why: "A world playing one month of the game has that month's portals, which no list made \
+              for a whole era has right; and a world on a player's own machine has no web address \
+              to read them from.",
+    },
+    Divergence {
         id: "CD-world-starting-areas",
         title: "A world's own starting towns are on the creation map",
         change: "On a world whose character-creation table names starting areas of its own, \

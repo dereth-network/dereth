@@ -320,6 +320,7 @@ impl Travel {
         self.merge_package_places();
         self.merge_hinted_places();
         self.merge_published_places();
+        self.drop_place_hints();
         tracing::info!(
             target: "travel",
             "places of {world:?}: {}",
@@ -348,7 +349,11 @@ impl Travel {
     /// The text is not a place store.
     pub fn set_published_places(&mut self, text: &str) -> Result<usize, String> {
         let table = PlaceStore::from_text(text).map_err(|e| e.to_string())?;
-        self.published_own_places = crate::map_places::published_own_places(&table)
+        Ok(self.take_published_places(&table))
+    }
+
+    pub(super) fn take_published_places(&mut self, table: &PlaceStore) -> usize {
+        self.published_own_places = crate::map_places::published_own_places(table)
             .map(|own| dereth_client_contract::panels::map::WorldPlaces(own.into()));
         self.published_places = table
             .places()
@@ -362,13 +367,14 @@ impl Travel {
             .filter(|x| x.source == EdgeSource::Published)
             .cloned()
             .collect();
+        self.drop_place_hints();
         self.merge_published_places();
         tracing::info!(
             target: "travel",
             "the server publishes {} places",
             self.published_places.len()
         );
-        Ok(self.published_places.len())
+        self.published_places.len()
     }
 
     /// Take in the world's own places document as the server that patched the client sends it
@@ -427,6 +433,14 @@ impl Travel {
             return;
         }
         std::sync::Arc::make_mut(&mut self.places.store).merge(self.hinted_places.iter().cloned());
+        self.drop_place_hints();
+    }
+
+    /// Lets go of the hinted places once the server's own are held.
+    fn drop_place_hints(&mut self) {
+        if !self.published_places.is_empty() {
+            std::sync::Arc::make_mut(&mut self.places.store).drop_source(EdgeSource::Hint);
+        }
     }
 
     fn merge_published_places(&mut self) {

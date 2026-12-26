@@ -37,6 +37,7 @@ impl<S: Shell> App<S> {
                 tracing::warn!("a published document: {e}");
             }
         }
+        self.read_world_lists();
         let hinted = self
             .hinted
             .lock()

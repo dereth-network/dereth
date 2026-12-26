@@ -111,6 +111,9 @@ pub struct SessionData {
     pub bulk: Option<crate::managers::bulk_patch::BulkPending>,
     /// Not ACE (V566): when this session last asked what its character's items make.
     pub last_recipe_query: Option<DotNetDateTime>,
+    /// Not ACE (V-world-lists): the second this session's parts of the world's lists are being
+    /// counted in, by when it began, and the parts sent in it.
+    pub world_list_window: (DotNetDateTime, u32),
     /// Not ACE (V597): this session's client joins a record sent in parts.
     pub record_parts: bool,
     /// Not ACE (V597): the parts of a record sent in parts still to go, ahead of the next record.
@@ -149,6 +152,7 @@ impl Default for SessionData {
             overlay_asked_again: false,
             bulk: None,
             last_recipe_query: None,
+            world_list_window: (DotNetDateTime::MIN_VALUE, 0),
             record_parts: false,
             ddd_parts: VecDeque::new(),
         }

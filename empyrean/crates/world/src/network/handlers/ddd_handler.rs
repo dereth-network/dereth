@@ -209,17 +209,24 @@ pub fn ddd_interrogation_response_within(
             .map_or(0, |r| r.flags)
     };
     // DIVERGE (V566): a client that asks what its items make is told the server answers it.
-    let recipes_asked = asked & dereth_protocol::admin::DddInterrogationResponse::FLAG_RECIPES != 0;
-    if recipes_asked {
+    let mut offers = 0;
+    if asked & dereth_protocol::admin::DddInterrogationResponse::FLAG_RECIPES != 0 {
+        offers |= dereth_protocol::admin::ExtensionOffer::RECIPES;
+    }
+    // DIVERGE (V-world-lists): and one that takes the world's lists, that this world publishes them.
+    if asked & dereth_protocol::admin::DddInterrogationResponse::FLAG_LISTS != 0
+        && w.world_lists.is_some()
+    {
+        offers |= dereth_protocol::admin::ExtensionOffer::LISTS;
+    }
+    if offers != 0 {
         enqueue_send(
             w,
             session,
             GameMessage::from_proto(
                 GameMessageOpcode::ExtensionOffer,
                 GameMessageGroup::DatabaseQueue,
-                &dereth_protocol::admin::ExtensionOffer {
-                    flags: dereth_protocol::admin::ExtensionOffer::RECIPES,
-                },
+                &dereth_protocol::admin::ExtensionOffer { flags: offers },
             ),
         );
     }
@@ -984,6 +991,54 @@ pub fn ddd_request_data_message_with(
             dat_file_type::name(qdid_type)
         );
     }
+    Ok(())
+}
+
+/// Not ACE (V-world-lists): `0xF7F4`, a part of one of the lists the world publishes, asked for by
+/// a client told it publishes them. A session past its parts for this second is told to ask again
+/// later, and one of a world that publishes none is not answered.
+pub fn world_list_query(
+    w: &mut World,
+    message: &mut Payload<'_>,
+    session: SessionId,
+) -> HandlerResult {
+    use crate::managers::world_lists::PARTS_PER_SECOND;
+    use dereth_protocol::admin::{WorldListAnswer, WorldListQuery, WorldListStatus};
+
+    let rest = message.read_bytes(message.remaining());
+    let Ok(query) = dereth_protocol::read_body::<WorldListQuery>(&rest) else {
+        log::warn!(
+            "[DDD] client {} sent a question about the world's lists that does not read",
+            account(w, session)
+        );
+        return Ok(());
+    };
+    let Some(lists) = w.world_lists.clone() else {
+        return Ok(());
+    };
+    let now = w.now.utc;
+    let within = w.sessions.get_mut(session).is_some_and(|s| {
+        let (since, sent) = &mut s.world_list_window;
+        if now >= since.add_seconds(1.0) {
+            (*since, *sent) = (now, 0);
+        }
+        *sent += 1;
+        *sent <= PARTS_PER_SECOND
+    });
+    let answer = match lists.get() {
+        _ if !within => WorldListAnswer::without_part(&query, WorldListStatus::TooSoon),
+        None => WorldListAnswer::without_part(&query, WorldListStatus::NotYet),
+        Some(lists) => lists.answer(&query),
+    };
+    enqueue_send(
+        w,
+        session,
+        GameMessage::from_proto(
+            GameMessageOpcode::WorldListAnswer,
+            GameMessageGroup::DatabaseQueue,
+            &answer,
+        ),
+    );
     Ok(())
 }
 

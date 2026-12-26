@@ -647,6 +647,13 @@ pub fn main(options: &Options) -> ExitCode {
     log::info!("Initializing InboundMessageManager...");
     inbound_message_manager::initialize();
 
+    // Not ACE (V-world-lists): the lists the world publishes, before the first client can ask.
+    let portals = published_portals(&config, &paths, &portal_content, era);
+    let world_lists = portals
+        .as_ref()
+        .map(empyrean_server::portal_table::PortalTable::lists);
+    on_world(&startup, move |w| w.world_lists = world_lists);
+
     log::info!("Initializing SocketManager...");
     let driver = match bind_sockets(&config, &paths) {
         Ok(driver) => driver,
@@ -693,15 +700,7 @@ pub fn main(options: &Options) -> ExitCode {
     // ACE: ModManager.RegisterCommands
     // Not ported: without a mod loader there are no mod commands to register.
 
-    let status = start_status_endpoint(
-        options,
-        &config,
-        &paths,
-        &commands,
-        started,
-        &portal_content,
-        era,
-    );
+    let status = start_status_endpoint(options, &config, &commands, started, portals);
 
     // Not ACE: the admin channel (`server.admin_channel`), never in the updater's health check,
     // which must leave the running server's file alone.
@@ -1467,19 +1466,48 @@ fn start_bulk_patch(config: &MasterConfiguration, on_land: bool) {
     }
 }
 
-/// Not ACE: starts the status endpoint when `--status` or `server.status_address` names an
-/// address. Each request takes its snapshot on the world thread through `commands`. With
-/// `server.publish_portals` on, it also serves `content`'s portal table, and its places with the
+/// Not ACE: with `server.publish_portals` on, `content`'s portal table, and its places with the
 /// world's own (its overlay folder's places document), else marked as the world's own names when
-/// its era `era` names its own.
+/// its era `era` names its own; their making begun.
+fn published_portals(
+    config: &MasterConfiguration,
+    paths: &PathBase,
+    content: &Arc<dyn WorldDatabase>,
+    era: &empyrean_common::era::EraRules,
+) -> Option<empyrean_server::portal_table::PortalTable> {
+    config.server.publish_portals.then(|| {
+        let own = dat_directory::world_places(config, paths).unwrap_or_else(|e| {
+            log::warn!("The world's own places are not published: {e}");
+            None
+        });
+        if own.is_some() {
+            log::info!(
+                "The world's own places, from its overlay, are published in place of the world database's"
+            );
+        } else if era.names_own_places {
+            log::info!(
+                "The {} era's towns and landmarks are published as the world's own names",
+                era.id.name()
+            );
+        }
+        empyrean_server::portal_table::PortalTable::of_world(
+            &config.server.world_name,
+            Arc::clone(content),
+            own,
+            era,
+        )
+    })
+}
+
+/// Not ACE: starts the status endpoint when `--status` or `server.status_address` names an
+/// address. Each request takes its snapshot on the world thread through `commands`. It also
+/// serves `portals`, the world's published portal table and places, when there are any.
 fn start_status_endpoint(
     options: &Options,
     config: &MasterConfiguration,
-    paths: &PathBase,
     commands: &Sender<WorldCommand>,
     started: std::time::Instant,
-    content: &Arc<dyn WorldDatabase>,
-    era: &empyrean_common::era::EraRules,
+    portals: Option<empyrean_server::portal_table::PortalTable>,
 ) -> Option<empyrean_server::status_endpoint::StatusEndpoint> {
     use empyrean_server::status_endpoint::{self, StatusSnapshot};
     let addr = match status_endpoint::status_address(
@@ -1517,28 +1545,6 @@ fn start_status_endpoint(
         s.websocket_url.clone_from(&websocket_url);
         Some(s)
     };
-    let portals = config.server.publish_portals.then(|| {
-        let own = dat_directory::world_places(config, paths).unwrap_or_else(|e| {
-            log::warn!("The world's own places are not published: {e}");
-            None
-        });
-        if own.is_some() {
-            log::info!(
-                "The world's own places, from its overlay, are published in place of the world database's"
-            );
-        } else if era.names_own_places {
-            log::info!(
-                "The {} era's towns and landmarks are published as the world's own names",
-                era.id.name()
-            );
-        }
-        empyrean_server::portal_table::PortalTable::of_world(
-            &config.server.world_name,
-            Arc::clone(content),
-            own,
-            era,
-        )
-    });
     let publishing = portals.is_some();
     match status_endpoint::start(addr, allowed_origins, portals, snapshot) {
         Ok(endpoint) => {

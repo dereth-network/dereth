@@ -872,6 +872,30 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "net.world-lists.a-server-that-publishes-no-lists-sees-only-the-flag",
+        says: "A server that never says it publishes its portals and places (ACE as recorded, \
+               GDLE, an Empyrean that publishes none or from before it could) sees one more flag \
+               in the client's answer and nothing else: the client asks it nothing and keeps \
+               nothing.",
+        since: THIS_CLIENT,
+        divergence: "CD-world-lists",
+        evidence: Evidence::Private("AC-EVID-WORLD-LISTS-NEVER-OFFERED"),
+        station: "dereth-client-runtime::lib::app::tests::world_lists::a_server_that_never_offers_its_lists_sees_only_the_flag",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "net.world-lists.the-lists-a-server-publishes-are-read-once-and-kept",
+        says: "The portals and places a world publishes are asked for once the world has named \
+               itself and its data patch is over, a part at a time, and taken in for the routes \
+               and the maps; the next time, the client names the copies it kept and is sent \
+               neither again.",
+        since: THIS_CLIENT,
+        divergence: "CD-world-lists",
+        evidence: Evidence::Private("AC-EVID-WORLD-LISTS-READ-AND-KEPT"),
+        station: "dereth-client-runtime::lib::app::tests::world_lists::the_lists_a_server_publishes_are_read_into_the_travel_and_kept_until_they_change",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "objects.ordered-replies.every-recorded-reply-reaches-a-consumer",
         says: "Every kind of ordered reply this client has a receiver for is carried by the recordings and is \
                handed to that receiver, and between them the receivers take the great majority of the ordered \

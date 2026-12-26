@@ -97,7 +97,26 @@ pub static EMPYREAN_MESSAGE_HANDLERS: &[MessageHandlerInfo] = &[
         handler: crate::network::handlers::ddd_handler::recipe_query,
         attribute: GameMessageAttribute::new(0xF7F0, SessionState::WorldConnected),
     },
+    // The lists the world publishes (V-world-lists), asked for from the character screen on.
+    MessageHandlerInfo {
+        name: "WorldListQuery",
+        handler: crate::network::handlers::ddd_handler::world_list_query,
+        attribute: GameMessageAttribute::new(0xF7F4, SessionState::AuthConnected),
+    },
+    MessageHandlerInfo {
+        name: "WorldListQuery",
+        handler: crate::network::handlers::ddd_handler::world_list_query,
+        attribute: GameMessageAttribute::new(0xF7F4, SessionState::WorldConnected),
+    },
 ];
+
+/// The row of [`EMPYREAN_MESSAGE_HANDLERS`] for `opcode` in `state`: a message a session may send
+/// in more than one state has a row for each.
+fn empyrean_handler_in(opcode: u32, state: SessionState) -> Option<&'static MessageHandlerInfo> {
+    EMPYREAN_MESSAGE_HANDLERS
+        .iter()
+        .find(|h| h.attribute.opcode == opcode && h.attribute.state == state)
+}
 
 /// `actionHandlers.TryGetValue(opcode)`, then the game actions ACE has no handler for.
 pub fn action_handler(opcode: u32) -> Option<&'static ActionHandlerInfo> {
@@ -177,6 +196,10 @@ pub fn handle_client_message(w: &mut World, message: ClientMessage, session: Ses
 
     if let Some(message_handler_info) = message_handler(opcode).copied() {
         let state = w.sessions.get(session).map(|s| s.state);
+        let message_handler_info = state
+            .and_then(|s| empyrean_handler_in(opcode, s))
+            .copied()
+            .unwrap_or(message_handler_info);
         if state == Some(message_handler_info.attribute.state) {
             w.sessions
                 .inbound

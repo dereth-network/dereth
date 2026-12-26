@@ -667,6 +667,10 @@ impl DddInterrogationResponse {
     /// The client shows a patch coming in while whoever serves it is still receiving it
     /// ([`DddOverlayManifest::still_coming`]); any other client hears of it once it can be served.
     pub const FLAG_STILL_COMING: u32 = 0x0000_0200;
+    /// The client takes the lists a world publishes, its portals and its places, over this
+    /// connection ([`WorldListQuery`]); a server that publishes them says so with
+    /// [`ExtensionOffer`].
+    pub const FLAG_LISTS: u32 = 0x0000_0400;
 
     /// The world the iteration lists are of, by [`OverlayBase::world`]'s hash, when the client
     /// names one.
@@ -1265,8 +1269,10 @@ impl Message for DddBulkDecline {
 
 /// `0xF7EF ExtensionOffer` (S2C, queue 5): not a retail message. What a server answers beyond the
 /// patch, sent once after the interrogation to a client that set
-/// [`DddInterrogationResponse::FLAG_RECIPES`]; a client sends no [`RecipeQuery`] to a server that
-/// has not offered [`Self::RECIPES`].
+/// [`DddInterrogationResponse::FLAG_RECIPES`], or [`DddInterrogationResponse::FLAG_LISTS`] of a
+/// server that publishes its lists. Each bit answers its own flag: a client sends no
+/// [`RecipeQuery`] to a server that has not offered [`Self::RECIPES`], and no [`WorldListQuery`]
+/// to one that has not offered [`Self::LISTS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ExtensionOffer {
     pub flags: u32,
@@ -1275,6 +1281,8 @@ pub struct ExtensionOffer {
 impl ExtensionOffer {
     /// The server answers [`RecipeQuery`].
     pub const RECIPES: u32 = 0x0000_0001;
+    /// The server publishes its lists and answers [`WorldListQuery`].
+    pub const LISTS: u32 = 0x0000_0002;
 }
 
 impl Message for ExtensionOffer {
@@ -1331,6 +1339,156 @@ impl Message for WorldPlaces {
         w.u32(len);
         w.bytes(self.document.as_bytes());
         w.align4();
+        Ok(())
+    }
+}
+
+/// One of the lists a world publishes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[repr(u32)]
+pub enum WorldList {
+    /// Where each placed portal stands and leads.
+    #[default]
+    Portals = 1,
+    /// Its lifestones, vendors, people, towns and landmarks.
+    Places = 2,
+}
+
+impl WorldList {
+    /// Both, in the order a client asks for them.
+    pub const ALL: [Self; 2] = [Self::Portals, Self::Places];
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, MessageError> {
+        match r.u32()? {
+            1 => Ok(Self::Portals),
+            2 => Ok(Self::Places),
+            v => Err(MessageError::InvalidValue {
+                field: "world list",
+                value: u64::from(v),
+            }),
+        }
+    }
+}
+
+/// `0xF7F4 WorldListQuery` (C2S, queue 5): not a retail message. Asks a server that offered
+/// [`ExtensionOffer::LISTS`] for one part of one of its lists. The client asks for a part at a
+/// time, the next once the last has come, so a list is never more than one part ahead of the
+/// game's own messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WorldListQuery {
+    pub list: WorldList,
+    /// The part, from 0.
+    pub index: u32,
+    /// The SHA-256 of the list's text: for part 0, of the copy the client kept (zeros for none),
+    /// which the server need not send again; for a later part, of the list the parts are of.
+    pub sha256: [u8; 32],
+}
+
+impl Message for WorldListQuery {
+    const OPCODE: Opcode = Opcode::WORLD_LIST_QUERY;
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, MessageError> {
+        Ok(Self {
+            list: WorldList::read(r)?,
+            index: r.u32()?,
+            sha256: read_hash(r)?,
+        })
+    }
+
+    fn write(&self, w: &mut Writer) -> Result<(), MessageError> {
+        w.u32(self.list as u32);
+        w.u32(self.index);
+        w.bytes(&self.sha256);
+        Ok(())
+    }
+}
+
+/// How a [`WorldListAnswer`] answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u32)]
+pub enum WorldListStatus {
+    /// It carries the part asked for.
+    #[default]
+    Part = 0,
+    /// The copy the client kept is the list.
+    Unchanged = 1,
+    /// The server has not made its lists yet: ask again in a while.
+    NotYet = 2,
+    /// Asked for too much too fast: ask again in a while.
+    TooSoon = 3,
+    /// There is no such part of that list, which may have changed since its first part: start
+    /// again from part 0.
+    Changed = 4,
+}
+
+/// `0xF7F5 WorldListAnswer` (S2C, queue 5): not a retail message. The answer to a
+/// [`WorldListQuery`]. The list is a text in the form the client's own stores are in, packed as a
+/// zlib stream and cut into `count` parts: joined in order they are the stream, whose text has
+/// `size` bytes and the hash `sha256`. Every answer but a [`WorldListStatus::Part`] carries zeros
+/// and no bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WorldListAnswer {
+    pub list: WorldList,
+    pub index: u32,
+    pub status: WorldListStatus,
+    pub count: u32,
+    pub size: u32,
+    pub sha256: [u8; 32],
+    /// This part's share of the stream: the rest of the message.
+    pub bytes: Vec<u8>,
+}
+
+impl WorldListAnswer {
+    /// The answer `status` to `query`, with no part.
+    #[must_use]
+    pub fn without_part(query: &WorldListQuery, status: WorldListStatus) -> Self {
+        Self {
+            list: query.list,
+            index: query.index,
+            status,
+            count: 0,
+            size: 0,
+            sha256: [0; 32],
+            bytes: Vec::new(),
+        }
+    }
+}
+
+impl Message for WorldListAnswer {
+    const OPCODE: Opcode = Opcode::WORLD_LIST_ANSWER;
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, MessageError> {
+        Ok(Self {
+            list: WorldList::read(r)?,
+            index: r.u32()?,
+            status: match r.u32()? {
+                0 => WorldListStatus::Part,
+                1 => WorldListStatus::Unchanged,
+                2 => WorldListStatus::NotYet,
+                3 => WorldListStatus::TooSoon,
+                4 => WorldListStatus::Changed,
+                v => {
+                    return Err(MessageError::InvalidValue {
+                        field: "world list status",
+                        value: u64::from(v),
+                    })
+                }
+            },
+            count: r.u32()?,
+            size: r.u32()?,
+            sha256: read_hash(r)?,
+            bytes: r.rest().to_vec(),
+        })
+    }
+
+    fn write(&self, w: &mut Writer) -> Result<(), MessageError> {
+        w.u32(self.list as u32);
+        w.u32(self.index);
+        w.u32(self.status as u32);
+        w.u32(self.count);
+        w.u32(self.size);
+        w.bytes(&self.sha256);
+        w.bytes(&self.bytes);
         Ok(())
     }
 }
@@ -1714,6 +1872,47 @@ mod tests {
         };
         let back: DddInterrogationResponse = round_trip(&write_body(&records).unwrap());
         assert_eq!(back, records);
+    }
+
+    /// Behaviour: none (the world lists' question and answer's own round trips)
+    #[test]
+    fn a_world_lists_question_and_answer_round_trip() {
+        let query = WorldListQuery {
+            list: WorldList::Places,
+            index: 3,
+            sha256: [7; 32],
+        };
+        let bytes = write_body(&query).unwrap();
+        assert_eq!(bytes.len(), 40);
+        assert_eq!(round_trip::<WorldListQuery>(&bytes), query);
+        assert_eq!(WorldListQuery::OPCODE.0, 0xF7F4);
+        let part = WorldListAnswer {
+            list: WorldList::Places,
+            index: 3,
+            status: WorldListStatus::Part,
+            count: 9,
+            size: 70_000,
+            sha256: [7; 32],
+            bytes: vec![1, 2, 3],
+        };
+        let bytes = write_body(&part).unwrap();
+        assert_eq!(bytes.len(), 55, "the part's bytes end the message");
+        assert_eq!(round_trip::<WorldListAnswer>(&bytes), part);
+        assert_eq!(WorldListAnswer::OPCODE.0, 0xF7F5);
+        for status in [
+            WorldListStatus::Unchanged,
+            WorldListStatus::NotYet,
+            WorldListStatus::TooSoon,
+            WorldListStatus::Changed,
+        ] {
+            let m = WorldListAnswer::without_part(&query, status);
+            assert_eq!(round_trip::<WorldListAnswer>(&write_body(&m).unwrap()), m);
+        }
+        // A list or a status there is none of does not read.
+        assert!(crate::read_body::<WorldListQuery>(&[0; 40]).is_err());
+        let mut bad = write_body(&part).unwrap();
+        bad[8] = 5;
+        assert!(crate::read_body::<WorldListAnswer>(&bad).is_err());
     }
 
     /// Behaviour: none (the overlay manifest's own round trip)

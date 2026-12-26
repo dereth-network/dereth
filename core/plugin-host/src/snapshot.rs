@@ -146,8 +146,9 @@ pub fn rule(op: u32) -> Option<Rule> {
         | 0xF7E1 | 0xF7E2 | 0xF7E4 | 0xF7E5 | 0xF7E7 | 0xF7EA | 0xF7EB => Drop,
         // ---- the extension's own messages: the data exchange's (its overlay manifest, its
         // stream's offer and decline, its offer of answers, the world's places, a record's part),
-        // all before the world or patching it, and a recipe answer, an answer to a request ----
-        0xF7EC | 0xF7ED | 0xF7EE | 0xF7EF | 0xF7F0 | 0xF7F2 | 0xF7F3 => Drop,
+        // all before the world or patching it, the world's lists, and a recipe answer, an answer
+        // to a request ----
+        0xF7EC | 0xF7ED | 0xF7EE | 0xF7EF | 0xF7F0 | 0xF7F2 | 0xF7F3 | 0xF7F4 | 0xF7F5 => Drop,
         0xF7F1 => Drop,
         // ---- the character ----
         0x0013 => Description,

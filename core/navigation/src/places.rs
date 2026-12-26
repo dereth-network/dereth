@@ -336,6 +336,16 @@ impl PlaceStore {
         }
     }
 
+    /// Lets go of the places and sendings of one source.
+    pub fn drop_source(&mut self, source: EdgeSource) {
+        let held = self.places.iter().any(|p| p.source == source)
+            || self.sendings.iter().any(|x| x.source == source);
+        if held {
+            *self = self.without(source);
+            self.revision += 1;
+        }
+    }
+
     /// The store as text:
     ///
     /// ```text

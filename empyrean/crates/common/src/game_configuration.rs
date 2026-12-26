@@ -121,10 +121,10 @@ pub struct GameConfiguration {
     /// DIVERGE: an extra key; ACE has no status endpoint.
     #[serde(rename = "StatusPublicUrl")]
     pub status_public_url: String,
-    /// Not ACE: whether the status endpoint also serves `GET /portals`, the world's placed portals
-    /// with their destinations and level limits, for clients that route through portals, and
-    /// `GET /places`, its placed lifestones, portals, vendors and people, for clients' maps
-    /// (default false).
+    /// Not ACE: whether the world publishes its placed portals, with their destinations and level
+    /// limits, for clients that route through portals, and its placed lifestones, portals, vendors
+    /// and people, for clients' maps: to Dereth clients over the game connection, and from the
+    /// status endpoint, when there is one, as `GET /portals` and `GET /places` (default false).
     /// DIVERGE: an extra key; ACE publishes no portal table.
     #[serde(rename = "PublishPortals")]
     pub publish_portals: bool,

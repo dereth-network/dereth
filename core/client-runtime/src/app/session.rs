@@ -813,6 +813,9 @@ impl<S: Shell> App<S> {
                     // reads the bit as nothing.
                     response.flags |=
                         dereth_protocol::admin::DddInterrogationResponse::FLAG_RECIPES;
+                    // One that publishes the world's lists says so the same way.
+                    response.flags |= dereth_protocol::admin::DddInterrogationResponse::FLAG_LISTS;
+                    self.world_lists.connecting();
                     tracing::debug!(
                         "0xF7E6 answering with {} iteration list(s): {:?}",
                         response.iters_with_keys.len(),
@@ -997,8 +1000,15 @@ impl<S: Shell> App<S> {
                         // comes while a stream is read is left alone.
                         // The recipe extension's: the world model takes them where it takes the
                         // frame's other messages.
-                        dereth_client_net::client_session::DddEvent::ExtensionOffer(_)
-                        | dereth_client_net::client_session::DddEvent::RecipeAnswer(_) => None,
+                        dereth_client_net::client_session::DddEvent::ExtensionOffer(offer) => {
+                            self.world_lists.offered(offer);
+                            None
+                        }
+                        dereth_client_net::client_session::DddEvent::RecipeAnswer(_) => None,
+                        dereth_client_net::client_session::DddEvent::WorldList(answer) => {
+                            self.world_lists.answered(answer);
+                            None
+                        }
                         // The world's own places document, which a client the server patched
                         // does not have beside the world's data: its towns and landmarks name
                         // the maps, as the folder's would.

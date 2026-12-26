@@ -415,7 +415,9 @@ With `status_address` set (or `--status <ip>:<port>`), the server answers:
 It has **no authentication**. Bind it to `127.0.0.1` (or a private network) and do not open its port
 in the firewall.
 
-With `publish_portals = true` (off by default), it also answers `GET /portals` with the world's
+With `publish_portals = true` (off by default), Dereth clients are sent the world's portals and places
+as they play, for their maps and for plugins that plan routes; that needs no status endpoint. It shows
+every portal, those meant to be found too. The endpoint then also answers `GET /portals` with the world's
 placed portals, their destinations and level limits, as a tab-separated table that clients use to
 route through portals, and `GET /places` with its lifestones, portals, vendors and people, which
 clients draw on their maps; `/status` names both (`portals`, `places`). The formats are in

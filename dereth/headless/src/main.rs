@@ -64,6 +64,8 @@ dereth-headless -- the dere client with no window and no graphics device
                        connection lost or its program ended)
   --peers <dir>        the plugins' bus between clients reaches the other headless clients
                        naming the same folder (loopback only)
+  --nav-hints <dir>    the portals and places of the world's era (a folder `dereth-places`
+                       makes), for the client's journeys until the server gives its own
   --nav-published <file>  the server's published portal table or places, for the client's
                        journeys and its record of the world's places
   --world-status <url>  the world's status document (http://), and the portal table and
@@ -222,6 +224,7 @@ fn real_main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             }
             "--exit-with-plugin" => opts.exit_with_plugin = Some(value("--exit-with-plugin")?),
             "--log" => log = Some(value("--log")?),
+            "--nav-hints" => opts.nav_hints = Some(PathBuf::from(value("--nav-hints")?)),
             "--nav-published" => {
                 opts.nav_published = Some(PathBuf::from(value("--nav-published")?));
             }
