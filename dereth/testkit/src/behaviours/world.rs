@@ -44,19 +44,8 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
-        id: "map.drawn.is-chosen-on-the-options-page-and-off-at-first",
-        says: "The Client Options pages of the modern, fixed and classic interfaces have a Drawn \
-               World Map box under Display, off at first and after Defaults, which the profile \
-               keeps. Horizon, whose map is always the drawn one, has none.",
-        since: THIS_CLIENT,
-        divergence: "CD-drawn-world-map",
-        evidence: Evidence::Private("AC-EVID-DRAWN-WORLD-MAP-OPTION"),
-        station: "dereth-client-contract::lib::options::drawn_map::tests::the_box_is_on_the_pages_of_the_interfaces_with_the_game_s_map_and_off_at_first",
-        tier: Tier::Cpu,
-    },
-    behaviour! {
         id: "map.drawn.lies-inside-the-game-s-frame-with-its-places-marked",
-        says: "With Drawn World Map on, the map page shows the world drawn from its land inside \
+        says: "With Use Original Map off, the map page shows the world drawn from its land inside \
                the game's own picture's frame, once it is drawn and the game's until then. Every \
                place, the player and a press on the map fall on the same spots as on the game's \
                picture, and the places are marked and named as they are on it.",
@@ -67,8 +56,20 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "map.drawn.shows-when-use-original-map-is-unchecked",
+        says: "The Client Options pages of the modern, fixed and classic interfaces have a Use \
+               Original Map box under Display, checked at first and after Defaults, which the \
+               profile keeps. Unchecked, the map page shows the drawn map. Horizon, whose map is \
+               always the drawn one, has no box.",
+        since: THIS_CLIENT,
+        divergence: "CD-drawn-world-map",
+        evidence: Evidence::Private("AC-EVID-DRAWN-WORLD-MAP-OPTION"),
+        station: "dereth-client-contract::lib::options::drawn_map::tests::the_box_is_on_the_pages_of_the_interfaces_with_the_game_s_map_and_checked_at_first",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "map.drawn.zooms-with-the-wheel-and-moves-with-a-drag",
-        says: "With Drawn World Map on, the wheel over the map page's land zooms it about the \
+        says: "With Use Original Map off, the wheel over the map page's land zooms it about the \
                pointer, up to 64 times, and dragging it with the left button moves it. The \
                places' marks, the player's, the coordinates and the plugins' marks follow, and \
                the places stand where the world's land has them. A press the pointer does not \

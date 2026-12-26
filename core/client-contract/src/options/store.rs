@@ -292,7 +292,7 @@ pub fn init() -> usize {
     super::status_bars::register();
     // How players of other worlds are drawn.
     super::other_worlds::register();
-    // Whether the map pages show the drawn map.
+    // Whether the map pages show the game's own map or the drawn one.
     super::drawn_map::register();
     super::classic::register();
     // The renderer the next start comes up on, which only the Horizon interface's page chooses.
@@ -1251,7 +1251,7 @@ mod tests {
         assert_eq!(init(), 34, "the 34 attached preferences all register");
         // ...beside this client's three presentation options from another era, its interface, its
         // performance panel, its two frame rate limits, Horizon's two status-bar options, how
-        // players of other worlds are drawn, the drawn map, the classic interface's six, the renderer and the
+        // players of other worlds are drawn, the original map, the classic interface's six, the renderer and the
         // landscape detail texture, and in a build with the remaster its box, its own boxes and its
         // three menus.
         #[cfg(not(feature = "fidelity"))]

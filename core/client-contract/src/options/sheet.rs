@@ -1000,8 +1000,8 @@ const CLIENT_SHARED: [Heading; 5] = [
                     crate::options::drawn_map::NOTE,
                     pref(
                         crate::options::drawn_map::CAPTION,
-                        Value::Check(crate::options::drawn_map::DRAWN_MAP),
-                        Bool(false),
+                        Value::Check(crate::options::drawn_map::USE_ORIGINAL_MAP),
+                        Bool(true),
                     ),
                 ),
             ),

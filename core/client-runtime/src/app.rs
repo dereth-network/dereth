@@ -213,7 +213,7 @@ fn scripted_preference(setting: &str) -> Option<(&'static str, dereth_client_con
             status_bars::STATUS_BAR_COLORS,
             status_bars::LARGE_STATUS_BAR_NUMBERS,
             other_worlds::PLAYERS_OF_OTHER_WORLDS,
-            drawn_map::DRAWN_MAP,
+            drawn_map::USE_ORIGINAL_MAP,
         ])
         .chain(classic::NAMES)
         .find(|n| n.eq_ignore_ascii_case(key))?;

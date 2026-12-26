@@ -1902,9 +1902,9 @@ fn a_press_on_each_interfaces_map_reaches_the_plugins_with_the_place_under_the_p
     c.finish();
 }
 
-/// With the drawn map chosen, each interface that has the game's map keeps showing it until the
+/// With Use Original Map off, each interface that has the game's map keeps showing it until the
 /// land is drawn, then shows the land; a press on it is told with the same place, from the same
-/// pixel, as on the game's. Horizon's own map is left alone, and the option off brings the game's
+/// pixel, as on the game's. Horizon's own map is left alone, and the option on brings the game's
 /// back at once.
 ///
 /// Behaviour: map.drawn.lies-inside-the-game-s-frame-with-its-places-marked
@@ -1914,15 +1914,15 @@ fn a_press_on_each_interfaces_map_reaches_the_plugins_with_the_place_under_the_p
     ignore = "reads the retail dats and the classic portal: --features retail-dats"
 )]
 fn the_drawn_map_shows_once_it_is_drawn_and_a_press_on_it_names_the_same_place() {
-    use dereth_client_contract::options::drawn_map::DRAWN_MAP;
+    use dereth_client_contract::options::drawn_map::USE_ORIGINAL_MAP;
     let mut c = Client::new("drawn-map");
     c.install(plugin_host(vec![package("test.map", MAPPED, "")]));
     c.frames(3);
     let shows = |c: &mut Client| c.app.ui_context().hud().era.drawn_map;
     for interface in Interface::ALL {
         c.choose(interface);
-        assert!(!shows(&mut c), "{interface:?}: off at first");
-        assert!(store::set_value(DRAWN_MAP, PrefValue::Bool(true)));
+        assert!(!shows(&mut c), "{interface:?}: the game's at first");
+        assert!(store::set_value(USE_ORIGINAL_MAP, PrefValue::Bool(false)));
         c.frames(1);
         c.shell.drawn_map.keeper.finish();
         c.frames(2);
@@ -1932,9 +1932,9 @@ fn the_drawn_map_shows_once_it_is_drawn_and_a_press_on_it_names_the_same_place()
             "{interface:?}"
         );
         press_the_map(&mut c, interface);
-        assert!(store::set_value(DRAWN_MAP, PrefValue::Bool(false)));
+        assert!(store::set_value(USE_ORIGINAL_MAP, PrefValue::Bool(true)));
         c.frames(1);
-        assert!(!shows(&mut c), "{interface:?}: off again");
+        assert!(!shows(&mut c), "{interface:?}: the game's again");
     }
     c.finish();
 }
@@ -1951,7 +1951,7 @@ fn the_drawn_map_shows_once_it_is_drawn_and_a_press_on_it_names_the_same_place()
     ignore = "reads the retail dats and the classic portal: --features retail-dats"
 )]
 fn the_drawn_map_zooms_with_the_wheel_and_moves_with_a_drag() {
-    use dereth_client_contract::options::drawn_map::DRAWN_MAP;
+    use dereth_client_contract::options::drawn_map::USE_ORIGINAL_MAP;
     let mut c = Client::new("drawn-map-zoom");
     c.install(plugin_host(vec![package("test.map", MAPPED, "")]));
     c.frames(3);
@@ -1969,7 +1969,7 @@ fn the_drawn_map_zooms_with_the_wheel_and_moves_with_a_drag() {
         c.wheel(start, 5.0);
         assert_eq!(c.zoom(), None, "{interface:?}: the game's map");
 
-        assert!(store::set_value(DRAWN_MAP, PrefValue::Bool(true)));
+        assert!(store::set_value(USE_ORIGINAL_MAP, PrefValue::Bool(false)));
         c.settle_map();
         let first = c.told_at(start);
         c.wheel(start, 5.0);
@@ -2014,7 +2014,7 @@ fn the_drawn_map_zooms_with_the_wheel_and_moves_with_a_drag() {
         assert_eq!(c.zoom(), None, "{interface:?}: closed");
         press_the_map(&mut c, interface);
         assert_eq!(c.zoom(), None, "{interface:?}: opened on the whole");
-        assert!(store::set_value(DRAWN_MAP, PrefValue::Bool(false)));
+        assert!(store::set_value(USE_ORIGINAL_MAP, PrefValue::Bool(true)));
         c.close_map(interface);
         c.frames(1);
     }

@@ -114,10 +114,10 @@ pub const CLASSIC_SHOW_SQUELCH_TAB: &str = "UI.Classic.ShowSquelchTab";
 pub const CLASSIC_SHOW_TRADE_TAB: &str = "UI.Classic.ShowTradeTab";
 /// `UI.Classic.StretchUI`.
 pub const CLASSIC_STRETCH_UI: &str = "UI.Classic.StretchUI";
-/// `UI.DrawnMap`.
-pub const DRAWN_MAP: &str = "UI.DrawnMap";
 /// `UI.Interface`.
 pub const INTERFACE: &str = "UI.Interface";
+/// `UI.UseOriginalMap`.
+pub const USE_ORIGINAL_MAP: &str = "UI.UseOriginalMap";
 /// `Render.Renderer`: the graphics backend the client starts on, `vulkan`, `d3d12` or `wgpu`.
 /// Read once, at start-up; `--renderer` on the command line wins over it.
 pub const RENDERER: &str = "Render.Renderer";

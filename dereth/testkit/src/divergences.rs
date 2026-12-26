@@ -635,12 +635,12 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "CD-drawn-world-map",
         title: "The map page can show a map drawn from the world's land",
-        change: "The Drawn World Map option of the modern, fixed and classic interfaces, off at \
-                 first, shows the world drawn from its own land on the map page in place of the \
-                 game's picture, inside that picture's frame, with a mark on every place the page \
-                 names. The game's picture stays until the land is drawn. The wheel zooms the drawn \
-                 map and dragging moves it. The final client had its picture only, which did \
-                 neither.",
+        change: "With the Use Original Map option of the modern, fixed and classic interfaces off \
+                 (it is on at first), the map page shows the world drawn from its own land in \
+                 place of the game's picture, inside that picture's frame, with a mark on every \
+                 place the page names. The game's picture stays until the land is drawn. The wheel \
+                 zooms the drawn map and dragging moves it. The final client had its picture only, \
+                 which did neither.",
         why: "The game's picture is small and shows one month's world; a drawn one is sharper and \
               shows the land the player is walking on, on any world.",
     },
