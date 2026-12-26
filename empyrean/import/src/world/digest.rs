@@ -75,11 +75,16 @@ const BASE_FILES: [&str; 3] = ["world.lock", "FEATURES.toml", "restore.toml"];
 /// `.toml` files.
 const ART: &str = "art";
 
-/// One layer as its files make it: its id, whether its rows are written, and its digest.
+/// One layer as its files make it: its id, whether its rows are written, whether a release packs
+/// its world, and its digest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayerInputs {
     pub id: String,
     pub written: bool,
+    /// Whether a release holds its world as a pack: the base, a checkpoint, and in a world without
+    /// checkpoints every written patch. The months between checkpoints are built where they are
+    /// hosted, from their rows: a pack for each would be most of a release's size.
+    pub packed: bool,
     pub digest: String,
     /// The digest of the world's own table rows up to the layer, which its pack carries
     /// ([`super::table_rows_digest`]); `None` when there are none.
@@ -229,7 +234,10 @@ fn layers_of(world: &Path) -> Result<(Inputs, Vec<String>), String> {
     let mut layers = Vec::with_capacity(lineage.layers.len());
     let mut owns = Vec::with_capacity(lineage.layers.len());
     let mut below: Option<String> = None;
+    let checkpoints = lineage.layers.iter().any(|l| l.is_checkpoint());
     for def in &lineage.layers {
+        let written =
+            below.is_none() || def.is_checkpoint() || def.patch.as_ref().is_some_and(|p| p.written);
         let head = format!("{LAYER}\nlayer {}\n", def.id);
         let mut own = String::new();
         let mut text = head.clone();
@@ -264,9 +272,8 @@ fn layers_of(world: &Path) -> Result<(Inputs, Vec<String>), String> {
         let digest = hex(&Sha256::digest(text.as_bytes()));
         layers.push(LayerInputs {
             id: def.id.clone(),
-            written: below.is_none()
-                || def.is_checkpoint()
-                || def.patch.as_ref().is_some_and(|p| p.written),
+            written,
+            packed: written && (!checkpoints || below.is_none() || def.is_checkpoint()),
             digest: digest.clone(),
             table_rows: super::table_rows_digest(&super::table_rows_of(world, Some(&def.id))?),
             restore: def.restore.as_ref().map(restore_of),

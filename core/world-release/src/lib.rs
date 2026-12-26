@@ -232,17 +232,17 @@ impl Manifest {
             .map_or_else(|| self.release.clone(), |v| format!("v{v}"))
     }
 
-    /// The layer a host serves for `wanted`: the one it names, or the newest written layer.
+    /// The layer a host serves for `wanted`: the one it names, or the newest written layer that has
+    /// a pack (a release may name written layers it holds no pack of).
     ///
     /// # Errors
     /// A layer the world doesn't have, or a world with no written layer.
     pub fn layer(&self, wanted: &str) -> Result<&Layer, String> {
         if wanted.is_empty() {
-            return self
-                .layers
-                .iter()
-                .rev()
-                .find(|l| l.written)
+            let newest = || self.layers.iter().rev().filter(|l| l.written);
+            return newest()
+                .find(|l| l.pack.is_some())
+                .or_else(|| newest().next())
                 .ok_or_else(|| format!("{} {} has no written layer", self.world, self.release));
         }
         self.layers

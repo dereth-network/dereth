@@ -1,9 +1,9 @@
 # World release (manifest format 2)
 
 **Not a retail format.** A world repository (rows and recipes kept as layers: a base, then one
-patch per month, listed in its `world.toml`) is released as a set of files: the packs of its
-written layers, their world SQL, the land's recipe when its land is built by a converter,
-`manifest.json` and `SHA256SUMS`. This page is what a host, a
+patch per month, listed in its `world.toml`) is released as a set of files: the packs of its base
+and its checkpoints (in a world without checkpoints, of its written layers), their world SQL, the
+land's recipe when its land is built by a converter, `manifest.json` and `SHA256SUMS`. This page is what a host, a
 launcher or a test reads from a release, and how the release's numbers move. A world whose
 release is one archive (Asheron's Call 2's world database) carries the same manifest, with one
 layer (section 7).
@@ -19,7 +19,7 @@ database release's minimum Yalain with.
 
 | file | what it is |
 |---|---|
-| `<layer>.pack` | The world at a written layer, as the server loads it. A release packs only worlds no earlier release packed: a later manifest names the earlier release's pack. |
+| `<layer>.pack` | The world at a layer, as the server loads it: the base, each checkpoint, and in a world without checkpoints each written patch. A release packs only worlds no earlier release packed: a later manifest names the earlier release's pack. |
 | `<layer>.world.sql`, `<layer>.empyrean.sql` | The same world as ACE's world SQL and Empyrean's own tables, loaded in that order into an empty database. |
 | `<layer>.world.sql.zip` | *Added.* The world SQL zipped, its one file `<layer>.world.sql`, for what reads the world and not the pack (a launcher's map places). A pack an earlier release made before releases zipped it has its world SQL zipped in the next release. |
 | `land-recipe.json` | For a world of source format 2 whose land is built by a converter: its land's recipe on its own, so the land is built from the release without the world's repository (below). |
@@ -52,7 +52,7 @@ Each layer:
 | `id` | string | `base`, or the patch's id, `<yyyy-mm>-<name>`. |
 | `dataset_id` | string | The world at the layer, by the hash of its rows as the builder writes them (32 hex digits). A layer that changes nothing has the world below it. |
 | `era` | string | The era its world's pack records (`launch`, `infiltration`, `eor`, `newdereth`, ...). |
-| `written` | bool | Whether its rows are written: the base, a checkpoint, a patch whose `patch.toml` says `status = "written"`. Only written layers are packed. |
+| `written` | bool | Whether its rows are written: the base, a checkpoint, a patch whose `patch.toml` says `status = "written"`. In a world with checkpoints a written patch has no pack: whoever hosts it builds it from the world's rows. |
 | `digest` | string | *Added.* The layer's digest (section 3): what it is made of, the same whatever builds it. |
 | `version` | string | *Added.* The version of the release its digest or its pack last changed in. |
 | `restore` | object | *Added.* For a layer whose month's data files are built (its `restore.toml`): `recipe`, the recipe as JSON, of the shape `restore.toml` has (an object of each data file it restores, `portal`, `cell` or `local`, each `{ "base": <the base pair's file's iteration>, "steps": [...] }`, a step one of `{ "whole": <capture>, "removes": <bool> }`, `{ "partial": <capture> }`, `{ "adds": <capture> }`, `{ "up_to": <iteration>, "held": [<capture>, ...] }`, `{ "records": [<record id>, ...], "from": <capture> }` (the named records as that capture holds them, whatever their version), `{ "base_records": [<record id>, ...] }` (*added*; the named records as the base pair has them, however late, for what a later patch sent again and no capture holds as it was), `{ "landblocks": [<landblock>, ...], "from": <capture> }` (in `cell`: each block, by the upper 16 bits of its ids, whole: its land, its info and its rooms, and none the capture lacks), `{ "terrain_palettes": [<terrain type>, ...], "from": <capture> }` (in `portal`, for the files from before Throne of Destiny: those terrain types' colors, the region's rest unchanged), `{ "terrain_textures": [<terrain type>, ...], "from": <capture> }` (the same for the second region of those files, the one drawn with 3D hardware: those types' textures), `{ "layout": <layout id>, "picture": <picture id>, "becomes": <picture id> }` (in `local`, the language file: the layout, which names the first picture once, names the second there instead, a picture the month's portal holds), `{ "image": <picture id>, "url": <address>, "sha256": <hex>, "or": <picture id> }` (in `portal`: the picture is the JPEG at that address, whose bytes have that SHA-256, kept as it is, or with `"cut": [<left>, <top>, <width>, <height>]` that part of it as plain pixels; a host fetches it once, and one that can't get that very file builds the month all the same, with the picture `or` names in its place), `{ "add_spells": [<spell id>, ...], "from": <capture> }` (in `portal`: spells the month's table lacks, from a capture of the later files) `{ "take_spells": [<spell id>, ...], "from": <capture> }` (in `portal`: spells new or changed, from a capture of the same kind of file), `{ "take_sets": [<spell set id>, ...], "from": <capture> }` (in `portal`, from Throne of Destiny on: spell sets new or changed, whose spells the month has) or `{ "take_templates": true, "from": <capture> }` (in `portal`, for the files from before Throne of Destiny: the templates character creation offers each heritage, whose icons and descriptions the month has, with the starting areas, credits, skill costs and looks unchanged), each capture by its id in the archive's list of captures); and `digest`, the SHA-256, in lowercase hex, of `dereth-world-restore 1` and a newline, then the recipe written with no spaces and its keys in order. A host builds the month's files from the base pair and the captures the recipe names, then fills each room a landblock info claims, and each model or picture a record names, that the month lacks, from the earliest of those files that holds it. Absent for a layer with none. |
@@ -162,7 +162,7 @@ changed but whose version didn't move past the one it had, is refused.
 
 ## 5. A host following releases
 
-A host serves one layer of a world: one it names, or the newest written layer of each release. It
+A host serves one layer of a world: one it names, or the newest written layer with a pack of each release. It
 follows the newest release (GitHub's `releases/latest`, one answer, never a list of releases): it
 reads that release's `manifest.json`, checks it against the SHA-256 GitHub publishes for it and that
 it names that release, and compares the layer it serves with it.

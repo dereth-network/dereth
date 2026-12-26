@@ -7,13 +7,14 @@
 //!
 //! The world is folded once, every layer checked as `world check` checks it (an error refuses the
 //! release), and each layer's world known by its dataset id: a layer that changes nothing has the
-//! world below it. A layer whose rows are written (the base, a checkpoint, a patch whose
-//! `patch.toml` says `status = "written"`) has a pack, `<layer>.pack`, beside its world SQL,
-//! `<layer>.world.sql` and `<layer>.empyrean.sql`, and the world SQL zipped,
-//! `<layer>.world.sql.zip`; but a world already packed, by an earlier layer of this release or in
-//! the release `--previous` describes, isn't packed again, and its layers name that pack. A pack an
-//! earlier release made before releases zipped the world SQL has its world SQL zipped in this one.
-//! A world no written layer has is named by its dataset id alone.
+//! world below it. The base and each checkpoint have a pack, `<layer>.pack`, beside their world
+//! SQL, `<layer>.world.sql` and `<layer>.empyrean.sql`, and the world SQL zipped,
+//! `<layer>.world.sql.zip`. In a world without checkpoints, so has each patch whose `patch.toml`
+//! says `status = "written"`; in one with them, a written patch is only named so, and whoever hosts
+//! it builds it from the world's rows (`world host`). A world already packed, by an earlier layer
+//! of this release or in the release `--previous` describes, isn't packed again, and its layers name
+//! that pack. A pack an earlier release made before releases zipped the world SQL has its world SQL
+//! zipped in this one. A world no packed layer has is named by its dataset id alone.
 //!
 //! `manifest.json` names every layer, in order:
 //!
@@ -379,7 +380,7 @@ impl Shape {
                 .layers
                 .iter()
                 .map(|l| {
-                    let rows = l.table_rows.as_deref().filter(|_| l.written);
+                    let rows = l.table_rows.as_deref().filter(|_| l.packed);
                     (
                         l.id.clone(),
                         l.written,
@@ -801,10 +802,10 @@ pub fn release(
             super::migrations_digest(&migrations[n]).as_deref(),
         )
     };
-    // The written layers whose worlds need a pack.
+    // The layers a release packs whose worlds need one.
     let mut to_pack: BTreeMap<String, usize> = BTreeMap::new();
     for n in 0..ids.len() {
-        if written.get(n).copied().unwrap_or(false) && !packed.contains_key(&key_of(n)) {
+        if of.inputs.layers[n].packed && !packed.contains_key(&key_of(n)) {
             to_pack.entry(key_of(n)).or_insert(n);
         }
     }

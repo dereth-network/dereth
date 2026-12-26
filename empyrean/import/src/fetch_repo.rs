@@ -349,16 +349,16 @@ fn chosen_release(
     }
 }
 
-/// The newest written layer of `manifest`: the last of its layers whose rows are written.
+/// The newest written layer of `manifest` that has a pack: a release may name written layers it
+/// holds no pack of. With no pack at all, the newest written one.
 ///
 /// # Errors
 /// A manifest with no written layer.
 pub fn newest_written(manifest: &Manifest) -> Result<&Layer, String> {
-    manifest
-        .layers
-        .iter()
-        .rev()
-        .find(|l| l.written)
+    let newest = || manifest.layers.iter().rev().filter(|l| l.written);
+    newest()
+        .find(|l| l.pack.is_some())
+        .or_else(|| newest().next())
         .ok_or_else(|| {
             format!(
                 "{} {} has no written layer",

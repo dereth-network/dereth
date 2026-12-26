@@ -3346,6 +3346,7 @@ fn each_layer_builds_in_the_era_its_last_checkpoint_names() {
             .map(|(id, &written)| super::digest::LayerInputs {
                 id: id.clone(),
                 written,
+                packed: written,
                 digest: format!("digest of {id}"),
                 table_rows: None,
                 restore: None,
@@ -5035,6 +5036,109 @@ fn a_pack_that_comes_to_carry_its_table_rows_is_released_again() {
     assert_eq!(host.layers.len(), m.layers.len());
 
     let e = released(&path, "v0.1.2", Some(&m), &dir.0.join("v0.1.2")).expect_err("refused");
+    assert!(e.contains("nothing changed"), "{e}");
+}
+
+/// A world with checkpoints has packs for its base and its checkpoints; its other written patches
+/// are not packed. A world without checkpoints packs every written patch.
+#[test]
+fn a_world_with_checkpoints_packs_them_and_its_base_and_no_month_between() {
+    let dir = Scratch::new("packed-layers");
+    let path = world(
+        &dir.0,
+        &sample(),
+        &[
+            ("2005-01-before", None),
+            ("2005-02-infiltration", None),
+            ("2005-03-after", None),
+            ("2005-04-unwritten", None),
+        ],
+    );
+    let patch = |id: &str| dir.0.join("patches").join(id);
+    for id in ["2005-01-before", "2005-03-after"] {
+        append(&patch(id).join("patch.toml"), "status = \"written\"\n");
+    }
+    let layers = || {
+        super::digest::inputs_of(&path)
+            .expect("digests")
+            .layers
+            .iter()
+            .map(|l| (l.written, l.packed))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        layers(),
+        [
+            (true, true),
+            (true, true),
+            (false, false),
+            (true, true),
+            (false, false)
+        ]
+    );
+    std::fs::write(
+        patch("2005-02-infiltration").join("checkpoint.toml"),
+        format!(
+            "world = \"16py\"\nsource = \"ACE-World-16PY\"\nrevision = \"v0.8.7\"\nurl = \"{}\"\nsha256 = \"{}\"\ndataset_id = \"{}\"\n",
+            empyrean_common::world_release::SIXTEEN_PY.download_url("v0.8.7"),
+            "0".repeat(64),
+            "0".repeat(32),
+        ),
+    )
+    .expect("written");
+    assert_eq!(
+        layers(),
+        [
+            (true, true),
+            (true, false),
+            (true, true),
+            (true, false),
+            (false, false)
+        ]
+    );
+}
+
+/// A written month a release doesn't pack is named in the manifest as written, with its dataset id
+/// and no pack, and no file of it is made; a host that names no layer serves the newest written
+/// one with a pack; and with nothing changed since, there is nothing to release.
+#[test]
+fn a_written_month_a_release_does_not_pack_is_named_without_a_pack() {
+    let dir = Scratch::new("release-unpacked");
+    let path = world_with_contracts(&dir.0);
+    let mut inputs = super::digest::inputs_of(&path).expect("digests");
+    assert!(inputs.layers.iter().all(|l| l.written && l.packed));
+    let last = inputs.layers.len() - 1;
+    inputs.layers[last].packed = false;
+    let open = || super::open(&path, None, &[]);
+    let release = |tag: &str, previous: Option<&super::release::Manifest>| {
+        super::release::release(
+            &open,
+            &|_| Ok(None),
+            &|_| Ok(None),
+            &|l| super::table_rows_of(&path, Some(l)),
+            &|l| empyrean_world_db::world::migrations_at(&path, l),
+            &release_of(&inputs, tag, previous),
+            &dir.0.join(tag),
+        )
+    };
+    let m = release("v0.1.0", None).expect("released");
+    let month = &m.layers[last];
+    assert!(month.written);
+    assert_eq!(month.pack, None);
+    assert_ne!(month.dataset_id, m.layers[last - 1].dataset_id);
+    assert!(m.layers[..last].iter().all(|l| l.pack.is_some()));
+    assert!(!file_names(&dir.0.join("v0.1.0"))
+        .iter()
+        .any(|f| f.starts_with(&month.id)));
+    assert_eq!(
+        crate::fetch_repo::newest_written(&m).expect("a layer").id,
+        m.layers[last - 1].id
+    );
+    let text = std::fs::read_to_string(dir.0.join("v0.1.0/manifest.json")).expect("manifest");
+    let host = dereth_world_release::Manifest::parse(&text).expect("a host reads it");
+    assert_eq!(host.layer("").expect("a layer").id, m.layers[last - 1].id);
+    assert!(host.layer(&month.id).expect("named").pack.is_none());
+    let e = release("v0.1.1", Some(&m)).expect_err("refused");
     assert!(e.contains("nothing changed"), "{e}");
 }
 
