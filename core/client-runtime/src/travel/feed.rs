@@ -350,6 +350,31 @@ pub fn portals(
     out
 }
 
+/// Every object standing in the world but the player's own, where `bodies` says it stands, those a
+/// walk passes through among them: the levers of the doors are looked for here.
+#[must_use]
+pub fn things(
+    world: &dereth_client_model::world::World,
+    bodies: &dyn Bodies,
+) -> Vec<super::ThingSeen> {
+    world
+        .tables
+        .physics
+        .iter()
+        .filter(|(id, _)| world.player != Some(*id))
+        .filter_map(|(id, _)| {
+            let w = world.weenie(id)?;
+            let (position, _) = bodies.placed(id)?;
+            Some(super::ThingSeen {
+                id,
+                position,
+                wcid: w.pwd.wcid,
+                useable: super::useable(w.pwd.useability),
+            })
+        })
+        .collect()
+}
+
 /// The world's objects as obstacles, where `bodies` says they stand and as their bodies are:
 /// every door, open when its body is ethereal, every portal (which the driver keeps off unless
 /// the walk starts or ends at it), every other solid body, and every creature (which the driver

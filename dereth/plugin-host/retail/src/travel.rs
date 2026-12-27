@@ -388,6 +388,7 @@ impl RetailTravel {
             return;
         };
         if let (Some(at), Some(obstacles)) = (d.at.as_ref(), obstacles) {
+            self.travel.set_things(feed::things(model, &bodies));
             self.travel.set_obstacles(obstacles, Some(at));
         }
         for door in &d.locked {

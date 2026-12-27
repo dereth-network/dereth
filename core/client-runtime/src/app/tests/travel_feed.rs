@@ -66,6 +66,11 @@ fn create(m: &Made) -> SessionEvent {
     p.wdesc.bitfield = m.bitfield;
     p.wdesc.obj_type = m.obj_type;
     p.wdesc.wcid = 1000 + m.id;
+    // The ghost says it cannot be used, as a pressure plate does.
+    if m.name == "Ghost" {
+        p.wdesc.header |= dereth_protocol::types::weeniedesc::header::USEABILITY;
+        p.wdesc.useability = Some(1);
+    }
     let body = dereth_protocol::write_blob(&ItemCreateObject(p)).expect("the create encodes");
     SessionEvent::WorldObject {
         opcode: Opcode::ITEM_CREATE_OBJECT,
@@ -222,6 +227,16 @@ fn the_travel_is_told_the_portals_obstacles_and_hand_backs_standing_in_the_world
             m.name
         );
         assert!(o.5 > 0, "{}'s body is its setup's", m.name);
+    }
+
+    // Levers are looked for among everything there, what a walk passes through as well.
+    let things = feed::things(world, c);
+    for m in &made {
+        let seen = things.iter().find(|t| t.id.0 == m.id);
+        let seen = seen.unwrap_or_else(|| panic!("{} is among them", m.name));
+        assert_eq!(seen.wcid, 1000 + m.id, "{}'s class", m.name);
+        assert!((seen.position.frame.origin.x - m.x).abs() < 0.5);
+        assert_eq!(seen.useable, m.name != "Ghost", "{}", m.name);
     }
 
     // Jonathan sends a character on only in an Academy.

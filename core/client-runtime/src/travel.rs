@@ -520,6 +520,17 @@ pub struct WorldObstacle {
     pub name: String,
 }
 
+/// An object in sight, solid or not, as a lever is looked for among them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThingSeen {
+    pub id: ObjectId,
+    pub position: Position,
+    /// Its weenie class; `0` unknown.
+    pub wcid: u32,
+    /// Whether it can be used; a pressure plate, which is stepped on, says it cannot.
+    pub useable: bool,
+}
+
 /// A portal the character can see, with its object id.
 #[derive(Debug, Clone)]
 pub struct PortalSeen {
@@ -684,11 +695,16 @@ const USEABLE_NO: u32 = 0x0000_0001;
 pub fn door_state(open: bool, useability: Option<u32>) -> DoorState {
     if open {
         DoorState::Open
-    } else if useability.is_some_and(|u| u & USEABLE_NO != 0) {
-        DoorState::Locked
-    } else {
+    } else if useable(useability) {
         DoorState::Closed
+    } else {
+        DoorState::Locked
     }
+}
+
+/// Whether an object with this `useability` can be used: any that does not say it cannot.
+fn useable(useability: Option<u32>) -> bool {
+    useability.is_none_or(|u| u & USEABLE_NO == 0)
 }
 
 /// How far from a portal a walk that is not taking it ends when what the portal's body is is not
@@ -1633,6 +1649,8 @@ pub struct Travel {
     /// When the character was first seen in the magic stance, while getting ready to cast.
     magic_since: Option<f64>,
     obstacles: Vec<WorldObstacle>,
+    /// Every object in sight, those a walk passes through among them ([`Self::set_things`]).
+    things: Vec<ThingSeen>,
     /// Every creature seen this frame, for the log.
     creatures_seen: Vec<(String, Vec3)>,
     /// Where the body last stood, as the objects were last set: a portal it stands at is not kept
@@ -1704,6 +1722,7 @@ impl Travel {
             walk_held: false,
             magic_since: None,
             obstacles: Vec::new(),
+            things: Vec::new(),
             creatures_seen: Vec::new(),
             body_at: None,
             creature_track: HashMap::new(),
@@ -2212,6 +2231,11 @@ impl Travel {
         if let Some(t) = self.trip.as_mut() {
             t.lock_answers.insert(door.0);
         }
+    }
+
+    /// The objects in sight now, solid or not. Replaces the last list.
+    pub fn set_things(&mut self, list: Vec<ThingSeen>) {
+        self.things = list;
     }
 
     /// The objects the world holds now: doors with whether they stand open, other solid objects,
@@ -3188,16 +3212,25 @@ impl Travel {
         }
     }
 
-    /// The object standing where the lever at `lever` stands (not the door it works); `None` for
-    /// one that is no object in sight, or is stepped on rather than used (a pressure plate).
+    /// The object to use for the lever at `lever`, which works `door`: the nearest one in sight of
+    /// the lever's class standing there, whether or not a walk passes through it. `None` when none
+    /// is in sight, or it is stepped on rather than used (a pressure plate).
     fn lever_object(&self, lever: &Position, door: ObjectId) -> Option<ObjectId> {
-        self.obstacles
+        let class = self
+            .places
+            .store()
+            .places()
             .iter()
-            .filter(|o| o.obstacle.id != door && o.obstacle.kind != ObstacleKind::Creature)
-            .map(|o| (global_distance(&o.obstacle.position, lever), o.obstacle.id))
+            .find(|p| p.kind == dereth_navigation::PlaceKind::Lever && p.at == *lever)
+            .and_then(|p| p.wcid);
+        self.things
+            .iter()
+            .filter(|o| o.id != door && class.is_none_or(|c| o.wcid == c))
+            .map(|o| (global_distance(&o.position, lever), o))
             .filter(|(d, _)| *d < LEVER_NEAR)
             .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, id)| id)
+            .filter(|(_, o)| o.useable)
+            .map(|(_, o)| o.id)
     }
 
     /// At a door no use opens whose levers are known: off to the nearest of them, unless the
@@ -6381,6 +6414,24 @@ mod tests {
         pub(super) const DOOR: ObjectId = ObjectId(0x701A_E06F);
         pub(super) const LEVER: ObjectId = ObjectId(0x701A_E06A);
         pub(super) const FAR_LEVER: ObjectId = ObjectId(0x701A_E070);
+        /// A bookcase that works the door as a lever does, which the body walks through, with a
+        /// book lying in it.
+        pub(super) const BOOKCASE: ObjectId = ObjectId(0x701A_E071);
+        pub(super) const BOOK: ObjectId = ObjectId(0x701A_E072);
+        /// A pressure plate on the body's side of the door.
+        pub(super) const PLATE: ObjectId = ObjectId(0x701A_E073);
+
+        /// Places whose one lever for the door is the bookcase, and whose one is the plate.
+        pub(super) const BY_BOOKCASE: &str = concat!(
+            "dereth-places-store\t1\nworld\tHere\n",
+            "place\tlever\tpublished\t51413\tBookcase\t0x01AE0361 -7.000 0.000 0.000\t0\t0\t-\t",
+            "0x01AE0361 5.000 0.000 0.000\n",
+        );
+        pub(super) const BY_PLATE: &str = concat!(
+            "dereth-places-store\t1\nworld\tHere\n",
+            "place\tlever\tpublished\t298\tPressure Plate\t0x01AE0361 -10.000 0.000 0.000\t0\t0\t-\t",
+            "0x01AE0361 5.000 0.000 0.000\n",
+        );
 
         pub(super) fn at(x: f32) -> Position {
             Position::new(
@@ -6433,8 +6484,13 @@ mod tests {
         impl Walk {
             /// A journey on foot to x = 9, stopped at the shut door its route goes through.
             pub fn new() -> Self {
+                Self::among(PLACES)
+            }
+
+            /// The same, with the levers as `places` publishes them.
+            pub fn among(places: &str) -> Self {
                 let mut travel = Travel::new(StoreFiles::default());
-                assert_eq!(travel.take_published(PLACES), Ok(2));
+                travel.take_published(places).expect("places that read");
                 travel.note_world("Here@127.0.0.1:9000");
                 travel.planning = Some(Planning::held());
                 let mut trip = Trip::new(
@@ -6479,8 +6535,23 @@ mod tests {
                     object(DOOR, 5.0, ObstacleKind::Door(self.door), "Door"),
                     object(LEVER, -4.0, ObstacleKind::Solid, "Lever"),
                     object(FAR_LEVER, 7.0, ObstacleKind::Solid, "Pressure Plate"),
+                    object(PLATE, -10.0, ObstacleKind::Solid, "Pressure Plate"),
                 ];
                 self.travel.set_obstacles(list, Some(&at(self.body)));
+                let thing = |id: ObjectId, x: f32, wcid: u32, useable: bool| ThingSeen {
+                    id,
+                    position: at(x),
+                    wcid,
+                    useable,
+                };
+                self.travel.set_things(vec![
+                    thing(DOOR, 5.0, 14_563, false),
+                    thing(LEVER, -4.0, 2609, true),
+                    thing(FAR_LEVER, 7.0, 298, false),
+                    thing(BOOKCASE, -7.0, 51_413, true),
+                    thing(BOOK, -7.0, 365, true),
+                    thing(PLATE, -10.0, 298, false),
+                ]);
             }
 
             /// The door as the travel takes it now.
@@ -6579,6 +6650,45 @@ mod tests {
         assert!(
             !walk.uses.contains(&at_a_lever_door::DOOR),
             "the door is never used"
+        );
+    }
+
+    /// Behaviour: plugins.nav.a-door-no-use-opens-is-opened-by-its-lever
+    /// A lever the body walks through (a bookcase, no obstacle to the walk) is used like any
+    /// other, from beside it; nothing else lying there is.
+    #[test]
+    fn a_lever_the_body_walks_through_is_used() {
+        let mut walk = at_a_lever_door::Walk::among(at_a_lever_door::BY_BOOKCASE);
+        walk.frame(at_a_lever_door::anywhere);
+        assert!(walk.uses.is_empty(), "nothing used on the way");
+        walk.body = -4.5;
+        walk.frame(at_a_lever_door::anywhere);
+        walk.frame(at_a_lever_door::anywhere);
+        assert_eq!(walk.uses, [at_a_lever_door::BOOKCASE]);
+    }
+
+    /// Behaviour: plugins.nav.a-door-no-use-opens-is-opened-by-its-lever
+    /// A pressure plate is stood on, not used from beside it.
+    #[test]
+    fn a_pressure_plate_is_walked_onto_and_never_used() {
+        let mut walk = at_a_lever_door::Walk::among(at_a_lever_door::BY_PLATE);
+        let worked = |walk: &at_a_lever_door::Walk| {
+            matches!(walk.step(), Some(Step::Lever { used: Some(_), .. }))
+        };
+        walk.frame(at_a_lever_door::anywhere);
+        walk.body = -8.0;
+        walk.frame(at_a_lever_door::anywhere);
+        assert!(
+            !worked(&walk),
+            "still on the way, two meters short of the plate"
+        );
+        walk.body = -10.0;
+        walk.frame(at_a_lever_door::anywhere);
+        assert!(worked(&walk), "on the plate");
+        assert!(
+            walk.uses.is_empty(),
+            "a plate is never used: {:?}",
+            walk.uses
         );
     }
 
