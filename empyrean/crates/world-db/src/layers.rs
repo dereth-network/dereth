@@ -786,20 +786,21 @@ pub struct LayerCheck {
     /// (except a row's own key and a placement repeating its required cell).
     pub findings: Vec<Finding>,
     /// What the layer breaks: a reference the world below it didn't have and it has to nothing
-    /// ([`crate::refs`]), a weenie outside the world's own classes, a row that doesn't read as its
-    /// kind, its loot ([`crate::loot`]), a record it names that its data files lack
-    /// ([`crate::closure`]), a thing characters may hold that it removes with no word in its
-    /// `migrations.toml` of what it becomes, and an entry there for what the world doesn't have.
+    /// ([`crate::refs`]), a placed spawner with a spot in another landblock ([`crate::spots`]), a
+    /// weenie outside the world's own classes, a row that doesn't read as its kind, its loot
+    /// ([`crate::loot`]), a record it names that its data files lack ([`crate::closure`]), a thing
+    /// characters may hold that it removes with no word in its `migrations.toml` of what it
+    /// becomes, and an entry there for what the world doesn't have.
     pub problems: Vec<String>,
-    /// The references to nothing a snapshot brings (the base's, a checkpoint's), its loot's
-    /// half-made swap and the records its data files lack: its source's own, said once, where it
-    /// brings them.
+    /// The references to nothing a snapshot brings (the base's, a checkpoint's), its spawners with
+    /// spots in another landblock, its loot's half-made swap and the records its data files lack:
+    /// its source's own, said once, where it brings them.
     pub inherited: Vec<String>,
     /// What the layer finds but is no fault of its rows: the records it names that the layer's
     /// data files lack, named below where no data files were checked for them, or named only by
-    /// the destinations of portals nothing places; such a destination outside its room now; and,
-    /// while the layer isn't written, what its data files find and what it removes unmigrated,
-    /// that would be its errors.
+    /// the destinations of portals nothing places; such a destination outside its room now; ACE's
+    /// own spawners with spots in another landblock; and, while the layer isn't written, what its
+    /// data files find and what it removes unmigrated, that would be its errors.
     pub warnings: Vec<String>,
     /// What is worth saying but no fault: the swap to ACE's loot, the data files it couldn't
     /// look its records up in, and the rooms the world names that changed under it.
@@ -1305,9 +1306,10 @@ impl Folding {
     }
 
     /// Every layer checked, in one fold that spends the layers: what folding found in it, what
-    /// the world at it names but doesn't have that the world below it had, its loot, and (given
-    /// data files, [`Folding::with_dats`]) the records it names that its files lack and the rooms
-    /// it names that changed under it ([`crate::closure`]). What a snapshot brings, at the base or
+    /// the world at it names but doesn't have that the world below it had, its placed spawners
+    /// with spots in another landblock ([`crate::spots`]), its loot, and (given data files,
+    /// [`Folding::with_dats`]) the records it names that its files lack and the rooms it names
+    /// that changed under it ([`crate::closure`]). What a snapshot brings, at the base or
     /// a checkpoint, is its source's ([`LayerCheck::inherited`]); a layer that changes nothing has
     /// the world below it, and is looked up in its own data files when it names them. What a
     /// layer's data files find is its error only once its rows are written; until then, a
@@ -1458,7 +1460,14 @@ impl Folding {
                                     }));
                                 }
                             }
-                            below = dangling.into_iter().chain(children).collect();
+                            let spots = crate::spots::misplaced(&c);
+                            if snapshots[n] {
+                                o.inherited.extend(spots.errors.iter().chain(&spots.known).filter(new).cloned());
+                            } else {
+                                o.problems.extend(spots.errors.iter().filter(new).cloned());
+                                o.warnings.extend(spots.known.iter().filter(new).cloned());
+                            }
+                            below = dangling.into_iter().chain(children).chain(spots.errors).chain(spots.known).collect();
                             let loot = crate::loot::Loot::of(&c);
                             let l = crate::loot::check(loot_below.as_ref(), &loot, snapshots[n]);
                             o.problems.extend(l.errors);

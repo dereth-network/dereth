@@ -8,11 +8,12 @@ use std::collections::BTreeMap;
 use empyrean_content::models::world::{
     Encounter, LandblockInstance, LandblockInstanceLink, PointsOfInterest, Quest, TreasureWielded,
     Weenie, WeeniePropertiesCreateList, WeeniePropertiesDID, WeeniePropertiesEmote,
-    WeeniePropertiesEmoteAction, WeeniePropertiesFloat, WeeniePropertiesInt,
-    WeeniePropertiesPosition, WeeniePropertiesSpellBook, WeeniePropertiesString,
+    WeeniePropertiesEmoteAction, WeeniePropertiesFloat, WeeniePropertiesGenerator,
+    WeeniePropertiesInt, WeeniePropertiesPosition, WeeniePropertiesSpellBook,
+    WeeniePropertiesString,
 };
 use empyrean_content::WorldContent;
-use empyrean_entity::enums::PositionType;
+use empyrean_entity::enums::{PositionType, RegenLocationType};
 
 use crate::files::default_stamp;
 use crate::{number, world, write};
@@ -741,6 +742,127 @@ fn a_link_child_needs_a_path_from_a_direct_placement_in_its_landblock() {
     assert_eq!(remote.len(), 3);
     assert!(remote[0].contains("another landblock"));
     assert_eq!(remote[1..], missing);
+}
+
+/// Spawner `class` with one spot, at `cell` (0: an offset from the spawner), placed as `place` says.
+fn spawner(class: u32, place: RegenLocationType, cell: u32) -> Weenie {
+    Weenie {
+        class_id: class,
+        weenie_properties_generator: vec![WeeniePropertiesGenerator {
+            weenie_class_id: 509,
+            init_create: 1,
+            max_create: 1,
+            where_create: place.0,
+            obj_cell_id: Some(cell),
+            ..Default::default()
+        }],
+        ..Weenie::default()
+    }
+}
+
+/// A placement of `class` in `cell`.
+fn placed_in(guid: u32, class: u32, cell: u32) -> LandblockInstance {
+    LandblockInstance {
+        obj_cell_id: cell,
+        ..spot(guid, class, 10.0, 10.0)
+    }
+}
+
+#[test]
+fn a_placed_spawner_cant_have_a_spot_in_another_landblock() {
+    let world = |place, spot_cell| WorldContent {
+        weenies: vec![spawner(600, place, spot_cell)],
+        landblock_instances: vec![
+            placed_in(1, 600, 0xA9B4_0001),
+            placed_in(2, 600, 0xA9B5_0001),
+        ],
+        ..WorldContent::default()
+    };
+    let specific = RegenLocationType::Specific;
+    let found = crate::spots::misplaced(&world(specific, 0xA9B4_0102));
+    assert!(found.known.is_empty());
+    assert_eq!(
+        found.errors,
+        ["spawn 0x00000002: spawner 600 stands in landblock A9B5, but has a spot in A9B4, where it can't spawn"]
+    );
+    // The place is the spot's even where a treasure profile says what is made.
+    let treasure = RegenLocationType(specific.0 | RegenLocationType::Treasure.0);
+    assert_eq!(
+        crate::spots::misplaced(&world(treasure, 0xA9B4_0102)),
+        found
+    );
+    // An offset from the spawner fits anywhere, and what goes into a container has no spot.
+    let fine = crate::spots::Misplaced::default();
+    assert_eq!(crate::spots::misplaced(&world(specific, 0)), fine);
+    let contain = RegenLocationType::Contain;
+    assert_eq!(crate::spots::misplaced(&world(contain, 0xA9B4_0102)), fine);
+}
+
+#[test]
+fn a_layer_that_misplaces_a_spawner_is_wrong_and_a_snapshots_own_is_only_said() {
+    use crate::layers::{Folding, Layers, PatchLayer};
+
+    let specific = RegenLocationType::Specific;
+    let row = |guid: u32, class: u32, cell: u32| {
+        format!("[[placement]]\nguid = {guid:#010X}\nclass = {class}\ncell = {cell:#010X}\nat = [1.0, 2.0, 3.0]\nrotation = [1.0, 0.0, 0.0, 0.0]\n")
+    };
+    let c = WorldContent {
+        weenies: sample()
+            .weenies
+            .into_iter()
+            .chain([
+                spawner(600, specific, 0xA9B4_0001),
+                spawner(72390, specific, 0x00A3_010C),
+            ])
+            .collect(),
+        landblock_instances: vec![placed_in(0x7A9B_5001, 600, 0xA9B5_0001)],
+        ..WorldContent::default()
+    };
+    let mut base = write(&c, default_stamp()).expect("written");
+    base.remove(crate::files::META);
+    let layers = Layers {
+        base,
+        patches: vec![PatchLayer {
+            id: "2000-01-spawners".into(),
+            packs: vec![(
+                "spawners".into(),
+                BTreeMap::from([
+                    (
+                        "landblock/A9B6.toml".into(),
+                        row(0x7A9B_6001, 600, 0xA9B6_0001),
+                    ),
+                    (
+                        "landblock/00D5.toml".into(),
+                        row(0x700D_5274, 72390, 0x00D5_0107),
+                    ),
+                    // The same class anywhere else is no one's but the layer's.
+                    (
+                        "landblock/00D6.toml".into(),
+                        row(0x700D_6274, 72390, 0x00D6_0107),
+                    ),
+                ]),
+            )],
+            written: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let checks = Folding::new(layers, c.era, default_stamp())
+        .expect("read")
+        .check();
+    let about = |lines: &[String]| -> Vec<String> {
+        let spots = lines.iter().filter(|l| l.contains("has a spot in"));
+        spots.map(|l| l[..16].to_owned()).collect()
+    };
+    assert_eq!(about(&checks[0].inherited), ["spawn 0x7A9B5001"]);
+    assert!(checks[0].problems.is_empty());
+    // What the layer brings is its error, what the snapshot below it had is not said again, and
+    // ACE's own is a warning.
+    assert_eq!(
+        about(&checks[1].problems),
+        ["spawn 0x700D6274", "spawn 0x7A9B6001"]
+    );
+    assert_eq!(about(&checks[1].warnings), ["spawn 0x700D5274"]);
 }
 
 /// A named place is where its class leads: it needs a class the world has, with a destination.

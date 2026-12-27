@@ -41,10 +41,10 @@
 //!
 //! Rows are read as the shared pack format reads them ([`layers`]): each sets one item, and a
 //! world of patch layers folds field by field over its base, at any layer ([`layers::Folding`]),
-//! each layer checked for what its fold finds, the references to nothing it makes ([`refs`]), its
-//! loot ([`loot`]: the swap from the source's to ACE's is all three of its parts at once) and,
-//! where its data files are given, the records it names that they lack and the rooms it names
-//! that change under it ([`closure`]).
+//! each layer checked for what its fold finds, the references to nothing it makes ([`refs`]),
+//! the spawners it places away from their spots ([`spots`]), its loot ([`loot`]: the swap from
+//! the source's to ACE's is all three of its parts at once) and, where its data files are given,
+//! the records it names that they lack and the rooms it names that change under it ([`closure`]).
 
 pub mod canon;
 pub mod checkpoint;
@@ -62,6 +62,7 @@ pub mod parity;
 pub mod refs;
 pub mod row;
 pub mod schema;
+pub mod spots;
 pub mod value;
 pub mod world;
 
