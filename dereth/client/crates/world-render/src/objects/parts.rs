@@ -47,7 +47,9 @@ pub struct PartDraw {
 /// applied to `scale ⊙ af.origin` and the rotations are composed.
 ///
 /// The part's local offset is therefore scaled here, while the part's own mesh is scaled separately
-/// through `gfxobj_scale`. Conflating the two makes large creatures' parts drift apart.
+/// through `gfxobj_scale`. Conflating the two makes large creatures' parts drift apart. Generated
+/// scenery is placed before it takes its scale, so its parts keep their unscaled offsets and it
+/// is not composed by this.
 #[must_use]
 pub fn combine_scaled(obj_frame: &Frame, anim_frame: &Frame, scale: Vec3) -> Frame {
     let scaled = Frame::new(

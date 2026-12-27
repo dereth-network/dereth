@@ -478,6 +478,10 @@ pub struct FarPackModel {
     pub bounds: (Vec3, f32),
     /// Its quad's half width, and the heights of its foot and its top.
     pub quad: [f32; 3],
+    /// How high its topmost part is set in the model's own space. The parts of a tree keep their
+    /// heights whatever its scale, so a tree at 0.8 stands taller than 0.8 of its model; 0 for one
+    /// that is scaled whole.
+    pub lift: f32,
     /// The views of it, and the views to a row of its pictures.
     pub views: [u32; 2],
     /// Its color factor, in display values, and where its pictures' coverage is cut.

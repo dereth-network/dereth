@@ -1405,6 +1405,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "rendering.scenery.a-scaled-trees-crown-stands-at-its-setups-height",
+        says: "The tall jungle tree's crown is set 19.35 metres up its trunk whatever size the \
+               tree is grown at: the sizes scenery gives a tree, a bush or a rock are its \
+               pieces', not their distances from its foot, so the tree at four fifths of its \
+               size stands over 3.8 metres taller than four fifths of the whole tree.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SCALED-SCENERY-PARTS"),
+        station: "dereth-scene::lib::world_scene::imp::part_scale::a_scaled_trees_crown_stands_at_its_setups_height",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "rendering.scenery.a-setups-part-scale-sizes-its-baked-parts",
         says: "A tree, shrub or rock whose model shrinks or stretches its own pieces is drawn with \
                each piece at that size times the object's placed size, so the flowering shrub by \

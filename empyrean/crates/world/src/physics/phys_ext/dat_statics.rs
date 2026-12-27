@@ -855,7 +855,7 @@ pub(super) fn build(w: &mut World, landblock: u16) {
             #[allow(clippy::float_cmp)]
             if p.2 != 1.0 {
                 if let Some(o) = w.physics.get_mut(body) {
-                    o.scale = p.2;
+                    o.scale_after_placing(p.2);
                 }
             }
             made.push(DatStatic {

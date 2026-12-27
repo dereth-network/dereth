@@ -796,7 +796,7 @@ fn assert_registered_where_it_reaches(ws: &WorldState, when: &str) -> usize {
         resolver.find_static_cell_list(
             &o.position,
             &o.geometry,
-            (o.state.has_physics_bsp(), o.scale, None),
+            (o.state.has_physics_bsp(), o.part_scale(), None),
             &mut reaches,
         );
         let mut want: Vec<CellId> = reaches

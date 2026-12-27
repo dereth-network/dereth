@@ -3737,9 +3737,9 @@ impl<'a> ObjectBaker<'a> {
     /// One physics body at a world frame: compose each part's frame, scale its mesh, and append
     /// its triangles to the right group.
     ///
-    /// Scaled frame composition places a part
-    /// ([`dereth_world_render::objects::parts::combine_scaled`]); the mesh itself is scaled
-    /// separately through `gfxobj_scale`, and conflating the two makes parts drift apart.
+    /// A part stands at its setup's own offset, whatever the object's scale: generated scenery
+    /// takes its scale once its parts are placed, and nothing places them again. Only the meshes
+    /// are scaled, through `gfxobj_scale`, so a tree at 0.8 has its crown at the full height.
     #[cfg(test)]
     fn add_object(&mut self, obj_id: DataId, frame: &Frame, scale: f32) {
         self.add_object_kind(obj_id, frame, scale, false);
@@ -3774,7 +3774,6 @@ impl<'a> ObjectBaker<'a> {
             .entry(obj_id)
             .or_insert_with(|| resolve_parts(store, obj_id))
             .clone();
-        let s = Vec3::new(scale, scale, scale);
         let dress = self.cache.dressed.get(&obj_id).cloned();
         for (index, part) in parts.into_iter().enumerate() {
             self.wears = dress.as_ref().and_then(|d| d.get(index)?.clone());
@@ -3786,9 +3785,9 @@ impl<'a> ObjectBaker<'a> {
                 self.cache.parts_not_drawn += 1;
                 continue;
             }
-            let world = dereth_world_render::objects::parts::combine_scaled(frame, &part.frame, s);
+            let world = dereth_terrain::math::combine(frame, &part.frame);
             // The part's mesh scale, `gfxobj_scale`: the setup's default scale for the part
-            // times the object's. The offset above takes the object's scale alone.
+            // times the object's. The offset above takes neither.
             let mesh_scale = Vec3::new(
                 part.scale.x * scale,
                 part.scale.y * scale,

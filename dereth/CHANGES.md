@@ -42,6 +42,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed losing a shortcut when something that can't be one is dropped on it.
 - The chat now says when your keys can't be saved because the key map is read-only.
 - Classic: a key set by a plugin is no longer forgotten at the next start.
+- Fixed the tops of some trees standing too low.
 - Classic: the Field of View slider now works.
 - Classic: taking a pack out of a chest now shows the chest's own items again.
 - Ultrawide screens now show more to the sides, instead of less above and below.

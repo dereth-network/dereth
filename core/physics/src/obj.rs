@@ -430,6 +430,9 @@ pub struct PhysicsObj {
     pub omega_vector: Vec3,
     /// Uniform scale. Multiplies every sphere radius and the animation-driven offset.
     pub scale: f32,
+    /// The scale the parts were placed at, when the object was given another afterwards
+    /// ([`Self::scale_after_placing`]) and nothing has placed them again.
+    placed_scale: Option<f32>,
     pub attack_radius: f32,
     /// Last valid contact plane, in the frame of `contact_plane_cell_id`.
     pub contact_plane: Plane,
@@ -650,6 +653,7 @@ impl PhysicsObj {
             acceleration_vector: Vec3::ZERO,
             omega_vector: Vec3::ZERO,
             scale: 1.0,
+            placed_scale: None,
             attack_radius: 0.0,
             contact_plane: Plane::default(),
             contact_plane_cell_id: CellId(0),
@@ -1178,6 +1182,26 @@ impl PhysicsObj {
         match self.motion.as_ref() {
             Some(m) => m.pose_parts(&mut self.part_frames),
             None => false,
+        }
+    }
+
+    /// Gives the object `scale` once its parts stand: their meshes take it, and the parts stay
+    /// where the scale it had put them. Generated scenery is scaled so.
+    pub fn scale_after_placing(&mut self, scale: f32) {
+        self.placed_scale = Some(self.placed_scale.unwrap_or(self.scale));
+        self.scale = scale;
+    }
+
+    /// What the object's parts are scaled by. An animation places the parts anew at each step, so
+    /// a posed object's offsets take its scale like its meshes.
+    #[must_use]
+    pub fn part_scale(&self) -> crate::source::PartScale {
+        crate::source::PartScale {
+            offset: match self.placed_scale {
+                Some(placed) if self.part_frames.is_none() => placed,
+                _ => self.scale,
+            },
+            mesh: self.scale,
         }
     }
 

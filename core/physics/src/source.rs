@@ -109,6 +109,41 @@ impl Default for SetupPart {
     }
 }
 
+/// What an object's parts are scaled by: how far out they stand, and how large their meshes are.
+///
+/// The two are one number for an object whose parts were placed at the size it has. An object
+/// scaled once its parts stood keeps them where they were: generated scenery is placed at its
+/// setup's own size and only then takes its scale, so a tree at 0.8 has its crown at the full
+/// height over a trunk of 0.8.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PartScale {
+    /// Times each part's offset in its pose.
+    pub offset: f32,
+    /// Times each part's mesh, after the setup's own scale for the part.
+    pub mesh: f32,
+}
+
+impl PartScale {
+    /// An object given `scale` after its parts were placed at their setup's own size, as generated
+    /// scenery is.
+    #[must_use]
+    pub const fn after_placing(scale: f32) -> Self {
+        Self {
+            offset: 1.0,
+            mesh: scale,
+        }
+    }
+}
+
+impl From<f32> for PartScale {
+    fn from(scale: f32) -> Self {
+        Self {
+            offset: scale,
+            mesh: scale,
+        }
+    }
+}
+
 impl SetupGeometry {
     /// The geometry substitutes when the object has no part
     /// array or no spheres: one `dummy_sphere` at `(0, 0, 0.1)` with radius `0.1`, unscaled.
@@ -139,11 +174,17 @@ impl SetupGeometry {
     }
 
     /// Place part `i` for a resting object by composing its placement frame with the object's
-    /// frame. The object supplies the scalar `scale` uniformly on all three axes.
-    /// `gfxobj_scale` is the setup default scale at `i` multiplied by `scale`; only `z` is read
+    /// frame. The object supplies `scale` uniformly on all three axes: one number, or a
+    /// [`PartScale`] when its parts were placed at another size than it has.
+    /// `gfxobj_scale` is the setup default scale at `i` multiplied by the mesh's; only `z` is read
     /// downstream.
     #[must_use]
-    pub fn placed_part(&self, i: usize, pos: &Position, scale: f32) -> Option<PhysicsPart> {
+    pub fn placed_part(
+        &self,
+        i: usize,
+        pos: &Position,
+        scale: impl Into<PartScale>,
+    ) -> Option<PhysicsPart> {
         self.placed_part_posed(i, pos, scale, None)
     }
 
@@ -168,15 +209,16 @@ impl SetupGeometry {
         &self,
         i: usize,
         pos: &Position,
-        scale: f32,
+        scale: impl Into<PartScale>,
         frames: Option<&[Frame]>,
     ) -> Option<PhysicsPart> {
+        let scale = scale.into();
         let p = self.parts.get(i)?;
         let f = frames.and_then(|f| f.get(i)).unwrap_or(&p.placement_frame);
-        let local = Frame::new(f.origin.mul(scale), f.rotation);
+        let local = Frame::new(f.origin.mul(scale.offset), f.rotation);
         Some(PhysicsPart {
             pos: Position::new(pos.cell, crate::math::combine(&pos.frame, &local)),
-            gfxobj_scale: p.default_scale.z * scale,
+            gfxobj_scale: p.default_scale.z * scale.mesh,
             physics_bsp: p.physics_bsp.clone(),
             bound_box: p.bound_box,
             drawing_sphere: p.drawing_sphere,

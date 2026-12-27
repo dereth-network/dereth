@@ -39,6 +39,8 @@ pub(crate) struct Triangle {
 pub(crate) struct Shape {
     pub(crate) triangles: Vec<Triangle>,
     pub(crate) parts: Vec<FarPart>,
+    /// How high the part that reaches its top is set.
+    pub(crate) lift: f32,
 }
 
 /// The mesh a part of the GfxObj `gfxobj` draws nearest: its degrade record's first level, where
@@ -70,6 +72,7 @@ fn shape_of(assets: &mut DatAssets<'_>, store: &RetailDatStore, id: u32) -> Opti
     let mut shape = Shape::default();
     let (mut subsets, mut foliage) = (0usize, 0usize);
     let mut radius = 0.0f32;
+    let mut top = f32::MIN;
     for part in &parts {
         let gfxobj = nearest_level(store, part.gfxobj);
         let mesh = assets.gfxobj(gfxobj)?;
@@ -104,6 +107,10 @@ fn shape_of(assets: &mut DatAssets<'_>, store: &RetailDatStore, id: u32) -> Opti
                 });
                 for q in p {
                     radius = radius.max(q.length());
+                    if q.z > top {
+                        top = q.z;
+                        shape.lift = o.z;
+                    }
                 }
                 shape.triangles.push(Triangle { p });
             }
@@ -134,6 +141,7 @@ pub(crate) fn model_of(id: u32, shape: &Shape) -> Option<dereth_remaster::scene:
         id,
         bounds: ((lo + hi) * 0.5, (hi - lo).length() * 0.5),
         quad: [half, foot, top],
+        lift: shape.lift,
         views: [VIEWS, VIEWS],
         color: [1.0; 4],
         cut: CUT,
@@ -342,6 +350,7 @@ mod tests {
             id,
             bounds: (Vec3::ZERO, 1.0),
             quad: [1.0, 0.0, 2.0],
+            lift: 0.0,
             views: [VIEWS, VIEWS],
             color: [1.0; 4],
             cut: CUT,
@@ -363,5 +372,27 @@ mod tests {
         let ids: Vec<u32> = far.models.iter().map(|m| m.id).collect();
         assert_eq!(ids, [1, 3]);
         assert_eq!(far.serial, 7);
+    }
+
+    /// A far tree's model says how high its crown is set, which the tree's scale leaves alone near
+    /// and far: 19.35 m for the tall jungle tree, 8.88 m for the shorter one.
+    #[cfg(feature = "retail-dats")]
+    #[test]
+    fn a_far_trees_model_says_how_high_its_crown_is_set() {
+        let store = Arc::new(dereth_dat::testing::open_store().expect("the retail dats"));
+        let mut assets = DatAssets::new(&store, 0, dereth_render::texture::ImageScale::default());
+        for (id, lift) in [(0x0200_03EE, 19.35), (0x0200_03EF, 8.88)] {
+            let (shape, tree) = shape_of(&mut assets, &store, id).expect("the tree's meshes");
+            let model = model_of(id, &shape).expect("its far model");
+            assert!(
+                tree && (model.lift - lift).abs() < 0.01,
+                "{id:08X}: {}",
+                model.lift
+            );
+            assert!(
+                model.quad[2] > model.lift,
+                "{id:08X}: its top is over the crown's middle"
+            );
+        }
     }
 }

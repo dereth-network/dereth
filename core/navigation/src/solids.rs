@@ -8,7 +8,7 @@
 // ORDER-OK: the import; `SolidIndex::buckets` says why its order cannot reach an answer.
 use std::collections::HashMap;
 
-use dereth_physics::source::SetupGeometry;
+use dereth_physics::source::{PartScale, SetupGeometry};
 use dereth_primitives::frame::localtoglobal;
 use dereth_primitives::num::floor_to_i32;
 use dereth_primitives::{Frame, Position, Vec3};
@@ -292,15 +292,17 @@ pub(crate) fn bsp_shapes(
 pub(crate) fn object_shapes(
     g: &SetupGeometry,
     frame: &Frame,
-    obj_scale: f32,
+    obj_scale: impl Into<PartScale>,
     walkable_z: f32,
     mut floor: impl FnMut(Poly),
 ) -> Vec<Shape> {
+    let part_scale = obj_scale.into();
+    let obj_scale = part_scale.mesh;
     let mut out = Vec::new();
     if g.caches_physics_bsp() {
         let pos = Position::new(dereth_primitives::CellId(0), *frame);
         for i in 0..g.parts.len() {
-            let Some(part) = g.placed_part(i, &pos, obj_scale) else {
+            let Some(part) = g.placed_part(i, &pos, part_scale) else {
                 continue;
             };
             let Some(bsp) = part.physics_bsp.as_ref() else {

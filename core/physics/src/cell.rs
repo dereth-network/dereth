@@ -936,7 +936,11 @@ impl<'a> CellResolver<'a> {
         &self,
         pos: &Position,
         geometry: &SetupGeometry,
-        (has_physics_bsp, part_scale, part_frames): (bool, f32, Option<&[Frame]>),
+        (has_physics_bsp, part_scale, part_frames): (
+            bool,
+            crate::source::PartScale,
+            Option<&[Frame]>,
+        ),
         arr: &mut CellArray,
     ) {
         arr.do_not_load_cells = true;

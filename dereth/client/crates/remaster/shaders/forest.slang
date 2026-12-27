@@ -57,7 +57,8 @@ static const uint C_FAR = 9;     // x how far a tree is sunk, meters a meter of 
 //   device);
 // - (as words, a made model) its impostor's atlas row: the page's color and normal pictures (~0
 //   while it has none), the row, and the rows a page holds;
-// - (as words, a made model) its far picture's even levels' color and normal pages.
+// - (as words) a made model's far picture's even levels' color and normal pages; and, a number,
+//   how high its topmost part is set.
 static const uint MODEL_ROWS = 10;
 static const uint M_BOUNDS = 0;
 static const uint M_SPHERE = 1;
@@ -139,6 +140,15 @@ float skyline(uint heights, float3 eye, float3 foot, float top, float2 origin, f
     return lerp(1.0, least, smoothstep(SKYLINE.x, SKYLINE.y, h));
 }
 
+// How much taller tree model `model` stands at scale `s` than its scale alone makes it: its parts
+// keep the heights they are set at, and only their meshes are scaled.
+float stretch(uint models, uint model, float s)
+{
+    float lift = asfloat(row_u(models, model * MODEL_ROWS + M_EVEN).z);
+    float top = row(models, model * MODEL_ROWS + M_QUAD).z;
+    return lift > 0.0 && top > 0.0 ? 1.0 + lift * (1.0 - s) / (s * top) : 1.0;
+}
+
 // How much of its size tree `i` keeps this frame: nought where it is not drawn.
 float cull_keep(CullPush push, uint i)
 {
@@ -169,7 +179,8 @@ float cull_keep(CullPush push, uint i)
     float own = float(w.y >> 8) / 16777216.0;
     float keep = left >= 1.0 ? 1.0 : saturate((left - own) / max(look.y, 1e-3) + 1.0);
     float4 bounds = row(push.models, w.x * MODEL_ROWS + M_BOUNDS);
-    float radius = bounds.w * r0.w;
+    float taller = stretch(push.models, w.x, r0.w);
+    float radius = bounds.w * r0.w * max(taller, 1.0);
     // A tree smaller on the screen than the least height fades out.
     float pixels = 2.0 * radius * look.z / max(d, 1.0);
     keep *= smoothstep(look.w * 0.5, look.w, pixels);
@@ -178,7 +189,7 @@ float cull_keep(CullPush push, uint i)
         return 0.0;
     }
     // Its bounds, turned with it only about the upright: a tree is upright.
-    float3 centre = foot + float3(0.0, 0.0, bounds.z * r0.w);
+    float3 centre = foot + float3(0.0, 0.0, bounds.z * r0.w * taller);
     for (uint p = 0; p < 6; p++)
     {
         float4 plane = row(push.constants, C_PLANES + p);
@@ -187,7 +198,7 @@ float cull_keep(CullPush push, uint i)
             return 0.0;
         }
     }
-    return keep * skyline(push.heights, eye.xyz, foot, row(push.models, w.x * MODEL_ROWS + M_QUAD).z * r0.w,
+    return keep * skyline(push.heights, eye.xyz, foot, row(push.models, w.x * MODEL_ROWS + M_QUAD).z * r0.w * taller,
                           reach.xy, row(push.constants, C_FAR).z);
 }
 
@@ -315,6 +326,12 @@ Far vs_far(uint vertex : SV_VertexID, uint instance : SV_InstanceID, uniform Dra
         float3 right = normalize(ax) * -sin(phi) + normalize(ay) * cos(phi);
         float3 up = normalize(az);
         float3 p = centre + (right * c.x * wider + up * c.y) * radius;
+        // Its parts' heights are not scaled with it, so the card is drawn out from its foot.
+        float taller = stretch(push.models, model, t.w);
+        if (taller != 1.0)
+        {
+            p.z = foot.z + (p.z - foot.z) * taller;
+        }
         o.position = transform(push.frame, FRAME_VIEW_PROJ, float4(p, 1.0));
         o.uv = float2(0.5 + 0.5 * c.x, 0.5 - 0.5 * c.y);
         float views = phi / TAU * float(CARD_VIEWS);

@@ -681,7 +681,8 @@ fn a_scaled_trees_trunk_reaching_over_a_land_cell_line_stops_a_body_only_at_that
 /// registered in its own land cell alone. A large many-part object elsewhere, drawn at 1.09
 /// times its size, is likewise registered in its own land cell where its scaled parts would
 /// reach the next. The draw's registration of every one of them, computed apart from the
-/// collision body, is the same cells.
+/// collision body, is the same cells. A body meets each at those offsets too, its meshes at the
+/// size it is drawn at.
 ///
 /// Fixture: the outdoor statics of landblocks `0xA8B3`-`0xAAB5` and `0x84CE`, generated as the
 /// client generates them, each block registered with it and its eight neighbours resident.
@@ -704,6 +705,11 @@ fn scaled_scenery_around_holtburg_is_registered_by_its_setup_sized_geometry() {
                     solid_in(&w, h),
                     registered_by_hand(&land, &g, st, 1.0, 1.0),
                     "{block:04X} #{i} is registered by its setup-sized geometry"
+                );
+                assert_eq!(
+                    w.get(h).expect("its body").part_scale(),
+                    dereth_physics::source::PartScale::after_placing(st.scale),
+                    "{block:04X} #{i} is met at its setup's offsets, its meshes at its scale"
                 );
                 assert_eq!(
                     drawn_in(&land, &g, st),

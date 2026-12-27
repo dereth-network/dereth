@@ -428,6 +428,7 @@ impl PackAssets {
                 id: m.id.0,
                 bounds: (glam::Vec3::from_array(m.bounds.0), m.bounds.1),
                 quad: [half, foot.min(top), top.max(foot)],
+                lift: 0.0,
                 views: [count, views.columns.clamp(1, count)],
                 color: display_color(p.material.base_color),
                 cut: p.material.alpha_cutoff.unwrap_or(0.0),

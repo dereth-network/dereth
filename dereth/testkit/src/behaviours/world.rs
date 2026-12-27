@@ -1313,6 +1313,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "physics.parts.an-object-scaled-after-placing-keeps-its-parts-where-they-stood",
+        says: "An object given its size once its parts stand, as generated scenery is, is met \
+               where the parts stood, each at the new size: a floor set 20 metres out and then \
+               halved stops a body 20 metres out and not one 10 metres out. One placed at the \
+               size it has, or posed by an animation, is met 10 metres out.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SCALED-SCENERY-COLLISION"),
+        station: "dereth-physics::cpu::transition::rules::an_object_scaled_after_placing_is_met_where_its_parts_stood",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "physics.polygons.a-sphere-reaching-exactly-to-an-edge-or-a-corner-touches-it",
         says: "A sphere reaching exactly to the far end of a polygon's edge, or exactly to one of \
                its corners, touches the polygon, in the overlap test and in the tests of the ground \

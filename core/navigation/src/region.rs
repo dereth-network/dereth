@@ -37,7 +37,7 @@ use std::sync::Arc;
 
 use dereth_physics::globals::FLOOR_Z;
 use dereth_physics::land::{LandblockCollision, WaterType};
-use dereth_physics::source::{BuildingGeometry, EnvCellGeometry};
+use dereth_physics::source::{BuildingGeometry, EnvCellGeometry, PartScale};
 use dereth_primitives::frame::localtoglobal;
 use dereth_primitives::num::floor_to_i32;
 use dereth_primitives::{CellId, Frame, LandblockId, Position, Quat, Vec3};
@@ -941,6 +941,8 @@ impl<'s, S: NavSource + ?Sized> Builder<'s, S> {
         let placed = Frame::new(add(frame.origin, off), frame.rotation);
         let slot = self.slot(cell);
         let mut part_floors = Vec::new();
+        // A static takes its scale once its parts stand.
+        let scale = PartScale::after_placing(scale);
         let shapes = object_shapes(&setup, &placed, scale, FLOOR_Z, |p| part_floors.push(p));
         if !self.solids_only {
             for p in part_floors {

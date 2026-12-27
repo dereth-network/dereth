@@ -564,6 +564,73 @@ fn a_world_may_test_an_objects_trees_at_a_scale_along_each_axis() {
     );
 }
 
+/// An object scaled once its parts stand is met where they stood, at its new size: a floor 10 m
+/// across, set 20 m out along x and then halved, meets a body 20 m out, and neither one 10 m out
+/// nor one 24 m out, past the halved edge. Placed at the half size it has, as anything that takes
+/// its scale first or is posed by an animation is, it meets the body 10 m out alone.
+///
+/// Behaviour: physics.parts.an-object-scaled-after-placing-keeps-its-parts-where-they-stood
+#[test]
+fn an_object_scaled_after_placing_is_met_where_its_parts_stood() {
+    use dereth_physics::source::SetupPart;
+    use dereth_physics::transition::collide::ObjGeometry;
+    let world = HostWorld::new(false);
+    let middle = Vec3::new(80.0, 80.0, 10.0);
+    let out = Frame::new(Vec3::new(20.0, 0.0, 0.0), Quat::IDENTITY);
+    let setup = Arc::new(SetupGeometry {
+        parts: vec![SetupPart {
+            placement_frame: out,
+            physics_bsp: Some(Arc::new(square_floor())),
+            ..SetupPart::default()
+        }],
+        ..SetupGeometry::default()
+    });
+    let mut after = PhysicsObj::new(ObjectId(1), Arc::clone(&setup), 0.0, false);
+    after.scale_after_placing(0.5);
+    let mut before = PhysicsObj::new(ObjectId(2), Arc::clone(&setup), 0.0, false);
+    before.scale = 0.5;
+    let mut posed = PhysicsObj::new(ObjectId(3), setup, 0.0, false);
+    posed.scale_after_placing(0.5);
+    posed.part_frames = Some(Arc::new(vec![out]));
+    let met = |o: &PhysicsObj, dx: f32| {
+        let mut asked = at(0x1020_0001, middle.x + dx, middle.y);
+        asked.frame.origin.z = middle.z - 0.2;
+        let (mut t, objects) = walk(TransitionRules::default(), asked, asked);
+        t.sphere_path.init_path(Some(asked.cell), None, &asked);
+        t.sphere_path.set_check_pos(&asked, Some(asked.cell));
+        let cells = BTreeMap::new();
+        let ctx = TransitionCtx {
+            land: &world,
+            objects: &objects,
+            cells: &cells,
+            mover: t.object_info.object,
+            object_table: None,
+            entry_host: None,
+        };
+        collide::object_geometry(
+            &ctx,
+            &mut t,
+            o.state,
+            ObjGeometry::Setup(&o.geometry, o.part_frames.as_deref().map(Vec::as_slice)),
+            o.part_scale(),
+            &Position::new(CellId(0x1020_0001), Frame::new(middle, Quat::IDENTITY)),
+            false,
+        ) != TransitionState::Ok
+    };
+    assert_eq!(
+        [10.0, 20.0, 24.0].map(|x| met(&after, x)),
+        [false, true, false]
+    );
+    assert_eq!(
+        [10.0, 20.0, 24.0].map(|x| met(&before, x)),
+        [true, false, false]
+    );
+    assert_eq!(
+        [10.0, 20.0, 24.0].map(|x| met(&posed, x)),
+        [true, false, false]
+    );
+}
+
 /// A world sets how near to parallel the polygon tests take a movement to be: a body sunk a
 /// quarter of a millimeter into a floor and stepping down a little under 0.0002 m is lifted onto
 /// it in a world whose band is 0, and left where it is in this client's (whose band is 0.0002);

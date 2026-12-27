@@ -743,7 +743,7 @@ impl PhysicsWorld {
         }
         let Some(o) = self.objects.get(h) else { return };
         let pos = o.position;
-        let scale = o.scale;
+        let scale = o.part_scale();
 
         // **Arm 1: state bit `0x10000` -- `HAS_PHYSICS_BSP_PS`.** Any object whose parts carry a
         // physics mesh goes to the part-array registration path and
@@ -811,8 +811,8 @@ impl PhysicsWorld {
     /// physics mesh nor cylinder spheres is registered by its parts' boxes, where a moving
     /// object would be registered by its sorting sphere; the cells collision tests it in follow.
     ///
-    /// The parts are posed at the object's scale at the time of the call, which is why a static
-    /// is registered before it is scaled.
+    /// The parts are posed as the object has them at the time of the call
+    /// ([`crate::PhysicsObj::part_scale`]), and a static is registered before it is scaled.
     pub fn calc_cross_cells_static(&mut self, h: PhysHandle) {
         self.remove_shadows_from_cells(h);
         let Some(o) = self.objects.get(h) else { return };
@@ -823,7 +823,7 @@ impl PhysicsWorld {
             resolver.find_static_cell_list(
                 &o.position,
                 &o.geometry,
-                (o.state.has_physics_bsp(), o.scale, frames),
+                (o.state.has_physics_bsp(), o.part_scale(), frames),
                 &mut arr,
             );
         }
@@ -2807,7 +2807,7 @@ impl PhysicsWorld {
             Some(other) => {
                 let geometry = Arc::clone(&other.geometry);
                 let frames = other.part_frames.clone();
-                let (o_state, o_scale, o_pos) = (other.state, other.scale, other.position);
+                let (o_state, o_scale, o_pos) = (other.state, other.part_scale(), other.position);
                 let ctx = TransitionCtx {
                     land: &*self.land,
                     objects: &self.objects,
@@ -2867,7 +2867,7 @@ impl PhysicsWorld {
                 &other.geometry,
                 other.part_frames.as_deref().map(Vec::as_slice),
             ),
-            other.scale,
+            other.part_scale(),
             &other.position,
             false,
         ) != crate::TransitionState::Ok

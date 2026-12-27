@@ -35,7 +35,7 @@ dxil = "-target dxil -profile sm_6_6 -D DERETH_DXIL"
 "drawn.slang" = "d91423fd7f96bd49629a155d97d679122ba2da28da9933fcbbb02a80670c2705"
 "fog.slang" = "519d7edfd73ee502ff9ee442bf0c1185aa5a2dfaf51b9ad6e8bec272ec99060a"
 "fog_volume.slang" = "374071634e0b0e14a0cafbca47ee83ab08f69ceab8bba41c27ec0c681e5a7539"
-"forest.slang" = "c2bcc0de32fe54fc257e9060cbaa14234f6e123d5ac08a84a1d1230ac392e834"
+"forest.slang" = "0488ead3eb1db96dd24f482a0d9b36519dfb6d02bdaf0c9e99b1e0f92eaaee6c"
 "fsr3.slang" = "ffd2014f425b1b795431f2c66457399bf8a6137ba82a21b6e942c5af37e79357"
 "fsr3_passes.slang" = "534c6f0c0f5421284f96e06b056ca47ff548e229759ad5def93956135564dbf7"
 "gbuffer.slang" = "f99fcf5a34e5d5ec35f36fd238217a9e5d2c4aef6ed835949e1fe2061f0c3361"
@@ -82,9 +82,9 @@ dxil = "-target dxil -profile sm_6_6 -D DERETH_DXIL"
 "dxil/drawn.vs_caster.dxil" = { sha256 = "1e9577855fcf5b3d569434c2a1302ca066181e44f15f36339aad6a437657e22a", bytes = 19412 }
 "dxil/drawn.vs_ground.dxil" = { sha256 = "45843cc6e7f8ff6059858e2d494af0243f4996a14d02d3968aefbf3475484ae2", bytes = 21660 }
 "dxil/fog_volume.cs_main.dxil" = { sha256 = "3a9c9fce0b8c34e01f79ec225229c9cdc5fd45663ec58ab43aaf3eb01480872c", bytes = 8248 }
-"dxil/forest.cs_cull.dxil" = { sha256 = "181428df4f4798c30d70bce4823fd57e171a0a5317b8b479d9747f1df59b5e86", bytes = 6536 }
+"dxil/forest.cs_cull.dxil" = { sha256 = "633bf51ffd715cfacf9c8975aa691e830565c530df2ed2f5833f3094da3676ab", bytes = 6652 }
 "dxil/forest.fs_far.dxil" = { sha256 = "662ee0b3e32084448c5dcd83599e8d6ef5aebf80e1e3611dfd005e0a21d1d73c", bytes = 17336 }
-"dxil/forest.vs_far.dxil" = { sha256 = "808e8ed2197827eb799d1ecc2cf48dad90879ddf1efbde02dd3639d025d78aee", bytes = 10452 }
+"dxil/forest.vs_far.dxil" = { sha256 = "3687881b8ab5be5a39d9c6e5a2d47c270732990d6aa2c11881a3720ead70569d", bytes = 10624 }
 "dxil/fsr3_passes.cs_accumulate.dxil" = { sha256 = "09526b4f2db479d66b4557d80f798eb7c2596f5073c58f3ba4b20a5fc4266546", bytes = 17728 }
 "dxil/fsr3_passes.cs_clear_reconstructed.dxil" = { sha256 = "41fd5ed1fbf5ae84e7ab0b3699f88c2fcc675d07d537f2096e5e0f725d5ab571", bytes = 3696 }
 "dxil/fsr3_passes.cs_exposure.dxil" = { sha256 = "41bdc5477b68707fd353663c2287aac6a41f1a38c723e5bf193e37ea1c4206d7", bytes = 4384 }
@@ -172,9 +172,9 @@ dxil = "-target dxil -profile sm_6_6 -D DERETH_DXIL"
 "spirv/drawn.vs_caster.spv" = { sha256 = "aa513a8e69b85922285491e5f192d155f9f7e108c02e93f8e3de1297ebd0de19", bytes = 82980 }
 "spirv/drawn.vs_ground.spv" = { sha256 = "685e6ebf9c5d860226b141d3c32ff5e7c7b487ba640f5667f52c9cb895ba9f9d", bytes = 92140 }
 "spirv/fog_volume.cs_main.spv" = { sha256 = "638297554f89fad1873f078314767475d45d9b5e55b9e204add0c36eab61d719", bytes = 31200 }
-"spirv/forest.cs_cull.spv" = { sha256 = "da8c9fc04b223a4c6e96f9b5335243a3d60b439849cfe9e1c4f04c8ebc6d3886", bytes = 16044 }
+"spirv/forest.cs_cull.spv" = { sha256 = "e4fc47c52798e3e13d52de1598b1b8e5b11cc6d4579188db674661594f2b60a9", bytes = 17632 }
 "spirv/forest.fs_far.spv" = { sha256 = "5c5147c72219fdd8d70f144f4441a2f5da2fb6d13219224bc1ec900ef526b04a", bytes = 56116 }
-"spirv/forest.vs_far.spv" = { sha256 = "fa67365b10e50a40ef7bbe66a1ffe29fc43d7e689282241b88af975cb99f9ec0", bytes = 24012 }
+"spirv/forest.vs_far.spv" = { sha256 = "485502033e2eb60d84a0fe0ebf768d2315f797570bf3f389af5b6e20b2b19fb7", bytes = 25892 }
 "spirv/fsr3_passes.cs_accumulate.spv" = { sha256 = "88c9352ef40a7818b54ddbf3a505bf6006a214f0732bbf52f3f51772d7adc2fb", bytes = 61292 }
 "spirv/fsr3_passes.cs_clear_reconstructed.spv" = { sha256 = "41c50c6843a4b59a37d87b7d52d31227dab142f17de8fbd91d0709032391fd31", bytes = 2932 }
 "spirv/fsr3_passes.cs_exposure.spv" = { sha256 = "dd49fcbd3e4af7d418062ab8288ce3bd5dd05376720dc1f422af585460c909f0", bytes = 4828 }

@@ -620,7 +620,7 @@ pub fn static_cross_cells(
     dereth_physics::cell::CellResolver::new(land).find_static_cell_list(
         &pos,
         geometry,
-        (geometry.caches_physics_bsp(), 1.0, None),
+        (geometry.caches_physics_bsp(), 1.0.into(), None),
         &mut arr,
     );
     arr.cells
@@ -1062,9 +1062,10 @@ impl CellStaticObjects {
             // The object's internal scale setter, which the scenery half runs after adding the
             // object to its cell and before listing it as a static object. So scaled scenery is
             // registered by its parts' setup-sized offsets (and the unscaled cylinder spheres any
-            // static is registered by), while collision with it is at its scale.
+            // static is registered by). Nothing places the parts again, so collision meets their
+            // meshes at the object's scale and at the setup's own offsets.
             if let Some(o) = world.get_mut(h) {
-                o.scale = s.scale;
+                o.scale_after_placing(s.scale);
             }
             self.handles.entry(s.cell.0).or_default().push(h);
             // `static_objects[i] = obj`: the placement's own slot, so

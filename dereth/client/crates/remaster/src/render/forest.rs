@@ -652,7 +652,7 @@ fn model_row(
     };
     let even = made
         .and_then(|d| far.place(d.slot?))
-        .map_or([NO_PICTURES; 4], |([.., c, n], _)| [c, n, 0, 0]);
+        .map_or([NO_PICTURES; 2], |([.., c, n], _)| [c, n]);
     let atlas = made
         .and_then(|d| d.row)
         .unwrap_or([NO_PICTURES, NO_PICTURES, 0]);
@@ -661,6 +661,7 @@ fn model_row(
         .chain(atlas)
         .chain([super::impostor::ROWS])
         .chain(even)
+        .chain([m.lift.to_bits(), 0])
     {
         out.extend_from_slice(&w.to_le_bytes());
     }

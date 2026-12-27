@@ -1622,7 +1622,7 @@ pub fn find_obj_collisions(
     other: crate::arena::PhysHandle,
     other_state: PhysicsState,
     other_spheres: &[Sphere],
-    other_scale: f32,
+    other_scale: impl Into<crate::source::PartScale>,
     other_pos: &dereth_primitives::Position,
 ) -> TransitionState {
     find_obj_collisions_geom(
@@ -1672,7 +1672,7 @@ pub fn find_obj_collisions_geom(
     other: crate::arena::PhysHandle,
     other_state: PhysicsState,
     other_geom: ObjGeometry<'_>,
-    other_scale: f32,
+    other_scale: impl Into<crate::source::PartScale>,
     other_pos: &dereth_primitives::Position,
 ) -> TransitionState {
     // 1. Mutual pass-through, then the viewer's creature exemption. These are the two halves of
@@ -1803,7 +1803,7 @@ pub fn object_geometry(
     t: &mut Transition,
     other_state: PhysicsState,
     other_geom: ObjGeometry<'_>,
-    other_scale: f32,
+    other_scale: impl Into<crate::source::PartScale>,
     other_pos: &dereth_primitives::Position,
     creature: bool,
 ) -> TransitionState {
@@ -1812,7 +1812,7 @@ pub fn object_geometry(
         t,
         other_state,
         other_geom,
-        other_scale,
+        other_scale.into(),
         None,
         other_pos,
         creature,
@@ -1828,7 +1828,7 @@ pub fn object_geometry_scaled(
     t: &mut Transition,
     other_state: PhysicsState,
     other_geom: ObjGeometry<'_>,
-    other_scale: f32,
+    other_scale: impl Into<crate::source::PartScale>,
     trees: TreeScale,
     other_pos: &dereth_primitives::Position,
     creature: bool,
@@ -1838,7 +1838,7 @@ pub fn object_geometry_scaled(
         t,
         other_state,
         other_geom,
-        other_scale,
+        other_scale.into(),
         Some(trees),
         other_pos,
         creature,
@@ -1851,7 +1851,7 @@ fn object_geometry_with(
     t: &mut Transition,
     other_state: PhysicsState,
     other_geom: ObjGeometry<'_>,
-    other_scale: f32,
+    other_scale: crate::source::PartScale,
     trees: Option<TreeScale>,
     other_pos: &dereth_primitives::Position,
     creature: bool,
@@ -1887,7 +1887,7 @@ fn object_geometry_with(
                 t,
                 c,
                 other_pos,
-                other_scale,
+                other_scale.mesh,
             );
             if r != TransitionState::Ok {
                 break;
@@ -1906,10 +1906,10 @@ fn object_geometry_with(
             .block_offset(t.sphere_path.check_pos.cell, other_pos.cell);
         let m = crate::math::l2g(other_pos.frame.rotation);
         for s in spheres {
-            let center = crate::math::localtoglobalvec(m, s.center.mul(other_scale))
+            let center = crate::math::localtoglobalvec(m, s.center.mul(other_scale.mesh))
                 .add(other_pos.frame.origin)
                 .add(off);
-            let obstacle = Sphere::new(center, s.radius * other_scale);
+            let obstacle = Sphere::new(center, s.radius * other_scale.mesh);
             r = sphere_intersects_sphere(ctx, t, &obstacle, creature);
             if r != TransitionState::Ok {
                 break;
@@ -2002,7 +2002,7 @@ pub fn cell_find_obj_collisions(
         // Preserve the pose its parts are in. Part collision reads the part position
         // written by the last animation update, not the setup's placement frame.
         let frames = o.part_frames.clone();
-        let (state, scale, pos) = (o.state, o.scale, o.position);
+        let (state, scale, pos) = (o.state, o.part_scale(), o.position);
         let r = find_obj_collisions_geom(
             ctx,
             t,
