@@ -1365,6 +1365,33 @@ struct Begun {
     said: Option<String>,
 }
 
+/// A cast the server refuses once the character has said its words ends twice: with the refusal,
+/// and with no error when the character's motion is over.
+#[derive(Debug, Clone, Copy, Default)]
+struct Recoil {
+    /// The character has said a spell's words since the last cast ended.
+    spoken: bool,
+    /// The latest the second end is waited for.
+    until: Option<f64>,
+}
+
+/// The refusals a server gives after the windup too: a target out of the spell's reach, and a spell
+/// that can't be cast outside, or inside.
+const REFUSED_AFTER_WINDUP: [u32; 3] = [0x0550, 0x0407, 0x0408];
+
+/// How long, in seconds, the second end of a refused cast is waited for. It comes within
+/// about a second; a server that sends none holds the next action up no longer than this.
+const SECOND_END_SECS: f64 = 2.0;
+
+/// The refusal of an action as too busy, which ends no cast but the one it answers.
+const TOO_BUSY: u32 = 0x001D;
+
+/// Whether a chat line is the character's own, saying a spell's words.
+fn says_spell_words(m: &dereth_client_contract::chat::interface::ChatMessage) -> bool {
+    u32::from(m.ty) == dereth_client_model::chat::text_type::SPELLCASTING
+        && m.body.starts_with("You say, ")
+}
+
 /// A pickup between the character and the world, settled, whose motion the server still holds
 /// the character busy for.
 #[derive(Debug, Clone, Copy)]
@@ -1436,6 +1463,9 @@ pub struct ActionQueue {
     /// character busy until its motion ends: the busy-gated actions wait while the character's
     /// body still stoops or rises from it, until the server lets it go at the latest.
     pickup: Option<PickupHold>,
+    /// The end of a cast refused after its windup, which the server still owes: the busy-gated
+    /// actions wait for it, or the next cast would take it for its own.
+    recoil: Recoil,
     /// The last actions the client sent, newest last, each with its plugin: a change the client
     /// makes as it carries out one of an action's requests is that plugin's.
     sent_by: VecDeque<(i64, String)>,
@@ -1705,6 +1735,7 @@ impl ActionQueue {
     pub fn settle(&mut self, frame: &HookFrame<'_>) -> Vec<Settled> {
         let now = frame.local_time;
         let mut out = std::mem::take(&mut self.early);
+        self.watch_recoil(frame);
         let flying: Vec<Sent> = self
             .sent
             .take()
@@ -1779,7 +1810,8 @@ impl ActionQueue {
     /// no earlier one still awaits, and the next busy-gated action if none is in flight and the
     /// client is free for it.
     pub fn start(&mut self, frame: &mut HookFrame<'_>) {
-        let mut gated_open = self.sent.is_none() && !self.picking_up(frame);
+        let mut gated_open =
+            self.sent.is_none() && self.recoil.until.is_none() && !self.picking_up(frame);
         // An attack in flight goes at the selection until it is settled.
         let mut aimed = self
             .sent
@@ -1857,6 +1889,38 @@ impl ActionQueue {
             self.pickup = None;
         }
         moving
+    }
+
+    /// Follow the casts' ends, the player's own casts among them: whether the server still owes the
+    /// second end of one it refused.
+    fn watch_recoil(&mut self, frame: &HookFrame<'_>) {
+        let now = frame.local_time;
+        if frame.chat.iter().any(says_spell_words) {
+            self.recoil.spoken = true;
+        }
+        // A caster's own spell is cast without words, so its refusal doesn't say whether the windup
+        // was over.
+        let wordless = self.sent.as_ref().is_some_and(|s| match s.q.plan.kind {
+            Kind::UseOn { item, .. } => casts_its_spell(item, frame),
+            _ => false,
+        });
+        for o in frame.outcomes {
+            match *o {
+                Outcome::UseDone { failure: TOO_BUSY } => {}
+                Outcome::UseDone { failure } => {
+                    let owed =
+                        REFUSED_AFTER_WINDUP.contains(&failure) && (self.recoil.spoken || wordless);
+                    self.recoil = Recoil {
+                        spoken: false,
+                        until: owed.then_some(now + SECOND_END_SECS),
+                    };
+                }
+                _ => {}
+            }
+        }
+        if self.recoil.until.is_some_and(|t| now > t) {
+            self.recoil.until = None;
+        }
     }
 
     /// Settle `q` failed without sending it, at the next frame.
@@ -2238,6 +2302,15 @@ fn use_done(frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
     })
 }
 
+/// Whether using `item` on something casts the item's own spell: a caster in the character's hand.
+fn casts_its_spell(item: ObjectId, frame: &HookFrame<'_>) -> bool {
+    frame.world.weenie(item).is_some_and(|x| {
+        x.pwd.wielder_id.is_some()
+            && x.pwd.wielder_id == frame.world.player
+            && x.pwd.obj_type & dereth_rules::weenie::item_type::CASTER != 0
+    })
+}
+
 /// How a cast ended this frame. The acknowledgement says only that the server is done with it: a
 /// refusal comes before it, as an error, or in words as a transient line and then a success code.
 /// A line that came once the character said the spell's words is about something else.
@@ -2248,9 +2321,8 @@ fn cast_done(
     objects: &[ObjectId],
 ) -> Option<Result<Value, String>> {
     use dereth_client_contract::feedback::FeedbackKind;
-    use dereth_client_model::chat::text_type;
     for m in frame.chat {
-        if u32::from(m.ty) == text_type::SPELLCASTING && m.body.starts_with("You say, ") {
+        if says_spell_words(m) {
             s.begun.spoken = true;
         } else if m.feedback.kind == FeedbackKind::ServerTransient && !s.begun.spoken {
             s.begun.said = Some(m.body.clone());
@@ -2431,13 +2503,7 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
                 Kind::UseOn { target, .. } => vec![id, target],
                 _ => vec![id],
             };
-            // A caster in hand used on something casts the caster's own spell.
-            let casts = on.len() == 2
-                && weenie(id).is_some_and(|x| {
-                    x.pwd.wielder_id == player
-                        && x.pwd.obj_type & dereth_rules::weenie::item_type::CASTER != 0
-                });
-            let ended = if casts {
+            let ended = if on.len() == 2 && casts_its_spell(id, frame) {
                 cast_done(s, frame, &on)
             } else {
                 use_done(frame).or_else(|| refused(frame, &on).map(Err))

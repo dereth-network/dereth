@@ -34,6 +34,9 @@ message that reads differently, or a limit the spec now states as hosts always k
   words fails `refused (words)`; it answered as cast. One refused with an error in the same frame as
   its acknowledgement fails too, and a spell that links with a lifestone or a portal no longer fails
   for the server saying that it worked.
+- After a cast refused once the character had said its words, the next busy-gated action waits for the
+  server to be done with it, two seconds at most ([actions.md](actions.md)). The next `magic.cast`
+  could answer as cast before the server had begun it.
 
 ## API 0.17
 

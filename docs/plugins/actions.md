@@ -33,7 +33,11 @@ game allows. Actions are of two kinds:
     character has stood up from the pickup, or as long as the pickup plays at peace has passed
     since the item arrived, whichever comes first: the server holds the character busy for that
     long after the item, in any stance. A client with no body for the character (no world
-    loaded) has no motion to read, and waits only for the item.
+    loaded) has no motion to read, and waits only for the item;
+  - after a cast the server refused once the character had said its words (its target went out of
+    reach, or it can't be cast there), the server has ended it a second time, or two seconds have
+    passed: that second end has no error, and would answer the next cast. A wielded caster's own
+    spell has no words, so the wait follows any such refusal of it.
 
 | action | kind | why |
 |---|---|---|

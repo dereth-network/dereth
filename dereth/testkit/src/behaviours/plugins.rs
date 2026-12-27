@@ -38,6 +38,20 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.actions.a-cast-behind-one-refused-after-its-windup-waits-for-the-servers-second-end",
+        says: "A server that refuses a cast once the character has said its words (the target went out \
+               of reach, or the spell can't be cast there) ends it twice: with the refusal, and with \
+               no error when the character's motion is over. The next busy-gated action waits for \
+               that second end, so no cast is answered by the end of the one before it, and goes \
+               after two seconds when none comes. One refused before the words holds nothing up; a \
+               wielded caster's own spell, which has no words, is always waited for.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-CAST-SECOND-END"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_cast_behind_one_refused_after_its_windup_waits_for_the_servers_second_end",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.actions.a-cast-the-server-refuses-in-words-fails-with-them",
         says: "A cast the server refuses fails its promise though the server acknowledges it with no \
                error: refused in words, as a transient line before the character says the spell's \

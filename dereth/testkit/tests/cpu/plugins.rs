@@ -253,6 +253,7 @@ dereth_testkit::scenarios! {
     scenario_a_host_that_draws_nothing_passes_every_core_case => a_host_that_draws_nothing_passes_every_core_case ["plugins.host.a-host-that-draws-nothing-passes-every-core-case"],
     scenario_a_refusal_of_something_the_character_said_settles_no_action => a_refusal_of_something_the_character_said_settles_no_action ["plugins.actions.a-refusal-of-something-the-character-said-settles-no-action"],
     scenario_a_teleport_notice_leaves_a_use_to_its_own_answer => a_teleport_notice_leaves_a_use_to_its_own_answer ["plugins.actions.a-teleport-notice-leaves-a-use-to-its-own-answer"],
+    scenario_a_cast_behind_one_refused_after_its_windup_waits_for_the_servers_second_end => a_cast_behind_one_refused_after_its_windup_waits_for_the_servers_second_end ["plugins.actions.a-cast-behind-one-refused-after-its-windup-waits-for-the-servers-second-end"],
     scenario_a_cast_the_server_refuses_in_words_fails_with_them => a_cast_the_server_refuses_in_words_fails_with_them ["plugins.actions.a-cast-the-server-refuses-in-words-fails-with-them"],
     scenario_a_refusal_of_the_action_itself_fails_it_with_its_reason => a_refusal_of_the_action_itself_fails_it_with_its_reason ["plugins.actions.a-refusal-of-the-action-itself-fails-it-with-its-reason"],
     scenario_a_friend_add_of_a_name_no_character_has_fails_with_the_servers_words => a_friend_add_of_a_name_no_character_has_fails_with_the_servers_words ["plugins.actions.a-friend-add-of-a-name-no-character-has-fails-with-the-servers-words"],
@@ -986,17 +987,12 @@ commands.add("cast", "", function() act_on("cast", magic.cast(1)) end)
     note_asserted("plugins.actions.a-refusal-of-the-action-itself-fails-it-with-its-reason");
 }
 
-/// A server that refuses a cast says so before it acknowledges it, and the acknowledgement itself
-/// has no error: in words (a transient line) or as an error. A line that comes once the character
-/// has said the spell's words, or that a link was made, is no refusal.
-fn a_cast_the_server_refuses_in_words_fails_with_them() {
-    use dereth_primitives::ObjectId;
-    use dereth_protocol::comms::{
-        CommunicationHearSpeech, CommunicationTransientString, CommunicationWeenieError,
-    };
-    use dereth_protocol::objects::ItemUseDone;
+/// A plugin that casts when typed to: `/cast` a spell of the character's, `/wand` the wielded wand's
+/// own at a friend. Its answers are in the console of `test.casts`; the character is in the magic
+/// stance.
+fn a_run_that_casts() -> PluginRun {
     use dereth_rules::weenie::item_type;
-    use dereth_testkit::plugins::{ui_event, ScriptedObject, SCRIPTED_PLAYER};
+    use dereth_testkit::plugins::{ScriptedObject, SCRIPTED_PLAYER};
     const WAND: u32 = 0x8000_0D20;
     const FRIEND: u32 = 0x8000_0D21;
     let main = format!(
@@ -1048,17 +1044,112 @@ commands.add("wand", "", function() act_on("wand", act.use_on({WAND}, {FRIEND}))
     run.advance(0.5);
     run.type_line("/magic");
     run.advance(2.0);
+    run
+}
+
+/// The character heard saying a spell's words.
+fn spell_words() -> dereth_client_net::client_session::SessionEvent {
+    dereth_testkit::plugins::ui_event(&dereth_protocol::comms::CommunicationHearSpeech {
+        message: "Malar Cazael".into(),
+        sender_name: "Tester".into(),
+        sender_id: dereth_primitives::ObjectId(dereth_testkit::plugins::SCRIPTED_PLAYER),
+        text_type: dereth_client_model::chat::text_type::SPELLCASTING,
+    })
+}
+
+/// A cast the server refuses once the character has said its words ends twice: with the refusal, and
+/// with no error a second later. The next cast is not sent before that second end, which would
+/// answer it, nor kept waiting for good when none comes; one refused before the words waits for
+/// nothing. A wand's own spell has no words, so the wait follows its refusal all the same.
+fn a_cast_behind_one_refused_after_its_windup_waits_for_the_servers_second_end() {
+    use dereth_protocol::objects::ItemUseDone;
+    use dereth_testkit::plugins::ui_event;
+    /// `MissileOutOfRange`: the target is out of the spell's reach.
+    const OUT_OF_REACH: u32 = 0x0550;
+    let frame = 1.0 / 30.0;
+    let casts = |run: &PluginRun| run.sent().iter().filter(|s| s.starts_with("cast ")).count();
+    let mut run = a_run_that_casts();
+    let refused = |run: &mut PluginRun, ask: &str, words: bool| {
+        run.fail_casts([OUT_OF_REACH]);
+        run.type_line(ask);
+        run.advance(frame);
+        if words {
+            run.server_says(&[spell_words()]);
+        }
+        run.advance(0.2);
+    };
+    // The second end comes: the next cast goes then, and is answered by its own end.
+    refused(&mut run, "/cast", true);
+    let before = casts(&run);
+    run.fail_casts([0x0402]);
+    run.type_line("/cast");
+    run.advance(0.8);
+    assert_eq!(casts(&run), before, "sent before the server was done");
+    run.server_says(&[ui_event(&ItemUseDone { failure_type: 0 })]);
+    run.advance(0.5);
+    assert_eq!(casts(&run), before + 1);
+    // None comes: the next cast goes all the same.
+    refused(&mut run, "/cast", true);
+    let before = casts(&run);
+    run.type_line("/cast");
+    run.advance(1.0);
+    assert_eq!(casts(&run), before);
+    run.advance(2.0);
+    assert_eq!(
+        casts(&run),
+        before + 1,
+        "a second end that never comes holds nothing up for good"
+    );
+    // Refused before the words: nothing more is owed.
+    refused(&mut run, "/cast", false);
+    let before = casts(&run);
+    run.type_line("/cast");
+    run.advance(0.5);
+    assert_eq!(casts(&run), before + 1);
+    assert_eq!(
+        run.console("test.casts"),
+        [
+            "magic\ttrue\tnil",
+            "cast\tfalse\tfailed (0x0550)",
+            "cast\tfalse\tfailed (0x0402)",
+            "cast\tfalse\tfailed (0x0550)",
+            "cast\ttrue\tnil",
+            "cast\tfalse\tfailed (0x0550)",
+            "cast\ttrue\tnil",
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    );
+    // A wand's own spell, refused.
+    run.type_line("/wand");
+    run.advance(frame);
+    run.server_says(&[ui_event(&ItemUseDone {
+        failure_type: OUT_OF_REACH,
+    })]);
+    let before = casts(&run);
+    run.type_line("/cast");
+    run.advance(0.05);
+    assert_eq!(casts(&run), before);
+    run.advance(3.0);
+    assert_eq!(casts(&run), before + 1);
+    assert_eq!(
+        run.console("test.casts")[7..],
+        ["wand\tfalse\tfailed (0x0550)", "cast\ttrue\tnil"].map(str::to_owned)
+    );
+    note_asserted("plugins.actions.a-cast-behind-one-refused-after-its-windup-waits-for-the-servers-second-end");
+}
+
+/// A server that refuses a cast says so before it acknowledges it, and the acknowledgement itself
+/// has no error: in words (a transient line) or as an error. A line that comes once the character
+/// has said the spell's words, or that a link was made, is no refusal.
+fn a_cast_the_server_refuses_in_words_fails_with_them() {
+    use dereth_protocol::comms::{CommunicationTransientString, CommunicationWeenieError};
+    use dereth_protocol::objects::ItemUseDone;
+    use dereth_testkit::plugins::ui_event;
+    let mut run = a_run_that_casts();
     let line = |text: &str| ui_event(&CommunicationTransientString { text: text.into() });
     let error = |error_type: u32| ui_event(&CommunicationWeenieError { error_type });
     let done = || ui_event(&ItemUseDone { failure_type: 0 });
-    let words = || {
-        ui_event(&CommunicationHearSpeech {
-            message: "Malar Cazael".into(),
-            sender_name: "Tester".into(),
-            sender_id: ObjectId(SCRIPTED_PLAYER),
-            text_type: dereth_client_model::chat::text_type::SPELLCASTING,
-        })
-    };
     // Each asked for, and what the server says a frame later, before its own answer comes.
     for (ask, said) in [
         ("/cast", vec![vec![line("No spell for them."), done()]]),
@@ -1066,11 +1157,19 @@ commands.add("wand", "", function() act_on("wand", act.use_on({WAND}, {FRIEND}))
         ("/cast", vec![vec![error(0x03FF), done()]]),
         (
             "/cast",
-            vec![vec![words()], vec![line("You're exhausted!")], vec![done()]],
+            vec![
+                vec![spell_words()],
+                vec![line("You're exhausted!")],
+                vec![done()],
+            ],
         ),
         (
             "/cast",
-            vec![vec![line("Someone is busy.")], vec![words()], vec![done()]],
+            vec![
+                vec![line("Someone is busy.")],
+                vec![spell_words()],
+                vec![done()],
+            ],
         ),
         ("/cast", vec![vec![error(0x04A1)], vec![done()]]),
         ("/cast", vec![vec![done()]]),
