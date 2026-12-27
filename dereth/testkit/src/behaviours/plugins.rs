@@ -38,6 +38,20 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.actions.a-cast-the-server-refuses-in-words-fails-with-them",
+        says: "A cast the server refuses fails its promise though the server acknowledges it with no \
+               error: refused in words, as a transient line before the character says the spell's \
+               words, it fails with the server's words, and so does a wielded caster's own spell; \
+               refused with an error in the same frame as the acknowledgement, it fails with the \
+               error. A transient line that comes once the character has said the spell's words, and \
+               the word that the character linked with a lifestone or a portal, fail no cast.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-CAST-REFUSED-IN-WORDS"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_cast_the_server_refuses_in_words_fails_with_them",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.actions.a-click-loots-a-corpse-one-awaited-request-at-a-time",
         says: "A click on a plugin's button starts a loot: the corpse is opened, only the item the \
                loot profile cannot decide from what every client sees is appraised, and each \

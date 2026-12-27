@@ -1915,6 +1915,8 @@ pub struct PluginRun {
     /// The codes the scripted server fails the next casts with, one cast each (a fizzle is
     /// `0x0402`).
     cast_failures: VecDeque<u32>,
+    /// The words the scripted server refuses the next casts with, one cast each.
+    cast_refusals: VecDeque<String>,
     /// Whether a cast that ends well takes effect: a self buff's enchantment shows on the
     /// character, an item buff's on the item's appraisal.
     casts_land: bool,
@@ -2390,6 +2392,7 @@ impl PluginRun {
             repeat_attacks: false,
             swing_seconds: SCRIPTED_SWING,
             cast_failures: VecDeque::new(),
+            cast_refusals: VecDeque::new(),
             casts_land: false,
             item_spells: Vec::new(),
             creature_spells: Vec::new(),
@@ -2829,6 +2832,12 @@ impl PluginRun {
     /// The scripted server fails the next casts with `codes`, one each, from now on.
     pub fn fail_casts(&mut self, codes: impl IntoIterator<Item = u32>) {
         self.cast_failures.extend(codes);
+    }
+
+    /// The scripted server refuses the next casts in `words`, one each, from now on: a transient
+    /// line, then the cast acknowledged with no error, as a server that refuses in words does.
+    pub fn refuse_casts(&mut self, words: impl IntoIterator<Item = String>) {
+        self.cast_refusals.extend(words);
     }
 
     /// Whether casts that end well take effect from now on: a self buff's enchantment shows on
@@ -4671,6 +4680,15 @@ impl PluginRun {
                                     }),
                                 ));
                                 failed = true;
+                            } else if let Some(text) = self.cast_refusals.pop_front() {
+                                answers.push((
+                                    SCRIPTED_LATENCY,
+                                    ui_event(
+                                        &dereth_protocol::comms::CommunicationTransientString {
+                                            text,
+                                        },
+                                    ),
+                                ));
                             } else if self.casts_land && target == s.player {
                                 let category = self
                                     .hud

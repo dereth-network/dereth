@@ -1348,9 +1348,21 @@ struct Sent {
     base: Baseline,
     /// The last refusal the server sent while it was in flight.
     error: Option<u32>,
+    /// For a cast: whether the server has begun it, and else what it said.
+    begun: Begun,
     /// For a pickup between the character and the world: how long the pickup the character's
     /// body was seen stooping for plays at peace, in seconds, where its motion table said.
     pickup_secs: Option<f64>,
+}
+
+/// How far a cast has come, by the lines that arrived while it was in flight.
+#[derive(Debug, Clone, Default)]
+struct Begun {
+    /// The character was heard saying a spell's words, which it does once the server has accepted
+    /// the cast.
+    spoken: bool,
+    /// The last transient line of the server's before that.
+    said: Option<String>,
 }
 
 /// A pickup between the character and the world, settled, whose motion the server still holds
@@ -2033,6 +2045,7 @@ impl ActionQueue {
             locked: false,
             base,
             error: None,
+            begun: Begun::default(),
             pickup_secs: None,
         }
     }
@@ -2130,10 +2143,11 @@ fn moves_with_the_world(kind: &Kind, frame: &HookFrame<'_>) -> bool {
     }
 }
 
-/// A successful teleport and replies to chat arrive on the same channel as refusals.
+/// A successful teleport or link and replies to chat arrive on the same channel as refusals.
 /// They leave pending actions waiting for their own answers.
 const NOT_ACTION_REFUSALS: &[u32] = &[
     0x003C, // the character teleported
+    0x049D, 0x04A1, // linked with the lifestone, or the portal: the spell that does it worked
     0x0042, 0x0044, // a chat emote in combat, or not standing
     0x0422, 0x0423, 0x0424,
     0x0425, // a channel that does not exist, or is not the character's
@@ -2222,6 +2236,41 @@ fn use_done(frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
         Outcome::UseDone { failure } => Some(Err(format!("failed (0x{failure:04X})"))),
         _ => None,
     })
+}
+
+/// How a cast ended this frame. The acknowledgement says only that the server is done with it: a
+/// refusal comes before it, as an error, or in words as a transient line and then a success code.
+/// A line that came once the character said the spell's words is about something else.
+/// A caster's own spell is cast without words, so there every line counts.
+fn cast_done(
+    s: &mut Sent,
+    frame: &HookFrame<'_>,
+    objects: &[ObjectId],
+) -> Option<Result<Value, String>> {
+    use dereth_client_contract::feedback::FeedbackKind;
+    use dereth_client_model::chat::text_type;
+    for m in frame.chat {
+        if u32::from(m.ty) == text_type::SPELLCASTING && m.body.starts_with("You say, ") {
+            s.begun.spoken = true;
+        } else if m.feedback.kind == FeedbackKind::ServerTransient && !s.begun.spoken {
+            s.begun.said = Some(m.body.clone());
+        }
+    }
+    match use_done(frame) {
+        Some(Ok(done)) => Some(match (refused(frame, objects), &s.begun) {
+            (Some(why), _) => Err(why),
+            (
+                None,
+                Begun {
+                    spoken: false,
+                    said: Some(words),
+                },
+            ) => Err(format!("refused ({words})")),
+            _ => Ok(done),
+        }),
+        Some(failed) => Some(failed),
+        None => refused(frame, objects).map(Err),
+    }
 }
 
 /// A use or a cast the client did not send: by the first frame after it was asked for, the
@@ -2378,15 +2427,23 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
             })
         }
         Kind::Use(id) | Kind::UseShortcut(id) | Kind::UseOn { item: id, .. } => {
-            if let Some(r) = use_done(frame) {
-                return Some(r);
-            }
             let on = match s.q.plan.kind {
                 Kind::UseOn { target, .. } => vec![id, target],
                 _ => vec![id],
             };
-            if let Some(r) = refused(frame, &on) {
-                return Some(Err(r));
+            // A caster in hand used on something casts the caster's own spell.
+            let casts = on.len() == 2
+                && weenie(id).is_some_and(|x| {
+                    x.pwd.wielder_id == player
+                        && x.pwd.obj_type & dereth_rules::weenie::item_type::CASTER != 0
+                });
+            let ended = if casts {
+                cast_done(s, frame, &on)
+            } else {
+                use_done(frame).or_else(|| refused(frame, &on).map(Err))
+            };
+            if ended.is_some() {
+                return ended;
             }
             // A use the client answers itself by moving the item (into the pack, onto the body).
             if w.request_lock.object == Some(id) {
@@ -2401,15 +2458,7 @@ fn check(s: &mut Sent, frame: &HookFrame<'_>) -> Option<Result<Value, String>> {
             (in_combat == fight).then(|| Ok(Value::from(view.combat_mode())))
         }
         Kind::Attack(target) => attack(s, frame, target),
-        Kind::Cast(_) => {
-            if let Some(r) = use_done(frame) {
-                return Some(r);
-            }
-            if let Some(r) = refused(frame, &[]) {
-                return Some(Err(r));
-            }
-            client_refused(s, frame)
-        }
+        Kind::Cast(_) => cast_done(s, frame, &[]).or_else(|| client_refused(s, frame)),
         // A salvage takes no use the client counts, and the server's answer is the items gone
         // into bags (with a result for each material), or a use acknowledgement or a refusal.
         Kind::Salvage(items) => {

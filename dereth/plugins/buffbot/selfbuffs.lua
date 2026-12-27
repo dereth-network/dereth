@@ -414,6 +414,8 @@ function S.step()
 		-- asking again would be stopped again.
 		give_up = tostring(why)
 		B.check_components()
+	elseif B.refused_in_words(why) then
+		give_up = tostring(why)
 	elseif code == B.FIZZLED or code == nil or code == B.TOO_LITTLE_MANA then
 		if code == B.FIZZLED then
 			B.fizzles = B.fizzles + 1

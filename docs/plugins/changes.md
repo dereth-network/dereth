@@ -30,6 +30,10 @@ message that reads differently, or a limit the spec now states as hosts always k
   creature stopped, which failed with `stuck`, `no_route` or `too_many_replans`, fails with `blocked`.
 - A `nav.jump`, or a `nav.motion` with `ms`, asked for just after a teleport waits for the character
   to be shown again, and fails with `hidden` after 30 s ([nav.md](nav.md)). It used to answer `true` with the character not having moved.
+- A `magic.cast`, or a wielded caster's own spell cast with `act.use_on`, that the server refuses in
+  words fails `refused (words)`; it answered as cast. One refused with an error in the same frame as
+  its acknowledgement fails too, and a spell that links with a lifestone or a portal no longer fails
+  for the server saying that it worked.
 
 ## API 0.17
 

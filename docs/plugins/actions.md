@@ -72,7 +72,7 @@ answers come, each once; those settled in the same frame, in the order they were
 |---|---|
 | `timeout` | no answer within the action's time |
 | `busy` | it waited more than 30 seconds for its turn |
-| `refused (0x…)`, `refused (words)` | the server refused it: the number is the reason it gave, or, where the server answers in words, its own words (a friend add of a name no character has fails `refused (That character does not exist.)`) |
+| `refused (0x…)`, `refused (words)` | the server refused it: the number is the reason it gave, or, where the server answers in words, its own words (a friend add of a name no character has fails `refused (That character does not exist.)`, a cast at someone the spell can't be cast on `refused (This spell cannot be cast on …)`) |
 | `failed (0x…)` | a use or a cast was acknowledged as failed, with the reason |
 | `refused by the client` | the client's own checks stopped it: nothing was sent (a use while busy, an item already moving, a spell the character cannot cast). It may carry the check that stopped it in brackets, `refused by the client (why)`, so a plugin should match the prefix. A cast blocked by the spell-component check gives `refused by the client (missing components)` |
 | `target_gone` | an attack's target stopped being the selection before the attack was answered: its swing was dropped, or canceled if it had gone out, and never lands on what is selected now ([automation](automation.md)) |
@@ -146,6 +146,10 @@ A spell is cast in magic stance only, as the spell bar is only there in it: a ca
 any other stance fails `not_in_magic_mode` and nothing is sent (a server lets such a cast end with
 nothing cast). `fight.ready_magic()` ([automation](automation.md)) takes up a caster and enters
 the stance.
+
+A cast that ends well was cast: it may still have been resisted. A server that refuses one in words
+acknowledges it as done all the same, so a line of the server's over the view before the character
+says the spell's words, or at any time for a wielded caster's own spell, is its refusal.
 
 A server's refusal of anything the player asked for fails the busy-gated action outstanding at the
 time.

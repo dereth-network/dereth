@@ -557,10 +557,17 @@ end
 -- Casting.
 
 local function code_of(why)
-	local hex = string.match(tostring(why), "0x(%x+)")
+	local hex = string.match(tostring(why), "%(0x(%x+)%)")
 	return hex and tonumber(hex, 16) or nil
 end
 B.code_of = code_of
+
+-- Whether the server refused the cast in words: it takes no such spell on that target, however
+-- often it is asked.
+local function refused_in_words(why)
+	return code_of(why) == nil and string.find(tostring(why), "refused (", 1, true) == 1
+end
+B.refused_in_words = refused_in_words
 
 local function share(vital)
 	local v = game.player[vital]
@@ -777,6 +784,8 @@ local function cast_one(r, s)
 			return false, "a component missing"
 		elseif code ~= nil and HOPELESS[code] then
 			return false, HOPELESS[code]
+		elseif refused_in_words(why) then
+			return false, tostring(why)
 		else
 			tries = tries + 1
 			B.note("%s on %s: %s (try %d of %d)", s.name, r.name, tostring(why), tries, B.get("Retries"))

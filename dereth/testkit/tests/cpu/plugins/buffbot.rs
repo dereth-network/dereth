@@ -316,6 +316,27 @@ fn the_buffbot_casts_again_a_moment_after_being_too_busy() {
     no_errors(&run);
 }
 
+/// A player the server lets no spell be cast on: it refuses each in words and acknowledges it with
+/// no error. Each is tried once and named as not cast.
+/// Behaviour: plugins.actions.a-cast-the-server-refuses-in-words-fails-with-them
+#[test]
+fn the_buffbot_names_the_buffs_the_server_refused_in_words() {
+    let mut run = buffbot(PluginRun::new(), vec![player(BOB, "Bob", 5.0)]);
+    let refusal = "This spell cannot be cast on Bob.".to_owned();
+    run.refuse_casts(vec![refusal; 2]);
+    tell(&mut run, "Bob", BOB, "test");
+    until(&mut run, "done: Bob", 60.0);
+    run.advance(3.0);
+    assert!(told(
+        &run,
+        "Bob",
+        "Done: 1 of 3 buffs; not cast: Strength Other I, Endurance Other II."
+    ));
+    let casts = run.sent().iter().filter(|s| s.starts_with("cast ")).count();
+    assert_eq!(casts, 3, "a refused spell is not tried again");
+    no_errors(&run);
+}
+
 /// A fizzle casts the same spell again, three tries at most; a player further than its range is
 /// asked to come closer and waited for, buffed once near, and skipped when it does not come.
 fn the_buffbot_casts_a_fizzle_again_and_waits_for_a_player_out_of_range() {

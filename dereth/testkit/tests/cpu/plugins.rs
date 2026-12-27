@@ -253,6 +253,7 @@ dereth_testkit::scenarios! {
     scenario_a_host_that_draws_nothing_passes_every_core_case => a_host_that_draws_nothing_passes_every_core_case ["plugins.host.a-host-that-draws-nothing-passes-every-core-case"],
     scenario_a_refusal_of_something_the_character_said_settles_no_action => a_refusal_of_something_the_character_said_settles_no_action ["plugins.actions.a-refusal-of-something-the-character-said-settles-no-action"],
     scenario_a_teleport_notice_leaves_a_use_to_its_own_answer => a_teleport_notice_leaves_a_use_to_its_own_answer ["plugins.actions.a-teleport-notice-leaves-a-use-to-its-own-answer"],
+    scenario_a_cast_the_server_refuses_in_words_fails_with_them => a_cast_the_server_refuses_in_words_fails_with_them ["plugins.actions.a-cast-the-server-refuses-in-words-fails-with-them"],
     scenario_a_refusal_of_the_action_itself_fails_it_with_its_reason => a_refusal_of_the_action_itself_fails_it_with_its_reason ["plugins.actions.a-refusal-of-the-action-itself-fails-it-with-its-reason"],
     scenario_a_friend_add_of_a_name_no_character_has_fails_with_the_servers_words => a_friend_add_of_a_name_no_character_has_fails_with_the_servers_words ["plugins.actions.a-friend-add-of-a-name-no-character-has-fails-with-the-servers-words"],
     scenario_a_fellowship_recruit_the_client_would_not_send_fails_naming_the_check_that_stopped_it => a_fellowship_recruit_the_client_would_not_send_fails_naming_the_check_that_stopped_it ["plugins.actions.a-fellowship-recruit-the-client-would-not-send-fails-naming-the-check-that-stopped-it"],
@@ -983,6 +984,124 @@ commands.add("cast", "", function() act_on("cast", magic.cast(1)) end)
         .to_vec()
     );
     note_asserted("plugins.actions.a-refusal-of-the-action-itself-fails-it-with-its-reason");
+}
+
+/// A server that refuses a cast says so before it acknowledges it, and the acknowledgement itself
+/// has no error: in words (a transient line) or as an error. A line that comes once the character
+/// has said the spell's words, or that a link was made, is no refusal.
+fn a_cast_the_server_refuses_in_words_fails_with_them() {
+    use dereth_primitives::ObjectId;
+    use dereth_protocol::comms::{
+        CommunicationHearSpeech, CommunicationTransientString, CommunicationWeenieError,
+    };
+    use dereth_protocol::objects::ItemUseDone;
+    use dereth_rules::weenie::item_type;
+    use dereth_testkit::plugins::{ui_event, ScriptedObject, SCRIPTED_PLAYER};
+    const WAND: u32 = 0x8000_0D20;
+    const FRIEND: u32 = 0x8000_0D21;
+    let main = format!(
+        r#"
+local fight = require("dereth.combat")
+local function act_on(name, p)
+	task.spawn(function()
+		print(name, pawait(p))
+	end)
+end
+commands.add("magic", "", function() task.spawn(function() print("magic", fight.ready_magic()) end) end)
+commands.add("cast", "", function() act_on("cast", magic.cast(1)) end)
+commands.add("wand", "", function() act_on("wand", act.use_on({WAND}, {FRIEND})) end)
+"#
+    );
+    let mut run = PluginRun::new();
+    run.load(Package {
+        origin: "casts".into(),
+        files: [
+            (
+                "plugin.toml".to_owned(),
+                b"id = \"test.casts\"\nname = \"Casts\"\nversion = \"1.0.0\"\napi = \"0.7\"\n\n[permissions]\n\"act.interactive\" = \"Casts when typed to.\"\n"
+                    .to_vec(),
+            ),
+            ("main.lua".to_owned(), main.into_bytes()),
+        ]
+        .into(),
+    });
+    run.scripted_world(
+        "Tester",
+        vec![
+            ScriptedObject {
+                id: WAND,
+                name: "Wand".into(),
+                obj_type: item_type::CASTER,
+                container: Some(SCRIPTED_PLAYER),
+                locations: Some(0x0100_0000),
+                ..ScriptedObject::default()
+            },
+            ScriptedObject {
+                id: FRIEND,
+                name: "Friend".into(),
+                obj_type: item_type::CREATURE,
+                place: Some((42.2, 33.80002)),
+                ..ScriptedObject::default()
+            },
+        ],
+    );
+    run.advance(0.5);
+    run.type_line("/magic");
+    run.advance(2.0);
+    let line = |text: &str| ui_event(&CommunicationTransientString { text: text.into() });
+    let error = |error_type: u32| ui_event(&CommunicationWeenieError { error_type });
+    let done = || ui_event(&ItemUseDone { failure_type: 0 });
+    let words = || {
+        ui_event(&CommunicationHearSpeech {
+            message: "Malar Cazael".into(),
+            sender_name: "Tester".into(),
+            sender_id: ObjectId(SCRIPTED_PLAYER),
+            text_type: dereth_client_model::chat::text_type::SPELLCASTING,
+        })
+    };
+    // Each asked for, and what the server says a frame later, before its own answer comes.
+    for (ask, said) in [
+        ("/cast", vec![vec![line("No spell for them."), done()]]),
+        ("/cast", vec![vec![line("Not on them.")], vec![done()]]),
+        ("/cast", vec![vec![error(0x03FF), done()]]),
+        (
+            "/cast",
+            vec![vec![words()], vec![line("You're exhausted!")], vec![done()]],
+        ),
+        (
+            "/cast",
+            vec![vec![line("Someone is busy.")], vec![words()], vec![done()]],
+        ),
+        ("/cast", vec![vec![error(0x04A1)], vec![done()]]),
+        ("/cast", vec![vec![done()]]),
+        ("/wand", vec![vec![line("Not with a wand."), done()]]),
+        ("/wand", vec![vec![done()]]),
+    ] {
+        run.type_line(ask);
+        run.advance(1.0 / 30.0);
+        for events in said {
+            run.server_says(&events);
+        }
+        run.advance(2.0);
+    }
+    assert_eq!(
+        run.console("test.casts"),
+        [
+            "magic\ttrue\tnil",
+            "cast\tfalse\trefused (No spell for them.)",
+            "cast\tfalse\trefused (Not on them.)",
+            "cast\tfalse\trefused (0x03FF)",
+            "cast\ttrue\tnil",
+            "cast\ttrue\tnil",
+            "cast\ttrue\tnil",
+            "cast\ttrue\tnil",
+            "wand\tfalse\trefused (Not with a wand.)",
+            "wand\ttrue\tnil",
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    );
+    note_asserted("plugins.actions.a-cast-the-server-refuses-in-words-fails-with-them");
 }
 
 /// The sample plugins that ship with the client, together in a scripted world: each loads, and the
