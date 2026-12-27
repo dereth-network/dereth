@@ -14,9 +14,13 @@
 //!   launcher whose build makes other files of it, into a folder and under a world key of its own.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
+use dereth_datfetch::{Catalogue, Progress};
 use dereth_restore::image::Image;
 use serde::{Deserialize, Serialize};
+
+use crate::downloads;
 
 /// The folder of the library the built restores are kept in.
 pub const FOLDER: &str = "restores";
@@ -82,6 +86,33 @@ fn base_file(sets: &[PathBuf], name: &str, iteration: u32) -> Option<(PathBuf, P
         }
     }
     None
+}
+
+/// [`build`] with the captures and pictures the recipe names got from the archive, each capture's
+/// download told to `report` by its id as it goes, until `cancel` is set.
+///
+/// # Errors
+/// As [`build`]; and a download that is stopped.
+pub fn get(
+    library: &Path,
+    sets: &[PathBuf],
+    restore: &dereth_world_release::Restore,
+    cancel: &AtomicBool,
+    report: &(dyn Fn(&str, Progress) + Sync),
+) -> Result<Built, String> {
+    let catalogue = Catalogue::built_in();
+    let net = downloads::Https::new();
+    let captures = library.join(dereth_datfetch::files::CAPTURES);
+    build(
+        library,
+        sets,
+        restore,
+        &|id| {
+            let report = |p| report(id, p);
+            downloads::get_capture(library, &catalogue, id, &net, cancel, &report)
+        },
+        &|image| dereth_datfetch::files::image(&captures, &image.url, &image.sha256, &net),
+    )
 }
 
 /// Build the restore `restore` in the library folder `library`, over a base pair among the

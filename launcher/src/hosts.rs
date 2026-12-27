@@ -658,8 +658,8 @@ pub(crate) fn finish(shared: &Shared, id: &str, result: Result<(), String>, mess
 /// world takes ACE's world database instead, the operator's choice. A New Dereth world's is built
 /// from the New Dereth world fetched for Lyceum instead when `source` is `checkout`, and when the
 /// release cannot be fetched (as while nothing is published); an AC1 era's whose `empyrean-world`
-/// release cannot be fetched takes the world database the era played before. A world made on a
-/// month that isn't ready yet has it made ([`crate::host_months`]).
+/// release cannot be fetched takes the world database the era played before. A world whose month
+/// is still to be made has it made, its data files with it ([`crate::host_months`]).
 #[tauri::command]
 pub fn prepare_host(
     shared: State<'_, Shared>,
@@ -669,8 +669,8 @@ pub fn prepare_host(
     source: Option<String>,
 ) -> Result<(), String> {
     let dir = dir_of(&shared, &id)?;
-    let on_month = crate::host_world::record(&dir).month.is_some();
-    if on_month && !crate::host_publication::prepared(&dir) {
+    let asked = source.is_none() || crate::host_world::record(&dir).month.is_some();
+    if asked && !host_runtime::active(&dir) && crate::host_months::unmade(&backend, &dir) {
         return crate::host_months::ask(&shared, &backend, &newest).start(&id, None);
     }
     let shared = shared.inner().clone();

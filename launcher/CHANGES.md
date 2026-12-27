@@ -11,6 +11,7 @@ section, dated, and opens a new empty one in the same commit as the version.
 ## Unreleased
 
 - Undoing a world update now puts its data files back too.
+- Fixed new Launch worlds not starting until the next check for updates.
 - Host any month of the game, from Launch to the end of retail, and move a world on to a later one.
 - The world list shows which month of the game a world plays.
 

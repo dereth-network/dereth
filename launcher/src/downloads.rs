@@ -255,22 +255,25 @@ pub fn capture_held(library: &Path, source: &CaptureSource) -> bool {
 }
 
 /// The file of capture `id` the archive's list `catalogue` offers, kept in the library folder
-/// `library`: got through `net` first when it isn't kept whole there.
+/// `library`: got through `net` first when it isn't kept whole there, telling `report` how far it
+/// has got, until `cancel` is set.
 ///
 /// # Errors
-/// An id the list doesn't offer, or a download that fails or is the wrong file.
+/// An id the list doesn't offer, or a download that fails, is stopped or is the wrong file.
 pub fn get_capture(
     library: &Path,
     catalogue: &Catalogue,
     id: &str,
     net: &dyn Net,
+    cancel: &AtomicBool,
+    report: &(dyn Fn(Progress) + Sync),
 ) -> Result<PathBuf, String> {
     let source = catalogue
         .capture(id)
         .ok_or_else(|| format!("{id} is not a capture the archive offers."))?;
     let place = Place::for_capture(library, id);
     if !capture_held(library, source) {
-        match run_capture(source, &place, net, &AtomicBool::new(false), &|_| {}) {
+        match run_capture(source, &place, net, cancel, report) {
             End::Done(_) => {}
             End::Failed(why) => return Err(format!("{}: {why}", source.label)),
             End::Cancelled => return Err(format!("{}: stopped", source.label)),

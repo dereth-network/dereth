@@ -41,6 +41,17 @@ impl Releases for Published {
     }
 }
 
+/// Releases that can't be read.
+struct Offline;
+impl Releases for Offline {
+    fn release(&self, _: &str, _: Option<&str>) -> Result<String, String> {
+        Err("Could not reach GitHub.".into())
+    }
+    fn bytes(&self, _: &str, _: u64) -> Result<Vec<u8>, String> {
+        unreachable!("no release was named")
+    }
+}
+
 /// The manifest of release `tag`: the three eras' own worlds, three months of 2001 between them,
 /// the last not finished, and one of 2005; June 2001's digest is `june`, and it alone is named.
 fn manifest(tag: &str, june: &str) -> String {
@@ -124,7 +135,9 @@ struct Stage {
     newest: Newest,
     /// The arguments each run of the import tool had.
     ran: RefCell<Vec<Vec<String>>>,
-    told: RefCell<Vec<Step>>,
+    told: Mutex<Vec<Step>>,
+    /// The worlds an era's own database was got for, and the restores that were built.
+    got: RefCell<Vec<String>>,
     /// What the import tool fails with.
     fails: Cell<Option<&'static str>>,
     stopped: Cell<bool>,
@@ -144,7 +157,8 @@ impl Stage {
             repository,
             newest: Newest::default(),
             ran: RefCell::default(),
-            told: RefCell::default(),
+            told: Mutex::default(),
+            got: RefCell::default(),
             fails: Cell::default(),
             stopped: Cell::default(),
         }
@@ -201,19 +215,70 @@ impl Stage {
         Ok(())
     }
 
+    /// The data files of the restore `restore`, built over the pair in `pair`.
+    fn files(
+        &self,
+        restore: &Restore,
+        pair: &Path,
+        tell: &(dyn Fn(Step) + Sync),
+    ) -> Result<Built, String> {
+        self.got
+            .borrow_mut()
+            .push(format!("files {}", restore.digest));
+        tell(Step::downloading(&capture_file(CAPTURE), 5, Some(20)));
+        if let Some(why) = self.fails.get() {
+            return Err(why.into());
+        }
+        let library = self.temp.path().join("library");
+        let built = Built {
+            digest: restore.digest.clone(),
+            folder: release_restore::folder(&library, &restore.digest),
+            dats: pair.to_path_buf(),
+            without: false,
+        };
+        std::fs::create_dir_all(&built.folder).unwrap();
+        host_runtime::write_json(&built.folder.join(release_restore::MARKER), &built).unwrap();
+        Ok(built)
+    }
+
+    /// The world database of Launch, as Get world database gets it.
+    fn database(&self, tell: &dyn Fn(Step)) -> Result<String, String> {
+        self.got.borrow_mut().push("database".into());
+        tell(Step::downloading(
+            "world.pack",
+            40_000_000,
+            Some(40_000_000),
+        ));
+        std::fs::write(self.dir().join("world.pack.launch"), b"launch").unwrap();
+        let said = "cached layer base of empyrean-world v0.3.0 (dataset d0, from v0.3.0) as x.pack";
+        host_world::fetched(&self.dir(), said).unwrap();
+        Ok("The world database is ready.".into())
+    }
+
     fn host(&self, month: &str) -> Result<String, String> {
-        let by = Means {
+        self.by(&self.published, |by| host(&self.dir(), month, by))
+    }
+
+    /// Make the world ready on its era's own month, its releases read through `releases`.
+    fn host_own(&self, releases: &dyn Releases) -> Result<String, String> {
+        self.by(releases, |by| host_own(&self.dir(), by))
+    }
+
+    fn by<T>(&self, releases: &dyn Releases, make: impl FnOnce(&Means<'_>) -> T) -> T {
+        let told = &self.told;
+        make(&Means {
             here: self.here(),
             catalogue: backend::catalogue(),
             newest: &self.newest,
-            releases: &self.published,
+            releases,
             remote: &self.repository,
             data_set: &|set, _| panic!("{} is in the Library", set.id),
             import: &|args, line| self.import(args, line),
-            tell: &|step| self.told.borrow_mut().push(step),
+            month_files: &|restore, pair, tell| self.files(restore, pair, tell),
+            database: &|tell| self.database(tell),
+            tell: &|step| held(told).push(step),
             stopped: &|| self.stopped.get(),
-        };
-        host(&self.dir(), month, &by)
+        })
     }
 
     /// The value of the option `name` in the last run of the import tool.
@@ -433,15 +498,6 @@ fn the_months_are_offered_by_the_four_eras_players_name() {
 /// While the releases can't be read the page is told why, and those read before are kept.
 #[test]
 fn the_months_are_the_ones_last_read_while_the_releases_cant_be() {
-    struct Offline;
-    impl Releases for Offline {
-        fn release(&self, _: &str, _: Option<&str>) -> Result<String, String> {
-            Err("Could not reach GitHub.".into())
-        }
-        fn bytes(&self, _: &str, _: u64) -> Result<Vec<u8>, String> {
-            unreachable!("no release was named")
-        }
-    }
     let newest = Newest::default();
     assert_eq!(
         newest.months(&Offline).unwrap_err(),
@@ -520,7 +576,7 @@ fn a_new_world_is_put_on_a_month_between_the_eras_own() {
     assert!(host_publication::prepared(&stage.dir()));
     assert!(host_publication::selected(&stage.dir()).unwrap().is_none());
     // Each step is told as it comes, a download with its bytes.
-    let told = stage.told.borrow();
+    let told = held(&stage.told);
     let steps: Vec<_> = told.iter().map(|s| s.step.as_str()).collect();
     assert_eq!(steps.first(), Some(&"looking"));
     assert_eq!(steps.last(), Some(&"building"));
@@ -696,7 +752,7 @@ fn a_months_downloads_are_told_as_one() {
     .unwrap();
     assert_eq!(need.downloads.len(), 2, "the repository and a capture");
     stage.host(JUNE).unwrap();
-    let told = stage.told.borrow();
+    let told = held(&stage.told);
     let told: Vec<_> = told.iter().filter(|s| s.step == "downloading").collect();
     assert!(told.iter().all(|s| s.total == Some(need.bytes)));
     let done: Vec<_> = told.iter().map(|s| s.done.unwrap()).collect();
@@ -718,7 +774,7 @@ fn the_sum_of_the_downloads_never_falls() {
         file: (0, None),
         begun: false,
     };
-    let sum = Sum(RefCell::new(vec![
+    let sum = Sum(Mutex::new(vec![
         part("the Infiltration data files", 100),
         part("the game, month by month", 50),
         part("the world database ACE-World-16PY-db-", 20),
@@ -753,6 +809,15 @@ fn the_sum_of_the_downloads_never_falls() {
     assert_eq!(at("the capture cell-2001-03-26", 30, Some(30)), 200);
     // One whose name begins with another's.
     assert_eq!(at("the capture cell-2001-03-26x", 10, Some(10)), 210);
+    // One whose archive a making that was stopped left here.
+    let sum = Sum(Mutex::new(vec![
+        part("the capture a", 30),
+        part("Launch's world", 10),
+    ]));
+    let unpacking = Step::of("unpacking", "the capture a");
+    assert_eq!(sum.step(unpacking.clone()), unpacking);
+    let last = sum.step(Step::downloading("Launch's world", 10, Some(10)));
+    assert_eq!((last.done, last.total), (Some(40), Some(40)));
     // With nothing counted, a download tells its own bytes.
     let own = Step::downloading("Launch's world", 3, Some(9));
     assert_eq!(Sum::default().step(own.clone()), own);
@@ -763,7 +828,7 @@ fn the_sum_of_the_downloads_never_falls() {
 fn the_repository_is_downloaded_again_only_for_a_newer_release() {
     let stage = Stage::new();
     let downloads = || {
-        let told = stage.told.borrow();
+        let told = held(&stage.told);
         let is = |s: &&Step| {
             s.what.as_deref() == Some("the game, month by month") && s.step == "unpacking"
         };
@@ -771,7 +836,7 @@ fn the_repository_is_downloaded_again_only_for_a_newer_release() {
     };
     stage.host(JUNE).unwrap();
     assert!(downloads());
-    stage.told.borrow_mut().clear();
+    held(&stage.told).clear();
     stage.host(JULY).unwrap();
     assert!(!downloads(), "it is here");
     stage
@@ -950,4 +1015,83 @@ fn stopping_a_making_ends_its_program() {
         }
     });
     assert_eq!(ended.unwrap_err(), STOPPED);
+}
+
+/// A new world on an era's own month gets all that was counted for it before it was made, told as
+/// one, and plays its month's data files: the next check for updates has nothing to get.
+#[test]
+fn a_new_world_on_an_eras_own_month_leaves_the_next_check_nothing_to_get() {
+    struct Nothing;
+    impl host_world::Fetcher for Nothing {
+        fn pack(&self, line: &Line, _: &Served, _: &Path) -> Result<(), String> {
+            panic!("{}'s world was got again", line.name)
+        }
+        fn build(&self, line: &Line, _: &Served, _: &Path) -> Result<(), String> {
+            panic!("{}'s world was built again", line.name)
+        }
+        fn restore(&self, restore: &Restore) -> Result<Built, String> {
+            panic!("the data files of {} were still to get", restore.digest)
+        }
+    }
+    let stage = Stage::new();
+    let dir = stage.dir();
+    let need = needs(
+        &stage.here(),
+        backend::catalogue(),
+        &parsed(),
+        "base",
+        true,
+        None,
+    )
+    .unwrap();
+    stage.host_own(&stage.published).unwrap();
+    assert!(host_publication::prepared(&dir));
+    let plays = host_config::plays(&config(&dir), &dir);
+    assert!(plays.month_files, "it plays the month's data files");
+    let told = held(&stage.told);
+    let told: Vec<_> = told.iter().filter(|s| s.step == "downloading").collect();
+    assert!(told.iter().all(|s| s.total == Some(need.bytes)), "{told:?}");
+    assert_eq!(told.last().unwrap().done, Some(need.bytes));
+    let before = config(&dir);
+    host_world::check(&dir, &stage.published, &Nothing, true, None, 1_800_000_000).unwrap();
+    let record = host_world::record(&dir);
+    assert_eq!((record.pending, record.offer), (None, None));
+    assert_eq!(record.served.unwrap().restore.as_deref(), Some("r"));
+    assert_eq!(config(&dir), before);
+}
+
+/// Stopped, or without a capture of its month's, a new world has no world database to start with,
+/// and is made as it was to be when it is asked for again.
+#[test]
+fn a_world_whose_own_month_was_not_made_is_made_when_it_is_asked_for_again() {
+    let stage = Stage::new();
+    let (dir, before) = (stage.dir(), config(&stage.dir()));
+    let unmade = || !host_publication::prepared(&dir) && own_unmade(&stage.here(), &dir);
+    stage.fails.set(Some("The archive did not answer."));
+    let why = stage.host_own(&stage.published).unwrap_err();
+    assert_eq!(why, "The archive did not answer.");
+    stage.fails.set(None);
+    stage.stopped.set(true);
+    assert_eq!(stage.host_own(&stage.published).unwrap_err(), STOPPED);
+    assert_eq!(*stage.got.borrow(), ["files r"], "and no world database");
+    assert_eq!(config(&dir), before);
+    assert!(unmade());
+    stage.stopped.set(false);
+    stage.host_own(&stage.published).unwrap();
+    assert!(!unmade());
+    // One over data files of its host's own gets its world database alone.
+    let theirs = stage.temp.path().join("theirs");
+    write_classic_set(&theirs, 2100, 1500);
+    world(&dir, "launch", &theirs);
+    assert!(!own_unmade(&stage.here(), &dir));
+}
+
+/// While the releases can't be read, an era's own world still gets its world database.
+#[test]
+fn an_eras_own_world_is_made_while_the_releases_cant_be_read() {
+    let stage = Stage::new();
+    let said = stage.host_own(&Offline).unwrap();
+    assert_eq!(said, "The world database is ready.");
+    assert_eq!(*stage.got.borrow(), ["database"]);
+    assert!(host_publication::prepared(&stage.dir()));
 }

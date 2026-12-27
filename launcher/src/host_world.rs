@@ -502,15 +502,28 @@ pub fn named(layer: &release::Layer) -> Option<Month> {
     Month::of(&layer.id, layer.title.as_deref()?, layer.date.as_deref()?)
 }
 
-/// The world in `dir` was given its era's own world, the month `layer`: it is called that.
+/// The world in `dir` was given its era's own world, the month `layer`, whose data files are built
+/// as `files` when its release restores them: it is called that, and plays them as it does once an
+/// update brings them.
 ///
 /// # Errors
-/// A record that can't be written.
-pub fn name_month(dir: &Path, layer: &release::Layer) -> Result<(), String> {
+/// A configuration or a record that can't be written.
+pub fn own_month(
+    dir: &Path,
+    layer: &release::Layer,
+    files: Option<&crate::release_restore::Built>,
+) -> Result<(), String> {
     let _held = host_updates::hold(dir)?;
     let mut r = record(dir);
-    let serves = r.served.as_ref().is_some_and(|s| s.layer == layer.id);
-    r.named = named(layer).filter(|_| serves);
+    let served = r.served.as_mut().filter(|s| s.layer == layer.id);
+    r.named = served.as_ref().and_then(|_| named(layer));
+    if let Some((served, files)) = served.zip(files) {
+        let config = dir.join("empyrean.toml");
+        let text = std::fs::read_to_string(&config).map_err(|e| e.to_string())?;
+        std::fs::write(&config, with_restore(&text, Some(files))?)
+            .map_err(|e| format!("{}: {e}", config.display()))?;
+        served.restore = Some(files.digest.clone());
+    }
     save(dir, &r)
 }
 

@@ -13,11 +13,11 @@
 //!   world plays the month it did. It says each step as it goes ([`Step`]), and is stopped by
 //!   ending it ([`Stop`]).
 //! - **The month a release packs whole** (Launch, Infiltration and the end of retail) is a new
-//!   world's as Get world database gets it, and follows the releases by itself as such a world
-//!   always did ([`crate::host_world`]). A world on any other month, or moved on to one, is told of
-//!   a release that changed it, and is made again from it when its host says so.
+//!   world's as Get world database gets it, with its data files built as an update builds them
+//!   ([`crate::release_restore`]), and follows the releases by itself as such a world always did
+//!   ([`crate::host_world`]). A world on any other month, or moved on to one, is told of a release
+//!   that changed it, and is made again from it when its host says so.
 
-use std::cell::RefCell;
 use std::ffi::OsString;
 use std::io::{BufRead as _, BufReader, Read as _};
 use std::path::{Path, PathBuf};
@@ -25,16 +25,17 @@ use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use dereth_datfetch::{CaptureSource, Catalogue, SetSource};
+use dereth_datfetch::{CaptureSource, Catalogue, Progress, SetSource};
 use dereth_launch::world::Game;
 use dereth_restore::recipe::Recipe;
-use dereth_world_release::{Layer, Manifest, Served};
+use dereth_world_release::{Layer, Manifest, Restore, Served};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::backend::{self, Backend};
 use crate::host_config::{self, Settings};
 use crate::host_world::{self, Line, Releases, EMPYREAN_WORLD};
+use crate::release_restore::{self, Built};
 use crate::world_repos::{self, Offered, Remote};
 use crate::{components, host_publication, host_runtime, host_service, hosts};
 
@@ -195,16 +196,23 @@ impl Newest {
         Ok(release)
     }
 
-    /// Its months, read now; those last read when it can't be.
+    /// The newest release, read now; the one last read when it can't be.
+    ///
+    /// # Errors
+    /// The releases couldn't be read, now or before.
+    fn last(&self, net: &dyn Releases) -> Result<Arc<Release>, String> {
+        self.read(net).or_else(|why| {
+            let kept = held(&self.0).clone();
+            kept.ok_or(why)
+        })
+    }
+
+    /// The months of [`Self::last`].
     ///
     /// # Errors
     /// The releases couldn't be read, now or before.
     fn months(&self, net: &dyn Releases) -> Result<Months, String> {
-        let release = self.read(net).or_else(|why| {
-            let kept = held(&self.0).clone();
-            kept.ok_or(why)
-        })?;
-        Ok(Months::of(&release.manifest))
+        Ok(Months::of(&self.last(net)?.manifest))
     }
 
     /// The newest release as it was read before, or read now.
@@ -376,17 +384,21 @@ fn base_set<'a>(
             .sets
             .iter()
             .find(|s| (s.iterations.portal, s.iterations.cell) == (Some(portal), Some(cell))),
-        None => catalogue.set(if layer.era == "eor" {
-            "end-of-retail"
-        } else {
-            "infiltration"
-        }),
+        None => era_set(catalogue, &layer.era),
     };
     found.ok_or_else(|| {
         format!(
             "{} is made over data files the Library doesn't offer.",
             called(&layer.id)
         )
+    })
+}
+
+/// The data set the months of the era `era` are made over.
+fn era_set<'a>(catalogue: &'a Catalogue, era: &str) -> Option<&'a SetSource> {
+    catalogue.set(match era {
+        "eor" => "end-of-retail",
+        _ => "infiltration",
     })
 }
 
@@ -514,7 +526,7 @@ pub fn needs(
                 need(
                     "capture",
                     source.label.clone(),
-                    format!("the capture {id}"),
+                    capture_file(id),
                     Some(source.download_bytes()),
                     file_bytes(source),
                 );
@@ -773,7 +785,7 @@ impl Step {
 /// The downloads a month needs, told as one: a step's bytes are those of all of them that are in,
 /// of all there are.
 #[derive(Default)]
-struct Sum(RefCell<Vec<Part>>);
+struct Sum(Mutex<Vec<Part>>);
 
 /// One download of a [`Sum`].
 struct Part {
@@ -817,22 +829,24 @@ impl Sum {
                 begun: false,
             })
         };
-        Self(RefCell::new(
-            need.downloads.iter().filter_map(part).collect(),
-        ))
+        Self(Mutex::new(need.downloads.iter().filter_map(part).collect()))
     }
 
     /// `step` with the bytes of all the downloads, when it is one: those before it are in whole,
-    /// whatever size they turned out to have.
+    /// whatever size they turned out to have. One that is only unpacked, its archive kept from a
+    /// making that was stopped, is in once the next one comes.
     fn step(&self, step: Step) -> Step {
-        if step.step != "downloading" {
-            return step;
-        }
-        let mut parts = self.0.borrow_mut();
+        let mut parts = held(&self.0);
         let what = step.what.as_deref().unwrap_or_default();
         let named = |(_, p): &(usize, &Part)| what.starts_with(&p.told);
         let at = parts.iter().enumerate().filter(named);
         let at = at.max_by_key(|(_, p)| p.told.len()).map(|(at, _)| at);
+        if step.step != "downloading" {
+            if let Some(at) = at {
+                parts[at].begun = true;
+            }
+            return step;
+        }
         for (i, part) in parts.iter_mut().enumerate() {
             if Some(i) == at {
                 part.at(step.done.unwrap_or_default(), step.total);
@@ -943,6 +957,14 @@ type Import<'a> = dyn Fn(&[OsString], &mut dyn FnMut(&str)) -> Result<(), String
 /// Gets a data set into the Library, its steps told; its folder.
 type GetsSet<'a> = dyn Fn(&SetSource, &dyn Fn(Step)) -> Result<PathBuf, String> + 'a;
 
+/// Builds a month's data files from its release's restore over the data set in a folder, in the
+/// Library, what they are made from got first, its steps told.
+type GetsFiles<'a> = dyn Fn(&Restore, &Path, &(dyn Fn(Step) + Sync)) -> Result<Built, String> + 'a;
+
+/// Gets the world database of a world's era as its newest release packs it, its steps told; what
+/// its page says.
+type GetsDatabase<'a> = dyn Fn(&dyn Fn(Step)) -> Result<String, String> + 'a;
+
 /// What a month is made by.
 pub struct Means<'a> {
     pub here: Here,
@@ -955,7 +977,10 @@ pub struct Means<'a> {
     pub data_set: &'a GetsSet<'a>,
     /// Runs the world's own `empyrean-import` with arguments, each line it prints given on.
     pub import: &'a Import<'a>,
-    pub tell: &'a dyn Fn(Step),
+    /// Builds the data files of an era's own month, and gets its world database.
+    pub month_files: &'a GetsFiles<'a>,
+    pub database: &'a GetsDatabase<'a>,
+    pub tell: &'a (dyn Fn(Step) + Sync),
     pub stopped: &'a dyn Fn() -> bool,
 }
 
@@ -1005,6 +1030,15 @@ impl Means<'_> {
             Ok(dir.join("world.toml"))
         } else {
             Err("A newer world release came out just now. Try again.".into())
+        }
+    }
+
+    /// The folder of the data set `set`, `first` looked in before the Library, which gets it when
+    /// it is nowhere.
+    fn pair(&self, set: &SetSource, first: &Path, tell: &dyn Fn(Step)) -> Result<PathBuf, String> {
+        match self.here.data_set(set, Some(first)) {
+            Some(folder) => Ok(folder),
+            None => (self.data_set)(set, tell),
         }
     }
 
@@ -1058,10 +1092,7 @@ pub fn host(dir: &Path, month: &str, by: &Means<'_>) -> Result<String, String> {
             "Turn off running in the background first: this month plays other data files.".into(),
         );
     }
-    let pair = match by.here.data_set(set, Some(&dats)) {
-        Some(folder) => folder,
-        None => (by.data_set)(set, &tell)?,
-    };
+    let pair = by.pair(set, &dats, &tell)?;
     by.go_on()?;
     let world = by.repository(&manifest.release, &tell)?;
     by.go_on()?;
@@ -1107,6 +1138,77 @@ pub fn host(dir: &Path, month: &str, by: &Means<'_>) -> Result<String, String> {
     })
 }
 
+/// Whether the world in `dir` is still to be made on its month: it has no world database, and was
+/// made on a month, or is its era's own over the data files a new one is given.
+pub(crate) fn unmade(backend: &backend::Shared, dir: &Path) -> bool {
+    !host_publication::prepared(dir)
+        && (host_world::record(dir).month.is_some() || own_unmade(&Here::of(backend), dir))
+}
+
+/// Whether the world in `dir`, which has no world database, plays its era's own month over the data
+/// files a new one is given: the base files, or the Library's folder for them.
+fn own_unmade(here: &Here, dir: &Path) -> bool {
+    let text = std::fs::read_to_string(dir.join("empyrean.toml")).unwrap_or_default();
+    let Ok(settings) = Settings::from_config(&text) else {
+        return false;
+    };
+    has_months(&settings.era)
+        && host_world::hold_of(&text, dir).is_none()
+        && era_set(backend::catalogue(), &settings.era).is_some_and(|set| {
+            settings.dats == here.library.join(&set.id) || holds(&settings.dats, set)
+        })
+}
+
+/// Make the stopped world in `dir` ready on its era's own month, as the newest release packs it,
+/// with the data files that release restores. What was done, for its page. While the releases can't
+/// be read it gets its world database alone, and the next check for updates brings the rest.
+///
+/// # Errors
+/// Why it couldn't be, for a person. The world plays what it did.
+fn host_own(dir: &Path, by: &Means<'_>) -> Result<String, String> {
+    (by.tell)(Step::named("looking"));
+    let Ok(release) = by.newest.last(by.releases) else {
+        return (by.database)(by.tell);
+    };
+    let manifest = &release.manifest;
+    let settings = host_runtime::read_settings(dir, Game::Dereth)?;
+    let line = host_world::line_of(&settings.era).ok_or("Its era has no world.")?;
+    let layer = manifest.layer(line.layer)?;
+    let dats = settings.dats.as_path();
+    let need = needs(
+        &by.here,
+        by.catalogue,
+        manifest,
+        line.layer,
+        true,
+        Some(dats),
+    )?;
+    if !need.fits {
+        return Err(no_room(&need));
+    }
+    let sum = Sum::of(&need);
+    let tell = |step| (by.tell)(sum.step(step));
+    let set = base_set(by.catalogue, layer, recipe(layer)?.as_ref())?;
+    let pair = by.pair(set, dats, &tell)?;
+    by.go_on()?;
+    // The data files first: with its world database the world can be started.
+    let files = match &layer.restore {
+        Some(restore) => Some((by.month_files)(restore, &pair, &tell)?),
+        None => None,
+    };
+    by.go_on()?;
+    let what = format!("{}'s world", line.name);
+    tell(Step::of("downloading", &what));
+    let said = (by.database)(&|step| {
+        tell(Step {
+            what: Some(what.clone()),
+            ..step
+        });
+    })?;
+    host_world::own_month(dir, layer, files.as_ref())?;
+    Ok(said)
+}
+
 fn no_room(need: &Needs) -> String {
     let gb = |bytes: u64| {
         let tenths = bytes / 100_000_000;
@@ -1133,6 +1235,21 @@ fn data_files(set: &SetSource) -> String {
     format!("the {} data files", set.label)
 }
 
+/// How a download's steps name the capture `id`.
+fn capture_file(id: &str) -> String {
+    format!("the capture {id}")
+}
+
+/// The step of a download of the Library's that is at `stage`, `what` it gets, when it is one to
+/// tell: between its archives it asks for the next one, which is no step of its own.
+fn at_stage(what: &str, stage: &str, done: u64, total: u64) -> Option<Step> {
+    match stage {
+        "downloading" => Some(Step::downloading(what, done, Some(total))),
+        "checking" | "unpacking" => Some(Step::of("unpacking", what)),
+        _ => None,
+    }
+}
+
 /// Gets the data set `set` into the Library through `net`, as the Library's own Download does; its
 /// folder.
 fn get_data_set(
@@ -1150,15 +1267,8 @@ fn get_data_set(
             backend::lock(backend).cancel_get_dats();
         }
         let status = backend::lock(backend).download_status();
-        // Between its archives it asks for the next one, which is no step of its own.
-        match status {
-            Some(s) if s.stage == "downloading" => {
-                tell(Step::downloading(&what, s.done, Some(s.total)));
-            }
-            Some(s) if matches!(s.stage, "checking" | "unpacking") => {
-                tell(Step::of("unpacking", &what));
-            }
-            _ => {}
+        if let Some(step) = status.and_then(|s| at_stage(&what, s.stage, s.done, s.total)) {
+            tell(step);
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
@@ -1311,39 +1421,21 @@ impl Ask {
             get_data_set(&self.backend, net, catalogue, set, tell, &stopped)
         };
         let net = releases();
-        let Some(month) = month.or_else(|| host_world::record(dir).month) else {
-            // An era's own world: its data files, and its world as the release packs it.
-            let settings = host_runtime::read_settings(dir, Game::Dereth)?;
-            let release = self.newest.kept(&*net)?;
-            let line = host_world::line_of(&settings.era).ok_or("Its era has no world.")?;
-            let layer = release.manifest.layer(line.layer)?;
-            let set = base_set(catalogue, layer, recipe(layer)?.as_ref())?;
-            let dats = Some(settings.dats.as_path());
-            let need = needs(&here, catalogue, &release.manifest, line.layer, true, dats);
-            // The captures it plays come with its first update.
-            let sum = need.map(|mut need| {
-                need.downloads
-                    .retain(|d| matches!(d.kind, "data-files" | "world"));
-                Sum::of(&need)
-            });
-            let sum = sum.unwrap_or_default();
-            let tell = |step| tell(sum.step(step));
-            if here.data_set(set, dats).is_none() {
-                data_set(set, &tell)?;
-            }
-            if stopped() {
-                return Err(STOPPED.into());
-            }
-            let what = format!("{}'s world", line.name);
-            tell(Step::of("downloading", &what));
-            let said = hosts::get_own_database(dir, stop, &|step| {
-                tell(Step {
-                    what: Some(what.clone()),
-                    ..step
-                });
-            })?;
-            host_world::name_month(dir, layer)?;
-            return Ok(said);
+        let library = here.library.clone();
+        let month_files = |restore: &Restore, pair: &Path, tell: &(dyn Fn(Step) + Sync)| {
+            let report = |id: &str, p: Progress| {
+                if let Some(step) = at_stage(&capture_file(id), p.stage.name(), p.done, p.total) {
+                    tell(step);
+                }
+            };
+            release_restore::get(
+                &library,
+                &[pair.to_path_buf()],
+                restore,
+                &stop.stopped,
+                &report,
+            )
+            .map_err(|why| if stopped() { STOPPED.into() } else { why })
         };
         let program = host_world::Import::of(dir)?.program;
         let remote = Stoppable {
@@ -1361,10 +1453,15 @@ impl Ask {
             remote: &remote,
             data_set: &data_set,
             import: &|args, line| stop.run(&program, args, dir, line),
+            month_files: &month_files,
+            database: &|tell| hosts::get_own_database(dir, stop, tell),
             tell: &tell,
             stopped: &stopped,
         };
-        host(dir, &month, &by)
+        match month.or_else(|| host_world::record(dir).month) {
+            Some(month) => host(dir, &month, &by),
+            None => host_own(dir, &by),
+        }
     }
 }
 

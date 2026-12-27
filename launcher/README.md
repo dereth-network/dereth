@@ -383,8 +383,10 @@ eras (Launch, Dark Majesty, Throne of Destiny and End of Retail) and under them 
 era's months, an arrow at each end, stepping over the months that aren't finished. Making a month is
 the world's own Empyrean's work ([MONTHS.md](../empyrean/MONTHS.md)): the page says what has to be
 downloaded and the room it takes before you press **Make world**, says each step as it goes, one bar
-over all its downloads, with **Cancel** beside it, and the launcher keeps what it downloaded for the next month. While the months
-can't be read (offline, or GitHub's limit), the form says why and offers the eras' own worlds.
+over all its downloads, with **Cancel** beside it, and the launcher keeps what it downloaded for the
+next month. **Get world database** goes on with a new world's making that was stopped. While the
+months can't be read (offline, or GitHub's limit), the form says why and offers the eras' own
+worlds.
 
 **Move to another month**, in a world's Settings, has the same slider and asks once before it
 starts. A move needs the world stopped. The characters are copied to `backups` first and checked
