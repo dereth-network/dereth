@@ -1546,6 +1546,63 @@ pub fn restore_states(w: &mut World, states: &[(PhysHandle, dereth_physics::Phys
     }
 }
 
+/// Not ACE's (V550): what the body stands on, which its next transition starts from.
+#[derive(Clone, Copy, Debug)]
+pub struct Footing {
+    transient_state: dereth_physics::TransientState,
+    contact_plane: dereth_primitives::shape::Plane,
+    contact_plane_cell_id: dereth_primitives::CellId,
+    sliding_normal: Vec3,
+}
+
+/// Not ACE's (V550): the body's footing, for [`set_footing`] to give back after a sweep.
+#[must_use]
+pub fn footing(w: &World, h: PhysHandle) -> Option<Footing> {
+    w.physics.get(h).map(|o| Footing {
+        transient_state: o.transient_state,
+        contact_plane: o.contact_plane,
+        contact_plane_cell_id: o.contact_plane_cell_id,
+        sliding_normal: o.sliding_normal,
+    })
+}
+
+/// Not ACE's (V550): gives the body the footing [`footing`] answered.
+pub fn set_footing(w: &mut World, h: PhysHandle, footing: &Footing) {
+    if let Some(o) = w.physics.get_mut(h) {
+        o.transient_state = footing.transient_state;
+        o.contact_plane = footing.contact_plane;
+        o.contact_plane_cell_id = footing.contact_plane_cell_id;
+        o.sliding_normal = footing.sliding_normal;
+    }
+}
+
+/// Not ACE's (V550): the body's next transition starts as from a level floor at `at`.
+pub fn stand_level(w: &mut World, h: PhysHandle, at: &PPosition) {
+    if let Some(o) = w.physics.get_mut(h) {
+        o.contact_plane = dereth_primitives::shape::Plane {
+            normal: Vec3::new(0.0, 0.0, 1.0),
+            d: -at.frame.origin.z,
+        };
+        o.contact_plane_cell_id = at.cell;
+        o.transient_state.set_contact(true);
+        o.transient_state.set_on_walkable_bit(true);
+    }
+}
+
+/// Not ACE's (V550): the body's next transition starts from what `t`, which isn't committed, left
+/// it standing on.
+pub fn stand_as_left(w: &mut World, h: PhysHandle, t: &dereth_physics::Transition) {
+    let ci = &t.collision_info;
+    if let Some(o) = w.physics.get_mut(h) {
+        o.contact_plane = ci.contact_plane;
+        o.contact_plane_cell_id = ci.contact_plane_cell_id;
+        o.transient_state.set_contact(ci.contact_plane_valid);
+        o.transient_state.set_on_walkable_bit(
+            ci.contact_plane_valid && ci.contact_plane.normal.z >= dereth_physics::globals::FLOOR_Z,
+        );
+    }
+}
+
 /// Commits a finished transition of the body (the shared crate's commit, A13: frame and cell,
 /// contact plane, contact, walkable and sliding state, the sweep's collisions and the shadows),
 /// then the server half: the cell change, the collisions routed through the `WeenieObject` (V6)

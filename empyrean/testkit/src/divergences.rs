@@ -4843,7 +4843,8 @@ pub static DIVERGENCES: &[Divergence] = &[
                    sending the players around a moving player's position each second and the \
                    player its own every half second; it moves the player's body to each report \
                    through the world's collision as retail's server did and sends back a player \
-                   whose report it cannot reach (options turn each of these off); movement \
+                   whose report it can reach neither from there nor from the player's last report \
+                   (options turn each of these off); movement \
                    reports that are not numbers are ignored. Running stops through a teleport \
                    even if more movement arrives before the player materializes.",
         tests: "`empyrean-world::all::movement::player_movement::a_player_whose_body_is_in_no_cell_is_put_back_by_the_next_report`, \
@@ -4856,6 +4857,7 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-testkit::all::movement::position_cadence::server_movement::by_default_a_player_running_60_m_gets_its_own_position_every_half_second`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::a_report_the_sweep_cannot_reach_sends_the_player_back_to_where_the_sweep_stopped`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::a_sweep_is_not_held_by_a_wall_the_body_slid_along_before`, \
+                `empyrean-testkit::all::movement::position_cadence::server_movement::a_report_reached_from_the_last_one_is_taken_though_the_body_ran_on_past_the_turn`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::a_report_taken_puts_the_body_on_the_ground_where_it_is_now`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::a_body_in_the_air_takes_the_report_unswept`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::the_sweep_comes_half_a_second_after_the_report`, \
@@ -4880,6 +4882,7 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-testkit::all::combat::player_combat::a_player_who_walked_into_another_cell_can_shoot`, \
                 `empyrean-testkit::all::movement::server_movement_on_real_content::real::an_honest_client_running_and_turning_through_holtburg_is_never_sent_back`, \
                 `empyrean-testkit::all::movement::server_movement_on_real_content::real::an_honest_client_running_and_turning_through_the_academy_is_never_sent_back`, \
+                `empyrean-testkit::all::movement::server_movement_on_real_content::real::an_honest_client_climbing_an_uneven_spiral_stair_is_never_sent_back`, \
                 `empyrean-testkit::all::movement::server_movement_on_real_content::real::a_client_claiming_to_be_30_m_under_holtburg_is_sent_back_to_the_ground`, \
                 `empyrean-testkit::all::movement::server_movement_on_real_content::real::a_hunter_stays_beside_the_life_stone_after_dying_on_the_run`, \
                 `empyrean-testkit::all::movement::server_movement_on_real_content::real::a_player_who_is_not_a_player_killer_killed_mid_run_stops_on_the_server_at_once`; \

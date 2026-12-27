@@ -566,7 +566,7 @@ mod real {
     fn sweep_blocker(b: &mut Bot, at: &Position, acts: &Acts) -> Option<&'static str> {
         use empyrean_world::physics::phys_ext;
         use empyrean_world::world_objects::player_tick::{
-            physics_position_to_location, SWEEP_REACHED, SWEEP_REACHED_UP, SWEEP_WALKABLE,
+            physics_position_to_location, SWEEP_REACHED, SWEEP_REACHED_UP,
         };
         let h = phys_ext::physics_obj(&b.ts.world, b.g)?;
         let body = phys_ext::position(&b.ts.world, h).filter(|p| p.cell.0 != 0)?;
@@ -591,35 +591,22 @@ mod real {
         if phys_ext::get_block_dist(body.cell.0, at.cell()) > 1 {
             return Some("out of reach");
         }
-        let ground = b.ts.world.physics.get(h).and_then(|o| {
-            (o.transient_state.in_contact() && o.contact_plane.normal.z >= SWEEP_WALKABLE)
-                .then_some(o.contact_plane.normal)
-        });
         // as the server: the sweep starts without the wall the body last slid along
-        let kept =
-            b.ts.world
-                .physics
-                .get(h)
-                .map(|o| (o.transient_state, o.sliding_normal));
+        let footing = phys_ext::footing(&b.ts.world, h)?;
         if let Some(o) = b.ts.world.physics.get_mut(h) {
             o.transient_state.set_sliding(false);
         }
-        let found = sweep_pieces_kind(b, h, at, body, ground, acts, &across, &close);
-        if let (Some(o), Some((ts, sn))) = (b.ts.world.physics.get_mut(h), kept) {
-            o.transient_state = ts;
-            o.sliding_normal = sn;
-        }
+        let found = sweep_pieces_kind(b, h, at, body, acts, &across, &close);
+        phys_ext::set_footing(&mut b.ts.world, h, &footing);
         found
     }
 
     /// [`sweep_blocker`]'s pieces.
-    #[allow(clippy::too_many_arguments)] // an instrument's helper
     fn sweep_pieces_kind(
         b: &mut Bot,
         h: dereth_physics::PhysHandle,
         at: &Position,
         body: dereth_primitives::Position,
-        mut ground: Option<dereth_primitives::Vec3>,
         acts: &Acts,
         across: &dyn Fn(&Position) -> bool,
         close: &dyn Fn(&Position) -> bool,
@@ -638,6 +625,10 @@ mod real {
                 1.0
             };
             let (dx, dy) = (lx * part, ly * part);
+            let ground = b.ts.world.physics.get(h).and_then(|o| {
+                (o.transient_state.in_contact() && o.contact_plane.normal.z >= SWEEP_WALKABLE)
+                    .then_some(o.contact_plane.normal)
+            });
             let mut to = from;
             to.frame.origin.x += dx;
             to.frame.origin.y += dy;
@@ -673,8 +664,7 @@ mod real {
                 None
             };
             last = hit.or(last);
-            ground = (ci.contact_plane_valid && ci.contact_plane.normal.z >= SWEEP_WALKABLE)
-                .then_some(ci.contact_plane.normal);
+            empyrean_world::physics::phys_ext::stand_as_left(&mut b.ts.world, h, &t);
             let (mx, my) = step(
                 &physics_position_to_location(&from),
                 &physics_position_to_location(&end),
@@ -684,7 +674,7 @@ mod real {
             if close(&here) {
                 return None;
             }
-            if mx * mx + my * my < 0.01 * 0.01 || part >= 1.0 {
+            if mx * mx + my * my < 0.01 * 0.01 {
                 if across(&here) {
                     return Some("height");
                 }

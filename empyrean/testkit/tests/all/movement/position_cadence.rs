@@ -867,6 +867,29 @@ mod server_movement {
         assert!(!sent_back(&ts, runner, own), "not sent back");
     }
 
+    /// The client turned off before the pillar; the body, whose last keys ran it north, stands
+    /// where the pillar is between it and the report.
+    #[test]
+    fn a_report_reached_from_the_last_one_is_taken_though_the_body_ran_on_past_the_turn() {
+        let (mut ts, runner, _near) = report_past_a_pillar();
+        let own = ts.received_raw(runner).len();
+        ts.send_game_action(runner, &move_to_state(&start(), true, false));
+        while body(&ts).position_y < start().position_y + 6.0 {
+            ts.step();
+        }
+        let mut turned = east(&start(), 8.0);
+        turned.position_y -= 6.0;
+        ts.send_game_action(runner, &report(&turned, 0));
+        ts.advance(0.1);
+        assert!(
+            location(&ts).distance_to(&turned) < 0.01,
+            "the report is taken: {:?}",
+            location(&ts)
+        );
+        ts.advance(0.6);
+        assert!(!sent_back(&ts, runner, own), "not sent back");
+    }
+
     #[test]
     fn the_sweep_comes_half_a_second_after_the_report() {
         let (mut ts, runner, _near) = report_past_a_pillar();

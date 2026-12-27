@@ -1077,7 +1077,8 @@ pub fn update_player_position(
                     // a player standing inside a creature (a teleport sent it there) walks out of
                     // it: its client may have the creature elsewhere, or not yet at all
                     let inside = phys_ext::creatures_stood_in(w, h);
-                    match sweep_to(w, h, &new_position, &inside) {
+                    let last = location(w, this);
+                    match sweep_to(w, h, &new_position, &inside, &last) {
                         None => {
                             let f = fields_mut(w, this);
                             f.taking_swept_report = true;
@@ -1457,6 +1458,9 @@ pub const SWEEP_REACHED_UP: f32 = 0.5;
 /// sweep reaches a report at most a landblock away).
 pub const SWEEP_PIECE: f32 = 0.5;
 pub const SWEEP_PIECES: usize = 800;
+/// Not ACE's (V550): how many pieces in a row may end no nearer to the report (on the way round
+/// something) before a sweep is given up.
+pub const SWEEP_ASIDE: usize = 8;
 /// Not ACE's (V550): the steepest ground a sweep's piece is lifted onto (the up of its normal): the
 /// shared physics' walkable floor.
 pub const SWEEP_WALKABLE: f32 = dereth_physics::globals::FLOOR_Z;
@@ -1581,18 +1585,24 @@ fn offset_between(from: &Position, to: &Position) -> Vector3 {
 
 /// Not ACE's (retail captures, V550): sweeps the server's body (just stepped) to the player's
 /// report through the world's collision (a body in the air or in no cell takes it unswept), as the
-/// body steps: in pieces of at most [`SWEEP_PIECE`] across, each lifted onto the ground the last one stood on
-/// (its contact plane, where walkable), the transition finding the ground on the way. A sweep aimed straight across at
-/// a report's height runs into a sloped or raised surface it would step along. Answers nothing when
+/// body steps: in pieces of at most [`SWEEP_PIECE`] across, each from the footing the last one
+/// ended on and along its plane, where walkable, the transition finding the ground on the way. A
+/// sweep aimed straight across at a report's height, or from a footing left behind, runs into a
+/// sloped or raised surface it would step along. Answers nothing when
 /// the sweep reaches the report, else where it stopped (where the body is when it cannot be made:
 /// more than a landblock away), facing as the body faces. Retail's server moved players back on
 /// collisions this way, by any distance, its client going there at once. The creatures `inside`,
 /// which the body stands in, don't stop it.
+///
+/// A sweep the body's way stops is made again from `last`, the player's last report taken: the
+/// client went from there, by its own steps, while the body between reports only follows its keys
+/// and on uneven ground ends up beside its way, or behind a face too steep to stand on.
 fn sweep_to(
     w: &mut World,
     h: PhysHandle,
     report: &Position,
     inside: &[PhysHandle],
+    last: &Position,
 ) -> Option<PPosition> {
     let body = phys_ext::position(w, h).filter(|b| b.cell.0 != 0)?;
     let close = |at: &Position| {
@@ -1618,49 +1628,59 @@ fn sweep_to(
     if phys_ext::get_block_dist(body.cell.0, report.cell()) > 1 {
         return Some(stop);
     }
-    let ground = w.physics.get(h).and_then(|o| {
-        (o.transient_state.in_contact() && o.contact_plane.normal.z >= SWEEP_WALKABLE)
-            .then_some(o.contact_plane.normal)
-    });
+    let footing = phys_ext::footing(w, h);
     // the sweep starts without the wall the body last slid along: that is from the body's own steps
     // (against what the client may never have met), not the client's path
-    let kept = w
-        .physics
-        .get(h)
-        .map(|o| (o.transient_state, o.sliding_normal));
     if let Some(o) = w.physics.get_mut(h) {
         o.transient_state.set_sliding(false);
     }
     let solid = phys_ext::let_through(w, inside);
-    let stop = sweep_pieces(w, h, report, body, ground, &close);
+    let stop = sweep_pieces(w, h, report, body, &close).filter(|_| {
+        let last = phys_ext::to_physics_position(last);
+        phys_ext::stand_level(w, h, &last);
+        sweep_pieces(w, h, report, last, &close).is_some()
+    });
     phys_ext::restore_states(w, &solid);
-    if let (Some(o), Some((ts, sn))) = (w.physics.get_mut(h), kept) {
-        o.transient_state = ts;
-        o.sliding_normal = sn;
+    if let Some(footing) = footing {
+        phys_ext::set_footing(w, h, &footing);
     }
     stop
 }
 
-/// [`sweep_to`]'s pieces from `body`, the first lifted onto `ground`: nothing when they reach the
-/// report, else where they stopped, facing as the body faces.
+/// [`sweep_to`]'s pieces from `body`, for as long as they get anywhere (a piece that slides along
+/// a wall or a steep face ends beside where it was aimed), each on the footing the last one ended
+/// with, as the body's own steps are: nothing when they reach the report, else where they stopped,
+/// facing as the body faces.
 fn sweep_pieces(
     w: &mut World,
     h: PhysHandle,
     report: &Position,
     body: PPosition,
-    mut ground: Option<Vec3>,
     close: &dyn Fn(&Position) -> bool,
 ) -> Option<PPosition> {
     let mut at = body;
+    let (mut nearest, mut aside) = (f32::INFINITY, 0);
     for _ in 0..SWEEP_PIECES {
         let left = offset_between(&physics_position_to_location(&at), report);
         let across = (left.x * left.x + left.y * left.y).sqrt();
+        if across < nearest - 0.01 {
+            (nearest, aside) = (across, 0);
+        } else {
+            aside += 1;
+            if aside > SWEEP_ASIDE {
+                break;
+            }
+        }
         let part = if across > SWEEP_PIECE {
             SWEEP_PIECE / across
         } else {
             1.0
         };
         let (dx, dy) = (left.x * part, left.y * part);
+        let ground = w.physics.get(h).and_then(|o| {
+            (o.transient_state.in_contact() && o.contact_plane.normal.z >= SWEEP_WALKABLE)
+                .then_some(o.contact_plane.normal)
+        });
         let mut to = at;
         to.frame.origin.x += dx;
         to.frame.origin.y += dy;
@@ -1674,14 +1694,12 @@ fn sweep_pieces(
             &physics_position_to_location(&at),
             &physics_position_to_location(&end),
         );
-        ground = (t.collision_info.contact_plane_valid
-            && t.collision_info.contact_plane.normal.z >= SWEEP_WALKABLE)
-            .then_some(t.collision_info.contact_plane.normal);
+        phys_ext::stand_as_left(w, h, &t);
         at = end;
         if close(&physics_position_to_location(&at)) {
             return None;
         }
-        if moved.x * moved.x + moved.y * moved.y < 0.01 * 0.01 || part >= 1.0 {
+        if moved.x * moved.x + moved.y * moved.y < 0.01 * 0.01 {
             break;
         }
     }
