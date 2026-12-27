@@ -459,7 +459,7 @@ fn obj_desc_record(obj_desc: &ObjDesc, this: ObjectGuid) -> dereth_protocol::typ
 /// The current physics state, falling back to defaults if no `PhysicsObj` is loaded (inventory
 /// items): a player logging in gets the pink bubble state; otherwise the `PhysicsState` property,
 /// else `PhysicsGlobals.DefaultState`.
-fn get_physics_state_or_default(w: &World, this: ObjectGuid) -> PhysicsState {
+pub(crate) fn get_physics_state_or_default(w: &World, this: ObjectGuid) -> PhysicsState {
     if let Some(h) = obj(w, this).phys {
         return phys_ext::state(w, h);
     }

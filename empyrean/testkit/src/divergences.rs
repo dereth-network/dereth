@@ -4875,7 +4875,7 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-testkit::all::movement::position_cadence::server_movement::a_teleport_taken_while_running_leaves_the_body_standing_at_the_destination`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::a_running_report_still_on_the_way_at_a_teleport_does_not_restart_the_runner_at_arrival`, \
                 `empyrean-testkit::all::movement::server_movement_on_real_content::real::a_client_standing_where_a_teleport_put_it_beside_an_npc_is_never_sent_back`, \
-                `empyrean-testkit::all::movement::position_cadence::server_movement::a_player_a_teleport_put_inside_a_creature_walks_out_of_it_and_not_back_through_it`, \
+                `empyrean-testkit::all::movement::position_cadence::server_movement::a_player_sent_where_there_is_no_room_stands_there_and_walks_out_but_not_back`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::a_player_pressed_against_a_creature_never_gets_through_it`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::a_report_while_walking_a_move_to_is_taken_wherever_it_is`, \
                 `empyrean-testkit::all::movement::player_movement::with_motion_correction_on_a_speed_hack_sends_the_player_back`, \
@@ -5440,6 +5440,21 @@ pub static DIVERGENCES: &[Divergence] = &[
                    partly open resting pose.",
         tests: "`empyrean-world::all::physics::hub_doors::real_content::a_closed_facility_hub_door_stops_a_body_alike_from_both_faces`, \
                 `empyrean-world::all::physics::hub_doors::real_content::a_facility_hub_door_opened_and_closed_again_stops_a_body_alike_from_both_faces`",
+    },
+    Divergence {
+        id: "V-arrival-finds-room",
+        kind: "retail",
+        headline: "A player sent somewhere, or logging in somewhere, that something solid stands \
+                   on is told the free place beside it that its body is given, as retail's server \
+                   told it; ACE told the client the spot itself. With no room within 4 m the \
+                   player stands on the spot.",
+        tests: "`empyrean-testkit::all::movement::position_cadence::server_movement::a_player_sent_where_a_creature_stands_is_told_the_free_place_its_body_was_given`, \
+                `empyrean-testkit::all::movement::position_cadence::server_movement::a_player_sent_to_a_free_spot_is_told_that_spot_to_the_last_digit`, \
+                `empyrean-testkit::all::movement::position_cadence::server_movement::a_player_sent_onto_another_is_set_aside_only_where_the_two_can_fight`, \
+                `empyrean-testkit::all::movement::position_cadence::server_movement::a_player_sent_where_there_is_no_room_stands_there_and_walks_out_but_not_back`, \
+                `empyrean-testkit::all::movement::position_cadence::server_movement::a_player_logging_in_where_a_creature_stands_is_told_the_free_place_its_body_was_given`, \
+                `empyrean-testkit::all::movement::server_movement_on_real_content::real::a_client_standing_where_a_teleport_put_it_beside_an_npc_is_never_sent_back`, \
+                `empyrean-testkit::all::movement::server_movement_on_real_content::real::a_player_sent_onto_a_life_stone_is_told_a_place_beside_it_and_walks_off`",
     },
     Divergence {
         id: "V-creature-drain-resistances",

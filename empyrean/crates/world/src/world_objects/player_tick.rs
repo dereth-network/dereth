@@ -103,11 +103,8 @@ pub struct PlayerTickFields {
     pub requested_force_stamp: Option<u16>,
     /// Not ACE's (V550): when the server last moved the player back to its own position.
     pub forced_time: Option<empyrean_common::dotnet::datetime::DotNetDateTime>,
-    /// Not ACE's (retail captures, V550): where the last teleport sent the player, until its first
-    /// report after it; a first report there is taken unswept.
-    pub teleport_sent: Option<Position>,
-    /// Not ACE's (V550): the report being taken is that first report, or one from a player who stood
-    /// inside a creature, so the body stands where it says, though something stands there too.
+    /// Not ACE's (V550): the report being taken is from a player who stood inside a creature, so the
+    /// body stands where it says, though something stands there too.
     pub stands_as_reported: bool,
 }
 
@@ -1065,36 +1062,27 @@ pub fn update_player_position(
                 if fields(w, this).force_due.is_some() {
                     return false;
                 }
-                // the first report after a teleport, standing where the teleport sent the player, is
-                // taken unswept and the body stands where it says: retail's client reported that spot
-                // and its server took it, beside a creature as anywhere
-                let sent = fields_mut(w, this).teleport_sent.take();
-                if sent.is_some_and(|s| at_teleport_destination(&s, &new_position)) {
-                    let f = fields_mut(w, this);
-                    f.taking_swept_report = true;
-                    f.stands_as_reported = true;
-                } else {
-                    // a player standing inside a creature (a teleport sent it there) walks out of
-                    // it: its client may have the creature elsewhere, or not yet at all
-                    let inside = phys_ext::creatures_stood_in(w, h);
-                    let last = location(w, this);
-                    match sweep_to(w, h, &new_position, &inside, &last) {
-                        None => {
-                            let f = fields_mut(w, this);
-                            f.taking_swept_report = true;
-                            f.stands_as_reported = !inside.is_empty();
+                // a player standing inside a creature (a teleport found no room, or the creature came
+                // while the player was in portal space) walks out of it: its client may have the
+                // creature elsewhere, or not yet at all
+                let inside = phys_ext::creatures_stood_in(w, h);
+                let last = location(w, this);
+                match sweep_to(w, h, &new_position, &inside, &last) {
+                    None => {
+                        let f = fields_mut(w, this);
+                        f.taking_swept_report = true;
+                        f.stands_as_reported = !inside.is_empty();
+                    }
+                    Some(stop) => {
+                        let now = w.now.utc;
+                        fields_mut(w, this).force_due =
+                            Some(now + TimeSpan::from_seconds(SWEEP_SECONDS));
+                        if phys_ext::position(w, h).is_some_and(|b| {
+                            b.cell != stop.cell || b.frame.origin != stop.frame.origin
+                        }) {
+                            phys_ext::set_position(w, h, &stop);
                         }
-                        Some(stop) => {
-                            let now = w.now.utc;
-                            fields_mut(w, this).force_due =
-                                Some(now + TimeSpan::from_seconds(SWEEP_SECONDS));
-                            if phys_ext::position(w, h).is_some_and(|b| {
-                                b.cell != stop.cell || b.frame.origin != stop.frame.origin
-                            }) {
-                                phys_ext::set_position(w, h, &stop);
-                            }
-                            return false;
-                        }
+                        return false;
                     }
                 }
             }
@@ -1339,11 +1327,10 @@ fn location_follows_body(w: &mut World, this: ObjectGuid, body: &PPosition) -> b
 
 /// Not ACE's (V550): with server movement on, a teleport ends the body's motion and any move back
 /// still to be sent, so the body waits at the destination for the client's own motion.
-pub fn on_teleport(w: &mut World, this: ObjectGuid, destination: &Position) {
+pub fn on_teleport(w: &mut World, this: ObjectGuid) {
     if !server_movement_enabled(w) {
         return;
     }
-    fields_mut(w, this).teleport_sent = Some(*destination);
     if let Some(h) = phys_ext::physics_obj(w, this) {
         phys_ext::stop_completely(w, h, false);
     }
@@ -1440,14 +1427,6 @@ fn slid_across(w: &World, h: PhysHandle, at: &PPosition) -> bool {
         );
         off.x * off.x + off.y * off.y > SWEEP_REACHED * SWEEP_REACHED
     })
-}
-
-/// Not ACE's (retail captures, V550): whether a report stands where a teleport sent the player,
-/// within a sweep's reach of it ([`SWEEP_REACHED`] across, [`SWEEP_REACHED_UP`] up or down).
-fn at_teleport_destination(sent: &Position, report: &Position) -> bool {
-    let off = offset_between(report, sent);
-    off.x * off.x + off.y * off.y <= SWEEP_REACHED * SWEEP_REACHED
-        && off.z.abs() <= SWEEP_REACHED_UP
 }
 
 /// Not ACE's (V550): how close across, and up or down, a sweep must end to the report for the
@@ -2052,7 +2031,11 @@ pub fn update_object_server(
 
     if is_teleport {
         // `SetPosition(SendPositionEvent | Slide | Placement | Teleport)`
-        phys_ext::set_position(w, h, &request_pos);
+        if !phys_ext::set_position(w, h, &request_pos) {
+            // DIVERGE: V-arrival-finds-room, with no room about the spot the body stands on it, as
+            // the client was told; ACE left it where the player came from.
+            phys_ext::stand_at(w, h, &request_pos);
+        }
         // DIVERGE: V562, a teleport ends the flight
         phys_ext::forget_flight(w, h);
 
@@ -2153,7 +2136,11 @@ pub fn update_object_server_new(
 
     // for teleport, use SetPosition?
     if is_teleport {
-        phys_ext::set_position(w, h, &request_pos);
+        if !phys_ext::set_position(w, h, &request_pos) {
+            // DIVERGE: V-arrival-finds-room, with no room about the spot the body stands on it, as
+            // the client was told; ACE left it where the player came from.
+            phys_ext::stand_at(w, h, &request_pos);
+        }
         // DIVERGE: V562, a teleport ends the flight
         phys_ext::forget_flight(w, h);
     }
@@ -2261,10 +2248,8 @@ fn set_current_pos(w: &mut World, this: ObjectGuid, h: PhysHandle, new_pos: &PPo
     let moved = w.physics.get(h).is_some_and(|o| {
         !dereth_physics::V3::eq_eps(o.position.frame.origin, new_pos.frame.origin)
     });
-    // DIVERGE: V550, the first report after a teleport stands where the client stands, which may be
-    // inside a creature placed there before it (retail's client stood there and its server took it),
-    // and so do its next ones until it is out: a placement that slid it out keeps the report's
-    // position as ACE's does
+    // DIVERGE: V550, a player standing inside a creature stands where its reports say until it is
+    // out: a placement that slid it out keeps the report's position as ACE's does
     let as_reported = std::mem::take(&mut fields_mut(w, this).stands_as_reported);
     if moved_on && moved {
         if let Some(o) = w.physics.get_mut(h) {

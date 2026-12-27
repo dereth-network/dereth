@@ -31,7 +31,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed NPCs paying twice when used again while their question was open.
 - Yes/no questions now close after 10 seconds, and offers of fellowship and allegiance after 15, as on retail.
 - Plural names of items and kills now read as on retail.
-- Fixed players getting stuck when a portal put them inside a creature.
+- Arriving where a creature stands now puts you beside it.
 - Fixed players being pulled back over and over on uneven ramps and stairs.
 
 ## 0.6.3 (2026-12-24)

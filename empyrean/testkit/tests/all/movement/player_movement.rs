@@ -273,6 +273,18 @@ pub(crate) fn enter(
     guid: u32,
     at: Position,
 ) -> (ClientId, SessionId) {
+    let entered = log_in(ts, account, guid);
+    let l = location(ts, guid);
+    assert_eq!(
+        (l.cell(), l.position_x, l.position_y),
+        (at.cell(), at.position_x, at.position_y),
+        "at its saved location"
+    );
+    entered
+}
+
+/// [`enter`], wherever the character comes to stand.
+pub(crate) fn log_in(ts: &mut TestServer, account: &str, guid: u32) -> (ClientId, SessionId) {
     let id = ts.connect(account, "pw");
     assert_eq!(
         ts.client(id).status(),
@@ -303,12 +315,6 @@ pub(crate) fn enter(
         "{account} enters the world"
     );
     let session = ts.world.net.find_by_account(account).expect("a session");
-    let l = location(ts, guid);
-    assert_eq!(
-        (l.cell(), l.position_x, l.position_y),
-        (at.cell(), at.position_x, at.position_y),
-        "at its saved location"
-    );
 
     // the client's LoginComplete: out of the login pink bubble
     ts.send_game_action(id, &CharacterLoginCompleteNotification);

@@ -940,6 +940,11 @@ pub fn teleport(w: &mut World, this: ObjectGuid, new_position_in: &Position, fro
         return;
     }
 
+    // DIVERGE: V-arrival-finds-room, the player is sent where there is room for it, before anything
+    // is told. ACE told the client the spot, set the body aside from what stands there, and kept
+    // the spot as the location.
+    let new_position = set_aside(w, this, &new_position).unwrap_or(new_position);
+
     let now_utc = w.now.utc;
     let now_unix = w.now.unix_time;
     let o = w.objects.get_mut(this).expect("ACE: this is null");
@@ -990,12 +995,31 @@ pub fn teleport(w: &mut World, this: ObjectGuid, new_position_in: &Position, fro
 
     // DIVERGE: V550, the body's motion ends with the teleport, so it waits at the destination for
     // the client's own.
-    player_tick::on_teleport(w, this, &new_position);
+    player_tick::on_teleport(w, this);
 
     player_tick::update_player_position(w, this, Position::from_position(&new_position), true);
 
     // Not ACE (V-phasing): put there, it is put there at once in the worlds that show it where it stands.
     crate::federation::phase::was_put(w, this);
+}
+
+/// Not ACE's (retail captures, V-arrival-finds-room): how far across, in meters, the place found for
+/// an arrival may be from the spot asked for and still be that spot.
+const ON_THE_SPOT: f32 = 0.01;
+
+/// Not ACE's (retail captures, V-arrival-finds-room): where the player is set down when it is sent
+/// to `spot` and something solid stands there: the nearest free place the placement finds, up to
+/// 4 m around it. `None` where the spot itself is free, or nothing around it is.
+pub fn set_aside(w: &mut World, this: ObjectGuid, spot: &Position) -> Option<Position> {
+    phys_ext::get_landcell_loading(w, spot.cell());
+    let asked = phys_ext::to_physics_position(spot);
+    let place = match phys_ext::physics_obj(w, this) {
+        Some(h) => phys_ext::place_for(w, h, &asked),
+        None => phys_ext::place_for_newcomer(w, this, &asked),
+    }?;
+    let aside = dereth_primitives::position::get_offset(&asked, &place);
+    (aside.x * aside.x + aside.y * aside.y > ON_THE_SPOT * ON_THE_SPOT)
+        .then(|| player_tick::physics_position_to_location(&place))
 }
 
 // ACE: Player.DoPreTeleportHide

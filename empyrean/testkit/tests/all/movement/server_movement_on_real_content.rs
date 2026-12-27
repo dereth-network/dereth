@@ -2,9 +2,9 @@
 //! (real-content) A client that runs and turns as the server moves it, through Holtburg and the
 //! Academy's halls, with its reports arriving late and unevenly, is never sent back, with the
 //! motion correction on or off, nor is one climbing an uneven spiral stair; with it on, one
-//! claiming to be 30 m under the ground is, and one standing where a teleport put it, inside an
-//! NPC's reach, is not. A player who is not a player killer, killed mid-run, stops on the server
-//! at once.
+//! claiming to be 30 m under the ground is, and one sent where an NPC or a life stone stands is
+//! told a place beside it and is not. A player who is not a player killer, killed mid-run, stops on
+//! the server at once.
 //! Fixture: virtual-time bots, retail dats and world.pack.
 
 #![allow(clippy::disallowed_methods)]
@@ -404,13 +404,12 @@ mod real {
     /// Inside the Holtburg bowyer's shop, a step from the bowyer.
     const BESIDE_THE_BOWYER: &str = "@teleloc 0xA9B40121 101.5 135.6 66.2";
 
-    #[test]
-    fn a_client_standing_where_a_teleport_put_it_beside_an_npc_is_never_sent_back() {
-        let mut b = create_character(&[]);
-        b.enter_world();
-        correction(&mut b, true);
+    /// Sends the character with `line`. Its client stands where it is told, reports that each
+    /// second, then walks off, 0.8 m each second along `off` (east, north; in meters), and is never
+    /// sent back. Answers where it was told to stand.
+    fn arrive_and_walk_off(b: &mut Bot, line: &str, off: (f32, f32)) -> Position {
         let mark = b.mark();
-        b.admin_command(BESIDE_THE_BOWYER);
+        b.admin_command(line);
         let id = b.id;
         assert!(
             b.ts.run_until(5.0, |ts| !decode::all_of::<EffectsPlayerTeleport>(
@@ -419,37 +418,84 @@ mod real {
             .is_empty()),
             "teleported"
         );
-        // where the teleport sent the client, which stands there on arrival, inside the bowyer's
-        // reach: retail's client reported exactly that spot and its server took it
         let sent = *positions_of(&b.ts, b.id, mark, b.g.full())
             .last()
             .expect("the teleport's position");
-        assert_eq!(sent.cell, 0xA9B4_0121);
-        let mut there = b.location();
-        there.position_x = sent.x;
-        there.position_y = sent.y;
-        there.position_z = 66.205;
+        let mut told = b.location();
+        assert_eq!(told.cell(), sent.cell, "{line}");
+        (told.position_x, told.position_y, told.position_z) = (sent.x, sent.y, sent.z);
 
         b.advance(1.0);
         b.action(&CharacterLoginCompleteNotification);
-        // it stands there, reporting it each second
         for _ in 0..3 {
             b.advance(1.0);
-            b.action(&autonomous(&there));
+            b.action(&autonomous(&told));
         }
         b.advance(1.0);
-        let at = body(&b);
-        let across = ((at.position_x - there.position_x).powi(2)
-            + (at.position_y - there.position_y).powi(2))
-        .sqrt();
-        assert!(across < 0.05, "the server's body stands there too: {at:?}");
-        // then steps away, south from the bowyer
-        let mut away = there;
-        away.position_y -= 0.8;
-        away.position_z = at.position_z;
-        b.action(&autonomous(&away));
+        let at = body(b);
+        assert!(
+            (at.position_x - told.position_x).hypot(at.position_y - told.position_y) < 0.05,
+            "{line}: the server's body stands there too: {at:?}, told {told:?}"
+        );
+        let mut on = told;
+        let steps = (off.0.hypot(off.1) / 0.4).ceil().max(1.0);
+        let mut taken = 0.0;
+        while taken < steps {
+            taken += 1.0;
+            on.position_x += off.0 / steps;
+            on.position_y += off.1 / steps;
+            on.position_z = body(b).position_z;
+            b.action(&autonomous(&on));
+            b.advance(0.5);
+        }
         b.advance(1.0);
-        assert_eq!(sent_back(&b, mark), 0, "the player is never sent back");
+        assert_eq!(sent_back(b, mark), 0, "{line}: never sent back");
+        told
+    }
+
+    #[test]
+    fn a_client_standing_where_a_teleport_put_it_beside_an_npc_is_never_sent_back() {
+        let mut b = create_character(&[]);
+        b.enter_world();
+        correction(&mut b, true);
+        // Holtburg isn't in the server's memory: nobody stands there yet, so it is told the spot
+        let first = arrive_and_walk_off(&mut b, BESIDE_THE_BOWYER, (0.0, -0.8));
+        assert_eq!((first.position_x, first.position_y), (101.5, 135.6));
+
+        // the bowyer stands there now, in the way: it is told a place beside
+        let second = arrive_and_walk_off(&mut b, BESIDE_THE_BOWYER, (0.8, 0.0));
+        let aside = (second.position_x - 101.5).hypot(second.position_y - 135.6);
+        assert!((0.4..2.0).contains(&aside), "beside the spot: {second:?}");
+    }
+
+    #[test]
+    fn a_player_sent_onto_a_life_stone_is_told_a_place_beside_it_and_walks_off() {
+        const LIFE_STONE: u32 = 509;
+        let mut b = create_character(&[]);
+        b.enter_world();
+        teleloc(&mut b, HOLTBURG);
+        let stone = *b.nearby_wcid(LIFE_STONE).first().expect("a life stone");
+        let stone = b.location_of(stone);
+        let onto = format!(
+            "@teleloc 0x{:08X} {} {} {}",
+            stone.cell(),
+            stone.position_x,
+            stone.position_y,
+            stone.position_z
+        );
+
+        // in another server's life, Holtburg not in memory: told the spot, the stone comes after
+        let mut fresh = create_character(&[]);
+        fresh.enter_world();
+        correction(&mut fresh, true);
+        let first = arrive_and_walk_off(&mut fresh, &onto, (3.0, 0.0));
+        assert!(first.distance_to(&stone) < 0.1, "on the stone: {first:?}");
+
+        correction(&mut b, true);
+        let second = arrive_and_walk_off(&mut b, &onto, (0.0, 0.0));
+        let aside =
+            (second.position_x - stone.position_x).hypot(second.position_y - stone.position_y);
+        assert!((0.4..4.1).contains(&aside), "beside the stone: {second:?}");
     }
 
     #[test]

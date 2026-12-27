@@ -876,7 +876,7 @@ pub fn enter_world(w: &mut World, h: PhysHandle, pos: &PPosition) -> bool {
 
 /// [`enter_world`], put into its cell at `pos` as it is when `forced`, whatever stands there.
 fn enter_world_by(w: &mut World, h: PhysHandle, pos: &PPosition, forced: bool) -> bool {
-    prepare_mover(w, h);
+    prepare_mover_to(w, h, pos.cell);
     let Some(e) = ext_mut(w, h) else { return false };
     if !e.has_part_array {
         return false;
@@ -1278,10 +1278,58 @@ fn landblock_env_cells(w: &World, landblock: LandblockId) -> Vec<CellId> {
 /// change and routing its collisions.
 // ACE: PhysicsObj.SetPosition
 pub fn set_position(w: &mut World, h: PhysHandle, pos: &PPosition) -> bool {
-    prepare_mover(w, h);
+    prepare_mover_to(w, h, pos.cell);
     let ok = w.physics.set_position(h, pos);
     after_physics(w, h);
     ok
+}
+
+/// Not ACE's (V-arrival-finds-room): where [`set_position`] would put the body for `pos`, without
+/// moving it: `pos` itself where there is room, else the nearest free place the placement finds
+/// around it, up to 4 m away. `None` where it finds none, or no cell.
+pub fn place_for(w: &mut World, h: PhysHandle, pos: &PPosition) -> Option<PPosition> {
+    prepare_mover_to(w, h, pos.cell);
+    let t = w.physics.placement_transition(h, pos)?;
+    let cell = t.sphere_path.curr_cell?;
+    Some(PPosition::new(cell, t.sphere_path.curr_pos.frame))
+}
+
+/// [`place_for`] for `wo`, which has no body yet: where the body it enters the world with would
+/// stand. One like it is made for the question and taken away again.
+pub fn place_for_newcomer(w: &mut World, wo: ObjectGuid, pos: &PPosition) -> Option<PPosition> {
+    let state = crate::world_objects::world_object_networking::get_physics_state_or_default(w, wo);
+    let (setup, scale) = {
+        let o = w.objects.get(wo)?;
+        (o.setup_table_id(), o.obj_scale().unwrap_or(1.0))
+    };
+    let h = make_object(w, setup, wo.full(), true);
+    let record = WeenieObject::new(w, wo);
+    set_weenie_obj(w, h, record);
+    set_scale_static(w, h, scale);
+    set_state(w, h, state);
+    let place = place_for(w, h, pos);
+    w.physics.destroy(h);
+    w.phys_ext.objs.remove(&h);
+    place
+}
+
+/// Not ACE's (V-arrival-finds-room): puts the body at `pos` as it is, whatever stands there: a
+/// teleport to a spot with no room around it.
+pub fn stand_at(w: &mut World, h: PhysHandle, pos: &PPosition) {
+    let target = w
+        .physics
+        .adjust_position(pos, Vec3::ZERO)
+        .map_or(*pos, |(p, _)| p);
+    w.physics.force_into_cell(h, &target);
+    // no footing: it is found where the body next comes to a free place
+    if let Some(o) = w.physics.get_mut(h) {
+        o.transient_state.set_contact(false);
+        o.transient_state.set_on_walkable_bit(false);
+        o.transient_state.set_sliding(false);
+        o.velocity_vector = Vec3::ZERO;
+        o.calc_acceleration();
+    }
+    after_physics(w, h);
 }
 
 /// Completely removes a body from the server: its cell and landblock lists, its collisions, every
@@ -2338,6 +2386,14 @@ impl dereth_physics::transition::EntryRestrictionHost for BarrierAnswers {
 /// changes an answer, so each is the one ACE would get.
 // ACE: ObjCell.check_entry_restrictions
 pub fn prepare_mover(w: &mut World, h: PhysHandle) {
+    let at = w.physics.get(h).map_or(0, |o| o.position.cell.0);
+    prepare_mover_to(w, h, CellId(at));
+}
+
+/// [`prepare_mover`] for a body about to be placed in `to`, which may be anywhere: the answers are
+/// those of the barriers around there and around where it is now.
+// DIVERGE (V180): ACE asks at the cell being entered, wherever the body came from.
+fn prepare_mover_to(w: &mut World, h: PhysHandle, to: CellId) {
     if !is_player(w, h) {
         return;
     }
@@ -2356,7 +2412,10 @@ pub fn prepare_mover(w: &mut World, h: PhysHandle) {
         .phys_ext
         .restriction_objs
         .iter()
-        .filter(|(&lb, _)| get_block_dist(u32::from(lb) << 16, cell) <= 1)
+        .filter(|(&lb, _)| {
+            let lb = u32::from(lb) << 16;
+            get_block_dist(lb, cell) <= 1 || get_block_dist(lb, to.0) <= 1
+        })
         .flat_map(|(_, objs)| objs.iter().copied())
         .collect();
     let mut answers = BTreeMap::new();
