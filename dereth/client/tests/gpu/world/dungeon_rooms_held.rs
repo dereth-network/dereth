@@ -514,6 +514,60 @@ fn a_room_walked_into_draws_what_reaches_into_it_as_one_arrived_in_does() {
     }
 }
 
+/// Behaviour: rendering.interior.a-room-taken-in-later-draws-what-reaches-into-it
+///
+/// **A room is searched for what it hands to others again when rooms come and go.** One step in
+/// the dungeon 0x6348 brings in room 0x0216, whose first piece reaches into 0x021E; made ahead, it
+/// was searched for without that room and came out reaching none. In 0x00C1 an arrival at room
+/// 0x01A2 first finds a piece of 0x011E in 0x012B through a room that it then lets go. After the
+/// step into each every piece is drawn by the same rooms as after an arrival there.
+#[test]
+fn a_step_leaves_every_piece_drawn_by_the_rooms_an_arrival_leaves_it_drawn_by() {
+    let _gpu = crate::common::gpu_lock();
+    let store = store();
+    for (from, to) in [(0x6348_0255, 0x6348_024E), (0x00C1_0122, 0x00C1_01A2)] {
+        let way = [CellId(from), CellId(to)];
+        let decoded = dereth_world_data::env_cells::EnvCellLoader::new()
+            .load_block(&store, way[1].landblock().0);
+        let drawn_by = |ahead: bool, way: &[CellId]| {
+            let mut gpu = crate::common::test_gpu(64, 48);
+            let mut scene = scene_in(&store, &mut gpu, ahead, way[0]);
+            let mut stream = ObjectStream::new();
+            let mut t = 1000.0;
+            for &next in way {
+                let spot = Position::new(next, Frame::new(middle(&decoded, next), Quat::IDENTITY));
+                // Held where it is put: left to fall, it can land in the room beside.
+                for _ in 0..FRAMES_A_STEP {
+                    scene
+                        .character
+                        .as_mut()
+                        .expect("a body")
+                        .set_position_simple(spot);
+                    frame(&store, &mut gpu, &mut scene, &mut stream, &mut t);
+                }
+                let at = scene.character.as_ref().expect("a body").position().cell;
+                assert_eq!(at, next, "the body left the room");
+            }
+            scene
+                .cell_static_parts()
+                .into_iter()
+                .flat_map(|p| p.registered.into_iter().map(move |r| (p.cell, p.part, r)))
+                .collect::<BTreeSet<(CellId, u32, CellId)>>()
+        };
+        let arrived = drawn_by(true, &way[1..]);
+        assert!(arrived.iter().any(|&(c, _, by)| c != by), "{to:08X}");
+        for ahead in [true, false] {
+            let walked = drawn_by(ahead, &way);
+            let missing: Vec<_> = arrived.difference(&walked).take(5).collect();
+            let more: Vec<_> = walked.difference(&arrived).take(5).collect();
+            assert!(
+                missing.is_empty() && more.is_empty(),
+                "{from:08X} -> {to:08X}, rooms made ahead {ahead}: missing {missing:?}, more {more:?}"
+            );
+        }
+    }
+}
+
 /// Holtburg's dungeon, and the room its portal in Holtburg leads to.
 const HOLTBURG_DUNGEON: u16 = 0x01F6;
 const HOLTBURG_DUNGEON_IN: CellId = CellId(0x01F6_0289);

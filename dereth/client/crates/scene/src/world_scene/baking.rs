@@ -1065,6 +1065,9 @@ impl SceneDraw {
         let held: BTreeSet<u32> = land.held_rooms().into_iter().map(|c| c.0).collect();
         // The rooms no longer held, out of their blocks and kept.
         let now = ws.last_object_time;
+        // The rooms put in and taken out, by block.
+        // ORDER-OK: the sets are only ever asked whether they hold a room.
+        let mut changed: BTreeMap<(i32, i32), HashSet<u32>> = BTreeMap::new();
         let keys: Vec<(i32, i32)> = self.blocks.keys().copied().collect();
         for k in &keys {
             let Some(id) = block_landblock(*k) else {
@@ -1086,6 +1089,7 @@ impl SceneDraw {
                 if let Some(r) = take_room_out(b, room) {
                     self.stats.rooms_undrawn += 1;
                     self.kept_rooms.keep(room.0, *k, r, now);
+                    changed.entry(*k).or_default().insert(room.0);
                 }
             }
         }
@@ -1140,13 +1144,15 @@ impl SceneDraw {
                     back.push(r);
                 }
             }
-            let mut came_in = HashSet::new();
+            let rooms = changed.entry(k).or_default();
             for r in back {
-                came_in.extend(r.draws.iter().map(|d| d.id.0));
+                rooms.extend(r.draws.iter().map(|d| d.id.0));
                 self.put_rooms_in(ws, store, k, r);
                 put_in = true;
             }
-            self.draw_what_reaches_into(store, &*land, k, &came_in);
+        }
+        for (k, rooms) in &changed {
+            self.draw_what_reaches_into(store, &*land, *k, rooms);
         }
         // A block whose statics were not made yet makes them now, the rooms put in among them.
         if put_in {
@@ -1652,21 +1658,23 @@ impl SceneDraw {
     }
 
     /// Have the rooms of block `k` draw every static that reaches into them, now that the rooms
-    /// `came_in` are among them: the game finds the cells an object is in again when cells it
-    /// could not be put in are taken in. The search is made again for each static whose last one
-    /// came to one of those rooms, and for those of the rooms themselves that reach any other.
+    /// `changed` have been put in or taken out: the game finds the cells an object is in again
+    /// when it sets up the object's room, and when a cell the object was in, or could not be put
+    /// in, comes or goes. The search is made again for each static of those rooms, one made ahead
+    /// having been searched for without the rooms around it, and for each whose last search came
+    /// to one of them, which may have come to others through it.
     fn draw_what_reaches_into(
         &mut self,
         store: &RetailDatStore,
         land: &dyn dereth_physics::LandSource,
         k: (i32, i32),
         // ORDER-OK: only ever asked whether it holds a room.
-        came_in: &HashSet<u32>,
+        changed: &HashSet<u32>,
     ) {
         let Some(b) = self.blocks.get_mut(&k) else {
             return;
         };
-        if came_in.is_empty() {
+        if changed.is_empty() {
             return;
         }
         // ORDER-OK: a lookup by cell id.
@@ -1694,10 +1702,7 @@ impl SceneDraw {
             else {
                 continue;
             };
-            let new = came_in.contains(&s.cell.0);
-            if reaches.iter().any(|c| {
-                came_in.contains(&c.0) || (new && !dereth_physics::landdefs::is_outdoors(*c))
-            }) {
+            if changed.contains(&s.cell.0) || reaches.iter().any(|c| changed.contains(&c.0)) {
                 *reaches =
                     super::land::static_reaches(&mut self.land.static_geometry, store, land, s);
             }
