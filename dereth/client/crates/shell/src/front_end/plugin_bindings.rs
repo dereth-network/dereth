@@ -375,9 +375,7 @@ impl PluginKeys {
             bound |= input.set_binding(*map, action, None, held.chord);
         }
         if bound {
-            if let Err(e) = input.save_active_keymap() {
-                tracing::warn!("the keymap was not saved: {e}");
-            }
+            input.save_active_keymap();
         }
         Ok(host.bindings_holders(&taken))
     }
@@ -409,9 +407,7 @@ impl PluginKeys {
         if !found {
             return Err(format!("it has no key {key}"));
         }
-        if let Err(e) = input.save_active_keymap() {
-            tracing::warn!("the keymap was not saved: {e}");
-        }
+        input.save_active_keymap();
         Ok(Value::Nil)
     }
 }

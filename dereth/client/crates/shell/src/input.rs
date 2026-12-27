@@ -183,6 +183,8 @@ pub struct InputShell {
     /// The Horizon interface's key map, once it is wanted, and whether it is the one in use.
     horizon: Option<horizon_scheme::HorizonKeymap>,
     horizon_active: bool,
+    /// What the player is owed about a key map that could not be written.
+    unsaved_keys: keymap_files::UnsavedKeys,
     focused_maps: Vec<(u32, i32)>,
     mode_maps: Vec<u32>,
     retiring_session: bool,
@@ -380,6 +382,7 @@ impl InputShell {
             classic_active: false,
             horizon: None,
             horizon_active: false,
+            unsaved_keys: Default::default(),
             focused_maps: Vec::new(),
             mode_maps: Vec::new(),
             retiring_session: false,

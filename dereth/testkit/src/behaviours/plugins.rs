@@ -722,6 +722,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.bindings.a-key-a-plugin-gives-is-saved-in-the-shown-interfaces-key-map-or-the-player-is-told-once",
+        says: "Under the modern, the classic and the Horizon interface alike, a key a plugin gives \
+               an action or a command is written to that interface's own key map. While the file \
+               is read-only the chat says once that the keys cannot be saved, naming it, and the \
+               file is left as it is.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-BINDINGS-SAVED"),
+        station: "dereth-client-shell::lib::front_end::plugin_tests::a_key_a_plugin_gives_is_saved_in_the_shown_interfaces_key_map_or_the_player_is_told_once",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "plugins.bindings.a-key-given-to-a-plugins-command-runs-it-as-a-gesture-and-comes-off-what-had-it",
         says: "A key the player pressed in the host's prompt, given to one of the plugin's own \
                command lines, runs that line as the player typing it would, a gesture; a key \

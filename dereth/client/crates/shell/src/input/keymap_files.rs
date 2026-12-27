@@ -102,19 +102,6 @@ pub struct ClassicKeymap {
     pub path: Option<PathBuf>,
 }
 
-impl ClassicKeymap {
-    /// Write the map to its file.
-    ///
-    /// # Errors
-    /// [`dereth_input::InputError::Io`] if the file cannot be written.
-    pub fn save(&self) -> Result<(), dereth_input::InputError> {
-        if let Some(path) = &self.path {
-            dereth_client_runtime::platform::files::write(path, self.map.to_keymap_text())?;
-        }
-        Ok(())
-    }
-}
-
 /// The input manager's full merged keymap, written where the host keeps the client's files.
 ///
 /// # Errors
@@ -145,6 +132,41 @@ fn write_keymap_or_say_read_only(
             Ok(SaveKeymapAs::ReadOnly)
         }
         Err(error) => Err(error),
+    }
+}
+
+/// What the player is owed about a key map that could not be written: told once for a file, however
+/// many keys are changed, until it is written again.
+#[derive(Debug, Default)]
+pub(super) struct UnsavedKeys {
+    /// The file that could not be written.
+    file: Option<PathBuf>,
+    /// What to say of it, until it is said.
+    notice: Option<String>,
+}
+
+impl UnsavedKeys {
+    /// What came of writing a key map to `path`.
+    fn note(&mut self, path: PathBuf, saved: Result<SaveKeymapAs, dereth_input::InputError>) {
+        let why = match saved {
+            Ok(SaveKeymapAs::ReadOnly) => "is read-only",
+            Ok(_) => {
+                *self = Self::default();
+                return;
+            }
+            Err(e) => {
+                tracing::warn!(target: "dereth_client_shell::input", "the keymap was not saved: {e}");
+                "can't be written"
+            }
+        };
+        if self.file.as_ref() == Some(&path) {
+            return;
+        }
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        self.notice = Some(format!(
+            "Your keys can't be saved: the key map {name} {why}."
+        ));
+        self.file = Some(path);
     }
 }
 
@@ -421,6 +443,7 @@ impl InputShell {
     /// Carry out one of the classic key page's requests on the classic key map, and write it.
     pub fn classic_request(&mut self, request: dereth_classic_ui::keystore::KeyStoreRequest) {
         use dereth_classic_ui::keystore::KeyStoreRequest as R;
+        // Whether the key map in use changed, and so is to be written.
         let result = match request {
             R::Bind {
                 scan,
@@ -443,7 +466,7 @@ impl InputShell {
                         old,
                     );
                 }
-                classic.save()
+                Ok(true)
             }
             R::Clear {
                 scan,
@@ -461,9 +484,9 @@ impl InputShell {
                         ActionId(action),
                     );
                 }
-                classic.save()
+                Ok(true)
             }
-            R::SaveAs { name, overwrite } => self.save_classic_as(&name, overwrite),
+            R::SaveAs { name, overwrite } => self.save_classic_as(&name, overwrite).map(|()| false),
             R::Load(scheme) => match self.scheme(&scheme) {
                 Some(scheme) => {
                     let action_map = self.manager.action_map.clone();
@@ -474,7 +497,7 @@ impl InputShell {
                         &[&classic.defaults],
                         Some(&action_map),
                     );
-                    classic.save()
+                    Ok(true)
                 }
                 None => Err(dereth_input::InputError::KeymapFile(format!(
                     "the key scheme {scheme:?} could not be read"
@@ -483,9 +506,9 @@ impl InputShell {
             R::Delete(name) => {
                 let file = scheme_file(&name, CLASSIC_SLUG);
                 if file.eq_ignore_ascii_case(CLASSIC_KEYMAP_FILE) {
-                    Ok(())
+                    Ok(false)
                 } else {
-                    self.delete_keymap_file(&file).map(|_| ())
+                    self.delete_keymap_file(&file).map(|_| false)
                 }
             }
         };
@@ -494,8 +517,12 @@ impl InputShell {
                 self.manager.keymap = classic.map.clone();
             }
         }
-        if let Err(e) = result {
-            tracing::warn!(target: "dereth_client_shell::input", "the classic key map: {e}");
+        match result {
+            Ok(true) => self.save_classic_keymap(),
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!(target: "dereth_client_shell::input", "the classic key map: {e}");
+            }
         }
     }
 
@@ -622,6 +649,41 @@ impl InputShell {
             .as_ref()
             .map(|path| write_keymap_or_say_read_only(self.modern_map(), path))
             .transpose()
+    }
+
+    /// Write the key map of the interface shown to its file, after a key of it was changed. When the
+    /// file cannot be written the change is kept for this run, and the player is owed a word
+    /// ([`Self::take_unsaved_keys_notice`]).
+    pub fn save_active_keymap(&mut self) {
+        if self.classic_active {
+            return self.save_classic_keymap();
+        }
+        let (map, path) = if self.horizon_active {
+            let Some(horizon) = self.horizon_keymap_to_save() else {
+                return;
+            };
+            (&horizon.map, horizon.path.clone())
+        } else {
+            (self.modern_map(), self.keymap_path.clone())
+        };
+        if let Some(path) = path {
+            let saved = write_keymap_or_say_read_only(map, &path);
+            self.unsaved_keys.note(path, saved);
+        }
+    }
+
+    /// [`Self::save_active_keymap`] for the classic interface's key map.
+    fn save_classic_keymap(&mut self) {
+        let classic = self.classic_keymap();
+        if let Some(path) = classic.path.clone() {
+            let saved = write_keymap_or_say_read_only(&classic.map, &path);
+            self.unsaved_keys.note(path, saved);
+        }
+    }
+
+    /// What to tell the player of a key map that could not be written, once.
+    pub fn take_unsaved_keys_notice(&mut self) -> Option<String> {
+        self.unsaved_keys.notice.take()
     }
 
     /// Save the keymap during cleanup when its filename is nonempty and it was loaded.

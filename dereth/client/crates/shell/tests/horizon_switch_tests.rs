@@ -2603,3 +2603,90 @@ fn a_journeys_steering_under_horizon_is_the_games_own_movement() {
         let _ = std::fs::remove_dir_all(&state);
     }
 }
+
+/// A key the player changes on Horizon's key page while its key map cannot be written works for
+/// this run, and the chat says once that it cannot be saved, naming the key map: again only when
+/// the file has been written since. A file that is not read-only but cannot be written is told too.
+/// Behaviour: keymap.storage.a-key-map-that-cannot-be-written-is-told-once-by-its-name
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn a_horizon_key_that_cannot_be_saved_is_told_once_by_the_name_of_its_key_map() {
+    use dereth_horizon::ui::game::KeyRequest;
+    let state = std::env::temp_dir().join(format!("dereth-horizon-unsaved-{}", std::process::id()));
+    std::fs::create_dir_all(&state).expect("the settings folder");
+    let mut c = Client::new(&state);
+    c.install_horizon(dereth_horizon::options::StartScreen::Game);
+    c.choose(Interface::Horizon);
+    let path = state.join(crate::input::horizon_scheme::HORIZON_KEYMAP_FILE);
+    let action =
+        dereth_client_contract::actions::names::action_for_enum_name("UseQuickSlot_1").unwrap();
+    let map = dereth_input::presentation::rows_of(action)
+        .next()
+        .expect("a row")
+        .map;
+    let change = |c: &mut Client, request| {
+        let ui = c.shell.horizon.ui.as_mut().expect("Horizon");
+        ui.key_requests.push(request);
+        for _ in 0..3 {
+            c.frame();
+        }
+    };
+    let clear = || KeyRequest::Clear {
+        map: map.0,
+        action: action.0,
+        slot: 0,
+    };
+    let told = |c: &Client| -> Vec<String> {
+        let lines = c.shell.classic.history().map(|l| l.body.clone());
+        lines
+            .filter(|body| body.starts_with("Your keys can't be saved"))
+            .collect()
+    };
+    let read_only = "Your keys can't be saved: the key map dereth-horizon.keymap is read-only.";
+    let set_read_only = |on: bool| {
+        let mut flags = std::fs::metadata(&path).expect("its flags").permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        flags.set_readonly(on);
+        std::fs::set_permissions(&path, flags).expect("its flags set");
+    };
+
+    change(&mut c, KeyRequest::RestoreDefaults);
+    assert_eq!(told(&c), [""; 0], "the key map was saved");
+    let saved = std::fs::read(&path).expect("the key map");
+
+    set_read_only(true);
+    let keys = |c: &Client| {
+        let input = c.shell.shared.input.as_ref().expect("the input");
+        input.keys_for_action(action, map).len()
+    };
+    let before = keys(&c);
+    change(&mut c, clear());
+    assert_eq!(keys(&c), before - 1, "the change works for this run");
+    change(&mut c, KeyRequest::RestoreDefaults);
+    change(&mut c, clear());
+    let (said, left) = (told(&c), std::fs::read(&path).expect("the key map"));
+    set_read_only(false);
+    assert_eq!(said, [read_only], "once, not for every key");
+    assert_eq!(left, saved, "the file is as it was");
+
+    change(&mut c, KeyRequest::RestoreDefaults);
+    assert_eq!(told(&c).len(), 1, "nothing to say of a key that was saved");
+    set_read_only(true);
+    change(&mut c, clear());
+    let said = told(&c);
+    set_read_only(false);
+    assert_eq!(said, [read_only; 2], "and told again when it fails again");
+
+    change(&mut c, KeyRequest::RestoreDefaults);
+    std::fs::remove_dir_all(&state).expect("the settings folder goes");
+    change(&mut c, clear());
+    assert_eq!(
+        told(&c)[2..],
+        ["Your keys can't be saved: the key map dereth-horizon.keymap can't be written."]
+    );
+    c.finish();
+    let _ = std::fs::remove_dir_all(&state);
+}

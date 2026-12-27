@@ -314,9 +314,7 @@ impl HorizonKeys {
 
     fn save(&mut self, input: &mut InputShell) {
         self.stale = true;
-        if let Err(e) = input.save_active_keymap() {
-            tracing::warn!("the keymap was not saved: {e}");
-        }
+        input.save_active_keymap();
     }
 
     /// The page shows the key map as another interface may have left it: build its rows again.

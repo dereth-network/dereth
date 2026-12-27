@@ -1372,6 +1372,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "keymap.storage.a-key-map-that-cannot-be-written-is-told-once-by-its-name",
+        says: "A key changed on Horizon's key page while its key map is read-only, or cannot be \
+               written for another reason, works until the client closes, and the chat says that \
+               the keys cannot be saved and names the key map: once, not for every key, and again \
+               only when it fails after a save that worked.",
+        since: THIS_CLIENT,
+        divergence: "CD-022",
+        evidence: Evidence::Private("AC-EVID-KEYMAP-UNSAVED-TOLD"),
+        station: "dereth-client-shell::lib::front_end::horizon_switch_tests::a_horizon_key_that_cannot_be_saved_is_told_once_by_the_name_of_its_key_map",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "keymap.storage.saved-maps-remain-specific-to-their-interface",
         says: "Loading, saving and restoring key maps addresses the intended interface even while the other interface is active; saved clears survive returning and reloading.",
         since: THIS_CLIENT,

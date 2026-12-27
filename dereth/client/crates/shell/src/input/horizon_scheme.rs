@@ -491,37 +491,30 @@ impl InputShell {
         self.horizon_active
     }
 
-    /// Write the key map in use to its file: the Horizon interface's to its own while it is in use,
-    /// the modern one's otherwise.
-    ///
-    /// # Errors
-    /// [`dereth_input::InputError::Io`] if the file cannot be written.
-    pub fn save_active_keymap(&mut self) -> Result<bool, dereth_input::InputError> {
-        if !self.horizon_active {
-            return self.save_keymap();
-        }
-        self.save_horizon_keymap()
-    }
-
-    /// Write the Horizon interface's key map to its file, when it has been read and the client keeps
-    /// files, first dropping from the map in use the keys freed where the layout leaves them free
-    /// ([`drop_needless_frees`]).
-    ///
-    /// # Errors
-    /// [`dereth_input::InputError::Io`] if the file cannot be written.
-    pub fn save_horizon_keymap(&mut self) -> Result<bool, dereth_input::InputError> {
-        let Some(horizon) = self.horizon.as_ref() else {
-            return Ok(false);
-        };
+    /// The Horizon interface's key map as its file is to hold it, once it has been read: the keys
+    /// freed where the layout leaves them free are dropped first ([`drop_needless_frees`]).
+    pub(super) fn horizon_keymap_to_save(&mut self) -> Option<&HorizonKeymap> {
+        let horizon = self.horizon.as_ref()?;
         // A key freed in a map the layout leaves it free in would hide the maps under it.
         if self.horizon_active {
             drop_needless_frees(&mut self.manager.keymap, &horizon.defaults);
         }
-        let horizon = self.horizon_keymap();
-        let Some(path) = horizon.path.clone() else {
+        Some(self.horizon_keymap())
+    }
+
+    /// Write the Horizon interface's key map to its file, when it has been read and the client keeps
+    /// files.
+    ///
+    /// # Errors
+    /// [`dereth_input::InputError::Io`] if the file cannot be written.
+    pub fn save_horizon_keymap(&mut self) -> Result<bool, dereth_input::InputError> {
+        let Some(horizon) = self.horizon_keymap_to_save() else {
             return Ok(false);
         };
-        dereth_client_runtime::platform::files::write(&path, horizon.map.to_keymap_text())?;
+        let Some(path) = &horizon.path else {
+            return Ok(false);
+        };
+        dereth_client_runtime::platform::files::write(path, horizon.map.to_keymap_text())?;
         Ok(true)
     }
 

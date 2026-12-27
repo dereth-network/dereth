@@ -36,6 +36,7 @@ const CTRL: Key = Key::new(0x11, 0x1D);
 const F5: Key = Key::new(0x74, 0x3F);
 const ESCAPE: Key = Key::new(0x1B, 0x01);
 const F6: Key = Key::new(0x75, 0x40);
+const F7: Key = Key::new(0x76, 0x41);
 const F9: Key = Key::new(0x78, 0x43);
 const SPACE: Key = Key::new(0x20, 0x39);
 const ONE: Key = Key::new(0x31, 0x02);
@@ -424,6 +425,16 @@ impl Client {
     fn run(&mut self, plugin: &str, verb: &str) {
         self.host().run_command(plugin, verb).expect("claimed");
         self.frames(3);
+    }
+
+    /// What the chat has said of keys that could not be saved, oldest first.
+    fn told_of_unsaved_keys(&self) -> Vec<String> {
+        self.shell
+            .classic
+            .history()
+            .map(|l| l.body.clone())
+            .filter(|body| body.starts_with("Your keys can't be saved"))
+            .collect()
     }
 
     /// The keys on `action` in the key map in use.
@@ -4222,6 +4233,72 @@ fn under_every_interface_a_key_the_player_presses_in_the_hosts_prompt_goes_where
             c.console("test.binds")[before..],
             ["cancelled"],
             "{interface:?}: Esc cancelled the prompt"
+        );
+    }
+    c.finish();
+}
+
+/// Under every interface a key a plugin gives goes into the file of that interface's own key map.
+/// While the file is read-only the chat says once that the keys cannot be saved, naming it,
+/// however many keys follow, and the file is left as it is.
+/// Behaviour: plugins.bindings.a-key-a-plugin-gives-is-saved-in-the-shown-interfaces-key-map-or-the-player-is-told-once
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail and classic interface data"
+)]
+fn a_key_a_plugin_gives_is_saved_in_the_shown_interfaces_key_map_or_the_player_is_told_once() {
+    let mut c = Client::new("unsaved");
+    c.install(plugin_host(vec![package_at_0_10("test.binds", BINDS)]));
+    c.frames(3);
+    std::fs::create_dir_all(&c.state).expect("the settings folder");
+    for (interface, file) in [
+        (
+            Interface::Horizon,
+            crate::input::horizon_scheme::HORIZON_KEYMAP_FILE,
+        ),
+        (Interface::Classic, crate::input::CLASSIC_KEYMAP_FILE),
+        (Interface::Modern, crate::input::DEFAULT_KEYMAP_FILE),
+    ] {
+        c.choose(interface);
+        let path = c.state.join(file);
+        std::fs::write(&path, "left as it is").expect("a key map file");
+        let writable = std::fs::metadata(&path).expect("its flags").permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&path, read_only).expect("made read-only");
+        let before = c.told_of_unsaved_keys().len();
+        c.run("test.binds", "keys");
+        c.press(F6);
+        c.frames(3);
+        c.run("test.binds", "cmdkey");
+        c.press(F9);
+        c.frames(3);
+        let told = c.told_of_unsaved_keys()[before..].to_vec();
+        let left = std::fs::read_to_string(&path).expect("the file");
+        std::fs::set_permissions(&path, writable).expect("made writable");
+        assert_eq!(
+            told,
+            [format!(
+                "Your keys can't be saved: the key map {file} is read-only."
+            )],
+            "{interface:?}"
+        );
+        assert_eq!(left, "left as it is", "{interface:?}");
+
+        c.run("test.binds", "cmdkey");
+        c.press(F7);
+        c.frames(3);
+        let input = c.shell.shared.input.as_ref().expect("the input");
+        assert!(
+            std::fs::read_to_string(&path).expect("the file")
+                == input.manager.keymap.to_keymap_text(),
+            "{interface:?}: {file} holds the keys in use"
+        );
+        assert_eq!(
+            c.told_of_unsaved_keys().len(),
+            before + 1,
+            "{interface:?}: nothing to say of a key that was saved"
         );
     }
     c.finish();

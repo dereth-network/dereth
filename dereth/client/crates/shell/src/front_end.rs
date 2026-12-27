@@ -1629,6 +1629,14 @@ impl<H: Host> ClientShell<H> {
         consumed
     }
 
+    /// Say in the chat that a key the player or a plugin changed could not be saved, once.
+    fn tell_of_unsaved_keys(&mut self, cx: &mut Cx<'_, H>) {
+        let input = self.shared.input.as_mut();
+        if let Some(text) = input.and_then(crate::input::InputShell::take_unsaved_keys_notice) {
+            cx.add_scroll_line(&text, dereth_client_model::chat::text_type::SYSTEM);
+        }
+    }
+
     /// The Horizon interface's share of the input manager's actions this frame: its own keys and the
     /// mouse actions over the world; the rest go on to the game. Then where the objects whose names
     /// it shows are on screen, for its frame.
@@ -2786,6 +2794,7 @@ impl<H: Host> Shell for ClientShell<H> {
         // The player's picks for the plugins, and their keys, whatever the interface.
         plugins::tell_world_picks(cx);
         self.serve_plugin_keys(cx);
+        self.tell_of_unsaved_keys(cx);
         match self.shown_interface() {
             Interface::Modern | Interface::Fixed => self.compose_plugins_modern(cx),
             Interface::Classic => self.compose_plugins_classic(cx),
