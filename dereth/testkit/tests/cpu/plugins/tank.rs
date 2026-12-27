@@ -462,6 +462,21 @@ fn the_tank_force_buffs_every_buff_once_held_by_a_pause_and_ended_by_a_cancel() 
     );
 }
 
+#[test]
+fn a_tank_told_no_buff_spells_keeps_its_default_buffs() {
+    let (mut run, _) = tank(vec![wand()]);
+    run.casts_land(true);
+    run.type_line("/tank set EnableNav false");
+    run.type_line("/tank set BuffSpells none");
+    run.type_line("/tank start");
+    run.advance(8.0);
+    assert!(
+        run.sent().iter().any(|s| s.starts_with("cast ")),
+        "{:#?}",
+        run.console(TANK)
+    );
+}
+
 /// A loot profile's keep-up-to rule: the Tank takes the rule's items from a corpse until the pack
 /// holds the rule's count, counting what it held before, and leaves the rest.
 fn the_tank_keeps_a_keep_up_to_rules_items_until_the_pack_holds_its_count() {
