@@ -476,6 +476,20 @@ impl ChatLog {
     }
 }
 
+/// Whether the line begins with a reply command and its space (`/r `, `/reply `, `/mr `, ...),
+/// which the game turns into a tell naming who is replied to.
+fn begins_a_reply(text: &str) -> bool {
+    let text = text.trim_start();
+    text.strip_prefix('/')
+        .or_else(|| text.strip_prefix('@'))
+        .and_then(|rest| rest.split_once(' '))
+        .is_some_and(|(word, _)| {
+            ["r", "rp", "reply", "mr", "pr"]
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case(word))
+        })
+}
+
 /// What the log window asked, as the game's requests and this interface's settings.
 fn carry_out(asked: Vec<ChatEvent>, out: &mut Outcome) {
     let value = |v: Option<(f32, f32)>| v.map_or_else(String::new, |(x, y)| format!("{x},{y}"));
@@ -486,14 +500,17 @@ fn carry_out(asked: Vec<ChatEvent>, out: &mut Outcome) {
     };
     for event in asked {
         match event {
-            ChatEvent::Entry { text, act } => out.requests.push(entry(
-                text,
-                match act {
+            ChatEvent::Entry { text, act } => {
+                let action = match act {
+                    // A reply typed is filled in with the name: a tell by name reaches someone
+                    // anywhere, where a reply sent as it is reaches only someone near.
+                    EntryAct::Draft if begins_a_reply(&text) => EntryAction::ExpandAlias,
                     EntryAct::Draft => EntryAction::Draft,
                     EntryAct::Previous => EntryAction::Previous,
                     EntryAct::Next => EntryAction::Next,
-                },
-            )),
+                };
+                out.requests.push(entry(text, action));
+            }
             ChatEvent::Focus(focus) => out.requests.push(UiRequest::SetTalkFocus { focus }),
             ChatEvent::Say(text) => out.requests.push(UiRequest::ChatLine {
                 text,

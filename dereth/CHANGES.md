@@ -14,6 +14,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Horizon: typing /r or /reply fills in who you are replying to, so the reply reaches them wherever they are.
+
 ## 0.5.10 (2026-12-24)
 
 - AC1999: fixed attributes, health, stamina and mana showing too high.
