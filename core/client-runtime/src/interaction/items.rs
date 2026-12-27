@@ -2,6 +2,22 @@
 
 use super::*;
 
+/// Whether the player may have a shortcut to `item` at all: not to a thing fixed in place or a
+/// creature, unless it is a player, and not to something that is still the shopkeeper's.
+///
+/// The player's own main pack is the player, who is a creature, and may be on the bar.
+fn shortcut_eligible(item: ObjectId, game: &dereth_client_model::World) -> bool {
+    let Some(w) = game.weenie(item) else {
+        return false;
+    };
+    let stuck = w.pwd.bitfield & dereth_rules::weenie::bitfield::STUCK != 0;
+    if (stuck || w.is_creature()) && !w.is_player() {
+        return false;
+    }
+    let container = w.pwd.container_id.filter(|c| c.0 != 0);
+    container.is_none() || container != game.vendor_id()
+}
+
 impl Interaction {
     /// **The inbound half of the inventory loop.**
     ///
@@ -176,8 +192,7 @@ impl Interaction {
     /// Create a shortcut to `item`, as a drag or the make-shortcut key asks: `(item, slot,
     /// from a drag = true, quiet = false)`. The any-slot arm is the make-shortcut key's.
     ///
-    /// The gates in the client's own order; see the `DropTarget::ShortcutSlot` arm for the one
-    /// piece of the shortcut-eligibility check this build declines to guess at.
+    /// The gates in the client's own order, [`shortcut_eligible`] first.
     ///
     /// `slot` is `None` for "any slot", the make-shortcut key's call. That arm sweeps the bar
     /// first: an object that already has a shortcut is refused with *"There is already a
@@ -210,16 +225,11 @@ impl Interaction {
             });
             false
         };
-        // The shortcut-eligibility check's third test: a non-zero container id equal to the
-        // vendor's id —
-        // you cannot make a shortcut to something that is still the shopkeeper's.
-        if let Some(v) = game.vendor_id() {
-            if v.0 != 0 && game.weenie(item).and_then(|w| w.pwd.container_id) == Some(v) {
-                return refuse(
-                    out,
-                    format!("You cannot make a shortcut to the {}", name(game)),
-                );
-            }
+        if !shortcut_eligible(item, game) {
+            return refuse(
+                out,
+                format!("You cannot make a shortcut to the {}", name(game)),
+            );
         }
         // If the item is not the player's and this call came from a drag, pick it up first.
         if !game.is_owned_by_player(item)

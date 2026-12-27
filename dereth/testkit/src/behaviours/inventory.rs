@@ -2915,6 +2915,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "shortcut.bar.a-thing-fixed-in-place-and-a-creature-get-no-shortcut",
+        says: "Asking for a shortcut to a thing fixed in place, a creature or the shopkeeper's own \
+               goods, by the key or by a drop on a tile, says that one cannot be made and asks \
+               the shard for nothing. A player passes that check: the main pack, which is the \
+               player, goes on the bar, and another player is refused as something that cannot be \
+               picked up.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SHORTCUT-ELIGIBLE"),
+        station: "dereth-client-runtime::lib::interaction::tests::a_thing_fixed_in_place_and_a_creature_get_no_shortcut",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "shortcut.bar.a-tile-is-redrawn-when-anything-it-draws-about-its-item-changes",
         says: "A tile on the shortcut bar is redrawn whenever anything it draws about the thing \
                in it changes -- how many there are, the mark over its picture, its name -- each \

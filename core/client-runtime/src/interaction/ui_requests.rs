@@ -1862,12 +1862,8 @@ feedback,channel: 0x1A, text},
             // (place in backpack `(item, false)`, and a refusal there ends it); and then
             // the shortcut removal `(item, true)` so that one object never occupies two slots.
             //
-            // The first two eligibility tests combine an unresolved
-            // per-object predicate with description bit 4 and item-type bit `0x10`. Those
-            // tests are not implemented here, so this path is more permissive for a
-            // creature or `0x10`-typed object. The third test, whether the object belongs
-            // to the open vendor, is implemented from `vendor_id`. The omitted tests can
-            // allow extra drops; their unresolved meaning must not be mistaken for parity.
+            // The eligibility check refuses what is fixed in place, a creature (a player aside),
+            // and what still belongs to the open vendor.
             DropTarget::ShortcutSlot(n) => {
                 let Ok(slot) = usize::try_from(n) else {
                     self.stats.requests_refused += 1;
