@@ -718,6 +718,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "rendering.lighting.a-room-taken-in-on-a-step-is-lit-by-its-own-lights-on-that-frame",
+        says: "A step into a dungeon room that sees rooms the one before did not lights those rooms \
+               by their own fixed lights on the frame that first draws them: the rooms come in \
+               first and the lights are gathered after, as for a player who was there all along.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-LIGHTS-AFTER-ROOMS"),
+        station: "dereth-client::gpu::world::dungeon_rooms_held::a_step_between_rooms_lights_the_rooms_it_takes_in",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "rendering.lighting.a-rooms-lights-come-only-from-interior-cells",
         says: "The rooms whose lights reach the player's room are interior rooms only: an entry of \
                its visible list numbered as an outdoor cell, or zero, brings in nothing, not the \

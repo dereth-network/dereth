@@ -1395,11 +1395,22 @@ impl SceneDraw {
         &self,
         land: &dereth_world_data::land_source::DatLandSource,
     ) -> (u64, u64, usize) {
-        let builds = self
-            .blocks
+        (land.held_serial(), self.rooms_drawn(), self.blocks.len())
+    }
+
+    /// The rooms the blocks draw, as one number: another once a block is built, or a room is put
+    /// in or taken out.
+    pub(super) fn rooms_drawn(&self) -> u64 {
+        self.blocks
             .values()
-            .fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(b.cells_serial));
-        (land.held_serial(), builds, self.blocks.len())
+            .fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(b.cells_serial))
+    }
+
+    /// Whether [`Self::hold_the_rooms_held`] has rooms to put in or take out on this frame yet.
+    pub(super) fn rooms_to_change(&self, ws: &WorldState) -> bool {
+        ws.character
+            .as_ref()
+            .is_some_and(|c| self.rooms_checked != Some(self.rooms_check_key(c.land())))
     }
 
     /// Rooms `rooms` of block `k` made on the frame, as a bake of the block would make them, its

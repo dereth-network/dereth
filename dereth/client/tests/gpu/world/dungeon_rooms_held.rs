@@ -3,9 +3,9 @@
 //! drawn and no pixel, and spare the step's frame the making; and a room taken in on a step brings
 //! its furniture's bodies, which go with it when it is let go. A long walk through Holtburg's
 //! dungeon and back draws the furniture of every room it takes in, those made again on the way
-//! back included.
-//! Fixture: the retail dats' Drudge Hideout (landblock 0x019E) and Holtburg's dungeon (0x01F6), and
-//! a hardware device.
+//! back included. A step in the training academy lights the rooms it takes in by their own lights.
+//! Fixture: the retail dats' Drudge Hideout (landblock 0x019E), Holtburg's dungeon (0x01F6) and
+//! the training academy (0x8602), and a hardware device.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -432,6 +432,100 @@ fn rooms_taken_in_draw_their_furniture_after_a_long_trip_and_back() {
             "made ahead {ahead}: furniture not drawn as it stands, (step, room, bytes drawn, bytes \
              at its levels, picture held): {:x?}",
             &not_drawn[..not_drawn.len().min(12)]
+        );
+    }
+}
+
+/// Behaviour: rendering.lighting.a-room-taken-in-on-a-step-is-lit-by-its-own-lights-on-that-frame
+///
+/// Two steps in the training academy, each into a room that sees rooms the one before does not:
+/// after one frame the fixed lights kept are those of a player who was put down in the new room
+/// with the block's rooms all held, and every room the step took in is lit as it is for them.
+#[test]
+fn a_step_between_rooms_lights_the_rooms_it_takes_in() {
+    let _gpu = crate::common::gpu_lock();
+    let store = store();
+    let decoded = dereth_world_data::env_cells::EnvCellLoader::new().load_block(&store, 0x8602);
+    let seen = |id: u32| -> BTreeSet<u32> {
+        let room = decoded.iter().find(|d| d.id.0 == id).expect("the room");
+        room.cell
+            .visible_cells
+            .iter()
+            .map(|c| 0x8602_0000 | u32::from(*c))
+            .chain([id])
+            .collect()
+    };
+    // The fixed lights and the rooms' light after a walk of `path`, a frame after its last step.
+    let walk = |path: &[u32], whole: bool, rooms: &BTreeSet<u32>| {
+        let mut gpu = crate::common::test_gpu(320, 240);
+        let cfg = SceneConfig {
+            landblock: 0x8602,
+            start_cell: Some(CellId(path[0])),
+            particles: false,
+            whole_blocks_held: whole,
+            ..SceneConfig::default()
+        };
+        let mut scene = WorldScene::load(&store, &mut gpu, cfg).expect("the scene loads");
+        let region = dereth_world_data::landblock::load_region(&store).expect("the region");
+        scene
+            .attach_character(&store, &region, &mut gpu)
+            .expect("the body is created");
+        let mut stream = ObjectStream::new();
+        let mut t = 1000.0;
+        for (i, cell) in path.iter().enumerate() {
+            let at = Position::new(
+                CellId(*cell),
+                Frame::new(middle(&decoded, CellId(*cell)), Quat::IDENTITY),
+            );
+            let body = scene.character.as_mut().expect("a body");
+            body.set_position_simple(at);
+            let last = i + 1 == path.len();
+            for _ in 0..if last { 1 } else { FRAMES_A_STEP } {
+                frame(&store, &mut gpu, &mut scene, &mut stream, &mut t);
+            }
+        }
+        let at = scene.character.as_ref().expect("a body").position().cell.0;
+        assert_eq!(Some(&at), path.last(), "the body stands in the last room");
+        let lights: BTreeSet<(u32, [u32; 3])> = scene
+            .light_pools()
+            .statics
+            .iter()
+            .map(|l| {
+                let o = l.info.offset.origin;
+                (l.cell_id.0, [o.x.to_bits(), o.y.to_bits(), o.z.to_bits()])
+            })
+            .collect();
+        let lit: Vec<(u32, Vec<[u8; 3]>)> = rooms
+            .iter()
+            .map(|c| {
+                let v = scene.env_cell_burned_vertices(CellId(*c));
+                (*c, v.into_iter().map(|v| v.2).collect())
+            })
+            .collect();
+        (lights, lit)
+    };
+    for (from, to) in [(0x8602_018F, 0x8602_02D5), (0x8602_02BC, 0x8602_031D)] {
+        let taken_in: BTreeSet<u32> = seen(to).difference(&seen(from)).copied().collect();
+        let (lights, lit) = walk(&[from, to], false, &taken_in);
+        let (lights_there, lit_there) = walk(&[to], true, &taken_in);
+        assert!(lights_there.len() > 10, "{to:08X} is a room of many lights");
+        assert_eq!(lights, lights_there, "{from:08X} -> {to:08X}: the lights");
+        let dark: Vec<String> = lit
+            .iter()
+            .zip(&lit_there)
+            .filter(|(a, b)| a != b)
+            .map(|((c, _), _)| format!("{c:08X}"))
+            .collect();
+        assert!(
+            lit_there
+                .iter()
+                .any(|(_, v)| v.iter().any(|c| *c != [0, 0, 0])),
+            "{to:08X}: a room taken in is lit"
+        );
+        assert!(
+            dark.is_empty(),
+            "{from:08X} -> {to:08X}: of {} rooms taken in, lit otherwise: {dark:?}",
+            lit.len()
         );
     }
 }

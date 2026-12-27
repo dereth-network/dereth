@@ -824,7 +824,9 @@ impl SceneDraw {
     /// * On a cell change, clear the static-light count and rebuild the static pool from those
     ///   cells' light records whose `state & 1` is set, ranked by distance from the player's cell's
     ///   own position, not the player's ([`cell_light_origin`]). The current degrade level sets
-    ///   the static and dynamic pool caps.
+    ///   the static and dynamic pool caps. The cells the change takes in come first, so where
+    ///   [`Self::stream`] has them to put in yet, it rebuilds the pool after them
+    ///   ([`Self::update_static_lights`]).
     /// * On every frame, clear the dynamic-light count, add the viewer light, then add every
     ///   non-static light record of those cells. A light belongs to a cell
     ///   only after light registration, so an object standing in a land cell, or held after
@@ -836,47 +838,13 @@ impl SceneDraw {
             return;
         }
         let (cell, player) = self.player_origin(ws);
-        let keys: Vec<(i32, i32)> = self.blocks.keys().copied().collect();
-        let key = (cell, keys);
+        let key = self.static_pool_key_now(cell);
         if self.static_pool_key.as_ref() != Some(&key) {
-            let level = self.degrade.governor.level();
-            self.light_pools.max_static = level.max_static_lights;
-            self.light_pools.max_dynamic = level.max_dynamic_lights;
-            self.light_pools.clear_statics();
-            self.light_cells = self.light_cells(ws, cell);
-            let rank_from = self.static_light_origin(ws, cell, &player);
-            let seen = |c: CellId| self.light_cells.as_ref().is_none_or(|s| s.contains(&c.0));
-            for block in self.blocks.values() {
-                for l in block
-                    .cell_lights
-                    .iter()
-                    .filter(|l| l.is_static && seen(l.cell))
-                {
-                    // The offset from the player block to the light cell, plus `frame.origin`,
-                    // gives the object's frame in the player's space, which
-                    // in this build is render space -- the block origin folded in.
-                    let frame = Frame::new(
-                        Vec3::new(
-                            l.frame.origin.x + block.origin.0,
-                            l.frame.origin.y + block.origin.1,
-                            l.frame.origin.z,
-                        ),
-                        l.frame.rotation,
-                    );
-                    // A converted world's dungeon lights what stands in it by its own falloff.
-                    if self.ac2.dungeon_at(l.cell.0).is_some() {
-                        self.light_pools
-                            .add_dungeon_static_from(&l.info, l.cell, &frame, rank_from);
-                    } else {
-                        self.light_pools
-                            .add_static_from(&l.info, l.cell, &frame, rank_from);
-                    }
-                }
+            if self.rooms_to_change(ws) {
+                self.light_cells = self.light_cells(ws, cell);
+            } else {
+                self.fill_static_pool(ws, &player, key);
             }
-            // A body whose cell the land source does not hold yet sees no table: try again on
-            // the next frame rather than keep every cell's lights until the next cell change.
-            let settled = self.light_cells.is_some() || ws.character.is_none();
-            self.static_pool_key = settled.then_some(key);
         }
         self.light_pools.clear_dynamics();
         let has_player = ws.character.is_some();
@@ -960,6 +928,89 @@ impl SceneDraw {
                 }
             }
         }
+        self.burn_rooms();
+    }
+
+    /// The static pool and the env-cell burn-in once the frame's rooms are put in: nothing where
+    /// neither the player's cell nor what is drawn has changed since the pool was built.
+    pub(super) fn update_static_lights(&mut self, ws: &WorldState) {
+        if !self.cfg.object_lighting {
+            return;
+        }
+        let (cell, player) = self.player_origin(ws);
+        let key = self.static_pool_key_now(cell);
+        if self.static_pool_key.as_ref() != Some(&key) {
+            self.fill_static_pool(ws, &player, key);
+            self.burn_rooms();
+        }
+    }
+
+    /// What the static pool would be built for now.
+    fn static_pool_key_now(&self, cell: u32) -> StaticPoolKey {
+        (
+            cell,
+            self.blocks.keys().copied().collect(),
+            self.rooms_drawn(),
+        )
+    }
+
+    /// Rebuild the static pool for `key`, from the light records of the rooms drawn.
+    fn fill_static_pool(&mut self, ws: &WorldState, player: &Frame, key: StaticPoolKey) {
+        let cell = key.0;
+        // Lights that come in while the player stays in one cell.
+        let before = (self.static_pool_key.as_ref().is_some_and(|k| k.0 == cell))
+            .then(|| self.light_pools.statics.clone());
+        let level = self.degrade.governor.level();
+        self.light_pools.max_static = level.max_static_lights;
+        self.light_pools.max_dynamic = level.max_dynamic_lights;
+        self.light_pools.clear_statics();
+        self.light_cells = self.light_cells(ws, cell);
+        let rank_from = self.static_light_origin(ws, cell, player);
+        let seen = |c: CellId| self.light_cells.as_ref().is_none_or(|s| s.contains(&c.0));
+        for block in self.blocks.values() {
+            for l in block
+                .cell_lights
+                .iter()
+                .filter(|l| l.is_static && seen(l.cell))
+            {
+                // The offset from the player block to the light cell, plus `frame.origin`,
+                // gives the object's frame in the player's space, which
+                // in this build is render space -- the block origin folded in.
+                let frame = Frame::new(
+                    Vec3::new(
+                        l.frame.origin.x + block.origin.0,
+                        l.frame.origin.y + block.origin.1,
+                        l.frame.origin.z,
+                    ),
+                    l.frame.rotation,
+                );
+                // A converted world's dungeon lights what stands in it by its own falloff.
+                if self.ac2.dungeon_at(l.cell.0).is_some() {
+                    self.light_pools
+                        .add_dungeon_static_from(&l.info, l.cell, &frame, rank_from);
+                } else {
+                    self.light_pools
+                        .add_static_from(&l.info, l.cell, &frame, rank_from);
+                }
+            }
+        }
+        // A body whose cell the land source does not hold yet sees no table: try again on
+        // the next frame rather than keep every cell's lights until the next cell change.
+        let settled = self.light_cells.is_some() || ws.character.is_none();
+        self.static_pool_key = settled.then_some(key);
+        // The rooms burned from the lights as they were are burned again: their number alone
+        // would not tell, and the game has every room there before it burns one.
+        if let Some(before) = before.filter(|b| *b != self.light_pools.statics) {
+            for room in self.blocks.values_mut().flat_map(|b| &mut b.env_cells) {
+                if room.burned_count == Some(before.len()) {
+                    room.burned_count = None;
+                }
+            }
+        }
+    }
+
+    /// Burn the static pool into the rooms not burned at its present number of lights.
+    fn burn_rooms(&mut self) {
         let count = self.light_pools.statics.len();
         let pools = &self.light_pools;
         for block in self.blocks.values_mut() {

@@ -782,6 +782,8 @@ impl SceneDraw {
             self.count_rooms_let_go(released);
             self.hold_the_rooms_held(ws, store, gpu)
         });
+        // The step's rooms are in: the lights they brought, on the frame that first draws them.
+        self.update_static_lights(ws);
         // The world drawn again for a detail change is built once nothing is left queued.
         if self.kept_levels_settling && self.pending.is_empty() {
             self.kept_levels_settling = false;

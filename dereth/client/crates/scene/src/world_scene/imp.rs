@@ -761,6 +761,10 @@ struct EnvCellDraw {
     remaster: remaster_bridge::RoomRecord,
 }
 
+/// What a static pool is built for: the player's cell, the resident blocks, and the rooms they
+/// draw ([`BlockDraw::cells_serial`]).
+type StaticPoolKey = (u32, Vec<(i32, i32)>, u64);
+
 /// A cell's baked statics as cell drawing offers them: part by part.
 ///
 /// The client keeps an object's parts, not its triangles, in every cell the object is
@@ -1462,11 +1466,11 @@ pub struct SceneDraw {
     /// The floor under the world's ambient light, `0xRRGGBB`; 0 for none. See
     /// [`Self::set_ambient_floor`].
     ambient_floor: u32,
-    /// What the static pool was last built for: the player's cell id and the resident block
-    /// set. Retail rebuilds on the cell change alone; this build's blocks can arrive after
-    /// the cell did, so a new resident block is a rebuild too (a superset of retail's
-    /// rebuilds).
-    static_pool_key: Option<(u32, Vec<(i32, i32)>)>,
+    /// What the static pool was last built for ([`Self::static_pool_key_now`]). Retail rebuilds
+    /// on the cell change alone, once the cells it takes in are there; this build's blocks and
+    /// rooms can arrive after the cell did, so a change of those drawn is a rebuild too (a
+    /// superset of retail's rebuilds).
+    static_pool_key: Option<StaticPoolKey>,
     /// The cells whose light records the two pools take, as the client's visible-cell table
     /// holds them for the player's cell ([`Self::light_cells`]); `None` takes every cell's.
     /// Built with the static pool.

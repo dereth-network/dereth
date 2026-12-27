@@ -37,6 +37,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Older worlds no longer show nether protection on armor before Void Magic exists.
 - Fixed walking through some walls and objects after changing characters.
 - Fixed standing on the side of round rocks and bushes, and walking into some large rocks.
+- Fixed some dungeon rooms staying dark as they came into view.
 - Classic: the Field of View slider now works.
 - Classic: taking a pack out of a chest now shows the chest's own items again.
 - Ultrawide screens now show more to the sides, instead of less above and below.
