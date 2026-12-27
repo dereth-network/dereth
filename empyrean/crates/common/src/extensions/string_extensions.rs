@@ -13,20 +13,12 @@ pub fn starts_with_vowel(s: &str) -> bool {
 }
 
 // ACE: StringExtensions.Pluralize
-/// The English plural for objects without a `PluralName`.
+/// The plural for objects without a `PluralName`.
 #[must_use]
 pub fn pluralize(name: &str) -> String {
-    if name.ends_with("us") {
-        // This should be i but pcap shows "You have killed 4 Sarcophaguss! Your task is complete!"
-        name.to_owned() + "s"
-    } else if name.ends_with("ch")
-        || name.ends_with('s')
-        || name.ends_with("sh")
-        || name.ends_with('x')
-        || name.ends_with('z')
-    {
-        name.to_owned() + "es"
-    } else if name.ends_with("th") {
+    // DIVERGE (V-plurals-add-an-s): retail added a bare "s" whatever the name ended in ("You have
+    // killed 4 Sarcophaguss!", "Phalanxs", "Exarchs"). ACE adds "es" after ch, s, sh, x and z.
+    if name.ends_with("th") {
         name.to_owned()
     } else {
         name.to_owned() + "s"

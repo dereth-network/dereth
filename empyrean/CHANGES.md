@@ -28,8 +28,9 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed two levers missing from the Virindi Edifice.
 - Fixed dungeon doors that opened out of your sight still blocking the way.
 - Fixed large experience rewards coming out a few points off.
-- Fixed people paying twice when used again while their question was open.
+- Fixed NPCs paying twice when used again while their question was open.
 - Yes/no questions now close after 10 seconds, as on retail.
+- Plural names of items and kills now read as on retail.
 
 ## 0.6.3 (2026-12-24)
 

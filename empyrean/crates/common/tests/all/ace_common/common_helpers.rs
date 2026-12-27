@@ -381,10 +381,34 @@ fn double_and_float_extensions_match_ace() {
     );
 }
 
+/// Divergence: V-plurals-add-an-s
+/// A name with no plural of its own gets an "s", whatever it ends in.
+#[test]
+fn a_plural_adds_an_s_whatever_the_name_ends_in() {
+    for (name, plural) in [
+        ("Ancient Skull and Bones", "Ancient Skull and Boness"),
+        ("Antiquated Compass", "Antiquated Compasss"),
+        ("Sarcophagus", "Sarcophaguss"),
+        ("Orders for Zrikux", "Orders for Zrikuxs"),
+        ("Magma Golem Exarch", "Magma Golem Exarchs"),
+        ("Snow Lily", "Snow Lilys"),
+        ("Pyreal", "Pyreals"),
+        ("Blood Shreth", "Blood Shreth"),
+    ] {
+        assert_eq!(string_extensions::pluralize(name), plural);
+    }
+}
+
 #[test]
 fn string_extensions_match_ace() {
+    // V-plurals-add-an-s: where ACE adds "es", ours adds "s".
     for r in rows("plural") {
-        assert_eq!(string_extensions::pluralize(r[1]), r[2]);
+        let expected = if r[2] == format!("{}es", r[1]) {
+            format!("{}s", r[1])
+        } else {
+            r[2].to_owned()
+        };
+        assert_eq!(string_extensions::pluralize(r[1]), expected);
     }
     for r in rows("vowel") {
         assert_eq!(

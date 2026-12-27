@@ -5762,6 +5762,13 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-testkit::all::federation::conformance::empyrean_passes_every_world_check`",
     },
     Divergence {
+        id: "V-plurals-add-an-s",
+        kind: "retail",
+        headline: "An item or creature with no plural name of its own is counted with an `s` added, \
+                   whatever its name ends in: `Boness`, `Phalanxs`, `Exarchs`.",
+        tests: "`empyrean-common::all::ace_common::common_helpers::a_plural_adds_an_s_whatever_the_name_ends_in`",
+    },
+    Divergence {
         id: "V-rewards-to-the-last-point",
         kind: "retail",
         headline: "Experience and luminance are paid to the last point however large the reward, and \
