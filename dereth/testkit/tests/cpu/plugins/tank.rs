@@ -462,6 +462,34 @@ fn the_tank_force_buffs_every_buff_once_held_by_a_pause_and_ended_by_a_cancel() 
     );
 }
 
+#[test]
+fn a_tank_keeps_its_wand_in_hand_from_one_buff_to_the_next() {
+    let mut objects = armed();
+    objects.push(wand());
+    let (mut run, _) = tank(objects);
+    run.casts_land(true);
+    run.type_line("/tank set EnableNav false");
+    run.type_line("/tank set CombatStyle 1h");
+    // Every buff stays due, so the buffing outlasts the look at what is in hand.
+    run.type_line("/tank set RebuffTimeRemainingSeconds 100000");
+    run.type_line("/tank start");
+    run.advance(20.0);
+    let sent = run.sent();
+    let first = sent.iter().position(|s| s.starts_with("cast "));
+    let last = sent.iter().rposition(|s| s.starts_with("cast "));
+    let (Some(first), Some(last)) = (first, last) else {
+        panic!("no buffs cast: {sent:?}");
+    };
+    assert!(last > first, "{sent:?}");
+    assert!(
+        !sent[first..last]
+            .iter()
+            .any(|s| s.starts_with("wield 0x800000d0")),
+        "the sword came back between buffs: {:#?}",
+        run.console(TANK)
+    );
+}
+
 /// A loot profile's keep-up-to rule: the Tank takes the rule's items from a corpse until the pack
 /// holds the rule's count, counting what it held before, and leaves the rest.
 fn the_tank_keeps_a_keep_up_to_rules_items_until_the_pack_holds_its_count() {

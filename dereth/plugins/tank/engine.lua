@@ -5986,17 +5986,6 @@ local function tick()
 		E.rearm_at = nil
 		if gear.style() ~= "auto" then E.arm() return end
 	end
-	-- Something else in hand between fights (a caster a recall took up, say): back to the
-	-- style's own weapon before the next monster, not in the middle of it.
-	if allowed and not nearby and gear.style() ~= "auto" and E.can("combat")
-		and (E.rearm_check or 0) <= os.clock() then
-		E.rearm_check = os.clock() + 5
-		local held = wielded_weapon()
-		if not held or not gear.matches(held, gear.style()) then
-			E.arm()
-			return
-		end
-	end
 	-- A hunter using a weapon can continue the patrol while mana returns for a
 	-- routine buff. Keep enough stamina to fight. Casters need both before moving.
 	local moving = S.get("EnableNav") and E.route and not E.route_done and E.can("nav") and not buffs.forcing()
@@ -6017,6 +6006,19 @@ local function tick()
 	-- Buffs the Consumables' buff items give (beers, foods, gems).
 	if buff_item_step(S.get("IdleBuffTopoff") and not nearby) then
 		return
+	end
+	-- Something else in hand between fights (a caster a recall took up, say): back to the
+	-- style's own weapon before the next monster, not in the middle of it. After the buffs, and
+	-- not while one waits to take, so the caster stays in hand from one buff to the next.
+	if allowed and not nearby and gear.style() ~= "auto" and E.can("combat")
+		and not (buffs.busy() and E.can("buff"))
+		and (E.rearm_check or 0) <= os.clock() then
+		E.rearm_check = os.clock() + 5
+		local held = wielded_weapon()
+		if not held or not gear.matches(held, gear.style()) then
+			E.arm()
+			return
+		end
 	end
 	-- Nothing in range: a protection for a player nearby, now and then (RandomHelperBuffs).
 	if not nearby and helper_step() then
