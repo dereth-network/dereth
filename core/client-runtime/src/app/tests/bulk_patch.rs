@@ -558,6 +558,20 @@ fn all_read(app: &App<NullShell>, bytes: usize) {
     }
 }
 
+/// Wait until the stream can bring nothing more, [`GUARD`] at most: it has ended, which it says a
+/// moment after the last of its bytes is in, and its wait for a manifest begins only then.
+fn all_in(app: &App<NullShell>) {
+    let since = std::time::Instant::now();
+    let held_up = crate::bulk_patch::BulkDownload::held_up;
+    while !app.bulk.as_ref().is_some_and(held_up) {
+        assert!(
+            since.elapsed() < GUARD,
+            "the stream brings every record and ends"
+        );
+        std::thread::yield_now();
+    }
+}
+
 /// The records the patch screen was told of since the last look.
 fn downloaded(app: &mut App<NullShell>) -> usize {
     use dereth_client_contract::pregame::DddEvent;
@@ -693,18 +707,7 @@ fn a_streamed_patch_whose_manifest_never_comes_is_declined_a_minute_after_the_st
     frame(&mut app, &mut state, &[blob(&offer_of(port, &records))]);
     assert!(app.bulk.is_some(), "the stream is open");
     server.join().unwrap();
-    let since = std::time::Instant::now();
-    while !app
-        .bulk
-        .as_ref()
-        .is_some_and(crate::bulk_patch::BulkDownload::held_up)
-    {
-        assert!(
-            since.elapsed() < GUARD,
-            "the stream brings every record and ends"
-        );
-        std::thread::yield_now();
-    }
+    all_in(&app);
 
     // A minute by the patch's clock, less a millisecond: still waiting, nothing applied or sent.
     for at in [0, 1_000, 30_000, 59_999] {
@@ -794,7 +797,7 @@ fn a_streamed_patch_waits_a_minute_more_for_each_part_of_its_manifest() {
         frame(&mut app, &mut state, &[blob(&begin)]);
         frame(&mut app, &mut state, &[blob(&offer_of(port, &records))]);
         server.join().unwrap();
-        all_read(&app, records.iter().map(|d| d.data.len()).sum());
+        all_in(&app);
         app.apply_bulk_records();
         let _ = (sent(&mut app), downloaded(&mut app));
 
