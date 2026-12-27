@@ -2828,6 +2828,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.nav.a-line-into-a-dungeon-room-not-loaded-cannot-be-told",
+        says: "In a dungeon, whose rooms are loaded as the player's room sees them, a line of sight \
+               or a ray that starts in a room not loaded, gets to one or goes through one cannot be \
+               told, and no place to stand there can; one a loaded wall stops first is blocked.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-SIGHT-ROOMS"),
+        station: "dereth-client::dat::world::interior_sight_probe::a_line_into_a_room_not_held_cannot_be_told_until_it_is_held",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "plugins.nav.a-list-of-known-places-that-narrows-nothing-answers-a-page-nearest-first",
         says: "nav.known_places and nav.known_portals asked with nothing that narrows them answer \
                a page, the hundred nearest the character unless a limit says, and the next page \

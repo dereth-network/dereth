@@ -37,6 +37,10 @@ message that reads differently, or a limit the spec now states as hosts always k
 - After a cast refused once the character had said its words, the next busy-gated action waits for the
   server to be done with it, two seconds at most ([actions.md](actions.md)). The next `magic.cast`
   could answer as cast before the server had begun it.
+- In a dungeon, `nav.sight`, `nav.sights`, `nav.ray`, `nav.shot` and `nav.stand` answer that they
+  cannot tell where a line starts in a room the client has not loaded or gets to one
+  ([nav.md](nav.md)). Between two places away from the character they could answer clear through a
+  wall.
 
 ## API 0.17
 

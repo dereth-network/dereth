@@ -600,7 +600,10 @@ character (or `from`, an object or a place) to `target` (an object or a place) i
 a meter above the ground it stands on: `false` where a wall, the ground, a closed door or another
 object that stops a body (a tree, a rock) stands between, what a bolt or an arrow would hit first;
 creatures do not block it unless asked. It is `nil` where the host cannot tell: no world built,
-or either end on ground the host has not loaded. `opts` asks what `nav.sights` does of the line.
+either end on ground the host has not loaded, or a line that starts in a dungeon room it has not
+loaded or gets to one. A dungeon's rooms are loaded as the character's own room sees them, so a line
+between two places farther in is often `nil` until the character is nearer; one from the character
+that a wall stops is `false` whatever lies past it. `opts` asks what `nav.sights` does of the line.
 
 `nav.sights(targets [, opts])` (API 0.12) looks along lines of sight to up to 64 targets (objects
 or places) at once, answering one record per target, in order:
@@ -634,7 +637,7 @@ plugin that looks often keeps its own verdicts.
 Four more questions of the world (API 0.13), each answered from the host's own picture of it: a
 plugin never sees its polygons. The first three answer at once from the frame's budget of lines of
 sight, and `{ busy = true }` past it; each is `nil` where the host cannot tell (no world built, or
-a place on ground it has not loaded).
+a place on ground, or in a dungeon room, it has not loaded).
 
 `nav.ray(from, to [, opts])` sweeps a small sphere (`opts.radius`, 0.05 to 0.5 meters, 0.15 by
 default) from one object or place to another, an object where it stands and a place at its own

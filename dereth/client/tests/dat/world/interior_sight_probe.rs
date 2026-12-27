@@ -87,6 +87,76 @@ fn a_level_corridor_is_unknown_until_its_rooms_load_then_walkable_both_ways() {
     }
 }
 
+/// A line that starts in a room not held, gets to one, or goes through one, cannot be told; once
+/// the rooms are held, it is clear or a wall blocks it. One that a held wall stops is blocked
+/// whether or not the room at its far end is held.
+///
+/// Behaviour: plugins.nav.a-line-into-a-dungeon-room-not-loaded-cannot-be-told
+#[test]
+fn a_line_into_a_room_not_held_cannot_be_told_until_it_is_held() {
+    use dereth_client_runtime::frame_hook::SightAsk;
+    use dereth_client_runtime::sight::{Sight, SIGHT_RADIUS};
+
+    let point =
+        |cell, x, y, z| Position::new(CellId(cell), Frame::new(Vec3::new(x, y, z), Quat::IDENTITY));
+    let a = point(0x000A_0117, 50.0, -70.0, -16.8);
+    let b = point(0x000A_0118, 58.69671, -58.223_938, -16.8);
+    let c = point(0x000A_011D, 59.71651, -66.212_456, -16.8);
+    let d = point(0x000A_011E, 56.286_297, -69.72967, -16.8);
+    let e = point(0x000A_0128, 30.0, -70.0, -13.8);
+    // The player's room; from, whether its room is held, to, whether its room is; and whether the
+    // line is clear, as told then and as told with every room held.
+    let lines = [
+        // Starts in a room not held.
+        (0x000A_0100, a, false, b, true, None, false),
+        // The same line the other way: a wall of the held room is in the way.
+        (0x000A_0100, b, true, a, false, Some(false), false),
+        // Gets to a room not held.
+        (0x000A_0100, c, true, d, false, None, true),
+        // Goes through one between two that are held.
+        (0x000A_0104, d, true, e, true, None, false),
+    ];
+    for (player, from, from_held, to, to_held, now, then) in lines {
+        let player = CellId(player);
+        let src = source(&store()).unwrap();
+        src.set_rooms_by_sight(true);
+        src.set_in_a_dungeon(true);
+        src.load_block_cells(LandblockId(0x000A));
+        src.hold_rooms_for(player);
+        let line = format!("{from:?} -> {to:?}");
+        let held = |p: &Position| LandSource::env_cell(src.as_ref(), p.cell).is_some();
+        assert_eq!((held(&from), held(&to)), (from_held, to_held), "{line}");
+        let room = LandSource::env_cell(src.as_ref(), player).expect("the player's room");
+        let (mid, _) = bounds(&room).expect("the player's room has walls");
+        let at = Position::new(player, Frame::new(to_landblock(&room, mid), Quat::IDENTITY));
+        let mut w = PhysicsWorld::new(Arc::clone(&src) as Arc<dyn LandSource>);
+        let h = w.create(ObjectId(0), Arc::new(SetupGeometry::dummy()), true);
+        w.enter_cell(h, player);
+        let body = w.get_mut(h).unwrap();
+        body.position = at;
+        body.transient_state.set_active_bit(true);
+        w.calc_cross_cells(h, false);
+        let sight = Sight::new(&mut w, h);
+        // Each of the three ways to ask, as whether the line is clear.
+        let asked = || {
+            let look = sight.look(&from, &to, &SightAsk::default());
+            let ray = sight.ray(&from, &to, SIGHT_RADIUS);
+            [
+                sight.clear(&from, &to),
+                look.map(|s| s.clear),
+                ray.map(|hit| hit.is_none()),
+            ]
+        };
+        assert_eq!(asked(), [now; 3], "{line}");
+        assert_eq!(sight.stand(&from, 2.0).is_some(), from_held, "{from:?}");
+        assert_eq!(sight.stand(&to, 2.0).is_some(), to_held, "{to:?}");
+        for index in 0x0100..0x0180 {
+            src.hold_rooms_for(CellId(0x000A_0000 | index));
+        }
+        assert_eq!(asked(), [Some(then); 3], "{line}");
+    }
+}
+
 /// A room described by **its own polygon bounds**, in the cell's own space. Used as a position
 /// origin without the cell frame, it reproduces the wrong-space probe.
 fn bounds(g: &EnvCellGeometry) -> Option<(Vec3, Vec3)> {
