@@ -269,13 +269,13 @@ impl dereth_client_sdk::runtime::frame_hook::Places for Nowhere {
     }
 }
 
-/// The era's place package (`--nav-hints`) and what the world publishes come in under the places
-/// the character saw: a town of each, as a hint and as published, for the world the client is in;
-/// the travel's portal knowledge is there for the world too. With neither, nothing is known before
-/// the character sees it.
+/// The era's place package (`--nav-hints`) comes in under the places the character saw, a town of
+/// it as a hint, for the world the client is in; what the world publishes takes its place, for the
+/// era's may name what the world does not have. The travel's portal knowledge is there for the
+/// world too. With neither, nothing is known before the character sees it.
 /// Behaviour: plugins.retail.the-plugins-know-a-worlds-places-in-the-retail-client
 #[test]
-fn the_eras_places_and_the_worlds_published_places_are_known_from_the_start() {
+fn the_eras_places_are_known_from_the_start_until_the_world_publishes_its_own() {
     use dereth_navigation::{EdgeSource, KnownPlace, PlaceKind, PlaceStore};
     use dereth_plugin_host_retail::travel::RetailTravel;
     let town = |name: &str, source: EdgeSource, cell: u32| KnownPlace {
@@ -298,31 +298,31 @@ fn the_eras_places_and_the_worlds_published_places_are_known_from_the_start() {
     std::fs::write(hints.join("places.tsv"), package.to_text()).expect("the package's places");
     let mut published = PlaceStore::new("Server");
     published.merge([town("Arwic", EdgeSource::Published, 0xC6A9_0001)]);
+    let known = |t: &RetailTravel| -> Vec<(String, EdgeSource)> {
+        let places = t.places().expect("the world's places");
+        assert_eq!(places.world, "Server@127.0.0.1:9000");
+        let all = places.places().iter();
+        all.map(|p| (p.name.clone(), p.source)).collect()
+    };
+    let step = |t: &mut RetailTravel| {
+        t.step(
+            Some("Server"),
+            &dereth_client_sdk::model::World::default(),
+            &Nowhere,
+            false,
+            0.0,
+        );
+    };
     let mut t = RetailTravel::new(
         RetailTravel::files(None, Some(hints.clone())),
         Some("127.0.0.1:9000".to_owned()),
     );
+    step(&mut t);
+    assert_eq!(known(&t), [("Holtburg".to_owned(), EdgeSource::Hint)]);
     t.published(&published.to_text());
     t.published("not a document");
-    t.step(
-        Some("Server"),
-        &dereth_client_sdk::model::World::default(),
-        &Nowhere,
-        false,
-        0.0,
-    );
-    let places = t.places().expect("the world's places");
-    assert_eq!(places.world, "Server@127.0.0.1:9000");
-    let known: Vec<(&str, EdgeSource)> = places
-        .places()
-        .iter()
-        .map(|p| (p.name.as_str(), p.source))
-        .collect();
-    assert!(known.contains(&("Holtburg", EdgeSource::Hint)), "{known:?}");
-    assert!(
-        known.contains(&("Arwic", EdgeSource::Published)),
-        "{known:?}"
-    );
+    step(&mut t);
+    assert_eq!(known(&t), [("Arwic".to_owned(), EdgeSource::Published)]);
     assert!(t
         .store()
         .is_some_and(|s| s.world == "Server@127.0.0.1:9000"));

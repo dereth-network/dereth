@@ -1503,13 +1503,25 @@ pub fn enter_world(
         }
         on_frame(hooks, client, t);
         // In once the player is known by name too, as a plugin's login waits for.
-        let named = |h: &Hooks| {
+        // And once shown: the server hides the character until the portal screen ends, and a
+        // plugin's jump waits for that.
+        let entered = |h: &Hooks| {
             let w = h.game().world();
-            w.player
+            let named = w
+                .player
                 .and_then(|p| w.weenie(p))
-                .is_some_and(|o| !o.pwd.name.is_empty())
+                .is_some_and(|o| !o.pwd.name.is_empty());
+            let hidden = w.player.and_then(|p| w.physics(p)).is_none_or(|p| {
+                p.state & dereth_client_sdk::protocol::objects::physics_state::HIDDEN_PS != 0
+            });
+            named && !hidden
         };
-        if hooks.lock().expect("the hooks").as_ref().is_some_and(named) {
+        if hooks
+            .lock()
+            .expect("the hooks")
+            .as_ref()
+            .is_some_and(entered)
+        {
             break;
         }
     }
