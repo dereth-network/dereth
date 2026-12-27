@@ -461,8 +461,8 @@ impl<H: Host> Ui<'_, '_, H> {
     fn save_requested_keymap(&mut self) {
         // Save to the keymap-file path (not forced), the *OK*
         // button's first line — the input manager saves the keymap to `dir + name`. Here rather
-        // than in `UiShell` because the writer is `InputShell::save_keymap`, the same one shutdown
-        // uses; the shell only latches the request.
+        // than in `UiShell` because the writer is the host's `InputShell`; the shell only latches
+        // the request. A file that cannot be written over is told in the same box as Save Keymap's.
         if self
             .front
             .ui
@@ -473,10 +473,13 @@ impl<H: Host> Ui<'_, '_, H> {
                 .shared
                 .input
                 .as_ref()
-                .map(crate::input::InputShell::save_keymap)
+                .map(crate::input::InputShell::save_keymap_in_use)
             {
-                Some(Ok(true)) => {}
-                Some(Ok(false)) | None => {
+                Some(Ok(Some(crate::input::SaveKeymapAs::ReadOnly))) => {
+                    self.tell_of_read_only_keymap();
+                }
+                Some(Ok(Some(_))) => {}
+                Some(Ok(None)) | None => {
                     tracing::warn!(target: "dereth_client_shell::front_end", "the key bindings were applied with no keymap path");
                 }
                 Some(Err(e)) => {

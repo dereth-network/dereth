@@ -2015,7 +2015,8 @@ pub static ROWS: &[Behaviour] = &[
         says: "Saving under a name that already exists asks before replacing it: no leaves the old \
                file untouched and yes writes the keys that are live now. A file that cannot be \
                written is never asked about at all -- it says so in a box with one button and the \
-               file is left alone.",
+               file is left alone. OK on the page says the same when the file in use cannot be \
+               written.",
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-P1-43-OVERWRITE"),
         station: "dereth-testkit::dat::shell::scenario_saving_over_a_set_asks_first_and_one_that_cannot_be_written_refuses",

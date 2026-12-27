@@ -57,6 +57,22 @@ impl<H: Host> Ui<'_, '_, H> {
         }
         pass.synchronize_capture();
     }
+
+    /// Say that the key map file in use is read-only, so the keys were not saved.
+    pub(super) fn tell_of_read_only_keymap(&mut self) {
+        let (Some(shell), Some(input)) = (self.front.ui.as_mut(), self.shared.input.as_ref())
+        else {
+            return;
+        };
+        let name = input.keymap_display_name().unwrap_or_default();
+        if let Some(screen) = crate::hud_drive::game_screen(&mut shell.flow) {
+            crate::hud_drive::game_call(
+                &mut shell.ui,
+                screen,
+                GameCall::KeyBindings(K::OpenReadOnly(name)),
+            );
+        }
+    }
 }
 
 /// One borrow of the live page and its input manager for the ordered drains.

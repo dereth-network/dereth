@@ -1228,12 +1228,39 @@ pub(super) fn saving_over_a_set_asks_first_and_one_that_cannot_be_written_refuse
     let refused = kb_ui(c.app_mut()).dialogs.info(notice_context).is_none()
         && std::fs::read(&read_only).expect("the target remains") == read_only_sentinel;
 
-    // Put the attribute back, so the directory can be removed with the client.
+    // The page's OK saves to the file in use, the one just written: once that is read-only, OK says
+    // so in the same box, and its bytes do not change either.
+    let mut in_use = std::fs::metadata(&writable)
+        .expect("its metadata")
+        .permissions();
+    in_use.set_readonly(true);
+    std::fs::set_permissions(&writable, in_use).expect("mark the file in use read-only");
+    let ok = kb_screen(c.app_mut())
+        .key_bindings
+        .ok_button
+        .expect("the OK button is bound");
+    kb_press(c.app_mut(), ok);
+    // The box is drawn the frame after the save was refused.
+    c.app_mut().frame();
+    let (notice_context, notice) = page_dialog(c.app_mut(), dereth_ui::dialog::DialogKind::Message);
+    let names_it = kb_prompt(c.app_mut(), notice).contains("existing");
+    let dismiss = kb_child(
+        c.app_mut(),
+        notice,
+        dereth_ui::dialog::base::child::MESSAGE_BUTTON,
+    );
+    kb_press(c.app_mut(), dismiss);
+    let ok_refused = names_it
+        && kb_ui(c.app_mut()).dialogs.info(notice_context).is_none()
+        && std::fs::read_to_string(&writable).expect("the file remains") == written;
+
+    // Put the attributes back, so the directory can be removed with the client.
+    let _ = std::fs::set_permissions(&writable, permissions.clone());
     let _ = std::fs::set_permissions(&read_only, permissions);
 
     c.assert_behaviour(
         "options.key-bindings.saving-over-a-set-asks-first-and-one-that-cannot-be-written-refuses",
-        move |_| something_to_save && untouched && replaced && refused,
+        move |_| something_to_save && untouched && replaced && refused && ok_refused,
     );
     c.shutdown();
 }

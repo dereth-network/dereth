@@ -127,6 +127,27 @@ fn write_keymap(
     Ok(())
 }
 
+/// [`write_keymap`], telling a file that cannot be written over from any other failure: the
+/// keyboard page says so in a box of its own.
+fn write_keymap_or_say_read_only(
+    map: &dereth_input::MasterInputMap,
+    path: &std::path::Path,
+) -> Result<SaveKeymapAs, dereth_input::InputError> {
+    use dereth_client_runtime::platform::files;
+    if files::exists(path) && files::read_only(path)? {
+        return Ok(SaveKeymapAs::ReadOnly);
+    }
+    match write_keymap(map, path) {
+        Ok(()) => Ok(SaveKeymapAs::Saved),
+        Err(dereth_input::InputError::Io(io))
+            if io.kind() == std::io::ErrorKind::PermissionDenied =>
+        {
+            Ok(SaveKeymapAs::ReadOnly)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Persist `Input.KeymapFile` with `WritePrivateProfileString`-style merge semantics.
 pub fn save_keymap_preference(
     preferences_file: &std::path::Path,
@@ -583,15 +604,24 @@ impl InputShell {
                 return Ok(Some(SaveKeymapAs::NeedsOverwrite));
             }
         }
-        if let Err(error) = write_keymap(self.modern_map(), &path) {
-            if matches!(&error, dereth_input::InputError::Io(io) if io.kind() == std::io::ErrorKind::PermissionDenied)
-            {
-                return Ok(Some(SaveKeymapAs::ReadOnly));
-            }
-            return Err(error);
+        let saved = write_keymap_or_say_read_only(self.modern_map(), &path)?;
+        if saved == SaveKeymapAs::Saved {
+            self.keymap_path = Some(path);
         }
-        self.keymap_path = Some(path);
-        Ok(Some(SaveKeymapAs::Saved))
+        Ok(Some(saved))
+    }
+
+    /// The keyboard page's *OK*: the modern interface's key map, in the file in use. `None` when
+    /// there is no such file.
+    ///
+    /// # Errors
+    /// [`dereth_input::InputError::Io`] if the file cannot be written for any reason but its being
+    /// read-only, which is an answer.
+    pub fn save_keymap_in_use(&self) -> Result<Option<SaveKeymapAs>, dereth_input::InputError> {
+        self.keymap_path
+            .as_ref()
+            .map(|path| write_keymap_or_say_read_only(self.modern_map(), path))
+            .transpose()
     }
 
     /// Save the keymap during cleanup when its filename is nonempty and it was loaded.
