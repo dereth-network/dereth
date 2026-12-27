@@ -812,7 +812,7 @@ fn a_layer_that_misplaces_a_spawner_is_wrong_and_a_snapshots_own_is_only_said() 
             .into_iter()
             .chain([
                 spawner(600, specific, 0xA9B4_0001),
-                spawner(72390, specific, 0x00A3_010C),
+                spawner(72744, specific, 0x8C03_037E),
             ])
             .collect(),
         landblock_instances: vec![placed_in(0x7A9B_5001, 600, 0xA9B5_0001)],
@@ -832,13 +832,13 @@ fn a_layer_that_misplaces_a_spawner_is_wrong_and_a_snapshots_own_is_only_said() 
                         row(0x7A9B_6001, 600, 0xA9B6_0001),
                     ),
                     (
-                        "landblock/00D5.toml".into(),
-                        row(0x700D_5274, 72390, 0x00D5_0107),
+                        "landblock/462F.toml".into(),
+                        row(0x7462_F010, 72744, 0x462F_0001),
                     ),
                     // The same class anywhere else is no one's but the layer's.
                     (
-                        "landblock/00D6.toml".into(),
-                        row(0x700D_6274, 72390, 0x00D6_0107),
+                        "landblock/4630.toml".into(),
+                        row(0x7463_0001, 72744, 0x4630_0001),
                     ),
                 ]),
             )],
@@ -860,9 +860,9 @@ fn a_layer_that_misplaces_a_spawner_is_wrong_and_a_snapshots_own_is_only_said() 
     // ACE's own is a warning.
     assert_eq!(
         about(&checks[1].problems),
-        ["spawn 0x700D6274", "spawn 0x7A9B6001"]
+        ["spawn 0x74630001", "spawn 0x7A9B6001"]
     );
-    assert_eq!(about(&checks[1].warnings), ["spawn 0x700D5274"]);
+    assert_eq!(about(&checks[1].warnings), ["spawn 0x7462F010"]);
 }
 
 /// A named place is where its class leads: it needs a class the world has, with a destination.

@@ -6,26 +6,18 @@
 //! a cell is an offset from the spawner, which is right wherever the spawner stands.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::RangeInclusive;
 
 use empyrean_content::models::world::{LandblockInstance, Weenie};
 use empyrean_content::WorldContent;
 use empyrean_entity::enums::RegenLocationType;
 
-/// Spawners ACE's own data places outside the landblock of their spots: the classes, the
-/// landblocks of those placements, and what comes of it. A layer that has one is warned of it.
-const KNOWN: [(RangeInclusive<u32>, &[u32], &str); 2] = [
-    (
-        72390..=72392,
-        &[0x00D5, 0x00DB, 0x00E9],
-        "ACE's own: only the first of the four copies of Claude's mind shows its history scene",
-    ),
-    (
-        72744..=72744,
-        &[0x462F],
-        "ACE's own, and harmless: this one only speaks and never spawns",
-    ),
-];
+/// Spawners ACE's own data places outside the landblock of their spots: the class, the
+/// landblock of the placement, and what comes of it. A layer that has one is warned of it.
+const KNOWN: [(u32, u32, &str); 1] = [(
+    72744,
+    0x462F,
+    "ACE's own, and harmless: this one only speaks and never spawns",
+)];
 
 /// The placed spawners of a world with a spot in another landblock, one line each.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -48,9 +40,7 @@ fn spot_blocks(w: &Weenie) -> BTreeSet<u32> {
 fn known(i: &LandblockInstance) -> Option<&'static str> {
     KNOWN
         .iter()
-        .find(|(classes, blocks, _)| {
-            classes.contains(&i.weenie_class_id) && blocks.contains(&(i.obj_cell_id >> 16))
-        })
+        .find(|&&(class, block, _)| class == i.weenie_class_id && block == i.obj_cell_id >> 16)
         .map(|&(_, _, why)| why)
 }
 
