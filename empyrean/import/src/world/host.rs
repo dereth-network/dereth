@@ -284,6 +284,7 @@ fn host(
         portal: pair.portal,
         cell: pair.cell,
         recipe: month.recipe.clone(),
+        systems: features.iter().map(|(s, on)| (s.to_owned(), on)).collect(),
     };
     let record_text = serde_json::to_string_pretty(&record).map_err(|e| e.to_string())? + "\n";
     stage.write(RECORD, &record_text)?;

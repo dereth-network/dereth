@@ -75,6 +75,10 @@
       era: "infiltration", era_source: "world", features_source: "world",
       era_features: "ratings=false,trade=true,aetheria=true,housing=true,apartments=true,tinkering=true,cantrips=true,chess=true,swear_xp_cost=true",
     }),
+    world("longroad", "The Long Road", "empyrean", "online", 64, "PvE", {
+      description: "Launch to the end, a month of the game at a time.", emulator_version: "0.6.3", development_status: "Stable",
+      era: "launch", era_source: "world", features_source: "world", month: { id: "2002-11-the-iron-coast", title: "The Iron Coast", date: "2002-11-12" },
+    }),
     world("harvestgain", "Harvestgain", "ace", "high", 342, "PvE", {
       description: "End of retail, as it was. Free buff bot at the Holtburg lifestone.",
       links: { website: "https://harvestgain.example", discord: "https://discord.gg/example", rules: null, guide: null },
@@ -536,6 +540,32 @@
     };
   };
   const hosts = [];
+  // A few of the game's months, one not finished, and a hosted world put on one.
+  const month = (id, title, date, era, written = true) => {
+    const [y, m] = date.split("-").map(Number);
+    return { id, era, written, title, date, when: `${["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][m - 1]} ${y}` };
+  };
+  const months = [
+    month("base", "Launch", "1999-11-23", "launch"),
+    month("2000-01-dark-thaw", "Dark Thaw", "2000-01-20", "launch"),
+    month("2001-06-chains-of-command", "Chains of Command", "2001-06-19", "launch"),
+    month("2001-10-dark-majesty", "Dark Majesty", "2001-10-23", "launch"),
+    month("2002-09-verdict", "Verdict", "2002-09-10", "launch"),
+    month("2002-10-festivus", "Festivus", "2002-10-15", "launch", false),
+    month("2002-11-the-iron-coast", "The Iron Coast", "2002-11-12", "launch"),
+    month("2002-12-the-hall-of-the-tusker-king", "The Hall of the Tusker King", "2002-12-10", "launch"),
+    month("2005-02-infiltration", "Infiltration", "2005-02-15", "infiltration"),
+    month("2005-07-throne-of-destiny", "Throne of Destiny", "2005-07-17", "eor"),
+    month("2005-08-friend-and-foe", "Friend and Foe", "2005-08-16", "eor"),
+    month("2014-03-spring-2014", "Spring 2014", "2014-03-11", "eor"),
+    month("2014-05-may-patch", "May Patch", "2014-05-08", "eor"),
+  ];
+  const makeMonth = (h, id) => {
+    const { title, date } = months.find((m) => m.id === id);
+    Object.assign(h, { busy: "Getting its month ready...", making: { step: "downloading", what: "the game, month by month", done: 48e6, total: 592e6 },
+      plays: { ...h.plays, month_systems: { ...eras.find((e) => e.name === h.settings.era)?.features, squelch_filters: true } },
+      world_release: { name: "Dereth", layer: id, release: "v0.3.0", month: id, named: { id, title, date }, notes: "", offered: null, offered_notes: "", pending: null, undo: null, movable: null, movable_notes: "", moved_from: null, message: null, checked: null, releases_from: null } });
+  };
   const hostBy = (id) => hosts.find((h) => h.id === id);
   // The other worlds on this computer, once the page has looked: an ACE world a Windows service
   // runs, an Empyrean world the launcher has seen run from a folder, stopped now, and an Empyrean
@@ -583,6 +613,38 @@
         plays: { database: "era", pack: "world.pack", dat_overlay: null, content_overlay: null, published: null, network_key: false, base: null, era_bases: [] }, unpublished_changes: null, game: "dereth" });
       return id;
     },
+    // As the backend: the months of the newest release, some of them here, by the eras players name.
+    // `#server=offline`: they can't be read.
+    world_months: () => {
+      if (window.demoOffline) throw "Could not reach GitHub. Check your internet connection and try again.";
+      const own = (from, to) => months.filter((m) => m.date >= from && m.date < to && m.written).map((m) => m.id);
+      return { release: "v0.3.0", months, eras: [
+        { name: "Launch", span: "Nov 1999 to Oct 2001", months: own("1999", "2001-10-23") },
+        { name: "Dark Majesty", span: "Oct 2001 to Feb 2005", months: own("2001-10-23", "2005-07") },
+        { name: "Throne of Destiny", span: "Jul 2005 to Mar 2014", months: own("2005-07", "2014-05") },
+        { name: "End of Retail", span: "May 2014", months: own("2014-05", "2020") }] };
+    },
+    month_needs: ({ month }) => {
+      const m = months.find((x) => x.id === month);
+      const own = month === "2014-05-may-patch";
+      const downloads = own ? [{ kind: "world", what: "End of Retail's world", bytes: 49e6 }]
+        : [{ kind: "months", what: "the game, month by month", bytes: 131e6 }, { kind: "capture", what: "cell-2001-03-26", bytes: 44e6 }, { kind: "capture", what: "portal-2001-04-02", bytes: 51e6 }];
+      return { month: m, data_files: m.era === "eor" ? "End of Retail" : "Infiltration", dats: m.era === "eor" ? "C:\\Turbine\\Asheron's Call" : null, downloads,
+        bytes: downloads.reduce((sum, d) => sum + d.bytes, 0), disk: 14e8, free: 213e9, fits: true };
+    },
+    create_month_host: ({ settings, month }) => {
+      const id = handlers.create_host({ settings: { ...settings, era: months.find((m) => m.id === month).era } });
+      makeMonth(hostBy(id), month);
+      return id;
+    },
+    host_moves: ({ id }) => {
+      const named = hostBy(id).world_release?.named ?? months[months.length - 1];
+      return { on: months.find((m) => m.id === named.id), to: months.filter((m) => m.written && m.date > named.date), characters: true, why: null };
+    },
+    move_host_month: ({ id, month }) => makeMonth(hostBy(id), month),
+    cancel_host_month: ({ id }) => { Object.assign(hostBy(id), { busy: null, making: null, message: "Stopped." }); },
+    // The month being made is ready.
+    demo_month_made: ({ id }) => { const h = hostBy(id); Object.assign(h, { busy: null, making: null, prepared: true, message: `This world plays ${h.world_release.named.title}.` }); },
     // A Yalain world, kept as an Empyrean one: its settings are the hosted world's own.
     create_yalain_host: ({ settings }) => {
       const id = handlers.create_host({ settings });

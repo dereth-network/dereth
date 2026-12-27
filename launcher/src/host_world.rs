@@ -67,7 +67,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{host_config, host_runtime, host_updates, host_yalain_world};
 use dereth_launch::releases::Channel;
-use dereth_launch::world::Game;
+use dereth_launch::world::{Game, Month};
 
 /// A world repository an era plays: the line `empyrean-import fetch --world` names, the
 /// repository its releases are published in, and the layer served (empty: the newest written
@@ -208,6 +208,9 @@ pub struct Record {
     /// era's line names; `None` for a world that plays that line.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub month: Option<String>,
+    /// What the month it serves is called and when it began, once a release has said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub named: Option<Month>,
     /// The change log entries of the release the layer served last changed in.
     pub notes: String,
     /// A newer world found, which waits for the host to take it.
@@ -328,6 +331,8 @@ pub struct View {
     pub release: Option<String>,
     /// For a world kept on a month: that month's id.
     pub month: Option<String>,
+    /// The month it serves, by its name and date, once known.
+    pub named: Option<Month>,
     /// The change log entries of the release the layer last changed in.
     pub notes: String,
     /// A newer release found, waiting for the host, and its change log entries.
@@ -364,6 +369,7 @@ pub fn view(dir: &Path) -> Option<View> {
             .flatten(),
         release: r.served.as_ref().map(|s| s.release.clone()),
         month: r.month,
+        named: r.named,
         notes: r.notes,
         offered: r.offer.as_ref().map(|o| o.to.release.clone()),
         offered_notes: r.offer.map(|o| o.notes).unwrap_or_default(),
@@ -466,22 +472,57 @@ pub fn fetched(dir: &Path, said: &str) -> Result<(), String> {
 }
 
 /// The world in `dir` was put on a month: it serves `served` now, whose change log entries are
-/// `notes`. What an update waiting or Undo would have put in is dropped: the world they were made
-/// against is gone.
+/// `notes`, a month called `named`. What an update waiting or Undo would have put in is dropped:
+/// the world they were made against is gone.
 ///
 /// # Errors
 /// A record that can't be written.
-pub fn on_month(dir: &Path, served: Served, notes: String) -> Result<(), String> {
+pub fn on_month(
+    dir: &Path,
+    served: Served,
+    named: Option<Month>,
+    notes: String,
+) -> Result<(), String> {
     let _held = host_updates::hold(dir)?;
     let _ = std::fs::remove_file(dir.join(CANDIDATE));
     let record = Record {
         month: Some(served.layer.clone()),
+        named,
         served: Some(served),
         notes,
         checked: record(dir).checked,
         ..Record::default()
     };
     save(dir, &record)
+}
+
+/// What the month `layer` is called and when it began, when its release says both.
+#[must_use]
+pub fn named(layer: &release::Layer) -> Option<Month> {
+    Month::of(&layer.id, layer.title.as_deref()?, layer.date.as_deref()?)
+}
+
+/// The world in `dir` was given its era's own world, the month `layer`: it is called that.
+///
+/// # Errors
+/// A record that can't be written.
+pub fn name_month(dir: &Path, layer: &release::Layer) -> Result<(), String> {
+    let _held = host_updates::hold(dir)?;
+    let mut r = record(dir);
+    let serves = r.served.as_ref().is_some_and(|s| s.layer == layer.id);
+    r.named = named(layer).filter(|_| serves);
+    save(dir, &r)
+}
+
+/// The month the world in `dir`, set to the era `era`, plays, when that is known: the one made in
+/// its folder, or its era's own while it plays that world database.
+#[must_use]
+pub fn month_played(dir: &Path, era: &str) -> Option<Month> {
+    let named = record(dir).named?;
+    let pack = crate::host_publication::pack_path(dir);
+    let own = |line: &Line| line.layer == named.id && pack == dir.join(host_config::era_pack(era));
+    let made = host_config::month_made(&pack, dir).is_some_and(|m| m.layer == named.id);
+    (made || line_of(era).is_some_and(own)).then_some(named)
 }
 
 /// The world in `dir` no longer plays its month's data files (its host chose other game data): the
@@ -1212,6 +1253,15 @@ fn check_held(
         }
         Err(error) => return Err(error),
     };
+    // What it serves is called as the newest release calls it.
+    let serves = r.served.as_ref().map(|s| s.layer.as_str());
+    let layer = serves.and_then(|s| manifest.layer(s).ok());
+    if let Some(month) = layer
+        .and_then(named)
+        .filter(|_| line.repository == EMPYREAN_WORLD)
+    {
+        r.named = Some(month);
+    }
     // A world fetched before it kept a record is known by its world database's own SHA-256: the
     // newest release's pack when it is that, else another world, to be swapped.
     let served = match r.served.clone() {

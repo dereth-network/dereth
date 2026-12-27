@@ -17,6 +17,7 @@
 //!   always did ([`crate::host_world`]). A world on any other month, or moved on to one, is told of
 //!   a release that changed it, and is made again from it when its host says so.
 
+use std::cell::RefCell;
 use std::ffi::OsString;
 use std::io::{BufRead as _, BufReader, Read as _};
 use std::path::{Path, PathBuf};
@@ -54,6 +55,9 @@ const WORLDS: &str = "worlds";
 /// files take.
 const REPOSITORY_BYTES: (u64, u64) = (131_000_000, 740_000_000);
 
+/// What the repository is called while it is downloaded.
+const MONTH_BY_MONTH: &str = "the game, month by month";
+
 /// ACE's world databases a month is made from: the first layer that has one, how its file is
 /// named, and the bytes of its download and of its file.
 const DATABASES: [(&str, &str, u64, u64); 2] = [
@@ -90,6 +94,8 @@ pub struct Month {
     /// Its name and the day it began (`YYYY-MM-DD`), when the release says them.
     pub title: Option<String>,
     pub date: Option<String>,
+    /// The month it began in: `June 2001`.
+    pub when: String,
 }
 
 impl Month {
@@ -100,22 +106,45 @@ impl Month {
             written: layer.written,
             title: layer.title.clone(),
             date: layer.date.clone(),
+            when: match (layer.date.as_deref(), layer.id.as_str()) {
+                (Some(date), _) => month_of(date),
+                (None, "base") => month_of(LAUNCHED),
+                (None, id) => month_of(id),
+            },
         }
     }
 
     /// What a person calls it: `Chains of Command (June 2001)`, or `June 2001` alone in a release
     /// that doesn't name it.
     fn name(&self) -> String {
-        let called = called(&self.id);
         match &self.title {
-            Some(title) => format!("{title} ({called})"),
-            None => called,
+            Some(title) => format!("{title} ({})", self.when),
+            None => called(&self.id),
+        }
+    }
+
+    /// Its month in short: `Jun 2001`.
+    fn short(&self) -> String {
+        match self.when.split_once(' ') {
+            Some((name, year)) => format!("{} {year}", name.get(..3).unwrap_or(name)),
+            None => self.when.clone(),
         }
     }
 }
 
+/// When the game launched, for a release that gives its first month no date.
+const LAUNCHED: &str = "1999-11";
+
 /// What a person calls the month of layer `id` by its date: `June 2001`.
 pub(crate) fn called(id: &str) -> String {
+    match id {
+        "base" => "Launch".into(),
+        id => month_of(id),
+    }
+}
+
+/// The month a date, or a layer's id, begins with: `June 2001` for `2001-06-19`.
+fn month_of(date: &str) -> String {
     const NAMES: [&str; 12] = [
         "January",
         "February",
@@ -130,16 +159,13 @@ pub(crate) fn called(id: &str) -> String {
         "November",
         "December",
     ];
-    if id == "base" {
-        return "Launch".into();
-    }
-    let mut parts = id.splitn(3, '-');
+    let mut parts = date.splitn(3, '-');
     let (year, month) = (parts.next(), parts.next());
     month
         .and_then(|m| m.parse::<usize>().ok())
         .and_then(|m| NAMES.get(m.checked_sub(1)?))
         .zip(year)
-        .map_or_else(|| id.to_owned(), |(name, year)| format!("{name} {year}"))
+        .map_or_else(|| date.to_owned(), |(name, year)| format!("{name} {year}"))
 }
 
 /// The newest release of the repository.
@@ -169,6 +195,18 @@ impl Newest {
         Ok(release)
     }
 
+    /// Its months, read now; those last read when it can't be.
+    ///
+    /// # Errors
+    /// The releases couldn't be read, now or before.
+    fn months(&self, net: &dyn Releases) -> Result<Months, String> {
+        let release = self.read(net).or_else(|why| {
+            let kept = held(&self.0).clone();
+            kept.ok_or(why)
+        })?;
+        Ok(Months::of(&release.manifest))
+    }
+
     /// The newest release as it was read before, or read now.
     fn kept(&self, net: &dyn Releases) -> Result<Arc<Release>, String> {
         let kept = held(&self.0).clone();
@@ -195,14 +233,70 @@ pub struct Months {
     /// The release's tag.
     pub release: String,
     pub months: Vec<Month>,
+    /// The same months by the eras players know them by.
+    pub eras: Vec<Era>,
 }
+
+/// An era as players name it: the months from the one that began it to the next era's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Era {
+    pub name: &'static str,
+    /// Its first month and its last: `Nov 1999 to Oct 2001`.
+    pub span: String,
+    /// The ids of its months that can be hosted, oldest first.
+    pub months: Vec<String>,
+}
+
+/// Those eras, and the layer each began with.
+const ERAS: [(&str, &str); 4] = [
+    ("Launch", "base"),
+    ("Dark Majesty", "2001-10-dark-majesty"),
+    ("Throne of Destiny", "2005-07-throne-of-destiny"),
+    ("End of Retail", "2014-05-may-patch"),
+];
 
 impl Months {
     fn of(manifest: &Manifest) -> Self {
+        let months: Vec<Month> = manifest.layers.iter().map(Month::of).collect();
         Self {
             release: manifest.release.clone(),
-            months: manifest.layers.iter().map(Month::of).collect(),
+            eras: Era::all(&months),
+            months,
         }
+    }
+}
+
+impl Era {
+    /// The eras of `months`, those it has the first month of.
+    fn all(months: &[Month]) -> Vec<Self> {
+        let at = |id: &str| months.iter().position(|m| m.id == id);
+        let begun: Vec<_> = ERAS
+            .iter()
+            .filter_map(|(name, first)| Some((*name, at(first)?)))
+            .collect();
+        let ends = begun
+            .iter()
+            .skip(1)
+            .map(|(_, at)| *at)
+            .chain([months.len()]);
+        begun
+            .iter()
+            .zip(ends)
+            .map(|((name, from), to)| {
+                let own = months.get(*from..to).unwrap_or_default();
+                let mut span: Vec<String> = own.iter().map(Month::short).collect();
+                span.dedup();
+                let written = own.iter().filter(|m| m.written);
+                Self {
+                    name,
+                    span: match span.as_slice() {
+                        [first, .., last] => format!("{first} to {last}"),
+                        one => one.concat(),
+                    },
+                    months: written.map(|m| m.id.clone()).collect(),
+                }
+            })
+            .collect()
     }
 }
 
@@ -304,6 +398,9 @@ pub struct Download {
     pub kind: &'static str,
     /// What it is, for a person.
     pub what: String,
+    /// How the steps of its download name it, or begin to.
+    #[serde(skip)]
+    told: String,
     /// Its size, when that is known.
     pub bytes: Option<u64>,
 }
@@ -312,6 +409,10 @@ pub struct Download {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Needs {
     pub month: Month,
+    /// The data files it is made over, by the Library's name for them, and the folder holding them
+    /// when they are on this computer.
+    pub data_files: String,
+    pub dats: Option<PathBuf>,
     pub downloads: Vec<Download>,
     /// The bytes of those together whose size is known.
     pub bytes: u64,
@@ -361,16 +462,23 @@ pub fn needs(
     let recipe = recipe(layer)?;
     let mut downloads = Vec::new();
     let mut disk = MONTH_BYTES;
-    let mut need = |kind, what: String, bytes: Option<u64>, unpacked: u64| {
+    let mut need = |kind, what: String, told: String, bytes: Option<u64>, unpacked: u64| {
         disk += unpacked;
-        downloads.push(Download { kind, what, bytes });
+        downloads.push(Download {
+            kind,
+            what,
+            told,
+            bytes,
+        });
     };
     let set = base_set(catalogue, layer, recipe.as_ref())?;
-    if here.data_set(set, dats).is_none() {
+    let dats = here.data_set(set, dats);
+    if dats.is_none() {
         let what = format!("{} data files", set.label);
         need(
             "data-files",
             what,
+            data_files(set),
             Some(set.download_bytes()),
             set.set_bytes(),
         );
@@ -378,12 +486,12 @@ pub fn needs(
     let packed = layer.pack.as_ref().filter(|_| new);
     if let Some((line, pack)) = own_line(layer).zip(packed) {
         let what = format!("{}'s world", line.name);
-        need("world", what, Some(pack.size), pack.size);
+        need("world", what.clone(), what, Some(pack.size), pack.size);
     } else {
         if !here.has_repository(&manifest.release) {
             let (bytes, unpacked) = REPOSITORY_BYTES;
-            let what = "the game, month by month".to_owned();
-            need("months", what, Some(bytes), unpacked);
+            let what = MONTH_BY_MONTH.to_owned();
+            need("months", what.clone(), what, Some(bytes), unpacked);
         }
         let at = |id: &str| manifest.layers.iter().position(|l| l.id == id);
         let kept = here.databases.as_deref().map(names).unwrap_or_default();
@@ -392,7 +500,8 @@ pub fn needs(
             let is = |name: &String| name.starts_with(file) && name.ends_with(".sql");
             if wants && !kept.iter().any(is) {
                 let what = "ACE's world database".to_owned();
-                need("database", what, Some(bytes), unpacked);
+                let told = format!("the world database {file}");
+                need("database", what, told, Some(bytes), unpacked);
             }
         }
     }
@@ -405,6 +514,7 @@ pub fn needs(
                 need(
                     "capture",
                     source.label.clone(),
+                    format!("the capture {id}"),
                     Some(source.download_bytes()),
                     file_bytes(source),
                 );
@@ -413,7 +523,7 @@ pub fn needs(
         let captures = here.library.join(dereth_datfetch::files::CAPTURES);
         for image in recipe.images() {
             if dereth_datfetch::files::image_held(&captures, &image.sha256).is_none() {
-                need("picture", "a picture".to_owned(), None, 0);
+                need("picture", "a picture".to_owned(), String::new(), None, 0);
             }
         }
     }
@@ -421,6 +531,8 @@ pub fn needs(
     let free = crate::art::free_space(&here.library);
     Ok(Needs {
         month: Month::of(layer),
+        data_files: set.label.clone(),
+        dats,
         downloads,
         bytes,
         disk,
@@ -532,6 +644,8 @@ pub struct Moves {
     pub on: Option<Month>,
     /// Those it can go to, oldest first: the later ones, or any other while it has no characters.
     pub to: Vec<Month>,
+    /// It has characters, which never go back to an earlier month.
+    pub characters: bool,
     /// Why it can go to none, when it can't.
     pub why: Option<String>,
 }
@@ -545,10 +659,12 @@ pub fn moves(dir: &Path, manifest: &Manifest) -> Result<Moves, String> {
     let from = serves(dir, &text).or_else(|| host_world::record(dir).month);
     let layer = |id: &String| manifest.layers.iter().find(|l| l.id == *id);
     let on = from.as_ref().and_then(layer).map(Month::of);
+    let characters = host_world::shard_path(dir).is_file();
     if let Some(why) = stays(dir, &text) {
         return Ok(Moves {
             on,
             to: Vec::new(),
+            characters,
             why: Some(why),
         });
     }
@@ -565,6 +681,7 @@ pub fn moves(dir: &Path, manifest: &Manifest) -> Result<Moves, String> {
             .filter(other)
             .map(Month::of)
             .collect(),
+        characters,
         why: None,
     })
 }
@@ -614,7 +731,8 @@ pub struct Step {
     /// What is downloaded or unpacked.
     #[serde(default)]
     pub what: Option<String>,
-    /// The bytes downloaded, and of how many when that is known.
+    /// The bytes downloaded, and of how many when that is known: on a world's page, those of all
+    /// that is downloaded for it ([`Sum`]).
     #[serde(default)]
     pub done: Option<u64>,
     #[serde(default)]
@@ -649,6 +767,88 @@ impl Step {
         line.starts_with('{')
             .then(|| serde_json::from_str(line).ok())
             .flatten()
+    }
+}
+
+/// The downloads a month needs, told as one: a step's bytes are those of all of them that are in,
+/// of all there are.
+#[derive(Default)]
+struct Sum(RefCell<Vec<Part>>);
+
+/// One download of a [`Sum`].
+struct Part {
+    /// How its steps name it.
+    told: String,
+    bytes: u64,
+    /// Those of its files that are in, and of the one that is coming: how many, and of how many.
+    done: u64,
+    file: (u64, Option<u64>),
+    begun: bool,
+}
+
+impl Part {
+    /// `done` bytes of `total` of a file of its are in. Another file counts from nothing, and so
+    /// does the same one asked for again, which adds nothing until it is past where it was.
+    fn at(&mut self, done: u64, total: Option<u64>) {
+        self.begun = true;
+        let (was, of) = self.file;
+        if of == total {
+            self.file.0 = was.max(done);
+        } else {
+            self.done += was;
+            self.file = (done, total);
+        }
+    }
+
+    /// Its bytes that are in, never more than were counted.
+    fn held(&self) -> u64 {
+        (self.done + self.file.0).min(self.bytes)
+    }
+}
+
+impl Sum {
+    fn of(need: &Needs) -> Self {
+        let part = |d: &Download| {
+            Some(Part {
+                told: d.told.clone(),
+                bytes: d.bytes?,
+                done: 0,
+                file: (0, None),
+                begun: false,
+            })
+        };
+        Self(RefCell::new(
+            need.downloads.iter().filter_map(part).collect(),
+        ))
+    }
+
+    /// `step` with the bytes of all the downloads, when it is one: those before it are in whole,
+    /// whatever size they turned out to have.
+    fn step(&self, step: Step) -> Step {
+        if step.step != "downloading" {
+            return step;
+        }
+        let mut parts = self.0.borrow_mut();
+        let what = step.what.as_deref().unwrap_or_default();
+        let named = |(_, p): &(usize, &Part)| what.starts_with(&p.told);
+        let at = parts.iter().enumerate().filter(named);
+        let at = at.max_by_key(|(_, p)| p.told.len()).map(|(at, _)| at);
+        for (i, part) in parts.iter_mut().enumerate() {
+            if Some(i) == at {
+                part.at(step.done.unwrap_or_default(), step.total);
+            } else if part.begun {
+                part.done = part.bytes;
+            }
+        }
+        let held: u64 = parts.iter().map(Part::held).sum();
+        if parts.is_empty() || (step.done.is_none() && held == 0) {
+            return step;
+        }
+        Step {
+            done: Some(held),
+            total: Some(parts.iter().map(|p| p.bytes).sum()),
+            ..step
+        }
     }
 }
 
@@ -740,6 +940,9 @@ impl Stop {
 /// Runs `empyrean-import` with arguments, each line it prints given on.
 type Import<'a> = dyn Fn(&[OsString], &mut dyn FnMut(&str)) -> Result<(), String> + 'a;
 
+/// Gets a data set into the Library, its steps told; its folder.
+type GetsSet<'a> = dyn Fn(&SetSource, &dyn Fn(Step)) -> Result<PathBuf, String> + 'a;
+
 /// What a month is made by.
 pub struct Means<'a> {
     pub here: Here,
@@ -748,8 +951,8 @@ pub struct Means<'a> {
     pub releases: &'a dyn Releases,
     /// The repository.
     pub remote: &'a dyn Remote,
-    /// Gets a data set into the Library; its folder.
-    pub data_set: &'a dyn Fn(&SetSource) -> Result<PathBuf, String>,
+    /// Gets a data set into the Library, its steps told; its folder.
+    pub data_set: &'a GetsSet<'a>,
     /// Runs the world's own `empyrean-import` with arguments, each line it prints given on.
     pub import: &'a Import<'a>,
     pub tell: &'a dyn Fn(Step),
@@ -757,9 +960,9 @@ pub struct Means<'a> {
 }
 
 impl Means<'_> {
-    /// The world file of the repository as `release` has it, got first when it isn't here.
-    fn repository(&self, release: &str) -> Result<PathBuf, String> {
-        const WHAT: &str = "the game, month by month";
+    /// The world file of the repository as `release` has it, got first when it isn't here, its
+    /// steps told to `tell`.
+    fn repository(&self, release: &str, tell: &dyn Fn(Step)) -> Result<PathBuf, String> {
         if let Some(named) = &self.here.repository {
             return Ok(named.join("world.toml"));
         }
@@ -775,11 +978,11 @@ impl Means<'_> {
             ));
         }
         let mut tell = |s: world_repos::Step| {
-            (self.tell)(match s {
+            tell(match s {
                 world_repos::Step::Downloading { done, total } => {
-                    Step::downloading(WHAT, done, total)
+                    Step::downloading(MONTH_BY_MONTH, done, total)
                 }
-                world_repos::Step::Unpacking { .. } => Step::of("unpacking", WHAT),
+                world_repos::Step::Unpacking { .. } => Step::of("unpacking", MONTH_BY_MONTH),
                 _ => Step::named("looking"),
             });
         };
@@ -847,6 +1050,8 @@ pub fn host(dir: &Path, month: &str, by: &Means<'_>) -> Result<String, String> {
     if !need.fits {
         return Err(no_room(&need));
     }
+    let sum = Sum::of(&need);
+    let tell = |step| (by.tell)(sum.step(step));
     let set = base_set(by.catalogue, layer, recipe(layer)?.as_ref())?;
     if cfg!(windows) && host_service::installed(dir) && !holds(&dats, set) {
         return Err(
@@ -855,10 +1060,10 @@ pub fn host(dir: &Path, month: &str, by: &Means<'_>) -> Result<String, String> {
     }
     let pair = match by.here.data_set(set, Some(&dats)) {
         Some(folder) => folder,
-        None => (by.data_set)(set)?,
+        None => (by.data_set)(set, &tell)?,
     };
     by.go_on()?;
-    let world = by.repository(&manifest.release)?;
+    let world = by.repository(&manifest.release, &tell)?;
     by.go_on()?;
     let has_characters = host_world::shard_path(dir).is_file();
     let mut args: Vec<OsString> = ["world", "host", month].map(Into::into).to_vec();
@@ -874,7 +1079,7 @@ pub fn host(dir: &Path, month: &str, by: &Means<'_>) -> Result<String, String> {
     args.push("--progress".into());
     (by.import)(&args, &mut |line| {
         if let Some(step) = Step::said(line) {
-            (by.tell)(step);
+            tell(step);
         }
     })?;
     // The month's files are sent to every Dereth player: that is how they get them.
@@ -893,7 +1098,7 @@ pub fn host(dir: &Path, month: &str, by: &Means<'_>) -> Result<String, String> {
             &release.notes,
         )
     });
-    host_world::on_month(dir, served, notes)?;
+    host_world::on_month(dir, served, host_world::named(layer), notes)?;
     let name = Month::of(layer).name();
     Ok(if has_characters {
         format!("This world plays {name}. Its characters as they were are in its backups folder.")
@@ -923,6 +1128,11 @@ fn settings_on(mut settings: Settings, layer: &Layer, dats: PathBuf) -> Settings
     settings
 }
 
+/// How a download's steps name the data set `set`.
+fn data_files(set: &SetSource) -> String {
+    format!("the {} data files", set.label)
+}
+
 /// Gets the data set `set` into the Library through `net`, as the Library's own Download does; its
 /// folder.
 fn get_data_set(
@@ -933,7 +1143,7 @@ fn get_data_set(
     tell: &dyn Fn(Step),
     stopped: &dyn Fn() -> bool,
 ) -> Result<PathBuf, String> {
-    let what = format!("the {} data files", set.label);
+    let what = data_files(set);
     let getting = Backend::start_get_dats(backend, net, catalogue, &set.id)?;
     while !getting.is_finished() {
         if stopped() {
@@ -978,12 +1188,7 @@ impl Ask {
     /// # Errors
     /// The releases couldn't be read, now or before.
     pub fn months(&self) -> Result<Months, String> {
-        let net = releases();
-        let release = self.newest.read(&*net).or_else(|why| {
-            let kept = held(&self.newest.0).clone();
-            kept.ok_or(why)
-        })?;
-        Ok(Months::of(&release.manifest))
+        self.newest.months(&*releases())
     }
 
     /// What `month` needs for a new world, or for the hosted world `id`.
@@ -1101,9 +1306,9 @@ impl Ask {
         let stopped = || stop.stopped();
         let here = Here::of(&self.backend);
         let catalogue = backend::catalogue();
-        let data_set = |set: &SetSource| {
+        let data_set = |set: &SetSource, tell: &dyn Fn(Step)| {
             let net = Arc::new(crate::downloads::Https::new());
-            get_data_set(&self.backend, net, catalogue, set, &tell, &stopped)
+            get_data_set(&self.backend, net, catalogue, set, tell, &stopped)
         };
         let net = releases();
         let Some(month) = month.or_else(|| host_world::record(dir).month) else {
@@ -1113,20 +1318,32 @@ impl Ask {
             let line = host_world::line_of(&settings.era).ok_or("Its era has no world.")?;
             let layer = release.manifest.layer(line.layer)?;
             let set = base_set(catalogue, layer, recipe(layer)?.as_ref())?;
-            if here.data_set(set, Some(&settings.dats)).is_none() {
-                data_set(set)?;
+            let dats = Some(settings.dats.as_path());
+            let need = needs(&here, catalogue, &release.manifest, line.layer, true, dats);
+            // The captures it plays come with its first update.
+            let sum = need.map(|mut need| {
+                need.downloads
+                    .retain(|d| matches!(d.kind, "data-files" | "world"));
+                Sum::of(&need)
+            });
+            let sum = sum.unwrap_or_default();
+            let tell = |step| tell(sum.step(step));
+            if here.data_set(set, dats).is_none() {
+                data_set(set, &tell)?;
             }
             if stopped() {
                 return Err(STOPPED.into());
             }
             let what = format!("{}'s world", line.name);
             tell(Step::of("downloading", &what));
-            return hosts::get_own_database(dir, stop, &|step| {
+            let said = hosts::get_own_database(dir, stop, &|step| {
                 tell(Step {
                     what: Some(what.clone()),
                     ..step
                 });
-            });
+            })?;
+            host_world::name_month(dir, layer)?;
+            return Ok(said);
         };
         let program = host_world::Import::of(dir)?.program;
         let remote = Stoppable {

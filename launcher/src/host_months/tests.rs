@@ -170,7 +170,7 @@ impl Stage {
         let args = args.iter().map(|a| a.to_string_lossy().replace('\\', "/"));
         let args: Vec<String> = args.collect();
         self.ran.borrow_mut().push(args.clone());
-        line(r#"{"step":"downloading","what":"a capture","done":5,"total":20}"#);
+        line(r#"{"step":"downloading","what":"the capture cell-2001-03-26","done":5,"total":20}"#);
         line("a line for a person");
         if let Some(why) = self.fails.get() {
             return Err(why.into());
@@ -188,7 +188,9 @@ impl Stage {
         std::fs::write(folder.join("world.pack"), month).unwrap();
         std::fs::write(
             folder.join("month.json"),
-            serde_json::json!({ "layer": month, "portal": 2112, "cell": 1593 }).to_string(),
+            serde_json::json!({ "layer": month, "portal": 2112, "cell": 1593,
+                "systems": { "squelch_filters": true, "trade": false } })
+            .to_string(),
         )
         .unwrap();
         let mut doc: toml_edit::DocumentMut = config(&dir).parse().unwrap();
@@ -206,7 +208,7 @@ impl Stage {
             newest: &self.newest,
             releases: &self.published,
             remote: &self.repository,
-            data_set: &|set| panic!("{} is in the Library", set.id),
+            data_set: &|set, _| panic!("{} is in the Library", set.id),
             import: &|args, line| self.import(args, line),
             tell: &|step| self.told.borrow_mut().push(step),
             stopped: &|| self.stopped.get(),
@@ -256,6 +258,9 @@ fn a_month_is_called_by_its_date_until_its_release_names_it() {
     assert_eq!(called("base"), "Launch");
     assert_eq!(called("something-else"), "something-else");
     let months = Months::of(&parsed()).months;
+    assert_eq!(months[0].name(), "Launch");
+    assert_eq!(months[0].when, "November 1999");
+    assert_eq!(months[1].when, "June 2001");
     assert_eq!(months[1].title.as_deref(), Some("Chains of Command"));
     assert_eq!(months[1].date.as_deref(), Some("2001-06-19"));
     assert_eq!(months[1].name(), "Chains of Command (June 2001)");
@@ -342,6 +347,136 @@ fn a_new_world_on_an_eras_own_month_needs_its_built_world_alone() {
 }
 
 #[test]
+fn a_month_says_which_data_files_it_is_made_over_and_where_they_are() {
+    let stage = Stage::new();
+    let need = |here: &Here, month| {
+        let need = needs(here, backend::catalogue(), &parsed(), month, true, None).unwrap();
+        (need.data_files, need.dats)
+    };
+    let here = stage.here();
+    let kept = here.library.join("infiltration");
+    assert_eq!(need(&here, JUNE), ("Infiltration".into(), Some(kept)));
+    assert_eq!(
+        need(&here, "2014-05-may-patch"),
+        ("End of Retail".into(), None)
+    );
+}
+
+/// The manifest of a release of the months `ids`, all written but the ones marked `false`, each
+/// dated by its id, or none dated.
+fn lineage(ids: &[(&str, bool)], dated: bool) -> Manifest {
+    let layers: Vec<_> = ids
+        .iter()
+        .map(|(id, written)| {
+            let mut layer = serde_json::json!({ "id": id, "dataset_id": "d", "era": "launch",
+                "written": written, "digest": "d", "version": "0.3.0", "pack": null, "restore": null });
+            if dated {
+                let date = if *id == "base" { "1999-11" } else { &id[..7] };
+                layer["title"] = "A month".into();
+                layer["date"] = format!("{date}-20").into();
+            }
+            layer
+        })
+        .collect();
+    let manifest = serde_json::json!({ "format": 2, "world": "empyrean-world", "release": "v0.3.0",
+        "version": "0.3.0", "land": null, "layers": layers });
+    Manifest::parse(&manifest.to_string()).unwrap()
+}
+
+/// The four eras players name, each from the month that began it: a new world's form has a button
+/// for each, and its slider steps over the months that can be hosted alone.
+#[test]
+fn the_months_are_offered_by_the_four_eras_players_name() {
+    let months = [
+        ("base", true),
+        ("1999-12-sudden-season", true),
+        ("2001-10-the-widening-gyre", true),
+        ("2001-10-dark-majesty", true),
+        ("2002-10-festivus", false),
+        ("2002-11-the-iron-coast", true),
+        ("2005-02-infiltration", true),
+        ("2005-07-throne-of-destiny", false),
+        ("2014-03-spring-2014", false),
+        ("2014-05-may-patch", true),
+    ];
+    for dated in [true, false] {
+        let eras = Months::of(&lineage(&months, dated)).eras;
+        let shown: Vec<_> = eras
+            .iter()
+            .map(|e| (e.name, e.span.as_str(), e.months.len()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Launch", "Nov 1999 to Oct 2001", 3),
+                ("Dark Majesty", "Oct 2001 to Feb 2005", 3),
+                ("Throne of Destiny", "Jul 2005 to Mar 2014", 0),
+                ("End of Retail", "May 2014", 1),
+            ],
+            "a month that isn't written is in its era's years and can't be picked"
+        );
+        assert_eq!(
+            eras[1].months,
+            [
+                "2001-10-dark-majesty",
+                "2002-11-the-iron-coast",
+                "2005-02-infiltration"
+            ],
+            "from the month that began it to the last before the next era"
+        );
+    }
+    // A release of fewer months has the eras it reaches.
+    let eras = Months::of(&lineage(&months[..3], true)).eras;
+    assert_eq!(eras.len(), 1);
+}
+
+/// While the releases can't be read the page is told why, and those read before are kept.
+#[test]
+fn the_months_are_the_ones_last_read_while_the_releases_cant_be() {
+    struct Offline;
+    impl Releases for Offline {
+        fn release(&self, _: &str, _: Option<&str>) -> Result<String, String> {
+            Err("Could not reach GitHub.".into())
+        }
+        fn bytes(&self, _: &str, _: u64) -> Result<Vec<u8>, String> {
+            unreachable!("no release was named")
+        }
+    }
+    let newest = Newest::default();
+    assert_eq!(
+        newest.months(&Offline).unwrap_err(),
+        "Could not reach GitHub."
+    );
+    let published = Published(RefCell::new(manifest("v0.3.0", "d1")));
+    let read = newest.months(&published).unwrap();
+    assert_eq!(newest.months(&Offline).unwrap(), read);
+}
+
+/// A world made on a month is called by it wherever the launcher shows it, running or not, until
+/// it plays another world database.
+#[test]
+fn a_world_made_on_a_month_is_known_by_its_name() {
+    let stage = Stage::new();
+    stage.host(JUNE).unwrap();
+    let dir = stage.dir();
+    let june = dereth_launch::world::Month::of(JUNE, "Chains of Command", "2001-06-19");
+    assert_eq!(host_world::view(&dir).unwrap().named, june);
+    assert_eq!(host_world::month_played(&dir, "launch"), june);
+    // A month its release doesn't name is known by its date alone.
+    stage.host(JULY).unwrap();
+    assert_eq!(host_world::view(&dir).unwrap().named, None);
+    stage.host(JUNE).unwrap();
+    let text = config(&dir);
+    let pack = host_config::plays(&text, &dir).pack;
+    std::fs::write(
+        dir.join("empyrean.toml"),
+        text.replace(&pack, "my-own.pack"),
+    )
+    .unwrap();
+    assert_eq!(host_world::month_played(&dir, "launch"), None);
+}
+
+#[test]
 fn a_new_world_is_put_on_a_month_between_the_eras_own() {
     let stage = Stage::new();
     let said = stage.host(JUNE).unwrap();
@@ -389,7 +524,8 @@ fn a_new_world_is_put_on_a_month_between_the_eras_own() {
     let steps: Vec<_> = told.iter().map(|s| s.step.as_str()).collect();
     assert_eq!(steps.first(), Some(&"looking"));
     assert_eq!(steps.last(), Some(&"building"));
-    assert!(told.contains(&Step::downloading("a capture", 5, Some(20))));
+    let capture = |s: &Step| s.what.as_deref() == Some("the capture cell-2001-03-26");
+    assert!(told.iter().any(|s| s.step == "downloading" && capture(s)));
     assert!(told
         .iter()
         .any(|s| s.what.as_deref() == Some("the game, month by month") && s.done > Some(0)));
@@ -432,10 +568,9 @@ fn a_world_moves_on_with_its_characters_from_the_month_it_served() {
 fn a_world_never_goes_back_once_it_has_characters() {
     let stage = Stage::new();
     stage.host(JULY).unwrap();
-    assert!(
-        ids(&stage.moves().to).contains(&JUNE),
-        "nobody has played yet"
-    );
+    let moves = stage.moves();
+    assert!(ids(&moves.to).contains(&JUNE), "nobody has played yet");
+    assert!(!moves.characters);
     stage.host(JUNE).unwrap();
     stage.host(JULY).unwrap();
     stage.played();
@@ -452,7 +587,9 @@ fn a_world_never_goes_back_once_it_has_characters() {
         host_world::record(&stage.dir()).month.as_deref(),
         Some(JULY)
     );
-    assert!(!ids(&stage.moves().to).contains(&JUNE));
+    let moves = stage.moves();
+    assert!(!ids(&moves.to).contains(&JUNE));
+    assert!(moves.characters);
 }
 
 /// What today's launcher saved: no month in the world's record, its database its era's own.
@@ -542,6 +679,83 @@ fn a_month_that_cant_be_made_leaves_the_world_on_the_one_it_plays() {
     let runs = stage.ran.borrow().len();
     assert_eq!(stage.host(JULY).unwrap_err(), STOPPED);
     assert_eq!(stage.ran.borrow().len(), runs);
+}
+
+/// The bytes told are those of everything the month downloads, of what was counted before.
+#[test]
+fn a_months_downloads_are_told_as_one() {
+    let stage = Stage::new();
+    let need = needs(
+        &stage.here(),
+        backend::catalogue(),
+        &parsed(),
+        JUNE,
+        false,
+        None,
+    )
+    .unwrap();
+    assert_eq!(need.downloads.len(), 2, "the repository and a capture");
+    stage.host(JUNE).unwrap();
+    let told = stage.told.borrow();
+    let told: Vec<_> = told.iter().filter(|s| s.step == "downloading").collect();
+    assert!(told.iter().all(|s| s.total == Some(need.bytes)));
+    let done: Vec<_> = told.iter().map(|s| s.done.unwrap()).collect();
+    assert!(done.is_sorted());
+    // The repository's archive is in whole, smaller here than what was counted for it.
+    assert_eq!(done.last(), Some(&(REPOSITORY_BYTES.0 + 5)));
+    let what = told.last().unwrap().what.as_deref();
+    assert_eq!(what, Some("the capture cell-2001-03-26"));
+}
+
+/// The sum never falls: not for a download that turns out larger or smaller than was counted, one
+/// of several files, one asked for again, or one nobody counted.
+#[test]
+fn the_sum_of_the_downloads_never_falls() {
+    let part = |told: &str, bytes| Part {
+        told: told.into(),
+        bytes,
+        done: 0,
+        file: (0, None),
+        begun: false,
+    };
+    let sum = Sum(RefCell::new(vec![
+        part("the Infiltration data files", 100),
+        part("the game, month by month", 50),
+        part("the world database ACE-World-16PY-db-", 20),
+        part("the capture cell-2001-03-26", 30),
+        part("the capture cell-2001-03-26x", 10),
+    ]));
+    let at = |what: &str, done, total| {
+        let step = sum.step(Step::downloading(what, done, total));
+        assert_eq!(step.what.as_deref(), Some(what));
+        assert_eq!(step.total, Some(210));
+        step.done.unwrap()
+    };
+    let before = Step::of("downloading", "the Infiltration data files");
+    assert_eq!(sum.step(before.clone()), before, "none of it is in yet");
+    // Two files, each counted from nothing.
+    assert_eq!(at("the Infiltration data files", 60, Some(60)), 60);
+    assert_eq!(at("the Infiltration data files", 0, Some(40)), 60);
+    assert_eq!(at("the Infiltration data files", 30, Some(40)), 90);
+    let unpacking = Step::of("unpacking", "the Infiltration data files");
+    assert_eq!(sum.step(unpacking.clone()), unpacking);
+    // Larger than was counted, and of a size nobody says.
+    assert_eq!(at("the game, month by month", 0, None), 100);
+    assert_eq!(at("the game, month by month", 49, None), 149);
+    assert_eq!(at("the game, month by month", 70, None), 150);
+    // Smaller than was counted: in whole once the next one comes.
+    let database = "the world database ACE-World-16PY-db-v0.8.8.sql";
+    assert_eq!(at(database, 12, Some(12)), 162);
+    assert_eq!(at("a picture", 4, Some(8)), 170);
+    // Asked for again from its beginning.
+    assert_eq!(at("the capture cell-2001-03-26", 25, Some(30)), 195);
+    assert_eq!(at("the capture cell-2001-03-26", 3, Some(30)), 195);
+    assert_eq!(at("the capture cell-2001-03-26", 30, Some(30)), 200);
+    // One whose name begins with another's.
+    assert_eq!(at("the capture cell-2001-03-26x", 10, Some(10)), 210);
+    // With nothing counted, a download tells its own bytes.
+    let own = Step::downloading("Launch's world", 3, Some(9));
+    assert_eq!(Sum::default().step(own.clone()), own);
 }
 
 /// The repository is got once and kept; a newer release brings it up to date.
@@ -688,6 +902,8 @@ fn a_world_on_a_month_keeps_its_era_and_its_base_files_in_its_settings() {
     let saved = host_config::save_over(&text, &dir, &to(&same)).unwrap();
     let plays = host_config::plays(&saved, &dir);
     assert!(plays.month_files, "{saved}");
+    let systems = [("squelch_filters", true), ("trade", false)].map(|(s, on)| (s.to_owned(), on));
+    assert_eq!(plays.month_systems, Some(systems.into()));
     // Starting it leaves the month's files where they are.
     assert_eq!(
         host_config::with_data_set(&saved, &dir, None).unwrap(),

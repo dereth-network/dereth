@@ -19,6 +19,7 @@
 //! everything else is in place. Until then the folder still serves the month it did, and a making
 //! that is stopped there leaves nothing the next one minds.
 
+use std::collections::BTreeMap;
 use std::fs::{File, TryLockError};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs as _};
@@ -83,6 +84,9 @@ pub(super) struct Record {
     /// What its own data files were built by, when they aren't the base pair as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) recipe: Option<String>,
+    /// Its systems and whether each is on, before the ones `empyrean.toml` turns on or off.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) systems: BTreeMap<String, bool>,
 }
 
 /// A folder already hosting a month.
@@ -186,6 +190,7 @@ pub(super) fn read(out: &Path, serves: Option<&str>) -> Result<Option<Hosted>, S
                 portal: pair.portal,
                 cell: pair.cell,
                 recipe: None,
+                systems: BTreeMap::new(),
             };
             (Some(record), overlay)
         }

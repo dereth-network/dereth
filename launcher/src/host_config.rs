@@ -518,6 +518,9 @@ pub struct Plays {
     /// folder with its world ([`month_made`]), or built from its release's restore
     /// ([`crate::release_restore`]).
     pub month_files: bool,
+    /// The systems of the month made in its folder and whether each is on, before the world's own
+    /// changes to them; `None` where no month was made, or it doesn't say.
+    pub month_systems: Option<BTreeMap<String, bool>>,
     /// The content overlay, where changes to content made in the world are kept, when it has one.
     pub content_overlay: Option<String>,
     /// When the Lyceum world it plays was published, in seconds since 1970.
@@ -540,6 +543,9 @@ pub struct MonthMade {
     /// The iterations of the portal and cell files its data files lie over.
     pub portal: u32,
     pub cell: u32,
+    /// Its systems and whether each is on.
+    #[serde(default)]
+    pub systems: BTreeMap<String, bool>,
 }
 
 /// The month the world database `pack` of the world in `dir` was made with, when it is one made
@@ -626,7 +632,9 @@ pub fn plays(text: &str, dir: &Path) -> Plays {
         .and_then(|m| m.modified().ok())
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs());
-    let month_folder = month_made(&resolve(&pack), dir)
+    let month = month_made(&resolve(&pack), dir);
+    let month_folder = month
+        .as_ref()
         .and_then(|_| resolve(&pack).parent().map(Path::to_path_buf));
     let plays_era_pack = month_folder.is_some()
         || eras()
@@ -670,6 +678,7 @@ pub fn plays(text: &str, dir: &Path) -> Plays {
             month_folder.is_some_and(|m| overlay.parent() == Some(m.as_path()))
                 || crate::release_restore::read_built(&overlay).is_some()
         }),
+        month_systems: month.map(|m| m.systems).filter(|s| !s.is_empty()),
         dat_overlay,
         content_overlay: string(server, "world_overlay_path"),
         published,

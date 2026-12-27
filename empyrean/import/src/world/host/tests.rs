@@ -787,6 +787,24 @@ fn a_hosted_month_is_a_folder_its_server_starts_from() {
     assert_eq!(f.names(""), [README, CONFIG, folder::MAKING, MONTHS]);
 }
 
+/// The folder's record has the month's systems, those its patch turned on or off among them.
+#[test]
+fn a_months_record_says_which_systems_it_has() {
+    let f = Fixture::new("systems");
+    let patch = f.dir.0.join("world/patches").join(FIRST);
+    fs::write(
+        patch.join("features.toml"),
+        "features_on = [\"squelch_filters\"]\nfeatures_off = []\n",
+    )
+    .unwrap();
+    f.host(FIRST).unwrap();
+    let mut month = EraId::Launch.features();
+    assert!(!month.squelch_filters);
+    month.squelch_filters = true;
+    let systems: BTreeMap<String, bool> = month.iter().map(|(s, on)| (s.into(), on)).collect();
+    assert_eq!(f.record().systems, systems);
+}
+
 /// The client's classic interface is drawn from the files of February 2005 whatever the month, so
 /// a month drawn from the later files names them too, when they are on this computer.
 #[test]

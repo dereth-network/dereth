@@ -14,7 +14,7 @@
 use crate::{components, host_config, host_runtime};
 use dereth_launch::choices;
 use dereth_launch::datset::SetKind;
-use dereth_launch::world::Game;
+use dereth_launch::world::{Game, Month};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -1361,6 +1361,8 @@ pub struct Hosted {
     /// The era its settings give (`[era] profile`); `None` for a Yalain world, which has only the
     /// end of retail.
     pub era: Option<String>,
+    /// The month of the game it plays, once a release has named it.
+    pub month: Option<Month>,
     /// The rules it plays, as the list of worlds names them: a Yalain world's `[server] ruleset`;
     /// `PvE` for an Empyrean world, whose settings never turn player killing on (only an admin
     /// can, in the world).
@@ -1399,6 +1401,8 @@ pub fn hosted_worlds(root: &Path) -> BTreeMap<String, Hosted> {
             Game::Dereth => (Some(settings.era), Some("PvE")),
             Game::Auberean => (None, crate::host_yalain::listed_ruleset(&settings.ruleset)),
         };
+        let month = era.as_deref();
+        let month = month.and_then(|era| crate::host_world::month_played(&dir, era));
         hosted.insert(
             slug,
             Hosted {
@@ -1408,6 +1412,7 @@ pub fn hosted_worlds(root: &Path) -> BTreeMap<String, Hosted> {
                     .and_then(|n| u32::try_from(n).ok()),
                 phase: status.phase,
                 era,
+                month,
                 ruleset: ruleset.map(str::to_owned),
             },
         );

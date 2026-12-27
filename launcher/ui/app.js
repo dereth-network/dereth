@@ -53,9 +53,11 @@ const ui = {
   // first offered), whether it was opened from the Library, and whether the first start's question
   // was set aside after its answer could not be saved.
   iface: { pick: null, fromLibrary: false, dismissed: false },
-  serverDraft: null,       // { settings }: a new server's form, until it is made
+  serverDraft: null,       // { settings, pick }: a new server's form and the month picked in it, until it is made
   serverId: null,          // the server whose page is open
   serverEdit: null,        // { id, settings }: that server's settings, open and as edited, until saved or closed
+  months: null,            // the months a world can play, as the launcher last read them: { reading }, { why } or what it answered
+  move: null,              // { id, moves, why, pick, asking }: where the server whose Settings are open can move, the month picked, and whether the move waits to be confirmed
   keyDraft: null,          // { id, text, replacing }: a world's network key as pasted, until it is saved or its Settings close
   localKey: null,          // the other world on this computer whose page is open
   logFilter: {},           // per world ("host:<id>", "local:<key>"): what its log is searched for
@@ -122,11 +124,18 @@ function isEndOfRetail(it) {
 function isAc2EndOfRetail(it) {
   return it.portal === 137 && it.cell === 7 && it.local === 9 && (it.highres == null || it.highres === 7);
 }
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 function longDate(iso) {
   const [y, m, d] = String(iso || "").split("-").map(Number);
-  const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-  return y && m && d ? `${d} ${months[m - 1]} ${y}` : iso;
+  return y && m && d ? `${d} ${MONTH_NAMES[m - 1]} ${y}` : iso;
 }
+// The month a date is in: "November 2002".
+function monthYear(iso) {
+  const [y, m] = String(iso || "").split("-").map(Number);
+  return y && MONTH_NAMES[m - 1] ? `${MONTH_NAMES[m - 1]} ${y}` : "";
+}
+// A month of the game in a line: "The Iron Coast, November 2002".
+const monthWords = (m) => [m.title, m.when ?? monthYear(m.date)].filter(Boolean).join(", ");
 function installName(i) {
   if (!i) return "No client";
   if (i.shown_name) return i.shown_name;
@@ -186,19 +195,27 @@ function eraLabel(name) {
   if (!name) return null;
   return ui.snap?.eras.find((e) => e.name === name)?.label ?? name;
 }
-// The era a world plays, in words: the one it names, else the end of retail (every Asheron's
-// Call 2 world plays the end of retail, the January 2017 world); for an Empyrean world that has
-// not said which, "Checking…" while an answer may still come, then "Unknown".
+// The era a world plays, in words: the month it is on, or the era it names, else the end of retail
+// (every Asheron's Call 2 world plays the end of retail, the January 2017 world); for an Empyrean
+// world that has not said which, "Checking…" while an answer may still come, then "Unknown".
 function eraText(w) {
+  if (w.month) return monthWords(w.month);
   if (w.era_state === "checking") return "Checking…";
   if (w.era_state === "unknown") return "Unknown";
   return eraLabel(w.era || "eor");
 }
 // The era in a line of facts.
 function eraFact(w) {
+  if (w.month) return eraText(w);
   if (w.era_state === "checking") return "checking era…";
   if (w.era_state === "unknown") return "era unknown";
   return eraText(w);
+}
+// The era in the Worlds list: the month a world is on by its name, with when it was under it, or
+// the era alone.
+function eraCell(w) {
+  if (!w.month && ["checking", "unknown"].includes(w.era_state)) return esc(eraText(w));
+  return `<div class="era-cell"><b>${esc(w.month ? w.month.title : eraText(w))}</b>${w.month ? `<span>${esc(monthYear(w.month.date))}</span>` : ""}</div>`;
 }
 // Beside the era, a word or two: "verified" when the world said it, "set by host" when it is the
 // setting of a world this launcher hosts, "set by you" when the player set it for a world they
@@ -217,8 +234,9 @@ function eraOptions(chosen) {
 }
 // The era setting of a world the player added: the era the world says it plays, or the one its
 // settings give for a world this launcher hosts, which no setting here changes; or else the one
-// the player set, "Not sure" when they set none.
+// the player set, "Not sure" when they set none. A world on a month says that alone.
 function eraSetting(world) {
+  if (world.month) return `<div id="world-era" class="plain">${esc(eraText(world))}</div>`;
   const said = world.era_source === "world";
   const hosted = world.era_source === "host";
   const chosen = said || hosted ? world.era || "eor" : world.era_source === "player" ? world.era : null;
@@ -226,9 +244,11 @@ function eraSetting(world) {
     : hosted ? ` disabled${tipOf(`${world.name} plays ${eraLabel(chosen)}; change it where you host it.`)}` : "";
   return `<select id="world-era" class="field" data-slug="${esc(world.slug)}" style="max-width:260px"${locked}>${eraOptions(chosen)}</select>`;
 }
+// The server software: "ACE".
+const emulatorName = (w) => ({ empyrean: "Empyrean", ace: "ACE", classic_ace: "ClassicACE", gdle: "GDLE", yalain: "Yalain", icefire: "Icefire", unknown: "Unknown" }[w.emulator] ?? w.emulator);
 // The server software and, when the world says it, its version: "ACE | v1.77.4778".
 function emulatorLabel(w) {
-  const name = { empyrean: "Empyrean", ace: "ACE", classic_ace: "ClassicACE", gdle: "GDLE", yalain: "Yalain", icefire: "Icefire", unknown: "Unknown" }[w.emulator] ?? w.emulator;
+  const name = emulatorName(w);
   const v = (w.emulator_version ?? "").replace(/^v/i, "");
   return v ? `${name} | v${v}` : name;
 }
@@ -244,6 +264,9 @@ function worldFeatures(w) {
   }
   return systemsOver(base, said);
 }
+// The systems of the hosted world `h` with the settings `s` before its own changes: its month's,
+// else its era's.
+const ownSystems = (h, s) => h?.plays?.month_systems ?? eraOf(s.era)?.features ?? {};
 // An era's systems, `base`, with those a world turns on or off over them, `said`, as the server
 // reads them: housing off takes apartments with it unless they are named, and apartments bring
 // housing.
@@ -280,10 +303,12 @@ async function pull() {
     return;
   }
   // A count's age grows every second; only its look is drawn, so only its look is compared. A
-  // download's bytes change on every pull while it goes: its own line is redrawn for them, not the
-  // page, so a page being scrolled is left alone.
+  // download's bytes change on every pull while it goes, and so do those of a month being made: its
+  // own line is redrawn for them, not the page, so a page being scrolled is left alone.
   const status = snap.downloads?.status;
-  const look = status ? { ...snap, downloads: { ...snap.downloads, status: { ...status, done: 0, total: 0 } } } : snap;
+  const look = { ...snap };
+  if (status) look.downloads = { ...snap.downloads, status: { ...status, done: 0, total: 0 } };
+  if (snap.hosts) look.hosts = snap.hosts.map((h) => (h.making?.done == null ? h : { ...h, making: { ...h.making, done: 0 } }));
   const json = JSON.stringify(look, (key, value) => (key === "players_age" ? countLook(value) : value));
   if (!ui.snap) openRealm(snap);
   ui.snap = snap;
@@ -302,6 +327,7 @@ async function pull() {
   if (snap.join_waiting) await takeJoin();
   if (json === lastSnap) {
     paintDownload();
+    paintMaking();
     return;
   }
   lastSnap = json;
@@ -412,7 +438,7 @@ function selectingInLog() {
   return pressedInLog || inLog;
 }
 function catchUp() {
-  if (heldForSelection && !selectingInLog()) { heldForSelection = false; render(); }
+  if (heldForSelection && !selectingInLog() && !slidingMonth) { heldForSelection = false; render(); }
 }
 document.addEventListener("pointerdown", (ev) => { pressedInLog = !!ev.target.closest?.(".log"); });
 document.addEventListener("pointerup", () => { pressedInLog = false; catchUp(); });
@@ -471,7 +497,7 @@ function render() {
   // A redraw of the same screen keeps where its lists were scrolled to: opening a row, or a status
   // update arriving, leaves the list where the player had it.
   const sameScreen = main.dataset.screen === ui.screen;
-  if (sameScreen && selectingInLog()) { heldForSelection = true; return; }
+  if (sameScreen && (selectingInLog() || slidingMonth)) { heldForSelection = true; return; }
   const openDetails = sameScreen ? [...main.querySelectorAll("details[open][id]")].map((el) => el.id) : [];
   const scrolled = sameScreen ? [...main.querySelectorAll(".scroll")].map((el) => el.scrollTop) : [];
   const logs = sameScreen ? logPlaces() : {};
@@ -670,9 +696,10 @@ function serverFacts(h) {
     up ? since(h.status.started) : null].filter(Boolean).join(" · ");
 }
 
-// Start, Stop, or the world database a new server needs first.
+// Start, Stop, the world database a new server needs first, or Cancel while its month is made.
 function serverPrimary(h) {
   const busy = !!h.busy;
+  if (h.making) return `<button class="btn" data-month-cancel="${h.id}">Cancel</button>`;
   if (isRunning(h)) return `<button class="btn" data-srv-stop="${h.id}" ${h.status.phase === "stopping" ? "disabled" : ""}>Stop</button>`;
   if (!h.prepared) return `<button class="btn" data-srv-prepare="${h.id}" ${busy ? "disabled" : ""}>Get world database</button>`;
   return `<button class="btn" data-srv-start="${h.id}" ${busy ? "disabled" : ""}>Start</button>`;
@@ -695,11 +722,31 @@ function landRebuild(h) {
 // stopped; everything else is on its page.
 function serverRow(h) {
   const [dot] = PHASES[h.status.phase] ?? ["unknown"];
-  const note = h.busy ?? (h.status.phase === "failed" ? h.status.message : null);
+  const note = h.making ? null : h.busy ?? (h.status.phase === "failed" ? h.status.message : null);
   return `<div class="row" data-srv-open="${h.id}">${bead(dot)}
       <div class="grow"><div class="name">${esc(h.settings.name)}</div><div class="sub">${esc(serverFacts(h))}</div>
-      ${note ? `<div class="sub ${h.status.phase === "failed" ? "bad" : ""}">${esc(note)}</div>` : ""}${landRebuild(h)}</div>
+      ${note ? `<div class="sub ${h.status.phase === "failed" ? "bad" : ""}">${esc(note)}</div>` : ""}${makingBlock(h)}${landRebuild(h)}</div>
       <div class="btns">${serverPrimary(h)}<button class="btn" data-srv-play="${h.id}" ${h.status.phase === "running" ? "" : "disabled"}>Play</button></div><span class="chev">${CHEVRON_RIGHT}</span></div>`;
+}
+
+// What making a world's month is doing, in words.
+const MAKING = { looking: "Looking for the newest release", downloading: "Downloading", unpacking: "Unpacking", "backing-up": "Backing up its characters", building: "Making the world", checking: "Checking the world" };
+
+// A world whose month is being made: the step it is at, and the bytes of a download, painted again
+// in place as they come.
+function makingBlock(h) {
+  const m = h.making;
+  if (!m) return "";
+  // An old copy of the data files goes by its archive's name, which says nothing here.
+  const what = String(m.what ?? "").replace(/^(the|a) capture\b.*/, "the month's data files");
+  return `<div class="making"><div class="sub">${esc([MAKING[m.step] ?? m.step, what].filter(Boolean).join(" "))}…</div><div data-making-live="${h.id}">${makingBar(m)}</div></div>`;
+}
+const makingBar = (m) => (m?.done == null ? "" : progressBar([m.done, m.total]));
+function paintMaking() {
+  for (const el of document.querySelectorAll("[data-making-live]")) {
+    const drawn = makingBar(serverBy(el.dataset.makingLive)?.making);
+    if (el.dataset.drawn !== drawn) { el.innerHTML = drawn; el.dataset.drawn = drawn; }
+  }
 }
 
 // ----- the other worlds on this computer
@@ -925,6 +972,147 @@ const portRow = (id, s, game) => {
 // Whether a world lets other players in: it listens on more than this computer.
 const othersAllowed = (s) => s.bind !== "127.0.0.1" && s.bind !== "::1";
 
+// ----- the month a hosted world plays
+//
+// A new Empyrean world is made on a month of the game, and moved on from its Settings, with the
+// same picker: the era as a button, then the month within it by a slider with an arrow at each
+// end. Only the months that can be hosted are there. What the one picked needs is shown under it.
+
+// Asks for the months, showing those read before meanwhile.
+async function readMonths() {
+  if (ui.months?.eras) startPick(); else ui.months = { reading: true };
+  render();
+  try { ui.months = await api("world_months"); } catch (e) { ui.months = { why: String(e) }; }
+  startPick();
+  render();
+}
+// The new world's form starts on the first month of the last era.
+function startPick() {
+  const draft = ui.serverDraft;
+  if (!draft || !ui.months.eras || eraWith(draft.pick?.month)) return;
+  const written = ui.months.eras.filter((e) => e.months.length);
+  draft.pick = { month: null };
+  pickMonth(draft.pick, written[written.length - 1]?.months[0]);
+}
+
+// A month picked, in a new world's form or in Settings: { id, to, month, last, needs, why }, with
+// the world it is for and the months that one can go to, the month last picked in each era, and
+// what the month needs, or why it can't be hosted.
+const pickOpen = () => (ui.screen === "server-settings" ? ui.move?.pick : ui.serverDraft?.pick) ?? null;
+const eraWith = (month) => ui.months.eras.find((e) => e.months.includes(month));
+const monthsFor = (pick, era) => (era?.months ?? []).filter((m) => !pick.to || pick.to.includes(m));
+
+// Pick `month`, and ask what it needs. An answer that comes after another month was picked is
+// dropped.
+async function pickMonth(pick, month) {
+  if (!month) return;
+  Object.assign(pick, { month, last: { ...pick.last, [eraWith(month).name]: month }, needs: null, why: null });
+  render();
+  let said;
+  try { said = { needs: await api("month_needs", { month, id: pick.id ?? null }) }; } catch (e) { said = { why: String(e) }; }
+  if (pick.month !== month) return;
+  Object.assign(pick, said);
+  render();
+}
+
+// The eras, and the months of the one picked. An era with no month to go to can't be pressed, and
+// nor can the arrow at the end the slider stands at.
+function monthPicker(pick) {
+  const era = eraWith(pick.month);
+  const here = monthsFor(pick, era);
+  const at = here.indexOf(pick.month);
+  const on = ui.months.months.find((m) => m.id === pick.month);
+  const eras = ui.months.eras.map((e, i) => `<button type="button" id="month-era-${i}" class="${e === era ? "on" : ""}" data-month-era="${esc(e.name)}" aria-pressed="${e === era}" ${monthsFor(pick, e).length ? "" : "disabled"}><b>${esc(e.name)}</b><span>${esc(e.span)}</span></button>`).join("");
+  const arrow = (id, by, label, glyph) => `<button type="button" id="${id}" class="btn icon-btn" data-month-step="${by}" title="${label}" aria-label="${label}" ${here[at + by] ? "" : "disabled"}>${glyph}</button>`;
+  return `<div class="month-picker">
+      <div class="era-cards" role="group" aria-label="Era">${eras}</div>
+      <div class="month-step">${arrow("month-back", -1, "The month before", "◂")}
+        <input type="range" id="month-slider" min="0" max="${here.length - 1}" step="1" value="${at}" aria-label="Month" aria-valuetext="${esc(monthWords(on))}" ${here.length > 1 ? "" : "disabled"}>
+        <div class="said" id="month-said">${monthSaid(on)}</div>${arrow("month-on", 1, "The month after", "▸")}</div>
+    </div>`;
+}
+const monthSaid = (m) => (m.title ? `<b>${esc(m.title)}</b><span>${esc(m.when)}</span>` : `<b>${esc(m.when)}</b>`);
+
+// The slider at `value`: its month's words follow it in place, and the month is picked once it is
+// let go.
+function slideMonth(slider) {
+  const pick = pickOpen();
+  if (!pick) return;
+  const month = monthsFor(pick, eraWith(pick.month))[Number(slider.value)];
+  const m = ui.months.months.find((x) => x.id === month);
+  document.getElementById("month-said").innerHTML = monthSaid(m);
+  slider.setAttribute("aria-valuetext", monthWords(m));
+}
+// While the pointer holds the slider the page isn't drawn anew under it.
+let slidingMonth = false;
+document.addEventListener("pointerdown", (ev) => { slidingMonth = ev.target.id === "month-slider"; });
+for (const end of ["pointerup", "pointercancel"]) {
+  document.addEventListener(end, () => { if (slidingMonth) { slidingMonth = false; setTimeout(catchUp); } });
+}
+
+// The game data a month's world plays, which the month decides: the Library's in the folder
+// `dats`, or, where it has none yet, `other`.
+function monthDataRow(dats, other = "") {
+  const set = [...librarySets("classic"), ...librarySets("modern")].find((s) => s.path === dats);
+  return `<span class="lab">GAME DATA</span><div class="plain" ${dats ? `title="${esc(dats)}"` : ""}>${esc(set ? setName(set) : dats || other)}</div>`;
+}
+
+// What the month picked needs downloaded, and the room it takes, or why it can't be hosted.
+function monthNeedsRow(pick) {
+  const n = pick.needs;
+  let said;
+  if (pick.why) said = `<span class="bad">${esc(pick.why)}</span>`;
+  else if (!n) said = `<span class="muted">Checking…</span>`;
+  else {
+    // A month's old copies and pictures are one line: its own data files.
+    const own = n.downloads.filter((d) => ["capture", "picture"].includes(d.kind));
+    const parts = n.downloads.filter((d) => !own.includes(d)).map((d) => [d.what, d.bytes]);
+    if (own.length) parts.push(["the month's data files", own.reduce((sum, d) => sum + (d.bytes ?? 0), 0)]);
+    const list = parts.map(([what, bytes]) => `${what}${bytes ? ` (${bytesText(bytes)})` : ""}`).join(", ");
+    const whole = parts.length > 1 ? bytesText(n.bytes) : "Nothing to download.";
+    const room = `Takes about ${gb(n.disk)} on the disk${n.free == null ? "." : `, and ${gb(n.free)} are free.`}`;
+    said = `${parts.length === 1 ? "" : `<div>${whole}</div>`}
+      ${list ? `<div class="${parts.length > 1 ? "small muted" : ""}">${esc(list.charAt(0).toUpperCase() + list.slice(1))}</div>` : ""}
+      <div class="small ${n.fits ? "muted" : "bad"}">${esc(room)}</div>`;
+  }
+  return `<span class="lab">DOWNLOAD</span><div class="needs">${said}</div>`;
+}
+const bytesText = (bytes) => (bytes >= 1073741824 ? gb(bytes) : mb(bytes));
+
+// Opens the way to move the hosted world `id` to another month: where it can go.
+async function readMoves(id) {
+  const move = { id, moves: null, why: null, pick: null, asking: false };
+  ui.move = move;
+  await readMonths();
+  if (ui.months.why) move.why = ui.months.why;
+  else try { move.moves = await api("host_moves", { id }); } catch (e) { move.why = String(e); }
+  render();
+}
+
+// A world's month in its Settings, and the way to another: picked as a new world's is, and asked
+// once before it goes.
+function monthRows(h, running, changed) {
+  const move = ui.move?.id === h.id ? ui.move : null;
+  if (!move) return "";
+  const m = move.moves;
+  const w = h.world_release;
+  const on = m?.on ? monthWords(m.on) : w?.named ? monthWords(w.named) : w?.month ? w.name : "";
+  const none = m ? m.why ?? (m.to.length ? null : "This is the last month.") : null;
+  const off = running ? "Stop the world before changing its month." : changed ? "Save or undo your changes first." : h.busy ? "The world is busy." : "";
+  const row = (button, note) => `<span class="lab">MONTH</span><div class="pair month-now">${on ? `<span class="small fit">${esc(on)}</span>` : ""}${button}</div>${note ? `<p class="note muted">${esc(note)}</p>` : ""}`;
+  if (move.why) return row(`<button class="btn mini-btn" data-act="moves-again">Try again</button>`, `The months can't be read right now. ${move.why}`);
+  if (!m) return row(`<span class="small muted">Reading the months…</span>`);
+  if (none) return row("", none);
+  const pick = move.pick;
+  if (!pick) return row(`<button class="btn mini-btn" data-act="month-move" ${off ? "disabled" : ""}>Move to another month</button>`, off);
+  const to = ui.months.months.find((x) => x.id === pick.month);
+  const go = move.asking
+    ? `<div class="share-row confirm"><span class="warn">Move ${esc(h.settings.name)} to ${esc(monthWords(to))}?${m.characters ? " Its characters are backed up first, and they can't go back to an earlier month." : ""}</span>
+        <button class="btn mini-btn" data-act="month-go" ${off ? "disabled" : ""} title="${off}">Move</button><button class="btn mini-btn" data-act="month-keep">Cancel</button></div>`
+    : `<div class="btns end"><button class="btn mini-btn" data-act="month-close">Cancel</button><button class="btn mini-btn" data-act="month-ask" ${pick.needs?.fits && !off ? "" : "disabled"} title="${off}">Move to ${esc(to.title ?? to.when)}</button></div>`;
+  return `${row("")}${monthPicker(pick)}${monthNeedsRow(pick)}<div class="wide-row">${go}</div>`;
+}
+
 // A new world plays its realm's Library's default data files and lets other players in.
 function newServerDraft() {
   const game = realmGame();
@@ -956,15 +1144,25 @@ function datsField(id, s, locked, game = "dereth") {
   return `<select id="${id}" class="field" data-srv-field="dats" ${locked ? `disabled${tipOf("Set by the Lyceum world it plays.")}` : ""}>${options}</select>`;
 }
 
-// What a new world asks: its name, its game data, its port, and two choices, laid out as its
-// Settings lay them out.
-function newWorldFields(s, game = "dereth") {
+// What a new world asks: its name, an Empyrean world's month, its game data, its port, and two
+// choices, laid out as its Settings lay them out, and what its month needs downloaded. While the
+// months can't be read it asks its era, and says why.
+function newWorldFields(s, game = "dereth", pick = null) {
+  const months = game === "dereth" ? ui.months : null;
+  const dats = formRow("new-dats", "GAME DATA", datsField("new-dats", s, false, game));
+  const eras = ui.snap.eras.filter((e) => e.offered).map((e) => `<option value="${esc(e.name)}" ${s.era === e.name ? "selected" : ""}>${esc(e.label)}</option>`).join("");
+  const plays = pick?.month ? monthPicker(pick) + monthDataRow(pick.needs?.dats, pick.needs ? `${pick.needs.data_files}, downloaded with it` : "")
+    : months?.reading ? `<p class="month-picker reading muted">Reading the months…</p>`
+    : months ? `${formRow("new-era", "ERA", `<select id="new-era" class="field" data-srv-field="era">${eras}</select>`)}
+      <p class="note warn">The months can't be read right now. ${esc(months.why ?? "")} <button class="btn mini-btn" data-act="months-again">Try again</button></p>${dats}`
+    : dats;
   return `<div class="form long-labels">
       ${formRow("new-name", "NAME", `<input id="new-name" class="field" data-srv-field="name" value="${esc(s.name)}">`)}
-      ${formRow("new-dats", "GAME DATA", datsField("new-dats", s, false, game))}
+      ${plays}
       ${portRow("new-port", s, game)}
       ${checkRow("new-others", "ALLOW OTHER PLAYERS", "others", othersAllowed(s), { tip: TIP_OTHERS })}
       ${checkRow("new-accounts", "AUTOMATICALLY CREATE ACCOUNTS", "accounts", s.accounts, { tip: TIP_ACCOUNTS })}
+      ${pick?.month ? monthNeedsRow(pick) : ""}
     </div>`;
 }
 
@@ -976,9 +1174,11 @@ function serverList() {
   const hosts = (ui.snap.hosts ?? []).filter((h) => (h.game ?? "dereth") === game);
   // The other worlds the launcher finds on this computer are Asheron's Call's servers.
   const others = game === "dereth" ? ui.snap.local ?? [] : [];
-  const pending = ui.serverDraft
-    ? `<section class="panel pending"><header><h1>NEW WORLD</h1></header>${newWorldFields(ui.serverDraft.settings, game)}
-      <div class="btns end" style="margin-top:12px"><button class="btn" data-act="srv-new-cancel">Cancel</button><button class="btn" data-act="srv-create">Make world</button></div></section>`
+  const draft = ui.serverDraft;
+  const waits = game === "dereth" && (draft?.pick ? !draft.pick.needs?.fits : !!ui.months?.reading);
+  const pending = draft
+    ? `<section class="panel pending"><header><h1>NEW WORLD</h1></header>${newWorldFields(draft.settings, game, draft.pick)}
+      <div class="btns end" style="margin-top:12px"><button class="btn" data-act="srv-new-cancel">Cancel</button><button class="btn" data-act="srv-create" ${waits ? "disabled" : ""}>Make world</button></div></section>`
     : "";
   const rows = hosts.map(serverRow).join("")
     || `<p class="muted">${ready(product) ? "No world servers." : `Download ${name} to host a world.`}</p>`;
@@ -1029,7 +1229,7 @@ function worldBlock(h) {
   const w = h.world_release;
   if (!w) return "";
   const running = isRunning(h);
-  const serving = w.release ? `${esc(w.name)} ${esc(w.release)}${w.layer ? `, ${esc(w.layer)}` : ""}` : worldBase(h);
+  const serving = w.release ? `${releaseName(w)}${w.layer && !w.named ? `, ${esc(w.layer)}` : ""}` : worldBase(h);
   // A Yalain world's names itself ("World database v0.46.0").
   const label = h.game === "auberean" && w.release ? "" : "World: ";
   // A folder of releases followed in place of GitHub's (DERETH_WORLD_RELEASES).
@@ -1089,12 +1289,13 @@ function deleteRow(h, running) {
 // The world base a world plays, in words: the world release it follows, else ACE's world for its
 // era and the release it was made from (a Yalain world's, `Yalain` and the release of its world
 // database), its own world database, or nothing yet.
+const releaseName = (w) => (w.named ? `${esc(monthWords(w.named))} (${esc(w.release)})` : `${esc(w.name)} ${esc(w.release)}`);
 function worldBase(h) {
   const plays = h.plays ?? {};
   if (plays.database === "own") return `The world's own: <code>${esc(plays.pack)}</code>`;
   if (plays.database === "era" && !h.prepared) return "Not downloaded yet";
   const w = h.world_release;
-  if (plays.database === "era" && w?.release) return `${esc(w.name)} ${esc(w.release)}`;
+  if (plays.database === "era" && w?.release) return releaseName(w);
   if (h.game === "auberean") return `Yalain${plays.base?.version ? ` ${esc(plays.base.version)}` : ""}`;
   return esc(baseName(h.settings.era, plays.base));
 }
@@ -1147,7 +1348,7 @@ function serverPage() {
   if (!h) { ui.screen = "server"; return serverList(); }
   const [dot] = PHASES[h.status.phase] ?? ["unknown"];
   const u = h.update ?? {};
-  const note = h.busy ?? h.status.message ?? h.message;
+  const note = h.making ? null : h.busy ?? h.status.message ?? h.message;
   const running = isRunning(h);
   const offered = u.version && !u.pending;
   // A Yalain world has what Empyrean's has, with Athenaeum's worlds for Lyceum's.
@@ -1166,7 +1367,8 @@ function serverPage() {
         <div class="scroll">
           <div class="facts">${bead(dot)}<span>${esc(serverFacts(h))}</span></div>
           ${note ? `<p class="small ${h.status.phase === "failed" ? "bad" : ""}">${esc(note)}</p>` : ""}
-          ${h.prepared ? "" : `<p class="small warn">Before its first start the world needs its world database, a one-time download. Get world database fetches it.</p>`}
+          ${makingBlock(h)}
+          ${h.prepared || h.making ? "" : `<p class="small warn">Before its first start the world needs its world database, a one-time download. Get world database fetches it.</p>`}
           ${offered ? `<p class="small warn">${server} ${esc(u.version)} is out. It is under Advanced.</p>` : ""}
           ${fold(`fold-connect-${h.id}`, "CONNECT", connectBlock({ kind: "host", id: h.id, name: h.settings.name, port: h.settings.port, bind: h.settings.bind, game: h.game }), true)}
           ${fold(`fold-console-${h.id}`, "CONSOLE", consoleBlock({ kind: "host", id: h.id, game: h.game, logs: h.logs, commands: h.status.phase === "running", exportable: true, empty: `Nothing yet. ${server}'s output shows here while the world runs.` }), true)}
@@ -1229,6 +1431,13 @@ function editCopy(h) {
   return s;
 }
 
+// The form for a new world, an Empyrean one's on a month.
+function newWorld() {
+  ui.serverDraft = newServerDraft();
+  if (realmGame() === "dereth") return readMonths();
+  render();
+}
+
 // The network key's row: a box to paste it into and Save, or, once it is kept, only that it is.
 // A kept key is never drawn again.
 function keyField(h) {
@@ -1270,14 +1479,16 @@ function settingsPage() {
   const database = eraChangedHere && plays.database === "era" ? `Saving will switch world base to ${esc(baseName(s.era, next))}`
     : worldBase(h);
   // Infiltration and the end of retail can still take ACE's world database instead of
-  // empyrean-world's, the operator's choice.
-  const aceToo = s.era === "eor" || s.era === "infiltration";
+  // empyrean-world's, the operator's choice. A month is made from empyrean-world alone.
+  const month = h.world_release?.month;
+  const aceToo = !month && (s.era === "eor" || s.era === "infiltration");
   const getDatabase = plays.database === "era" && !h.prepared && !eraChangedHere
     ? `<button class="btn mini-btn" data-srv-prepare="${id}" ${running || h.busy ? "disabled" : ""}>Get world database</button>${aceToo ? `<button class="btn mini-btn" data-srv-prepare-ace="${id}" ${running || h.busy ? "disabled" : ""} title="ACE's world database from GitHub, in place of empyrean-world's.">Use ACE's instead</button>` : ""}` : "";
   const world = `<div class="form long-labels">
       ${formRow("set-name", "NAME", textField("set-name", "name", s))}
-      ${formRow("set-era", "ERA", `<select id="set-era" class="field" data-srv-field="era" ${locked ? "disabled" : ""}${locked ? tipOf("Set by the Lyceum world it plays.") : ""}>${eras}</select>`)}
-      ${formRow("set-dats", "GAME DATA", datsField("set-dats", s, locked))}
+      ${month ? "" : formRow("set-era", "ERA", `<select id="set-era" class="field" data-srv-field="era" ${locked ? "disabled" : ""}${locked ? tipOf("Set by the Lyceum world it plays.") : ""}>${eras}</select>`)}
+      ${monthRows(h, running, changed)}
+      ${month ? monthDataRow(s.dats) : formRow("set-dats", "GAME DATA", datsField("set-dats", s, locked))}
       <span class="lab">WORLD BASE</span><div class="pair"><span class="small">${database}</span>${getDatabase}</div>
       ${formRow("set-welcome", "WELCOME", `<textarea id="set-welcome" class="field area" rows="3" data-srv-field="welcome" placeholder="Welcome to ${esc(s.name)}!"${tipOf(TIP_WELCOME)}>${esc(s.welcome ?? "")}</textarea>`, { tip: TIP_WELCOME })}
       ${portRow("set-port", s)}
@@ -1293,19 +1504,23 @@ function settingsPage() {
     </div>`;
 
   const said = s.systems ?? {};
-  const on = systemsOver(era?.features ?? {}, said);
+  const on = systemsOver(ownSystems(h, s), said);
+  // A month that isn't made yet hasn't said its systems.
+  const unmade = month && plays.database === "era" && !plays.month_systems;
+  // Whose systems they are before this world's changes.
+  const whose = plays.month_systems ? h.world_release?.named?.title ?? h.world_release?.name ?? "its month" : era?.label;
   // The systems a person would look for by name, in the order they came, and any flag this world
   // changed; the other flags follow the era, folded away.
   const box = (f) => {
     const mine = f.name in said;
-    return `<label class="check small ${mine ? "changed" : ""}" title="${mine ? `Changed from ${esc(era?.label)}` : `As ${esc(era?.label)} has it`}"><input type="checkbox" data-srv-system="${esc(f.name)}" ${on[f.name] ? "checked" : ""}>${esc(f.label)}${f.dated ? ` <span class="muted">(${esc(f.dated)})</span>` : ""}</label>`;
+    return `<label class="check small ${mine ? "changed" : ""}" title="${mine ? `Changed from ${esc(whose)}` : `As ${esc(whose)} has it`}"><input type="checkbox" data-srv-system="${esc(f.name)}" ${on[f.name] ? "checked" : ""}>${esc(f.label)}${f.dated ? ` <span class="muted">(${esc(f.dated)})</span>` : ""}</label>`;
   };
   const shown = ui.snap.features.filter((f) => f.dated || f.name in said);
   const order = (f) => { const at = String(f.dated ?? "").match(/\d+/); return at ? Number(at[0]) : 9999; };
   const others = ui.snap.features.filter((f) => !f.dated && !(f.name in said));
   const systems = `<div class="features">${[...shown].sort((a, b) => order(a) - order(b)).map(box).join("")}</div>
-    ${others.length ? fold(`set-other-rules-${id}`, "OTHER RULES", `<p class="small muted">These follow the era.</p><div class="features">${others.map(box).join("")}</div>`, false) : ""}
-    <div class="btns" style="margin-top:8px"><button class="btn mini-btn" data-act="set-systems-reset" ${Object.keys(said).length ? "" : "disabled"}>Use defaults for ${esc(era?.label)}</button></div>`;
+    ${others.length ? fold(`set-other-rules-${id}`, "OTHER RULES", `<p class="small muted">These follow the ${plays.month_systems ? "month" : "era"}.</p><div class="features">${others.map(box).join("")}</div>`, false) : ""}
+    <div class="btns" style="margin-top:8px"><button class="btn mini-btn" data-act="set-systems-reset" ${Object.keys(said).length ? "" : "disabled"}>Use defaults for ${esc(whose)}</button></div>`;
 
   // The endpoint on or off, and the pages that may connect to it, the page Dereth is played from
   // among them to begin with.
@@ -1374,7 +1589,7 @@ function settingsPage() {
           <div class="btns" style="margin-top:14px"><button class="btn" data-srv-config="${id}" title="${esc(h.folder)}">Open yalain.toml</button><span class="muted small">Everything else is in yalain.toml.</span></div>`
     : `${fold(`set-world-${id}`, "WORLD", world, true)}
           ${fold(`set-players-${id}`, "PLAYERS", players, true)}
-          ${fold(`set-systems-${id}`, "ERA SYSTEMS", systems, false)}
+          ${unmade ? "" : fold(`set-systems-${id}`, "ERA SYSTEMS", systems, false)}
           ${fold(`set-websocket-${id}`, "WEBSOCKET", websocket, false)}
           ${fold(`set-network-${id}`, "DERETH NETWORK", network, false)}
           ${fold(`set-lyceum-${id}`, "LYCEUM WORLD", lyceum, locked)}
@@ -1909,10 +2124,11 @@ function hostedStatus(w) {
   return PHASES[w.host_phase]?.[1] ?? w.host_phase;
 }
 
-// An open row: what the world says about itself, its era and what it changes, and the way to its page.
+// An open row: what the world says about itself, its month, or its era and what it changes, and the
+// way to its page.
 function worldDetail(w) {
   const links = [["Website", w.links.website], ["Discord", w.links.discord], ["Rules", w.links.rules]].filter(([, u]) => u);
-  const changes = eraChanges(w);
+  const changes = w.month ? "" : eraChanges(w);
   const facts = [
     ["EMULATOR", emulatorLabel(w)],
     ["STATUS", w.host_phase ? hostedStatus(w) : w.development_status ?? "unknown"],
@@ -1942,7 +2158,7 @@ function worldRow(w) {
     : `<button class="btn icon-btn" data-world-fav="${esc(w.slug)}" title="Add to favorites">☆</button>`;
   return `<tr data-world="${esc(w.slug)}" class="${w.state === "offline" ? "dim" : ""} ${open ? "open" : ""}">
       <td>${bead(w.state)}</td><td class="name">${esc(w.name)}</td>
-      <td>${esc(emulatorLabel(w))}</td><td>${esc(eraText(w))}</td>
+      <td>${esc(emulatorName(w))}</td><td>${eraCell(w)}</td>
       <td>${esc(rulesText(w))}</td><td>${playersCount(w, playersLabel(w))}</td><td class="end"><div class="pin">${pin}</div></td></tr>`
     + (open ? worldDetail(w) : "");
 }
@@ -2187,7 +2403,7 @@ function worldPage() {
     + (w.view.offers_private_copy ? `<option value="__private">Create a private copy (1.4 GB)</option>` : "")
     + (world.dats.custom && !more ? `<option value="__custom">Add this world's downloaded data files...</option>` : "");
   const classicOpts = none(f.classic_set_id) + w.view.classic_sets.map((s) => option(s, f.classic_set_id)).join("");
-  const eraName = eraText(world);
+  const eraName = world.month?.title ?? eraText(world);
   const dataNote = world.era_state === "checking" || world.era_state === "unknown"
     ? "Unknown era. Modern data files are required; add Classic ones too in case this world plays an era before Throne of Destiny."
     : world.world_base === "modern" && world.dats.custom
@@ -3190,7 +3406,7 @@ async function saveInterface() {
 // ----- events -------------------------------------------------------------------------------------
 
 document.addEventListener("click", async (ev) => {
-  const t = ev.target.closest("[data-ath-open],[data-ath-export],[data-ath-publish],[data-ath-row],[data-ath-confirm-delete],[data-ath-delete],[data-srv-start],[data-srv-stop],[data-srv-prepare],[data-srv-prepare-ace],[data-world-take],[data-world-cancel],[data-world-undo],[data-world-move],[data-srv-play],[data-srv-open],[data-srv-publish],[data-srv-republish],[data-srv-unpublish],[data-srv-service],[data-srv-config],[data-srv-folder],[data-srv-delete],[data-confirm-delete],[data-srv-export],[data-local-open],[data-local-start],[data-local-stop],[data-local-play],[data-local-forget],[data-reveal-local],[data-reveal-host],[data-copy],[data-copy-link],[data-check-outside],[data-allow-service],[data-send],[data-shutdown-cancel],[data-ly-row],[data-ly-export],[data-ly-publish],[data-ly-confirm-delete],[data-ly-delete],[data-srv-check],[data-srv-approve],[data-srv-cancel-update],[data-srv-rollback],[data-lyceum-world],[data-lyceum-upgrade],[data-ly-fetch],[data-ly-update],[data-get],[data-remove],[data-dismiss-update],[data-go],[data-act],[data-url],[data-home],[data-world],[data-filter],[data-unfav],[data-fav],[data-client],[data-default-set],[data-reset-set],[data-delete-set],[data-get-ask],[data-get-never],[data-get-start],[data-get-cancel],[data-get-clear],[data-remember],[data-forget-account],[data-show-password],[data-section],[data-open-world],[data-trash],[data-iface],[data-stop],[data-lib-fold],[data-art-row],[data-art-move],[data-art-update],[data-art-remove],[data-art-install],[data-art-source-remove],[data-plugin-install],[data-plugin-import],[data-plugin-update],[data-plugin-remove],[data-plugin-source-remove],[data-plugin-open],[data-plugin-folder-remove],[data-plugin-row],[data-plugin-fold],[data-realm-pick],[data-world-fav]");
+  const t = ev.target.closest("[data-ath-open],[data-ath-export],[data-ath-publish],[data-ath-row],[data-ath-confirm-delete],[data-ath-delete],[data-srv-start],[data-srv-stop],[data-srv-prepare],[data-srv-prepare-ace],[data-month-era],[data-month-step],[data-month-cancel],[data-world-take],[data-world-cancel],[data-world-undo],[data-world-move],[data-srv-play],[data-srv-open],[data-srv-publish],[data-srv-republish],[data-srv-unpublish],[data-srv-service],[data-srv-config],[data-srv-folder],[data-srv-delete],[data-confirm-delete],[data-srv-export],[data-local-open],[data-local-start],[data-local-stop],[data-local-play],[data-local-forget],[data-reveal-local],[data-reveal-host],[data-copy],[data-copy-link],[data-check-outside],[data-allow-service],[data-send],[data-shutdown-cancel],[data-ly-row],[data-ly-export],[data-ly-publish],[data-ly-confirm-delete],[data-ly-delete],[data-srv-check],[data-srv-approve],[data-srv-cancel-update],[data-srv-rollback],[data-lyceum-world],[data-lyceum-upgrade],[data-ly-fetch],[data-ly-update],[data-get],[data-remove],[data-dismiss-update],[data-go],[data-act],[data-url],[data-home],[data-world],[data-filter],[data-unfav],[data-fav],[data-client],[data-default-set],[data-reset-set],[data-delete-set],[data-get-ask],[data-get-never],[data-get-start],[data-get-cancel],[data-get-clear],[data-remember],[data-forget-account],[data-show-password],[data-section],[data-open-world],[data-trash],[data-iface],[data-stop],[data-lib-fold],[data-art-row],[data-art-move],[data-art-update],[data-art-remove],[data-art-install],[data-art-source-remove],[data-plugin-install],[data-plugin-import],[data-plugin-update],[data-plugin-remove],[data-plugin-source-remove],[data-plugin-open],[data-plugin-folder-remove],[data-plugin-row],[data-plugin-fold],[data-realm-pick],[data-world-fav]");
   if (!t) return;
   if (t.dataset.stop !== undefined && !ev.target.closest("[data-act]")) return;
   // A form's own submit button submits it (below).
@@ -3279,6 +3495,23 @@ document.addEventListener("click", async (ev) => {
   if (d.srvStop) { await act("stop_host", { id: d.srvStop }); return; }
   if (d.srvPrepare) { await act("prepare_host", { id: d.srvPrepare }); return; }
   if (d.srvPrepareAce) { await act("prepare_host", { id: d.srvPrepareAce, source: "ace" }); return; }
+  // The month picker: an era goes to the month last picked in it, else its first.
+  if (d.monthEra) {
+    const pick = pickOpen();
+    const here = pick ? monthsFor(pick, ui.months.eras.find((e) => e.name === d.monthEra)) : [];
+    if (here.length) await pickMonth(pick, here.includes(pick.last[d.monthEra]) ? pick.last[d.monthEra] : here[0]);
+    return;
+  }
+  if (d.monthStep) {
+    const pick = pickOpen();
+    const here = pick ? monthsFor(pick, eraWith(pick.month)) : [];
+    const picked = pickMonth(pick, here[here.indexOf(pick?.month) + Number(d.monthStep)]);
+    // An arrow at its end can't keep the focus: the slider beside it takes it.
+    if (document.getElementById(t.id)?.disabled) document.getElementById("month-slider")?.focus();
+    await picked;
+    return;
+  }
+  if (d.monthCancel) { await act("cancel_host_month", { id: d.monthCancel }); return; }
   if (d.srvPlay) { const slug = await act("open_host_world", { id: d.srvPlay }); if (slug) await openWorld(slug); return; }
   if (d.srvConfig) { await act("open_host_config", { id: d.srvConfig }); return; }
   if (d.srvFolder) { await act("open_host_folder", { id: d.srvFolder }); return; }
@@ -3392,8 +3625,40 @@ document.addEventListener("click", async (ev) => {
     case "ath-choose": await act("choose_athenaeum_world"); break;
     case "ath-folder": await act("open_athenaeum_folder"); break;
     case "ath-delete-cancel": ui.athDelete = null; render(); break;
-    case "srv-new": ui.serverDraft = newServerDraft(); render(); focusSoon("new-name"); break;
-    case "srv-settings": { const h = serverBy(ui.serverId); if (h) { ui.serverEdit = { id: h.id, settings: editCopy(h) }; ui.screen = "server-settings"; } render(); break; }
+    case "srv-new": newWorld(); focusSoon("new-name"); break;
+    case "months-again": await readMonths(); break;
+    case "srv-settings": {
+      const h = serverBy(ui.serverId);
+      if (h) { ui.serverEdit = { id: h.id, settings: editCopy(h) }; ui.screen = "server-settings"; }
+      if (h && (h.game ?? "dereth") === "dereth") await readMoves(h.id);
+      render();
+      break;
+    }
+    // A move to another month, from Settings: picked, asked once, then told on the world's page.
+    case "moves-again": await readMoves(ui.serverId); break;
+    case "month-move": {
+      const { moves } = ui.move;
+      const to = moves.to.map((m) => m.id);
+      // The next month, or the last when it stands on that one.
+      const order = ui.months.months.map((m) => m.id);
+      const next = to.find((id) => order.indexOf(id) > order.indexOf(moves.on?.id)) ?? to[to.length - 1];
+      ui.move.pick = { id: ui.move.id, to, month: null };
+      await pickMonth(ui.move.pick, next);
+      break;
+    }
+    case "month-close": ui.move.pick = null; render(); break;
+    case "month-ask": ui.move.asking = true; render(); break;
+    case "month-keep": ui.move.asking = false; render(); break;
+    case "month-go": {
+      const { id, pick } = ui.move;
+      ui.move = null;
+      ui.serverEdit = null;
+      ui.keyDraft = null;
+      ui.screen = "server-page";
+      await act("move_host_month", { id, month: pick.month });
+      render();
+      break;
+    }
     case "set-close": ui.serverEdit = null; ui.keyDraft = null; ui.screen = "server-page"; render(); break;
     case "set-cancel": { const h = serverBy(ui.serverId); if (h) ui.serverEdit = { id: h.id, settings: editCopy(h) }; ui.keyDraft = null; render(); break; }
     case "key-replace": ui.keyDraft = { id: ui.serverId, text: "", replacing: true }; render(); focusSoon("set-fed-key"); break;
@@ -3419,7 +3684,9 @@ document.addEventListener("click", async (ev) => {
     case "srv-new-cancel": ui.serverDraft = null; render(); break;
     case "srv-create": {
       try {
-        const id = await api(realmGame() === "auberean" ? "create_yalain_host" : "create_host", { settings: ui.serverDraft.settings });
+        const { settings, pick } = ui.serverDraft;
+        const id = pick?.month ? await api("create_month_host", { settings, month: pick.month })
+          : await api(realmGame() === "auberean" ? "create_yalain_host" : "create_host", { settings });
         ui.serverDraft = null;
         ui.serverId = id;
         ui.screen = "server-page";
@@ -3605,6 +3872,7 @@ document.addEventListener("dblclick", async (ev) => {
 
 document.addEventListener("input", (ev) => {
   const t = ev.target;
+  if (t.id === "month-slider") { slideMonth(t); return; }
   if (t.id === "search") { ui.search = t.value; render(); return; }
   if (ui.addServer && t.id.startsWith("srv-")) { ui.addServer[t.id.slice(4)] = t.value; return; }
   if (t.id === "art-source") {
@@ -3642,6 +3910,7 @@ document.addEventListener("input", (ev) => {
 
 document.addEventListener("change", async (ev) => {
   const t = ev.target;
+  if (t.id === "month-slider") { const pick = pickOpen(); if (pick) await pickMonth(pick, monthsFor(pick, eraWith(pick.month))[Number(t.value)]); return; }
   if (t.dataset?.srvAutomatic) { await act("set_host_automatic_updates", { id: t.dataset.srvAutomatic, on: t.checked }); return; }
   if (t.dataset?.cmdKind) {
     const target = t.dataset.cmdKind;
@@ -3802,8 +4071,18 @@ function padChoose(el, by) {
   el.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
+// The slider a step to the side, as its own arrow keys move it.
+function padSlide(el, by) {
+  if (by > 0) el.stepUp(); else el.stepDown();
+  for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true }));
+}
+
 async function padMove(step) {
   const el = document.activeElement;
+  if (el?.type === "range" && (step === "left" || step === "right")) {
+    padSlide(el, step === "right" ? 1 : -1);
+    return;
+  }
   if (el?.tagName === "SELECT" && (step === "left" || step === "right")) {
     padChoose(el, step === "right" ? 1 : -1);
     return;
@@ -4112,6 +4391,7 @@ async function setRealm(realm, from) {
   ui.homeSel = 0;
   ui.expanded = null;
   ui.addServer = null;
+  ui.serverDraft = null;
   ui.filter = null;
   // What is the other game's: a world's page goes back to the realm's list, a world server's to
   // the realm's server, and Plugins, Dereth's alone, to Play.
@@ -4241,7 +4521,9 @@ async function demoJump() {
     // message being written; `#server=others` the list with the other worlds on this computer, and
     // `#server=service` and `#server=folder` one of their pages; `#server=lyceum` a world's page with
     // its Lyceum section open, and `#server=published` one that plays a Lyceum world saved since;
-    // `#make=new` a new Lyceum world's form, and `#make=open` a Lyceum world's row open.
+    // `#make=new` a new Lyceum world's form, and `#make=open` a Lyceum world's row open;
+    // `#server=making` a world whose month is being made, `#server=move` one being moved to another
+    // from its settings, and `#server=offline` the new world's form with no months to be read.
     await api("check_components", { force: false });
     if (arg) await api("get_component", { product: what === "server" ? "empyrean" : "lyceum" });
     if (["lyceum", "published"].includes(arg)) await api("get_component", { product: "lyceum" });
@@ -4295,7 +4577,21 @@ async function demoJump() {
     if (arg === "advanced" || arg === "delete" || arg === "update") { ui.folds[`fold-connect-${ui.serverId}`] = false; ui.folds[`fold-console-${ui.serverId}`] = false; ui.folds[`fold-advanced-${ui.serverId}`] = true; }
     if (arg === "delete") ui.confirmDelete = ui.serverId;
     if (["service", "folder", "channel"].includes(arg)) { ui.localKey = (ui.snap.local ?? [])[{ service: 0, folder: 1, channel: 2 }[arg]]?.key; ui.screen = "local-page"; }
-    if (arg === "new") ui.serverDraft = newServerDraft();
+    if (arg === "offline") window.demoOffline = true;
+    if (arg === "new" || arg === "offline") await newWorld();
+    if (arg === "making" || arg === "move") {
+      const id = await api("create_month_host", { settings: newServerDraft().settings, month: "2002-09-verdict" });
+      if (arg === "move") await window.demoBackend("demo_month_made", { id });
+      await pull();
+      ui.serverId = id;
+      ui.screen = "server-page";
+      render();
+      if (arg === "move") {
+        document.querySelector('[data-act="srv-settings"]').click();
+        await new Promise((done) => setTimeout(done, 200));
+        document.querySelector('[data-act="month-move"]').click();
+      }
+    }
     if (what === "make" && arg === "new") ui.lyceumDraft = { name: "Holtburg Hills", parent: null, era: "eor" };
     if (what === "make" && arg === "notes") { render(); document.getElementById("notes-lyceum")?.setAttribute("open", ""); }
   }
@@ -4449,7 +4745,7 @@ document.addEventListener("input", (event) => {
     const said = { ...(s.systems ?? {}), [system]: t.checked };
     const without = { ...said };
     delete without[system];
-    if (systemsOver(eraOf(s.era)?.features ?? {}, without)[system] === t.checked) delete said[system];
+    if (systemsOver(ownSystems(serverBy(ui.serverId), s), without)[system] === t.checked) delete said[system];
     s.systems = said;
     render();
   }

@@ -75,9 +75,11 @@ password replaced by `***`.
 
 Worlds has three sections: **Custom** (servers you added), **Online** (listed worlds that are up,
 or not asked yet) and **Offline** (closed at first). A search shows every match. Each row shows the
-world's name, emulator and version (`Empyrean | v0.1.2`), era (`End of Retail` unless the world
-says otherwise), rules and players. Click a row to open it: its description, website, Discord and
-systems. **PLAY** opens the world's page.
+world's name, emulator, era, rules and players. A world that says which month of the game it plays
+shows that month (`The Iron Coast`, with `November 2002` under it); any other shows its era,
+`End of Retail` unless the world says otherwise. Click a row to open it: its description, website,
+Discord, emulator and version (`Empyrean | v0.1.2`), and its month, or its era and what it changes.
+**PLAY** opens the world's page.
 
 A server you add by hand needs a name, host, port, emulator and rules; its era is whatever it says
 when asked.
@@ -339,8 +341,9 @@ under Lyceum's **Server Worlds**) is offered in every build; starting the launch
 `DERETH_NEW_DERETH=0` hides it. A world that plays New Dereth already keeps playing it, on the data
 set built for it.
 
-**New world** asks for a name, a Modern data set, a port no other world uses, and two switches, both
-on to begin with: **Automatically create accounts** and **Allow other players**. Each world's row
+**New world** asks for a name, the month of the game it plays (below), a port no other world uses,
+and two switches, both on to begin with: **Automatically create accounts** and **Allow other
+players**. Each world's row
 shows its state, Empyrean version, players online and uptime
 (`Running · Empyrean v0.3.3 · 2 online · up 1 h 4 min`). A world's page has **Start**, **Stop**
 (which saves first), **Play** and **Settings**, and four sections:
@@ -361,9 +364,9 @@ shows its state, Empyrean version, players online and uptime
 
 | Section | What |
 |---|---|
-| World | name, era, data set, world base, the character screen's welcome, and port (the world takes the one after it too). Launch needs the 1999 pair, Infiltration a Classic set, the end of retail a Modern one. Each era has its own world base (`world.pack`, `world.pack.infiltration`, `world.pack.launch`), which **Get world database** downloads |
+| World | name, era, month and the way to move it to another (below), data set, world base, the character screen's welcome, and port (the world takes the one after it too). A month between the eras' own decides its era and its data set, so neither is asked. Launch needs the 1999 pair, Infiltration a Classic set, the end of retail a Modern one. Each era has its own world base (`world.pack`, `world.pack.infiltration`, `world.pack.launch`), which **Get world database** downloads |
 | Players | the two switches, player limits overall and per IP address, and the shutdown warning |
-| Era systems | each of the era's systems; **Use defaults for** puts them back |
+| Era systems | each of the era's systems, or the month's; **Use defaults for** puts them back |
 | Websocket | for browser players: on or off, a TLS proxy or a certificate and key, the address, the pages allowed to connect (`https://play.dereth.network` to begin with) and the public address |
 | Dereth Network | on or off, the world's slug, and its key, pasted in and kept in `network.key`, never logged |
 | Lyceum world | what it plays, and the overlay's patching rates |
@@ -374,15 +377,21 @@ picks from 9100 up and never shows. Settings keeps every other key and comment i
 **Open empyrean.toml** opens it for the rest. A world reads its settings when it starts. Closing the
 launcher asks to stop the worlds it started.
 
-**Any month of the game.** A world can also play one month of `empyrean-world`, from the launch in
-1999 to the end in 2014, and be moved on to a later one. Making a month is the world's own
-Empyrean's work ([MONTHS.md](../empyrean/MONTHS.md)): the launcher says what has to be downloaded and
-the room it takes before it starts, says each step as it goes, and keeps what it downloaded for the
-next month. A move needs the world stopped. The characters are copied to `backups` first and checked
+**Any month of the game.** A world plays one month of `empyrean-world`, from the launch in 1999 to
+the end in 2014, and can be moved on to a later one. **New world** has a button for each of four
+eras (Launch, Dark Majesty, Throne of Destiny and End of Retail) and under them a slider over that
+era's months, an arrow at each end, stepping over the months that aren't finished. Making a month is
+the world's own Empyrean's work ([MONTHS.md](../empyrean/MONTHS.md)): the page says what has to be
+downloaded and the room it takes before you press **Make world**, says each step as it goes, one bar
+over all its downloads, with **Cancel** beside it, and the launcher keeps what it downloaded for the next month. While the months
+can't be read (offline, or GitHub's limit), the form says why and offers the eras' own worlds.
+
+**Move to another month**, in a world's Settings, has the same slider and asks once before it
+starts. A move needs the world stopped. The characters are copied to `backups` first and checked
 against the new month, and players are sent only the data files that changed. Once a world has
 characters it never goes back to an earlier month or era. When a new release changes the month a
-world plays, its page offers it, and taking it makes the month again; nothing changes by itself. The
-page has no list of months yet. For scripts, each of these answers with a line of JSON:
+world plays, its page offers it, and taking it makes the month again; nothing changes by itself. For
+scripts, each of these answers with a line of JSON:
 
 ```sh
 dereth --hosted-month list                          # every month, its era, and whether it is written

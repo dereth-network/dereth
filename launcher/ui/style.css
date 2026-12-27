@@ -491,8 +491,8 @@ select.field.mini { height: 28px; width: auto; min-width: 120px; max-width: 220p
 /* Fixed columns: what is shown in them (a folded section, an open row) never moves them. */
 table.worlds { width: 100%; border-collapse: collapse; font-size: 16px; table-layout: fixed; }
 table.worlds col.c-dot { width: 26px; }
-table.worlds col.c-emu { width: 150px; }
-table.worlds col.c-era { width: 192px; }
+table.worlds col.c-emu { width: 112px; }
+table.worlds col.c-era { width: 236px; }
 table.worlds col.c-rules { width: 76px; }
 table.worlds col.c-players { width: 84px; }
 table.worlds col.c-end { width: 50px; }
@@ -508,6 +508,11 @@ table.worlds td.end { overflow: visible; }
   font-size: 18px; letter-spacing: 0.14em;
 }
 table.worlds td, table.worlds th { padding: 10px 8px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.worlds tbody tr[data-world] td { height: 34px; padding-top: 7px; padding-bottom: 7px; }
+/* A month over when it was, in the height of one row; sized by the cell, which a narrow page hides. */
+.era-cell { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
+.era-cell b { font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+.era-cell span { font-size: 0.875em; overflow: hidden; text-overflow: ellipsis; }
 /* Above the rows as they scroll under it, a dimmed count among them. */
 table.worlds th { font: 600 12px var(--display); letter-spacing: 0.12em; color: var(--gold); position: sticky; top: 0; z-index: 1; background: #17141d; }
 table.worlds tbody tr { cursor: pointer; }
@@ -559,6 +564,8 @@ table.worlds tr.detail td { white-space: normal; padding-top: 0; }
 .form .pair > .small.fit { flex: none; }
 .form .pair > .field { flex: 1; }
 .form .pair > .field.narrow-field { flex: none; }
+/* A long month's name leaves its button the line below. */
+.form .pair.month-now { flex-wrap: wrap; row-gap: 6px; }
 .form .note { grid-column: 2; margin-top: -4px; font-size: 15px; }
 /* A world's Settings and the new world's form: the label column is wide enough for the longest
  * label on one line, the same in every section, and no label wraps. */
@@ -571,6 +578,44 @@ table.worlds tr.detail td { white-space: normal; padding-top: 0; }
 .form .box input[type="checkbox"] { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--gold); cursor: pointer; }
 .form .box .trail { color: var(--muted); font-size: 16px; cursor: pointer; }
 .form .box .trail:hover { color: var(--text); }
+/* The month a hosted world plays: four eras side by side, and a slider over the months of the one
+ * picked, an arrow at each end. */
+.month-picker, .form .wide-row { grid-column: 1 / -1; }
+.month-picker.reading { margin: 0; min-height: 100px; }
+.era-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.era-cards button {
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  background: var(--well);
+  font: inherit; line-height: 1.25; text-align: center;
+  cursor: pointer;
+}
+.era-cards b { display: block; font: 600 13px var(--display); letter-spacing: 0.06em; color: var(--gold-bright); }
+.era-cards span { font-size: 14px; color: var(--muted); }
+.era-cards button:hover { border-color: var(--line-strong); }
+.era-cards button.on { border-color: var(--realm-bright); background: rgba(23, 169, 191, 0.2); }
+.era-cards button:disabled { opacity: 0.45; border-color: var(--line); cursor: default; }
+.month-step { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+.month-step .said { width: 250px; flex: none; min-height: 40px; text-align: center; line-height: 1.15; }
+.month-step .said b { display: block; font-size: 19px; font-weight: 500; }
+.month-step .said span { font-size: 15px; color: var(--muted); }
+.month-step input {
+  flex: 1; min-width: 0; height: 20px; margin: 0;
+  appearance: none; -webkit-appearance: none;
+  background: none;
+  cursor: pointer;
+}
+.month-step input:disabled { opacity: 0.45; cursor: default; }
+/* The rail and the thumb, for each engine that names its own. */
+.month-step input::-webkit-slider-runnable-track { box-sizing: border-box; height: 6px; border: 1px solid var(--line-strong); background: var(--well); }
+.month-step input::-moz-range-track { box-sizing: border-box; height: 6px; border: 1px solid var(--line-strong); background: var(--well); }
+.month-step input::-webkit-slider-thumb { -webkit-appearance: none; box-sizing: border-box; width: 14px; height: 16px; margin-top: -6px; border: 2px solid var(--ink); border-radius: 0; background: var(--gold-bright); }
+.month-step input::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 16px; border: 2px solid var(--ink); border-radius: 0; background: var(--gold-bright); }
+.needs { font-size: 17px; }
+/* How far making a world's month has got. */
+.making { margin: 6px 0; }
+.making .sub { font-size: 16px; color: var(--muted); }
+.making .bar { margin: 6px 0 2px; max-width: 460px; }
 .facts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 16px; }
 .strip { display: flex; gap: 18px; flex-wrap: wrap; font-size: 16px; }
 .strip span { display: inline-flex; align-items: center; gap: 7px; }

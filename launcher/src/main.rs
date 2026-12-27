@@ -2220,6 +2220,223 @@ mod tests {
         );
     }
 
+    /// Fails unless the page's function `name` has every one of `lines`.
+    #[track_caller]
+    fn assert_page_function(name: &str, lines: &[&str]) {
+        let body = page_function(name);
+        for line in lines {
+            assert!(body.contains(line), "{name}: {line}\n{body}");
+        }
+    }
+
+    /// A world on a month of the game shows it in the Worlds list by its name with the month under
+    /// it, and in a line on its open row, its page and Play, with how it is known. A world that
+    /// says none shows its era as before.
+    #[test]
+    fn a_world_on_a_month_shows_it_and_any_other_its_era() {
+        assert_page_function(
+            "eraText",
+            &[
+                "if (w.month) return monthWords(w.month);",
+                r#"if (w.era_state === "checking") return "Checking…";"#,
+                r#"return eraLabel(w.era || "eor");"#,
+            ],
+        );
+        assert_page_function(
+            "eraCell",
+            &[
+                "<b>${esc(w.month ? w.month.title : eraText(w))}</b>",
+                r#"${w.month ? `<span>${esc(monthYear(w.month.date))}</span>` : ""}"#,
+            ],
+        );
+        assert_page_function("worldRow", &["<td>${eraCell(w)}</td>"]);
+        // What a month changes from its era is no change of the world's own.
+        assert_page_function(
+            "worldDetail",
+            &[
+                r#"const changes = w.month ? "" : eraChanges(w);"#,
+                "<b>ERA</b><span>${esc(eraText(w))}",
+                "${eraNote(w)}",
+            ],
+        );
+        assert_page_function("eraFact", &["if (w.month) return eraText(w);"]);
+        assert_page_function(
+            "worldPage",
+            &["f === eraFact(world) ? esc(f) + eraNote(world)"],
+        );
+        assert_page_function("eraSetting", &["if (world.month) return `<div"]);
+        // A narrow page hides the column by its cell's font size, so nothing in it has one of its own.
+        let style = include_str!("../ui/style.css");
+        assert!(style.contains(".era-cell span { font-size: 0.875em;"));
+    }
+
+    /// A new Empyrean world's month is picked by its era and a slider over that era's months, an
+    /// arrow at each end: an era with no month to pick and an arrow with nowhere to go are off, and
+    /// each has its words for a screen reader.
+    #[test]
+    fn a_new_world_picks_its_month_by_era_and_slider() {
+        assert_page_function(
+            "monthPicker",
+            &[
+                "const here = monthsFor(pick, era);",
+                r#"role="group" aria-label="Era""#,
+                r#"aria-pressed="${e === era}" ${monthsFor(pick, e).length ? "" : "disabled"}"#,
+                r#"${here[at + by] ? "" : "disabled"}"#,
+                r#"arrow("month-back", -1, "The month before", "#,
+                r#"arrow("month-on", 1, "The month after", "#,
+                r#"type="range" id="month-slider" min="0" max="${here.length - 1}""#,
+                r#"aria-label="Month" aria-valuetext="${esc(monthWords(on))}" ${here.length > 1 ? "" : "disabled"}"#,
+            ],
+        );
+        let page = include_str!("../ui/app.js");
+        // The months of an era are those it has that can be hosted, and that the world can go to.
+        assert!(
+            page.contains("(era?.months ?? []).filter((m) => !pick.to || pick.to.includes(m));")
+        );
+        assert!(page.contains(r#"await api("create_month_host", { settings, month: pick.month })"#));
+        // A pad steps the slider as its arrow keys do.
+        assert_page_function(
+            "padMove",
+            &[r#"if (el?.type === "range" && (step === "left" || step === "right")) {"#],
+        );
+        // The page isn't drawn anew under a slider being held.
+        assert_page_function("render", &["(selectingInLog() || slidingMonth)"]);
+        // Asheron's Call 2's worlds have no months.
+        assert_page_function(
+            "newWorldFields",
+            &[r#"const months = game === "dereth" ? ui.months : null;"#],
+        );
+    }
+
+    /// What a month needs downloaded, its size and the room it takes are on the page before the
+    /// world can be made, and it can't be while that isn't known or there isn't the room.
+    #[test]
+    fn a_month_says_what_it_downloads_before_its_world_can_be_made() {
+        assert_page_function(
+            "monthNeedsRow",
+            &[
+                "DOWNLOAD",
+                "Nothing to download.",
+                "Takes about ${gb(n.disk)} on the disk",
+                r#"n.fits ? "muted" : "bad""#,
+                "if (pick.why) said = `<span class=\"bad\">${esc(pick.why)}</span>`;",
+            ],
+        );
+        assert_page_function(
+            "serverList",
+            &[
+                "draft?.pick ? !draft.pick.needs?.fits : !!ui.months?.reading",
+                r#"data-act="srv-create" ${waits ? "disabled" : ""}>Make world</button>"#,
+            ],
+        );
+        // An answer about a month no longer picked is dropped.
+        assert_page_function("pickMonth", &["if (pick.month !== month) return;"]);
+    }
+
+    /// While the months can't be read a new world still takes an era, made as it always was, and
+    /// the form says why there are no months, in the launcher's own words.
+    #[test]
+    fn with_no_months_to_read_a_new_world_takes_an_era_and_says_why() {
+        assert_page_function(
+            "newWorldFields",
+            &[
+                r#"formRow("new-era", "ERA", "#,
+                r#"The months can't be read right now. ${esc(months.why ?? "")}"#,
+                r#"data-act="months-again">Try again"#,
+                "ui.snap.eras.filter((e) => e.offered)",
+            ],
+        );
+        assert_page_function("readMonths", &["ui.months = { why: String(e) };"]);
+        assert!(include_str!("../ui/app.js").contains(
+            r#": await api(realmGame() === "auberean" ? "create_yalain_host" : "create_host", { settings });"#
+        ));
+    }
+
+    /// A hosted world goes to another month from its Settings, by the same picker over the months
+    /// it can go to, asked once with what becomes of its characters; where it can go to none, the
+    /// launcher's own reason is there.
+    #[test]
+    fn a_hosted_world_is_moved_to_another_month_from_its_settings_once_confirmed() {
+        assert_page_function("settingsPage", &["${monthRows(h, running, changed)}"]);
+        assert_page_function(
+            "monthRows",
+            &[
+                r#"m.why ?? (m.to.length ? null : "This is the last month.")"#,
+                r#"if (none) return row("", none);"#,
+                "Stop the world before changing its month.",
+                "Move to another month</button>`, off)",
+                "Its characters are backed up first, and they can't go back to an earlier month.",
+                r#"data-act="month-go""#,
+                "${monthPicker(pick)}${monthNeedsRow(pick)}",
+            ],
+        );
+        let page = include_str!("../ui/app.js");
+        assert_eq!(
+            page.matches(r#"act("move_host_month""#).count(),
+            1,
+            "only the question's own button moves it"
+        );
+        let go = &page[page.find(r#"case "month-go": {"#).expect("its button")..];
+        assert!(go[..go.find("break;").unwrap()].contains(r#"act("move_host_month""#));
+    }
+
+    /// What a month decides is said in its world's Settings and not asked: its game data and its
+    /// world base, which is no other server's, and the systems it has before the world's own
+    /// changes to them.
+    #[test]
+    fn what_a_month_decides_is_not_asked_in_its_worlds_settings() {
+        assert_page_function(
+            "settingsPage",
+            &[
+                r#"${month ? "" : formRow("set-era", "ERA""#,
+                r#"${month ? monthDataRow(s.dats) : formRow("set-dats", "GAME DATA", datsField("set-dats", s, locked))}"#,
+                "const aceToo = !month && (",
+                "systemsOver(ownSystems(h, s), said)",
+                r#"const unmade = month && plays.database === "era" && !plays.month_systems;"#,
+                r#"${unmade ? "" : fold(`set-systems-"#,
+                "Use defaults for ${esc(whose)}",
+            ],
+        );
+        assert_page_function(
+            "monthDataRow",
+            &[r#"<span class="lab">GAME DATA</span><div class="plain""#],
+        );
+        let page = include_str!("../ui/app.js");
+        assert!(page.contains(
+            "const ownSystems = (h, s) => h?.plays?.month_systems ?? eraOf(s.era)?.features ?? {};"
+        ));
+        assert!(page.contains("systemsOver(ownSystems(serverBy(ui.serverId), s), without)"));
+    }
+
+    /// A world whose month is being made says the step it is at, with its downloads' bytes, on its
+    /// row and its page, and Cancel stands where Start would.
+    #[test]
+    fn a_month_being_made_says_its_step_and_can_be_canceled() {
+        assert_page_function("serverRow", &["${makingBlock(h)}"]);
+        assert_page_function("serverPage", &["${makingBlock(h)}"]);
+        assert_page_function(
+            "serverPrimary",
+            &["if (h.making) return `<button class=\"btn\" data-month-cancel=\"${h.id}\">Cancel</button>`;"],
+        );
+        let page = include_str!("../ui/app.js");
+        assert!(page.contains(r#"await act("cancel_host_month", { id: d.monthCancel });"#));
+        // Every step there is has its words.
+        let words = &page[page.find("const MAKING = {").expect("its words")..];
+        let words = &words[..words.find("};").unwrap()];
+        for step in [
+            "looking",
+            "downloading",
+            "unpacking",
+            "backing-up",
+            "building",
+            "checking",
+        ] {
+            assert!(words.contains(step), "{step}");
+        }
+        // Its bytes are painted in place, not by drawing the page again.
+        assert_page_function("pull", &["paintMaking();", "h.making?.done == null"]);
+    }
+
     /// A world's base is named by the era it plays: every era a hosted world can play has its
     /// name, so a New Dereth world is never said to play the end of retail's.
     #[test]
@@ -2341,6 +2558,9 @@ mod tests {
             "[data-world-undo]",
             "[data-world-move]",
             "[data-srv-prepare-ace]",
+            "[data-month-era]",
+            "[data-month-step]",
+            "[data-month-cancel]",
         ] {
             assert!(list.contains(button), "{button}");
         }
