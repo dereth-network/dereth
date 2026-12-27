@@ -106,9 +106,9 @@ pub struct PlayerTickFields {
     /// Not ACE's (retail captures, V550): where the last teleport sent the player, until its first
     /// report after it; a first report there is taken unswept.
     pub teleport_sent: Option<Position>,
-    /// Not ACE's (V550): the report being taken is that first report, so the body stands where it
-    /// says, though something stands there too.
-    pub taking_teleport_arrival: bool,
+    /// Not ACE's (V550): the report being taken is that first report, or one from a player who stood
+    /// inside a creature, so the body stands where it says, though something stands there too.
+    pub stands_as_reported: bool,
 }
 
 fn fields(w: &World, this: ObjectGuid) -> &PlayerTickFields {
@@ -1060,7 +1060,7 @@ pub fn update_player_position(
             }
             if motion_correction_enabled(w) && !moving_to_target(w, this) {
                 fields_mut(w, this).taking_swept_report = false;
-                fields_mut(w, this).taking_teleport_arrival = false;
+                fields_mut(w, this).stands_as_reported = false;
                 // the client is still to be sent back: its reports predate that
                 if fields(w, this).force_due.is_some() {
                     return false;
@@ -1072,10 +1072,17 @@ pub fn update_player_position(
                 if sent.is_some_and(|s| at_teleport_destination(&s, &new_position)) {
                     let f = fields_mut(w, this);
                     f.taking_swept_report = true;
-                    f.taking_teleport_arrival = true;
+                    f.stands_as_reported = true;
                 } else {
-                    match sweep_to(w, h, &new_position) {
-                        None => fields_mut(w, this).taking_swept_report = true,
+                    // a player standing inside a creature (a teleport sent it there) walks out of
+                    // it: its client may have the creature elsewhere, or not yet at all
+                    let inside = phys_ext::creatures_stood_in(w, h);
+                    match sweep_to(w, h, &new_position, &inside) {
+                        None => {
+                            let f = fields_mut(w, this);
+                            f.taking_swept_report = true;
+                            f.stands_as_reported = !inside.is_empty();
+                        }
                         Some(stop) => {
                             let now = w.now.utc;
                             fields_mut(w, this).force_due =
@@ -1579,8 +1586,14 @@ fn offset_between(from: &Position, to: &Position) -> Vector3 {
 /// a report's height runs into a sloped or raised surface it would step along. Answers nothing when
 /// the sweep reaches the report, else where it stopped (where the body is when it cannot be made:
 /// more than a landblock away), facing as the body faces. Retail's server moved players back on
-/// collisions this way, by any distance, its client going there at once.
-fn sweep_to(w: &mut World, h: PhysHandle, report: &Position) -> Option<PPosition> {
+/// collisions this way, by any distance, its client going there at once. The creatures `inside`,
+/// which the body stands in, don't stop it.
+fn sweep_to(
+    w: &mut World,
+    h: PhysHandle,
+    report: &Position,
+    inside: &[PhysHandle],
+) -> Option<PPosition> {
     let body = phys_ext::position(w, h).filter(|b| b.cell.0 != 0)?;
     let close = |at: &Position| {
         let off = offset_between(report, at);
@@ -1618,7 +1631,9 @@ fn sweep_to(w: &mut World, h: PhysHandle, report: &Position) -> Option<PPosition
     if let Some(o) = w.physics.get_mut(h) {
         o.transient_state.set_sliding(false);
     }
+    let solid = phys_ext::let_through(w, inside);
     let stop = sweep_pieces(w, h, report, body, ground, &close);
+    phys_ext::restore_states(w, &solid);
     if let (Some(o), Some((ts, sn))) = (w.physics.get_mut(h), kept) {
         o.transient_state = ts;
         o.sliding_normal = sn;
@@ -2229,14 +2244,15 @@ fn set_current_pos(w: &mut World, this: ObjectGuid, h: PhysHandle, new_pos: &PPo
         !dereth_physics::V3::eq_eps(o.position.frame.origin, new_pos.frame.origin)
     });
     // DIVERGE: V550, the first report after a teleport stands where the client stands, which may be
-    // inside a creature placed there before it (retail's client stood there and its server took it):
-    // a placement that slid it out keeps the report's position as ACE's does
-    let arrival = std::mem::take(&mut fields_mut(w, this).taking_teleport_arrival);
+    // inside a creature placed there before it (retail's client stood there and its server took it),
+    // and so do its next ones until it is out: a placement that slid it out keeps the report's
+    // position as ACE's does
+    let as_reported = std::mem::take(&mut fields_mut(w, this).stands_as_reported);
     if moved_on && moved {
         if let Some(o) = w.physics.get_mut(h) {
             o.transient_state.set_sliding(false);
         }
-        if phys_ext::set_position(w, h, new_pos) && !(arrival && slid_across(w, h, new_pos)) {
+        if phys_ext::set_position(w, h, new_pos) && !(as_reported && slid_across(w, h, new_pos)) {
             w.physics.calc_cross_cells(h, true);
             let cached = fields(w, this).request_cached_velocity;
             if let Some(o) = w.physics.get_mut(h) {

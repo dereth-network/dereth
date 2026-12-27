@@ -31,6 +31,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed NPCs paying twice when used again while their question was open.
 - Yes/no questions now close after 10 seconds, as on retail.
 - Plural names of items and kills now read as on retail.
+- Fixed players getting stuck when a portal put them inside a creature.
 
 ## 0.6.3 (2026-12-24)
 

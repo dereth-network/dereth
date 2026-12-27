@@ -704,7 +704,7 @@ mod server_movement {
     }
 
     /// A static pillar 1.5 m wide (3 m across) standing at `at`.
-    fn pillar(ts: &mut TestServer, at: &Position) {
+    fn pillar(ts: &mut TestServer, at: &Position) -> dereth_physics::PhysHandle {
         const PILLAR: u32 = 0x0200_1001;
         phys_ext::register_setup(
             &mut ts.world,
@@ -729,6 +729,20 @@ mod server_movement {
             h,
             &phys_ext::to_physics_position(at)
         ));
+        h
+    }
+
+    /// A creature as wide as a [`pillar`], standing at `at` and never moving.
+    fn wide_creature(ts: &mut TestServer, at: &Position) {
+        let h = pillar(ts, at);
+        phys_ext::set_weenie_obj(
+            &mut ts.world,
+            h,
+            empyrean_world::physics::weenie_object::WeenieObject {
+                is_creature: true,
+                ..Default::default()
+            },
+        );
     }
 
     /// The runner standing at `start()` with a pillar 4 m to its east; it reports 8 m east, past
@@ -1245,6 +1259,66 @@ mod server_movement {
         ts.send_game_action(runner, &report(&step, 0));
         ts.advance(0.2);
         assert!(!sent_back(&ts, runner, own), "not sent back");
+    }
+
+    #[test]
+    fn a_player_a_teleport_put_inside_a_creature_walks_out_of_it_and_not_back_through_it() {
+        let dest = facing(outdoor(FAR_BLOCK, 50.0, 60.0, 20.0), true);
+        let (mut ts, clients) = world(&[
+            ("runner", RUNNER, start()),
+            ("watcher", NEAR, outdoor(FAR_BLOCK, 70.0, 60.0, 20.0)),
+        ]);
+        let runner = clients[0];
+        let away = |west: f32, north: f32| {
+            facing(outdoor(FAR_BLOCK, 50.0 - west, 60.0 + north, 20.0), true)
+        };
+        // 1.2 m north of the destination, its shape reaching over it
+        wide_creature(&mut ts, &away(0.0, 1.2));
+        empyrean_world::world_objects::player_location::teleport(
+            &mut ts.world,
+            ObjectGuid::new(RUNNER),
+            &dest,
+            false,
+        );
+        ts.advance(3.0);
+        ts.send_game_action(runner, &CharacterLoginCompleteNotification);
+        let own = ts.received_raw(runner).len();
+        ts.advance(1.0);
+        ts.send_game_action(runner, &report(&dest, 0));
+        ts.advance(1.0);
+        assert!(body(&ts).distance_to(&dest) < 0.05, "it stands inside");
+
+        // its client walks past the creature, west and a little north, and is out after 2 m
+        for step in 1_u8..=8 {
+            let at = away(f32::from(step) * 0.3, f32::from(step) * 0.05);
+            ts.send_game_action(runner, &report(&at, 0));
+            ts.advance(1.0);
+            assert!(!sent_back(&ts, runner, own), "sent back at step {step}");
+            assert!(
+                body(&ts).distance_to(&at) < 0.05,
+                "the body walks along: {:?} for {at:?}",
+                body(&ts)
+            );
+        }
+
+        // to a player outside the creature is as solid as ever: straight at its middle and beyond
+        ts.send_game_action(runner, &report(&away(-2.4, 2.0), 0));
+        ts.advance(1.0);
+        assert!(sent_back(&ts, runner, own), "not back through it");
+    }
+
+    #[test]
+    fn a_player_pressed_against_a_creature_never_gets_through_it() {
+        let (mut ts, runner, _near) = corrected_pair();
+        wide_creature(&mut ts, &east(&start(), 4.0));
+        ts.advance(0.5);
+        // each time it is sent back to where it touches the creature, and claims the far side again
+        for force in 0..4 {
+            ts.send_game_action(runner, &report(&east(&start(), 8.0), force));
+            ts.advance(1.0);
+            let x = body(&ts).position_x - start().position_x;
+            assert!((1.0..2.1).contains(&x), "held in front of it: {x}");
+        }
     }
 
     #[test]

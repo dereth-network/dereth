@@ -1491,6 +1491,61 @@ pub fn transition(
     w.physics.transition(h, from, to, admin_move)
 }
 
+/// Not ACE's (V550): the creatures whose shapes the body reaches into where it stands. A body only
+/// gets inside one by being put there (a teleport's destination beside it): no step or sweep ends
+/// inside.
+#[must_use]
+pub fn creatures_stood_in(w: &World, h: PhysHandle) -> Vec<PhysHandle> {
+    let Some(body) = w.physics.get(h) else {
+        return Vec::new();
+    };
+    let ctx = w.physics.transition_ctx(None);
+    let mut inside = Vec::new();
+    for shadow in &body.shadow_objects {
+        let Some(cell) = ctx.cells.get(&shadow.cell_id.0) else {
+            continue;
+        };
+        for &other in &cell.shadow_object_list {
+            if other != h
+                && !inside.contains(&other)
+                && server_record(w, other).is_some_and(|e| e.weenie_obj.is_creature)
+                && w.physics.overlaps(h, other)
+            {
+                inside.push(other);
+            }
+        }
+    }
+    inside
+}
+
+/// Not ACE's (V550): lets every body pass through `bodies` until [`restore_states`] is given the
+/// states this answers.
+#[must_use]
+pub fn let_through(
+    w: &mut World,
+    bodies: &[PhysHandle],
+) -> Vec<(PhysHandle, dereth_physics::PhysicsState)> {
+    bodies
+        .iter()
+        .filter_map(|&b| {
+            let o = w.physics.get_mut(b)?;
+            let solid = o.state;
+            o.state.set_ethereal_bit(true);
+            o.state.set_ignores_collisions(true);
+            Some((b, solid))
+        })
+        .collect()
+}
+
+/// Not ACE's (V550): gives the bodies [`let_through`] opened their states back.
+pub fn restore_states(w: &mut World, states: &[(PhysHandle, dereth_physics::PhysicsState)]) {
+    for &(b, state) in states {
+        if let Some(o) = w.physics.get_mut(b) {
+            o.state = state;
+        }
+    }
+}
+
 /// Commits a finished transition of the body (the shared crate's commit, A13: frame and cell,
 /// contact plane, contact, walkable and sliding state, the sweep's collisions and the shadows),
 /// then the server half: the cell change, the collisions routed through the `WeenieObject` (V6)

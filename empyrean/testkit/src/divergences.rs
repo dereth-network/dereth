@@ -4873,6 +4873,8 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-testkit::all::movement::position_cadence::server_movement::a_teleport_taken_while_running_leaves_the_body_standing_at_the_destination`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::a_running_report_still_on_the_way_at_a_teleport_does_not_restart_the_runner_at_arrival`, \
                 `empyrean-testkit::all::movement::server_movement_on_real_content::real::a_client_standing_where_a_teleport_put_it_beside_an_npc_is_never_sent_back`, \
+                `empyrean-testkit::all::movement::position_cadence::server_movement::a_player_a_teleport_put_inside_a_creature_walks_out_of_it_and_not_back_through_it`, \
+                `empyrean-testkit::all::movement::position_cadence::server_movement::a_player_pressed_against_a_creature_never_gets_through_it`, \
                 `empyrean-testkit::all::movement::position_cadence::server_movement::a_report_while_walking_a_move_to_is_taken_wherever_it_is`, \
                 `empyrean-testkit::all::movement::player_movement::with_motion_correction_on_a_speed_hack_sends_the_player_back`, \
                 `empyrean-testkit::all::combat::player_combat::a_player_who_walked_into_another_cell_can_shoot`, \
