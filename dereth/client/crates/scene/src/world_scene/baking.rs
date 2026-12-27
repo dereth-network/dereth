@@ -1061,7 +1061,8 @@ impl SceneDraw {
             self.rooms_statics_made(&land);
             return Ok(());
         }
-        let held: HashSet<u32> = land.held_rooms().into_iter().map(|c| c.0).collect();
+        // In the order of their numbers, so that every load makes and draws them in the same order.
+        let held: BTreeSet<u32> = land.held_rooms().into_iter().map(|c| c.0).collect();
         // The rooms no longer held, out of their blocks and kept.
         let now = ws.last_object_time;
         let keys: Vec<(i32, i32)> = self.blocks.keys().copied().collect();
