@@ -1140,10 +1140,13 @@ impl SceneDraw {
                     back.push(r);
                 }
             }
+            let mut came_in = HashSet::new();
             for r in back {
+                came_in.extend(r.draws.iter().map(|d| d.id.0));
                 self.put_rooms_in(ws, store, k, r);
                 put_in = true;
             }
+            self.draw_what_reaches_into(store, &*land, k, &came_in);
         }
         // A block whose statics were not made yet makes them now, the rooms put in among them.
         if put_in {
@@ -1644,6 +1647,71 @@ impl SceneDraw {
                         b.hosts.push(host);
                     }
                 }
+            }
+        }
+    }
+
+    /// Have the rooms of block `k` draw every static that reaches into them, now that the rooms
+    /// `came_in` are among them: the game finds the cells an object is in again when cells it
+    /// could not be put in are taken in. The search is made again for each static whose last one
+    /// came to one of those rooms, and for those of the rooms themselves that reach any other.
+    fn draw_what_reaches_into(
+        &mut self,
+        store: &RetailDatStore,
+        land: &dyn dereth_physics::LandSource,
+        k: (i32, i32),
+        // ORDER-OK: only ever asked whether it holds a room.
+        came_in: &HashSet<u32>,
+    ) {
+        let Some(b) = self.blocks.get_mut(&k) else {
+            return;
+        };
+        if came_in.is_empty() {
+            return;
+        }
+        // ORDER-OK: a lookup by cell id.
+        let index: HashMap<u32, usize> = b
+            .env_cells
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.id.0, i))
+            .collect();
+        // Each of the block's room statics as its room and its place among that room's.
+        // ORDER-OK: a count by cell id, only ever looked up.
+        let mut counted: HashMap<u32, usize> = HashMap::new();
+        let places: Vec<(Option<usize>, usize)> = b
+            .sim
+            .cell_statics
+            .iter()
+            .map(|s| {
+                let n = counted.entry(s.cell.0).or_default();
+                *n += 1;
+                (index.get(&s.cell.0).copied(), *n - 1)
+            })
+            .collect();
+        for (s, &(room, nth)) in b.sim.cell_statics.iter().zip(&places) {
+            let Some(reaches) = room.and_then(|r| b.env_cells[r].objects.reaches.get_mut(nth))
+            else {
+                continue;
+            };
+            let new = came_in.contains(&s.cell.0);
+            if reaches.iter().any(|c| {
+                came_in.contains(&c.0) || (new && !dereth_physics::landdefs::is_outdoors(*c))
+            }) {
+                *reaches =
+                    super::land::static_reaches(&mut self.land.static_geometry, store, land, s);
+            }
+        }
+        super::land::hand_out_parts(&mut b.env_cells);
+        for e in b.emitters.iter_mut().filter(|e| e.animated) {
+            let crate::particles::StaticSlot::Cell(i) = e.slot else {
+                continue;
+            };
+            let Some(&(Some(room), nth)) = places.get(i) else {
+                continue;
+            };
+            if let Some(reaches) = b.env_cells[room].objects.reaches.get(nth) {
+                e.shadows = super::land::drawn_by(reaches, |c| index.contains_key(&c.0));
             }
         }
     }

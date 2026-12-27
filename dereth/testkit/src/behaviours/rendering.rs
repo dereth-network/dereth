@@ -594,6 +594,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "rendering.interior.a-room-taken-in-later-draws-what-reaches-into-it",
+        says: "A dungeon room that comes in as the player walks draws the furniture reaching \
+               into it from the rooms held before it, and its own furniture is drawn by those: \
+               a room looks the same walked into as arrived in through a portal. A rock or a \
+               ledge no longer vanishes when the doorway to its own room leaves the view.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-2064-LATER-ROOMS-DRAWN"),
+        station: "dereth-client::gpu::world::dungeon_rooms_held::a_room_walked_into_draws_what_reaches_into_it_as_one_arrived_in_does",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "rendering.interior.a-shells-openings-follow-its-detail-level",
         says: "A building's doors and windows are read from each level of detail its shell is \
                drawn at, and only the full-detail shell of every Holtburg building has any: the \

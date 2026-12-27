@@ -713,8 +713,8 @@ impl LandContext {
             &mut self.cell_bsps,
         );
         let mut out = Vec::with_capacity(decoded.len());
-        // Per cell, per static, the other cells the static is registered in.
-        let mut registered: Vec<Vec<Vec<CellId>>> = Vec::with_capacity(decoded.len());
+        // The rooms this bake draws.
+        let kept: HashSet<u32> = decoded.iter().map(|d| d.id.0).collect();
         let mut all_statics: Vec<dereth_world_data::env_cells::CellStatic> = Vec::new();
         let mut all_lights: Vec<CellLightObj> = Vec::new();
         // Per static id, decoded once per block -- a dungeon
@@ -856,27 +856,9 @@ impl LandContext {
             let mut cell_placed = Vec::new();
             // Static-object initialization adds each static to its cell, which registers it in
             // every cell its geometry reaches. The cell itself comes first and is left out.
-            let elsewhere: Vec<Vec<CellId>> = statics
+            let reaches: Vec<Vec<CellId>> = statics
                 .iter()
-                .map(|s| {
-                    let mut stats = dereth_world_data::setup::SetupPartStats::default();
-                    let geometry = self
-                        .static_geometry
-                        .entry(s.id)
-                        .or_insert_with(|| {
-                            dereth_world_data::env_cells::static_geometry(store, s.id, &mut stats)
-                                .map(Arc::new)
-                        })
-                        .clone();
-                    geometry.map_or_else(Vec::new, |g| {
-                        dereth_world_data::env_cells::static_cross_cells(&source, &g, s)
-                            .into_iter()
-                            // A cell that was not resident gets no part to draw.
-                            .filter(|(c, present)| *present && *c != s.cell)
-                            .map(|(c, _)| c)
-                            .collect()
-                    })
-                })
+                .map(|s| static_reaches(&mut self.static_geometry, store, &source, s))
                 .collect();
             // What setup creation starts on each piece: a piece whose setup names a default
             // animation is a live object drawn posed every frame, so it is not baked.
@@ -1010,7 +992,7 @@ impl LandContext {
                         // An animated static is drawn from the host, by every cell it is
                         // registered in.
                         shadows: if defaults[i].animation {
-                            elsewhere[i].clone()
+                            drawn_by(&reaches[i], |c| kept.contains(&c.0))
                         } else {
                             Vec::new()
                         },
@@ -1056,6 +1038,7 @@ impl LandContext {
                 degrade: cell_degrade,
                 objects: Box::new(CellObjects {
                     parts: cell_parts,
+                    reaches,
                     ..CellObjects::default()
                 }),
                 own_light,
@@ -1073,34 +1056,8 @@ impl LandContext {
                     }),
                 ),
             });
-            registered.push(elsewhere);
         }
-        // Every part of a static is held by each cell the static is registered in: another
-        // interior cell takes it as a guest, and a land cell outside through the cell's
-        // own list of what it has outdoors.
-        // ORDER-OK: a lookup by cell id.
-        let index: HashMap<u32, usize> = out.iter().enumerate().map(|(i, c)| (c.id.0, i)).collect();
-        for (home, elsewhere) in registered.iter().enumerate() {
-            let home_id = out[home].id.0;
-            // LINT-OK: an index into one cell's parts. Not a float.
-            #[allow(clippy::cast_possible_truncation)]
-            let parts: Vec<(u32, usize)> = out[home]
-                .objects
-                .parts
-                .iter()
-                .enumerate()
-                .map(|(k, p)| (k as u32, p.object as usize))
-                .collect();
-            for (k, object) in parts {
-                for cell in elsewhere.get(object).into_iter().flatten() {
-                    if dereth_physics::landdefs::is_outdoors(*cell) {
-                        out[home].objects.outdoors.push((cell.0, k));
-                    } else if let Some(&i) = index.get(&cell.0) {
-                        out[i].objects.guests.push((home_id, k));
-                    }
-                }
-            }
-        }
+        hand_out_parts(&mut out);
         drop(source);
         self.discard(decoded);
         Ok((out, all_statics, all_lights))
@@ -2352,6 +2309,80 @@ impl SceneDraw {
             seen.extend(drawn_cells.iter().copied());
         }
         Ok(drawn_cells.into_iter().collect())
+    }
+}
+
+/// The cells other than its own the static `s` is registered in, over the cells `land` holds,
+/// with the rooms the search came to that `land` does not hold ([`CellObjects::reaches`]). A
+/// land cell counts only where it is held, and only of the static's own block.
+pub(super) fn static_reaches(
+    // ORDER-OK: a memo keyed by setup id, only ever looked up.
+    memo: &mut HashMap<DataId, Option<Arc<dereth_physics::SetupGeometry>>>,
+    store: &RetailDatStore,
+    land: &dyn dereth_physics::LandSource,
+    s: &dereth_world_data::env_cells::CellStatic,
+) -> Vec<CellId> {
+    let geometry = memo
+        .entry(s.id)
+        .or_insert_with(|| {
+            let mut stats = dereth_world_data::setup::SetupPartStats::default();
+            dereth_world_data::env_cells::static_geometry(store, s.id, &mut stats).map(Arc::new)
+        })
+        .clone();
+    let Some(geometry) = geometry else {
+        return Vec::new();
+    };
+    dereth_world_data::env_cells::static_cross_cells(land, &geometry, s)
+        .into_iter()
+        .filter(|(c, held)| {
+            *c != s.cell
+                && c.landblock() == s.cell.landblock()
+                && (*held || !dereth_physics::landdefs::is_outdoors(*c))
+        })
+        .map(|(c, _)| c)
+        .collect()
+}
+
+/// Of the cells a static reaches, those that draw it: the land cells, and the rooms `drawn`
+/// admits. A room its block does not draw gets no part to draw.
+pub(super) fn drawn_by(reaches: &[CellId], drawn: impl Fn(CellId) -> bool) -> Vec<CellId> {
+    reaches
+        .iter()
+        .copied()
+        .filter(|c| dereth_physics::landdefs::is_outdoors(*c) || drawn(*c))
+        .collect()
+}
+
+/// Hand every part of the statics of `rooms`, one block's, to each cell its static is
+/// registered in: another room takes it as a guest, and a land cell outside through the room's
+/// own list of what it has outdoors. What was handed out before is let go first.
+pub(super) fn hand_out_parts(rooms: &mut [EnvCellDraw]) {
+    // ORDER-OK: a lookup by cell id.
+    let index: HashMap<u32, usize> = rooms.iter().enumerate().map(|(i, c)| (c.id.0, i)).collect();
+    for room in &mut *rooms {
+        room.objects.guests.clear();
+        room.objects.outdoors.clear();
+    }
+    for home in 0..rooms.len() {
+        let home_id = rooms[home].id.0;
+        if rooms[home].objects.reaches.iter().all(Vec::is_empty) {
+            continue;
+        }
+        let reaches = std::mem::take(&mut rooms[home].objects.reaches);
+        for k in 0..rooms[home].objects.parts.len() {
+            let object = rooms[home].objects.parts[k].object as usize;
+            // LINT-OK: an index into one cell's parts. Not a float.
+            #[allow(clippy::cast_possible_truncation)]
+            let k = k as u32;
+            for cell in reaches.get(object).into_iter().flatten() {
+                if dereth_physics::landdefs::is_outdoors(*cell) {
+                    rooms[home].objects.outdoors.push((cell.0, k));
+                } else if let Some(&i) = index.get(&cell.0) {
+                    rooms[i].objects.guests.push((home_id, k));
+                }
+            }
+        }
+        rooms[home].objects.reaches = reaches;
     }
 }
 

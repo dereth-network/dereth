@@ -787,6 +787,10 @@ struct CellObjects {
     guests: Vec<(u32, u32)>,
     /// This cell's parts registered in land cells, as `(land cell id, part index)`.
     outdoors: Vec<(u32, u32)>,
+    /// Per static of the cell, in the dat's order: the other cells the search for the cells it
+    /// is registered in came to, the block's rooms that were not held then among them. The
+    /// search goes no further than such a room, so it is made again when one is taken in.
+    reaches: Vec<Vec<CellId>>,
 }
 
 /// One part of a baked cell static, as the per-object test and the once-a-frame rule need it.

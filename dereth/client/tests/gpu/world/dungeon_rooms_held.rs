@@ -21,6 +21,8 @@ const DRUDGE: u16 = 0x019E;
 const START: CellId = CellId(0x019E_0114);
 /// Frames run after each step, as a walk across a room takes them.
 const FRAMES_A_STEP: usize = 20;
+/// Frames a body set down in a room is given to come to rest on its floor.
+const FRAMES_TO_REST: usize = 120;
 
 fn store() -> Arc<RetailDatStore> {
     Arc::new(crate::common::dat_store())
@@ -403,6 +405,112 @@ fn what_reaches_into_a_room_taken_in_later_is_registered_there() {
             from_the_rocks_room > 0,
             "rooms made ahead {ahead}: nothing of the rock's room is registered in {LATER:?}"
         );
+    }
+}
+
+/// Behaviour: rendering.interior.a-room-taken-in-later-draws-what-reaches-into-it
+///
+/// **A room walked into draws what an arrival there draws.** In the dungeon 0x7E02 the walk
+/// starts in a room that sees the room of a rock and not room 0x01B1, which the rock reaches
+/// into, and brings 0x01B1 in on the way. At its end every piece of furniture in the rooms held is
+/// drawn by the same rooms, and the frame's picture is the same, as where the character came
+/// straight to that spot and every room was made at once. Walked with the next rooms made ahead
+/// and with each made on the step's frame.
+#[test]
+fn a_room_walked_into_draws_what_reaches_into_it_as_one_arrived_in_does() {
+    const START: CellId = CellId(0x7E02_0209);
+    const ROCKS_ROOM: CellId = CellId(0x7E02_0123);
+    const LATER: CellId = CellId(0x7E02_01B1);
+    const WAY: [u32; 10] = [
+        0x7E02_01FD,
+        0x7E02_01F1,
+        0x7E02_01F3,
+        0x7E02_01F2,
+        0x7E02_01EF,
+        0x7E02_01F0,
+        0x7E02_01EE,
+        0x7E02_01DD,
+        0x7E02_01C6,
+        0x7E02_01B1,
+    ];
+    let _gpu = crate::common::gpu_lock();
+    let store = store();
+    let decoded = dereth_world_data::env_cells::EnvCellLoader::new().load_block(&store, 0x7E02);
+    // The rooms each piece in the rooms held is drawn by, and the last frame's picture.
+    let look = |ahead: bool, start: CellId, way: &[u32]| {
+        let mut gpu = crate::common::test_gpu(320, 240);
+        let mut scene = scene_in(&store, &mut gpu, ahead, start);
+        let mut stream = ObjectStream::new();
+        let mut t = 1000.0;
+        let mut picture = Vec::new();
+        for next in std::iter::once(start).chain(way.iter().map(|&c| CellId(c))) {
+            let origin = middle(&decoded, next);
+            scene
+                .character
+                .as_mut()
+                .expect("a body")
+                .set_position_simple(Position::new(next, Frame::new(origin, Quat::IDENTITY)));
+            for _ in 0..FRAMES_A_STEP {
+                picture = frame(&store, &mut gpu, &mut scene, &mut stream, &mut t);
+            }
+        }
+        // Set down once more among everything that is there now, the body comes to rest and the
+        // camera with it.
+        let spot = Position::new(LATER, Frame::new(middle(&decoded, LATER), Quat::IDENTITY));
+        scene
+            .character
+            .as_mut()
+            .expect("a body")
+            .set_position_simple(spot);
+        for _ in 0..FRAMES_TO_REST {
+            picture = frame(&store, &mut gpu, &mut scene, &mut stream, &mut t);
+            dereth_client_runtime::camera::update_viewer(
+                &mut scene,
+                Default::default(),
+                LocalTime(t),
+                1.0 / 30.0,
+            );
+        }
+        let land = scene.character.as_ref().expect("a body").land();
+        let held: BTreeSet<CellId> = land.held_rooms().into_iter().collect();
+        assert!(held.contains(&LATER) && held.contains(&ROCKS_ROOM));
+        let drawn_by: BTreeSet<(CellId, u32, CellId)> = scene
+            .cell_static_parts()
+            .into_iter()
+            .flat_map(|p| p.registered.into_iter().map(move |r| (p.cell, p.part, r)))
+            .collect();
+        (held, drawn_by, picture)
+    };
+    let (held, arrived, arrived_picture) = look(true, LATER, &[]);
+    assert!(
+        arrived
+            .iter()
+            .any(|&(c, _, by)| (c, by) == (ROCKS_ROOM, LATER)),
+        "nothing of the rock's room is drawn by the later room"
+    );
+    for ahead in [true, false] {
+        let (walked_held, walked, walked_picture) = look(ahead, START, &WAY);
+        assert_eq!(walked_held, held, "the rooms held");
+        let missing: Vec<_> = arrived.difference(&walked).collect();
+        let more: Vec<_> = walked.difference(&arrived).collect();
+        assert!(
+            missing.is_empty() && more.is_empty(),
+            "rooms made ahead {ahead}: of {} pieces in another room, {} are not drawn there: {:?}; \
+             {} more: {:?}",
+            arrived.len(),
+            missing.len(),
+            &missing[..missing.len().min(5)],
+            more.len(),
+            &more[..more.len().min(5)]
+        );
+        let differ = walked_picture
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(arrived_picture.as_chunks::<4>().0)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(differ, 0, "rooms made ahead {ahead}: pixels that differ");
     }
 }
 
