@@ -1585,7 +1585,7 @@ fn pledge_refusals() {
 
 #[test]
 fn an_unanswered_offer_is_aborted_as_a_timeout() {
-    // The 30 s timer runs on the patron's queue (the TestServer scenario waits it out); here the
+    // The 15 s timer runs on the patron's queue (the TestServer scenario waits it out); here the
     // abort it queues runs directly.
     let mut w = world();
     capture(&mut w, |w| pa::swear_allegiance(w, guid(V), M, true, false));
@@ -1596,7 +1596,12 @@ fn an_unanswered_offer_is_aborted_as_a_timeout() {
     let sent = capture(&mut w, |w| {
         confirmation_manager::enqueue_abort(w, guid(M), ConfirmationType::SwearAllegiance, 1)
     });
-    assert_eq!(kinds_to(&sent, SM), vec![CONFIRMATION_DONE]);
+    // the line first, then the dialog is closed
+    assert_eq!(kinds_to(&sent, SM), vec![CHAT, CONFIRMATION_DONE]);
+    assert_eq!(
+        chats(&sent, SM),
+        vec!["You waited too long to confirm the allegiance that Vass offered to you."]
+    );
     assert_eq!(
         chats(&sent, SV),
         vec!["Mona did not respond to your offer of allegiance."]

@@ -537,7 +537,7 @@ mod confirmation_response {
             .confirmation_manager;
         assert!(!manager.contains(ConfirmationType::Fellowship), "answered");
 
-        // the 30 s timeout finds nothing left to abort: no ConfirmationDone, no message
+        // the 15 s timeout finds nothing left to abort: no ConfirmationDone, no message
         let nb = ts.received_raw(b).len();
         ts.advance(31.0);
         assert!(

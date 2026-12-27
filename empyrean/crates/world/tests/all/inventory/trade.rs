@@ -748,9 +748,9 @@ fn enqueue_send_numbers_contexts_and_refuses_duplicates() {
 }
 
 /// `EnqueueAbort` after 30 s: ConfirmationDone always; the client-answered types only say "You
-/// waited too long to answer the question!" and stay open until the client answers; a
-/// SwearAllegiance is processed as a timeout ("did not respond to"). A Yes_No times out after 10 s
-/// and is closed as a no.
+/// waited too long to answer the question!" and stay open until the client answers. A Yes_No times
+/// out after 10 s and is closed as a no. An offer of allegiance times out after 15 s, and both
+/// sides are told.
 #[test]
 fn timeouts_follow_the_type() {
     let mut h = H::new();
@@ -793,28 +793,46 @@ fn timeouts_follow_the_type() {
     );
     assert!(!manager(&h, A).contains(ConfirmationType::Yes_No));
 
-    h.advance(19.0);
+    h.advance(4.0);
     h.tick();
     assert!(first_words(&sent(), sa, GameEventType::CharacterConfirmationDone).is_empty());
     h.advance(1.0);
     h.tick();
     h.tick();
     let msgs = sent();
-    let done: Vec<u32> = first_words(&msgs, sa, GameEventType::CharacterConfirmationDone);
-    assert_eq!(done, [1, 6]);
+    assert_eq!(
+        first_words(&msgs, sa, GameEventType::CharacterConfirmationDone),
+        [1]
+    );
     assert_eq!(
         chats_to(&msgs, sa),
-        ["You waited too long to answer the question!"]
+        ["You waited too long to confirm the allegiance that Bravo offered to you."]
     );
     assert_eq!(
         chats_to(&msgs, sb),
         ["Alpha did not respond to your offer of allegiance."]
     );
+    assert!(!manager(&h, A).contains(ConfirmationType::SwearAllegiance));
+
+    h.advance(14.0);
+    h.tick();
+    assert!(first_words(&sent(), sa, GameEventType::CharacterConfirmationDone).is_empty());
+    h.advance(1.0);
+    h.tick();
+    h.tick();
+    let msgs = sent();
+    assert_eq!(
+        first_words(&msgs, sa, GameEventType::CharacterConfirmationDone),
+        [6]
+    );
+    assert_eq!(
+        chats_to(&msgs, sa),
+        ["You waited too long to answer the question!"]
+    );
     assert!(
         manager(&h, A).contains(ConfirmationType::Augmentation),
         "left for the client's answer"
     );
-    assert!(!manager(&h, A).contains(ConfirmationType::SwearAllegiance));
 
     // the client's answer to the aborted question closes it
     assert!(cm::handle_response(

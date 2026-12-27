@@ -5718,6 +5718,17 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::combat::player_combat::endurance::a_world_can_keep_drain_resistance_to_health_drains`",
     },
     Divergence {
+        id: "V-offers-close-after-15-seconds",
+        kind: "retail",
+        headline: "An offer of fellowship or allegiance nobody answers closes after 15 seconds, and \
+                   the player it was made to is told so as well as the one who made it. An answer \
+                   after that says nothing.",
+        tests: "`empyrean-world::all::inventory::trade::timeouts_follow_the_type`, \
+                `empyrean-world::all::social::fellowship::the_confirmation_popup_adds_declines_and_expires`, \
+                `empyrean-world::all::social::allegiance::an_unanswered_offer_is_aborted_as_a_timeout`, \
+                `empyrean-testkit::all::social::allegiance::an_unanswered_offer_times_out`",
+    },
+    Divergence {
         id: "V-one-answer-pays-once",
         kind: "retail",
         headline: "While a player's yes/no question is open, whoever asks such questions is too busy \

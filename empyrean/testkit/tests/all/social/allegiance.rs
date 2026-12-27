@@ -582,14 +582,14 @@ fn an_unanswered_offer_times_out() {
             .is_empty()),
         "Mona is asked"
     );
-    ts.advance(25.0);
+    ts.advance(13.0);
     assert!(
         events::<CharacterConfirmationDone>(&ts, mona).is_empty(),
         "still open"
     );
-    ts.advance(6.0);
+    ts.advance(3.0);
     let done = events::<CharacterConfirmationDone>(&ts, mona);
-    assert_eq!(done.len(), 1, "the dialog is closed after 30 s");
+    assert_eq!(done.len(), 1, "the dialog is closed after 15 s");
     assert_eq!(
         chats(&ts, vass, cv),
         ["Mona did not respond to your offer of allegiance."]

@@ -29,7 +29,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed dungeon doors that opened out of your sight still blocking the way.
 - Fixed large experience rewards coming out a few points off.
 - Fixed NPCs paying twice when used again while their question was open.
-- Yes/no questions now close after 10 seconds, as on retail.
+- Yes/no questions now close after 10 seconds, and offers of fellowship and allegiance after 15, as on retail.
 - Plural names of items and kills now read as on retail.
 - Fixed players getting stuck when a portal put them inside a creature.
 

@@ -616,7 +616,8 @@ fn create_and_recruit_an_auto_accepting_player() {
 }
 
 /// A recruit without auto-accept gets the confirmation popup (the shim); a yes adds it, a second
-/// answer finds the offer gone; a no tells the inviter; an unanswered one times out after 30 s.
+/// answer finds the offer gone; a no tells the inviter; an unanswered one times out after 15 s, and
+/// both are told. An answer after that says nothing and is not taken for the next offer's.
 #[test]
 fn the_confirmation_popup_adds_declines_and_expires() {
     let mut h = H::small();
@@ -672,10 +673,7 @@ fn the_confirmation_popup_adds_declines_and_expires() {
             false
         )
     );
-    assert_eq!(
-        chats_to(&sent(), sb).last().map(String::as_str),
-        Some("That offer of fellowship has expired.")
-    );
+    assert!(chats_to(&sent(), sb).iter().all(|c| !c.contains("offer")));
 
     // Charlie says no
     player_fellowship::fellowship_recruit(&mut h.w, A, Some(C));
@@ -699,10 +697,10 @@ fn the_confirmation_popup_adds_declines_and_expires() {
     // and then lets it time out: ConfirmationDone to Charlie, "did not respond" to the leader
     player_fellowship::fellowship_recruit(&mut h.w, A, Some(C));
     let _ = sent();
-    h.advance(29.0);
+    h.advance(14.5);
     h.tick();
     assert!(events_to(&sent(), sc).is_empty());
-    h.advance(1.5);
+    h.advance(1.0);
     h.tick();
     h.tick();
     let msgs = sent();
@@ -714,7 +712,39 @@ fn the_confirmation_popup_adds_declines_and_expires() {
         chats_to(&msgs, sa),
         ["Charlie did not respond to your offer of fellowship."]
     );
+    assert_eq!(
+        chats_to(&msgs, sc),
+        ["You waited too long to confirm the fellowship offered by Alpha."]
+    );
     assert_eq!(h.members(&f), [A, B]);
+
+    // a yes to that offer, sent once the next one is open
+    player_fellowship::fellowship_recruit(&mut h.w, A, Some(C));
+    let _ = sent();
+    assert!(
+        !empyrean_world::world_objects::managers::confirmation_manager::handle_response(
+            &mut h.w,
+            C,
+            empyrean_entity::enums::ConfirmationType::Fellowship,
+            2,
+            true,
+            false
+        )
+    );
+    assert!(chats_to(&sent(), sc).is_empty());
+    assert_eq!(h.members(&f), [A, B]);
+    assert!(
+        empyrean_world::world_objects::managers::confirmation_manager::handle_response(
+            &mut h.w,
+            C,
+            empyrean_entity::enums::ConfirmationType::Fellowship,
+            3,
+            true,
+            false
+        ),
+        "the next offer is still open"
+    );
+    assert_eq!(h.members(&f), [A, B, C]);
 }
 
 /// Openness and dismissal are the leader's; a closed fellowship refuses a member's recruit; the

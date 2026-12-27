@@ -11,7 +11,8 @@ use empyrean_entity::ObjectGuid;
 
 use crate::entity::actions::action_chain::ActionChain;
 use crate::entity::actions::i_actor::Actor;
-use crate::entity::confirmation::Confirmation;
+use crate::entity::confirmation::{Confirmation, ConfirmationKind};
+use crate::entity::i_player;
 use crate::managers::player_manager;
 use crate::network::game_event::events::game_event_confirmation_done::game_event_confirmation_done;
 use crate::network::game_event::events::game_event_confirmation_request::game_event_confirmation_request;
@@ -45,6 +46,10 @@ pub const CONFIRMATION_TIMEOUT: f64 = 30.0;
 
 /// Not ACE's (V-one-answer-pays-once): how long retail left a yes/no question open.
 pub const YES_NO_TIMEOUT: f64 = 10.0;
+
+/// Not ACE's (V-offers-close-after-15-seconds): how long retail left an offer of fellowship or
+/// allegiance open.
+pub const OFFER_TIMEOUT: f64 = 15.0;
 
 impl ConfirmationManager {
     // ACE: ConfirmationManager.ConfirmationManager
@@ -124,10 +129,10 @@ pub fn enqueue_send(
         let mut timeout_confirmation = ActionChain::new();
         timeout_confirmation.add_delay_seconds(
             w,
-            if confirmation_type == ConfirmationType::Yes_No {
-                YES_NO_TIMEOUT
-            } else {
-                CONFIRMATION_TIMEOUT
+            match confirmation_type {
+                ConfirmationType::Yes_No => YES_NO_TIMEOUT,
+                ConfirmationType::Fellowship | ConfirmationType::SwearAllegiance => OFFER_TIMEOUT,
+                _ => CONFIRMATION_TIMEOUT,
             },
         );
         timeout_confirmation.add_action(Actor::Object(this), move |w: &mut World| {
@@ -164,8 +169,15 @@ pub fn enqueue_abort(
     let found = manager(w, this)
         .confirmations
         .get(&confirmation_type)
-        .map(|c| (c.confirmation_type, c.context_id));
-    let Some((confirm_type, confirm_context_id)) = found else {
+        .map(|c| {
+            let offered_by = match c.kind {
+                ConfirmationKind::Fellowship { inviter_guid } => Some(inviter_guid),
+                ConfirmationKind::SwearAllegiance { vassal_guid } => Some(vassal_guid),
+                _ => None,
+            };
+            (c.confirmation_type, c.context_id, offered_by)
+        });
+    let Some((confirm_type, confirm_context_id, offered_by)) = found else {
         return;
     };
     if confirm_context_id != context_id {
@@ -186,6 +198,21 @@ pub fn enqueue_abort(
         });
         handle_response(w, this, confirm_type, confirm_context_id, false, true);
         return;
+    }
+
+    // DIVERGE (V-offers-close-after-15-seconds): as on retail, the player is told first. ACE said
+    // nothing to the one who was asked.
+    if let Some(offered_by) = offered_by {
+        let by = player_manager::find_by_guid(w, offered_by.full())
+            .0
+            .and_then(|p| i_player::name(w, p))
+            .unwrap_or_default();
+        let text = if confirm_type == ConfirmationType::Fellowship {
+            format!("You waited too long to confirm the fellowship offered by {by}.")
+        } else {
+            format!("You waited too long to confirm the allegiance that {by} offered to you.")
+        };
+        player::send_message(w, this, &text, ChatMessageType::Broadcast);
     }
 
     send_event(w, this, |s| {
@@ -229,19 +256,12 @@ pub fn handle_response(
 ) -> bool {
     let Some(confirm) = manager(w, this).confirmations.remove(&confirm_type) else {
         match confirm_type {
-            // The client answers a yes/no question the server has closed.
-            ConfirmationType::SwearAllegiance | ConfirmationType::Yes_No => {
-                // do nothing.
-            }
-            ConfirmationType::Fellowship => {
-                // dialog box does not dismiss on ConfirmationDone, unlike on all other types, so we must let the player know when they click either yes or no, nothing occured because the offer has already expired.
-                player::send_message(
-                    w,
-                    this,
-                    "That offer of fellowship has expired.",
-                    ChatMessageType::Broadcast,
-                ); // still looking for pcap accurate response
-            }
+            // The client answers a question or an offer the server has closed. Retail said nothing
+            // to that: the player was told when it closed (V-offers-close-after-15-seconds; ACE's
+            // "That offer of fellowship has expired." was a guess).
+            ConfirmationType::SwearAllegiance
+            | ConfirmationType::Yes_No
+            | ConfirmationType::Fellowship => {}
             _ => {
                 log::error!(
                     "{}.ConfirmationManager.HandleResponse({confirm_type:?}, {context_id}, {response}, {timeout}) - confirmType not found",
@@ -255,30 +275,13 @@ pub fn handle_response(
 
     if confirm.context_id != context_id {
         let (confirm_type2, confirm_context_id) = (confirm.confirmation_type, confirm.context_id);
-        if confirm_type2 == ConfirmationType::Fellowship {
-            // dialog box does not dismiss on ConfirmationDone, unlike on all other types, so we must let the player know when they click either yes or no, nothing occured because the offer has already expired.
-            if !manager(w, this)
-                .confirmations
-                .try_add(confirm_type2, confirm)
-            {
-                log::error!(
-                    "{}.ConfirmationManager.HandleResponse({confirm_type2:?}, {confirm_context_id}) - Unable to re-add confirmation, duplicate confirmation type",
-                    name(w, this)
-                );
-            }
-
-            player::send_message(
-                w,
-                this,
-                "That offer of fellowship has expired.",
-                ChatMessageType::Broadcast,
-            ); // still looking for pcap accurate response
-
-            return false;
-        }
-
-        // A late answer to a closed yes/no question can find the next one open.
-        if confirm_type2 != ConfirmationType::Yes_No {
+        // A late answer to a closed question or offer can find the next one open.
+        if !matches!(
+            confirm_type2,
+            ConfirmationType::Yes_No
+                | ConfirmationType::Fellowship
+                | ConfirmationType::SwearAllegiance
+        ) {
             log::error!(
                 "{}.ConfirmationManager.HandleResponse({confirm_type:?}, {context_id}, {response}, {timeout}) - contextId != confirm.ContextId",
                 name(w, this)
