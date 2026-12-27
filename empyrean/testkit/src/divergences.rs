@@ -5752,6 +5752,13 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-testkit::all::federation::conformance::empyrean_passes_every_world_check`",
     },
     Divergence {
+        id: "V-rewards-to-the-last-point",
+        kind: "retail",
+        headline: "Experience and luminance are paid to the last point however large the reward, and \
+                   a trinket's bonus drops its fraction.",
+        tests: "`empyrean-world::all::players::death_xp::a_large_reward_is_paid_to_the_last_point`",
+    },
+    Divergence {
         id: "V-second-heritage-skills",
         kind: "era",
         headline: "A world's rows can give a heritage a second set of free skills, which an NPC swaps \

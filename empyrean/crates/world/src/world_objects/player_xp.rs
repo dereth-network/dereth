@@ -93,9 +93,7 @@ pub fn earn_xp(
     // should this be passed upstream to fellowship / allegiance?
     let enchantment = get_xp_and_luminance_modifier(w, this, xp_type);
 
-    // `amount * enchantment` is long * float (a float), then times the double modifier
-    let amount_f: f32 = amount.cs_cast();
-    let m_amount: i64 = math_round(f64::from(amount_f * enchantment) * modifier).cs_cast();
+    let m_amount = with_bonuses(amount, enchantment, modifier);
 
     if m_amount < 0 {
         let name = crate::world_objects::creature_death::name_of(w, this);
@@ -823,6 +821,17 @@ pub fn get_xp_and_luminance_modifier(w: &mut World, this: ObjectGuid, xp_type: X
 
     //Console.WriteLine($"XPAndLuminanceModifier: {modifier}");
     1.0 + enchantment_bonus + aug_bonus
+}
+
+/// What a grant of `amount` comes to with the enchantments' bonus and the server's own multiplier.
+///
+/// DIVERGE: ACE multiplies the amount as a 32-bit number, which moves every amount past 16,777,216
+/// to the nearest one it can hold, and rounds. Retail kept the whole product and dropped its
+/// fraction (V-rewards-to-the-last-point).
+pub fn with_bonuses(amount: i64, enchantment: f32, modifier: f64) -> i64 {
+    let whole: f64 = amount.cs_cast();
+    let earned = (whole * f64::from(enchantment)).trunc();
+    math_round(earned * modifier).cs_cast()
 }
 
 // ---------------------------------------------------------------------------------------------

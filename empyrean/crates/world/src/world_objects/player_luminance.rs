@@ -2,7 +2,6 @@
 //! Port of `Source/ACE.Server/WorldObjects/Player_Luminance.cs`: earning, granting and spending
 //! luminance.
 
-use empyrean_common::dotnet::math::round as math_round;
 use empyrean_common::dotnet::{format as dotnet_format, CsCast};
 use empyrean_entity::enums::{ChatMessageType, PropertyInt64, ShareType, XpType};
 use empyrean_entity::ObjectGuid;
@@ -55,9 +54,7 @@ pub fn earn_luminance(
     let enchantment =
         crate::world_objects::player_xp::get_xp_and_luminance_modifier(w, this, xp_type);
 
-    // `amount * enchantment` is long * float (a float), then times the double modifier
-    let amount_f: f32 = amount.cs_cast();
-    let m_amount: i64 = math_round(f64::from(amount_f * enchantment) * modifier).cs_cast();
+    let m_amount = crate::world_objects::player_xp::with_bonuses(amount, enchantment, modifier);
 
     grant_luminance(w, this, m_amount, xp_type, share_type);
 }

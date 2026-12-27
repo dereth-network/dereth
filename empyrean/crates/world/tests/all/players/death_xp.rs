@@ -740,6 +740,47 @@ fn xp_curve_helpers() {
     player_xp::earn_xp(&mut h.w, P1, 10, XpType::Kill, ShareType::All);
 }
 
+/// Divergence: V-rewards-to-the-last-point
+/// A large reward is paid to the last point, and a trinket's 4% or 6% adds its part with the
+/// fraction dropped. The amounts are recorded ones; a server's own multiplier still rounds.
+#[test]
+fn a_large_reward_is_paid_to_the_last_point() {
+    let mut h = H::new();
+    h.player(P1, S1, "Tester", 2, 1200);
+    lm::get_landblock(&mut h.w, lb_id(), false, false);
+    h.place(P1);
+    start_capture();
+    player_xp::earn_xp(
+        &mut h.w,
+        P1,
+        297_235_856,
+        XpType::Quest,
+        ShareType::Allegiance,
+    );
+    h.tick();
+    let said = chats(&sent());
+    assert!(
+        said.contains(&"You've earned 297,235,856 experience.".to_owned()),
+        "{said:?}"
+    );
+    for (amount, bonus, paid) in [
+        (346_775_165, 0.0, 346_775_165),
+        (297_235_856, 0.06, 315_069_990),
+        (160_000_000, 0.06, 169_599_990),
+        (11_000_000, 0.04, 11_439_999),
+        (850_000, 0.04, 883_999),
+        (80_000, 0.06, 84_799),
+    ] {
+        assert_eq!(
+            player_xp::with_bonuses(amount, 1.0 + bonus, 1.0),
+            paid,
+            "{amount} with {bonus}"
+        );
+    }
+    assert_eq!(player_xp::with_bonuses(3, 1.0, 1.5), 4);
+    assert_eq!(player_xp::with_bonuses(100, 1.0, 1.15), 115);
+}
+
 // ------------------------------------------------------------------------------------ player death
 
 /// Player.Die: health 0, NumDeaths, the vitae penalty (DeathLevel, VitaeCpPool, 5% vitae), the

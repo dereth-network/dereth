@@ -27,6 +27,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - `publish_portals` now reaches every Dereth client, with no status address needed.
 - Fixed two levers missing from the Virindi Edifice.
 - Fixed dungeon doors that opened out of your sight still blocking the way.
+- Fixed large experience rewards coming out a few points off.
 
 ## 0.6.3 (2026-12-24)
 
