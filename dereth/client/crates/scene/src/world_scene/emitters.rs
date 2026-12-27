@@ -676,11 +676,10 @@ impl SceneDraw {
                 }
             }
         }
-        // The position-change gate: the scan runs only when the viewer's cell is
-        // outdoors. Inside a dungeon the landscape contributes nothing and every ambient fades
-        // — dungeons are ambient-silent.
-        let outdoors = ws.viewer_cell().is_none();
-        TerrainNeighbourhood { outdoors, cells }
+        TerrainNeighbourhood {
+            outdoors: ws.hears_the_land(),
+            cells,
+        }
     }
 
     /// The mesh a resident block was built with, by block coordinate.

@@ -24,6 +24,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "audio.ambient.the-lands-sounds-go-on-in-a-room-that-sees-outside",
+        says: "The sounds of the land are heard outdoors and in a room that sees outside, as a \
+               house's do, and not in one that does not, a dungeon's. The player's own place \
+               decides it, wherever the camera is.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-AUDIO-AMBIENT-SEES-OUTSIDE"),
+        station: "dereth-client-runtime::lib::app::tests::land_sounds::the_lands_sounds_are_heard_outdoors_and_in_a_room_that_sees_outside",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "audio.ambient.the-regions-ambience-reaches-the-mixer",
         says: "Standing in Holtburg, the region's ambient sounds start playing and reach the \
                speakers as audible sound, not silence.",

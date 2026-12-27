@@ -445,6 +445,18 @@ impl WorldState {
         }
     }
 
+    /// Whether the land's ambient sounds are heard where the player stands: outdoors, and in a room
+    /// that sees outside, as a house's do. A dungeon's do not, and it is silent. The player's own
+    /// cell is what counts, not the camera's; with no player, the free camera's.
+    #[must_use]
+    pub fn hears_the_land(&self) -> bool {
+        self.viewer_cell_id()
+            .or_else(|| self.viewer_cell())
+            .is_none_or(|cell| {
+                dereth_physics::landdefs::is_outdoors(cell) || self.cell_seen_outside(cell)
+            })
+    }
+
     pub fn choose_viewer_block(&mut self, block: (i32, i32)) -> RenderSpace {
         crate::world_stream::choose_viewer_block(&mut self.character, block)
     }

@@ -787,13 +787,11 @@ struct ScanKey {
     cell: Option<dereth_primitives::CellId>,
     /// The listener position, truncated toward zero as retail truncates it.
     pos: [i32; 3],
-    /// The ambient scan's outdoors gate, as `terrain_neighbourhood` computes it.
+    /// The ambient scan's outdoors gate, as `terrain_neighbourhood` computes it
+    /// (`WorldState::hears_the_land`).
     ///
-    /// **Not implied by [`Self::cell`]**, and the two really are read from different objects:
-    /// `cell` is `WorldScene::viewer_cell_id`, the body's position-cell id. This flag instead
-    /// comes from `WorldScene::viewer_cell().is_none()`, the camera cell determined by
-    /// its swept sphere. A camera that steps through a
-    /// doorway while the body stands still moves this and not that.
+    /// **Not implied by [`Self::cell`]**: it reads whether that room sees outside, which is not
+    /// known until the room is loaded, so it can change while the cell stays the same.
     outdoors: bool,
     /// The cells the scan ran over. **The deviation.** See this type's own note.
     cells: Vec<dereth_audio::TerrainCell>,

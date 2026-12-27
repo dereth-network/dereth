@@ -22,11 +22,11 @@ use super::*;
 use crate::sim_present::SimPresentation;
 
 /// The Redoubt's hall, beside the dais.
-const HALL: u32 = 0x0163_0136;
+pub(super) const HALL: u32 = 0x0163_0136;
 
 /// A device-free `App` at 60 frames a second, logged in at Holtburg; `outer_rooms_solid` is the
 /// arm.
-fn bring_up(outer_rooms_solid: bool) -> (App<NullShell>, NullShell) {
+pub(super) fn bring_up(outer_rooms_solid: bool) -> (App<NullShell>, NullShell) {
     let store = std::sync::Arc::new(dereth_dat::testing::open_store().unwrap_or_else(|| {
         panic!(
             "the retail dats are this test's oracle and they are not under {}",
