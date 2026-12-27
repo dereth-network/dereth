@@ -522,7 +522,7 @@ fn timed_out(ts: &TestServer, client: ClientId) -> usize {
 }
 
 /// A question left open at a log-out does not time out the first question of its kind the returned
-/// character is asked, though it has the same context, when the first one's 30 s are up.
+/// character is asked, though it has the same context, when the first one's 10 s are up.
 #[test]
 fn a_question_left_open_at_a_log_out_does_not_time_out_the_returned_characters_question() {
     let (mut ts, client, session) = in_world(Leave::Clean, |_| {});
@@ -531,16 +531,16 @@ fn a_question_left_open_at_a_log_out_does_not_time_out_the_returned_characters_q
     log_out_and_back(&mut ts, client, session);
     assert_eq!(ask(&mut ts), first, "the same context");
     let since = ts.seconds() - asked_at;
-    ts.advance(confirmation_manager::CONFIRMATION_TIMEOUT - since + 1.0);
+    ts.advance(confirmation_manager::YES_NO_TIMEOUT - since + 1.0);
     assert_eq!(timed_out(&ts, client), 0);
 }
 
-/// A character that stays is told it waited too long to answer when the 30 s are up.
+/// A character that stays is told it waited too long to answer when the 10 s are up.
 #[test]
 fn a_question_times_out_for_a_character_that_stays_in_the_world() {
     let (mut ts, client, _) = in_world(Leave::Clean, |_| {});
     ask(&mut ts);
-    ts.advance(confirmation_manager::CONFIRMATION_TIMEOUT - 0.5);
+    ts.advance(confirmation_manager::YES_NO_TIMEOUT - 0.5);
     assert_eq!(timed_out(&ts, client), 0, "not before its time");
     ts.advance(1.0);
     assert_eq!(timed_out(&ts, client), 1);

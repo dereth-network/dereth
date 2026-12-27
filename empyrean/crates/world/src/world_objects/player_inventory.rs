@@ -5092,7 +5092,10 @@ fn give_object_to_npc(
         return;
     }
 
-    if shims::emote_manager_is_busy(w, target) {
+    // DIVERGE (V-one-answer-pays-once): someone waiting for this player's answer is as busy.
+    if shims::emote_manager_is_busy(w, target)
+        || crate::world_objects::managers::emote_manager::awaits_answer(w, target, this)
+    {
         save_failed(w, this, item.full(), WeenieError::None);
         let target_name = name(w, target);
         weenie_error_with_string(

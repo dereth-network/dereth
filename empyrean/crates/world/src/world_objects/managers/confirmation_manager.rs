@@ -43,6 +43,9 @@ impl Default for ConfirmationManager {
 /// `ConfirmationManager.confirmationTimeout`.
 pub const CONFIRMATION_TIMEOUT: f64 = 30.0;
 
+/// Not ACE's (V-one-answer-pays-once): how long retail left a yes/no question open.
+pub const YES_NO_TIMEOUT: f64 = 10.0;
+
 impl ConfirmationManager {
     // ACE: ConfirmationManager.ConfirmationManager
     /// `new ConfirmationManager(player)`: `Player` is the owning player's guid, passed to every call.
@@ -119,7 +122,14 @@ pub fn enqueue_send(
             game_event_confirmation_request(s, confirmation_type, context_id, text)
         });
         let mut timeout_confirmation = ActionChain::new();
-        timeout_confirmation.add_delay_seconds(w, CONFIRMATION_TIMEOUT);
+        timeout_confirmation.add_delay_seconds(
+            w,
+            if confirmation_type == ConfirmationType::Yes_No {
+                YES_NO_TIMEOUT
+            } else {
+                CONFIRMATION_TIMEOUT
+            },
+        );
         timeout_confirmation.add_action(Actor::Object(this), move |w: &mut World| {
             enqueue_abort(w, this, confirmation_type, context_id)
         });
@@ -162,6 +172,22 @@ pub fn enqueue_abort(
         return;
     }
 
+    // DIVERGE (V-one-answer-pays-once): as on retail, the player is told first, and an unanswered
+    // yes/no question is a no there and then. ACE waited for the client to close it.
+    if confirm_type == ConfirmationType::Yes_No {
+        player::send_message(
+            w,
+            this,
+            "You waited too long to answer the question!",
+            ChatMessageType::Broadcast,
+        );
+        send_event(w, this, |s| {
+            game_event_confirmation_done(s, confirmation_type, context_id)
+        });
+        handle_response(w, this, confirm_type, confirm_context_id, false, true);
+        return;
+    }
+
     send_event(w, this, |s| {
         game_event_confirmation_done(s, confirmation_type, context_id)
     });
@@ -174,8 +200,7 @@ pub fn enqueue_abort(
         ConfirmationType::AlterSkill
         | ConfirmationType::AlterAttribute
         | ConfirmationType::CraftInteraction
-        | ConfirmationType::Augmentation
-        | ConfirmationType::Yes_No => {
+        | ConfirmationType::Augmentation => {
             player::send_message(
                 w,
                 this,
@@ -204,7 +229,8 @@ pub fn handle_response(
 ) -> bool {
     let Some(confirm) = manager(w, this).confirmations.remove(&confirm_type) else {
         match confirm_type {
-            ConfirmationType::SwearAllegiance => {
+            // The client answers a yes/no question the server has closed.
+            ConfirmationType::SwearAllegiance | ConfirmationType::Yes_No => {
                 // do nothing.
             }
             ConfirmationType::Fellowship => {
@@ -251,10 +277,13 @@ pub fn handle_response(
             return false;
         }
 
-        log::error!(
-            "{}.ConfirmationManager.HandleResponse({confirm_type:?}, {context_id}, {response}, {timeout}) - contextId != confirm.ContextId",
-            name(w, this)
-        );
+        // A late answer to a closed yes/no question can find the next one open.
+        if confirm_type2 != ConfirmationType::Yes_No {
+            log::error!(
+                "{}.ConfirmationManager.HandleResponse({confirm_type:?}, {context_id}, {response}, {timeout}) - contextId != confirm.ContextId",
+                name(w, this)
+            );
+        }
 
         if !manager(w, this)
             .confirmations

@@ -5716,6 +5716,16 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::combat::player_combat::endurance::a_world_can_keep_drain_resistance_to_health_drains`",
     },
     Divergence {
+        id: "V-one-answer-pays-once",
+        kind: "retail",
+        headline: "While a player's yes/no question is open, whoever asks such questions is too busy \
+                   for that player's gifts and starts nothing more for them. The question closes \
+                   after 10 seconds as a no, and an answer counts though the one who asked is busy.",
+        tests: "`empyrean-testkit::all::emotes::npc_emotes::someone_waiting_for_an_answer_takes_no_gift_and_pays_once`, \
+                `empyrean-testkit::all::emotes::npc_emotes::a_yes_no_question_left_open_is_a_no_after_ten_seconds`, \
+                `empyrean-testkit::all::emotes::npc_emotes::an_answer_counts_while_the_one_who_asked_is_busy`",
+    },
+    Divergence {
         id: "V-one-time-drops",
         kind: "dereth",
         headline: "A world can limit a creature trophy to one drop per shard. The shard records \

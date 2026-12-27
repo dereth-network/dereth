@@ -2469,6 +2469,15 @@ fn execute_emote_set_arc(
         return false;
     }
 
+    // DIVERGE (V-one-answer-pays-once): nor does a player with a question open start another set with
+    // someone who asks questions. ACE started it, and a question it could not ask was answered no.
+    let forced = emote_set
+        .as_ref()
+        .is_some_and(|e| matches!(e.category, EmoteCategory::Death | EmoteCategory::Portal));
+    if !nested && !forced && target_object.is_some_and(|t| awaits_answer(w, this, t)) {
+        return false;
+    }
+
     // start action chain
     let e = em_mut(w, this);
     e.nested = e.nested.wrapping_add(1);
@@ -3363,6 +3372,32 @@ pub fn set_proxy(w: &mut World, this: ObjectGuid, world_object: ObjectGuid) {
 // ACE: EmoteManager.ClearProxy
 pub fn clear_proxy(w: &mut World, this: ObjectGuid) {
     em_mut(w, this).proxy = None;
+}
+
+/// Not ACE's (V-one-answer-pays-once): whether `player` has a yes/no question open and `this` is
+/// someone who asks such questions, so nothing more starts between them until it is answered.
+#[must_use]
+pub fn awaits_answer(w: &World, this: ObjectGuid, player: ObjectGuid) -> bool {
+    let open = w
+        .objects
+        .get(player)
+        .and_then(|o| o.player.as_ref())
+        .is_some_and(|p| {
+            p.player
+                .confirmation_manager
+                .contains(empyrean_entity::enums::ConfirmationType::Yes_No)
+        });
+    open && w
+        .objects
+        .get(this)
+        .and_then(|o| o.biota.properties_emote.as_ref())
+        .is_some_and(|sets| {
+            sets.iter().any(|set| {
+                set.properties_emote_action
+                    .iter()
+                    .any(|action| EmoteType(action.r#type.cs_cast()) == EmoteType::InqYesNo)
+            })
+        })
 }
 
 /// `target.EmoteManager.IsBusy`; an object that has left the world is not busy.

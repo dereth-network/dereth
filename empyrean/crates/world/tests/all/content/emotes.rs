@@ -1112,12 +1112,15 @@ mod activation_failures {
     #[test]
     fn a_yes_no_question_that_cannot_be_sent_runs_the_failure_set() {
         let mut h = H::new();
-        let mut ask = act(EmoteType::InqYesNo, 0.0, "Ready");
-        ask.test_string = Some("Are you ready?".to_owned());
+        let ask = |delay| {
+            let mut ask = act(EmoteType::InqYesNo, delay, "Ready");
+            ask.test_string = Some("Are you ready?".to_owned());
+            ask
+        };
         h.emotes(
             NPC,
             vec![
-                set(EmoteCategory::Use, 1.0, None, vec![ask]),
+                set(EmoteCategory::Use, 1.0, None, vec![ask(0.0), ask(1.0)]),
                 set(
                     EmoteCategory::TestFailure,
                     1.0,
@@ -1133,8 +1136,8 @@ mod activation_failures {
             "the question is asked"
         );
 
-        // the question is still open: the second one cannot be sent
-        em::on_use(&mut h.w, NPC, P1);
+        // the question is still open: the set's second one cannot be sent
+        h.run(1.1);
         assert_eq!(sent(), ["chat:Come back when you are."]);
         let e = &h.w.objects.get(NPC).unwrap().wo.world_object.emote_manager;
         assert_eq!((e.is_busy, e.nested), (false, 0), "the set finished");

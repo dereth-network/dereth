@@ -559,7 +559,9 @@ fn yes_no_process_confirmation(
         } else {
             EmoteCategory::TestFailure
         };
-        emote_manager::execute_emote_set_category(w, source, category, quest, Some(player), false);
+        // DIVERGE (V-one-answer-pays-once): nested, so the answer counts though the source is busy
+        // with another set. ACE dropped it.
+        emote_manager::execute_emote_set_category(w, source, category, quest, Some(player), true);
     }
 }
 
