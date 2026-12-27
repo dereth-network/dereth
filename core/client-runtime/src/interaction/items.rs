@@ -140,7 +140,9 @@ impl Interaction {
     ///
     /// It removes whatever shortcut is in slot `n`, creates a shortcut to the item there, and —
     /// if a different object was displaced and there is an empty slot to the right of `n` — adds
-    /// the displaced object in the first such slot, all with server notification.
+    /// the displaced object in the first such slot, all with server notification. The displaced
+    /// object is added there also when the new shortcut was refused, and slot `n` stays empty;
+    /// with every other slot taken it goes back into `n`. Returns whether the new one was made.
     ///
     /// The displacement is the reason [`Self::remove_shortcut_in_slot_num`] *returns* the id it
     /// removed rather than a bool: dropping onto an occupied slot pushes its occupant rightwards
@@ -159,13 +161,7 @@ impl Interaction {
         now: ServerTime,
     ) -> bool {
         let displaced = self.remove_shortcut_in_slot_num(slot, game, req);
-        // `remove_shortcut_in_slot_num` runs first and unconditionally, so a `create_shortcut_to_item`
-        // that then refuses leaves the destination **empty** and the displaced shortcut gone.
-        // That is the client's behaviour and it is not repaired here: the conditional
-        // below is reached only after a successful create.
-        if !self.create_shortcut_to_item(item, Some(slot), game, req, out, now) {
-            return false;
-        }
+        let created = self.create_shortcut_to_item(item, Some(slot), game, req, out, now);
         if let Some(old) = displaced.filter(|old| *old != item) {
             if let Some(k) = game
                 .player_system
@@ -174,7 +170,7 @@ impl Interaction {
                 self.add_shortcut(old, k, game, req, now);
             }
         }
-        true
+        created
     }
 
     /// Create a shortcut to `item`, as a drag or the make-shortcut key asks: `(item, slot,

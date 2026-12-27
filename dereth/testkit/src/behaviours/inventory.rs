@@ -2904,6 +2904,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "shortcut.bar.a-refused-drop-moves-the-shortcut-that-was-there-to-the-next-free-slot",
+        says: "Dropping something the client will not make a shortcut to (the shopkeeper's own \
+               goods, a thing the pack has no room for) on an occupied tile moves the occupant to \
+               the first empty slot to the right of that tile, as a drop that works does, and tells \
+               the shard where it went. With every other slot taken it goes back where it was.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SHORTCUT-REFUSED-DROP"),
+        station: "dereth-client-runtime::lib::interaction::tests::a_refused_drop_on_a_used_slot_keeps_the_shortcut_that_was_there",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "shortcut.bar.a-tile-is-redrawn-when-anything-it-draws-about-its-item-changes",
         says: "A tile on the shortcut bar is redrawn whenever anything it draws about the thing \
                in it changes -- how many there are, the mark over its picture, its name -- each \

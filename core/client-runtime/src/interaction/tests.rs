@@ -981,6 +981,77 @@ fn the_make_shortcut_key_fills_the_first_empty_slot_or_says_why_not() {
     );
 }
 
+/// A thing the client will not make a shortcut to (the shopkeeper's own, or one the pack has no
+/// room for), dropped on a used slot of the bar: the shortcut that was there goes to the next empty
+/// slot, and the server is told of its new place. With every other slot taken it stays.
+///
+/// Behaviour: shortcut.bar.a-refused-drop-moves-the-shortcut-that-was-there-to-the-next-free-slot
+#[test]
+fn a_refused_drop_on_a_used_slot_keeps_the_shortcut_that_was_there() {
+    const PLAYER: ObjectId = ObjectId(0x5000_0001);
+    const VENDOR: ObjectId = ObjectId(0x7000_0001);
+    const OLD: ObjectId = ObjectId(0x8000_0010);
+    const NEW: ObjectId = ObjectId(0x8000_0011);
+    const OTHER: ObjectId = ObjectId(0x8000_0100);
+    let last = dereth_client_model::player::SHORTCUT_SLOTS;
+    // Whose the thing dropped is, the slots taken, and where the old shortcut goes from slot 3.
+    for (owner, taken, to) in [
+        (Some(VENDOR), vec![3], 4),
+        (Some(VENDOR), vec![3, 4, 5], 6),
+        (Some(VENDOR), (3..last).collect(), 0),
+        (Some(VENDOR), (0..last).collect(), 3),
+        (None, vec![3], 4),
+    ] {
+        let case = format!("owner {owner:?}, slots taken {taken:?}");
+        let mut game = dereth_client_model::World::new();
+        game.player = Some(PLAYER);
+        game.shop.vendor_id = Some(VENDOR);
+        // A pack with no room.
+        let mut player = dereth_client_model::weenie::Weenie::new(PLAYER);
+        player.pwd.items_capacity = Some(0);
+        game.tables.weenies.insert(PLAYER, player);
+        for (id, container) in [(OLD, Some(PLAYER)), (NEW, owner)] {
+            let mut w = dereth_client_model::weenie::Weenie::new(id);
+            w.pwd.container_id = container;
+            game.tables.weenies.insert(id, w);
+        }
+        for n in &taken {
+            game.player_system
+                .add_shortcut(dereth_protocol::login::ShortCutData {
+                    index: i32::try_from(*n).unwrap(),
+                    object_id: if *n == 3 {
+                        OLD
+                    } else {
+                        ObjectId(OTHER.0 + u32::try_from(*n).unwrap())
+                    },
+                    spell_id: 0,
+                });
+        }
+
+        let mut inter = Interaction::new();
+        let drop = UiRequest::DragDrop {
+            item: NEW,
+            target: DropTarget::ShortcutSlot(3),
+        };
+        inter.queue(Vec::new(), vec![drop]);
+        inter.run_ui_requests(&mut game, false, ServerTime(1.0));
+
+        assert_eq!(game.player_system.shortcut_slot_of(NEW), None, "{case}");
+        assert_eq!(game.player_system.shortcut_slot_of(OLD), Some(to), "{case}");
+        assert!(
+            matches!(
+                inter.pending_requests(),
+                [Request::RemoveShortCut(off), Request::AddShortCut(on)]
+                    if off.index == 3
+                        && on.shortcut.object_id == OLD
+                        && usize::try_from(on.shortcut.index) == Ok(to)
+            ),
+            "{case}: {:?}",
+            inter.pending_requests()
+        );
+    }
+}
+
 /// Every `PlayerOption_*` row names the option its action spells, no action or option twice.
 #[test]
 fn the_player_option_actions_name_their_own_options() {
