@@ -568,6 +568,52 @@ fn a_step_leaves_every_piece_drawn_by_the_rooms_an_arrival_leaves_it_drawn_by() 
     }
 }
 
+/// Behaviour: rendering.lighting.lamps-as-far-away-are-taken-in-the-rooms-own-order
+///
+/// **The lamps that light a room do not depend on the way to it.** Room 0x0144 of the dungeon
+/// 0x0007 sees 78 lamps, of which 40 light it, and several stand exactly as far away as the last of
+/// them. The step from 0x0133 finds some of those rooms there already and brings in the others; the
+/// lamps taken, and their order, are those of an arrival.
+#[test]
+fn the_lamps_of_a_room_walked_into_are_those_of_an_arrival() {
+    let _gpu = crate::common::gpu_lock();
+    let store = store();
+    let decoded = dereth_world_data::env_cells::EnvCellLoader::new().load_block(&store, 0x0007);
+    let lamps = |way: &[CellId]| {
+        let mut gpu = crate::common::test_gpu(64, 48);
+        let mut scene = scene_in(&store, &mut gpu, false, way[0]);
+        let mut stream = ObjectStream::new();
+        let mut t = 1000.0;
+        for &next in way {
+            let spot = Position::new(next, Frame::new(middle(&decoded, next), Quat::IDENTITY));
+            scene
+                .character
+                .as_mut()
+                .expect("a body")
+                .set_position_simple(spot);
+            for _ in 0..FRAMES_A_STEP {
+                frame(&store, &mut gpu, &mut scene, &mut stream, &mut t);
+            }
+        }
+        let at = scene.character.as_ref().expect("a body").position().cell;
+        assert_eq!(Some(&at), way.last(), "the body stands in the last room");
+        let pool = &scene.light_pools().statics;
+        pool.iter()
+            .map(|l| {
+                let o = l.info.offset.origin;
+                (l.cell_id, [o.x.to_bits(), o.y.to_bits(), o.z.to_bits()])
+            })
+            .collect::<Vec<_>>()
+    };
+    let arrived = lamps(&[CellId(0x0007_0144)]);
+    assert_eq!(arrived.len(), 40, "the pool is full");
+    assert_eq!(
+        lamps(&[CellId(0x0007_0133), CellId(0x0007_0144)]),
+        arrived,
+        "the lamps walked to and arrived at"
+    );
+}
+
 /// Holtburg's dungeon, and the room its portal in Holtburg leads to.
 const HOLTBURG_DUNGEON: u16 = 0x01F6;
 const HOLTBURG_DUNGEON_IN: CellId = CellId(0x01F6_0289);

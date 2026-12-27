@@ -870,7 +870,7 @@ impl SceneDraw {
             if self
                 .light_cells
                 .as_ref()
-                .is_some_and(|s| !s.contains(&pos.cell.0))
+                .is_some_and(|s| !s.contains_key(&pos.cell.0))
             {
                 continue;
             }
@@ -966,32 +966,42 @@ impl SceneDraw {
         self.light_pools.clear_statics();
         self.light_cells = self.light_cells(ws, cell);
         let rank_from = self.static_light_origin(ws, cell, player);
-        let seen = |c: CellId| self.light_cells.as_ref().is_none_or(|s| s.contains(&c.0));
-        for block in self.blocks.values() {
-            for l in block
-                .cell_lights
-                .iter()
-                .filter(|l| l.is_static && seen(l.cell))
-            {
-                // The offset from the player block to the light cell, plus `frame.origin`,
-                // gives the object's frame in the player's space, which
-                // in this build is render space -- the block origin folded in.
-                let frame = Frame::new(
-                    Vec3::new(
-                        l.frame.origin.x + block.origin.0,
-                        l.frame.origin.y + block.origin.1,
-                        l.frame.origin.z,
-                    ),
-                    l.frame.rotation,
-                );
-                // A converted world's dungeon lights what stands in it by its own falloff.
-                if self.ac2.dungeon_at(l.cell.0).is_some() {
-                    self.light_pools
-                        .add_dungeon_static_from(&l.info, l.cell, &frame, rank_from);
-                } else {
-                    self.light_pools
-                        .add_static_from(&l.info, l.cell, &frame, rank_from);
-                }
+        // The lights cell by cell in the table's turns, a cell's own in their order there. Of two as
+        // far away the first taken ranks first, so where they are the last to fit in the pool the
+        // turns choose; the order the rooms came in must not.
+        let mut lights: Vec<(usize, &CellLightObj, (f32, f32))> = self
+            .blocks
+            .values()
+            .flat_map(|b| b.cell_lights.iter().map(move |l| (l, b.origin)))
+            .filter(|(l, _)| l.is_static)
+            .filter_map(|(l, origin)| {
+                let turn = match &self.light_cells {
+                    Some(table) => *table.get(&l.cell.0)?,
+                    None => l.cell.0 as usize,
+                };
+                Some((turn, l, origin))
+            })
+            .collect();
+        lights.sort_by_key(|&(turn, ..)| turn);
+        for (_, l, origin) in lights {
+            // The offset from the player block to the light cell, plus `frame.origin`,
+            // gives the object's frame in the player's space, which
+            // in this build is render space -- the block origin folded in.
+            let frame = Frame::new(
+                Vec3::new(
+                    l.frame.origin.x + origin.0,
+                    l.frame.origin.y + origin.1,
+                    l.frame.origin.z,
+                ),
+                l.frame.rotation,
+            );
+            // A converted world's dungeon lights what stands in it by its own falloff.
+            if self.ac2.dungeon_at(l.cell.0).is_some() {
+                self.light_pools
+                    .add_dungeon_static_from(&l.info, l.cell, &frame, rank_from);
+            } else {
+                self.light_pools
+                    .add_static_from(&l.info, l.cell, &frame, rank_from);
             }
         }
         // A body whose cell the land source does not hold yet sees no table: try again on
@@ -1051,7 +1061,7 @@ impl SceneDraw {
     /// The cells whose light records the light pools take: the client's visible-cell table as a
     /// change of the player's cell rebuilds it ([`visible_table`]). `None`, for every cell, when
     /// there is no body, or the land source does not hold the body's cell yet.
-    fn light_cells(&self, ws: &WorldState, cell: u32) -> Option<BTreeSet<u32>> {
+    fn light_cells(&self, ws: &WorldState, cell: u32) -> Option<BTreeMap<u32, usize>> {
         let land = ws.character.as_ref()?.land();
         let room = if dereth_physics::landdefs::is_outdoors(CellId(cell)) {
             None
@@ -1247,25 +1257,39 @@ pub(super) fn cell_light_origin(cell: u32, room: impl FnOnce() -> Option<Vec3>) 
 ///
 /// The table holds interior cells only, so a stab list entry numbered as an outdoor cell (below
 /// `0x100`, zero among them) finds nothing: the table never takes the land cell of that number.
+///
+/// Answers each cell's turn when the client goes through the table, which is a hash table
+/// emptied and filled again on each change of cell: by the remainder of the cell's number over
+/// its count of buckets, and of the cells with one remainder the last put in first. The turns
+/// follow from the player's cell alone, whatever way the player came to it.
 fn visible_table(
     cell: u32,
     room: Option<(&[CellId], bool)>,
     doorways: impl FnOnce() -> Vec<CellId>,
-) -> BTreeSet<u32> {
-    let mut cells = BTreeSet::new();
+) -> BTreeMap<u32, usize> {
+    /// The table's count of buckets.
+    const BUCKETS: u32 = 191;
+    let mut named = Vec::new();
     let sees_outside = match room {
         None => true,
         Some((stabs, seen_outside)) => {
-            cells.insert(cell);
-            cells.extend(stabs.iter().map(|c| c.0));
+            named.push(CellId(cell));
+            named.extend_from_slice(stabs);
             seen_outside
         }
     };
     if sees_outside {
-        cells.extend(doorways().into_iter().map(|c| c.0));
+        named.extend(doorways());
     }
-    cells.retain(|c| !dereth_physics::landdefs::is_outdoors(CellId(*c)));
-    cells
+    let mut taken = BTreeSet::new();
+    named.retain(|c| !dereth_physics::landdefs::is_outdoors(*c) && taken.insert(c.0));
+    named.reverse();
+    named.sort_by_key(|c| c.0 % BUCKETS);
+    named
+        .into_iter()
+        .enumerate()
+        .map(|(turn, c)| (c.0, turn))
+        .collect()
 }
 
 #[cfg(test)]
@@ -1423,18 +1447,34 @@ mod table_tests {
             vec![id(0x0102), id(0x0010)]
         });
         let rooms: BTreeSet<u32> = [id(0x0100), id(0x0101), id(0x0102)].map(|c| c.0).into();
-        assert_eq!(table, rooms);
+        assert_eq!(table.keys().copied().collect::<BTreeSet<u32>>(), rooms);
         // So of the lights standing in those cells, the room takes its neighbor's alone, as the
         // static pool takes a light only of a cell in the table.
         let lights = [id(0x0101), id(0x0005), id(0x0000), id(0x0010)];
         let taken: Vec<CellId> = lights
             .into_iter()
-            .filter(|c| table.contains(&c.0))
+            .filter(|c| table.contains_key(&c.0))
             .collect();
         assert_eq!(taken, [id(0x0101)]);
         // A player outdoors: the doorways' rooms, and no land cell.
         let outdoors = visible_table(id(0x0005).0, None, || vec![id(0x0102), id(0x0010)]);
-        assert_eq!(outdoors, BTreeSet::from([id(0x0102).0]));
+        assert_eq!(outdoors, BTreeMap::from([(id(0x0102).0, 0)]));
+    }
+
+    /// Behaviour: rendering.lighting.lamps-as-far-away-are-taken-in-the-rooms-own-order
+    #[test]
+    fn a_rooms_visible_table_is_gone_through_by_remainder_and_the_last_put_in_first() {
+        // 0x01D9_0186 is a multiple of 191; the numbers below are counted from it.
+        const MULTIPLE: u32 = 0x01D9_0186;
+        assert_eq!(MULTIPLE % 191, 0);
+        let n = |above: u32| CellId(MULTIPLE + above);
+        // The player's room first, then its list; one named twice counts where it was first.
+        let stabs = [n(192), n(0), n(3), n(383), n(192), n(191)];
+        let table = visible_table(n(1).0, Some((&stabs[..], false)), Vec::new);
+        let mut turns: Vec<(usize, u32)> = table.iter().map(|(&c, &t)| (t, c)).collect();
+        turns.sort_unstable();
+        let order: Vec<u32> = turns.iter().map(|(_, c)| c - MULTIPLE).collect();
+        assert_eq!(order, [191, 0, 383, 192, 1, 3]);
     }
 }
 
@@ -1494,10 +1534,9 @@ mod table_retail_tests {
                 lights.insert(id.0, n);
                 cells.push((id.0, cell));
             }
-            let count = |table: &BTreeSet<u32>| -> u64 {
+            let count = |table: &mut dyn Iterator<Item = u32>| -> u64 {
                 table
-                    .iter()
-                    .map(|c| lights.get(c).copied().unwrap_or(0) as u64)
+                    .map(|c| lights.get(&c).copied().unwrap_or(0) as u64)
                     .sum()
             };
             for (id, cell) in &cells {
@@ -1518,7 +1557,10 @@ mod table_retail_tests {
                 let table =
                     visible_table(*id, Some((&stabs[..], seen_outside)), || doorways.clone());
                 outdoor_entries += (all.len() - table.len()) as u64;
-                let (before, after) = (count(&all), count(&table));
+                let (before, after) = (
+                    count(&mut all.iter().copied()),
+                    count(&mut table.keys().copied()),
+                );
                 assert_eq!(before, after, "room {id:#010X}");
                 every += before;
                 interior += after;

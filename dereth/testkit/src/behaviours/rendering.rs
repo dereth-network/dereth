@@ -819,6 +819,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Gpu,
     },
     behaviour! {
+        id: "rendering.lighting.lamps-as-far-away-are-taken-in-the-rooms-own-order",
+        says: "Of two lamps as far from the player's room, the one taken first follows from that \
+               room alone: the rooms it sees are gone through by the remainder of their numbers \
+               over 191, and of those with one remainder the last on its visible list first. So \
+               where they are the last to fit among the lamps that light a room, it is lit the \
+               same whatever way the player came.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-2077-LAMP-ORDER"),
+        station: "dereth-scene::lib::world_scene::imp::lighting::table_tests::a_rooms_visible_table_is_gone_through_by_remainder_and_the_last_put_in_first",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "rendering.lighting.resident-light-pools-and-sunlight-light-the-scene",
         says: "Standing in a training academy room, the torches and lamps placed there are \
                registered as lights and gathered nearest first into the lights that shade the \

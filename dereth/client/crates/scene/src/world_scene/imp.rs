@@ -1476,9 +1476,9 @@ pub struct SceneDraw {
     /// superset of retail's rebuilds).
     static_pool_key: Option<StaticPoolKey>,
     /// The cells whose light records the two pools take, as the client's visible-cell table
-    /// holds them for the player's cell ([`Self::light_cells`]); `None` takes every cell's.
-    /// Built with the static pool.
-    light_cells: Option<BTreeSet<u32>>,
+    /// holds them for the player's cell ([`Self::light_cells`]), and each one's turn in it; `None`
+    /// takes every cell's. Built with the static pool.
+    light_cells: Option<BTreeMap<u32, usize>>,
     /// `character_parts[i]` draws `part_array.parts[i]`. Built once: nothing here
     /// swaps a part's `gfxobj_id`, because that is `ObjDesc` and comes from the server.
     character_parts: Vec<PartLevels>,
