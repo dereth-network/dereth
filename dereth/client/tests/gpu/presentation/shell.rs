@@ -579,6 +579,7 @@ fn a_window_message_reaches_the_input_manager_through_the_frame_and_fires_its_ac
 #[test]
 fn the_ui_sound_the_shell_starts_produces_samples_from_the_mixer() {
     let mut app = headless(base_config());
+    let store = std::sync::Arc::clone(&app.store);
     {
         let audio = app
             .audio_mut()
@@ -586,6 +587,12 @@ fn the_ui_sound_the_shell_starts_produces_samples_from_the_mixer() {
         // `--no-sound` in `base_config`, so there is no device and the original mixer's CRT seed
         // stays 1 — which is the client's own behaviour on a machine with no sound card.
         assert!(!audio.has_device());
+        assert_eq!(
+            audio.stats.waves_created, 0,
+            "a client with no device reads no wave"
+        );
+        // The mix is taken by hand here, so the waves are asked for.
+        audio.hold_waves(&store);
         assert!(
             audio.stats.waves_created > 0,
             "no wave was created from the UI sound table"

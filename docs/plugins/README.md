@@ -26,7 +26,9 @@ enabled again after a fault, but not disabled.
 
 While a plugin runs, the desktop client runs at least thirty frames a second, even in the
 background where its window draws about ten: the frames between run the network, the world and
-the plugins without drawing.
+the plugins without drawing. The headless client runs thirty a second too. Left to run, it steps
+ten times a second while its character stands about and no plugin acts, and sixty times while a
+plugin runs in a process of its own.
 
 To write a plugin, start with [the guide](guide/README.md): getting started in Lua and in
 WebAssembly, a plugin's lifecycle and sandbox, installing and updating, publishing, and each

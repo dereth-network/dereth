@@ -1192,7 +1192,8 @@ pub struct App<S: Shell> {
 
     /// The object identity verdicts, worked out a few milliseconds a frame from start-up when
     /// another era's files are beside the world and the scene waits for them
-    /// ([`crate::scene::SceneConfig::object_identity_budget`]). `None` otherwise.
+    /// ([`crate::scene::SceneConfig::object_identity_budget`]). `None` otherwise, and where the
+    /// presentation draws no objects ([`crate::present::Presentation::draws_objects`]).
     pub object_identity: Option<ObjectIdentityPrep>,
 
     /// Which of the game's own per-frame duties have run this frame. See [`FrameDuties`].

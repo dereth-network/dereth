@@ -438,6 +438,11 @@ pub trait Presentation: std::fmt::Debug {
     ) -> Result<crate::frame_events::RenderPrefWork, dereth_world_data::landblock::WorldError>;
     /// Set whether the world is hidden and the optional view-distance override.
     fn set_world_view_state(&mut self, hidden: bool, view_distance: Option<f32>);
+    /// Whether the presentation draws the world's objects, so that the other era's look can be
+    /// asked of it and the application works its verdicts out ([`Self::offer_object_identity`]).
+    fn draws_objects(&self) -> bool {
+        true
+    }
     /// The object identity verdicts the application worked out for its store
     /// ([`crate::object_identity::IdentityBuild`]), for the world loaded now and every one after:
     /// the other era's look is drawn with them. A presentation that draws no world drops them.
@@ -789,6 +794,9 @@ impl Presentation for NullPresentation {
     fn wait_idle(&mut self) -> Result<(), PresentError> {
         self.counts.wait_idle += 1;
         Ok(())
+    }
+    fn draws_objects(&self) -> bool {
+        false
     }
 
     fn size(&self) -> (u32, u32) {

@@ -3322,6 +3322,23 @@ impl PluginHost {
             .any(|s| s.state.status == Status::Running && s.state.active)
     }
 
+    /// Whether the plugins are held up by a client that steps slower while its character rests: an
+    /// action of theirs is queued or in flight, and the next waits for its answer, or a plugin runs
+    /// in a process of its own, whose calls are answered a frame at a time.
+    #[must_use]
+    pub fn needs_frames(&self) -> bool {
+        !self.shared.actions.is_idle() || self.serves_a_program()
+    }
+
+    /// Whether a plugin runs in a process of its own. Its calls are answered a frame at a time, so
+    /// each of its steps takes as long as a frame or more.
+    #[must_use]
+    pub fn serves_a_program(&self) -> bool {
+        self.plugins
+            .iter()
+            .any(|s| s.vm.as_ref().is_some_and(|vm| vm.wants_service()))
+    }
+
     /// Whether the host reads the message stream: a running, active plugin listens to it, or a
     /// plugin may join late and be sent the state so far, which the host keeps from the stream
     /// ([`snapshot::Snapshot`]) only while it reads it.

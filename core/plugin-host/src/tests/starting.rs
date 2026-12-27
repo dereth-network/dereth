@@ -368,6 +368,10 @@ fn a_programs_output_goes_to_its_log_and_not_the_chat() {
         h.host.set_ticked("test.sidecar", true).expect("found");
         h.frame();
         assert_eq!(status(&h, "test.sidecar"), "running");
+        assert!(
+            h.host.needs_frames() && h.host.serves_a_program(),
+            "what a program asks is found by serving it"
+        );
         let said = |h: &Harness, line: &str| h.printed_text().iter().any(|l| l.ends_with(line));
         engine.writes.borrow_mut().insert(
             "test.sidecar".into(),

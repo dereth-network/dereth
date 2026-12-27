@@ -277,11 +277,15 @@ impl<S: Shell> App<S> {
         let ddd = crate::world_overlay::patcher(&store, &cfg);
         let travel = crate::travel::Travel::new(crate::travel::StoreFiles::of(&cfg));
         // The object identity verdicts start now, whatever look is chosen, so a later switch to
-        // the other era's look is instant.
+        // the other era's look is instant. A presentation that draws no objects has no look to
+        // switch, and nothing else reads them.
         let scene_cfg = cfg.scene_config();
-        let object_identity = scene_cfg.object_identity_budget.and_then(|budget| {
-            ObjectIdentityPrep::start(&store, budget, scene_cfg.object_identity_cache)
-        });
+        let object_identity = scene_cfg
+            .object_identity_budget
+            .filter(|_| present.draws_objects())
+            .and_then(|budget| {
+                ObjectIdentityPrep::start(&store, budget, scene_cfg.object_identity_cache)
+            });
         let explore = cfg.explore.then(crate::explore::Explore::default);
         let mut app = Self {
             cfg,
@@ -542,6 +546,10 @@ impl<S: Shell> App<S> {
         self.host_state.chargen_seeds = Some((seed, audio.crt_seed()));
         if audio.has_device() {
             tracing::info!("audio device at {} Hz", audio.device_rate());
+        } else {
+            // Nothing hears this client, now or later: it holds no waves, before the first table
+            // is read.
+            audio = audio.without_waves();
         }
         // The one sound that proves the path: the UI button-press sound (0x72) out of the UI sound
         // table resolves, through entry 7

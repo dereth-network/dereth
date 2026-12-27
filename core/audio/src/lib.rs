@@ -223,6 +223,13 @@ impl AudioSystem {
         &mut self.cache
     }
 
+    /// The two generators, the row picks' and the probability rolls', for a test that compares
+    /// what two clients drew.
+    #[must_use]
+    pub fn generators(&self) -> (&Ran2, &CrtRand) {
+        (&self.rng, &self.crt)
+    }
+
     #[must_use]
     pub fn ambient(&self) -> &Ambient {
         &self.ambient

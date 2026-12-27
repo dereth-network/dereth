@@ -1068,6 +1068,36 @@ fn timers_fire_on_the_frame_clock_and_repeat_without_bursting() {
     assert_eq!(h.console("test.timer"), ["tick", "tick", "once", "tick"]);
 }
 
+/// Behaviour: none (when a client that steps slower while its character rests keeps its full pace)
+#[test]
+fn plugins_need_frames_while_an_action_of_theirs_waits_for_its_answer_and_not_for_a_timer() {
+    let acts = "task.every(60, function() end) \
+                commands.add('go', 'asks', function() act.use(9) end)";
+    let mut h = Harness::new(vec![package("test.act", acts, "")]);
+    h.login();
+    h.world.player = Some(ObjectId(0x5000_0001));
+    h.frame();
+    assert!(
+        !h.host.needs_frames(),
+        "a plugin that listens and keeps time"
+    );
+    h.frame_with(0.05, &[], &[typed("go", "")]);
+    let used = dereth_client_contract::UiRequest::Use(ObjectId(9));
+    assert!(h.requests.iter().any(|(r, _)| *r == used));
+    h.world.magic.busy_count = 1;
+    for _ in 0..3 {
+        h.frame();
+        assert!(h.host.needs_frames(), "the action's answer is awaited");
+        assert!(!h.host.serves_a_program(), "the host runs it itself");
+    }
+    h.frame_with(60.0, &[], &[]);
+    h.frame();
+    assert!(
+        !h.host.needs_frames(),
+        "given up on, with no answer in a minute"
+    );
+}
+
 #[test]
 fn the_character_store_survives_a_logout_and_a_reload() {
     let src = r#"

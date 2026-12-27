@@ -48,14 +48,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
-        id: "headless.a-run-connected-to-a-server-paces-its-frames-at-a-sixtieth-of-a-second",
-        says: "A run connected to a server runs sixty frames a second, so what the server sends \
-               is taken and answered within a sixtieth of a second rather than a thirtieth; a \
-               replay or a run with no server keeps its thirtieth-of-a-second step. A script's \
-               holds, walks, runs and settles last the same seconds at either pace.",
+        id: "headless.a-run-connected-to-a-server-runs-thirty-frames-a-second-and-ten-at-rest",
+        says: "A run connected to a server runs thirty frames a second, the step a replay or a run \
+               with no server keeps, so a script's holds, walks, runs and settles last the same \
+               seconds in each. Left to run, it drops to ten a second while its character only \
+               stands about, in whatever stance, and is back at thirty as soon as it moves, \
+               swings, casts, waits for the server or a plugin acts; and it keeps sixty while a \
+               plugin runs in a process of its own, whose calls are answered a frame at a time.",
         since: TOOLING,
         evidence: Evidence::Private("AC-EVID-HEADLESS-CONNECTED-PACE"),
-        station: "dereth-headless::lib::run::tests::a_connected_run_paces_its_frames_at_a_sixtieth_and_any_other_at_the_fixed_step",
+        station: "dereth-headless::lib::run::tests::frames_come_thirty_a_second_and_ten_while_the_character_rests",
         tier: Tier::Cpu,
     },
     behaviour! {

@@ -136,6 +136,9 @@ fn setup() -> (TempDir, App, Peer) {
     )
     .expect("the WARP application starts");
     app.start_shell().expect("the sound subsystem starts");
+    // The client has no device and holds no waves; these tests mix its sound by hand.
+    let store = std::sync::Arc::clone(&app.store);
+    app.audio_mut().expect("audio").hold_waves(&store);
     let (peer, net) = Peer::new();
     app.attach_replay_network(net)
         .expect("the socket-free endpoint attaches");

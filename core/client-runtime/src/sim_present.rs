@@ -96,6 +96,14 @@ impl SimPresentation {
         }
     }
 
+    /// Whether the window still has blocks waiting to be built; none with no world.
+    #[must_use]
+    pub fn streaming(&self) -> bool {
+        self.world
+            .as_ref()
+            .is_some_and(|w| w.residency.has_pending())
+    }
+
     /// The blocks the window holds built with their objects, ascending; none with no world.
     #[must_use]
     pub fn blocks_with_objects(&self) -> Vec<(i32, i32)> {
@@ -153,6 +161,9 @@ impl Presentation for SimPresentation {
     }
     fn wait_idle(&mut self) -> Result<(), PresentError> {
         self.device.wait_idle()
+    }
+    fn draws_objects(&self) -> bool {
+        self.device.draws_objects()
     }
 
     fn size(&self) -> (u32, u32) {

@@ -93,6 +93,9 @@ fn base_config() -> Config {
 fn app_on_character_screen() -> App {
     let mut app = App::new(base_config()).expect("required retail DATs and WARP device");
     app.start_shell().expect("the shell starts");
+    // The client has no device and holds no waves; these tests mix its sound by hand.
+    let store = std::sync::Arc::clone(&app.store);
+    app.audio_mut().expect("audio").hold_waves(&store);
     app.load_first_pixel_scene().expect("the first scene loads");
     {
         let host = app.probe_mut().host_state_mut();

@@ -105,6 +105,8 @@ pub struct Audio {
     /// character generation draws from the same stream (its random-integer helper), so the wizard
     /// has to be seeded from the same decision.
     crt_seed: u32,
+    /// Whether the waves are held to be mixed; false once [`Self::without_waves`] gave them up.
+    holds_waves: bool,
     pub stats: AudioStats,
 }
 
@@ -173,6 +175,7 @@ impl Audio {
             device_rate: 0,
             world: WorldAudio::new(),
             crt_seed,
+            holds_waves: true,
             stats: AudioStats::default(),
         };
         match (endpoint, output) {
@@ -246,6 +249,32 @@ impl Audio {
         self.stream.is_some()
     }
 
+    /// This audio with no wave read or decoded from now on: for a client nothing hears.
+    ///
+    /// Everything else goes on as it would with them: the sound tables are read, every row pick
+    /// and probability roll draws what it draws, and only the voices are missing. A device comes
+    /// up with the audio or not at all ([`Self::with_output`]), so a client that has none when it
+    /// starts has none later; one that is to be heard after all asks for its waves
+    /// ([`Self::hold_waves`]).
+    #[must_use]
+    pub fn without_waves(mut self) -> Self {
+        self.holds_waves = false;
+        self
+    }
+
+    /// Hold the waves from now on: those of every sound table read so far now, and any other as
+    /// it is asked for. For a client whose mix is heard after it started without
+    /// ([`Self::without_waves`]), or is taken by hand ([`Self::mix`]).
+    pub fn hold_waves(&mut self, store: &dereth_dat::RetailDatStore) {
+        if std::mem::replace(&mut self.holds_waves, true) {
+            return;
+        }
+        let tables: Vec<DataId> = self.assets.tables.keys().copied().collect();
+        for table in tables {
+            self.create_table_waves(store, table);
+        }
+    }
+
     /// The loudest sample this client has actually submitted to the endpoint, 0.0 when silent.
     ///
     /// See [`AudioStats::peak_output`] for why this and not `sounds_started` is the number that
@@ -269,7 +298,12 @@ impl Audio {
     ///
     /// A decode failure is **not** an error to the caller, because the client's is not: the
     /// `SoundBufRef` is created either way and `Play` is silent. It is counted.
+    ///
+    /// Nothing is read for a client that holds no waves ([`Self::without_waves`]).
     pub fn create_sound(&mut self, store: &dereth_dat::RetailDatStore, id: DataId) {
+        if !self.holds_waves {
+            return;
+        }
         if self.assets.load_wave(store, id).is_err() {
             self.stats.wave_decode_failures += 1;
             return;
@@ -814,6 +848,20 @@ impl Audio {
         self.assets.wave_loaded(id)
     }
 
+    /// Create a hook's wave unless it is resident; whether there is one to play. A client that
+    /// holds no waves only asks whether the files have it, so a hook is let by, and rolls its
+    /// probability, just when it would with the wave held.
+    fn ready_wave(&mut self, store: &dereth_dat::RetailDatStore, id: DataId) -> bool {
+        if !self.holds_waves {
+            // As a wave: a number no wave has may be a landblock's.
+            return matches!(store.resolve(id), Some((dereth_dat::DbType::Wave, _)));
+        }
+        if !self.has_wave(id) {
+            self.create_sound(store, id);
+        }
+        self.has_wave(id)
+    }
+
     /// The asset seam, mutably, so the region's ambient descriptors can be installed.
     pub fn assets_mut(&mut self) -> &mut DatAudioAssets {
         &mut self.assets
@@ -830,7 +878,8 @@ impl Audio {
     /// The client keeps every decoded sample resident for the session, roughly 50 MB of PCM decoded
     /// once, and row selection is a `ran2` draw that cannot be
     /// pre-resolved without consuming it — so a table's rows are created up front rather than on
-    /// demand. **When** the decode happens is the only difference; what plays is unchanged.
+    /// demand. **When** the decode happens is the only difference; what plays is unchanged. A client
+    /// that holds no waves ([`Self::without_waves`]) creates none.
     pub fn create_table_waves(&mut self, store: &dereth_dat::RetailDatStore, table: DataId) -> u64 {
         let Some(t) = self.assets.table(table) else {
             return 0;
@@ -1064,40 +1113,7 @@ impl WorldAudio {
         // 3. The animation and physics-script hooks. They ran
         //    inside this frame's `update`, so the queue holds exactly this frame's.
         for t in world.take_sound_events() {
-            self.stats.triggers += 1;
-            // Retail's animation loading creates the hook's sound as it loads,
-            // so by the time the hook fires the wave is resident. The asset seam does not
-            // expose that moment, so the create happens here instead — the first firing of a given
-            // hook is the one that pays for the decode, and nothing else changes.
-            match t {
-                SoundTrigger::Wave { id, .. } => {
-                    if !audio.has_wave(id) {
-                        audio.create_sound(store, id);
-                        if !audio.has_wave(id) {
-                            tracing::debug!("hook sound: wave {id:?} will not load");
-                            self.stats.trigger_misses += 1;
-                            continue;
-                        }
-                    }
-                }
-                // `TableAtVolume` cannot reach this loop — `WorldScene` raises hooks only, and
-                // the server's events took `server_sound_events` above — but it wants the same
-                // residency, so it shares the arm rather than being a `todo!()` that is one
-                // refactor away from a panic.
-                SoundTrigger::Table { table, .. } | SoundTrigger::TableAtVolume { table, .. } => {
-                    if audio.assets().table(table).is_none() {
-                        if audio.load_sound_table(store, table) {
-                            audio.create_table_waves(store, table);
-                        } else {
-                            tracing::debug!("hook sound: sound table {table:?} will not load");
-                            self.stats.trigger_misses += 1;
-                            continue;
-                        }
-                    }
-                }
-            }
-            tracing::trace!("hook sound {t:?}");
-            audio.play_trigger(t);
+            self.hook_sound(audio, store, t);
         }
 
         // 4 and 5. The rescan and the ambient use time.
@@ -1135,6 +1151,47 @@ impl WorldAudio {
                 self.stats.position_scans
             );
         }
+    }
+
+    /// Step 3 of [`Self::use_time`] for one animation or physics-script hook: its wave or its table
+    /// made resident, and the sound played.
+    fn hook_sound(
+        &mut self,
+        audio: &mut Audio,
+        store: &dereth_dat::RetailDatStore,
+        t: SoundTrigger,
+    ) {
+        self.stats.triggers += 1;
+        // Retail's animation loading creates the hook's sound as it loads,
+        // so by the time the hook fires the wave is resident. The asset seam does not
+        // expose that moment, so the create happens here instead — the first firing of a given
+        // hook is the one that pays for the decode, and nothing else changes.
+        match t {
+            SoundTrigger::Wave { id, .. } => {
+                if !audio.ready_wave(store, id) {
+                    tracing::debug!("hook sound: wave {id:?} will not load");
+                    self.stats.trigger_misses += 1;
+                    return;
+                }
+            }
+            // `TableAtVolume` cannot reach this loop — `WorldScene` raises hooks only, and
+            // the server's events took `server_sound_events` above — but it wants the same
+            // residency, so it shares the arm rather than being a `todo!()` that is one
+            // refactor away from a panic.
+            SoundTrigger::Table { table, .. } | SoundTrigger::TableAtVolume { table, .. } => {
+                if audio.assets().table(table).is_none() {
+                    if audio.load_sound_table(store, table) {
+                        audio.create_table_waves(store, table);
+                    } else {
+                        tracing::debug!("hook sound: sound table {table:?} will not load");
+                        self.stats.trigger_misses += 1;
+                        return;
+                    }
+                }
+            }
+        }
+        tracing::trace!("hook sound {t:?}");
+        audio.play_trigger(t);
     }
 
     /// **Handle server-directed object sounds.**
@@ -1841,5 +1898,114 @@ mod tests {
             next_due(&audio).is_some_and(|due| due >= t),
             "unblocked, every sound that came due is back on the queue from now"
         );
+    }
+
+    /// What `audio`'s two generators have come to.
+    fn generators(audio: &Audio) -> String {
+        format!(
+            "{:?}",
+            audio.system.lock().expect("the system").generators()
+        )
+    }
+
+    /// A client that holds no waves plays the same hooks and server sounds as one that holds
+    /// them, through every type of twelve of the retail sound tables, each table's own waves at
+    /// even odds, a wave and a table the files lack: the tables read, the sounds started, the
+    /// misses and both generators are the same after each, and only the waves are missing. Asked
+    /// to hold them after all, it has every wave of those tables.
+    /// Behaviour: none (what a client nothing hears leaves out)
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_client_that_holds_no_waves_plays_and_draws_as_one_that_does() {
+        use dereth_primitives::{AssetSource as _, DataType, Vec3};
+        let store = dereth_dat::testing::open_store_or_fail();
+        let new = || Audio::with_output(Prefs::default(), 1, None);
+        let (mut held, mut none) = (new(), new().without_waves());
+        let (mut held_world, mut none_world) = (WorldAudio::new(), WorldAudio::new());
+        let at = Vec3::new(1.0, 2.0, 0.0);
+        let mut heard = |held: &mut Audio, none: &mut Audio, t: SoundTrigger| {
+            held_world.hook_sound(held, &store, t);
+            none_world.hook_sound(none, &store, t);
+            assert_eq!(generators(held), generators(none), "after {t:?}");
+            assert_eq!(held_world.stats, none_world.stats, "after {t:?}");
+            assert_eq!(held.stats.sounds_started, none.stats.sounds_started);
+        };
+        let at_even_odds = |id| SoundTrigger::Wave {
+            id,
+            at,
+            volume: 0.5,
+            priority: 0.5,
+            probability: 0.5,
+        };
+        let tables: Vec<DataId> = store.iter_type(DataType::SoundTable).take(12).collect();
+        assert_eq!(tables.len(), 12);
+        let before = generators(&none);
+        for &table in &tables {
+            for stype in 0..0x100 {
+                heard(
+                    &mut held,
+                    &mut none,
+                    SoundTrigger::Table { table, stype, at },
+                );
+            }
+            let rows: Vec<DataId> = held.assets.tables[&table]
+                .nodes
+                .iter()
+                .flat_map(|n| n.data.iter().map(|e| e.sound_id))
+                .collect();
+            for id in rows {
+                heard(&mut held, &mut none, at_even_odds(id));
+            }
+        }
+        assert_ne!(generators(&none), before, "the sounds drew nothing");
+        for t in [
+            at_even_odds(DataId(0x0A00_FFFF)),
+            SoundTrigger::Table {
+                table: DataId(0x2000_FFFF),
+                stype: 1,
+                at,
+            },
+        ] {
+            heard(&mut held, &mut none, t);
+        }
+        assert_eq!(none.assets.tables, held.assets.tables);
+        assert_eq!(none.stats.tables_loaded, held.stats.tables_loaded);
+        assert!(held.stats.waves_created > 0 && !held.assets.waves.is_empty());
+        assert_eq!(none.stats.waves_created, 0);
+        assert!(none.assets.waves.is_empty(), "a wave's record is held");
+        assert!(
+            none.system.lock().expect("the system").cache().is_empty(),
+            "a decoded wave is held"
+        );
+
+        none.hold_waves(&store);
+        assert!(none.assets.waves.keys().eq(held.assets.waves.keys()));
+        assert_eq!(
+            none.system.lock().expect("the system").cache().len(),
+            held.system.lock().expect("the system").cache().len()
+        );
+    }
+
+    /// A client that holds no waves takes a hook's wave as there when the files have it; every
+    /// wave the files have loads, so that is the same as loading it.
+    /// Behaviour: none (what a client nothing hears leaves out)
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn every_wave_the_files_have_loads() {
+        use dereth_primitives::{AssetSource as _, DataType};
+        let store = dereth_dat::testing::open_store_or_fail();
+        let mut waves = 0;
+        for id in store.iter_type(DataType::Wave) {
+            let loaded = DatAudioAssets::default().load_wave(&store, id);
+            assert!(loaded.is_ok(), "{id:?}: {loaded:?}");
+            waves += 1;
+        }
+        assert!(waves > 500, "{waves} waves");
     }
 }

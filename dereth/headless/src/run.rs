@@ -226,59 +226,51 @@ pub fn settings_preferences(dir: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
 /// server holds a session a client left without logging off) names that: the server logs that
 /// session off as it refuses, and the next logon gets in.
 /// How long frame `i` of a paced run still has to wait, `elapsed` after the run began: frame `i`
-/// is due `i` paces in. `None` when it is already due.
-fn frame_wait(i: u64, pace: f64, elapsed: std::time::Duration) -> Option<std::time::Duration> {
+/// is due `i` steps in. `None` when it is already due.
+fn frame_wait(i: u64, elapsed: std::time::Duration) -> Option<std::time::Duration> {
     #[allow(clippy::cast_precision_loss)]
-    let due = std::time::Duration::from_secs_f64(i as f64 * pace);
+    let due = std::time::Duration::from_secs_f64(i as f64 * HEADLESS_STEP);
     due.checked_sub(elapsed).filter(|w| !w.is_zero())
 }
 
-/// How far apart a connected run's frames come: a sixtieth of a second. Its clock is the system's
-/// ([`platform`]), so the pace changes only how soon the client takes what the server sent and
-/// answers it, not how fast its world runs.
-const CONNECTED_PACE: f64 = 1.0 / 60.0;
+/// How many frames `secs` takes, the last one counted whole.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn frames_in(secs: f64) -> u64 {
+    (secs / HEADLESS_STEP).ceil().max(0.0) as u64
+}
 
-/// How far apart a run's frames come, in seconds. A connected run comes at [`CONNECTED_PACE`];
-/// any other steps the fixed clock's [`HEADLESS_STEP`] each frame, as it always has.
-const fn pace(connected: bool) -> f64 {
-    if connected {
-        CONNECTED_PACE
+/// How far apart paced frames come, in seconds: [`HEADLESS_STEP`], and a tenth of a second while
+/// the character of a connected `run forever` rests ([`Run::rests`]). A connected run's clock is
+/// the system's ([`platform`]), so the pace changes only how soon the client takes what the server
+/// sent and answers it, not how fast its world runs. A tenth is soon enough for a character that
+/// stands about; one that casts or fights would wait a frame or two longer between its actions.
+///
+/// While `run forever` has a plugin in a process of its own (`program`), a sixtieth: its calls are
+/// answered a frame at a time and one action takes several, so each cast would come a tenth of a
+/// second later at thirty.
+const fn pace(resting: bool, program: bool) -> f64 {
+    if resting {
+        0.1
+    } else if program {
+        1.0 / 60.0
     } else {
         HEADLESS_STEP
     }
 }
 
-/// How many frames `secs` takes at `pace`, the last one counted whole.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn frames_in(secs: f64, pace: f64) -> u64 {
-    (secs / pace).ceil().max(0.0) as u64
-}
-
 /// Whether a body has settled, a frame at a time: out of portal space, shown, and in one cell at
-/// one place (within [`Settler::STILL`] meters) for [`Settler::STILL_SECS`] running.
-#[derive(Debug)]
+/// one place (within [`Settler::STILL`] meters) for [`Settler::STILL_FRAMES`] frames running.
+#[derive(Debug, Default)]
 struct Settler {
     last: Option<(u32, dereth_client_sdk::primitives::Vec3)>,
     still: u32,
-    /// How many frames running make [`Settler::STILL_SECS`] at the run's pace.
-    still_frames: u32,
 }
 
 impl Settler {
     /// How far a settled body may drift between frames, meters.
     const STILL: f32 = 0.01;
-    /// How long it must stand still, seconds.
-    const STILL_SECS: f64 = 1.5;
-
-    /// A settler for frames `pace` seconds apart.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn new(pace: f64) -> Self {
-        Self {
-            last: None,
-            still: 0,
-            still_frames: (Self::STILL_SECS / pace).round().max(1.0) as u32,
-        }
-    }
+    /// How many frames running it must stand still: a second and a half at the headless step.
+    const STILL_FRAMES: u32 = 45;
 
     /// This frame's body (its cell and origin, `None` when there is none) and whether it is
     /// hidden or in portal space; whether it has settled.
@@ -300,7 +292,7 @@ impl Settler {
             return false;
         }
         self.still += 1;
-        self.still >= self.still_frames
+        self.still >= Self::STILL_FRAMES
     }
 }
 
@@ -390,8 +382,6 @@ pub(crate) struct Run<'a> {
     recording_drives: bool,
     /// When the next own position is echoed ([`Options::echo_own_position`]), on the app clock.
     echo_due: f64,
-    /// How far apart its paced frames come, seconds ([`pace`]).
-    pace: f64,
     /// A `quit` ended the script.
     pub(crate) quit: bool,
     /// An `enter` took a character into the world.
@@ -520,7 +510,6 @@ impl<'a> Run<'a> {
             paced: false,
             recording_drives: false,
             echo_due: 0.0,
-            pace: pace(opts.connect.is_some()),
             quit: false,
             entered: false,
             attach: None,
@@ -970,28 +959,12 @@ impl<'a> Run<'a> {
 
     /// Begin, `secs` of frames, end, one more frame; answers how many frames ran.
     fn hold_frames(&mut self, action: ActionId, secs: f64) -> Result<u64, RunError> {
-        let frames = self.frames_of(secs);
+        let frames = frames_in(secs);
         self.app.inject_action(Action::begin(action));
         self.frames_for(frames, hold_is_paced(self.opts.connect.is_some()))?;
         self.app.inject_action(Action::end(action));
         self.frame()?;
         Ok(frames + 1)
-    }
-
-    /// How many of this run's frames `secs` takes, at its pace ([`frames_in`]).
-    fn frames_of(&self, secs: f64) -> u64 {
-        frames_in(secs, self.pace)
-    }
-
-    /// How long this run's frame `i` still has to wait, `elapsed` after its frames began
-    /// ([`frame_wait`]).
-    fn frame_wait(&self, i: u64, elapsed: std::time::Duration) -> Option<std::time::Duration> {
-        frame_wait(i, self.pace, elapsed)
-    }
-
-    /// A settler for this run's frames ([`Settler::new`]).
-    fn settler(&self) -> Settler {
-        Settler::new(self.pace)
     }
 
     /// `frames` frames: as fast as they run, or each at its moment on the wall clock
@@ -1001,7 +974,7 @@ impl<'a> Run<'a> {
         self.paced = paced;
         for i in 0..frames {
             if paced {
-                if let Some(wait) = self.frame_wait(i, start.elapsed()) {
+                if let Some(wait) = frame_wait(i, start.elapsed()) {
                     std::thread::sleep(wait);
                 }
             }
@@ -1017,7 +990,7 @@ impl<'a> Run<'a> {
     /// `secs` of frames at the wall clock's pace, as a connection to a server needs: each frame
     /// waits for its moment.
     fn run_for(&mut self, secs: f64) -> Result<(), RunError> {
-        let frames = self.frames_of(secs);
+        let frames = frames_in(secs);
         self.frames_for(frames, true)?;
         let state = self.app.network_mut().map(|n| n.session_state());
         self.state = state;
@@ -1098,15 +1071,24 @@ impl<'a> Run<'a> {
     /// connection is lost (an error, so a daemon connects again). Each chat line the client
     /// takes is logged (target `chat`) and then let go, as a chat window would take it, so a
     /// client that runs for days does not keep every line.
+    ///
+    /// Over a connection the frames come further apart while the character rests ([`pace`],
+    /// [`Self::rests`]), until the first frame that finds it about something, and closer together
+    /// while a plugin runs in a process of its own.
     pub(crate) fn run_forever(&mut self) -> Result<(), RunError> {
         let mut last = std::time::Instant::now();
+        let mut settler = Settler::default();
+        let (mut resting, mut program) = (false, false);
         let started = self.frames;
         self.chat_seen = 0;
         loop {
             if self.opts.stop.load(Ordering::Relaxed) {
                 break;
             }
-            self.paced_frame(&mut last)?;
+            self.frame_after(pace(resting, program), &mut last)?;
+            resting = self.opts.connect.is_some() && self.rests(&mut settler);
+            program = self.opts.connect.is_some()
+                && self.existing_host().is_some_and(|h| h.serves_a_program());
             for (_, m) in std::mem::take(&mut self.app.hud.pending_chat) {
                 let line = format!("{}{}", m.prefix.clone().unwrap_or_default(), m.body);
                 tracing::info!(target: "chat", "{}", line.trim_end().replace('\n', " / "));
@@ -1122,9 +1104,80 @@ impl<'a> Run<'a> {
         self.line(format!("run forever stopped frames={frames}"))
     }
 
-    /// One frame at the wall clock's pace: it waits until the run's pace after the last.
+    /// Whether the character only stands about, so that frames further apart lose nothing: in the
+    /// world and out of portal space, the land round it built, its body on the ground with no
+    /// motion under way or waiting, no answer of the server's awaited, no journey or plan of one
+    /// asked for, and no plugin acting ([`PluginHost::needs_frames`]). A fighting stance alone is
+    /// nothing under way: a character that buffs others waits in one for the next to ask.
+    fn stands_about(&mut self) -> bool {
+        if self
+            .app
+            .network_mut()
+            .is_some_and(|n| n.session_state() != SessionState::Playable)
+        {
+            return false;
+        }
+        if self.existing_host().is_some_and(|h| h.needs_frames()) {
+            return false;
+        }
+        let app = &self.app;
+        let world = &app.objects().world;
+        if app.pending_scene.is_some()
+            || app.teleport.arrival_pending()
+            || app.teleport.world_hidden()
+            || app.teleport.log_off_pending()
+            || app.travel.wanted()
+            || world.magic.busy_count != 0
+        {
+            return false;
+        }
+        let building = app
+            .presentation()
+            .as_any()
+            .downcast_ref::<SimPresentation>()
+            .is_some_and(SimPresentation::streaming);
+        !building
+            && app.world.as_ref().is_none_or(|w| {
+                !w.blocking_for_cells
+                    && w.character.as_ref().is_some_and(|c| {
+                        let d = c.driver();
+                        d.movement.interp.is_standing_still(&d.env)
+                            && !d.movement.motions_pending()
+                            && !d.movement.is_moving_to()
+                    })
+            })
+    }
+
+    /// Whether the character has stood about ([`Self::stands_about`]) in one place for
+    /// [`Settler::STILL_FRAMES`], a frame at a time. A run that builds no world has no body to wait
+    /// for.
+    fn rests(&mut self, settler: &mut Settler) -> bool {
+        let busy = !self.stands_about();
+        let (body, hidden) = match self.body_place() {
+            None if !self.opts.world => (Some((0, Default::default())), false),
+            place => (place.map(|p| p.0), place.is_none_or(|p| p.1)),
+        };
+        settler.step(body, hidden || busy)
+    }
+
+    /// The body's cell and origin, and whether it is hidden; `None` with no body.
+    fn body_place(&self) -> Option<((u32, dereth_client_sdk::primitives::Vec3), bool)> {
+        self.app.world.as_ref().and_then(|w| {
+            w.character.as_ref().map(|c| {
+                let p = c.position();
+                ((p.cell.0, p.frame.origin), w.character_state.is_hidden())
+            })
+        })
+    }
+
+    /// One frame at the wall clock's pace: it waits until [`HEADLESS_STEP`] after the last.
     fn paced_frame(&mut self, last: &mut std::time::Instant) -> Result<(), RunError> {
-        let due = *last + std::time::Duration::from_secs_f64(self.pace);
+        self.frame_after(HEADLESS_STEP, last)
+    }
+
+    /// One frame at the wall clock's pace, `gap` seconds after the last.
+    fn frame_after(&mut self, gap: f64, last: &mut std::time::Instant) -> Result<(), RunError> {
+        let due = *last + std::time::Duration::from_secs_f64(gap);
         if let Some(wait) = due.checked_duration_since(std::time::Instant::now()) {
             std::thread::sleep(wait);
         }
@@ -1600,19 +1653,15 @@ impl<'a> Run<'a> {
     }
 
     /// `settle <cap>`: frames until the body has come out of portal space, is shown, and has
-    /// stood still for [`Settler::STILL_SECS`], or `cap` seconds have gone; then where it
+    /// stood still for [`Settler::STILL_FRAMES`], or `cap` seconds have gone; then where it
     /// stands, as `position` says it, with whether it settled and after how long.
     fn settle(&mut self, cap: f64) -> Result<(), RunError> {
         let start = std::time::Instant::now();
-        let mut settler = self.settler();
+        let mut settler = Settler::default();
         let settled = self.paced_until(cap, |run| {
-            let body = run.app.world.as_ref().and_then(|w| {
-                w.character
-                    .as_ref()
-                    .map(|c| (c.position(), w.character_state.is_hidden()))
-            });
-            let hidden = run.app.teleport.world_hidden() || body.as_ref().is_none_or(|b| b.1);
-            settler.step(body.map(|(p, _)| (p.cell.0, p.frame.origin)), hidden)
+            let place = run.body_place();
+            let hidden = run.app.teleport.world_hidden() || place.is_none_or(|p| p.1);
+            settler.step(place.map(|p| p.0), hidden)
         })?;
         let secs = start.elapsed().as_secs_f64();
         self.line(format!("settle settled={settled} secs={secs:.1}"))?;
@@ -2374,10 +2423,10 @@ fn soldier(
 mod tests {
     use super::{
         caster, ended_why, frame_wait, frames_in, hold_is_paced, may_enter, new_character, offered,
-        pace, platform, settings_preferences, soldier, with_free_skills, Options, Run, RunError,
-        Settler, CONNECTED_PACE, HEADLESS_STEP,
+        pace, platform, settings_preferences, soldier, with_free_skills, Action, Options, Run,
+        RunError, Settler, HEADLESS_STEP,
     };
-    use crate::script::Role;
+    use crate::script::{Direction, Role};
     use dereth_client_sdk::net::client_session::DisconnectReason;
 
     use dereth_client_sdk::assets::tables::{
@@ -2465,7 +2514,7 @@ mod tests {
     fn a_body_settles_once_shown_and_still_and_not_while_hidden_falling_or_gone() {
         use dereth_client_sdk::primitives::Vec3;
         let at = |z: f32| Some((0x5A7F_002A, Vec3::new(135.0, 35.0, z)));
-        let mut s = Settler::new(HEADLESS_STEP);
+        let mut s = Settler::default();
         // In portal space, however still: not settled.
         for _ in 0..100 {
             assert!(!s.step(at(34.5), true));
@@ -2483,30 +2532,11 @@ mod tests {
         assert_eq!(frames, 45, "a second and a half at the fixed step");
         // Gone from the world, or moved to another cell: not settled.
         assert!(!s.step(None, false));
-        let mut s = Settler::new(HEADLESS_STEP);
+        let mut s = Settler::default();
         for _ in 0..45 {
             s.step(at(32.3), false);
         }
         assert!(!s.step(Some((0x5A7F_0109, Vec3::new(135.0, 35.0, 32.3))), false));
-    }
-
-    /// Behaviour: none (when this client's scripted `settle` returns is the script's own contract)
-    #[test]
-    fn a_body_must_stand_still_a_second_and_a_half_at_either_pace() {
-        use dereth_client_sdk::primitives::Vec3;
-        for pace in [HEADLESS_STEP, CONNECTED_PACE] {
-            let mut s = Settler::new(pace);
-            let mut frames = 0_u32;
-            while !s.step(Some((0x5A7F_002A, Vec3::new(135.0, 35.0, 32.3))), false) {
-                frames += 1;
-                assert!(frames <= 1_000, "never settled at {pace}");
-            }
-            let secs = f64::from(frames) * pace;
-            assert!(
-                (secs - Settler::STILL_SECS).abs() < 1e-9,
-                "{frames} frames at {pace}: {secs} s"
-            );
-        }
     }
 
     /// Behaviour: none (when this client's scripted `enter` goes in is the script's own contract)
@@ -2800,60 +2830,109 @@ mod tests {
         );
     }
 
-    /// Behaviour: headless.a-run-connected-to-a-server-paces-its-frames-at-a-sixtieth-of-a-second
+    /// Behaviour: headless.a-run-connected-to-a-server-runs-thirty-frames-a-second-and-ten-at-rest
     #[test]
-    fn a_connected_run_paces_its_frames_at_a_sixtieth_and_any_other_at_the_fixed_step() {
-        assert_eq!(pace(true), 1.0 / 60.0, "connected: sixty frames a second");
-        // Unconnected, the pace is the fixed clock's own step, exactly a thirtieth of a second.
-        assert_eq!(pace(false), 1.0 / 30.0);
-        assert_eq!(pace(false), HEADLESS_STEP);
+    fn frames_come_thirty_a_second_and_ten_while_the_character_rests() {
+        assert_eq!(pace(false, false), 1.0 / 30.0);
+        assert_eq!(pace(true, false), 0.1);
+        assert_eq!(pace(false, true), 1.0 / 60.0, "a plugin that is a program");
         assert_eq!(
             platform(false, 64, 64).clock.fixed_step(),
-            Some(pace(false)),
+            Some(pace(false, false)),
             "an unconnected run's frames are its clock's steps"
         );
     }
 
-    /// Behaviour: headless.a-run-connected-to-a-server-paces-its-frames-at-a-sixtieth-of-a-second
-    /// A run built to connect (its socket bound, no frame run, so nothing goes to the address)
-    /// settles and holds at a sixtieth of a second; one built with no server at the fixed step.
+    /// Behaviour: headless.a-run-connected-to-a-server-runs-thirty-frames-a-second-and-ten-at-rest
+    /// A character logged in rests once it has stood a second and a half. It is about
+    /// something the frame after it begins to walk or turn, for as long as it does and until it
+    /// has stood again as long; and while it waits for the server's answer, has a journey asked
+    /// for, or a plugin of its acts. It rests in a fighting stance as at peace.
     #[test]
     #[cfg_attr(
         not(feature = "retail-dats"),
         ignore = "reads the retail dats: --features retail-dats"
     )]
-    fn a_connected_runs_settle_and_holds_count_its_pace_and_any_other_runs_the_fixed_step() {
-        for (connect, still, pace) in [
-            (Some("127.0.0.1:9".to_owned()), 90, CONNECTED_PACE),
-            (None, 45, HEADLESS_STEP),
-        ] {
-            let opts = Options {
-                dat_dir: dereth_client_sdk::dat::testing::dat_dir(),
-                connect: connect.clone(),
-                ..Options::default()
-            };
-            let mut out: Vec<u8> = Vec::new();
-            let run = Run::new(&opts, &mut out).expect("a run builds without a server");
-            assert_eq!(run.settler().still_frames, still, "{connect:?}");
-            for secs in [0.3, 1.0, 2.5] {
-                let frames = run.frames_of(secs);
-                #[allow(clippy::cast_precision_loss)]
-                let lasts = frames as f64 * pace;
-                assert!(
-                    (lasts - secs).abs() < 1e-9,
-                    "{connect:?}: {secs} s is {frames} frames"
-                );
-                let due = run
-                    .frame_wait(frames, std::time::Duration::ZERO)
-                    .expect("due later");
-                assert!(
-                    (due.as_secs_f64() - secs).abs() < 1e-9,
-                    "{connect:?}: due {due:?}"
-                );
-            }
-            let summary = run.finish();
-            assert_eq!(summary.frames, 0, "no frame ran");
+    fn a_character_rests_while_it_only_stands_about_and_not_while_it_is_about_anything() {
+        use dereth_client_sdk::model::combat::CombatMode;
+        let dir = std::env::temp_dir().join(format!("dereth-rests-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a temporary folder");
+        std::fs::write(
+            dir.join("plugin.toml"),
+            "id = \"test.asks\"\nname = \"Asks\"\nversion = \"0.1.0\"\napi = \"0.15\"\n\n\
+             [permissions]\n\"act.interactive\" = \"Uses a thing when the test asks.\"\n",
+        )
+        .expect("the manifest");
+        std::fs::write(
+            dir.join("main.lua"),
+            "task.every(60, function() end)\n\
+             commands.add('ask', 'uses a thing', function() act.use(9) end)\n",
+        )
+        .expect("the plugin");
+        let opts = Options {
+            dat_dir: dereth_client_sdk::dat::testing::dat_dir(),
+            world: true,
+            plugins: vec![dir.clone()],
+            ..Options::default()
+        };
+        let mut out: Vec<u8> = Vec::new();
+        let mut run = Run::new(&opts, &mut out).expect("a run builds without a server");
+        run.login("first-login-walk-jump", Some("+Aldis"))
+            .expect("the recorded login");
+        run.replay(Some(9.0)).expect("the recording");
+        let mut settler = Settler::default();
+        // One frame, and whether the character rests after it.
+        let mut frame = |run: &mut Run<'_>| {
+            run.frame().expect("a frame");
+            run.rests(&mut settler)
+        };
+        // How many frames it takes to rest, from now.
+        let until_rest = |run: &mut Run<'_>, frame: &mut dyn FnMut(&mut Run<'_>) -> bool| {
+            (1..5_000)
+                .find(|_| frame(run))
+                .expect("the character never rests")
+        };
+        let first = until_rest(&mut run, &mut frame);
+        assert!(first >= Settler::STILL_FRAMES, "{first} frames");
+        assert!((0..30).all(|_| frame(&mut run)), "it goes on resting");
+
+        for direction in [Direction::Forward, Direction::Left] {
+            run.app.inject_action(Action::begin(direction.action()));
+            assert!(!frame(&mut run), "{direction:?}: from its first frame");
+            assert!(!(0..30).any(|_| frame(&mut run)), "{direction:?}");
+            run.app.inject_action(Action::end(direction.action()));
+            let after = until_rest(&mut run, &mut frame);
+            assert!(
+                after >= Settler::STILL_FRAMES,
+                "{direction:?}: {after} frames"
+            );
         }
+
+        let peace = run.app.objects.world.combat.combat_mode;
+        run.app.objects.world.combat.combat_mode = CombatMode::Magic;
+        assert!((0..30).all(|_| frame(&mut run)), "in a fighting stance");
+        run.app.objects.world.combat.combat_mode = peace;
+
+        run.app.objects.world.magic.busy_count = 1;
+        assert!(!frame(&mut run), "an answer awaited");
+        run.app.objects.world.magic.busy_count = 0;
+        until_rest(&mut run, &mut frame);
+
+        // A plugin's action waits for its answer, with nothing else about it busy.
+        run.say("/ask").expect("the plugin's command");
+        run.app.objects.world.magic.busy_count = 0;
+        assert!(!frame(&mut run), "a plugin acts");
+        run.app.objects.world.magic.busy_count = 0;
+        assert!(!run.stands_about(), "a plugin's action still waits");
+        run.plugin_host().request_unload("test.asks");
+        until_rest(&mut run, &mut frame);
+
+        run.app
+            .travel
+            .request(dereth_client_sdk::runtime::travel::TravelRequest::LearnRecalls { id: 1 });
+        assert!(!run.stands_about(), "a journey asked for");
+        drop(run);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Behaviour: presentation.other-worlds.one-is-told-by-its-id-its-player-flag-and-its-address-together
@@ -2942,53 +3021,27 @@ mod tests {
             !hold_is_paced(false),
             "offline, a hold runs as fast as it can"
         );
-        // Frame 30 is due one second in at the fixed step: 0.2 s in, it waits the other 0.8 s.
-        let wait = frame_wait(30, HEADLESS_STEP, std::time::Duration::from_millis(200))
-            .expect("not due yet");
+        // Frame 30 is due one second in: 0.2 s in, it waits the other 0.8 s.
+        let wait = frame_wait(30, std::time::Duration::from_millis(200)).expect("not due yet");
         let want = 30.0 * HEADLESS_STEP - 0.2;
         assert!((wait.as_secs_f64() - want).abs() < 1e-9, "{wait:?}");
-        // Frame 60 is due one second in at a connected run's pace.
-        let wait = frame_wait(60, CONNECTED_PACE, std::time::Duration::from_millis(200))
-            .expect("not due yet");
-        assert!((wait.as_secs_f64() - 0.8).abs() < 1e-9, "{wait:?}");
         // A frame already due, or late, does not wait.
-        assert_eq!(
-            frame_wait(0, HEADLESS_STEP, std::time::Duration::ZERO),
-            None
-        );
-        assert_eq!(
-            frame_wait(3, HEADLESS_STEP, std::time::Duration::from_secs(1)),
-            None
-        );
+        assert_eq!(frame_wait(0, std::time::Duration::ZERO), None);
+        assert_eq!(frame_wait(3, std::time::Duration::from_secs(1)), None);
     }
 
     /// Behaviour: none (how long a script's hold, walk or run lasts is the script's own contract)
     #[test]
-    fn a_hold_lasts_its_seconds_at_either_pace() {
-        for pace in [HEADLESS_STEP, CONNECTED_PACE] {
-            for secs in [0.3, 0.5, 1.0, 2.0, 2.5] {
-                let frames = frames_in(secs, pace);
-                #[allow(clippy::cast_precision_loss)]
-                let lasts = frames as f64 * pace;
-                assert!(
-                    (lasts - secs).abs() < 1e-9,
-                    "{secs} s at {pace}: {frames} frames, {lasts} s"
-                );
-                // Its last frame is due its seconds in.
-                let due = frame_wait(frames, pace, std::time::Duration::ZERO).expect("due later");
-                assert!(
-                    (due.as_secs_f64() - secs).abs() < 1e-9,
-                    "{secs} s at {pace}: due {due:?}"
-                );
-            }
-            // A part of a frame is a whole one, and nothing is none.
-            assert_eq!(frames_in(pace * 0.5, pace), 1);
-            assert_eq!(frames_in(0.0, pace), 0);
+    fn a_hold_lasts_its_seconds() {
+        for (secs, frames) in [(0.3, 9), (0.5, 15), (1.0, 30), (2.5, 75)] {
+            assert_eq!(frames_in(secs), frames, "{secs} s");
+            // Its last frame is due its seconds in.
+            let due = frame_wait(frames, std::time::Duration::ZERO).expect("due later");
+            assert!((due.as_secs_f64() - secs).abs() < 1e-9, "{secs} s: {due:?}");
         }
-        // Offline, the frames are what they always were: a hold's seconds over the fixed step.
-        assert_eq!(frames_in(0.3, HEADLESS_STEP), 9);
-        assert_eq!(frames_in(0.25, HEADLESS_STEP), 8);
-        assert_eq!(frames_in(1.0, HEADLESS_STEP), 30);
+        // A part of a frame is a whole one, and nothing is none.
+        assert_eq!(frames_in(0.25), 8);
+        assert_eq!(frames_in(0.0), 0);
     }
 
     #[test]

@@ -33,6 +33,12 @@ run forever             # until stopped (Ctrl+C) or the connection is lost
 termination request) stops it, or its connection is lost, which ends the script with an error.
 Ctrl+C stops the client at its next frame, and it logs out as it shuts down.
 
+A client on a server runs thirty frames a second. In `run forever`, once the character has stood
+about for a second and a half (not moving, nothing asked of the server, no journey, no plugin
+acting), it runs ten, and thirty again as soon as there is something to do. With a plugin in a
+process of its own it runs sixty all the while, because such a plugin's calls are answered a frame
+at a time.
+
 `track <secs> [<period>]` runs as `run` does and writes a `track` line every `period` seconds (a
 tenth by default): the wall-clock time and where the body stands, and one for each player of
 another world the client holds, with its cell, place and heading.
