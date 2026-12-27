@@ -2123,6 +2123,18 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "world.landblock-detail.what-reaches-into-a-room-taken-in-later-is-solid-there",
+        says: "An object of a dungeon that reaches into the next room is solid there even when \
+               that room comes in after the object: when rooms come in, the client registers \
+               again every object that reaches a room it did not hold before, those the server \
+               sent included. A player who walks into the room does not fall through a rock or \
+               pass through a door that stands partly in it.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-2061-LATER-ROOMS"),
+        station: "dereth-client-runtime::lib::app::tests::rooms_held::a_player_walks_onto_a_rock_that_reaches_into_a_room_taken_in_later",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "world.landblock-release.a-returning-parent-rescues-its-held-child",
         says: "An outdoor object that left with its landblock and comes back when the block \
                returns cancels the pending destruction for itself and for everything it holds, so \

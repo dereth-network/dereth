@@ -29,7 +29,14 @@ const HUMAN_SCRIPTS: u32 = 0x3400_0004;
 
 /// `Item_CreateObject 0xF745` for the player at `cell`, with the human body's script table.
 pub(super) fn create_player_at(cell: u32, origin: Vec3) -> SessionEvent {
-    create_with_scripts_at(PLAYER, 0x0200_0001, 0, cell, origin, Some(HUMAN_SCRIPTS))
+    create_with_scripts_at(
+        PLAYER,
+        0x0200_0001,
+        0,
+        cell,
+        dereth_primitives::Frame::new(origin, dereth_primitives::Quat::IDENTITY),
+        Some(HUMAN_SCRIPTS),
+    )
 }
 
 /// `Item_CreateObject 0xF745` for `id` at `cell`, of setup `setup` and physics state `state`.
@@ -40,7 +47,24 @@ pub(super) fn create_at(
     cell: u32,
     origin: Vec3,
 ) -> SessionEvent {
-    create_with_scripts_at(id, setup, state, cell, origin, None)
+    create_turned_at(
+        id,
+        setup,
+        state,
+        cell,
+        dereth_primitives::Frame::new(origin, dereth_primitives::Quat::IDENTITY),
+    )
+}
+
+/// [`create_at`], standing at `frame`, turned as it is.
+pub(super) fn create_turned_at(
+    id: ObjectId,
+    setup: u32,
+    state: u32,
+    cell: u32,
+    frame: dereth_primitives::Frame,
+) -> SessionEvent {
+    create_with_scripts_at(id, setup, state, cell, frame, None)
 }
 
 /// [`create_at`], with the physics script table `scripts` when one is named.
@@ -49,7 +73,7 @@ fn create_with_scripts_at(
     setup: u32,
     state: u32,
     cell: u32,
-    origin: Vec3,
+    frame: dereth_primitives::Frame,
     scripts: Option<u32>,
 ) -> SessionEvent {
     let mut p = ObjectCreatePayload {
@@ -66,12 +90,8 @@ fn create_with_scripts_at(
     p.physicsdesc.position = Some(PositionWire {
         objcell_id: cell,
         frame: dereth_protocol::types::Frame {
-            origin: dereth_protocol::types::Vec3 {
-                x: origin.x,
-                y: origin.y,
-                z: origin.z,
-            },
-            orientation: dereth_protocol::types::Quat::default(),
+            origin: frame.origin.into(),
+            orientation: frame.rotation.into(),
         },
     });
     p.physicsdesc.timestamps.instance = 1;
@@ -949,7 +969,10 @@ fn a_body_hidden_while_it_has_no_cell_is_unseen_once_it_enters() {
             0x0200_0001,
             0x0408,
             DAIS_CELL,
-            Vec3::new(45.0, -25.75, -11.08),
+            dereth_primitives::Frame::new(
+                Vec3::new(45.0, -25.75, -11.08),
+                dereth_primitives::Quat::IDENTITY,
+            ),
             Some(HUMAN_SCRIPTS),
         ),
     );
@@ -1115,7 +1138,10 @@ fn a_play_script_for_an_object_in_no_cell_is_dropped_and_plays_once_it_has_one()
             0x0200_0001,
             0x0408,
             DAIS_CELL,
-            Vec3::new(45.0, -25.75, -11.08),
+            dereth_primitives::Frame::new(
+                Vec3::new(45.0, -25.75, -11.08),
+                dereth_primitives::Quat::IDENTITY,
+            ),
             Some(HUMAN_SCRIPTS),
         ),
     );

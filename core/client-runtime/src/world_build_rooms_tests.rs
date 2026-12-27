@@ -770,3 +770,104 @@ fn the_rule_for_rooms_held_follows_the_lands_converter_revision() {
         "every room of a block"
     );
 }
+
+/// Every body of the world with the cells it is registered in, and each cell's list: each body
+/// once in each loaded cell it reaches and in no other.
+fn assert_registered_where_it_reaches(ws: &WorldState, when: &str) -> usize {
+    let c = ws.character.as_ref().expect("a body");
+    let land = land_of(ws);
+    let resolver = dereth_physics::cell::CellResolver::new(land.as_ref());
+    let mut listed = std::collections::BTreeMap::<_, Vec<CellId>>::new();
+    for (cell, bodies) in c.world.cell_shadows() {
+        assert!(
+            resolver.get_visible(cell).is_some(),
+            "{when}: {cell:x?} is not loaded and lists bodies"
+        );
+        for h in bodies {
+            listed.entry(*h).or_default().push(cell);
+        }
+    }
+    let mut statics = 0;
+    for (h, o) in c.world.objects() {
+        if o.id.0 != 0 || !o.state.is_static() || h == c.handle {
+            continue;
+        }
+        let mut reaches = dereth_physics::cell::CellArray::new();
+        resolver.find_static_cell_list(
+            &o.position,
+            &o.geometry,
+            (o.state.has_physics_bsp(), o.scale, None),
+            &mut reaches,
+        );
+        let mut want: Vec<CellId> = reaches
+            .cells
+            .iter()
+            .filter(|c| c.cell.is_some())
+            .map(|c| c.cell_id)
+            .collect();
+        want.sort_unstable();
+        let mut got = listed.remove(&h).unwrap_or_default();
+        got.sort_unstable();
+        assert_eq!(
+            got, want,
+            "{when}: a static object of {:x?}",
+            o.position.cell
+        );
+        statics += 1;
+    }
+    statics
+}
+
+/// Behaviour: world.landblock-detail.what-reaches-into-a-room-taken-in-later-is-solid-there
+///
+/// **Rooms let go and taken in again leave every static object registered once in each room it
+/// reaches that is held, and in no other.** A walk through ten rooms of the dungeon
+/// 0x7E02 and back, twice, past a rock that stands in several of them: after each step, every static object's rooms are those the game's
+/// rule for static objects gives it among the rooms held now, and no room let go lists anything.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_static_object_is_registered_in_the_rooms_held_after_rounds_of_letting_go_and_taking_in() {
+    // Each room beside the one before.
+    const WAY: [u32; 11] = [
+        0x7E02_0209,
+        0x7E02_01FD,
+        0x7E02_01F1,
+        0x7E02_01F3,
+        0x7E02_01F2,
+        0x7E02_01EF,
+        0x7E02_01F0,
+        0x7E02_01EE,
+        0x7E02_01DD,
+        0x7E02_01C6,
+        0x7E02_01B1,
+    ];
+    let store = retail_store();
+    let cfg = SceneConfig {
+        landblock: 0x7E02,
+        character: true,
+        start_cell: Some(CellId(WAY[0])),
+        land_radius: 2,
+        scenery_radius: 1,
+        ..SceneConfig::default()
+    };
+    let (mut ws, mut residency) = load(&store, &cfg).expect("the world loads");
+    stand_at_start_cell(&mut ws, &store, &cfg);
+    residency.stream(&mut ws, &store, &cfg);
+    let land = land_of(&ws);
+    let decoded = dereth_world_data::env_cells::EnvCellLoader::new().load_block(&store, 0x7E02);
+    let let_go = land.rooms_let_go();
+    let mut statics = assert_registered_where_it_reaches(&ws, "at the start");
+    for round in 0..2 {
+        for cell in WAY.iter().skip(1).chain(WAY.iter().rev().skip(1)) {
+            let cell = CellId(*cell);
+            step_into(&mut ws, &mut residency, &store, &cfg, &decoded, cell);
+            let when = format!("round {round}, in {cell:x?}");
+            statics = statics.max(assert_registered_where_it_reaches(&ws, &when));
+        }
+    }
+    assert!(statics > 20, "{statics} static objects at most");
+    assert!(land.rooms_let_go() > let_go + 10, "rooms were let go");
+}

@@ -12,11 +12,11 @@
 use dereth_client_contract::teleport::TeleportAnimState;
 use dereth_client_net::client_session::SessionEvent;
 use dereth_physics::LandSource as _;
-use dereth_primitives::{CellId, LandblockId, Vec3};
+use dereth_primitives::{CellId, LandblockId, ObjectId, Vec3};
 
 use super::teleport_arrival::{
-    create_player_at, object_step, sim, sim_mut, teleport_coming, teleport_to, world_drawn, HOME,
-    PLAYER,
+    create_player_at, create_turned_at, object_step, sim, sim_mut, teleport_coming, teleport_to,
+    world_drawn, HOME, PLAYER,
 };
 use super::*;
 use crate::sim_present::SimPresentation;
@@ -279,5 +279,202 @@ fn which_rooms_are_held_changes_no_arrival() {
         narrow_rooms.iter().zip(&wide_rooms).all(|(n, w)| n <= w)
             && narrow_rooms.iter().zip(&wide_rooms).any(|(n, w)| n < w),
         "the control arm does not hold more rooms: {narrow_rooms:?} against {wide_rooms:?}"
+    );
+}
+
+fn run_frames(app: &mut App<NullShell>, shell: &mut NullShell, n: u32) {
+    for _ in 0..n {
+        assert!(app.frame(shell));
+    }
+}
+
+fn body_of(app: &App<NullShell>) -> &crate::character::Character {
+    app.world
+        .as_ref()
+        .and_then(|w| w.character.as_ref())
+        .expect("a body")
+}
+
+fn body_mut(app: &mut App<NullShell>) -> &mut crate::character::Character {
+    app.world
+        .as_mut()
+        .and_then(|w| w.character.as_mut())
+        .expect("a body")
+}
+
+/// The player's body falls and collides, as the server describes a player's.
+fn falls_and_collides(app: &mut App<NullShell>) {
+    let c = body_mut(app);
+    let h = c.handle;
+    c.world.get_mut(h).expect("a body").state = dereth_physics::PhysicsState(0x0040_0408);
+}
+
+const WEST: dereth_primitives::Quat = dereth_primitives::Quat::new(
+    std::f32::consts::FRAC_1_SQRT_2,
+    0.0,
+    0.0,
+    std::f32::consts::FRAC_1_SQRT_2,
+);
+
+/// The player put at `at` in `cell`, turned to `facing`.
+fn put(app: &mut App<NullShell>, cell: CellId, at: Vec3, facing: dereth_primitives::Quat) {
+    body_mut(app).set_position_simple(dereth_primitives::Position::new(
+        cell,
+        dereth_primitives::Frame::new(at, facing),
+    ));
+}
+
+/// Behaviour: world.landblock-detail.what-reaches-into-a-room-taken-in-later-is-solid-there
+///
+/// **A player walks onto a rock that stands partly in a room taken in after the rock's own.** In
+/// the dungeon 0x7E02 the room the walk starts in, 0x0209, sees the room of the rock and not
+/// room 0x01B1, which the top of the rock reaches into. The player goes room by room toward it,
+/// runs west onto the rock through 0x01B1, and stays on it: he does not fall the eight meters
+/// to the floor under it.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_player_walks_onto_a_rock_that_reaches_into_a_room_taken_in_later() {
+    const START: CellId = CellId(0x7E02_0209);
+    const ROCKS_ROOM: CellId = CellId(0x7E02_0123);
+    const LATER: CellId = CellId(0x7E02_01B1);
+    // The way from the start to the rock, a place in each room.
+    const WAY: [(u32, Vec3); 8] = [
+        (0x7E02_01FD, Vec3::new(124.9, -29.8, 6.26)),
+        (0x7E02_01F1, Vec3::new(114.38, -29.15, 6.18)),
+        (0x7E02_01F3, Vec3::new(112.45, -28.73, 6.18)),
+        (0x7E02_01F2, Vec3::new(110.88, -26.65, 6.18)),
+        (0x7E02_01EF, Vec3::new(109.66, -24.43, 6.18)),
+        (0x7E02_01EE, Vec3::new(106.95, -20.64, 6.18)),
+        (0x7E02_01DD, Vec3::new(104.43, -20.09, 6.22)),
+        (0x7E02_01C6, Vec3::new(94.06, -20.25, 6.23)),
+    ];
+    let (mut app, mut shell) = bring_up(false);
+    run_frames(&mut app, &mut shell, 600);
+    object_step(&mut app, &mut shell, &teleport_coming());
+    object_step(
+        &mut app,
+        &mut shell,
+        &teleport_to(START.0, Vec3::new(129.647, -31.3824, 6.09839), 1),
+    );
+    run_frames(&mut app, &mut shell, 900);
+    let land = std::sync::Arc::clone(body_of(&app).land());
+    assert_eq!(
+        body_of(&app).position().cell,
+        START,
+        "where the walk starts"
+    );
+    assert!(
+        land.env_cell(ROCKS_ROOM).is_some(),
+        "the rock's room is held"
+    );
+    assert!(land.env_cell(LATER).is_none(), "the later room is held");
+    falls_and_collides(&mut app);
+    for (cell, at) in WAY {
+        put(&mut app, CellId(cell), at, WEST);
+        run_frames(&mut app, &mut shell, 20);
+        assert!(
+            land.env_cell(ROCKS_ROOM).is_some(),
+            "the rock's room is let go"
+        );
+    }
+    let _ = app.movement.lists.set_auto_run(true);
+    app.movement.apply_current_movement(&mut app.char_input);
+    let mut frames_in_later = 0;
+    for _ in 0..900 {
+        assert!(app.frame(&mut shell));
+        let (at, on_ground) = (body_of(&app).position(), body_of(&app).on_ground());
+        let p = at.frame.origin;
+        assert!(p.z > 5.9, "the player fell through the rock at {p:?}");
+        frames_in_later += u32::from(at.cell == LATER && on_ground);
+        if p.x < 81.0 {
+            break;
+        }
+    }
+    let at = body_of(&app).position();
+    assert!(
+        at.frame.origin.x < 81.0 && frames_in_later > 10,
+        "the player got no farther than {at:?}, {frames_in_later} frames on the rock"
+    );
+}
+
+/// Behaviour: world.landblock-detail.what-reaches-into-a-room-taken-in-later-is-solid-there
+///
+/// **A player is stopped by an object the server sent before the room it reaches into was taken
+/// in.** In the dungeon 0x8904 a double door hangs in the doorway 0x0109, its two leaves standing
+/// more than a meter into room 0x010A, with less than a body's width between them. It is sent
+/// while the player stands in 0x030A, which sees the doorway and not 0x010A, and comes to rest.
+/// The player goes into 0x02FC, which sees both, and then runs at the leaves through 0x010A: he
+/// stops at their edges, clear of the doorway.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_player_is_stopped_by_a_door_that_reaches_into_a_room_taken_in_later() {
+    /// The parts of a turn of a quarter circle.
+    const HALF_TURN: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    const DOOR: ObjectId = ObjectId(0x7000_0001);
+    const DOORS_ROOM: CellId = CellId(0x8904_0109);
+    const LATER: CellId = CellId(0x8904_010A);
+    const FIRST: CellId = CellId(0x8904_030A);
+    const NEXT: CellId = CellId(0x8904_02FC);
+    let (mut app, mut shell) = bring_up(false);
+    run_frames(&mut app, &mut shell, 600);
+    object_step(&mut app, &mut shell, &teleport_coming());
+    object_step(
+        &mut app,
+        &mut shell,
+        &teleport_to(FIRST.0, Vec3::new(27.5, -32.6, 24.005), 1),
+    );
+    run_frames(&mut app, &mut shell, 900);
+    let land = std::sync::Arc::clone(body_of(&app).land());
+    assert_eq!(
+        body_of(&app).position().cell,
+        FIRST,
+        "where the player stands"
+    );
+    assert!(
+        land.env_cell(DOORS_ROOM).is_some(),
+        "the door's room is held"
+    );
+    assert!(land.env_cell(LATER).is_none(), "the later room is held");
+    // It reports collisions and has a mesh; with no motion table it keeps its setup's pose.
+    object_step(
+        &mut app,
+        &mut shell,
+        &create_turned_at(
+            DOOR,
+            0x0200_09A9,
+            0x0001_0008,
+            DOORS_ROOM.0,
+            dereth_primitives::Frame::new(
+                Vec3::new(10.0, -40.0, 0.0),
+                dereth_primitives::Quat::new(HALF_TURN, 0.0, 0.0, HALF_TURN),
+            ),
+        ),
+    );
+    run_frames(&mut app, &mut shell, 600);
+    let door = body_of(&app)
+        .world
+        .by_object_id(DOOR)
+        .and_then(|h| body_of(&app).world.get(h))
+        .expect("the door has a body");
+    assert_eq!(door.cell, Some(DOORS_ROOM), "the door hangs in its room");
+    falls_and_collides(&mut app);
+    put(&mut app, NEXT, Vec3::new(20.0, -32.6, 24.005), WEST);
+    run_frames(&mut app, &mut shell, 20);
+    assert!(land.env_cell(LATER).is_some(), "the later room is taken in");
+    put(&mut app, LATER, Vec3::new(13.0, -40.08, 0.005), WEST);
+    run_frames(&mut app, &mut shell, 20);
+    let _ = app.movement.lists.set_auto_run(true);
+    app.movement.apply_current_movement(&mut app.char_input);
+    run_frames(&mut app, &mut shell, 300);
+    let at = body_of(&app).position();
+    assert!(
+        (11.2..12.5).contains(&at.frame.origin.x),
+        "the player is not stopped at the door's leaves: {at:?}"
     );
 }

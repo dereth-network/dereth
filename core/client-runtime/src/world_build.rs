@@ -863,6 +863,7 @@ fn let_rooms_go(
     out.buildings_released += land.building_stats().released - shells;
     out.rooms_let_go += gone.len() as u64;
     if let Some(c) = ws.character.as_mut() {
+        c.world.release_shadows_from_rooms(&gone);
         for &room in &gone {
             c.world.set_cell_restriction(room, None);
         }
@@ -916,6 +917,7 @@ pub fn hold_the_players_rooms(ws: &mut WorldState, cfg: &SceneConfig) -> Interio
         } = ws;
         if let Some(c) = character.as_mut() {
             out.cell_statics_destroyed += cell_static_objects.release_cells(&mut c.world, &gone);
+            c.world.release_shadows_from_rooms(&gone);
             for &room in &gone {
                 c.world.set_cell_restriction(room, None);
             }
@@ -1276,6 +1278,10 @@ impl BlockResidency {
         init_cell_statics(ws, store, cfg, self.statics_mut());
         init_cell_restrictions(ws, self.statics_mut());
         self.register_rooms_taken_in(ws, store, cfg);
+        // What stood in the world already and reaches into the blocks built.
+        if let Some(c) = ws.character.as_mut() {
+            c.world.register_in_cells_come_in();
+        }
     }
 
     /// The statics and house barriers of rooms the body's land has taken in since their blocks'
@@ -1316,6 +1322,8 @@ impl BlockResidency {
                 }
             }
         }
+        // What stood in the world already and reaches into the rooms taken in.
+        c.world.register_in_cells_come_in();
         // The rooms waiting for their statics have them now, where their block's are made.
         let land = std::sync::Arc::clone(c.land());
         let made: Vec<CellId> = land

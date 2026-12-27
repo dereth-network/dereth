@@ -28,9 +28,14 @@ fn store() -> Arc<RetailDatStore> {
 
 /// The hideout with a body standing in its room 0x0114; `ahead` makes the next rooms ahead.
 fn scene(store: &Arc<RetailDatStore>, gpu: &mut Gpu, ahead: bool) -> WorldScene {
+    scene_in(store, gpu, ahead, START)
+}
+
+/// A dungeon with a body standing in its room `start`.
+fn scene_in(store: &Arc<RetailDatStore>, gpu: &mut Gpu, ahead: bool, start: CellId) -> WorldScene {
     let cfg = SceneConfig {
-        landblock: DRUDGE,
-        start_cell: Some(START),
+        landblock: start.landblock().0,
+        start_cell: Some(start),
         particles: false,
         rooms_made_ahead: ahead,
         ..SceneConfig::default()
@@ -332,6 +337,73 @@ fn a_room_taken_in_has_its_furniture_solid_and_one_let_go_takes_it_away() {
         before = after;
     }
     assert!(taken > 0 && let_go > 0, "taken in {taken}, let go {let_go}");
+}
+
+/// Behaviour: world.landblock-detail.what-reaches-into-a-room-taken-in-later-is-solid-there
+///
+/// **What stands in a room held already is solid in a room taken in later that it reaches into.**
+/// In the dungeon 0x7E02 the walk starts in a room that sees the room of a rock and not room
+/// 0x01B1, which the rock reaches into. Once the walk has brought 0x01B1 in, the rock is among
+/// the bodies registered there. Walked with the next rooms made ahead and with each made on the
+/// step's frame.
+#[test]
+fn what_reaches_into_a_room_taken_in_later_is_registered_there() {
+    const START: CellId = CellId(0x7E02_0209);
+    const ROCKS_ROOM: CellId = CellId(0x7E02_0123);
+    const LATER: CellId = CellId(0x7E02_01B1);
+    const WAY: [u32; 9] = [
+        0x7E02_01FD,
+        0x7E02_01F1,
+        0x7E02_01F3,
+        0x7E02_01F2,
+        0x7E02_01EF,
+        0x7E02_01F0,
+        0x7E02_01EE,
+        0x7E02_01DD,
+        0x7E02_01C6,
+    ];
+    let _gpu = crate::common::gpu_lock();
+    let store = store();
+    let decoded = dereth_world_data::env_cells::EnvCellLoader::new().load_block(&store, 0x7E02);
+    for ahead in [true, false] {
+        let mut gpu = crate::common::test_gpu(320, 240);
+        let mut scene = scene_in(&store, &mut gpu, ahead, START);
+        let mut stream = ObjectStream::new();
+        let mut t = 1000.0;
+        for _ in 0..FRAMES_A_STEP {
+            frame(&store, &mut gpu, &mut scene, &mut stream, &mut t);
+        }
+        let held = |scene: &WorldScene, room: CellId| {
+            let land = scene.character.as_ref().expect("a body").land();
+            land.held_rooms().contains(&room)
+        };
+        assert!(held(&scene, ROCKS_ROOM), "the rock's room is held");
+        assert!(!held(&scene, LATER), "the later room is held");
+        for next in WAY.map(CellId) {
+            let origin = middle(&decoded, next);
+            scene
+                .character
+                .as_mut()
+                .expect("a body")
+                .set_position_simple(Position::new(next, Frame::new(origin, Quat::IDENTITY)));
+            for _ in 0..FRAMES_A_STEP {
+                frame(&store, &mut gpu, &mut scene, &mut stream, &mut t);
+            }
+            assert!(held(&scene, ROCKS_ROOM), "the rock's room is let go");
+        }
+        assert!(held(&scene, LATER), "the later room is taken in");
+        let world = &scene.character.as_ref().expect("a body").world;
+        let from_the_rocks_room = world
+            .cell_shadows()
+            .filter(|(cell, _)| *cell == LATER)
+            .flat_map(|(_, bodies)| bodies)
+            .filter(|h| world.get(**h).is_some_and(|o| o.cell == Some(ROCKS_ROOM)))
+            .count();
+        assert!(
+            from_the_rocks_room > 0,
+            "rooms made ahead {ahead}: nothing of the rock's room is registered in {LATER:?}"
+        );
+    }
 }
 
 /// Holtburg's dungeon, and the room its portal in Holtburg leads to.

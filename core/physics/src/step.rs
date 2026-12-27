@@ -385,6 +385,14 @@ impl PhysicsWorld {
             .sum()
     }
 
+    /// Each cell bodies are registered in, with those bodies. Instrumentation.
+    pub fn cell_shadows(&self) -> impl Iterator<Item = (CellId, &[PhysHandle])> {
+        self.cells
+            .iter()
+            .filter(|(_, c)| !c.shadow_object_list.is_empty())
+            .map(|(id, c)| (CellId(*id), c.shadow_object_list.as_slice()))
+    }
+
     /// Notices raised and not yet drained by [`Self::drain_notices`]. Instrumentation.
     #[must_use]
     pub fn pending_notice_count(&self) -> usize {
@@ -662,6 +670,64 @@ impl PhysicsWorld {
                 }
             }
         }
+    }
+
+    /// Releases the shadows that reach into `rooms`, rooms being let go: every body reaching into
+    /// one from a room that stays keeps the room's id and not its shadow there, so it is no
+    /// longer completely visible and [`Self::register_in_cells_come_in`] registers it again when
+    /// the room is back. Bodies whose own room goes leave the world on their own.
+    pub fn release_shadows_from_rooms(&mut self, rooms: &[CellId]) {
+        for room in rooms {
+            let Some(rt) = self.cells.get_mut(&room.0) else {
+                continue;
+            };
+            for h in rt.shadow_object_list.drain(..) {
+                if let Some(o) = self.objects.get_mut(h) {
+                    for s in &mut o.shadow_objects {
+                        if s.cell_id == *room {
+                            s.cell_present = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Registers again every body that reaches a cell which was not loaded when the body was last
+    /// registered and is loaded now. Hosts call it after they load cells, as the game registers
+    /// again what is not completely visible ([`PhysicsObj::is_completely_visible`]) when it sets
+    /// up cells it holds already: each static object of the land and the rooms by the static rule
+    /// ([`Self::calc_cross_cells_static`]), and each object of a server's by the moving one
+    /// ([`Self::calc_cross_cells`]), a server's static object excepted, which the game leaves as
+    /// it is. Without it, a body in the cell that came in passes through whatever reaches into it
+    /// from the cells that were loaded before. Scaled scenery is registered at its scale here, as
+    /// the game does, where adding it to its cell registered it at 1.
+    ///
+    /// Answers how many bodies were registered.
+    pub fn register_in_cells_come_in(&mut self) -> usize {
+        let waiting: Vec<(PhysHandle, bool)> = {
+            let resolver = CellResolver::new(&*self.land);
+            let loaded = |c: CellId| resolver.get_visible(c).is_some();
+            self.objects()
+                .filter(|(_, o)| {
+                    !o.is_completely_visible()
+                        && o.shadow_objects
+                            .iter()
+                            .any(|s| !s.cell_present && loaded(s.cell_id))
+                        && o.cell.is_some_and(loaded)
+                })
+                .filter(|(_, o)| o.id.0 == 0 || !o.state.is_static())
+                .map(|(h, o)| (h, o.state.is_static()))
+                .collect()
+        };
+        for &(h, of_the_land) in &waiting {
+            if of_the_land {
+                self.calc_cross_cells_static(h);
+            } else {
+                self.calc_cross_cells(h, false);
+            }
+        }
+        waiting.len()
     }
 
     /// Recompute the crossed cells and re-add the shadows.

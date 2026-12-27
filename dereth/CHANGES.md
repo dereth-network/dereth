@@ -43,6 +43,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Ultrawide screens now show more to the sides, instead of less above and below.
 - Fixed a very slow first join to some worlds with a very large patch.
 - Travel no longer walks back and forth between two creatures in its way.
+- Fixed falling through some rocks and ledges in dungeons.
 - Travel now finds its way in dungeons you walk into.
 - The headless client uses less memory, and less processor time while a character stands idle.
 

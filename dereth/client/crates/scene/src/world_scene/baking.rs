@@ -1151,6 +1151,10 @@ impl SceneDraw {
         }
         self.stats.rooms_kept = self.kept_rooms.len();
         self.rooms_checked = Some(self.rooms_check_key(&land));
+        // What stood in the world already and reaches into the rooms taken in.
+        if let Some(c) = ws.character.as_mut() {
+            c.world.register_in_cells_come_in();
+        }
         self.rooms_statics_made(&land);
         self.ask_rooms_ahead(ws, store, &land);
         Ok(())
