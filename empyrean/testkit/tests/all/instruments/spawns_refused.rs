@@ -7,14 +7,17 @@
 #[cfg(feature = "real-content")]
 mod real {
     use std::collections::BTreeMap;
+    use std::path::Path;
+    use std::sync::Arc;
     use std::time::Instant;
 
     use dereth_physics::PhysHandle;
     use dereth_primitives::position::get_offset;
     use dereth_primitives::Position as PPosition;
+    use empyrean_dat::{DatManager, RealDats};
     use empyrean_entity::enums::{PropertyDataId, PropertyFloat, PropertyInt, WeenieType};
     use empyrean_entity::{LandblockId, Position};
-    use empyrean_world::managers::landblock_manager;
+    use empyrean_world::managers::{event_manager, landblock_manager};
     use empyrean_world::physics::phys_ext;
     use empyrean_world::physics::weenie_object::WeenieObject;
     use empyrean_world::World;
@@ -128,12 +131,29 @@ mod real {
         let Some(path) = std::env::var_os("SPAWNS_WORLD") else {
             return pack();
         };
-        PackContent::open(std::path::Path::new(&path))
+        PackContent::open(Path::new(&path))
             .unwrap_or_else(|e| panic!("the pack at {} (SPAWNS_WORLD): {e}", path.display()))
     }
 
-    /// `SPAWNS_WORLD` names another world's pack; `SPAWNS_PART=i/n` takes the i-th (from 0) of n
-    /// parts, `SPAWNS_ONLY=0191,02E1` those landblocks.
+    /// The data files the world is drawn from: the tests' own, or the ones named.
+    fn files() -> Arc<DatManager> {
+        let Some(dir) = std::env::var_os("SPAWNS_DATS") else {
+            return dats();
+        };
+        let mut files =
+            RealDats::open(Path::new(&dir)).unwrap_or_else(|e| panic!("SPAWNS_DATS: {e}"));
+        if let Some(overlay) = std::env::var_os("SPAWNS_OVERLAY") {
+            files = files
+                .with_overlay(Path::new(&overlay))
+                .unwrap_or_else(|e| panic!("SPAWNS_OVERLAY: {e}"));
+        }
+        DatManager::initialize(Arc::new(files)).expect("the data files initialize")
+    }
+
+    /// `SPAWNS_WORLD` names another world's pack, `SPAWNS_DATS` the folder of the data files it is
+    /// played on and `SPAWNS_OVERLAY` the folder of its own files over them. `SPAWNS_PART=i/n`
+    /// takes the i-th (from 0) of n parts, `SPAWNS_ONLY=0191,02E1` those landblocks, and
+    /// `SPAWNS_EVENTS=one,two` starts those events first.
     #[test]
     #[ignore = "instrument: lists the creatures in rooms that the server refuses or moves; run explicitly by name"]
     #[allow(clippy::disallowed_methods)] // how long the run takes, for whoever runs it
@@ -150,8 +170,17 @@ mod real {
                 .filter_map(|b| u32::from_str_radix(b, 16).ok())
                 .collect()
         });
-        let mut l = create_character_with(dats(), world(), &[44, 6, 21, 22, 24]);
+        let mut l = create_character_with(files(), world(), &[]);
         l.enter_world();
+        for event in std::env::var("SPAWNS_EVENTS")
+            .iter()
+            .flat_map(|v| v.split(','))
+        {
+            assert!(
+                event_manager::start_event(&mut l.ts.world, event, None, None),
+                "the world has the event {event}"
+            );
+        }
         let started = Instant::now();
         let mine: Vec<(u32, Vec<Spot>)> = spots(&l.ts.world)
             .into_iter()

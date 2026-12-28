@@ -192,8 +192,9 @@ pub(crate) mod real {
 
     /// The classes the wizard starts an Aluvian's skills at on the world's own tables: a skill
     /// that costs nothing to train trained (specialized when specializing costs nothing too), if
-    /// the era's skill set has it and it is not a retired weapon skill, which only the server's
-    /// table holds; every other skill Inactive.
+    /// the era has it and it is not a retired weapon skill, which only the server's table holds
+    /// (before the weapon skills were made fewer they are skills like the others); every other
+    /// skill Inactive.
     fn starting_classes(w: &empyrean_world::World) -> Vec<i32> {
         let skills = w.dats.portal_dat().skill_table();
         let heritage = w
@@ -216,8 +217,11 @@ pub(crate) mod real {
                     });
                 let retired = empyrean_entity::enums::ext::skill_extensions::RETIRED_WEAPONS
                     .iter()
-                    .any(|r| u32::try_from(r.0).ok() == Some(id));
-                let in_era = w.era.creation_skills.is_none_or(|s| s.contains(&id));
+                    .any(|r| u32::try_from(r.0).ok() == Some(id))
+                    && (w.era.features.consolidated_weapon_skills
+                        || base.name.is_empty() && base.trained_cost == 0);
+                let in_era = w.era.creation_skills.is_none_or(|s| s.contains(&id))
+                    && w.era.features.has_skill(id);
                 match (trained, specialized) {
                     _ if retired || !in_era || trained < 0 || specialized < 0 => 0,
                     (t, s) if t < 1 && s < 1 => 3,
@@ -579,8 +583,13 @@ pub(crate) mod real {
         let ts = TestServer::with_setup(dats, |w| {
             w.content = Arc::new(content);
             // The server refuses a pack built for another era than its own, so the world plays
-            // the pack's.
-            w.era = empyrean_common::era::EraExt::rules(w.content.era());
+            // the pack's, with the rules the pack carries over it.
+            w.era = empyrean_common::era::EraConfiguration {
+                profile: w.content.era(),
+                ..Default::default()
+            }
+            .rules_over(w.content.get_world_rules().as_deref())
+            .expect("the server knows the pack's rules");
             guid_manager::initialize(w, &mut EmptyShard);
             w.auth
                 .lock()
