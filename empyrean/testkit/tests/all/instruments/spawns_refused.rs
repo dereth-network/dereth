@@ -1,7 +1,7 @@
 //! ACE: Source/ACE.Server/Entity/Landblock.cs::AddWorldObjectInternal
 //! An instrument: the creatures the world places in rooms, one line for each that the server
 //! refuses or moves off its spot, with what is in the way there and whether it would stand 5 cm
-//! higher.
+//! higher. One put over a shaft falls to its floor: that isn't a refusal, and says how far.
 //! Fixture: a virtual-time server on the retail dats and a world pack.
 
 #[cfg(feature = "real-content")]
@@ -30,6 +30,11 @@ mod real {
     /// How far off a creature still counts as on its spot, and as the one that was meant.
     const ON_THE_SPOT: f32 = 0.1;
     const MEANT: f32 = 6.0;
+    /// How far down, and how far aside, one that fell from its spot is looked for.
+    const FALLEN: f32 = 30.0;
+    const ASIDE: f32 = 2.5;
+    /// How much lower than its spot a creature is that fell from it, rather than being moved.
+    const FELL: f32 = 1.0;
 
     struct Spot {
         guid: u32,
@@ -157,7 +162,7 @@ mod real {
             .collect();
         let total: usize = mine.iter().map(|(_, p)| p.len()).sum();
         println!("{total} creatures in {} landblocks", mine.len());
-        let (mut on, mut moved, mut missing) = (0, 0, 0);
+        let (mut on, mut moved, mut fallen_down, mut missing) = (0, 0, 0, 0);
         for (n, batch) in mine.chunks(BATCH).enumerate() {
             let before = landblock_manager::get_loaded_landblocks(&l.ts.world);
             for (block, _) in batch {
@@ -196,6 +201,29 @@ mod real {
                         found.insert(i, (d, k));
                     }
                 }
+                let mut fallen: Vec<(f32, usize, usize)> = Vec::new();
+                for (i, s) in spots.iter().enumerate() {
+                    for (k, (class, at)) in here.iter().enumerate() {
+                        let down = s.at.position_z - at.position_z;
+                        let mut level = *at;
+                        level.position_z = s.at.position_z;
+                        if *class == s.class
+                            && !taken[k]
+                            && !found.contains_key(&i)
+                            && (0.0..FALLEN).contains(&down)
+                            && off(&s.at, &level) < ASIDE
+                        {
+                            fallen.push((down, i, k));
+                        }
+                    }
+                }
+                fallen.sort_by(|a, b| a.0.total_cmp(&b.0));
+                for (down, i, k) in fallen {
+                    if !taken[k] && !found.contains_key(&i) {
+                        taken[k] = true;
+                        found.insert(i, (down, k));
+                    }
+                }
                 for (i, s) in spots.iter().enumerate() {
                     let what = match found.get(&i) {
                         Some((d, _)) if *d <= ON_THE_SPOT => {
@@ -203,11 +231,19 @@ mod real {
                             continue;
                         }
                         Some((d, k)) => {
-                            moved += 1;
                             let to = &here[*k].1;
+                            let fell = s.at.position_z - to.position_z > FELL;
+                            if fell {
+                                fallen_down += 1;
+                            } else {
+                                moved += 1;
+                            }
                             format!(
-                                "moved {d:.2}\t{:.3}\t{:.3}\t{:.3}",
-                                to.position_x, to.position_y, to.position_z
+                                "{} {d:.2}\t{:.3}\t{:.3}\t{:.3}",
+                                if fell { "fell" } else { "moved" },
+                                to.position_x,
+                                to.position_y,
+                                to.position_z
                             )
                         }
                         None => {
@@ -247,6 +283,6 @@ mod real {
                 started.elapsed().as_secs_f64()
             );
         }
-        println!("{total} creatures: {on} on the spot, {moved} moved, {missing} missing");
+        println!("{total} creatures: {on} on the spot, {moved} moved, {fallen_down} fell, {missing} missing");
     }
 }

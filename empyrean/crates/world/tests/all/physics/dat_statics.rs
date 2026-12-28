@@ -1001,6 +1001,45 @@ mod real_content {
         );
     }
 
+    /// Creatures recorded on one and the same point stand beside each other, each making room for
+    /// the ones that came before it: three Creeper Mosswarts (wcid 8) of the dungeon `0x01A2`.
+    /// ACE: Source/ACE.Server/WorldObjects/WorldObject.cs::AddPhysicsObj
+    #[test]
+    fn creatures_put_on_the_very_same_point_stand_beside_each_other() {
+        let mut w = content_world();
+        let point = recorded_at(&mut w, 0x01A2, 0x701A_20BC);
+        let other = recorded_at(&mut w, 0x01A2, 0x701A_20BD);
+        assert_at(&other, &point, "they are recorded on one point");
+        created_at(&mut w, 0x01A2, 0x701A_20BC);
+        ten_seconds_on(&mut w);
+        let from_point = |at: &empyrean_entity::Position| {
+            dereth_primitives::num::math::hypotf(
+                at.position_x - point.position_x,
+                at.position_y - point.position_y,
+            )
+        };
+        let stands: Vec<_> = w
+            .landblock_manager
+            .landblocks
+            .expect(empyrean_entity::LandblockId::new(0x01A2_FFFF))
+            .world_object_guids()
+            .filter_map(|g| w.objects.get(*g))
+            .filter(|o| o.biota.weenie_class_id == 8)
+            .filter_map(empyrean_world::world_objects::world_object::WorldObject::location)
+            .filter(|at| at.cell() == point.cell() && from_point(at) < 1.5)
+            .collect();
+        assert_eq!(stands.len(), 3, "all are there: {stands:?}");
+        for (i, a) in stands.iter().enumerate() {
+            for b in &stands[..i] {
+                let apart = dereth_primitives::num::math::hypotf(
+                    a.position_x - b.position_x,
+                    a.position_y - b.position_y,
+                );
+                assert!(apart > 0.5, "{apart} m apart: {stands:?}");
+            }
+        }
+    }
+
     /// A creature made in play is placed as ACE places it: the same olthoi put on the same spot by
     /// hand finds no room and is not created.
     /// ACE: Source/ACE.Server/WorldObjects/WorldObject.cs::AddPhysicsObj
