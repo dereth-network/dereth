@@ -3106,6 +3106,46 @@ fn a_launch_player_leads_a_moving_target_only_with_the_option_and_a_monster_alwa
     assert!(velocity.x > 1.0, "{velocity:?}");
 }
 
+/// Divergence: V-shots-lead-along-the-ground
+/// A creature lifted onto a step rose its height within one physics step. An arrow leads it by its
+/// way along the ground it stands on, so it is aimed as at one that ran up without a step; on a
+/// slope it leads up the slope, and in the air by the whole velocity.
+#[test]
+fn an_arrow_at_a_creature_that_has_just_climbed_a_step_is_not_aimed_over_its_head() {
+    let down_the_slope = 4.0 / 3.0;
+    let aim = |era, velocity: Vec3, ground: Option<Vec3>| {
+        let mut h = bow_ready(era, PLAYER, 10.0);
+        player_melee::set_attack_height(&mut h.w, PLAYER, Some(AttackHeight::Medium));
+        player_character::set_character_option(
+            &mut h.w,
+            PLAYER,
+            CharacterOption::LeadMissileTargets,
+            true,
+        );
+        let body = phys_ext::physics_obj(&h.w, MONSTER).expect("a body");
+        let o = h.w.physics.get_mut(body).expect("a body");
+        o.cached_velocity = velocity;
+        o.transient_state.set_contact(ground.is_some());
+        if let Some(normal) = ground {
+            o.contact_plane.normal = normal;
+        }
+        creature_missile::get_aim_velocity(&mut h.w, PLAYER, MONSTER, 20.0)
+    };
+    let level = Vec3::new(0.0, 0.0, 1.0);
+    // rises 1 m for every 3 m north
+    let slope = Vec3::new(0.0, -0.316_227_77, 0.948_683_3);
+    let toward = |z| Vec3::new(0.0, -4.0, z);
+    for era in [EraId::Eor, EraId::Launch] {
+        let ran = aim(era, toward(0.0), Some(level));
+        assert_eq!(aim(era, toward(3.5), Some(level)), ran, "{era:?}: a step");
+        let falling = aim(era, toward(3.5), None);
+        assert!(falling.z > ran.z + 1.0, "{era:?}: {falling:?} {ran:?}");
+        let down = aim(era, toward(3.5), Some(slope));
+        let want = aim(era, toward(-down_the_slope), None);
+        assert!((down - want).length() < 1e-3, "{era:?}: {down:?} {want:?}");
+    }
+}
+
 /// Divergence: V516
 /// A Launch monster whose target stepped past the weapon's reach does not shoot; at 90% of it, where
 /// a fixed launch speed of 0.9 of the weapon's has no arc, it does.

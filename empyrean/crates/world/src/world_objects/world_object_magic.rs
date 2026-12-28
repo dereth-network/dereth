@@ -4316,14 +4316,17 @@ fn physics_obj_position(w: &World, this: ObjectGuid) -> PPosition {
     }
 }
 
-/// `PhysicsObj.CachedVelocity`; a body the landblock destroyed answers with its last one.
+/// `PhysicsObj.CachedVelocity`, along the ground for a body that stands on it; a body the landblock
+/// destroyed answers with its last one.
 fn physics_obj_cached_velocity(w: &World, this: ObjectGuid) -> Vector3 {
     let v = match obj(w, this).and_then(|o| o.phys) {
+        // DIVERGE: V-shots-lead-along-the-ground.
         Some(h) => {
-            w.physics
-                .get(h)
-                .expect("ACE: PhysicsObj is null (NullReferenceException)")
-                .cached_velocity
+            return crate::physics::phys_ext::velocity_to_lead(
+                w.physics
+                    .get(h)
+                    .expect("ACE: PhysicsObj is null (NullReferenceException)"),
+            )
         }
         None => {
             destroyed_physics_obj(w, this)

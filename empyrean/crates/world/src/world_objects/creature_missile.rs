@@ -112,17 +112,20 @@ fn physics_position(w: &World, g: ObjectGuid) -> PPosition {
     }
 }
 
-/// `PhysicsObj.CachedVelocity`; a body the landblock destroyed answers with its last one.
+/// `PhysicsObj.CachedVelocity`, along the ground for a body that stands on it; a body the landblock
+/// destroyed answers with its last one.
 ///
 /// # Panics
 /// Without a physics body (ACE: `NullReferenceException`).
 fn cached_velocity(w: &World, g: ObjectGuid) -> Vector3 {
     let v = match phys_ext::physics_obj(w, g) {
+        // DIVERGE: V-shots-lead-along-the-ground.
         Some(h) => {
-            w.physics
-                .get(h)
-                .expect("ACE: target.PhysicsObj is null (NullReferenceException)")
-                .cached_velocity
+            return phys_ext::velocity_to_lead(
+                w.physics
+                    .get(h)
+                    .expect("ACE: target.PhysicsObj is null (NullReferenceException)"),
+            )
         }
         None => {
             destroyed_physics_obj(w, g)

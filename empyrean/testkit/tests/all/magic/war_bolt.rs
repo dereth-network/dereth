@@ -393,10 +393,8 @@ fn through_the_world_loop_a_player_casts_a_war_bolt_that_flies_hits_and_kills() 
     );
 }
 
-/// A bolt at a logged off player flies straight ahead.
-/// V325.
-#[test]
-fn a_bolt_at_a_logged_off_player_flies_straight_ahead() {
+/// A drudge, the caster, 10 m north of a player in the world.
+fn a_drudge_north_of_a_player() -> TestServer {
     let mut ts = TestServer::with_setup(world_dats(), |w| {
         w.content = Arc::new(content());
         gm::initialize(w, &mut EmptyShard);
@@ -432,7 +430,45 @@ fn a_bolt_at_a_logged_off_player_flies_straight_ahead() {
         lm::add_object(w, TARGET, false),
         "the drudge joins its landblock"
     );
+    ts
+}
 
+/// Divergence: V-shots-lead-along-the-ground
+/// A war bolt at a player just lifted onto a step, which rose its height within one physics step,
+/// flies as at one standing still; at a player rising through the air it leads the rise.
+#[test]
+fn a_bolt_at_a_player_who_has_just_climbed_a_step_is_not_aimed_over_their_head() {
+    let mut ts = a_drudge_north_of_a_player();
+    let w = &mut ts.world;
+    let spell = empyrean_world::entity::spell::Spell::new(w, FORCE_BOLT, true);
+    assert!(spell.is_tracking(), "a bolt leads its target");
+    let mut aim = |rise: f32, on_the_ground: bool| {
+        let h = phys_ext::physics_obj(w, PLAYER).expect("a body");
+        let o = w.physics.get_mut(h).expect("a body");
+        o.cached_velocity = dereth_primitives::Vec3::new(0.0, 0.0, rise);
+        o.transient_state.set_contact(on_the_ground);
+        o.contact_plane.normal = dereth_primitives::Vec3::new(0.0, 0.0, 1.0);
+        empyrean_world::world_objects::world_object_magic::calculate_projectile_velocity(
+            w,
+            TARGET,
+            &spell,
+            Some(PLAYER),
+            empyrean_world::entity::spell_projectile_type::ProjectileSpellType::Bolt,
+            empyrean_common::dotnet::Vector3::ZERO,
+        )
+    };
+    let still = aim(0.0, true);
+    assert_eq!(aim(3.5, true), still, "onto a step");
+    let jumping = aim(3.5, false);
+    assert!(jumping.z > still.z + 1.0, "{jumping:?} {still:?}");
+}
+
+/// A bolt at a logged off player flies straight ahead.
+/// V325.
+#[test]
+fn a_bolt_at_a_logged_off_player_flies_straight_ahead() {
+    let mut ts = a_drudge_north_of_a_player();
+    let w = &mut ts.world;
     let spell = empyrean_world::entity::spell::Spell::new(w, FORCE_BOLT, true);
     let bolt = empyrean_world::entity::spell_projectile_type::ProjectileSpellType::Bolt;
     let live = empyrean_world::world_objects::world_object_magic::calculate_projectile_velocity(

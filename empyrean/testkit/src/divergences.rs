@@ -5821,6 +5821,15 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::world::served_layer::a_heritages_second_set_is_no_part_of_the_creation_table_served`",
     },
     Divergence {
+        id: "V-shots-lead-along-the-ground",
+        kind: "fix",
+        headline: "An arrow or a war spell at a creature that has just climbed a step is aimed at \
+                   it, where ACE's goes over its head.",
+        tests: "`empyrean-world::all::monsters::monster_ai::an_arrow_at_a_creature_that_has_just_climbed_a_step_is_not_aimed_over_its_head`, \
+                `empyrean-testkit::all::magic::war_bolt::a_bolt_at_a_player_who_has_just_climbed_a_step_is_not_aimed_over_their_head`, \
+                `empyrean-testkit::all::combat::missiles_on_real_content::real::arrows_reach_a_chasing_holtburg_drudge_that_lunges_through_them`",
+    },
+    Divergence {
         id: "V-skill-bonus-of-damage-rolled",
         kind: "era",
         headline: "Before Throne of Destiny, a caster's skill adds a share of the damage the spell \

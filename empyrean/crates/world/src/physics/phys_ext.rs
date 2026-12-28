@@ -781,6 +781,22 @@ pub fn get_velocity(w: &World, h: PhysHandle) -> Vector3 {
         .map_or(Vector3::ZERO, |o| vector3_of_data(o.cached_velocity))
 }
 
+/// Not ACE's (V-shots-lead-along-the-ground): the velocity a shot leads the body by. On the ground
+/// that is the body's own across, and up or down as the ground it stands on slopes: a body that has
+/// just been lifted onto a step rose its height within one physics step, and led by that (ACE's
+/// `CachedVelocity` as it stands) a shot goes over its head. In the air it is the cached velocity.
+#[must_use]
+pub fn velocity_to_lead(o: &dereth_physics::PhysicsObj) -> Vector3 {
+    let v = o.cached_velocity;
+    let n = o.contact_plane.normal;
+    let up = if o.transient_state.in_contact() && n.z >= dereth_physics::globals::FLOOR_Z {
+        -(n.x * v.x + n.y * v.y) / n.z
+    } else {
+        v.z
+    };
+    Vector3::new(v.x, v.y, up)
+}
+
 /// `(PhysicsObj.TransientState & TransientStateFlags.OnWalkable) != 0` (a field read).
 #[must_use]
 pub fn on_walkable(w: &World, h: PhysHandle) -> bool {
