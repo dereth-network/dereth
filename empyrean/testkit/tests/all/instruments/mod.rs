@@ -1,4 +1,5 @@
 pub(crate) mod arrivals_moved;
+pub(crate) mod item_appraisals;
 #[cfg(feature = "soak")]
 pub(crate) mod network_two_worlds;
 pub(crate) mod phasing_load;
