@@ -530,7 +530,7 @@ pub mod sample {
                 displace_y: 0.0,
                 min_scale: 1.0,
                 max_scale: 1.0,
-                max_rot: 0.0,
+                max_rot: 360.0,
                 min_slope: 0.0,
                 max_slope: 1.0,
                 align: 0,

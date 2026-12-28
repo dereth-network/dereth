@@ -2426,6 +2426,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "world.scenery.a-server-slot-is-turned-as-its-scene-turns-an-object",
+        says: "A server's slot is turned as the objects of its scene are, as far as the slot \
+               allows. An outdoor encounter stands turned that way: what it makes faces so, and \
+               a camp's places turn with it while its creatures keep their own facing.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-ENCOUNTER-SLOT-FACING"),
+        station: "dereth-terrain::lib::scenery::tests::a_server_slot_is_turned_as_a_tree_in_its_place_would_be",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "world.scenery.a-slope-aligned-piece-faces-downhill-and-stays-upright",
         says: "Generated scenery that follows the slope is turned to face downhill and stands \
                upright, not tipped over onto the slope; on level ground it faces north.",

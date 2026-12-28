@@ -5151,12 +5151,14 @@ pub static DIVERGENCES: &[Divergence] = &[
         kind: "retail",
         headline: "Outdoor encounters spawn only where retail's world leaves a spot for one, at \
                    that spot, once: no longer at every row's grid point, and never twice on a \
-                   landblock edge.",
+                   landblock edge. What they make faces the way that spot does, not north.",
         tests: "`dereth-terrain::lib::scenery::tests::a_server_slot_is_a_scene_object_the_client_never_grows`, \
+                `dereth-terrain::lib::scenery::tests::a_server_slot_is_turned_as_a_tree_in_its_place_would_be`, \
                 `dereth-terrain::lib::scenery::tests::a_slot_on_a_shared_edge_belongs_to_the_landblock_its_point_lands_in`, \
-                `empyrean-world::all::world::encounter_slots::an_encounter_stands_at_its_slots_placed_point_not_at_its_vertex`, \
+                `empyrean-world::all::world::encounter_slots::an_encounter_stands_at_its_slots_placed_point_and_turn_not_at_its_vertex`, \
                 `empyrean-world::all::world::encounter_slots::an_edge_vertex_row_fires_once_in_the_landblock_that_holds_its_slot`, \
                 `empyrean-world::all::world::encounter_slots::a_row_whose_vertex_has_no_slot_fires_nowhere`, \
+                `empyrean-world::all::world::encounter_slots::real_content::on_the_end_of_retail_dats_a_slot_is_turned_as_what_stood_there_on_retail`, \
                 `empyrean-world::all::world::encounter_slots::real_content::on_the_end_of_retail_dats_aces_rows_fire_only_where_a_slot_survives`, \
                 `empyrean-world::all::world::launch_content::encounters::on_the_launch_world_a_row_fires_only_where_a_slot_survives`, \
                 `empyrean-world::all::world::terrain::an_encounter_in_a_cell_with_a_building_is_destroyed`",

@@ -1008,6 +1008,35 @@ mod tests {
         assert_eq!(on_road, slots);
     }
 
+    /// Behaviour: world.scenery.a-server-slot-is-turned-as-its-scene-turns-an-object
+    #[test]
+    fn a_server_slot_is_turned_as_a_tree_in_its_place_would_be() {
+        let offset = Vec3::new(6.0, 2.0, 0.0);
+        // The slots of retail's scenes allow a full turn, a half turn or none.
+        for (max_rot, over) in [(360.0f32, 270.0f32), (180.0, 90.0), (0.0, -1.0)] {
+            let [tree, slot] = [false, true].map(|server| ObjectDesc {
+                max_rot,
+                ..object_at(offset, server)
+            });
+            let (trees, _) = grown_and_slots(0x20, 0x20, &[tree], false);
+            let (_, slots) = grown_and_slots(0x20, 0x20, &[slot], false);
+            let headings = |v: Vec<(usize, Frame)>| {
+                v.into_iter()
+                    .map(|(vertex, f)| (vertex, crate::math::get_heading(&f)))
+                    .collect::<Vec<_>>()
+            };
+            let slots = headings(slots.iter().map(|s| (s.vertex, s.frame)).collect());
+            assert_eq!(
+                slots,
+                headings(trees.iter().map(|p| (p.vertex, p.frame)).collect())
+            );
+            assert!(
+                slots.iter().all(|&(_, h)| h <= max_rot) && slots.iter().any(|&(_, h)| h > over),
+                "a limit of {max_rot}: {slots:?}"
+            );
+        }
+    }
+
     /// Behaviour: world.scenery.a-slot-on-a-shared-edge-belongs-to-the-landblock-its-point-lands-in
     #[test]
     fn a_slot_on_a_shared_edge_belongs_to_the_landblock_its_point_lands_in() {

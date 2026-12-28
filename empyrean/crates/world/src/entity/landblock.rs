@@ -751,13 +751,17 @@ fn spawn_dynamic_shard_objects(w: &mut World, id: LandblockId) {
 /// Not ACE (V577): ACE stands every row at its vertex (`cell * 24`, clamped to 0.5–191.5) and
 /// destroys it in a land cell with a building. Here each one stands where
 /// [`encounter_placements`] puts it, on a live scene slot (whose cell has no building), at the
-/// slot's placed point.
+/// slot's placed point and turned as the slot is, so what it makes faces that way.
 fn spawn_encounters(w: &mut World, id: LandblockId) {
     // get the encounter spawns for this landblock
     let encounters = encounter_placements(w, id.landblock());
 
     for placement in encounters {
-        let EncounterPlacement { encounter, origin } = placement;
+        let EncounterPlacement {
+            encounter,
+            origin,
+            rotation,
+        } = placement;
         let Some(wo) = world_object_factory_create_new_world_object(w, encounter.weenie_class_id)
         else {
             continue;
@@ -773,7 +777,7 @@ fn spawn_encounters(w: &mut World, id: LandblockId) {
 
             origin.z = physics_landblock_get_z(w, id, origin);
 
-            let location = Position::from_vectors(obj_cell_id, origin, Quaternion::IDENTITY);
+            let location = Position::from_vectors(obj_cell_id, origin, rotation);
             if let Some(o) = w.objects.get_mut(guid) {
                 o.set_location(Some(location));
             }
@@ -812,6 +816,8 @@ pub struct EncounterPlacement {
     pub encounter: Encounter,
     /// The slot's placed point, landblock-relative, on the terrain.
     pub origin: Vec3,
+    /// The slot's turn about the vertical.
+    pub rotation: Quaternion,
 }
 
 /// Not ACE (V577): where a landblock's outdoor encounters stand. A row fires only on a live
@@ -885,6 +891,7 @@ pub fn encounter_placements(w: &World, landblock: u16) -> Vec<EncounterPlacement
             i32::try_from(slot.vertex % 9).unwrap_or(-1),
         );
         let own = rows_of(0, 0);
+        let turn = slot.frame.rotation;
         let Some((key, encounter)) = (if let Some(k) = row_at(own, i, j) {
             Some(((false, k), own[k].clone()))
         } else {
@@ -923,6 +930,7 @@ pub fn encounter_placements(w: &World, landblock: u16) -> Vec<EncounterPlacement
             EncounterPlacement {
                 encounter,
                 origin: slot.frame.origin,
+                rotation: Quaternion::new(turn.x, turn.y, turn.z, turn.w),
             },
         ));
     }

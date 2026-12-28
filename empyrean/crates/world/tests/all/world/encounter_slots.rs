@@ -1,6 +1,7 @@
 //! Divergence: V577
 //! Outdoor encounters fire only on a live scene slot of their vertex and stand at the slot's
-//! placed point; the row of an edge vertex fires once, in the landblock that holds the slot.
+//! placed point, turned as the slot is; the row of an edge vertex fires once, in the landblock
+//! that holds the slot.
 //! Fixture: fake dats with one slot scene and flat land (`FakeDats::with_encounter_slots_offset`);
 //! in the real-content tier the retail dats and world.pack; with `launch-content`, the Launch fixture.
 
@@ -68,7 +69,7 @@ fn fired(w: &World, landblock: u16) -> Vec<(u32, (f32, f32))> {
 }
 
 #[test]
-fn an_encounter_stands_at_its_slots_placed_point_not_at_its_vertex() {
+fn an_encounter_stands_at_its_slots_placed_point_and_turn_not_at_its_vertex() {
     let (mut w, clock) = world(
         MemContent::new().encounter(row(1, WEST, 2, 3)),
         Vec3::new(5.0, 3.0, 0.0),
@@ -105,6 +106,12 @@ fn an_encounter_stands_at_its_slots_placed_point_not_at_its_vertex() {
         slot.frame.origin
     );
     assert!(at.position_z.abs() < 1e-4, "on the ground: {at:?}");
+    let (turn, q) = (at.rotation(), slot.frame.rotation);
+    assert!(q.z.abs() > 0.01, "the slot is turned: {q:?}");
+    assert!(
+        (turn.z - q.z).abs() < 1e-4 && (turn.w - q.w).abs() < 1e-4,
+        "{at:?} is turned as the slot {q:?}"
+    );
 }
 
 #[test]
@@ -254,6 +261,50 @@ mod real_content {
     use empyrean_dat::{DatManager, RealDats};
 
     use super::*;
+
+    /// Oracle: recorded end-of-retail sessions, in which what stood beside each of these slots
+    /// faced one way in 24 to 479 of them; the scene of the last three allows a slot no turn, or
+    /// (0x98E8, one session) half a turn.
+    #[test]
+    fn on_the_end_of_retail_dats_a_slot_is_turned_as_what_stood_there_on_retail() {
+        // (landblock, the slot's vertex, its index in the scene, degrees clockwise from north)
+        const FACED: &[(u16, (usize, usize), usize, f32)] = &[
+            (0x7C64, (7, 3), 0, 301.5),
+            (0x7D64, (1, 1), 0, 299.0),
+            (0x7D64, (6, 3), 0, 260.6),
+            (0x7D64, (7, 7), 2, 103.9),
+            (0x9722, (3, 1), 0, 153.9),
+            (0xA9B3, (6, 3), 0, 251.9),
+            (0xA9B3, (6, 4), 6, 209.2),
+            (0xD095, (2, 6), 6, 10.8),
+            (0xD757, (7, 0), 3, 323.9),
+            (0x0905, (1, 5), 1, 0.0),
+            (0xBAE8, (5, 6), 1, 0.0),
+            (0x98E8, (5, 5), 3, 113.7),
+        ];
+        let dir = dereth_dat::testing::dat_dir();
+        let source = RealDats::open(&dir).unwrap_or_else(|e| {
+            panic!(
+                "the real-content tier needs the retail dats under {} (set DERETH_TEST_DAT_DIR): {e}",
+                dir.display()
+            )
+        });
+        let dats = DatManager::initialize(Arc::new(source)).expect("retail dats");
+        let clock = VirtualClock::default();
+        let w = World::new(ClockSnapshot::take(&clock, 0.0), dats);
+        for &(block, (i, j), index, faced) in FACED {
+            let slot = phys_ext::scene_slots(&w, PLandblockId(block))
+                .into_iter()
+                .find(|s| s.vertex == i * 9 + j && s.index == index)
+                .unwrap_or_else(|| panic!("{block:04X} has no slot {index} at ({i}, {j})"));
+            let turn = dereth_primitives::frame::get_heading(&slot.frame);
+            let off = (turn - faced).rem_euclid(360.0);
+            assert!(
+                off.min(360.0 - off) < 0.1,
+                "{block:04X} ({i}, {j}) {index}: turned {turn}, faced {faced}"
+            );
+        }
+    }
 
     #[test]
     fn on_the_end_of_retail_dats_aces_rows_fire_only_where_a_slot_survives() {
