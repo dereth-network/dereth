@@ -1877,6 +1877,60 @@ fn wake_up_alerts_friendly_monsters_of_its_type() {
         .is_some_and(|a| a.contains_key(&PLAYER.full())));
 }
 
+/// An idle guard of a faction at 100, and another creature `x` along, idle or awake, of `faction`
+/// (none: no faction at all), after the guard has looked for enemies (`FactionMob_CheckMonsters`).
+fn guard_beside(x: f32, faction: Option<i32>, awake: bool) -> (H, ObjectGuid) {
+    let mut h = H::new();
+    lm::get_landblock(&mut h.w, lb_id(), false, false);
+    let other = ObjectGuid::new(0x8000_0201);
+    for (g, name, x, faction) in [
+        (MONSTER, "Guard", 100.0, Some(1)),
+        (other, "Other", x, faction),
+    ] {
+        h.creature(Class::Creature, g, name, x, 100.0);
+        if let Some(bits) = faction {
+            let o = h.w.objects.get_mut(g).unwrap();
+            o.set_property(PropertyInt::Faction1Bits, bits);
+            monster::set_monster_state(o);
+        }
+        h.place(g);
+    }
+    if awake {
+        awareness::wake_up(&mut h.w, other, false);
+    }
+    awareness::faction_mob_check_monsters(&mut h.w, MONSTER);
+    (h, other)
+}
+
+/// An idle creature of a faction that notices an enemy wakes itself and turns on it, whether the
+/// enemy is awake already or idle (which it stays); one beyond its sight is left alone.
+#[test]
+fn a_faction_creature_wakes_itself_on_noticing_an_enemy() {
+    for enemy_faction in [None, Some(2)] {
+        for enemy_awake in [true, false] {
+            let case = format!("enemy of {enemy_faction:?}, awake: {enemy_awake}");
+            let (h, enemy) = guard_beside(105.0, enemy_faction, enemy_awake);
+            assert!(awareness::is_awake(&h.w, MONSTER), "{case}");
+            assert_eq!(combat::attack_target(&h.w, MONSTER), Some(enemy), "{case}");
+            assert_eq!(awareness::is_awake(&h.w, enemy), enemy_awake, "{case}");
+
+            let (h, _) = guard_beside(160.0, enemy_faction, enemy_awake);
+            assert!(!awareness::is_awake(&h.w, MONSTER), "60 m away: {case}");
+        }
+    }
+}
+
+/// Two creatures of one faction leave each other alone, whether the other is awake or idle.
+#[test]
+fn creatures_of_one_faction_leave_each_other_alone() {
+    for other_awake in [true, false] {
+        let (h, other) = guard_beside(105.0, Some(1), other_awake);
+        assert!(!awareness::is_awake(&h.w, MONSTER), "awake: {other_awake}");
+        assert_eq!(combat::attack_target(&h.w, MONSTER), None);
+        assert_eq!(combat::attack_target(&h.w, other), None);
+    }
+}
+
 /// The ACE.Entity reductions the maneuver choice falls back on.
 #[test]
 fn multi_strike_and_subsequent_reductions() {

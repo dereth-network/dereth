@@ -38,6 +38,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Scrolls now say which spell is on them and what it does, as on retail.
 - Looking at armor with strong banes on it now shows its whole protection.
 - Monsters in the wild no longer all face north when they appear.
+- Fixed faction creatures ignoring enemies near them until attacked.
 
 ## 0.6.3 (2026-12-24)
 

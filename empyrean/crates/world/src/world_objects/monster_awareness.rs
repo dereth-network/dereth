@@ -757,7 +757,7 @@ pub fn faction_mob_check_monsters(w: &mut World, this: ObjectGuid) {
             continue;
         }
 
-        creature_combat::alert_monster(w, this, creature);
+        creature_combat::alert_monster(w, creature, this);
         break;
     }
 }
