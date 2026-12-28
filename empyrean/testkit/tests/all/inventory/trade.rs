@@ -2,7 +2,7 @@
 //! Trade open refused out of reach/ignored; full trade swaps items; change after accept resets;
 //! attuned refused; receiver cannot carry fails; fellowship invite through ConfirmationResponse;
 //! item in trade cannot be used; rotation kept on exact spot.
-//! Divergence: V529
+//! Divergence: V529, V-trade-accept-names-the-items
 //! Fixture: a virtual-time TestServer, isolated stores and synthetic dats.
 
 pub(crate) use std::sync::Arc;
@@ -17,9 +17,11 @@ pub(crate) use dereth_protocol::social::{
     FellowshipCreate, FellowshipFullUpdate, FellowshipRecruit,
 };
 pub(crate) use dereth_protocol::trade::{
-    Trade, TradeAcceptTradeRecv, TradeAcceptTradeRequest, TradeAddToTrade, TradeAddToTradeRecv,
-    TradeOpenTradeNegotiations, TradeRegisterTrade, TradeResetTradeRecv, TradeTradeFailure,
+    trade_side, Trade, TradeAcceptTradeRecv, TradeAcceptTradeRequest, TradeAddToTrade,
+    TradeAddToTradeRecv, TradeOpenTradeNegotiations, TradeRegisterTrade, TradeResetTradeRecv,
+    TradeTradeFailure,
 };
+pub(crate) use dereth_protocol::types::ContentProfile;
 pub(crate) use dereth_protocol::Message;
 pub(crate) use empyrean_content::models::world::Weenie;
 pub(crate) use empyrean_content::MemContent;
@@ -284,8 +286,37 @@ pub(crate) fn weenie_errors(g: &[Got]) -> Vec<u32> {
         .collect()
 }
 
-pub(crate) fn accept() -> TradeAcceptTradeRequest {
-    TradeAcceptTradeRequest(Trade::default())
+/// The accept `player`'s client sends: the trade as the server has shown it to that client.
+pub(crate) fn accept(ts: &TestServer, player: ClientId) -> TradeAcceptTradeRequest {
+    let mut seen = Trade::default();
+    for g in trade_events(ts, player, 0) {
+        match g.kind {
+            REGISTER_TRADE => {
+                seen = Trade {
+                    partner: g.decode::<TradeRegisterTrade>().partner,
+                    ..Trade::default()
+                };
+            }
+            RESET_TRADE => {
+                seen.self_list.clear();
+                seen.partner_list.clear();
+            }
+            ADD_TO_TRADE => {
+                let add: TradeAddToTradeRecv = g.decode();
+                let list = if add.side == trade_side::SELF {
+                    &mut seen.self_list
+                } else {
+                    &mut seen.partner_list
+                };
+                list.push(ContentProfile {
+                    iid: add.item,
+                    container_properties: 0,
+                });
+            }
+            _ => {}
+        }
+    }
+    TradeAcceptTradeRequest(seen)
 }
 
 /// Two players side by side with a registered trade, opened over the wire: Alpha's
@@ -463,7 +494,8 @@ pub(crate) fn a_full_trade_swaps_the_items() {
 
     // Alpha accepts: both are told
     let (na, nb) = (ts.received_raw(a).len(), ts.received_raw(b).len());
-    ts.send_game_action(a, &accept());
+    let accepts = accept(&ts, a);
+    ts.send_game_action(a, &accepts);
     ts.advance(0.1);
     let ga = trade_events(&ts, a, na);
     let gb = trade_events(&ts, b, nb);
@@ -477,7 +509,8 @@ pub(crate) fn a_full_trade_swaps_the_items() {
 
     // Bravo accepts: the double accept finalises (Bravo is `this`, Alpha the target)
     let (na, nb) = (ts.received_raw(a).len(), ts.received_raw(b).len());
-    ts.send_game_action(b, &accept());
+    let accepts = accept(&ts, b);
+    ts.send_game_action(b, &accepts);
     ts.advance(0.1);
     let gb_now = trade_events(&ts, b, nb);
     assert_eq!(
@@ -584,7 +617,8 @@ pub(crate) fn a_change_after_accept_resets_the_accepts() {
     ts.advance(0.1);
 
     offer(&mut ts, a, b, gem);
-    ts.send_game_action(a, &accept());
+    let accepts = accept(&ts, a);
+    ts.send_game_action(a, &accepts);
     ts.advance(0.1);
     assert!(player_trade::trade_accepted(
         &ts.world,
@@ -603,7 +637,8 @@ pub(crate) fn a_change_after_accept_resets_the_accepts() {
     ));
 
     let nb = ts.received_raw(b).len();
-    ts.send_game_action(b, &accept());
+    let accepts = accept(&ts, b);
+    ts.send_game_action(b, &accepts);
     ts.advance(1.0);
     assert_eq!(
         transients(&trade_events(&ts, b, nb)),
@@ -612,7 +647,42 @@ pub(crate) fn a_change_after_accept_resets_the_accepts() {
     );
     assert_eq!(inventory(&ts, ALPHA), [gem]);
 
-    ts.send_game_action(a, &accept());
+    let accepts = accept(&ts, a);
+    ts.send_game_action(a, &accepts);
+    ts.advance(1.0);
+    assert_eq!(inventory(&ts, ALPHA), [cup]);
+    assert_eq!(inventory(&ts, BRAVO), [gem]);
+}
+
+/// Bravo adds the cup while Alpha's accept of the gem alone is on its way: the accept names a trade
+/// that is no longer on the table, so it is refused, and Bravo's accept moves nothing until Alpha
+/// has seen the cup and accepted again.
+#[test]
+pub(crate) fn an_accept_that_crosses_a_change_is_refused() {
+    let (mut ts, a, b) = open_trade(100, 100);
+    let gem = in_pack(&mut ts.world, ALPHA, GEM);
+    let cup = in_pack(&mut ts.world, BRAVO, CUP);
+    ts.advance(0.1);
+    offer(&mut ts, a, b, gem);
+    let before_the_cup = accept(&ts, a);
+    offer(&mut ts, b, a, cup);
+
+    let (na, nb) = (ts.received_raw(a).len(), ts.received_raw(b).len());
+    ts.send_game_action(a, &before_the_cup);
+    ts.advance(0.1);
+    let ga = trade_events(&ts, a, na);
+    assert_eq!(kinds(&ga), [ACCEPT_TRADE, TRANSIENT]);
+    assert_eq!(ga[0].decode::<TradeAcceptTradeRecv>().source.0, 0);
+    assert_eq!(transients(&ga), ["Trade confirmation failed..."]);
+    assert!(trade_events(&ts, b, nb).is_empty(), "Bravo hears nothing");
+
+    let accepts = accept(&ts, b);
+    ts.send_game_action(b, &accepts);
+    ts.advance(1.0);
+    assert_eq!(inventory(&ts, ALPHA), [gem], "nothing moves");
+
+    let accepts = accept(&ts, a);
+    ts.send_game_action(a, &accepts);
     ts.advance(1.0);
     assert_eq!(inventory(&ts, ALPHA), [cup]);
     assert_eq!(inventory(&ts, BRAVO), [gem]);
@@ -659,11 +729,13 @@ pub(crate) fn a_trade_the_receiver_cannot_carry_fails() {
     ts.advance(0.1);
 
     offer(&mut ts, a, b, anvil);
-    ts.send_game_action(a, &accept());
+    let accepts = accept(&ts, a);
+    ts.send_game_action(a, &accepts);
     ts.advance(0.1);
 
     let (na, nb) = (ts.received_raw(a).len(), ts.received_raw(b).len());
-    ts.send_game_action(b, &accept());
+    let accepts = accept(&ts, b);
+    ts.send_game_action(b, &accepts);
     ts.advance(1.0);
     let ga = trade_events(&ts, a, na);
     let gb = trade_events(&ts, b, nb);
@@ -827,9 +899,11 @@ pub(crate) fn an_item_its_receiver_cannot_take_goes_back_to_its_owner() {
     ts.advance(0.1);
     offer(&mut ts, a, b, gem);
     offer(&mut ts, b, a, cup);
-    ts.send_game_action(a, &accept());
+    let accepts = accept(&ts, a);
+    ts.send_game_action(a, &accepts);
     ts.advance(0.1);
-    ts.send_game_action(b, &accept());
+    let accepts = accept(&ts, b);
+    ts.send_game_action(b, &accepts);
     ts.advance(0.1);
     // Bravo's pack has no room left by the time the items change hands.
     ts.world
@@ -871,9 +945,11 @@ pub(crate) fn a_traded_item_is_saved_with_an_owner_throughout() {
     ts.advance(0.1);
     assert_eq!(stored_container(&ts, gem), Some(ALPHA));
     offer(&mut ts, a, b, gem);
-    ts.send_game_action(a, &accept());
+    let accepts = accept(&ts, a);
+    ts.send_game_action(a, &accepts);
     ts.advance(0.1);
-    ts.send_game_action(b, &accept());
+    let accepts = accept(&ts, b);
+    ts.send_game_action(b, &accepts);
     ts.advance(0.1);
 
     assert_eq!(

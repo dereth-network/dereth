@@ -470,8 +470,7 @@ fn buy_and_sell_read_the_clients_layout() {
     assert_eq!(reads, with_header(0x0060, vec![decoded(&m)]));
 }
 
-/// AcceptTrade reads the whole packed trade the client sends, both item lists included, and still
-/// acts on the server's own trade state only.
+/// AcceptTrade reads the whole packed trade the client sends, both item lists included.
 #[test]
 fn accept_trade_reads_both_item_lists() {
     let mut w = world_with(SessionState::WorldConnected, true);

@@ -40,6 +40,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Monsters in the wild no longer all face north when they appear.
 - Fixed faction creatures ignoring enemies near them until attacked.
 - Fixed monsters not casting at a target when another creature stood in between.
+- Accepting a trade the other player has just changed now fails, as on retail.
 
 ## 0.6.3 (2026-12-24)
 

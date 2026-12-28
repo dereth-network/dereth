@@ -51,10 +51,12 @@ use dereth_protocol::objects::{
     ItemUseDone, ItemWearItem, LoginCreatePlayer, ObjectCreatePayload,
 };
 use dereth_protocol::trade::{
-    Trade, TradeAcceptTradeRequest, TradeAddToTrade, TradeCloseTradeNegotiations,
-    TradeOpenTradeNegotiations, TradeRegisterTrade,
+    trade_side, Trade, TradeAcceptTradeRecv, TradeAcceptTradeRequest, TradeAddToTrade,
+    TradeAddToTradeRecv, TradeCloseTradeNegotiations, TradeOpenTradeNegotiations,
+    TradeRegisterTrade,
 };
 use dereth_protocol::types::space::{Frame, PositionWire, Quat, Vec3};
+use dereth_protocol::types::ContentProfile;
 use dereth_protocol::{self as proto, Message};
 
 /// The weenies the behaviours look for (ACE's world DB).
@@ -393,6 +395,10 @@ pub struct Bot {
     activity: Activity,
     /// Set by the driver: the next behaviour is a trade with this partner.
     pub trade_with: Option<(u32, TradeRole)>,
+    /// The trade as the server has shown it: what an accept names.
+    trade_seen: Trade,
+    /// The server refused the last accept.
+    trade_refused: bool,
     /// Set by the driver near the end of the run: log off and stay off.
     pub finish: bool,
     /// Relogs are allowed (the UDP smoke keeps its bots in the world).
@@ -472,6 +478,8 @@ impl Bot {
             known: HashMap::new(),
             activity: Activity::Idle { until: 0.0 },
             trade_with: None,
+            trade_seen: Trade::default(),
+            trade_refused: false,
             finish: false,
             allow_relog: true,
             allow_fight: true,
@@ -679,6 +687,23 @@ impl Bot {
             }
         } else if is::<TradeRegisterTrade>(k) {
             self.trade_registered = true;
+            self.trade_seen = Trade::default();
+        } else if is::<TradeAddToTradeRecv>(k) {
+            if let Some(add) = read::<TradeAddToTradeRecv>(m) {
+                let list = if add.side == trade_side::SELF {
+                    &mut self.trade_seen.self_list
+                } else {
+                    &mut self.trade_seen.partner_list
+                };
+                list.push(ContentProfile {
+                    iid: add.item,
+                    container_properties: 0,
+                });
+            }
+        } else if is::<TradeAcceptTradeRecv>(k) {
+            if read::<TradeAcceptTradeRecv>(m).is_some_and(|a| a.source.0 == 0) {
+                self.trade_refused = true;
+            }
         } else if is::<CommunicationWeenieError>(k) {
             if let Some(e) = read::<CommunicationWeenieError>(m) {
                 *self.stats.weenie_errors.entry(e.error_type).or_insert(0) += 1;
@@ -1444,7 +1469,11 @@ impl Bot {
             }
             TradePhase::Offered { at } => {
                 if now - at >= 1.0 {
-                    io.action(&TradeAcceptTradeRequest(Trade::default()));
+                    self.trade_refused = false;
+                    io.action(&TradeAcceptTradeRequest(Trade {
+                        partner: ObjectId(partner),
+                        ..self.trade_seen.clone()
+                    }));
                     self.activity = Activity::Trade {
                         partner,
                         role,
@@ -1456,6 +1485,14 @@ impl Bot {
             TradePhase::Accepted => {
                 if self.trade_complete {
                     end(self, io, true, "");
+                } else if self.trade_refused {
+                    // something was still on its way when it accepted: look again
+                    self.activity = Activity::Trade {
+                        partner,
+                        role,
+                        phase: TradePhase::Offered { at: now },
+                        since,
+                    };
                 } else if now - since > 30.0 {
                     end(self, io, false, "never completed");
                 }

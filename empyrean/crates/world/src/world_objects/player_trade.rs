@@ -6,6 +6,8 @@
 //! as ACE does. Other files read `IsTrading`, `TradePartner` and `ItemsInTradeWindow` through
 //! [`is_trading`], [`trade_partner`] and [`items_in_trade_window`].
 
+use dereth_protocol::trade::Trade;
+use dereth_protocol::types::ContentProfile;
 use empyrean_common::dotnet::{DotNetDict, DotNetHashSet};
 use empyrean_entity::enums::{
     CharacterOption, ChatMessageType, CombatMode, EndTradeReason, TradeSide, WeenieError,
@@ -431,9 +433,36 @@ pub fn clear_trade_acceptance(w: &mut World, this: ObjectGuid) {
     send_event(w, this, game_event_clear_trade_acceptance);
 }
 
+/// Whether `seen`, the trade a client says it is accepting, is the trade `this` is in: the same
+/// partner and the same items on both sides, in any order.
+fn is_the_trade_on_the_table(w: &World, this: ObjectGuid, seen: &Trade) -> bool {
+    let partner = fields(w, this).trade_partner;
+    let same = |player: ObjectGuid, list: &[ContentProfile]| {
+        let items = items_in_trade_window(w, player);
+        items.len() == list.len()
+            && items
+                .iter()
+                .all(|item| list.iter().any(|c| c.iid.0 == item.full()))
+    };
+    partner != ObjectGuid::INVALID
+        && seen.partner.0 == partner.full()
+        && same(this, &seen.self_list)
+        && same(partner, &seen.partner_list)
+}
+
 // ACE: Player.HandleActionAcceptTrade
-pub fn handle_action_accept_trade(w: &mut World, this: ObjectGuid) {
+/// `seen` is the trade the player's client had on screen.
+pub fn handle_action_accept_trade(w: &mut World, this: ObjectGuid, seen: &Trade) {
     if fields(w, this).trade_transfer_in_progress {
+        return;
+    }
+
+    // DIVERGE: V-trade-accept-names-the-items, an accept of any other trade than the one on the
+    // table is refused, to the player who sent it alone; ACE takes every accept.
+    if !is_the_trade_on_the_table(w, this, seen) {
+        fields_mut(w, this).trade_accepted = false;
+        send_event(w, this, |d| game_event_accept_trade(d, ObjectGuid::INVALID));
+        transient(w, this, "Trade confirmation failed...");
         return;
     }
 

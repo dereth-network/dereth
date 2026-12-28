@@ -5929,6 +5929,15 @@ pub static DIVERGENCES: &[Divergence] = &[
         tests: "`empyrean-world::all::magic::launch_spell_fixes::a_world_can_cast_its_streaks_without_a_windup`",
     },
     Divergence {
+        id: "V-trade-accept-names-the-items",
+        kind: "retail",
+        headline: "Accepting a trade counts only for the items the player saw. If the other side \
+                   changed something a moment before, the player is told \"Trade confirmation \
+                   failed...\" and has to accept again, as on retail. ACE takes the accept.",
+        tests: "`empyrean-world::all::inventory::trade::an_accept_of_another_trade_than_the_one_on_the_table_is_refused`, \
+                `empyrean-testkit::all::inventory::trade::an_accept_that_crosses_a_change_is_refused`",
+    },
+    Divergence {
         id: "V-weapon-attack-skills",
         kind: "retail",
         headline: "Eighteen weapons attack with the skill retail's did, seven with Heavy, two with \

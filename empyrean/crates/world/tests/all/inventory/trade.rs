@@ -1,11 +1,14 @@
 //! Vectors: fixtures/vectors/trade/
-//! Divergence: V537
+//! Divergence: V537, V-trade-accept-names-the-items
 //! Trade flow and confirmations; trade-item validity replays ACE trade vectors.
 //! Fixture: ACE vectors and explicit expected values, synthetic dats, isolated world state.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use dereth_primitives::ObjectId;
+use dereth_protocol::trade::Trade;
+use dereth_protocol::types::ContentProfile;
 use empyrean_common::clock::{ClockSnapshot, VirtualClock};
 use empyrean_common::dotnet::datetime::TimeSpan;
 use empyrean_common::dotnet::DotNetHashSet;
@@ -442,6 +445,103 @@ fn closing_clears_both_sides_unless_a_transfer_is_in_progress() {
     }
 }
 
+/// The trade `player` is in, as its client was shown it.
+fn on_the_table(w: &World, player: ObjectGuid) -> Trade {
+    let partner = player_trade::trade_partner(w, player);
+    let list = |g: ObjectGuid| {
+        player_trade::items_in_trade_window(w, g)
+            .iter()
+            .map(|item| ContentProfile {
+                iid: ObjectId(item.full()),
+                container_properties: 0,
+            })
+            .collect()
+    };
+    Trade {
+        self_list: list(player),
+        partner_list: list(partner),
+        partner: ObjectId(partner.full()),
+        ..Trade::default()
+    }
+}
+
+fn accept(w: &mut World, player: ObjectGuid) {
+    let seen = on_the_table(w, player);
+    player_trade::handle_action_accept_trade(w, player, &seen);
+}
+
+/// An accept names the trade the player saw. One that names other items than the server holds, on
+/// either side, another partner, or nothing at all is refused: `AcceptTrade` naming nobody and
+/// "Trade confirmation failed...", to that player alone, and an accept given before is gone.
+#[test]
+fn an_accept_of_another_trade_than_the_one_on_the_table_is_refused() {
+    let (mut h, sa, sb) = H::trading();
+    let (gem, cup, ring) = (h.give(A, GEM), h.give(A, GEM), h.give(B, GEM));
+    for item in [gem, cup] {
+        player_trade::handle_action_add_to_trade(&mut h.w, A, item.full(), 0);
+    }
+    player_trade::handle_action_add_to_trade(&mut h.w, B, ring.full(), 0);
+    let seen = on_the_table(&h.w, A);
+    let changed = |change: fn(&mut Trade)| {
+        let mut t = seen.clone();
+        change(&mut t);
+        t
+    };
+    for (what, other) in [
+        ("nothing", Trade::default()),
+        ("one item fewer", changed(|t| t.self_list.truncate(1))),
+        (
+            "partner's item missing",
+            changed(|t| t.partner_list.clear()),
+        ),
+        ("another item", changed(|t| t.partner_list[0].iid.0 += 1)),
+        (
+            "one item twice",
+            changed(|t| t.self_list[1] = t.self_list[0]),
+        ),
+        ("another partner", changed(|t| t.partner.0 += 1)),
+        (
+            "sides swapped",
+            changed(|t| std::mem::swap(&mut t.self_list, &mut t.partner_list)),
+        ),
+    ] {
+        accept(&mut h.w, A);
+        assert!(player_trade::trade_accepted(&h.w, A));
+        start_capture();
+        player_trade::handle_action_accept_trade(&mut h.w, A, &other);
+        let msgs = sent();
+        assert_eq!(
+            first_words(&msgs, sa, GameEventType::AcceptTrade),
+            [0],
+            "{what}"
+        );
+        assert_eq!(
+            transients_to(&msgs, sa),
+            ["Trade confirmation failed..."],
+            "{what}"
+        );
+        assert!(
+            events_to(&msgs, sb).is_empty(),
+            "{what}: the partner hears nothing"
+        );
+        assert!(!player_trade::trade_accepted(&h.w, A), "{what}");
+    }
+
+    // the same items in another order are the same trade
+    let mut turned = seen.clone();
+    turned.self_list.reverse();
+    start_capture();
+    player_trade::handle_action_accept_trade(&mut h.w, A, &turned);
+    let msgs = sent();
+    for s in [sa, sb] {
+        assert_eq!(
+            first_words(&msgs, s, GameEventType::AcceptTrade),
+            [A.full()]
+        );
+    }
+    assert!(player_trade::trade_accepted(&h.w, A));
+}
+
 /// `HandleActionResetTrade`: the window empties, the accept clears, `ResetTrade(whoReset)`.
 /// `HandleActionDeclineTrade`: the decliner's accept clears; both get DeclineTrade naming the
 /// decliner and "Trade confirmation failed...".
@@ -450,7 +550,7 @@ fn reset_and_decline() {
     let (mut h, sa, sb) = H::trading();
     let gem = h.give(A, GEM);
     player_trade::handle_action_add_to_trade(&mut h.w, A, gem.full(), 0);
-    player_trade::handle_action_accept_trade(&mut h.w, A);
+    accept(&mut h.w, A);
     assert!(player_trade::trade_accepted(&h.w, A));
 
     start_capture();
@@ -468,7 +568,7 @@ fn reset_and_decline() {
     assert!(player_trade::items_in_trade_window(&h.w, A).is_empty());
     assert!(!player_trade::trade_accepted(&h.w, A));
 
-    player_trade::handle_action_accept_trade(&mut h.w, B);
+    accept(&mut h.w, B);
     let _ = sent();
     player_trade::handle_action_decline_trade(&mut h.w, B, sb);
     let msgs = sent();
@@ -582,10 +682,10 @@ fn add_to_trade_refuses_summoned_pets_uniques_and_missing_items() {
 #[test]
 fn a_busy_partner_stops_the_finalise() {
     let (mut h, sa, sb) = H::trading();
-    player_trade::handle_action_accept_trade(&mut h.w, A);
+    accept(&mut h.w, A);
     player_magic::set_is_busy(&mut h.w, A, true);
     start_capture();
-    player_trade::handle_action_accept_trade(&mut h.w, B);
+    accept(&mut h.w, B);
     let msgs = sent();
     assert_eq!(
         transients_to(&msgs, sb),
@@ -619,12 +719,12 @@ fn an_offered_item_that_is_gone_declines() {
     let (mut h, sa, sb) = H::trading();
     let gem = h.give(A, GEM);
     player_trade::handle_action_add_to_trade(&mut h.w, A, gem.full(), 0);
-    player_trade::handle_action_accept_trade(&mut h.w, A);
+    accept(&mut h.w, A);
     assert!(container::try_remove_from_inventory(
         &mut h.w, A, gem, false
     ));
     start_capture();
-    player_trade::handle_action_accept_trade(&mut h.w, B);
+    accept(&mut h.w, B);
     let msgs = sent();
     assert_eq!(
         first_words(&msgs, sa, GameEventType::DeclineTrade),
