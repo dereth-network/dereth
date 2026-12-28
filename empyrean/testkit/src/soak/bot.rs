@@ -258,6 +258,7 @@ enum Activity {
     Wander {
         target: Pos,
         stopped: bool,
+        since: f64,
     },
     Loot {
         item: u32,
@@ -902,7 +903,11 @@ impl Bot {
                     self.choose(now, io);
                 }
             }
-            Activity::Wander { target, stopped } => self.wander(now, io, target, stopped),
+            Activity::Wander {
+                target,
+                stopped,
+                since,
+            } => self.wander(now, io, target, stopped, since),
             Activity::Loot { item, phase, since } => self.loot(now, io, item, phase, since),
             Activity::Fight { phase, since } => self.fight(now, io, phase, since),
             Activity::Trade {
@@ -1010,6 +1015,7 @@ impl Bot {
                 self.activity = Activity::Wander {
                     target,
                     stopped: false,
+                    since: now,
                 };
             }
             Kind::Loot => {
@@ -1110,12 +1116,17 @@ impl Bot {
         false
     }
 
-    fn wander(&mut self, now: f64, io: &mut BotIo, target: Pos, stopped: bool) {
+    fn wander(&mut self, now: f64, io: &mut BotIo, target: Pos, stopped: bool, since: f64) {
         if stopped {
             return self.complete("wander", now);
         }
-        if self.step_toward(io, &target, 0.0) {
-            let at = self.pos.expect("a position");
+        let arrived = self.step_toward(io, &target, 0.0);
+        // a bot doesn't see walls: the server puts it back as often as it walks into one
+        let blocked = !arrived && now - since > 10.0;
+        if !arrived && !blocked {
+            return;
+        }
+        if let Some(at) = self.pos {
             io.action(&move_to_state(
                 &at,
                 RawMotionState {
@@ -1123,11 +1134,15 @@ impl Bot {
                     ..RawMotionState::default()
                 },
             ));
-            self.activity = Activity::Wander {
-                target,
-                stopped: true,
-            };
         }
+        if blocked {
+            return self.abandon("blocked", now);
+        }
+        self.activity = Activity::Wander {
+            target,
+            stopped: true,
+            since,
+        };
     }
 
     fn loot(&mut self, now: f64, io: &mut BotIo, item: u32, phase: LootPhase, since: f64) {
