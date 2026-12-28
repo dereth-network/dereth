@@ -1494,7 +1494,8 @@ pub static DIVERGENCES: &[Divergence] = &[
     Divergence {
         id: "V185",
         kind: "retail",
-        headline: "The direct-visibility probe sweeps without a projectile-target filter.",
+        headline: "Retired: the direct-visibility probe has the creature it looks for as its target, \
+                   as in ACE.",
         tests: "",
     },
     Divergence {

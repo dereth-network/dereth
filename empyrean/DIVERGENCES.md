@@ -207,7 +207,7 @@ register, not this file, and rewrite it with
 | V182 | arch | Objects a teleporting player sees are delayed as in ACE, but one destroyed during the delay is skipped. | - |
 | V183 | arch | The event manager starts before the world loop instead of racing the first landblock loads. | - |
 | V184 | arch | Retired: the spell-component table is built from the world's dats per call; same table. | - |
-| V185 | retail | The direct-visibility probe sweeps without a projectile-target filter. | - |
+| V185 | retail | Retired: the direct-visibility probe has the creature it looks for as its target, as in ACE. | - |
 | V186 | arch | Build information comes from compile-time variables set by a release build. | - |
 | V187 | arch | Retired: an unused onboarding timer is a plain struct with its interval. | - |
 | V188 | arch | An object's debug dump prints its header lines only, since there is no reflection. | - |

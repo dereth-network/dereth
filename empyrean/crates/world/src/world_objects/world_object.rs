@@ -701,8 +701,8 @@ fn make_sight_object(w: &mut World) -> PhysHandle {
     sight_obj
 }
 
-/// Returns TRUE if this object has direct line-of-sight visibility to input object.
-// DIVERGE: ACE sets `SightObj.ProjectileTarget` for the sweep; the shared crate's transition has no projectile-target filter (V1).
+/// Returns TRUE if this object has direct line-of-sight visibility to input object. The probe's
+/// target is that object, so it finds an ethereal one and passes through every other creature.
 // ACE: WorldObject.IsDirectVisible
 pub fn is_direct_visible(w: &mut World, this: ObjectGuid, wo: ObjectGuid) -> bool {
     use crate::physics::phys_ext;
@@ -757,6 +757,8 @@ pub fn is_direct_visible(w: &mut World, this: ObjectGuid, wo: ObjectGuid) -> boo
         o.cell = cur_cell;
     }
 
+    phys_ext::set_projectile_target(w, sight_obj, Some(target));
+
     // perform line of sight test
     let transition = w
         .physics
@@ -777,8 +779,7 @@ pub fn is_direct_visible(w: &mut World, this: ObjectGuid, wo: ObjectGuid) -> boo
 }
 
 /// Returns TRUE if this object has direct line-of-sight visibility to a position: the sweep runs
-/// from the position back to this object.
-// DIVERGE: as for the object overload (no `ProjectileTarget` on the probe).
+/// from the position back to this object, which is the probe's target.
 // ACE: WorldObject.IsDirectVisible
 pub fn is_direct_visible_position(w: &mut World, this: ObjectGuid, pos: &Position) -> bool {
     use crate::physics::phys_ext;
@@ -829,6 +830,8 @@ pub fn is_direct_visible_position(w: &mut World, this: ObjectGuid, pos: &Positio
     if let Some(o) = w.physics.get_mut(sight_obj) {
         o.cell = cur_cell;
     }
+
+    phys_ext::set_projectile_target(w, sight_obj, Some(h));
 
     // perform line of sight test
     let transition = w

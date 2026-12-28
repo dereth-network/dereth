@@ -84,15 +84,8 @@ mod facing {
         );
     }
 
-    /// `WorldObject.IsDirectVisible` (WorldObject.cs): the sight probe's sweep from eye level reaches
-    /// a creature standing in the open; a target more than a landblock away is never visible.
-    #[test]
-    fn direct_line_of_sight_reaches_a_nearby_creature() {
-        let mut ts = server();
-        join(&mut ts, "alpha", ALPHA, "Alpha", at(20.0, 20.0));
-        join(&mut ts, "bravo", ALPHA + 1, "Bravo", at(24.0, 20.0));
-        ts.advance(0.5);
-        // the sight probe's setup: a small synthetic sphere (no dats here)
+    /// The sight probe's setup: a small synthetic sphere (no dats here).
+    fn sight_probe(ts: &mut TestServer) {
         let probe = dereth_physics::SetupGeometry {
             spheres: vec![dereth_physics::geom::Sphere::new(
                 dereth_primitives::Vec3::new(0.0, 0.0, 0.1),
@@ -103,6 +96,17 @@ mod facing {
             ..dereth_physics::SetupGeometry::default()
         };
         empyrean_world::physics::phys_ext::register_setup(&mut ts.world, 0x0200_0124, probe);
+    }
+
+    /// `WorldObject.IsDirectVisible` (WorldObject.cs): the sight probe's sweep from eye level reaches
+    /// a creature standing in the open; a target more than a landblock away is never visible.
+    #[test]
+    fn direct_line_of_sight_reaches_a_nearby_creature() {
+        let mut ts = server();
+        join(&mut ts, "alpha", ALPHA, "Alpha", at(20.0, 20.0));
+        join(&mut ts, "bravo", ALPHA + 1, "Bravo", at(24.0, 20.0));
+        ts.advance(0.5);
+        sight_probe(&mut ts);
         let (a, b) = (ObjectGuid::new(ALPHA), ObjectGuid::new(ALPHA + 1));
         assert!(
             empyrean_world::world_objects::world_object::is_direct_visible(&mut ts.world, a, b)
@@ -117,5 +121,32 @@ mod facing {
                 &far
             )
         );
+    }
+
+    /// The probe looks for one creature, so it finds an ethereal one, as a caster has to before it
+    /// casts at it, and another creature standing in between doesn't hide it.
+    #[test]
+    fn direct_line_of_sight_reaches_an_ethereal_creature_past_another_one() {
+        use empyrean_entity::enums::PhysicsState;
+        use empyrean_world::physics::phys_ext;
+
+        let mut ts = server();
+        join(&mut ts, "alpha", ALPHA, "Alpha", at(20.0, 20.0));
+        join(&mut ts, "bravo", ALPHA + 1, "Bravo", at(24.0, 20.0));
+        join(&mut ts, "charlie", ALPHA + 2, "Charlie", at(28.0, 20.0));
+        ts.advance(0.5);
+        sight_probe(&mut ts);
+        let (a, c) = (ObjectGuid::new(ALPHA), ObjectGuid::new(ALPHA + 2));
+        let sees = |ts: &mut TestServer| {
+            empyrean_world::world_objects::world_object::is_direct_visible(&mut ts.world, a, c)
+        };
+        assert!(sees(&mut ts), "past the creature in between");
+
+        // a player just logged in ignores collisions, which an ethereal creature doesn't
+        let body = phys_ext::physics_obj(&ts.world, c).expect("a body");
+        let state = (phys_ext::state(&ts.world, body) & !PhysicsState::IgnoreCollisions)
+            | PhysicsState::Ethereal;
+        phys_ext::set_state(&mut ts.world, body, state);
+        assert!(sees(&mut ts), "an ethereal creature");
     }
 }
