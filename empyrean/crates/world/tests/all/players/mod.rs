@@ -1,4 +1,5 @@
 pub(crate) mod assessing;
+pub(crate) mod assessing_things;
 #[cfg(feature = "real-content")]
 pub(crate) mod bare_body;
 pub(crate) mod character_options_and_queries;

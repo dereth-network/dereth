@@ -2208,39 +2208,6 @@ mod real_content {
         }
     }
 
-    /// A known gap outside this unit: ACE's `Scroll.SetEphemeralValues` sets a scroll's LongDesc
-    /// ("Inscribed spell: ...") from its spell; `scroll.rs` still stubs it (`not_ported!("ACE:
-    /// Spell.Spell")`). Where the port's scroll lacks that one value, it is taken out of ACE's
-    /// item before comparing; once `scroll.rs` sets it, the comparison is exact again.
-    fn exclude_scroll_long_desc(expected: &Value, got: &Value) -> (Value, usize) {
-        let mut expected = expected.clone();
-        let mut n = 0;
-        if let (Some(e_items), Some(g_items)) = (
-            expected.get_mut("items").and_then(Value::as_array_mut),
-            got.get("items").and_then(Value::as_array),
-        ) {
-            for (e, g) in e_items.iter_mut().zip(g_items) {
-                let is_long_desc = |x: &Value| {
-                    x[0] == "string"
-                        && x[1] == 16
-                        && x[2]
-                            .as_str()
-                            .is_some_and(|s| s.starts_with("Inscribed spell: "))
-                };
-                let got_has = g["set"]
-                    .as_array()
-                    .is_some_and(|s| s.iter().any(|x| x[0] == "string" && x[1] == 16));
-                if let Some(set) = e.get_mut("set").and_then(Value::as_array_mut) {
-                    if !got_has && set.iter().any(is_long_desc) {
-                        set.retain(|x| !is_long_desc(x));
-                        n += 1;
-                    }
-                }
-            }
-        }
-        (expected, n)
-    }
-
     /// Takes the weight out of every item that has a workmanship: what loot loses of it is retail's
     /// (V-loot-weight), and all else on the item is ACE's.
     fn without_rolled_weights(mut run: Value) -> Value {
@@ -2289,12 +2256,10 @@ mod real_content {
         let file = vectors::load_named("lootgen", name);
         assert!(!file.cases.is_empty(), "lootgen/{name}: no cases");
         let mut failures = Vec::new();
-        let mut excluded = 0;
         for c in &file.cases {
             let got = without_rolled_weights(each(&mut w, &c.input));
-            let (expected, n) = exclude_scroll_long_desc(&normalise_throws(&c.output), &got);
+            let expected = normalise_throws(&c.output);
             let (expected, got) = up_to_the_first_shield(without_rolled_weights(expected), got);
-            excluded += n;
             if got != expected {
                 failures.push(format!(
                     "in {}\n    expected {}\n    got      {got}",
@@ -2323,11 +2288,6 @@ mod real_content {
   "
                 )
         );
-        if excluded > 0 {
-            eprintln!(
-                "lootgen/{name}: {excluded} scroll LongDesc value(s) excluded (scroll descriptions omitted)"
-            );
-        }
     }
 
     /// Every tier 1-6 death-treasure profile of the pack, rolled under the rules of the era the

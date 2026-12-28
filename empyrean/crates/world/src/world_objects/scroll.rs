@@ -214,7 +214,9 @@ fn scroll_set_ephemeral_values(
     if let Some(spell_did) = o.spell_did() {
         let spell = Spell::new(_env.w, spell_did, false);
 
-        if !spell.not_found() {
+        // the text needs only the spell table: the spell is made without its row of the world, so
+        // it always counts as not found
+        if spell.spell_base.is_some() {
             o.set_long_desc(Some(format!(
                 "Inscribed spell: {}\n{}",
                 spell.name(),

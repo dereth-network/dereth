@@ -5442,6 +5442,14 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::physics::hub_doors::real_content::a_facility_hub_door_opened_and_closed_again_stops_a_body_alike_from_both_faces`",
     },
     Divergence {
+        id: "V-appraised-protection-without-ceiling",
+        kind: "retail",
+        headline: "Looking at armor shows its whole protection with the spells on it, past \
+                   2.0 too, as retail did; a fight still stops at 2.0. ACE shows no more than \
+                   2.0.",
+        tests: "`empyrean-world::all::combat::player_combat::endurance::a_world_can_let_banes_raise_protection_past_two`",
+    },
+    Divergence {
         id: "V-arrival-finds-room",
         kind: "retail",
         headline: "A player sent somewhere, or logging in somewhere, that something solid stands \
@@ -5714,6 +5722,14 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::magic::spellcasting::launch_projectiles::a_casters_imbues_grow_from_150_skill_to_400_until_july_2004`",
     },
     Divergence {
+        id: "V-masked-weapon-amounts",
+        kind: "retail",
+        headline: "A weapon that strikes critically more often or harder, or cleaves armor or \
+                   resistances, says so without the amount, as retail's did. ACE sends the \
+                   amount.",
+        tests: "`empyrean-world::all::players::assessing_things::a_weapons_special_strikes_are_told_without_their_amounts`",
+    },
+    Divergence {
         id: "V-modifyskill-without-the-skill",
         kind: "fix",
         headline: "`@modifyskill` on a player who doesn't have the skill says so, where ACE's \
@@ -5757,6 +5773,13 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-testkit::all::emotes::npc_emotes::an_answer_counts_while_the_one_who_asked_is_busy`",
     },
     Divergence {
+        id: "V-one-description",
+        kind: "retail",
+        headline: "A thing with a long description is sent without its short one, as retail \
+                   did. ACE sends both.",
+        tests: "`empyrean-world::all::players::assessing_things::a_short_description_is_sent_only_without_a_long_one`",
+    },
+    Divergence {
         id: "V-one-time-drops",
         kind: "dereth",
         headline: "A world can limit a creature trophy to one drop per shard. The shard records \
@@ -5776,6 +5799,13 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::world::server_properties::an_operators_change_is_one_row_and_reset_deletes_it`, \
                 `empyrean-world::all::world::server_properties::the_first_start_deletes_stored_defaults_and_lists_the_rest`, \
                 `empyrean-command::all::commands::empyrean_commands::resetproperty_puts_a_changed_property_back_to_its_default_at_once`",
+    },
+    Divergence {
+        id: "V-open-lock-difficulty",
+        kind: "retail",
+        headline: "A door or chest that can lock tells how hard its lock is to pick while it \
+                   is unlocked too, as retail did. ACE leaves it out.",
+        tests: "`empyrean-world::all::players::assessing_things::an_open_lock_still_tells_its_difficulty`",
     },
     Divergence {
         id: "V-phasing",

@@ -34,6 +34,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Arriving where a creature stands now puts you beside it.
 - Fixed players being pulled back over and over on uneven ramps and stairs.
 - Fixed arrows and war spells flying over something that had just climbed a step.
+- Scrolls now say which spell is on them and what it does, as on retail.
+- Looking at armor with strong banes on it now shows its whole protection.
 
 ## 0.6.3 (2026-12-24)
 

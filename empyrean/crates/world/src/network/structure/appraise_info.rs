@@ -339,48 +339,52 @@ impl AppraiseInfo {
                 .insert(PropertyFloat::AbsorbMagicDamage, 1.0);
         }
 
+        // DIVERGE: V-masked-weapon-amounts, retail masked these as it did AbsorbMagicDamage; ACE
+        // sends the amounts.
+        for amount in [
+            PropertyFloat::CriticalFrequency,
+            PropertyFloat::CriticalMultiplier,
+            PropertyFloat::IgnoreArmor,
+            PropertyFloat::ResistanceModifier,
+        ] {
+            if let Some(amount) = self.properties_float.get_mut(&amount) {
+                *amount = 1.0;
+            }
+        }
+
         let o = obj(w, wo);
         if o.is_door() || o.is_chest() {
-            // If wo is not locked, do not send ResistLockpick value. If ResistLockpick is sent for unlocked objects, id panel shows bonus to Lockpick skill
-            if !o.is_locked()
-                && self
-                    .properties_int
-                    .contains_key(&PropertyInt::ResistLockpick)
-            {
-                self.properties_int.remove(&PropertyInt::ResistLockpick);
+            let locked = o.is_locked();
+            // if wo has DefaultLocked property and is unlocked, add that state to the property buckets
+            if !locked && o.get_property(PropertyBool::DefaultLocked).unwrap_or(false) {
+                self.properties_bool.insert(PropertyBool::Locked, false);
             }
 
-            // If wo is locked, append skill check percent, as int, to properties for id panel display on chances of success
-            if o.is_locked() {
-                let resist_lockpick = shims::lock_helper_get_resist_lockpick(w, wo);
+            // If ResistLockpick is sent for a thing that isn't said to be locked or unlocked, the id panel shows a bonus to Lockpick skill
+            // DIVERGE: V-open-lock-difficulty, ACE leaves an open lock's difficulty out.
+            if !locked && !self.properties_bool.contains_key(&PropertyBool::Locked) {
+                self.properties_int.remove(&PropertyInt::ResistLockpick);
+            } else if let Some(resist_lockpick) = shims::lock_helper_get_resist_lockpick(w, wo) {
+                // append skill check percent, as int, to properties for id panel display on chances of success
+                self.properties_int
+                    .insert(PropertyInt::ResistLockpick, resist_lockpick);
 
-                if let Some(resist_lockpick) = resist_lockpick {
-                    self.properties_int
-                        .insert(PropertyInt::ResistLockpick, resist_lockpick);
+                let pick_skill = shims::creature_skill_current(w, examiner, Skill::Lockpick);
 
-                    let pick_skill = shims::creature_skill_current(w, examiner, Skill::Lockpick);
+                let success_chance = crate::world_objects::skill_check::get_skill_chance(
+                    pick_skill as i32,
+                    resist_lockpick,
+                    0.03,
+                ) * 100.0;
 
-                    let success_chance = crate::world_objects::skill_check::get_skill_chance(
-                        pick_skill as i32,
-                        resist_lockpick,
-                        0.03,
-                    ) * 100.0;
-
-                    if !self
-                        .properties_int
-                        .contains_key(&PropertyInt::AppraisalLockpickSuccessPercent)
-                    {
-                        self.properties_int.add(
-                            PropertyInt::AppraisalLockpickSuccessPercent,
-                            empyrean_common::dotnet::CsCast::<i32>::cs_cast(success_chance),
-                        );
-                    }
-                }
-            } else {
-                // if wo has DefaultLocked property and is unlocked, add that state to the property buckets
-                let default_locked = o.get_property(PropertyBool::DefaultLocked);
-                if default_locked.unwrap_or(false) {
-                    self.properties_bool.insert(PropertyBool::Locked, false);
+                if !self
+                    .properties_int
+                    .contains_key(&PropertyInt::AppraisalLockpickSuccessPercent)
+                {
+                    self.properties_int.add(
+                        PropertyInt::AppraisalLockpickSuccessPercent,
+                        empyrean_common::dotnet::CsCast::<i32>::cs_cast(success_chance),
+                    );
                 }
             }
         }
@@ -493,6 +497,15 @@ impl AppraiseInfo {
             //PropertiesInt.Clear();
             //PropertiesInt64.Clear();
             //PropertiesString.Clear();
+        }
+
+        // DIVERGE: V-one-description, ACE sends a thing's short description beside its long one.
+        if !obj(w, wo).is_creature()
+            && self
+                .properties_string
+                .contains_key(&PropertyString::LongDesc)
+        {
+            self.properties_string.remove(&PropertyString::ShortDesc);
         }
 
         self.build_flags();

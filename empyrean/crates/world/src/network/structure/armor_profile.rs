@@ -46,7 +46,7 @@ pub fn armor_profile_new(w: &World, armor: ObjectGuid) -> ArmorProfile {
 
 // ACE: ArmorProfile.GetArmorMod
 /// The effective RL of a piece of armor or clothing against one damage type: the base
-/// resistance (default 1) plus banes/lures, clamped to [-2, 2]. ACE's `armor == null` checks come
+/// resistance (default 1) plus banes/lures, no lower than -2. ACE's `armor == null` checks come
 /// after `armor` has already been dereferenced, so they never fire.
 #[allow(clippy::cast_possible_truncation)] // `(float)` of a double
 pub fn get_armor_mod(w: &World, armor: ObjectGuid, damage_type: DamageType) -> f32 {
@@ -63,29 +63,11 @@ pub fn get_armor_mod(w: &World, armor: ObjectGuid, damage_type: DamageType) -> f
 
     let mut effective_rl = (base_resistance + f64::from(resistance_mod)) as f32;
 
-    // resistance clamp
-    // TODO: this would be a good place to test with client values
-    //if (effectiveRL > 2.0f)
-    //effectiveRL = 2.0f;
-    // DIVERGE: V-early-banes-without-ceiling, only the floor before August 2002.
-    effective_rl = if w.era.formulas.banes_without_ceiling {
-        effective_rl.max(-2.0)
-    } else {
-        math_clamp(effective_rl, -2.0, 2.0)
-    };
+    // DIVERGE: V-appraised-protection-without-ceiling, ACE cuts what is shown to 2.0 too; the
+    // ceiling is the fight's alone.
+    effective_rl = effective_rl.max(-2.0);
 
     effective_rl
-}
-
-/// `Math.Clamp(float, float, float)`: NaN passes through.
-fn math_clamp(value: f32, min: f32, max: f32) -> f32 {
-    if value < min {
-        min
-    } else if value > max {
-        max
-    } else {
-        value
-    }
 }
 
 // ACE: ArmorProfileExtensions.Write

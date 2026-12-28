@@ -273,7 +273,7 @@ fn combat_table() -> CombatManeuverTable {
 
 const VECTOR_SPELLS: [u32; 4] = [64001, 64002, 64003, 64004];
 /// A War Magic spell of range 10 + 0.05 x skill (V336's casters).
-const CLOSE_SPELL: u32 = 64010;
+pub(crate) const CLOSE_SPELL: u32 = 64010;
 /// A War Magic spell of range 90, beyond ACE's cap of 75 (V336).
 const FAR_SPELL: u32 = 64011;
 /// A War Magic spell of range 40 that costs 50 mana.
@@ -362,6 +362,8 @@ fn dats() -> Arc<empyrean_dat::DatManager> {
                 (
                     CLOSE_SPELL,
                     SpellBase {
+                        name: "Close Bolt".to_owned(),
+                        description: "Sends a bolt a short way.".to_owned(),
                         base_range_constant: 10.0,
                         base_range_mod: 0.05,
                         school: 1,

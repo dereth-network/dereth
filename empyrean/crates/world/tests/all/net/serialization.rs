@@ -1288,23 +1288,50 @@ fn world_for(case: &vectors::Case) -> World {
     world_with(dats)
 }
 
+/// Divergence: V-one-description, V-open-lock-difficulty
+/// An appraisal is ACE's to the byte, but for the short description beside a long one and the
+/// difficulty of a lock that is open.
 #[test]
 fn appraisals_match_aces_appraise_info() {
     let file = vectors::load_named("messages", "serialization_appraise");
     assert!(file.cases.len() >= 10);
+    let (mut left_out, mut open_locks) = (0, 0);
     for case in &file.cases {
         let mut w = world();
         let guid = build(&mut w, &case.input["object"]);
-        let info = appraise_info::appraise_info_new(
+        // ACE leaves an open lock's difficulty out, so the door goes without one here
+        let door = w.objects.get_mut(guid).expect("built");
+        if door.is_door() && !door.is_locked() {
+            open_locks += 1;
+            door.remove_property(PropertyInt::ResistLockpick);
+        }
+        let mut info = appraise_info::appraise_info_new(
             &mut w,
             guid,
             g(0x5000_0FFF),
             b(&case.input["success"]),
         );
+        // the short description that ACE sends beside a long one goes back in, and the rest is ACE's
+        let short = w
+            .objects
+            .get(guid)
+            .expect("built")
+            .get_property(PropertyString::ShortDesc);
+        if let Some(short) = short {
+            if !info
+                .properties_string
+                .contains_key(&PropertyString::ShortDesc)
+            {
+                left_out += 1;
+                info.properties_string
+                    .insert(PropertyString::ShortDesc, short);
+            }
+        }
         let mut out = Vec::new();
         appraise_info::write(&mut out, &info);
         assert_eq!(hex(&out), hex_out(case), "{}", case.input);
     }
+    assert_eq!((left_out, open_locks), (2, 2), "ACE's cases of the two");
 }
 
 #[test]

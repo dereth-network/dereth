@@ -455,8 +455,9 @@ fn a_world_can_charge_missiles_half_their_skill_at_full_speed() {
     }
 }
 
-/// Divergence: V-early-banes-without-ceiling
-/// Armor's protection stops at 2.0 from August 2002, in a fight and in what appraising it shows.
+/// Divergence: V-early-banes-without-ceiling, V-appraised-protection-without-ceiling
+/// Armor's protection stops at 2.0 from August 2002 in a fight. What appraising it shows goes past
+/// that in every era.
 #[test]
 fn a_world_can_let_banes_raise_protection_past_two() {
     use empyrean_entity::enums::CombatBodyPart;
@@ -488,7 +489,9 @@ fn a_world_can_let_banes_raise_protection_past_two() {
             let worn = part.get_armor_mod_piece(&mut w, plate_id, DamageType::Fire, false);
             assert!((worn - 100.0 * expected).abs() < 0.01, "{worn}");
             let shown = armor_profile::get_armor_mod(&w, plate_id, DamageType::Fire);
-            assert!((shown - expected).abs() < 1e-5, "{shown}");
+            #[allow(clippy::cast_possible_truncation)]
+            let whole = protection.max(-2.0) as f32;
+            assert!((shown - whole).abs() < 1e-5, "{shown}");
         }
     }
 }
