@@ -1078,6 +1078,22 @@ pub fn enter_world_at_its_record(w: &mut World, h: PhysHandle, pos: &PPosition) 
     true
 }
 
+/// How far above its spot a creature that found no room on it is tried again: as far as a
+/// scattered one's tries start above theirs.
+const ABOVE_ITS_SPOT: f32 = 0.05;
+
+/// [`enter_world`] for a creature that found no room at `pos`: placed a little above it, it comes
+/// down onto what is under it. A recorded spot is where retail's creature had come to rest, and
+/// one resting beside a ramp or on uneven ground can touch it there, which refuses the placement.
+// DIVERGE (V-creature-settles-on-its-spot): ACE doesn't create a creature its spot has no room for.
+pub fn enter_world_from_above(w: &mut World, h: PhysHandle, pos: &PPosition) -> bool {
+    let mut above = *pos;
+    above.frame.origin.z += ABOVE_ITS_SPOT;
+    w.physics.leave_cell(h);
+    w.physics.remove_shadows_from_cells(h);
+    enter_world(w, h, &above)
+}
+
 /// Not ACE (V534): whether a body not yet in the world, placed at `pos` as entering the world
 /// would place it, comes to rest on a surface flat enough to walk on (not water). The creatures
 /// about it are set aside while it is asked: the question is what the spot stands on, not who

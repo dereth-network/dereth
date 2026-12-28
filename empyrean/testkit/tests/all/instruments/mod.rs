@@ -7,3 +7,4 @@ pub(crate) mod position_load;
 pub(crate) mod pull_back_replay;
 #[cfg(feature = "soak")]
 pub(crate) mod soak_trace;
+pub(crate) mod spawns_refused;

@@ -5479,6 +5479,18 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::magic::spellcasting::launch_projectiles::a_life_projectile_hurts_a_crystal_golem`",
     },
     Divergence {
+        id: "V-creature-settles-on-its-spot",
+        kind: "retail",
+        headline: "A creature the world database puts on an exact spot, itself or through a \
+                   spawner, that finds no room there is let down onto it from 5 cm above, as a \
+                   scattered one is. Its spot is where retail's had come to rest, touching a ramp \
+                   or uneven ground beside it. ACE doesn't create it: at the end of retail that \
+                   leaves out about 280 creatures indoors.",
+        tests: "`empyrean-world::all::physics::dat_statics::real_content::a_spawners_creature_whose_spot_it_does_not_fit_comes_down_onto_it`, \
+                `empyrean-world::all::physics::dat_statics::real_content::a_world_database_creature_whose_spot_it_does_not_fit_comes_down_onto_it`, \
+                `empyrean-world::all::physics::dat_statics::real_content::a_creature_made_in_play_where_it_does_not_fit_is_not_created`",
+    },
+    Divergence {
         id: "V-drain-resistance-after-cap",
         kind: "retail",
         headline: "At the end of retail and on New Dereth a target's drain resistance counts after \

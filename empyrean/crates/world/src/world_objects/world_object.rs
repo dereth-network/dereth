@@ -2157,6 +2157,10 @@ pub fn add_physics_obj(w: &mut crate::World, this: empyrean_entity::ObjectGuid) 
     } else {
         phys_ext::enter_world(w, h, &physics_location)
     };
+    // DIVERGE (V-creature-settles-on-its-spot): a creature put on an exact spot that finds no room
+    // there is let down onto it from a little above.
+    let success = success
+        || (put_on_a_spot(w, this) && phys_ext::enter_world_from_above(w, h, &physics_location));
 
     if !success || phys_ext::cur_cell(w, h).is_none() {
         phys_ext::destroy_object(w, h);
@@ -2176,6 +2180,17 @@ pub fn add_physics_obj(w: &mut crate::World, this: empyrean_entity::ObjectGuid) 
     }
 
     true
+}
+
+/// Not ACE: whether this is a creature the world database puts on an exact spot, itself or through
+/// what makes it, rather than one scattered about a point (whose tries start above it already) or
+/// one made in play.
+fn put_on_a_spot(w: &crate::World, this: empyrean_entity::ObjectGuid) -> bool {
+    w.objects.get(this).is_some_and(|o| {
+        o.is_creature()
+            && (this.is_static() || o.wo.world_object_generators.generator.is_some())
+            && o.wo.world_object.scatter_pos.is_none()
+    })
 }
 
 /// Copies the body's cell, origin and rotation into `Location` (without the cell check).

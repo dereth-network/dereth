@@ -953,6 +953,76 @@ mod real_content {
         );
     }
 
+    /// A creature a spawner puts on an exact spot that has no room for it as recorded comes down
+    /// onto the spot from a little above and stays: an olthoi (wcid 35882) of `0xC4B5`, recorded
+    /// at rest on the floor beside a slope it touches.
+    /// Divergence: V-creature-settles-on-its-spot
+    #[test]
+    fn a_spawners_creature_whose_spot_it_does_not_fit_comes_down_onto_it() {
+        let mut w = content_world();
+        let recorded = recorded_at(&mut w, 0xC4B5, 0x7C4B_5C4B);
+        created_at(&mut w, 0xC4B5, 0x7C4B_5C4B);
+        let on_it = |w: &World| {
+            let lb = empyrean_entity::LandblockId::new(0xC4B5_FFFF);
+            let block = w.landblock_manager.landblocks.expect(lb);
+            block
+                .world_object_guids()
+                .filter_map(|g| w.objects.get(*g))
+                .filter(|o| o.biota.weenie_class_id == 35882)
+                .filter_map(empyrean_world::world_objects::world_object::WorldObject::location)
+                .filter(|at| {
+                    at.cell() == recorded.cell()
+                        && (at.position_x - recorded.position_x).abs() < 1e-3
+                        && (at.position_y - recorded.position_y).abs() < 1e-3
+                        && (at.position_z - recorded.position_z).abs() < 0.01
+                })
+                .count()
+        };
+        ten_seconds_on(&mut w);
+        assert_eq!(on_it(&w), 1, "one stands at {recorded:?}");
+        ten_seconds_on(&mut w);
+        assert_eq!(on_it(&w), 1, "and stays there");
+    }
+
+    /// So does a creature the world database places itself: a timid spirit (wcid 32010) of
+    /// `0x00F0`.
+    /// Divergence: V-creature-settles-on-its-spot
+    #[test]
+    fn a_world_database_creature_whose_spot_it_does_not_fit_comes_down_onto_it() {
+        let mut w = content_world();
+        let recorded = recorded_at(&mut w, 0x00F0, 0x700F_04BF);
+        let at = created_at(&mut w, 0x00F0, 0x700F_04BF).expect("the spirit is created");
+        assert_eq!(at.cell(), recorded.cell(), "in its recorded cell");
+        assert!(
+            (at.position_x - recorded.position_x).abs() < 1e-3
+                && (at.position_y - recorded.position_y).abs() < 1e-3
+                && (at.position_z - recorded.position_z).abs() < 0.01,
+            "on its spot: {at:?}, recorded {recorded:?}"
+        );
+    }
+
+    /// A creature made in play is placed as ACE places it: the same olthoi put on the same spot by
+    /// hand finds no room and is not created.
+    /// ACE: Source/ACE.Server/WorldObjects/WorldObject.cs::AddPhysicsObj
+    #[test]
+    fn a_creature_made_in_play_where_it_does_not_fit_is_not_created() {
+        use empyrean_world::factories::world_object_factory as factory;
+        use empyrean_world::managers::landblock_manager;
+        let mut w = content_world();
+        let recorded = recorded_at(&mut w, 0xC4B5, 0x7C4B_5C4B);
+        let lb = empyrean_entity::LandblockId::new(0xC4B5_FFFF);
+        landblock_manager::get_landblock(&mut w, lb, false, false);
+        let mut o = factory::create_new_world_object_by_wcid_in_world(&mut w, 35882)
+            .expect("the olthoi's weenie");
+        o.set_location(Some(recorded));
+        let guid = o.guid;
+        assert!(!guid.is_static(), "made in play");
+        w.objects.insert(o).expect("fresh guid");
+        assert!(!empyrean_world::dispatch::enter_world::enter_world(
+            &mut w, guid
+        ));
+    }
+
     /// A hot spot of the world database whose sphere the room refuses is created where it is
     /// recorded, touches its room, and stays there: Chilly Air in the dungeon `0x0138` (wcid
     /// 4999) is recorded on the floor, which its sphere is half inside.
