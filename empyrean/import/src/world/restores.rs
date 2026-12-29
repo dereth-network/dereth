@@ -49,6 +49,7 @@ pub fn wrong(restore: &Restore, catalogue: &Catalogue) -> Vec<String> {
                 RestoreStep::UpTo { held, .. } => held.iter().collect(),
                 RestoreStep::LayoutPicture { .. }
                 | RestoreStep::Image { .. }
+                | RestoreStep::Swaps { .. }
                 | RestoreStep::BaseRecords(_) => Vec::new(),
                 RestoreStep::Records { from, .. }
                 | RestoreStep::Landblocks { from, .. }

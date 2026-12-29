@@ -35,6 +35,8 @@
 //! - **Records** ([`Composer::records`]) takes specific records from a capture.
 //! - **Landblocks** ([`Composer::landblocks`]) takes whole blocks of a cell capture: each one's
 //!   land, info and rooms, and drops the rooms the capture lacks.
+//! - **Swaps** ([`Composer::swaps`]) has named blocks show other models, surfaces and room shapes in
+//!   place of those the month's records have there, for a state no capture of those blocks holds.
 //! - **Add spells** ([`Composer::add_spells`]) takes specific missing spells from a
 //!   modern portal capture without changing the month's other spells or spell sets.
 //! - **Take spells** ([`Composer::take_spells`]) takes named spells, new or changed, from a classic
@@ -68,7 +70,7 @@ use dereth_assets::{Decode as _, LandblockInfo};
 use dereth_dat::decompose::{self, Diff, Iterations, WorldRecords};
 use dereth_dat::overlay::{self, record_hash, OverlayError};
 use dereth_dat::{BtEntry, DatError, DatFile, ITERATION_LIST};
-use dereth_primitives::DataId;
+use dereth_primitives::{ContainerEra, DataId, EraId};
 
 /// Why a month could not be put together or written.
 #[derive(Debug, thiserror::Error)]
@@ -86,6 +88,9 @@ pub enum RestoreError {
     /// A named landblock is incomplete or cannot be used in this file.
     #[error("landblocks: {0}")]
     Landblocks(String),
+    /// Swaps that can't be made in the landblocks named.
+    #[error("swaps: {0}")]
+    Swaps(String),
     /// An incompatible region, unknown terrain type or missing palette or texture.
     #[error("terrain: {0}")]
     Terrain(String),
@@ -457,6 +462,90 @@ impl<'a> Composer<'a> {
         }
         for raw in stale {
             self.held.insert(raw, Held::Gone);
+        }
+        Ok(step)
+    }
+
+    /// Have the landblocks `blocks` show the second of each pair of `swaps` wherever the month's
+    /// records have the first there: a model of a building or an object, on the land or in a room,
+    /// or a surface or the shape of a room. Everything else about them stays, so the two should be
+    /// made alike.
+    ///
+    /// # Errors
+    /// A block without an info or one of its rooms, a record written otherwise than the encoder
+    /// writes it, a block no pair changes, and a pair that changes no block.
+    pub fn swaps(&mut self, swaps: &[[u32; 2]], blocks: &[u16]) -> Result<Step, RestoreError> {
+        use dereth_assets::EnvCell;
+        use RestoreError::Swaps;
+
+        if !self.cell {
+            return Err(Swaps("expected a cell file".into()));
+        }
+        let container = self.base.era();
+        let era = match container {
+            ContainerEra::Classic => EraId::Infiltration,
+            ContainerEra::Modern => EraId::Eor,
+        };
+        let mut used = BTreeSet::new();
+        let mut swap = |id: &mut DataId| {
+            if let Some([from, to]) = swaps.iter().find(|[from, _]| *from == id.raw()) {
+                used.insert(*from);
+                *id = DataId(*to);
+            }
+        };
+        let unlike = |id| Swaps(format!("{id} is laid out in a way of its own"));
+        let mut next = Vec::new();
+        for &block in blocks {
+            let start = u32::from(block) << 16;
+            let before = next.len();
+            let id = DataId(start | 0xFFFE);
+            let bytes = self.read(id)?;
+            let mut info =
+                LandblockInfo::decode_payload_in(container, id, &bytes).map_err(|e| {
+                    RestoreError::Info {
+                        id,
+                        why: e.to_string(),
+                    }
+                })?;
+            let written = |r: Result<Vec<u8>, _>, id: DataId| {
+                r.map_err(|e: dereth_assets::AssetError| Swaps(format!("{id}: {e}")))
+            };
+            if written(info.encode_for(era), id)? != bytes {
+                return Err(unlike(id));
+            }
+            info.buildings.iter_mut().for_each(|b| swap(&mut b.id));
+            info.objects.iter_mut().for_each(|o| swap(&mut o.id));
+            next.push((id, written(info.encode_for(era), id)?, bytes));
+            for index in 0..info.num_cells {
+                let id = DataId(start | (0x100 + index));
+                let bytes = self.read(id)?;
+                let mut room = EnvCell::decode_payload_in(container, id, &bytes)
+                    .map_err(|e| Swaps(format!("{id}: {e}")))?;
+                if written(room.encode_for(era), id)? != bytes {
+                    return Err(unlike(id));
+                }
+                room.surfaces.iter_mut().for_each(&mut swap);
+                swap(&mut room.environment);
+                room.static_objects.iter_mut().for_each(|o| swap(&mut o.id));
+                next.push((id, written(room.encode_for(era), id)?, bytes));
+            }
+            if next[before..].iter().all(|(_, new, old)| new == old) {
+                return Err(Swaps(format!("{block:#06X} has nothing they name")));
+            }
+        }
+        if let Some([from, _]) = swaps.iter().find(|[from, _]| !used.contains(from)) {
+            return Err(Swaps(format!("no block has {}", DataId(*from))));
+        }
+        let mut step = Step::default();
+        for (id, bytes, old) in next {
+            if bytes != old {
+                let entry = self.entry(id).ok_or(DatError::NotFound(id))?;
+                let hash = record_hash(&bytes);
+                self.note_version(id.raw(), hash);
+                self.held
+                    .insert(id.raw(), Held::Made { entry, bytes, hash });
+                step.taken += 1;
+            }
         }
         Ok(step)
     }

@@ -9,6 +9,7 @@
 //! `{ "records": [<record id>, ...], "from": <capture> }`,
 //! `{ "base_records": [<record id>, ...] }`: the base's own, however late,
 //! `{ "landblocks": [<block number>, ...], "from": <capture> }`,
+//! `{ "swaps": [[<id>, <id>], ...], "blocks": [<block number>, ...] }`: those blocks show the second,
 //! `{ "add_spells": [<spell id>, ...], "from": <capture> }`,
 //! `{ "take_spells": [<spell id>, ...], "from": <capture> }`,
 //! `{ "take_sets": [<spell set id>, ...], "from": <capture> }`,
@@ -76,6 +77,11 @@ pub enum Step {
         blocks: Vec<u16>,
         from: String,
     },
+    /// The blocks show the second model, surface or room shape of a pair where they had the first.
+    Swaps {
+        swaps: Vec<[u32; 2]>,
+        blocks: Vec<u16>,
+    },
     TerrainPalettes {
         types: Vec<u32>,
         from: String,
@@ -122,7 +128,10 @@ impl Step {
                 vec![capture.as_str()]
             }
             Self::UpTo { held, .. } => held.iter().map(String::as_str).collect(),
-            Self::LayoutPicture { .. } | Self::Image(_) | Self::BaseRecords(_) => Vec::new(),
+            Self::LayoutPicture { .. }
+            | Self::Image(_)
+            | Self::BaseRecords(_)
+            | Self::Swaps { .. } => Vec::new(),
             Self::Records { from, .. }
             | Self::Landblocks { from, .. }
             | Self::TerrainPalettes { from, .. }
@@ -227,21 +236,32 @@ impl Recipe {
                     if name != "cell" || s.as_object().is_none_or(|o| o.len() != 2) {
                         return Err(format!("{name}: landblocks takes only from, in cell"));
                     }
-                    let blocks = values
-                        .as_array()
-                        .and_then(|ids| {
-                            ids.iter()
-                                .map(|v| u16::try_from(v.as_u64()?).ok())
-                                .collect::<Option<Vec<_>>>()
-                        })
-                        .filter(|ids| {
-                            !ids.is_empty()
-                                && ids.iter().collect::<BTreeSet<_>>().len() == ids.len()
-                        })
-                        .ok_or_else(|| format!("{name}: expected distinct landblocks"))?;
                     Step::Landblocks {
-                        blocks,
+                        blocks: block_numbers(values)
+                            .ok_or_else(|| format!("{name}: expected distinct landblocks"))?,
                         from: id(&s["from"])?,
+                    }
+                } else if let Some(values) = s.get("swaps") {
+                    if name != "cell" || s.as_object().is_none_or(|o| o.len() != 2) {
+                        return Err(format!("{name}: swaps takes only blocks, in cell"));
+                    }
+                    let swaps: Vec<[u32; 2]> = values
+                        .as_array()
+                        .and_then(|v| {
+                            v.iter()
+                                .map(|v| record_ids(v)?.try_into().ok())
+                                .collect::<Option<Vec<[u32; 2]>>>()
+                        })
+                        .filter(|v| are_swaps(v))
+                        .ok_or_else(|| {
+                            format!(
+                                "{name}: swaps are pairs of models, of surfaces or of room shapes"
+                            )
+                        })?;
+                    Step::Swaps {
+                        swaps,
+                        blocks: block_numbers(&s["blocks"])
+                            .ok_or_else(|| format!("{name}: expected distinct blocks"))?,
                     }
                 } else if let Some(values) =
                     spells.or(textures).or_else(|| s.get("terrain_palettes"))
@@ -353,6 +373,28 @@ impl Recipe {
     }
 }
 
+/// The landblocks `v` lists, each once, at least one.
+fn block_numbers(v: &Value) -> Option<Vec<u16>> {
+    v.as_array()?
+        .iter()
+        .map(|v| u16::try_from(v.as_u64()?).ok())
+        .collect::<Option<Vec<_>>>()
+        .filter(|b| !b.is_empty() && b.iter().collect::<BTreeSet<_>>().len() == b.len())
+}
+
+/// Whether `swaps` are pairs of two models, two surfaces or two room shapes, each first id once, at least one.
+fn are_swaps(swaps: &[[u32; 2]]) -> bool {
+    let kind = |id: u32| match id >> 24 {
+        1 | 2 => Some(1),
+        8 | 13 => Some(id >> 24),
+        _ => None,
+    };
+    let firsts: BTreeSet<u32> = swaps.iter().map(|[from, _]| *from).collect();
+    !swaps.is_empty()
+        && firsts.len() == swaps.len()
+        && (swaps.iter()).all(|[a, b]| a != b && kind(*a).is_some() && kind(*a) == kind(*b))
+}
+
 /// The record ids `v` lists, at least one.
 fn record_ids(v: &Value) -> Option<Vec<u32>> {
     v.as_array()?
@@ -455,6 +497,10 @@ pub fn build(
                 }
                 Step::Landblocks { blocks, from } => month
                     .landblocks(&opened[from.as_str()], blocks)
+                    .map(drop)
+                    .map_err(|e| e.to_string()),
+                Step::Swaps { swaps, blocks } => month
+                    .swaps(swaps, blocks)
                     .map(drop)
                     .map_err(|e| e.to_string()),
                 Step::Records { ids, from } => month

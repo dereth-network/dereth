@@ -1187,6 +1187,7 @@ steps = [
   { up_to = 52, held = [\"cell-2005-08-17\"] },
   { base_records = [0xB54AFFFE, 0xB449FFFE] },
   { landblocks = [0x7200, 0x7300], from = \"cell-2003-08-15\" },
+  { swaps = [[0x01002866, 0x01001777], [0x0800047E, 0x08000623]], blocks = [0x905C, 0x8C58] },
 ]
 
 [local]
@@ -1261,6 +1262,10 @@ steps = [{ layout = 0x21000001, picture = 0x06006EBC, becomes = 0x0600610E }]
             RestoreStep::Landblocks {
                 blocks: vec![0x7200, 0x7300],
                 from: "cell-2003-08-15".into()
+            },
+            RestoreStep::Swaps {
+                swaps: vec![[0x0100_2866, 0x0100_1777], [0x0800_047E, 0x0800_0623]],
+                blocks: vec![0x905C, 0x8C58],
             },
         ]
     );
@@ -1438,6 +1443,41 @@ steps = [{ layout = 0x21000001, picture = 0x06006EBC, becomes = 0x0600610E }]
         bad(
             &format!("[cell]\nbase = 1\nsteps = [{{ landblocks = [{ids}], from = \"a\" }}]\n"),
             "distinct landblocks",
+        );
+    }
+    for (table, step, why) in [
+        ("cell", "swaps = [[0x01000001, 0x01000002]]", "go together"),
+        ("cell", "adds = \"a\", blocks = [1]", "go together"),
+        (
+            "portal",
+            "swaps = [[0x01000001, 0x01000002]], blocks = [1]",
+            "only in cell",
+        ),
+        ("cell", "swaps = [], blocks = [1]", "needs pairs"),
+        (
+            "cell",
+            "swaps = [[0x01000001, 0x08000002]], blocks = [1]",
+            "needs pairs",
+        ),
+        (
+            "cell",
+            "swaps = [[0x01000001, 0x01000001]], blocks = [1]",
+            "needs pairs",
+        ),
+        (
+            "cell",
+            "swaps = [[0x01000001, 0x01000002]], blocks = [1, 1]",
+            "distinct blocks",
+        ),
+        (
+            "cell",
+            "swaps = [[0x01000001, 0x01000002]], blocks = [1], from = \"a\"",
+            "no from",
+        ),
+    ] {
+        bad(
+            &format!("[{table}]\nbase = 1\nsteps = [{{ {step} }}]\n"),
+            why,
         );
     }
     bad(

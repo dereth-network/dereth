@@ -6335,6 +6335,25 @@ fn a_release_keeps_the_pictures_a_months_layouts_show() {
     assert!(checked[1].errors().is_empty(), "{:?}", checked[1].errors());
 }
 
+/// A host makes the blocks no capture holds as the world's recipe says.
+#[test]
+fn a_release_keeps_the_models_its_blocks_swap() {
+    let dir = Scratch::new("restore-swaps");
+    let path = restored_world(&dir.0, "portal-1999-10-09");
+    let file = dir.0.join("patches/1999-12-sudden-season/restore.toml");
+    let step = "{ swaps = [[0x01002866, 0x01001777]], blocks = [0x905C, 0x8C58] }";
+    std::fs::write(&file, format!("[cell]\nbase = 5\nsteps = [{step}]\n")).unwrap();
+    let inputs = super::digest::inputs_of(&path).expect("inputs");
+    assert_eq!(
+        inputs.layers[1].restore.as_ref().expect("restore").recipe,
+        serde_json::json!({"cell": {"base": 5, "steps": [
+            {"swaps": [[0x0100_2866, 0x0100_1777]], "blocks": [0x905C, 0x8C58]}
+        ]}})
+    );
+    let checked = super::open(&path, None, &[]).expect("opened").check();
+    assert!(checked[1].errors().is_empty(), "{:?}", checked[1].errors());
+}
+
 /// A picture's image file that isn't given holds no check up, and is said; the picture shown
 /// instead must be one the month holds, whether or not the file is there.
 #[test]

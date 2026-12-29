@@ -329,6 +329,126 @@ fn a_landblock_replaces_terrain_info_and_rooms_as_a_unit() {
     assert_eq!(Recipe::from_json(&json).unwrap().captures(), ["c"].into());
 }
 
+/// A land with a building, two objects and one room, which has walls and the same two objects, as a
+/// file from before Throne of Destiny has them: its info's and its room's bytes. The first object
+/// has the building's model.
+fn furnished(block: u32, [building, wall, shape]: [u32; 3]) -> [(u32, Vec<u8>); 2] {
+    use dereth_assets::world::BuildInfo;
+    use dereth_assets::{Decode as _, EnvCell, LandblockInfo};
+    let (header, room) = (block << 16 | 0xFFFE, block << 16 | 0x100);
+    let mut bytes = info(header, 1);
+    bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
+    let era = dereth_primitives::ContainerEra::Classic;
+    let mut land = LandblockInfo::decode_payload_in(era, DataId(header), &bytes).unwrap();
+    let mut other = land.objects[0];
+    land.objects[0].id = DataId(building);
+    other.id = DataId(0x0200_0BD9);
+    land.objects.push(other);
+    land.buildings = vec![BuildInfo {
+        id: DataId(building),
+        frame: land.objects[0].frame,
+        num_leaves: 3,
+        portals: Vec::new(),
+    }];
+    let bare: Vec<u8> = [0, room, 0, 1, 0, 0, 0, 0x3F80_0000, 0, 0, 0]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    let mut cell = EnvCell::decode_payload_in(era, DataId(room), &bare).unwrap();
+    cell.surfaces = vec![DataId(wall), DataId(0x0800_0001), DataId(wall)];
+    cell.environment = DataId(shape);
+    cell.flags |= 2;
+    cell.static_objects = land.objects.clone();
+    let old = dereth_primitives::EraId::Infiltration;
+    [
+        (header, land.encode_for(old).unwrap()),
+        (room, cell.encode_for(old).unwrap()),
+    ]
+}
+
+/// Blocks no capture holds in a state another block's capture shows: their buildings, objects and
+/// rooms take the other models, surfaces and shapes, and nothing else of them or of a neighbor changes.
+#[test]
+fn a_swap_shows_other_models_and_surfaces_in_the_blocks_it_names() {
+    let scratch = ScratchDir::new("restore-swaps").unwrap();
+    let d = scratch.path();
+    let charred = [0x0100_2866, 0x0800_047E, 0x0D00_050C];
+    let whole = [0x0100_1777, 0x0800_0623, 0x0D00_0424];
+    let [a, b] = [0x905C, 0x8C58].map(|block| furnished(block, charred));
+    let records: Vec<(u32, &[u8])> = a.iter().chain(&b).map(|(id, r)| (*id, &r[..])).collect();
+    let base = classic(d, "base", &records);
+    let mut month = Composer::new(&base, true);
+    let swaps: Vec<_> = charred
+        .into_iter()
+        .zip(whole)
+        .map(|(a, b)| [a, b])
+        .collect();
+    let step = month.swaps(&swaps, &[0x905C]).unwrap();
+    assert_eq!(step.taken, 2);
+    let files = laid(&month, &base, d);
+    for (id, bytes) in furnished(0x905C, whole) {
+        assert_eq!(read(&files, id), Some(bytes), "{id:08X}");
+    }
+    for (id, bytes) in b {
+        assert_eq!(read(&files, id), Some(bytes), "{id:08X}");
+    }
+}
+
+/// A swap that finds nothing to do is a mistake in the recipe, and leaves the month as it was.
+#[test]
+fn a_swap_that_changes_nothing_fails_and_changes_nothing() {
+    let scratch = ScratchDir::new("restore-idle-swaps").unwrap();
+    let (charred, whole) = (0x0100_2866, 0x0100_1777);
+    let a = furnished(0x905C, [charred, 0x0800_047E, 0x0D00_050C]);
+    let b = furnished(0x8C58, [0x0100_0001, 0x0800_047E, 0x0D00_050C]);
+    let records: Vec<(u32, &[u8])> = a.iter().chain(&b).map(|(id, r)| (*id, &r[..])).collect();
+    let base = classic(scratch.path(), "base", &records);
+    let mut month = Composer::new(&base, true);
+    for (swaps, blocks) in [
+        // The second block has no such building.
+        (&[[charred, whole]][..], &[0x905C, 0x8C58][..]),
+        // Nothing has the second surface.
+        (&[[charred, whole], [0x0800_0002, 0x0800_0003]], &[0x905C]),
+        // A block the month lacks.
+        (&[[charred, whole]], &[0x905C, 0x1234]),
+    ] {
+        assert!(month.swaps(swaps, blocks).is_err(), "{blocks:04X?}");
+        assert_eq!(month.current(a[0].0).unwrap().unwrap(), a[0].1);
+    }
+}
+
+#[test]
+fn a_recipes_swaps_are_pairs_of_a_kind_and_name_their_blocks() {
+    use super::recipe::{Recipe, Step};
+    let recipe = |file: &str, step: &serde_json::Value| {
+        Recipe::from_json(&serde_json::json!({file: {"base": 6, "steps": [step]}}))
+    };
+    let good = serde_json::json!({"swaps": [[0x0100_2866, 0x0100_1777]], "blocks": [0x905C]});
+    let read = recipe("cell", &good).unwrap();
+    assert!(read.captures().is_empty());
+    assert_eq!(
+        read.files["cell"].steps,
+        [Step::Swaps {
+            swaps: vec![[0x0100_2866, 0x0100_1777]],
+            blocks: vec![0x905C],
+        }]
+    );
+    assert!(recipe("portal", &good).is_err());
+    for step in [
+        serde_json::json!({"swaps": [], "blocks": [1]}),
+        serde_json::json!({"swaps": [[0x0100_0001, 0x0100_0002]], "blocks": []}),
+        serde_json::json!({"swaps": [[0x0100_0001, 0x0100_0002]], "blocks": [1, 1]}),
+        serde_json::json!({"swaps": [[0x0100_0001, 0x0100_0002]]}),
+        serde_json::json!({"swaps": [[0x0100_0001]], "blocks": [1]}),
+        serde_json::json!({"swaps": [[0x0100_0001, 0x0100_0001]], "blocks": [1]}),
+        serde_json::json!({"swaps": [[0x0100_0001, 0x0800_0002]], "blocks": [1]}),
+        serde_json::json!({"swaps": [[0x0100_0001, 0x0100_0002], [0x0100_0001, 0x0100_0003]], "blocks": [1]}),
+        serde_json::json!({"swaps": [[0x0100_0001, 0x0100_0002]], "blocks": [1], "from": "a"}),
+    ] {
+        assert!(recipe("cell", &step).is_err(), "{step}");
+    }
+}
+
 #[test]
 fn a_landblock_requires_every_room_and_an_unambiguous_cell_recipe() {
     use super::recipe::Recipe;
