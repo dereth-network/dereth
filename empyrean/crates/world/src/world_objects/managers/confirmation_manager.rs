@@ -234,8 +234,10 @@ pub fn enqueue_abort(
                 "You waited too long to answer the question!",
                 ChatMessageType::Broadcast,
             );
-            // These events automatically trigger a response from client, others do not.
-            // do nothing further
+            // DIVERGE (V-questions-close-on-the-server): unanswered is a no there and then. ACE waited
+            // for the client's own refusal, which it only sends for the last question it was asked:
+            // behind another question, this kind stayed open until the player's next login.
+            handle_response(w, this, confirm_type, confirm_context_id, false, true);
         }
         _ => {
             handle_response(w, this, confirm_type, confirm_context_id, false, true);
@@ -254,40 +256,16 @@ pub fn handle_response(
     response: bool,
     timeout: bool,
 ) -> bool {
+    // The client answers a question or an offer the server has closed. Retail said nothing to that:
+    // the player was told when it closed (V-offers-close-after-15-seconds; ACE's "That offer of
+    // fellowship has expired." was a guess).
     let Some(confirm) = manager(w, this).confirmations.remove(&confirm_type) else {
-        match confirm_type {
-            // The client answers a question or an offer the server has closed. Retail said nothing
-            // to that: the player was told when it closed (V-offers-close-after-15-seconds; ACE's
-            // "That offer of fellowship has expired." was a guess).
-            ConfirmationType::SwearAllegiance
-            | ConfirmationType::Yes_No
-            | ConfirmationType::Fellowship => {}
-            _ => {
-                log::error!(
-                    "{}.ConfirmationManager.HandleResponse({confirm_type:?}, {context_id}, {response}, {timeout}) - confirmType not found",
-                    name(w, this)
-                );
-            }
-        }
-
         return false;
     };
 
     if confirm.context_id != context_id {
         let (confirm_type2, confirm_context_id) = (confirm.confirmation_type, confirm.context_id);
-        // A late answer to a closed question or offer can find the next one open.
-        if !matches!(
-            confirm_type2,
-            ConfirmationType::Yes_No
-                | ConfirmationType::Fellowship
-                | ConfirmationType::SwearAllegiance
-        ) {
-            log::error!(
-                "{}.ConfirmationManager.HandleResponse({confirm_type:?}, {context_id}, {response}, {timeout}) - contextId != confirm.ContextId",
-                name(w, this)
-            );
-        }
-
+        // A late answer to a closed question or offer can find the next one open: it stays open.
         if !manager(w, this)
             .confirmations
             .try_add(confirm_type2, confirm)

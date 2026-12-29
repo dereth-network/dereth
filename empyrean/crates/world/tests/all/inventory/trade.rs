@@ -847,10 +847,9 @@ fn enqueue_send_numbers_contexts_and_refuses_duplicates() {
     );
 }
 
-/// `EnqueueAbort` after 30 s: ConfirmationDone always; the client-answered types only say "You
-/// waited too long to answer the question!" and stay open until the client answers. A Yes_No times
-/// out after 10 s and is closed as a no. An offer of allegiance times out after 15 s, and both
-/// sides are told.
+/// `EnqueueAbort` after 30 s: ConfirmationDone, "You waited too long to answer the question!", and
+/// the question is closed. A Yes_No times out after 10 s and is closed as a no. An offer of
+/// allegiance times out after 15 s, and both sides are told.
 #[test]
 fn timeouts_follow_the_type() {
     let mut h = H::new();
@@ -929,20 +928,6 @@ fn timeouts_follow_the_type() {
         chats_to(&msgs, sa),
         ["You waited too long to answer the question!"]
     );
-    assert!(
-        manager(&h, A).contains(ConfirmationType::Augmentation),
-        "left for the client's answer"
-    );
-
-    // the client's answer to the aborted question closes it
-    assert!(cm::handle_response(
-        &mut h.w,
-        A,
-        ConfirmationType::Augmentation,
-        3,
-        false,
-        false
-    ));
     assert!(!manager(&h, A).contains(ConfirmationType::Augmentation));
 }
 

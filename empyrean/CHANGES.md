@@ -41,6 +41,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed faction creatures ignoring enemies near them until attacked.
 - Fixed monsters not casting at a target when another creature stood in between.
 - Accepting a trade the other player has just changed now fails, as on retail.
+- Fixed crafts and gems being refused until you logged in again after a question timed out behind another.
 
 ## 0.6.3 (2026-12-24)
 

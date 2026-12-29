@@ -1533,9 +1533,44 @@ fn a_refused_or_expired_craft_confirmation_crafts_nothing() {
     confirmation_manager::enqueue_abort(&mut w, p, craft, ctx);
     assert_eq!(
         sent_kinds(),
-        [0x0276, 0xF7E0],
-        "ConfirmationDone, then the message"
+        [0x0276, 0xF7E0, 0x028A],
+        "ConfirmationDone, the message, YouChickenOut"
     );
+}
+
+/// Divergence: V-questions-close-on-the-server
+/// A craft question nobody answers is closed by the server itself, so the next one can be asked,
+/// and the client's late answer to the first neither crafts, nor says anything, nor closes the
+/// next.
+#[test]
+fn an_unanswered_craft_question_makes_room_for_the_next() {
+    let (mut w, p) = flow_world();
+    let a = give(&mut w, p, COAT);
+    let b = give(&mut w, p, SHIRT);
+    let craft = ConfirmationType::CraftInteraction;
+    let ask = |w: &mut World| {
+        confirmation_manager::enqueue_send(w, p, Confirmation::craft_interation(p, a, b), "sure?")
+    };
+    let open = |w: &World| {
+        let player = w.objects.get(p).unwrap().player.as_ref().unwrap();
+        let manager = &player.player.confirmation_manager;
+        manager.get(craft).map(|c| c.context_id)
+    };
+
+    assert!(ask(&mut w));
+    let first = open(&w).unwrap();
+    confirmation_manager::enqueue_abort(&mut w, p, craft, first);
+    assert_eq!(open(&w), None);
+
+    for next in [None, Some(first + 1)] {
+        assert!(next.is_none() || ask(&mut w));
+        start_capture();
+        let late = confirmation_manager::handle_response(&mut w, p, craft, first, true, false);
+        assert!(!late);
+        assert_eq!(sent_kinds(), Vec::<u32>::new());
+        assert_eq!(open(&w), next);
+    }
+    assert!(w.objects.get(a).is_some() && w.objects.get(b).is_some());
 }
 
 /// `RecipeManager.UseObjectOnTarget`'s refusals before any recipe: busy (YoureTooBusy), an item on

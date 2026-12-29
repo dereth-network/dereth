@@ -5845,6 +5845,16 @@ pub static DIVERGENCES: &[Divergence] = &[
         tests: "`empyrean-common::all::ace_common::common_helpers::a_plural_adds_an_s_whatever_the_name_ends_in`",
     },
     Divergence {
+        id: "V-questions-close-on-the-server",
+        kind: "fix",
+        headline: "A question about a craft, a skill, an attribute or an augmentation that nobody \
+                   answers is closed by the server itself. ACE waits for the client to refuse it, \
+                   which the client doesn't do when another question came after it, and then no \
+                   question of that kind can be asked until the player's next login.",
+        tests: "`empyrean-world::all::content::crafting::an_unanswered_craft_question_makes_room_for_the_next`, \
+                `empyrean-testkit::all::emotes::npc_emotes::a_question_left_open_behind_another_can_be_asked_again`",
+    },
+    Divergence {
         id: "V-rewards-to-the-last-point",
         kind: "retail",
         headline: "Experience and luminance are paid to the last point however large the reward, and \

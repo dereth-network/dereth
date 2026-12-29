@@ -27,10 +27,11 @@ use empyrean_entity::{ObjectGuid, Position};
 use empyrean_net::{SessionId, SessionState};
 use empyrean_testkit::land::{self, TEST_SETUP};
 use empyrean_testkit::{ClientId, TestServer};
+use empyrean_world::entity::confirmation::Confirmation;
 use empyrean_world::managers::guid_manager;
 use empyrean_world::managers::landblock_manager;
 use empyrean_world::world_objects::container;
-use empyrean_world::world_objects::managers::emote_manager;
+use empyrean_world::world_objects::managers::{confirmation_manager, emote_manager};
 use empyrean_world::world_objects::world_object::CtorEnv;
 
 const LB: u32 = 0xA9B4_0000;
@@ -667,6 +668,36 @@ fn a_yes_no_question_left_open_is_a_no_after_ten_seconds() {
     answer(&mut ts, id, asked.context_id, false);
     ts.advance(0.3);
     assert_eq!(coins(&ts), 2);
+}
+
+/// Divergence: V-questions-close-on-the-server
+/// The client only refuses the last question it was asked when the server closes it. A craft
+/// question left open with a yes/no question after it closes without that refusal, and the next
+/// craft question reaches the player.
+#[test]
+fn a_question_left_open_behind_another_can_be_asked_again() {
+    let mut ts = server();
+    let (id, session) = join(&mut ts, "alpha", ALPHA, "Alpha", at(20.0, 20.0));
+    let npc = asker(&mut ts, at(20.5, 20.0));
+    let [gem, sword] = [carry(&mut ts, GEM), carry(&mut ts, SWORD)];
+    let alpha = ObjectGuid::new(ALPHA);
+    let ask = |ts: &mut TestServer| {
+        let craft = Confirmation::craft_interation(alpha, gem, sword);
+        confirmation_manager::enqueue_send(&mut ts.world, alpha, craft, "Set the gem?")
+    };
+
+    let (sent, _) = exchange(&mut ts, id, session, 0.3, |ts| assert!(ask(ts)));
+    assert_eq!(sent, [CONFIRM]);
+    let (_, g) = exchange(&mut ts, id, session, 0.3, |ts| {
+        emote_manager::on_use(&mut ts.world, npc, alpha);
+    });
+    let asked: CharacterConfirmationRequest = first(&g, CONFIRM).decode();
+    exchange(&mut ts, id, session, 11.0, |_| {});
+    answer(&mut ts, id, asked.context_id, false);
+
+    exchange(&mut ts, id, session, 20.0, |_| {});
+    let (sent, _) = exchange(&mut ts, id, session, 0.3, |ts| assert!(ask(ts)));
+    assert_eq!(sent, [CONFIRM]);
 }
 
 /// Divergence: V-one-answer-pays-once
