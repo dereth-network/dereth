@@ -127,6 +127,7 @@ pub fn restore_of(r: &dereth_pack::lineage::Restore) -> RestoreRecipe {
                 }
                 RestoreStep::Records { ids, from } => json!({ "records": ids, "from": from }),
                 RestoreStep::BaseRecords(ids) => json!({ "base_records": ids }),
+                RestoreStep::RegionSwaps(swaps) => json!({ "swaps": swaps }),
                 RestoreStep::Swaps { swaps, blocks } => {
                     json!({ "swaps": swaps, "blocks": blocks })
                 }

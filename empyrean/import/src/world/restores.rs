@@ -50,6 +50,7 @@ pub fn wrong(restore: &Restore, catalogue: &Catalogue) -> Vec<String> {
                 RestoreStep::LayoutPicture { .. }
                 | RestoreStep::Image { .. }
                 | RestoreStep::Swaps { .. }
+                | RestoreStep::RegionSwaps(_)
                 | RestoreStep::BaseRecords(_) => Vec::new(),
                 RestoreStep::Records { from, .. }
                 | RestoreStep::Landblocks { from, .. }

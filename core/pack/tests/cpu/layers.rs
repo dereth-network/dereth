@@ -1175,6 +1175,7 @@ steps = [
   { take_spells = [47, 48], from = \"portal-2002-06-28\" },
   { take_sets = [84], from = \"portal-2012-03-01\" },
   { take_templates = true, from = \"portal-2002-01-03\" },
+  { swaps = [[0x120000A5, 0x12000223], [0x0500145D, 0x05001464]] },
   { image = 0x06006EBC, url = \"https://a.example/a.jpg\", sha256 = \"8171b799cadda13d9bace0819c97d7ada35855895fd6ff609ce2d672e4074d54\", cut = [80, 60, 640, 480], or = 0x0600610F },
 ]
 
@@ -1236,6 +1237,7 @@ steps = [{ layout = 0x21000001, picture = 0x06006EBC, becomes = 0x0600610E }]
             RestoreStep::TakeTemplates {
                 from: "portal-2002-01-03".into()
             },
+            RestoreStep::RegionSwaps(vec![[0x1200_00A5, 0x1200_0223], [0x0500_145D, 0x0500_1464]]),
             RestoreStep::Image {
                 id: 0x0600_6EBC,
                 url: "https://a.example/a.jpg".into(),
@@ -1452,6 +1454,28 @@ steps = [{ layout = 0x21000001, picture = 0x06006EBC, becomes = 0x0600610E }]
             "portal",
             "swaps = [[0x01000001, 0x01000002]], blocks = [1]",
             "only in cell",
+        ),
+        ("local", "swaps = [[0x12000001, 0x12000002]]", "go together"),
+        ("portal", "swaps = []", "needs pairs"),
+        (
+            "portal",
+            "swaps = [[0x01000001, 0x01000002]]",
+            "two sceneries",
+        ),
+        (
+            "portal",
+            "swaps = [[0x05000001, 0x12000002]]",
+            "needs pairs",
+        ),
+        (
+            "portal",
+            "swaps = [[0x12000001, 0x12000002], [0x12000001, 0x12000003]]",
+            "each first id once",
+        ),
+        (
+            "portal",
+            "swaps = [[0x12000001, 0x12000002]], from = \"a\"",
+            "no from",
         ),
         ("cell", "swaps = [], blocks = [1]", "needs pairs"),
         (

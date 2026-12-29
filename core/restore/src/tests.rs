@@ -1234,6 +1234,79 @@ fn a_snow_recipe_changes_the_named_terrains_textures_in_the_region_for_3d_hardwa
     assert!(make(&[snow], &[7], "unknown").is_err(), "no such terrain");
 }
 
+/// December 1999's snow: no capture has its regions, but later ones still hold its sceneries.
+#[test]
+fn a_portal_recipes_swaps_put_other_sceneries_and_other_ground_in_its_regions() {
+    use super::recipe::{build, Recipe};
+
+    let scratch = ScratchDir::new("restore-region-swaps").expect("scratch");
+    let d = scratch.path();
+    let (hardware, software) = (0x130F_0000, 0x1300_0000);
+    let (wood, snowy) = (0x1200_0001_u32, 0x1200_0002);
+    let (grass, dirt, snow) = (0x0500_0001, 0x0500_0002, 0x0500_0003);
+    let (green, white) = (0x0400_0001, 0x0400_0002);
+    let textures = |first| [(0, first), (3, dirt), (26, first)];
+    // Each terrain type has a number that only looks like the scenery's id, and keeps it.
+    let whole = |scene: u32, first: u32| {
+        let mut bytes = hardware_region(scene, textures(first));
+        let types = bytes.len() - 3 * 44;
+        for row in bytes[types..].chunks_mut(44) {
+            row[36..40].copy_from_slice(&wood.to_le_bytes());
+        }
+        bytes
+    };
+    let file = |name: &str, entries: &[(u32, Vec<u8>)]| {
+        std::fs::write(d.join(name), classic_container(0x400, 1, entries)).expect("written");
+    };
+    file(
+        "portal.dat",
+        &[
+            (snow, vec![3]),
+            (snowy, vec![4]),
+            (white, vec![5]),
+            (software, region(wood, green, 8, green)),
+            (hardware, whole(wood, grass)),
+        ],
+    );
+    let make = |swaps: serde_json::Value, folder: &str| {
+        let recipe = Recipe::from_json(&serde_json::json!({
+            "portal": {"base": 1, "steps": [{"swaps": swaps}]}
+        }))
+        .expect("a region's swaps");
+        assert!(recipe.captures().is_empty());
+        build(
+            &recipe,
+            &|_, _| Some(d.join("portal.dat")),
+            &|_| None,
+            &d.join(folder),
+            "snow",
+        )
+    };
+    let pairs = serde_json::json!([[wood, snowy], [grass, snow], [green, white]]);
+    make(pairs, "ok").expect("built");
+    let base = DatFile::open(&d.join("portal.dat")).expect("base");
+    let overlay = DatFile::open(&d.join("ok/overlay_portal.dat")).expect("overlay");
+    let layer = Layer::over(&base, overlay, Some("snow")).expect("lies over its base");
+    let month = base.layered(Arc::new(layer));
+    assert_eq!(read(&month, software), Some(region(snowy, white, 8, white)));
+    assert_eq!(
+        read(&month, hardware),
+        Some(whole(snowy, snow)),
+        "both types that had the first texture, and nothing that only looks like an id"
+    );
+    for (swaps, why) in [
+        (serde_json::json!([[wood, 0x1200_0009]]), "absent"),
+        (serde_json::json!([[0x1200_0009, snowy]]), "no region names"),
+        (
+            serde_json::json!([[wood, snowy], [0x0500_0009, snow]]),
+            "no region names",
+        ),
+    ] {
+        let error = make(swaps, "refused").expect_err(why).to_string();
+        assert!(error.contains(why), "{error}");
+    }
+}
+
 /// [`spells`] as a file from before Throne of Destiny has them: no spell sets, and each spell
 /// `short` words shorter, as the earlier ones are.
 fn classic_spells(rows: &[(u32, u32)], short: usize) -> Vec<u8> {

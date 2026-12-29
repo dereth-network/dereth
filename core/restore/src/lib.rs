@@ -37,6 +37,9 @@
 //!   land, info and rooms, and drops the rooms the capture lacks.
 //! - **Swaps** ([`Composer::swaps`]) has named blocks show other models, surfaces and room shapes in
 //!   place of those the month's records have there, for a state no capture of those blocks holds.
+//! - **Region swaps** ([`Composer::region_swaps`]) has a classic portal file's regions scatter other
+//!   sceneries and draw other ground, by its textures and palettes, in place of those they name, for a
+//!   season no capture holds.
 //! - **Add spells** ([`Composer::add_spells`]) takes specific missing spells from a
 //!   modern portal capture without changing the month's other spells or spell sets.
 //! - **Take spells** ([`Composer::take_spells`]) takes named spells, new or changed, from a classic
@@ -88,7 +91,7 @@ pub enum RestoreError {
     /// A named landblock is incomplete or cannot be used in this file.
     #[error("landblocks: {0}")]
     Landblocks(String),
-    /// Swaps that can't be made in the landblocks named.
+    /// Swaps that can't be made in the landblocks named, or in the regions.
     #[error("swaps: {0}")]
     Swaps(String),
     /// An incompatible region, unknown terrain type or missing palette or texture.
@@ -546,6 +549,60 @@ impl<'a> Composer<'a> {
                     .insert(id.raw(), Held::Made { entry, bytes, hash });
                 step.taken += 1;
             }
+        }
+        Ok(step)
+    }
+
+    /// Have the regions of the month's classic portal file name the second of each pair of `swaps`
+    /// wherever they name the first: a scenery in the lists both scatter over the land, a terrain
+    /// type's texture in the one for 3D hardware, or its palette in the other. Everything else in
+    /// them stays.
+    ///
+    /// # Errors
+    /// A later file, a region that will not read, a pair that changes neither region, and a second
+    /// the month lacks.
+    pub fn region_swaps(&mut self, swaps: &[[u32; 2]]) -> Result<Step, RestoreError> {
+        use dereth_assets::Region;
+        use RestoreError::Swaps;
+
+        if self.cell || self.base.era() != ContainerEra::Classic {
+            return Err(Swaps("expected a classic portal file".into()));
+        }
+        if let Some([_, to]) = swaps.iter().find(|[_, to]| !self.holds(*to)) {
+            return Err(Swaps(format!("{} absent from the month", DataId(*to))));
+        }
+        let mut used = BTreeSet::new();
+        let mut made = Vec::new();
+        for id in [DataId(0x1300_0000), DataId(0x130F_0000)] {
+            let Some(old) = self.current(id.raw())? else {
+                continue;
+            };
+            let bytes = Region::map_classic_ids(id, &old, |_, named| {
+                match swaps.iter().find(|[from, _]| *from == named.raw()) {
+                    Some([from, to]) => {
+                        used.insert(*from);
+                        DataId(*to)
+                    }
+                    None => named,
+                }
+            })
+            .map_err(|e| Swaps(format!("{id}: {e}")))?;
+            if bytes != old {
+                made.push((id, self.entry(id).ok_or(DatError::NotFound(id))?, bytes));
+            }
+        }
+        if let Some([from, _]) = swaps.iter().find(|[from, _]| !used.contains(from)) {
+            return Err(Swaps(format!("no region names {}", DataId(*from))));
+        }
+        let step = Step {
+            taken: made.len(),
+            ..Step::default()
+        };
+        for (id, entry, bytes) in made {
+            let hash = record_hash(&bytes);
+            self.note_version(id.raw(), hash);
+            self.held
+                .insert(id.raw(), Held::Made { entry, bytes, hash });
         }
         Ok(step)
     }

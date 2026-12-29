@@ -122,6 +122,9 @@
 //! There `{ swaps = [[0x01002866, 0x01001777]], blocks = [0x905C] }` has the blocks show the second
 //! model, room surface or room shape of each pair where the month so far has the first, for a state
 //! no capture of those blocks holds.
+//! In a portal file from before Throne of Destiny, `{ swaps = [[0x120000A5, 0x12000223]] }` has the
+//! regions scatter the second scenery of each pair, or draw the ground with the second texture or
+//! palette, where they name the first, for a season no capture holds.
 //! In the language file, `[local]`,
 //! `{ layout = 0x21000001, picture = 0x06006EBC, becomes = 0x0600610E }` has a layout show another
 //! picture, one the month's portal holds.
@@ -256,6 +259,9 @@ pub enum RestoreStep {
         swaps: Vec<[u32; 2]>,
         blocks: Vec<u16>,
     },
+    /// A classic portal file's regions name the second scenery, ground texture or palette of each
+    /// pair where they name the first: a season no capture holds.
+    RegionSwaps(Vec<[u32; 2]>),
     /// Only these classic terrain types' palettes, keeping the month's own scenes and sky.
     TerrainPalettes { types: Vec<u32>, from: String },
     /// Those terrain types' textures, in the region a classic file draws with 3D hardware.
@@ -314,6 +320,7 @@ impl Restore {
                     RestoreStep::LayoutPicture { .. }
                     | RestoreStep::Image { .. }
                     | RestoreStep::Swaps { .. }
+                    | RestoreStep::RegionSwaps(_)
                     | RestoreStep::BaseRecords(_) => {}
                     RestoreStep::Records { from, .. }
                     | RestoreStep::Landblocks { from, .. }
@@ -958,11 +965,12 @@ fn read_features<D: Dialect>(
     }))
 }
 
-/// Whether `swaps` are pairs of two models, two surfaces or two room shapes, each first id once, at least one.
-fn are_swaps(swaps: &[[u32; 2]]) -> bool {
-    let kind = |id: u32| match id >> 24 {
-        1 | 2 => Some(1),
-        8 | 13 => Some(id >> 24),
+/// Whether `swaps` are pairs of two models, two surfaces or two room shapes, or for a `region` of two
+/// sceneries, two ground textures or two palettes, each first id once, at least one.
+fn are_swaps(swaps: &[[u32; 2]], region: bool) -> bool {
+    let kind = |id: u32| match (region, id >> 24) {
+        (false, 1 | 2) => Some(1),
+        (false, k @ (8 | 13)) | (true, k @ (4 | 5 | 18)) => Some(k),
         _ => None,
     };
     let firsts: std::collections::BTreeSet<u32> = swaps.iter().map(|[from, _]| *from).collect();
@@ -1047,21 +1055,29 @@ fn read_restore<D: Dialect>(
                     format!("[{name}] step {n}: one of whole, partial, adds, up_to, records, base_records, landblocks, swaps, terrain_palettes, terrain_textures, layout, image, add_spells, take_spells, take_sets or take_templates"),
                 ));
             }
-            if s.swaps.is_some() != s.blocks.is_some() {
+            let region = name == "portal" && s.swaps.is_some() && s.blocks.is_none();
+            if !region && s.swaps.is_some() != s.blocks.is_some() {
                 return Err(Error::source(
                     &whole,
-                    format!("[{name}] step {n}: swaps and blocks go together"),
+                    format!("[{name}] step {n}: swaps and blocks go together, but in portal"),
                 ));
             }
-            if let (Some(swaps), Some(blocks)) = (&s.swaps, &s.blocks) {
+            if let (true, Some(swaps)) = (region, &s.swaps) {
+                if !are_swaps(swaps, true) || s.from.is_some() {
+                    return Err(Error::source(
+                        &whole,
+                        format!("[{name}] step {n}: swaps needs pairs of two sceneries, two ground textures or two palettes, each first id once, and no from"),
+                    ));
+                }
+            } else if let (Some(swaps), Some(blocks)) = (&s.swaps, &s.blocks) {
                 if name != "cell" {
                     return Err(Error::source(
                         &whole,
-                        format!("[{name}] step {n}: swaps goes only in cell"),
+                        format!("[{name}] step {n}: swaps with blocks goes only in cell"),
                     ));
                 }
                 let distinct: std::collections::BTreeSet<_> = blocks.iter().collect();
-                if !are_swaps(swaps)
+                if !are_swaps(swaps, false)
                     || blocks.is_empty()
                     || distinct.len() != blocks.len()
                     || s.from.is_some()
@@ -1226,8 +1242,11 @@ fn read_restore<D: Dialect>(
                     format!("[{name}] step {n}: held goes with up_to"),
                 ));
             }
-            if let (Some(swaps), Some(blocks)) = (s.swaps, s.blocks) {
-                steps.push(RestoreStep::Swaps { swaps, blocks });
+            if let Some(swaps) = s.swaps {
+                steps.push(match s.blocks {
+                    Some(blocks) => RestoreStep::Swaps { swaps, blocks },
+                    None => RestoreStep::RegionSwaps(swaps),
+                });
                 continue;
             }
             if let (Some(blocks), Some(from)) = (s.landblocks, &s.from) {

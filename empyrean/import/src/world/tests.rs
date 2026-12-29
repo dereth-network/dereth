@@ -6354,6 +6354,25 @@ fn a_release_keeps_the_models_its_blocks_swap() {
     assert!(checked[1].errors().is_empty(), "{:?}", checked[1].errors());
 }
 
+/// A host gives the regions the sceneries and ground no capture has there, as the world's recipe says.
+#[test]
+fn a_release_keeps_what_a_months_regions_swap() {
+    let dir = Scratch::new("restore-region-swaps");
+    let path = restored_world(&dir.0, "portal-1999-10-09");
+    let file = dir.0.join("patches/1999-12-sudden-season/restore.toml");
+    let step = "{ swaps = [[0x120000A5, 0x12000223]] }";
+    std::fs::write(&file, format!("[portal]\nbase = 5\nsteps = [{step}]\n")).unwrap();
+    let inputs = super::digest::inputs_of(&path).expect("inputs");
+    assert_eq!(
+        inputs.layers[1].restore.as_ref().expect("restore").recipe,
+        serde_json::json!({"portal": {"base": 5, "steps": [
+            {"swaps": [[0x1200_00A5, 0x1200_0223]]}
+        ]}})
+    );
+    let checked = super::open(&path, None, &[]).expect("opened").check();
+    assert!(checked[1].errors().is_empty(), "{:?}", checked[1].errors());
+}
+
 /// A picture's image file that isn't given holds no check up, and is said; the picture shown
 /// instead must be one the month holds, whether or not the file is there.
 #[test]

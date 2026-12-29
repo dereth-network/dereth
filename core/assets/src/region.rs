@@ -289,6 +289,15 @@ pub struct PalShift {
     pub textures: Vec<PalShiftTexture>,
 }
 
+/// An id a classic region names, for [`Region::map_classic_ids`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegionId {
+    /// What its land surface gives terrain type `kind`.
+    Terrain { entry: TerrainEntry, kind: u32 },
+    /// A scenery its lists scatter over the land.
+    Scenery,
+}
+
 /// What an id a region's land surface gives a terrain type is, for [`Region::map_classic_terrain`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TerrainEntry {
@@ -391,14 +400,31 @@ impl Region {
         bytes: &[u8],
         mut map: impl FnMut(TerrainEntry, u32, DataId) -> DataId,
     ) -> Result<Vec<u8>, AssetError> {
+        Self::map_classic_ids(id, bytes, |what, old| match what {
+            RegionId::Terrain { entry, kind } => map(entry, kind, old),
+            RegionId::Scenery => old,
+        })
+    }
+
+    /// Copy a classic region, changing only the ids that draw its terrain types and those of the
+    /// sceneries its lists scatter, as `map` says of each.
+    /// Preserve even the original string encodings and padding.
+    ///
+    /// # Errors
+    /// A malformed record or a different record id.
+    pub fn map_classic_ids(
+        id: DataId,
+        bytes: &[u8],
+        mut map: impl FnMut(RegionId, DataId) -> DataId,
+    ) -> Result<Vec<u8>, AssetError> {
         let mut c = Cursor::new(bytes);
         let mut out = bytes.to_vec();
         let region = read_region(
             &mut c,
             ContainerEra::Classic,
             false,
-            &mut |at, entry, terrain, old| {
-                let new = map(entry, terrain, old);
+            &mut |at, what, old| {
+                let new = map(what, old);
                 out[at..at + 4].copy_from_slice(&new.raw().to_le_bytes());
             },
         )?;
@@ -430,14 +456,14 @@ fn decode_region(
     era: ContainerEra,
     sky_particles: bool,
 ) -> Result<Region, AssetError> {
-    read_region(c, era, sky_particles, &mut |_, _, _, _| {})
+    read_region(c, era, sky_particles, &mut |_, _, _| {})
 }
 
 fn read_region(
     c: &mut Cursor<'_>,
     era: ContainerEra,
     sky_particles: bool,
-    terrain: &mut dyn FnMut(usize, TerrainEntry, u32, DataId),
+    visit: &mut dyn FnMut(usize, RegionId, DataId),
 ) -> Result<Region, AssetError> {
     let id = c.data_id()?;
     let region_number = c.u32()?;
@@ -454,11 +480,11 @@ fn read_region(
 
     let sound_info = read_sounds(c, parts_mask)?;
 
-    let scene_info = read_scenes(c, parts_mask)?;
+    let scene_info = read_scenes(c, parts_mask, visit)?;
 
     let terrain_types = read_terrain_types(c)?;
 
-    let mut land_surf = read_land_surface(c, era, terrain)?;
+    let mut land_surf = read_land_surface(c, era, visit)?;
     if let Some(tm) = &mut land_surf.tex_merge {
         tm.roads_across_cells = parts_mask & ROADS_ACROSS_CELLS != 0;
     }
@@ -637,7 +663,11 @@ fn read_sounds(c: &mut Cursor<'_>, parts_mask: u32) -> Result<Option<Vec<SoundDe
     Ok(sound_info)
 }
 
-fn read_scenes(c: &mut Cursor<'_>, parts_mask: u32) -> Result<Option<Vec<SceneDesc>>, AssetError> {
+fn read_scenes(
+    c: &mut Cursor<'_>,
+    parts_mask: u32,
+    visit: &mut dyn FnMut(usize, RegionId, DataId),
+) -> Result<Option<Vec<SceneDesc>>, AssetError> {
     let scene_info = if parts_mask & 0x02 != 0 {
         let n = c.u32()? as usize;
         Some(read_n(c, n, |c| {
@@ -645,7 +675,12 @@ fn read_scenes(c: &mut Cursor<'_>, parts_mask: u32) -> Result<Option<Vec<SceneDe
             let m = c.u32()? as usize;
             Ok(SceneDesc {
                 stb_index,
-                scenes: read_n(c, m, Cursor::data_id)?,
+                scenes: read_n(c, m, |c| {
+                    let at = c.position();
+                    let id = c.data_id()?;
+                    visit(at, RegionId::Scenery, id);
+                    Ok(id)
+                })?,
             })
         })?)
     } else {
@@ -674,7 +709,7 @@ fn read_terrain_types(c: &mut Cursor<'_>) -> Result<Vec<TerrainType>, AssetError
 fn read_land_surface(
     c: &mut Cursor<'_>,
     era: ContainerEra,
-    visit: &mut dyn FnMut(usize, TerrainEntry, u32, DataId),
+    visit: &mut dyn FnMut(usize, RegionId, DataId),
 ) -> Result<LandSurf, AssetError> {
     let pre_tod = era == ContainerEra::Classic;
     let surf_type = c.u32()?;
@@ -697,7 +732,11 @@ fn read_land_surface(
             let terrain_type = c.u32()?;
             let at = c.position();
             let tex_gid = c.data_id()?;
-            visit(at, TerrainEntry::Texture, terrain_type, tex_gid);
+            let what = RegionId::Terrain {
+                entry: TerrainEntry::Texture,
+                kind: terrain_type,
+            };
+            visit(at, what, tex_gid);
             Ok(TerrainDesc {
                 terrain_type,
                 tex_gid,
@@ -748,7 +787,11 @@ fn read_land_surface(
                     let terrain = c.u32()?;
                     let at = c.position();
                     let id = c.data_id()?;
-                    visit(at, TerrainEntry::Palette { texture: tex_gid }, terrain, id);
+                    let what = RegionId::Terrain {
+                        entry: TerrainEntry::Palette { texture: tex_gid },
+                        kind: terrain,
+                    };
+                    visit(at, what, id);
                     Ok((terrain, id))
                 })?;
                 Ok(PalShiftTexture {

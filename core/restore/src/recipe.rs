@@ -10,6 +10,7 @@
 //! `{ "base_records": [<record id>, ...] }`: the base's own, however late,
 //! `{ "landblocks": [<block number>, ...], "from": <capture> }`,
 //! `{ "swaps": [[<id>, <id>], ...], "blocks": [<block number>, ...] }`: those blocks show the second,
+//! in the portal file `{ "swaps": [[<id>, <id>], ...] }`: its regions name the second,
 //! `{ "add_spells": [<spell id>, ...], "from": <capture> }`,
 //! `{ "take_spells": [<spell id>, ...], "from": <capture> }`,
 //! `{ "take_sets": [<spell set id>, ...], "from": <capture> }`,
@@ -82,6 +83,8 @@ pub enum Step {
         swaps: Vec<[u32; 2]>,
         blocks: Vec<u16>,
     },
+    /// A classic file's regions name the second scenery, ground texture or palette where they had the first.
+    RegionSwaps(Vec<[u32; 2]>),
     TerrainPalettes {
         types: Vec<u32>,
         from: String,
@@ -131,7 +134,8 @@ impl Step {
             Self::LayoutPicture { .. }
             | Self::Image(_)
             | Self::BaseRecords(_)
-            | Self::Swaps { .. } => Vec::new(),
+            | Self::Swaps { .. }
+            | Self::RegionSwaps(_) => Vec::new(),
             Self::Records { from, .. }
             | Self::Landblocks { from, .. }
             | Self::TerrainPalettes { from, .. }
@@ -242,8 +246,15 @@ impl Recipe {
                         from: id(&s["from"])?,
                     }
                 } else if let Some(values) = s.get("swaps") {
-                    if name != "cell" || s.as_object().is_none_or(|o| o.len() != 2) {
-                        return Err(format!("{name}: swaps takes only blocks, in cell"));
+                    let (region, fields) = match name.as_str() {
+                        "cell" => (false, 2),
+                        "portal" => (true, 1),
+                        _ => return Err(format!("{name}: swaps goes only in cell and portal")),
+                    };
+                    if s.as_object().is_none_or(|o| o.len() != fields) {
+                        return Err(format!(
+                            "{name}: swaps takes only blocks, in cell, and nothing in portal"
+                        ));
                     }
                     let swaps: Vec<[u32; 2]> = values
                         .as_array()
@@ -252,16 +263,23 @@ impl Recipe {
                                 .map(|v| record_ids(v)?.try_into().ok())
                                 .collect::<Option<Vec<[u32; 2]>>>()
                         })
-                        .filter(|v| are_swaps(v))
+                        .filter(|v| are_swaps(v, region))
                         .ok_or_else(|| {
-                            format!(
-                                "{name}: swaps are pairs of models, of surfaces or of room shapes"
-                            )
+                            let of = if region {
+                                "sceneries, of ground textures or of palettes"
+                            } else {
+                                "models, of surfaces or of room shapes"
+                            };
+                            format!("{name}: swaps are pairs of {of}")
                         })?;
-                    Step::Swaps {
-                        swaps,
-                        blocks: block_numbers(&s["blocks"])
-                            .ok_or_else(|| format!("{name}: expected distinct blocks"))?,
+                    if region {
+                        Step::RegionSwaps(swaps)
+                    } else {
+                        Step::Swaps {
+                            swaps,
+                            blocks: block_numbers(&s["blocks"])
+                                .ok_or_else(|| format!("{name}: expected distinct blocks"))?,
+                        }
                     }
                 } else if let Some(values) =
                     spells.or(textures).or_else(|| s.get("terrain_palettes"))
@@ -382,11 +400,12 @@ fn block_numbers(v: &Value) -> Option<Vec<u16>> {
         .filter(|b| !b.is_empty() && b.iter().collect::<BTreeSet<_>>().len() == b.len())
 }
 
-/// Whether `swaps` are pairs of two models, two surfaces or two room shapes, each first id once, at least one.
-fn are_swaps(swaps: &[[u32; 2]]) -> bool {
-    let kind = |id: u32| match id >> 24 {
-        1 | 2 => Some(1),
-        8 | 13 => Some(id >> 24),
+/// Whether `swaps` are pairs of two models, two surfaces or two room shapes, or for a `region` of two
+/// sceneries, two ground textures or two palettes, each first id once, at least one.
+fn are_swaps(swaps: &[[u32; 2]], region: bool) -> bool {
+    let kind = |id: u32| match (region, id >> 24) {
+        (false, 1 | 2) => Some(1),
+        (false, k @ (8 | 13)) | (true, k @ (4 | 5 | 18)) => Some(k),
         _ => None,
     };
     let firsts: BTreeSet<u32> = swaps.iter().map(|[from, _]| *from).collect();
@@ -501,6 +520,10 @@ pub fn build(
                     .map_err(|e| e.to_string()),
                 Step::Swaps { swaps, blocks } => month
                     .swaps(swaps, blocks)
+                    .map(drop)
+                    .map_err(|e| e.to_string()),
+                Step::RegionSwaps(swaps) => month
+                    .region_swaps(swaps)
                     .map(drop)
                     .map_err(|e| e.to_string()),
                 Step::Records { ids, from } => month
