@@ -833,6 +833,74 @@ fn a_streamed_patch_waits_a_minute_more_for_each_part_of_its_manifest() {
     }
 }
 
+/// Behaviour: net.dat-patch.a-bulk-stream-whose-manifest-never-comes-is-declined
+/// The start of the patch, where it comes behind a manifest sent in parts, has a minute from the
+/// manifest's last part, not from the stream's end: a stream that waited two minutes for the parts
+/// is applied when the start comes, and one whose start never comes is declined a minute after
+/// the last part.
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_streamed_patch_waits_a_minute_from_the_manifests_last_part_for_the_patchs_start() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let store = retail_store();
+    let (manifest, begin, records) = world(&store, 12);
+    let parts: Vec<Vec<u8>> = (0..3u32)
+        .map(|index| {
+            let mut part = manifest.clone();
+            let names = manifest.files[0].records.chunks(4).nth(index as usize);
+            part.files[0].records = names.expect("a third of the records").to_vec();
+            part.part = Some(ManifestPart { index, count: 3 });
+            blob(&part)
+        })
+        .collect();
+    for comes in [true, false] {
+        let scratch = dereth_dat::testing::ScratchDir::new("bulk-late-start").expect("scratch");
+        let (port, server) = serve(&records);
+        let settings = scratch.path().join("settings");
+        std::fs::create_dir_all(&settings).unwrap();
+        let mut app = app(&store, &settings, scratch.path().join("overlay"), true);
+        let millis = Arc::new(AtomicU64::new(0));
+        let clock = Arc::clone(&millis);
+        app.patch_clock = crate::bulk_patch::WorkClock::new(move || {
+            Duration::from_millis(clock.load(Ordering::Relaxed))
+        });
+        let mut state = DddState::default();
+        frame(&mut app, &mut state, &[blob(&DddInterrogation::default())]);
+        frame(&mut app, &mut state, &[blob(&offer_of(port, &records))]);
+        server.join().unwrap();
+        all_in(&app);
+        app.apply_bulk_records();
+        let _ = (sent(&mut app), downloaded(&mut app));
+
+        for (part, at) in parts.iter().zip([40_000, 80_000, 120_000]) {
+            millis.store(at, Ordering::Relaxed);
+            frame(&mut app, &mut state, std::slice::from_ref(part));
+            app.apply_bulk_records();
+            assert!(app.bulk.is_some(), "{at} ms: the stream waits");
+        }
+        millis.store(179_999, Ordering::Relaxed);
+        app.apply_bulk_records();
+        assert!(app.bulk.is_some(), "the stream still waits for the start");
+        assert!(declines(&sent(&mut app)).is_empty(), "nothing is declined");
+
+        if comes {
+            frame(&mut app, &mut state, &[blob(&begin)]);
+            app.apply_bulk_records();
+            assert!(app.bulk.is_none(), "the stream is done with");
+            assert!(declines(&sent(&mut app)).is_empty(), "nothing is declined");
+            assert_eq!(app.ddd().pending(), 0, "every record is applied");
+        } else {
+            millis.store(180_000, Ordering::Relaxed);
+            app.apply_bulk_records();
+            assert!(app.bulk.is_none(), "the stream is given up on");
+            assert!(!declines(&sent(&mut app)).is_empty(), "it is declined");
+        }
+    }
+}
+
 /// Behaviour: net.dat-patch.records-that-come-one-at-a-time-are-applied-a-frame-share-at-a-time
 /// Records that come as `0xF7E2`s wait for the frame's share of the patch: ten taken in at once
 /// are applied three a frame with a 3 ms share and a clock that moves a millisecond at each look,

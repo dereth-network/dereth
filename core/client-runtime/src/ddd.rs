@@ -573,6 +573,8 @@ pub struct DddPatcher {
     /// When, by the caller's clock, the last part of the manifest to come in was first seen here
     /// ([`Self::parts_quiet_for`]).
     parts_quiet_since: Option<std::time::Duration>,
+    /// The manifest comes in parts: at least one has come in, whether or not all have.
+    parts_came: bool,
     /// The files a manifest that came after the patch's end wrote deletions to, for the caller to
     /// read again.
     late_changed: BTreeSet<DatTarget>,
@@ -759,6 +761,7 @@ impl DddPatcher {
             end_held: false,
             end_held_since: None,
             parts_quiet_since: None,
+            parts_came: false,
             late_changed: BTreeSet::new(),
             answered: None,
             switched: false,
@@ -979,10 +982,9 @@ impl DddPatcher {
     }
 
     /// How long, by the caller's clock at `now`, no part of a manifest sent in parts has come in,
-    /// as far as the calls have seen; `None` while none of its parts is held.
+    /// as far as the calls have seen, the last part's coming included; `None` while none has.
     pub fn parts_quiet_for(&mut self, now: std::time::Duration) -> Option<std::time::Duration> {
-        if self.manifest_parts.is_empty() {
-            self.parts_quiet_since = None;
+        if !self.parts_came {
             return None;
         }
         let since = *self.parts_quiet_since.get_or_insert(now);
@@ -992,6 +994,7 @@ impl DddPatcher {
     fn take_manifest_part(&mut self, m: &DddOverlayManifest) {
         let Some(part) = m.part else {
             self.manifest_parts.clear();
+            self.parts_came = false;
             self.on_manifest(m);
             return;
         };
@@ -1015,6 +1018,7 @@ impl DddPatcher {
         // A part came in: the `0xF7EA`, and a stream's records, wait afresh for the rest.
         self.end_held_since = None;
         self.parts_quiet_since = None;
+        self.parts_came = true;
         if u32::try_from(self.manifest_parts.len()).is_ok_and(|n| n == part.count) {
             let joined = join_manifest(std::mem::take(&mut self.manifest_parts));
             self.on_manifest(&joined);
@@ -1500,6 +1504,7 @@ impl DddPatcher {
         // Each exchange's manifest is its own, and so are its revisions and its records' parts.
         self.manifest_seen = false;
         self.manifest_parts.clear();
+        self.parts_came = false;
         self.record_parts.clear();
         self.manifest_tombstones.clear();
         self.end_held = false;
