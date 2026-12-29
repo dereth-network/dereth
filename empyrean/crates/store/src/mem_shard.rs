@@ -21,6 +21,7 @@ use crate::collation::{self, CollationKey};
 use crate::error::StoreError;
 use crate::models::shard as db;
 use crate::models::shard::{Biota, Character};
+use crate::server_state::{ServerState, ServerStateChange};
 use crate::shard_config_database::ShardConfigDatabase;
 use crate::shard_database::{BiotaQuery, CharacterQuery, PopulatedCollectionFlags, ShardDatabase};
 
@@ -33,6 +34,7 @@ fn coll_key(s: &str) -> CollationKey {
 #[derive(Debug, Default)]
 struct Batch {
     one_time_drops: HashSet<u32>,
+    server: ServerState,
     /// Each biota the batch touched, as it was before (`None`: it did not exist).
     biotas: BTreeMap<u32, Option<Biota>>,
     /// Each character the batch touched, as it was before.
@@ -47,6 +49,7 @@ struct Batch {
 #[derive(Debug, Clone, Default)]
 struct State {
     one_time_drops: HashSet<u32>,
+    server: ServerState,
     biotas: BTreeMap<u32, Biota>,
     characters: BTreeMap<u32, Character>,
     /// The last surrogate id handed out per table (AUTOINCREMENT: never reused).
@@ -635,6 +638,7 @@ impl ShardDatabase for MemShard {
         let s = &self.state;
         self.batch = Some(Batch {
             one_time_drops: s.one_time_drops.clone(),
+            server: s.server.clone(),
             biotas: BTreeMap::new(),
             characters: BTreeMap::new(),
             sequences: s.sequences.clone(),
@@ -680,10 +684,50 @@ impl ShardDatabase for MemShard {
         }
         s.sequences = b.sequences;
         s.one_time_drops = b.one_time_drops;
+        s.server = b.server;
         s.config_bool = b.config_bool;
         s.config_long = b.config_long;
         s.config_double = b.config_double;
         s.config_string = b.config_string;
+    }
+
+    fn server_state(&mut self) -> Result<ServerState, StoreError> {
+        Ok(self.state.server.clone())
+    }
+
+    fn change_server_state(&mut self, change: &ServerStateChange) -> Result<(), StoreError> {
+        // A change made alone is its own commit.
+        if self.batch.is_none() && self.disk_full.load(Ordering::SeqCst) {
+            return Err(StoreError::Injected("change_server_state"));
+        }
+        let s = &mut self.state.server;
+        match change {
+            ServerStateChange::Quest(q, claim) => {
+                s.quests.retain(|x| x.name != q.name);
+                s.quests.push(q.clone());
+                if let Some(c) = claim {
+                    s.claims
+                        .retain(|x| x.name != c.name || x.character != c.character);
+                    s.claims.push(c.clone());
+                }
+            }
+            ServerStateChange::Unclaim(q, character) => {
+                s.quests.retain(|x| x.name != q.name);
+                s.quests.push(q.clone());
+                s.claims
+                    .retain(|x| x.name != q.name || x.character != *character);
+            }
+            ServerStateChange::ForgetQuest(name) => {
+                s.quests.retain(|x| x.name != *name);
+                s.claims.retain(|x| x.name != *name);
+            }
+            ServerStateChange::Event(e) => {
+                s.events.retain(|x| x.name != e.name);
+                s.events.push(e.clone());
+            }
+            ServerStateChange::ForgetEvent(name) => s.events.retain(|x| x.name != *name),
+        }
+        Ok(())
     }
 
     fn claim_one_time_drop(&mut self, class: u32) -> Result<bool, StoreError> {

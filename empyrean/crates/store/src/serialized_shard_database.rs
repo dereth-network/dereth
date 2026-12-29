@@ -42,6 +42,7 @@ use empyrean_entity::enums::AccessLevel;
 use crate::entity::PossessedBiotas;
 use crate::error::StoreError;
 use crate::models::shard::{Biota, Character};
+use crate::server_state::ServerStateChange;
 use crate::shard_database::ShardDatabase;
 
 /// The most jobs one transaction takes (v1's value).
@@ -780,6 +781,34 @@ impl<W: 'static> ShardHandle<W> {
     /// Saves a snapshot of a character.
     pub fn save_character(&self, character: Character, callback: Option<Callback<W, bool>>) {
         self.write(move |db| db.save_character(&character), callback);
+    }
+
+    /// Not ACE: queues one change of what the shard keeps for the whole server.
+    pub fn change_server_state(&self, change: ServerStateChange) {
+        self.write(
+            move |db| match db.change_server_state(&change) {
+                Ok(()) => true,
+                Err(e) => {
+                    log::error!("[DATABASE] {change:?} was not saved: {e}");
+                    false
+                }
+            },
+            None,
+        );
+    }
+
+    /// Not ACE: takes a quest off a character who isn't in the world, in the queue's turn, so after
+    /// any save the character left behind.
+    pub fn erase_character_quest(&self, character_id: u32, quest_name: String) {
+        self.write(
+            move |db| {
+                let Some(mut character) = db.get_character(character_id) else {
+                    return true;
+                };
+                !character.erase_quest(&quest_name) || db.save_character(&character)
+            },
+            None,
+        );
     }
 
     // ACE: SerializedShardDatabase.RenameCharacter

@@ -401,6 +401,14 @@ pub fn write(c: &WorldContent) -> Result<WorldSql, String> {
             text(&json)
         ));
     }
+    if !c.marks.is_empty() {
+        let json = serde_json::to_string(&c.marks).map_err(|e| e.to_string())?;
+        e.push_str("-- The quests counted for the whole server and the events remembered over a restart. Requires Empyrean.\nCREATE TABLE `empyrean_server_marks` (`id` int unsigned NOT NULL, `profile` mediumtext NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB;\n");
+        e.push_str(&format!(
+            "INSERT INTO `empyrean_server_marks` (`id`,`profile`) VALUES (1,{});\n",
+            text(&json)
+        ));
+    }
     Ok(WorldSql {
         world: w,
         empyrean: e,

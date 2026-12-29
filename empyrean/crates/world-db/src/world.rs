@@ -221,6 +221,7 @@ fn read_layers(
     let mut lineage =
         Lineage::read_world_file::<Ac1World>(&DiskStore, world_toml).map_err(|e| e.to_string())?;
     let mut later_features = Vec::new();
+    let mut cut = false;
     if let Some(id) = through {
         let end = lineage
             .layers
@@ -228,6 +229,7 @@ fn read_layers(
             .position(|l| l.id == id)
             .ok_or_else(|| format!("{}: no layer {id}", world_toml.display()))?;
         for layer in lineage.layers.drain(end + 1..) {
+            cut = true;
             if let Some(features) = layer.features {
                 later_features.push((layer.id, features));
             }
@@ -283,6 +285,7 @@ fn read_layers(
         base_overrides: overrides_of(base, rows),
         patches: Vec::new(),
         later_features,
+        cut,
         authored_classes,
         keying: Keying::default(),
         base_iterations,
@@ -605,7 +608,7 @@ pub fn migrations_at(
     layer: &str,
 ) -> R<Vec<empyrean_content::world_migrations::LayerMigrations>> {
     use dereth_pack::lineage::MigrateTo;
-    use empyrean_content::world_migrations::{Held, LayerMigrations, Migration};
+    use empyrean_content::world_migrations::{Forgotten, Held, LayerMigrations, Migration};
     let lineage =
         Lineage::read_world_file::<Ac1World>(&DiskStore, world_toml).map_err(|e| e.to_string())?;
     let n = lineage
@@ -632,6 +635,7 @@ pub fn migrations_at(
             continue;
         }
         let mut migrations = Vec::with_capacity(l.migrations.len());
+        let mut forget = Vec::new();
         for m in &l.migrations {
             let at = || format!("{}: migrations.toml line {}: {}", l.id, m.at.line, m.item);
             let held = |text: &str| {
@@ -643,6 +647,12 @@ pub fn migrations_at(
                 })
             };
             let (to, refund_pyreals) = match &m.to {
+                MigrateTo::Forgotten => {
+                    forget.push(Forgotten::parse(&m.item).ok_or_else(|| {
+                        format!("{}: only a quest or an event is forgotten", at())
+                    })?);
+                    continue;
+                }
                 MigrateTo::Item(to) => (Some(held(to)?), 0),
                 MigrateTo::Removed { refund } => {
                     if let Some(other) = refund.keys().find(|k| *k != "pyreals") {
@@ -665,6 +675,7 @@ pub fn migrations_at(
             layer: l.id.clone(),
             month: month_of(l, &file).map_err(at)?,
             migrations,
+            forget,
         });
     }
     Ok(out)

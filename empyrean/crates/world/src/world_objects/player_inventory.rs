@@ -46,6 +46,8 @@ use crate::entity::put_item_in_container_event::PutItemInContainerEvent;
 use crate::entity::unique_table::UniqueTable;
 use crate::managers::landblock_manager;
 use crate::managers::player_manager::player_session;
+use crate::managers::quest_manager::{self, QuestOwner};
+use crate::managers::server_state;
 use crate::network::game_event::events::game_event_communication_transient_string::game_event_communication_transient_string;
 use crate::network::game_event::events::game_event_inventory_server_save_failed::game_event_inventory_server_save_failed;
 use crate::network::game_event::events::game_event_item_server_says_contain_id::game_event_item_server_says_contain_id;
@@ -74,6 +76,8 @@ use crate::sessions::SessionData;
 use crate::world_objects::container;
 use crate::world_objects::creature_equipment;
 use crate::world_objects::entity::creature_attribute::{CreatureAttribute, StatCtx};
+use crate::world_objects::managers::emote_manager;
+use crate::world_objects::player_database;
 use crate::world_objects::world_object::{self, WorldObject};
 use crate::world_objects::world_object_networking;
 use crate::World;
@@ -1872,9 +1876,7 @@ fn put_item_in_container_pickup_done(
                 RegenerationType::PickUp,
             );
 
-            if quest_solve {
-                shims::emote_manager_on_quest(w, item, this);
-            }
+            quest_solve.picked_up(w, this, item);
 
             if is_from_a_player_corpse {
                 let root = item_root_owner.expect("a corpse root owner");
@@ -1951,6 +1953,8 @@ fn put_item_in_container_pickup_done(
                 }
             }
         }
+    } else {
+        quest_solve.left_behind(w, this);
     }
     enqueue_pickup_done(w, this, pickup_motion);
 }
@@ -1983,6 +1987,38 @@ fn verify_container_open_status(
     true
 }
 
+/// What picking an item up does with its quest.
+enum QuestSolve {
+    /// Nothing: it has none, or this pickup is no solve of it.
+    No,
+    /// ACE's `questSolve`: the item's own script counts it.
+    ByItem,
+    /// Not ACE (V-server-quests): only the first may have it, and this player has claimed it.
+    Claimed(String, server_state::Claimed),
+}
+
+impl QuestSolve {
+    /// The item is in the player's hands.
+    fn picked_up(self, w: &mut World, this: ObjectGuid, item: ObjectGuid) {
+        match self {
+            Self::No => {}
+            Self::ByItem => shims::emote_manager_on_quest(w, item, this),
+            Self::Claimed(..) => {
+                emote_manager::on_quest_answered(w, item, this, true);
+                // The claim is written; so is the item it was for.
+                player_database::save_player_to_database(w, this);
+            }
+        }
+    }
+
+    /// The item stayed where it was.
+    fn left_behind(self, w: &mut World, this: ObjectGuid) {
+        if let Self::Claimed(quest, claimed) = self {
+            quest_manager::give_back(w, this, &quest, claimed);
+        }
+    }
+}
+
 /// Returns `Some((questSolve, isFromAPlayerCorpse))` where ACE returns true.
 // ACE: Player.VerifyQuest
 fn verify_quest(
@@ -1990,8 +2026,8 @@ fn verify_quest(
     this: ObjectGuid,
     item: ObjectGuid,
     item_root_owner: Option<ObjectGuid>,
-) -> Option<(bool, bool)> {
-    let mut quest_solve = false;
+) -> Option<(QuestSolve, bool)> {
+    let mut quest_solve = QuestSolve::No;
     let mut is_from_a_player_corpse = false;
 
     if let Some(quest_restriction) = obj(w, item).quest_restriction() {
@@ -2019,8 +2055,21 @@ fn verify_quest(
             || (item_found_on_corpse && !item_found_on_my_corpse)
         {
             // item is controlled by a generator or is on a corpse that is not my own
+            if quest_manager::is_taken_by_others(w, this, &quest) {
+                quest_manager::handle_taken_error(w, this);
+                return None;
+            }
             if shims::quest_manager_can_solve(w, this, &quest) {
-                quest_solve = true;
+                quest_solve = if quest_manager::only_the_first_may(w, &quest) {
+                    let claimed = quest_manager::claim(w, &mut QuestOwner::Creature(this), &quest);
+                    let Some(claimed) = claimed else {
+                        save_failed(w, this, item.full(), WeenieError::ActionCancelled);
+                        return None;
+                    };
+                    QuestSolve::Claimed(quest, claimed)
+                } else {
+                    QuestSolve::ByItem
+                };
             } else {
                 shims::quest_manager_handle_solve_error(w, this, &quest);
                 return None;
@@ -2514,9 +2563,7 @@ pub fn handle_action_get_and_wield_item(
                             RegenerationType::PickUp,
                         );
 
-                        if quest_solve {
-                            shims::emote_manager_on_quest(w, item, this);
-                        }
+                        quest_solve.picked_up(w, this, item);
 
                         if is_from_a_player_corpse {
                             let root = root_owner.expect("a corpse root owner");
@@ -2531,6 +2578,8 @@ pub fn handle_action_get_and_wield_item(
                             );
                             dispatch::save_biota_to_database::save_biota_to_database(w, item, true);
                         }
+                    } else {
+                        quest_solve.left_behind(w, this);
                     }
                     enqueue_pickup_done(w, this, pickup_motion);
                 });

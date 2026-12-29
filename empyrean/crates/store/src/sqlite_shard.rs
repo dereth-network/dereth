@@ -18,6 +18,9 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use crate::error::StoreError;
 use crate::models::shard as db;
 use crate::models::shard::{Biota, Character};
+use crate::server_state::{
+    ServerEvent, ServerQuest, ServerQuestClaim, ServerState, ServerStateChange,
+};
 use crate::shard_config_database::ShardConfigDatabase;
 use crate::shard_database::{BiotaQuery, CharacterQuery, PopulatedCollectionFlags, ShardDatabase};
 use crate::upgrade::{self, Schema, UpgradePolicy, Versioning};
@@ -26,12 +29,14 @@ use crate::upgrade::{self, Schema, UpgradePolicy, Versioning};
 /// [`crate::upgrade`]). Version 1 is the schema Empyrean 0.1.0 shipped; version 2 turns on
 /// `player_own_position_heartbeat` where a shard stored its old default (off); version 3 records
 /// the last layer of its world whose migrations each character has had. Version 4 remembers
-/// one-time drops shared by every character on the shard.
+/// one-time drops shared by every character on the shard; version 5 keeps quests counted for all
+/// of them and events whose state outlives a restart.
 pub const SHARD_MIGRATIONS: &[&str] = &[
     include_str!("schema/shard_v001.sql"),
     include_str!("schema/shard_v002.sql"),
     include_str!("schema/shard_v003.sql"),
     include_str!("schema/shard_v004.sql"),
+    include_str!("schema/shard_v005.sql"),
 ];
 
 /// The shard schema: [`SHARD_MIGRATIONS`], versioned in `PRAGMA user_version`.
@@ -738,6 +743,101 @@ impl ShardDatabase for SqliteShard {
         if !self.conn.is_autocommit() {
             let _ = self.conn.execute_batch("ROLLBACK");
         }
+    }
+
+    fn server_state(&mut self) -> Result<ServerState, StoreError> {
+        let c = &self.conn;
+        let quests = c
+            .prepare_cached(
+                "SELECT quest_Name, num_Times_Completed, last_Time_Completed, layer FROM server_quest ORDER BY quest_Name",
+            )?
+            .query_map([], |r| {
+                Ok(ServerQuest {
+                    name: r.get(0)?,
+                    num_times_completed: r.get(1)?,
+                    last_time_completed: r.get(2)?,
+                    layer: r.get(3)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        let claims = c
+            .prepare_cached(
+                "SELECT quest_Name, character_Id, time FROM server_quest_claim ORDER BY quest_Name, time, character_Id",
+            )?
+            .query_map([], |r| {
+                Ok(ServerQuestClaim {
+                    name: r.get(0)?,
+                    character: r.get(1)?,
+                    time: r.get(2)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        let events = c
+            .prepare_cached(
+                "SELECT event_Name, state, row_State, layer, time FROM server_event ORDER BY event_Name",
+            )?
+            .query_map([], |r| {
+                Ok(ServerEvent {
+                    name: r.get(0)?,
+                    state: r.get(1)?,
+                    row_state: r.get(2)?,
+                    layer: r.get(3)?,
+                    time: r.get(4)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(ServerState {
+            quests,
+            claims,
+            events,
+        })
+    }
+
+    fn change_server_state(&mut self, change: &ServerStateChange) -> Result<(), StoreError> {
+        fn count(c: &Connection, q: &ServerQuest) -> Result<(), StoreError> {
+            c.prepare_cached(
+                "INSERT OR REPLACE INTO server_quest (quest_Name, num_Times_Completed, last_Time_Completed, layer) VALUES (?1, ?2, ?3, ?4)",
+            )?
+            .execute(params![q.name, q.num_times_completed, q.last_time_completed, q.layer])?;
+            Ok(())
+        }
+        self.batch_write(|c| {
+            match change {
+                ServerStateChange::Quest(q, claim) => {
+                    count(c, q)?;
+                    if let Some(claim) = claim {
+                        c.execute(
+                            "INSERT OR REPLACE INTO server_quest_claim (quest_Name, character_Id, time) VALUES (?1, ?2, ?3)",
+                            params![claim.name, claim.character, claim.time],
+                        )?;
+                    }
+                }
+                ServerStateChange::Unclaim(q, character) => {
+                    count(c, q)?;
+                    c.execute(
+                        "DELETE FROM server_quest_claim WHERE quest_Name = ?1 AND character_Id = ?2",
+                        params![q.name, character],
+                    )?;
+                }
+                ServerStateChange::ForgetQuest(name) => {
+                    c.execute("DELETE FROM server_quest WHERE quest_Name = ?1", [name])?;
+                    c.execute(
+                        "DELETE FROM server_quest_claim WHERE quest_Name = ?1",
+                        [name],
+                    )?;
+                }
+                ServerStateChange::Event(e) => {
+                    c.execute(
+                        "INSERT OR REPLACE INTO server_event (event_Name, state, row_State, layer, time) VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![e.name, e.state, e.row_state, e.layer, e.time],
+                    )?;
+                }
+                ServerStateChange::ForgetEvent(name) => {
+                    c.execute("DELETE FROM server_event WHERE event_Name = ?1", [name])?;
+                }
+            }
+            Ok(())
+        })
     }
 
     fn claim_one_time_drop(&mut self, class: u32) -> Result<bool, StoreError> {

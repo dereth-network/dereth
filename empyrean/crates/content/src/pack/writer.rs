@@ -166,6 +166,11 @@ impl PackWriter {
                     crate::pack::format::FLAG_RECIPE_VITALS
                 } else {
                     0
+                }
+                | if self.tables.contains_key(&TableId::SERVER_MARKS.0) {
+                    crate::pack::format::FLAG_SERVER_MARKS
+                } else {
+                    0
                 },
             header_len: HEADER_LEN,
             table_count,

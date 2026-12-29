@@ -47,6 +47,13 @@ impl EventManagerState {
         self.events.get_mut(&ordinal_ignore_case_key(name))
     }
 
+    /// Not ACE: gives an event a state without a word, as its row does.
+    pub(crate) fn set_state(&mut self, name: &str, state: i32) {
+        if let Some(evnt) = self.get_mut(name) {
+            evnt.state = state;
+        }
+    }
+
     /// `Events.Add(evnt.Name, evnt)`.
     ///
     /// # Panics
@@ -90,9 +97,13 @@ pub fn initialize(w: &mut World) {
         w.event_manager.add(evnt);
 
         if state == GameEventState::On.0 {
-            start_event(w, &name, None, None);
+            // ACE's `StartEvent`, which changes nothing for an event that is on.
+            log_event(w, None, None, "started", &name, true);
         }
     }
+
+    // Not ACE: the remembered ones are as they were left (V-remembered-events).
+    crate::managers::server_state::load(w);
 
     log::debug!("EventManager Initalized.");
 }
@@ -167,6 +178,8 @@ pub fn start_event(
         log_event(w, source, target, "started", &name, unchanged);
     }
 
+    crate::managers::server_state::event_changed(w, event_name, GameEventState::On.0);
+
     true
 }
 
@@ -207,6 +220,8 @@ pub fn stop_event(
         let (name, unchanged) = (evnt.name.clone(), state.0 == evnt.state);
         log_event(w, source, target, "stopped", &name, unchanged);
     }
+
+    crate::managers::server_state::event_changed(w, event_name, GameEventState::Off.0);
 
     true
 }

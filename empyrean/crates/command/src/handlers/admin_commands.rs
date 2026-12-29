@@ -19,6 +19,7 @@ use std::sync::Mutex;
 
 use empyrean_common::dotnet::{format, format_aligned, to_string, CsCast, DotNetDateTime};
 use empyrean_common::extensions::date_time_extensions::to_common_string;
+use empyrean_content::server_marks::ServerQuest;
 use empyrean_entity::enums::ext::skill_helper;
 use empyrean_entity::enums::{
     AccessLevel, AceEnum, Channel, ChatMessageType, DestinationType, EnvironChangeType,
@@ -41,7 +42,10 @@ use empyrean_world::entity::i_player;
 use empyrean_world::entity::landblock;
 use empyrean_world::entity::spell::Spell;
 use empyrean_world::entity::timers;
-use empyrean_world::managers::{guid_manager, player_manager, property_manager, quest_manager};
+use empyrean_world::managers::event_manager::get_event_name;
+use empyrean_world::managers::{
+    guid_manager, player_manager, property_manager, quest_manager, server_state,
+};
 use empyrean_world::network::game_event::events::game_event_item_server_says_move_item::game_event_item_server_says_move_item;
 use empyrean_world::network::game_event::game_event_message::session_data;
 use empyrean_world::network::game_messages::game_message::{enqueue_send, GameMessage};
@@ -4146,10 +4150,11 @@ pub fn handle_event(w: &mut World, session: Option<SessionId>, parameters: &[Str
     match event_cmd.as_str() {
         "start" => {
             if event_manager_start_event(w, &event_name, issuer) {
+                let stays = stays_after_a_restart(w, &event_name);
                 write_output_info(
                     w,
                     session,
-                    &format!("Event {event_name} started successfully."),
+                    &format!("Event {event_name} started successfully.{stays}"),
                     ChatMessageType::Broadcast,
                 );
                 player_manager::broadcast_to_audit_channel(
@@ -4171,10 +4176,11 @@ pub fn handle_event(w: &mut World, session: Option<SessionId>, parameters: &[Str
         }
         "stop" => {
             if event_manager_stop_event(w, &event_name, issuer) {
+                let stays = stays_after_a_restart(w, &event_name);
                 write_output_info(
                     w,
                     session,
-                    &format!("Event {event_name} stopped successfully."),
+                    &format!("Event {event_name} stopped successfully.{stays}"),
                     ChatMessageType::Broadcast,
                 );
                 player_manager::broadcast_to_audit_channel(
@@ -4191,14 +4197,19 @@ pub fn handle_event(w: &mut World, session: Option<SessionId>, parameters: &[Str
                 );
             }
         }
-        "disable" | "enable" | "clear" => {}
+        "clear" => clear_event(w, session, &event_name),
+        "disable" | "enable" => {}
         "status" => {
             if event_name != "all" && !event_name.is_empty() {
                 let status = event_manager_get_event_status(w, &event_name);
+                let since = server_state::remembered_since(w, get_event_name(&event_name))
+                    .map_or_else(String::new, |t| {
+                        format!(", remembered since {}", to_common_string(unix_date(t)))
+                    });
                 write_output_info(
                     w,
                     session,
-                    &format!("Event {event_name} - GameEventState.{status}"),
+                    &format!("Event {event_name} - GameEventState.{status}{since}"),
                     ChatMessageType::Broadcast,
                 );
             }
@@ -4210,6 +4221,45 @@ pub fn handle_event(w: &mut World, session: Option<SessionId>, parameters: &[Str
             ChatMessageType::Broadcast,
         ),
     }
+}
+
+/// Not ACE (V-remembered-events): what `event start` and `event stop` add for an event whose state
+/// is remembered.
+fn stays_after_a_restart(w: &World, event_name: &str) -> &'static str {
+    if w.content
+        .get_server_marks()
+        .remembers(get_event_name(event_name))
+    {
+        " It will stay so after a restart."
+    } else {
+        ""
+    }
+}
+
+/// Not ACE (V-remembered-events): `event clear` on a remembered event gives it its month's state
+/// again. ACE's does nothing, and does so here for any other event.
+fn clear_event(w: &mut World, session: Option<SessionId>, event_name: &str) {
+    let Some(state) = server_state::forget_event(w, get_event_name(event_name)) else {
+        return;
+    };
+    write_output_info(
+        w,
+        session,
+        &format!("Event {event_name} is as its month has it again: GameEventState.{state}"),
+        ChatMessageType::Broadcast,
+    );
+    let issuer = session_player_opt(w, session);
+    let who = issuer.map_or_else(|| "CONSOLE".to_owned(), |p| name_of(w, p));
+    player_manager::broadcast_to_audit_channel(
+        w,
+        issuer,
+        &format!("{who} has cleared event {event_name}."),
+    );
+}
+
+/// A unix time as a date.
+fn unix_date(time: u32) -> DotNetDateTime {
+    DotNetDateTime::UNIX_EPOCH.add_seconds(f64::from(time))
 }
 
 // ACE: AdminCommands.HandleFumble
@@ -5666,6 +5716,21 @@ pub fn handleqst(w: &mut World, session: Option<SessionId>, parameters: &[String
         return;
     }
 
+    // Not ACE (V-server-quests): what the whole server has done, from the console too.
+    if parameters[0] == "server" {
+        qst_server(w, session, &parameters[1..]);
+        return;
+    }
+    if session.is_none() {
+        write_output_info(
+            w,
+            session,
+            "Only qst server works from the console.",
+            ChatMessageType::Broadcast,
+        );
+        return;
+    }
+
     let s = require(session);
     let me = session_player(w, s);
     let object_id = selected_object_id(w, me);
@@ -5990,6 +6055,110 @@ pub fn handleqst(w: &mut World, session: Option<SessionId>, parameters: &[String
             },
         );
     }
+}
+
+/// Not ACE (V-server-quests): the `qst server list | erase | stamp` branches, over the quests
+/// counted for the whole server.
+fn qst_server(w: &mut World, session: Option<SessionId>, parameters: &[String]) {
+    let say = |w: &mut World, text: &str| {
+        write_output_info(w, session, text, ChatMessageType::Broadcast);
+    };
+    let p = |i: usize| parameters.get(i).map(String::as_str);
+    let done = match (p(0), p(1)) {
+        (Some("list"), filter) => {
+            let text = server_quests(w, filter);
+            say(w, &text);
+            return;
+        }
+        (Some("erase"), Some(quest)) if parameters.len() == 2 => {
+            match server_state::erase(w, quest, None) {
+                Ok(true) => format!("erased {quest} for the whole server"),
+                Ok(false) => return say(w, &format!("Nobody on this server has done {quest}.")),
+                Err(e) => return say(w, &format!("{quest} was not erased: {e}")),
+            }
+        }
+        (Some("erase"), Some(quest)) => {
+            let name = parameters[2..].join(" ");
+            // One since deleted has only the number that the list gives.
+            let number = name
+                .strip_prefix("0x")
+                .and_then(|n| u32::from_str_radix(n, 16).ok());
+            let character = number.or_else(|| {
+                let found = player_manager::find_by_name(w, &name).0;
+                found.map(|c| c.guid().full())
+            });
+            let Some(character) = character else {
+                return say(w, &format!("There is no character named {name}."));
+            };
+            match server_state::erase(w, quest, Some(character)) {
+                Ok(true) => format!("erased {name}'s claim of {quest}"),
+                Ok(false) => return say(w, &format!("{name} has not claimed {quest}.")),
+                Err(e) => return say(w, &format!("{name}'s claim was not erased: {e}")),
+            }
+        }
+        (Some("stamp"), Some(quest)) => {
+            if w.content.get_server_marks().quest(quest) != Some(ServerQuest::Total) {
+                let text = format!("{quest} is not a quest that everyone's solves add up for.");
+                return say(w, &text);
+            }
+            let count = p(2).and_then(dotnet_parse::int_try_parse);
+            let Some(count) = count.filter(|n| *n >= 0) else {
+                return say(w, "qst server stamp needs the quest flag and a number.");
+            };
+            server_state::set_total(w, quest, count);
+            format!("set {quest} to {count} for the whole server")
+        }
+        _ => {
+            let usage = "Usage: qst server [list (filter) | erase (quest flag) (character) | stamp (quest flag) (number)]";
+            return say(w, usage);
+        }
+    };
+    let issuer = session_player_opt(w, session);
+    let who = issuer.map_or_else(|| "CONSOLE".to_owned(), |p| name_of(w, p));
+    say(w, &format!("You have {done}."));
+    player_manager::broadcast_to_audit_channel(w, issuer, &format!("{who} has {done}."));
+}
+
+/// Not ACE (V-server-quests): what `qst server list` says.
+fn server_quests(w: &World, filter: Option<&str>) -> String {
+    let filter = filter.filter(|f| !f.trim().is_empty());
+    let mut out = String::new();
+    for q in server_state::list(w) {
+        if filter.is_some_and(|f| !wildcard_is_match(&q.quest.name, &f.to_lowercase())) {
+            continue;
+        }
+        let limit = match q.max_solves {
+            Some(n) if n >= 0 => format!(" of {n}"),
+            _ => String::new(),
+        };
+        let how = match q.counting {
+            Some(ServerQuest::First) => "only the first",
+            Some(ServerQuest::Total) => "everyone together",
+            None => "not a server quest in this month",
+        };
+        out += &format!(
+            "Quest Name: {}\nCompletions: {}{limit} ({how}) | Last Completion: {}\n",
+            q.quest.name,
+            q.quest.num_times_completed,
+            to_common_string(unix_date(q.quest.last_time_completed))
+        );
+        for claim in q.claims {
+            let name = player_manager::find_by_guid(w, claim.character)
+                .0
+                .and_then(|c| i_player::name(w, c))
+                .unwrap_or_else(|| "a deleted character".to_owned());
+            out += &format!(
+                "  {name} (0x{:08X}), {}\n",
+                claim.character,
+                to_common_string(unix_date(claim.time))
+            );
+        }
+    }
+    if out.is_empty() {
+        let with = filter.map_or_else(String::new, |f| format!(" with filter {f}"));
+        return format!("No server quests found{with}.");
+    }
+    out.trim_end().to_owned()
 }
 
 /// The `qst fellow list | bestow | erase | stamp` branches, over the fellowship's quest manager.

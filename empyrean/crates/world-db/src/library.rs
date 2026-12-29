@@ -366,6 +366,12 @@ pub fn select(world: &WorldContent, wanted: &Wanted) -> (WorldContent, Taken) {
         .filter(|q| quests.has(&q.name.to_lowercase()))
         .cloned()
         .collect();
+    // How a quest is counted goes with it.
+    let marks = &world.marks.quests;
+    out.marks.quests = (marks.iter())
+        .filter(|(name, _)| quests.has(name))
+        .map(|(name, how)| (name.clone(), *how))
+        .collect();
     if let Pick::These(q) = &wanted.quests {
         missing.extend(
             q.iter()
@@ -483,6 +489,15 @@ mod tests {
                     ..Spell::default()
                 },
             ],
+            marks: empyrean_content::server_marks::ServerMarks {
+                quests: ["tokengiven", "other"]
+                    .map(|q| {
+                        let how = empyrean_content::server_marks::ServerQuest::First;
+                        (q.to_owned(), how)
+                    })
+                    .into(),
+                ..Default::default()
+            },
             quests: vec![
                 Quest {
                     name: "TokenGiven".into(),
@@ -524,6 +539,11 @@ mod tests {
         assert_eq!(classes(&out), [10, 11, 20, 21, 22, 23]);
         assert_eq!(out.spells.iter().map(|s| s.id).collect::<Vec<_>>(), [5]);
         assert_eq!(out.quests.len(), 1);
+        assert_eq!(
+            out.marks.quests.keys().collect::<Vec<_>>(),
+            ["tokengiven"],
+            "and how it is counted"
+        );
         assert_eq!(out.treasure_death.len(), 1);
         assert_eq!(out.treasure_death[0].treasure_type, 7);
         assert_eq!(out.treasure_wielded.len(), 1);

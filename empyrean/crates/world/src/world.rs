@@ -51,6 +51,8 @@ pub struct World {
     pub player_manager: PlayerManagerState,
     pub guid_manager: GuidManagerState,
     pub event_manager: EventManagerState,
+    /// Not ACE: quests counted for the whole server, and remembered events.
+    pub server_state: crate::managers::server_state::ServerState,
     pub house_manager: HouseManagerState,
     pub allegiance_manager: AllegianceManagerState,
     pub recipe_manager: RecipeManagerState,
@@ -206,6 +208,7 @@ impl World {
             player_manager: PlayerManagerState::default(),
             guid_manager: GuidManagerState::default(),
             event_manager: EventManagerState::default(),
+            server_state: crate::managers::server_state::ServerState::default(),
             house_manager: HouseManagerState::default(),
             allegiance_manager: AllegianceManagerState::default(),
             recipe_manager: RecipeManagerState::default(),

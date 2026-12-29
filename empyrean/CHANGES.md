@@ -42,6 +42,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed monsters not casting at a target when another creature stood in between.
 - Accepting a trade the other player has just changed now fails, as on retail.
 - Fixed crafts and gems being refused until you logged in again after a question timed out behind another.
+- New setting `first_on_server_per_character`: each character can do what only a server's first could.
 
 ## 0.6.3 (2026-12-24)
 

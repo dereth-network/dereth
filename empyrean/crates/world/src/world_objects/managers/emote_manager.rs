@@ -39,6 +39,7 @@ use crate::entity::landblock;
 use crate::entity::position_extensions;
 use crate::entity::spell::Spell;
 use crate::managers::player_manager::{self, player_session};
+use crate::managers::{quest_manager, server_state};
 use crate::network::game_event::events::game_event_popup_string::game_event_popup_string;
 use crate::network::game_event::events::game_event_tell::game_event_tell;
 use crate::network::game_messages::game_message::{enqueue_send, GameMessage};
@@ -1780,6 +1781,24 @@ pub fn execute_emote(
                 if shims::player_has_fellowship(w, player) {
                     let quest_name = message_ref;
 
+                    // Not ACE (V-server-quests): only the first may have it.
+                    if let Some(claimed) =
+                        shims::fellowship_quest_manager_claim(w, player, quest_name)
+                    {
+                        if claimed {
+                            server_state::pays(w, this, player);
+                        }
+                        execute_emote_set_category(
+                            w,
+                            this,
+                            quest_result(claimed),
+                            message_ref,
+                            target_object,
+                            true,
+                        );
+                        return delay;
+                    }
+
                     let has_quest =
                         shims::fellowship_quest_manager_has_quest(w, player, quest_name);
 
@@ -1830,6 +1849,22 @@ pub fn execute_emote(
 
             if let Some(quest_target) = quest_target {
                 let quest_name = message_ref;
+
+                // Not ACE (V-server-quests): only the first may have it.
+                if let Some(claimed) = shims::quest_manager_claim(w, quest_target, quest_name) {
+                    if let (true, Some(player)) = (claimed, player) {
+                        server_state::pays(w, this, player);
+                    }
+                    execute_emote_set_category(
+                        w,
+                        this,
+                        quest_result(claimed),
+                        message_ref,
+                        target_object,
+                        true,
+                    );
+                    return delay;
+                }
 
                 let has_quest = shims::quest_manager_has_quest(w, quest_target, quest_name);
 
@@ -2517,6 +2552,7 @@ fn end_nested(w: &mut World, this: ObjectGuid) {
 
     if e.nested == 0 {
         e.is_busy = false;
+        server_state::script_ended(w, this); // Not ACE (V-server-quests)
     }
 }
 
@@ -3272,6 +3308,14 @@ pub fn on_quest(w: &mut World, this: ObjectGuid, initiator: ObjectGuid) {
     let quest_name = obj(w, wo).quest();
     let quest_name = quest_name.as_deref();
 
+    // Not ACE (V-server-quests): what only the first may have is asked after here, and claimed by
+    // a script or a pickup.
+    if quest_name.is_some_and(|q| quest_manager::only_the_first_may(w, q)) {
+        let can_solve = shims::quest_manager_can_solve(w, initiator, quest_name);
+        on_quest_answered(w, this, initiator, can_solve);
+        return;
+    }
+
     let has_quest = shims::quest_manager_has_quest(w, initiator, quest_name);
 
     if has_quest {
@@ -3301,6 +3345,23 @@ pub fn on_quest(w: &mut World, this: ObjectGuid, initiator: ObjectGuid) {
             false,
         );
     }
+}
+
+/// Not ACE (V-server-quests): [`on_quest`] for a quest already answered: a pickup has claimed it.
+pub fn on_quest_answered(w: &mut World, this: ObjectGuid, initiator: ObjectGuid, solved: bool) {
+    if !w.objects.contains(this) {
+        return;
+    }
+    let wo = world_object(w, this);
+    let quest_name = obj(w, wo).quest();
+    execute_emote_set_category(
+        w,
+        this,
+        quest_result(solved),
+        quest_name.as_deref(),
+        Some(initiator),
+        false,
+    );
 }
 
 /// Called when this NPC receives a direct text message from a player.
@@ -3460,6 +3521,18 @@ pub mod shims {
             quest_format(quest_name),
             amount,
         );
+    }
+
+    /// Not ACE (V-server-quests): claims a quest that only the first may have, and whether that
+    /// went well; `None` for any other quest.
+    pub fn quest_manager_claim(
+        w: &mut World,
+        creature: ObjectGuid,
+        quest_name: Option<&str>,
+    ) -> Option<bool> {
+        let quest = quest_format(quest_name);
+        quest_manager::only_the_first_may(w, quest)
+            .then(|| quest_manager::claim(w, &mut QuestOwner::Creature(creature), quest).is_some())
     }
 
     pub fn quest_manager_has_quest(
@@ -3636,6 +3709,23 @@ pub mod shims {
     /// `player.Fellowship.FellowshipName`.
     pub fn fellowship_fellowship_name(w: &World, player: ObjectGuid) -> String {
         fellowship_of(w, player).get(w).fellowship_name.clone()
+    }
+
+    /// Not ACE (V-server-quests): [`quest_manager_claim`] for a fellowship.
+    pub fn fellowship_quest_manager_claim(
+        w: &mut World,
+        player: ObjectGuid,
+        quest_name: Option<&str>,
+    ) -> Option<bool> {
+        let quest = quest_format(quest_name);
+        if !quest_manager::only_the_first_may(w, quest) {
+            return None;
+        }
+        let mut claimed = false;
+        fellowship_of(w, player).with_quest_manager(w, |w, qm| {
+            claimed = quest_manager::claim(w, &mut QuestOwner::Fellowship(qm), quest).is_some();
+        });
+        Some(claimed)
     }
 
     pub fn fellowship_quest_manager_has_quest(

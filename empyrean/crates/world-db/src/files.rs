@@ -9,6 +9,7 @@ use std::path::Path;
 use empyrean_common::dotnet::DotNetDateTime;
 use empyrean_common::era::EraId;
 use empyrean_content::models::world::{TreasureMaterialGroups, TreasureWielded};
+use empyrean_content::server_marks::{RememberedEvent, ServerQuest};
 use empyrean_content::WorldContent;
 use toml::Table;
 
@@ -216,13 +217,18 @@ fn add_part(content: &WorldContent, part: Part, stamp: DotNetDateTime, o: &mut O
         Part::Quest => {
             for q in &content.quests {
                 let path = o.named("quest", &q.name);
-                o.add(path, "quest", kinds::plain_row(q, stamp));
+                let mark = content.marks.quest(&q.name);
+                let mark = mark.map(|m| ("server", kinds::name_of_mark(m, ServerQuest::NAMES)));
+                o.add(path, "quest", kinds::marked_row(q, mark, stamp));
             }
         }
         Part::Event => {
             for e in &content.events {
                 let path = o.named("event", &e.name);
-                o.add(path, "event", kinds::plain_row(e, stamp));
+                let mark = content.marks.events.get(&e.name.to_lowercase());
+                let mark =
+                    mark.map(|&m| ("remembered", kinds::name_of_mark(m, RememberedEvent::NAMES)));
+                o.add(path, "event", kinds::marked_row(e, mark, stamp));
             }
         }
         Part::Poi => {

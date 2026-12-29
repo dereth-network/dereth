@@ -142,6 +142,32 @@ pub struct LayerMigrations {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub month: Option<Month>,
     pub migrations: Vec<Migration>,
+    /// The quests counted for the whole server and the remembered events the layer forgets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forget: Vec<Forgotten>,
+}
+
+/// A thing the server remembers, by name in lower case.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Forgotten {
+    Quest(String),
+    Event(String),
+}
+
+impl Forgotten {
+    /// The thing in the form the world's files use.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let (kind, name) = text.trim().split_once(char::is_whitespace)?;
+        let name = name.trim().to_lowercase();
+        match kind {
+            _ if name.is_empty() => None,
+            "quest" => Some(Self::Quest(name)),
+            "event" => Some(Self::Event(name)),
+            _ => None,
+        }
+    }
 }
 
 impl LayerMigrations {

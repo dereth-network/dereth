@@ -458,6 +458,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// How a quest is counted for the whole server has no column in its SQL, so an edit of the
+    /// quest leaves it as the patch or the world below has it.
+    #[test]
+    fn an_edit_of_a_quest_keeps_what_its_sql_has_no_column_for() {
+        let dir = std::env::temp_dir().join(format!("lyceum-rows-unseen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (schema, _) = repo(&dir);
+        let quest = |rest: &str| format!("[[quest]]\nname = \"Blade\"\n{rest}");
+        let base = dir.join("base/library/quest/blade.toml");
+        let patch = dir.join("patches/2027-01-first/packs/main/quest/blade.toml");
+        // The base's row, the patch's before the edit, and the patch's after it.
+        for (below, before, after) in [
+            (
+                "max_solves = 1\n",
+                Some("server = \"first\"\n"),
+                "max_solves = 6\nserver = \"first\"\n",
+            ),
+            (
+                "max_solves = 1\nserver = \"first\"\n",
+                None,
+                "max_solves = 6\n",
+            ),
+            (
+                "max_solves = 1\nserver = \"first\"\n",
+                Some("remove_fields = [\"server\"]\n"),
+                "max_solves = 6\nremove_fields = [\"server\"]\n",
+            ),
+        ] {
+            write(&base, &quest(below));
+            let _ = std::fs::remove_file(&patch);
+            if let Some(b) = before {
+                write(&patch, &quest(b));
+            }
+            let repo = Repo::open(&dir.join("world.toml")).unwrap();
+            let mut mirror = Mirror::new(&repo, &schema, 1, &dir.join("world/sql")).unwrap();
+            let sql = mirror.below_text("quest blade").unwrap();
+            let mut doc = SqlDoc::parse(&sql);
+            let row = doc.rows("quest")[0];
+            doc.set_cell(row, "max_Solves", "6");
+            let changed =
+                BTreeMap::from([(mirror.file_of("quest", "quest blade"), Some(doc.render()))]);
+            let rows = mirror
+                .rows_for(&changed, &mut Disk(BTreeMap::new()))
+                .unwrap();
+            let text = rows.values().next().cloned().flatten().expect("a row");
+            let table = |t: &str| {
+                layer_rows::row_in(mirror.vocabulary(), "quest", t, "quest blade").unwrap()
+            };
+            assert_eq!(table(&text), table(&quest(after)), "{text}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// What a patch takes away is named as the rows name it: a weenie by its class, a quest by
     /// its name in lower case, a loot table by its kind and id.
     #[test]

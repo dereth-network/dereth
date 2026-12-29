@@ -237,3 +237,86 @@ fn rolling_back_a_batch_leaves_a_one_time_drop_available() {
     check(&mut MemShard::new());
     check(&mut SqliteShard::open_in_memory().unwrap());
 }
+
+/// Divergence: V-server-quests, V-remembered-events
+/// What a shard keeps for the whole server reads back as it was written, from a new shard and from
+/// one of each earlier version, and a change in a batch rolled back was never made.
+#[test]
+fn a_shard_of_any_version_keeps_the_servers_quests_claims_and_events() {
+    use empyrean_store::server_state::{
+        ServerEvent, ServerQuest, ServerQuestClaim, ServerState, ServerStateChange,
+    };
+    use empyrean_store::{MemShard, ShardDatabase};
+    use ServerStateChange::{Event, ForgetEvent, ForgetQuest, Quest, Unclaim};
+    let quest = |solves: i32| ServerQuest {
+        name: "firstblade".to_owned(),
+        num_times_completed: solves,
+        last_time_completed: 70,
+        layer: "2001-01-month".to_owned(),
+    };
+    let claim = |character: u32| ServerQuestClaim {
+        name: "firstblade".to_owned(),
+        character,
+        time: 70,
+    };
+    let event = ServerEvent {
+        name: "thegate".to_owned(),
+        state: 3,
+        row_state: 2,
+        layer: String::new(),
+        time: 71,
+    };
+    let check = |db: &mut dyn ShardDatabase| {
+        assert_eq!(db.server_state().unwrap(), ServerState::default());
+        for change in [
+            Quest(quest(1), Some(claim(5))),
+            Quest(quest(2), Some(claim(6))),
+            Event(event.clone()),
+        ] {
+            db.change_server_state(&change).unwrap();
+        }
+        let all = ServerState {
+            quests: vec![quest(2)],
+            claims: vec![claim(5), claim(6)],
+            events: vec![event.clone()],
+        };
+        assert_eq!(db.server_state().unwrap(), all);
+
+        db.begin_batch().unwrap();
+        for change in [
+            ForgetQuest("firstblade".to_owned()),
+            ForgetEvent("thegate".to_owned()),
+        ] {
+            db.change_server_state(&change).unwrap();
+        }
+        assert_eq!(db.server_state().unwrap(), ServerState::default());
+        db.rollback_batch();
+        assert_eq!(db.server_state().unwrap(), all);
+
+        db.change_server_state(&Unclaim(quest(1), 5)).unwrap();
+        let left = db.server_state().unwrap();
+        assert_eq!((left.quests, left.claims), (vec![quest(1)], vec![claim(6)]));
+    };
+    check(&mut MemShard::new());
+
+    let dir = scratch("server-state");
+    for version in 0..=SHARD_MIGRATIONS.len() {
+        let file = dir.join(format!("v{version}.db"));
+        if version > 0 {
+            let schema = Schema {
+                migrations: SHARD_MIGRATIONS.split_at(version).0,
+                ..SHARD_SCHEMA
+            };
+            drop(upgrade::open(&file, &schema, &UpgradePolicy::default()).unwrap());
+        }
+        check(&mut SqliteShard::open(&file).unwrap());
+        let kept = SqliteShard::open(&file).unwrap().server_state().unwrap();
+        assert_eq!(kept.claims, [claim(6)], "from version {version}");
+        assert_eq!(
+            kept.events,
+            std::slice::from_ref(&event),
+            "from version {version}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -69,6 +69,8 @@ pub struct WorldContent {
     pub loot_heritages: Vec<LootHeritage>,
     /// The world's own rules, over its era's ([`empyrean_common::world_rules`]).
     pub rules: Option<empyrean_common::world_rules::WorldRules>,
+    /// Not ACE: the quests counted for the whole server and the events remembered over a restart.
+    pub marks: crate::server_marks::ServerMarks,
     /// The era the content is for, recorded in the pack's header (not a world table).
     pub era: EraId,
 }
@@ -198,6 +200,9 @@ impl WorldContent {
             if t == TableId::RULES && self.rules.is_none() {
                 continue;
             }
+            if t == TableId::SERVER_MARKS && self.marks.is_empty() {
+                continue;
+            }
             if t == TableId::WORLD_KEYS && keys.is_none() {
                 continue;
             }
@@ -285,6 +290,12 @@ impl WorldContent {
         if let Some(r) = &self.rules {
             r.check().map_err(|e| ImportError::Refused(vec![e]))?;
             w.add(TableId::RULES, 1, r)?;
+        }
+        if !self.marks.is_empty() {
+            self.marks
+                .check()
+                .map_err(|e| ImportError::Refused(vec![e]))?;
+            w.add(TableId::SERVER_MARKS, 1, &self.marks)?;
         }
         for p in &self.loot_pools {
             w.add(TableId::LOOT_POOL, p.key(), p)?;
@@ -422,6 +433,7 @@ pub fn import_for<R: Read>(dump: R, era: EraId) -> Result<(Vec<u8>, Imported), I
                     | "empyrean_grouped_treasure"
                     | "empyrean_loot_policy"
                     | "empyrean_rules"
+                    | "empyrean_server_marks"
                     | "empyrean_loot_pool"
                     | "empyrean_loot_mix"
                     | "empyrean_loot_spells"
@@ -523,6 +535,7 @@ pub fn build_from_for<R: Read>(
                     | "empyrean_grouped_treasure"
                     | "empyrean_loot_policy"
                     | "empyrean_rules"
+                    | "empyrean_server_marks"
                     | "empyrean_loot_pool"
                     | "empyrean_loot_mix"
                     | "empyrean_loot_spells"

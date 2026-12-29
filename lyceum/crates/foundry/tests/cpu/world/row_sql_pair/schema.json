@@ -171,7 +171,8 @@
         "max_solves": "int",
         "message": "text",
         "min_delta": "int",
-        "name": "text"
+        "name": "text",
+        "server": "text"
       },
       "file": "quest/{name:file}.toml",
       "item": "quest {name:lower}",
@@ -186,6 +187,9 @@
           "min_delta": "min_Delta",
           "name": "name"
         },
+        "no_column": [
+          "server"
+        ],
         "nullable": [
           "message"
         ],
@@ -526,6 +530,7 @@
           "fellow_kt_landblock": "bool",
           "fellow_quest_bonus": "bool",
           "fellowship_even_share_level": "int",
+          "first_on_server_per_character": "bool",
           "fix_chest_missing_inventory_window": "bool",
           "gateway_ties_summonable": "bool",
           "gearknight_core_plating": "bool",
@@ -2733,6 +2738,7 @@
       "fellow_kt_landblock": false,
       "fellow_quest_bonus": false,
       "fellowship_even_share_level": 50,
+      "first_on_server_per_character": false,
       "fix_chest_missing_inventory_window": false,
       "gateway_ties_summonable": true,
       "gearknight_core_plating": true,

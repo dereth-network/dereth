@@ -1350,6 +1350,40 @@ pub fn plain_row<T: Fields>(item: &T, stamp: DotNetDateTime) -> Row {
     row_of(item, stamp)
 }
 
+/// Not ACE: a quest's or an event's row, with what the server itself keeps of it, `mark`: the
+/// field and its value.
+pub fn marked_row<T: Fields>(item: &T, mark: Option<(&str, &str)>, stamp: DotNetDateTime) -> Row {
+    let mut row = row_of(item, stamp);
+    if let Some((field, value)) = mark {
+        row.set(field, Some(V::Str(value.to_owned())));
+    }
+    row
+}
+
+/// What a mark is called in a row, of `names`.
+pub fn name_of_mark<T: Copy + PartialEq>(mark: T, names: &[(&'static str, T)]) -> &'static str {
+    names
+        .iter()
+        .find(|(_, m)| *m == mark)
+        .map_or("", |(name, _)| *name)
+}
+
+/// The mark in `field` of a quest's or an event's row, of `names`; `None` without the field.
+///
+/// # Errors
+/// Another value.
+pub fn mark_of<T: Copy>(t: &Table, field: &str, names: &[(&'static str, T)]) -> R<Option<T>> {
+    let Some(value) = t.get(field) else {
+        return Ok(None);
+    };
+    let said = value.as_str();
+    if let Some((_, mark)) = names.iter().find(|(name, _)| said == Some(*name)) {
+        return Ok(Some(*mark));
+    }
+    let known: Vec<String> = names.iter().map(|(name, _)| format!("{name:?}")).collect();
+    Err(format!("{field}: {value} is not {}", known.join(" or ")))
+}
+
 // ---- the source loot tables, which are their own serde models --------------------------------
 
 fn json_v(v: &serde_json::Value) -> V {

@@ -1537,6 +1537,187 @@ fn one_time_drops_are_checked_classes_and_can_end_with_the_event() {
         .any(|e| e.contains("one_time_drops: class 510 is in no weenie")));
 }
 
+/// What the server counts and remembers is said on a quest's and an event's own row, is written
+/// back as it was read, and ends with the field.
+#[test]
+fn a_quest_counted_for_the_server_and_a_remembered_event_are_marked_on_their_rows() {
+    use crate::layers::{fold_layers, Layers, PatchLayer};
+    use empyrean_content::server_marks::{RememberedEvent, ServerQuest};
+    let marks = |lines: &[&str]| -> Result<WorldContent, String> {
+        let mut c = sample();
+        number(&mut c);
+        let mut base = write(&c, default_stamp()).expect("written");
+        base.remove(crate::files::META);
+        let patches = (lines.iter().enumerate())
+            .map(|(i, text)| server_layer(i, text, Vec::new()))
+            .collect::<Vec<PatchLayer>>();
+        let layers = Layers {
+            base,
+            patches,
+            ..Default::default()
+        };
+        fold_layers(layers, c.era, default_stamp())
+    };
+    let c = marks(&[
+        &format!("{FIRST}server = \"first\"\n{GATE}remembered = \"until_changed\"\n"),
+        "[[quest]]\nname = \"together\"\nmax_solves = -1\nserver = \"total\"\n",
+    ])
+    .expect("folded");
+    assert_eq!(c.marks.quest("FirstBlade"), Some(ServerQuest::First));
+    assert_eq!(c.marks.quest("Together"), Some(ServerQuest::Total));
+    assert_eq!(
+        c.marks.events.get("thegate"),
+        Some(&RememberedEvent::UntilChanged)
+    );
+    let rows = write(&c, default_stamp()).expect("written");
+    let again = crate::read(&rows).expect("read");
+    assert_eq!(again.marks, c.marks);
+
+    let ended = marks(&[
+        &format!("{FIRST}server = \"first\"\n"),
+        "[[quest]]\nname = \"firstblade\"\nremove_fields = [\"server\"]\n",
+    ])
+    .expect("folded");
+    assert!(ended.marks.quests.is_empty());
+    for (row, bad) in [(FIRST, "server = \"second\""), (GATE, "remembered = true")] {
+        marks(&[&format!("{row}{bad}\n")]).expect_err(bad);
+    }
+}
+
+const FIRST: &str = "[[quest]]\nname = \"FirstBlade\"\nmax_solves = 1\n";
+const GATE: &str = "[[event]]\nname = \"TheGate\"\nstate = 2\nstart_time = -1\nend_time = -1\n";
+
+/// Layer `i` of a test's months, with these rows and these lines of `migrations.toml`.
+fn server_layer(
+    i: usize,
+    rows: &str,
+    migrations: Vec<dereth_pack::lineage::Migrate>,
+) -> crate::layers::PatchLayer {
+    crate::layers::PatchLayer {
+        id: format!("2001-0{}-month", i + 1),
+        packs: vec![(
+            "fixes".into(),
+            BTreeMap::from([("fixes.toml".into(), rows.to_owned())]),
+        )],
+        written: true,
+        migrations,
+        ..Default::default()
+    }
+}
+
+/// The check refuses a mark that can't work, a line that forgets what nothing remembers, and a
+/// remembered event that no later month ends unless its row says it stays for good.
+#[test]
+fn the_check_refuses_a_mark_that_cannot_work_and_a_remembered_event_that_never_ends() {
+    use crate::layers::{Folding, Layers};
+    use dereth_pack::lineage::{Migrate, MigrateTo};
+    let forget = |line: usize, item: &str| Migrate {
+        item: item.into(),
+        to: MigrateTo::Forgotten,
+        reason: "a reason".into(),
+        at: dereth_pack::Loc::new(std::path::Path::new("migrations.toml"), line),
+    };
+    let problems = |months: Vec<(String, Vec<Migrate>)>, cut: bool| -> Vec<Vec<String>> {
+        let mut c = sample();
+        number(&mut c);
+        let mut base = write(&c, default_stamp()).expect("written");
+        base.remove(crate::files::META);
+        let patches = (months.into_iter().enumerate())
+            .map(|(i, (rows, forgets))| server_layer(i, &rows, forgets))
+            .collect();
+        let layers = Layers {
+            base,
+            patches,
+            cut,
+            ..Default::default()
+        };
+        let checks = Folding::new(layers, c.era, default_stamp())
+            .expect("read")
+            .check();
+        let ours = |p: &String| {
+            ["remember", "server = ", "forgotten", "StampQuest"]
+                .iter()
+                .any(|w| p.contains(w))
+        };
+        (checks.into_iter().skip(1))
+            .map(|l| l.problems.into_iter().filter(ours).collect())
+            .collect()
+    };
+    let none: Vec<String> = Vec::new();
+    let remembered = |how: &str| format!("{GATE}remembered = \"{how}\"\n");
+    let nothing = || (String::new(), Vec::new());
+
+    // Ended by a changed state, by a line that forgets it, or by the mark's own end.
+    let ends = [
+        ("[[event]]\nname = \"thegate\"\nstate = 1\n", vec![]),
+        ("", vec![forget(1, "event TheGate")]),
+        (
+            "[[event]]\nname = \"thegate\"\nremove_fields = [\"remembered\"]\n",
+            vec![],
+        ),
+    ];
+    for (rows, lines) in ends {
+        let found = problems(
+            vec![
+                (remembered("until_changed"), vec![]),
+                nothing(),
+                (rows.to_owned(), lines),
+            ],
+            false,
+        );
+        assert_eq!(found, [none.clone(), none.clone(), none.clone()], "{rows}");
+    }
+    let never =
+        |how: &str, cut| problems(vec![(remembered(how), vec![]), nothing()], cut).swap_remove(0);
+    assert_eq!(
+        never("until_changed", false),
+        ["event thegate: remembered, and no later month changes its state or forgets it; if that is meant, remembered = \"for_good\""]
+    );
+    assert_eq!(never("for_good", false), none);
+    assert_eq!(never("until_changed", true), none, "later months left out");
+    let newest = problems(
+        vec![nothing(), (remembered("until_changed"), vec![])],
+        false,
+    );
+    assert_eq!(newest[1], none, "no later month yet");
+
+    let one = |rows: &str, lines: Vec<Migrate>| {
+        problems(vec![(rows.to_owned(), lines)], false).swap_remove(0)
+    };
+    assert_eq!(
+        one(
+            "[[quest]]\nname = \"firstblade\"\nmax_solves = -1\nserver = \"first\"\n",
+            vec![]
+        ),
+        ["quest firstblade: server = \"first\" needs max_solves or min_delta: it has no first"]
+    );
+    assert_eq!(
+        one(
+            "[[event]]\nname = \"thegate\"\nstate = 2\nstart_time = 5\nend_time = 9\nremembered = \"until_changed\"\n",
+            vec![]
+        ),
+        ["event thegate: a remembered event has no start or end time"]
+    );
+    assert_eq!(
+        one("", vec![forget(1, "event thegate"), forget(5, "weenie 509")]),
+        [
+            "migrations.toml line 1: event thegate: no layer below has the server remember anything of it",
+            "migrations.toml line 5: weenie 509: only a quest or an event is forgotten",
+        ]
+    );
+    let stamps = |quest: &str| {
+        let rows = format!(
+            "{FIRST}server = \"first\"\n[[weenie]]\nclass = 509\n{quest}[[weenie.emote]]\ncategory = \"Use\"\n[[weenie.emote.action]]\ntype = \"StampQuest\"\nmessage = \"FirstBlade@done\"\n"
+        );
+        one(&rows, vec![])
+    };
+    assert_eq!(
+        stamps(""),
+        ["weenie 509: StampQuest of firstblade, which only the first may have: UpdateQuest asks and claims it"]
+    );
+    assert_eq!(stamps("string = { Quest = \"FirstBlade\" }\n"), none);
+}
+
 /// A layer sets the rate rares drop at and what each tier is picked from; a later layer sets one
 /// tier again and leaves the others, and gives a tier back to the server's list.
 #[test]
@@ -1793,11 +1974,15 @@ fn a_kinds_sql_tables_name_a_column_for_every_field_its_rows_hold() {
     }
     // A description (`fields`, `maps`, `tables`, `lists`) against its `sql`.
     fn check(at: &str, d: &Value, sql: &Value, why: &mut Vec<String>) {
-        if names(&d["fields"]) != names(&sql["columns"]) {
+        let mut in_sql = names(&sql["columns"]);
+        let own = sql["no_column"].as_array().into_iter().flatten();
+        in_sql.extend(own.map(|f| f.as_str().unwrap().to_owned()));
+        in_sql.sort_unstable();
+        if names(&d["fields"]) != in_sql {
             why.push(format!(
                 "{at}: {:?} described, {:?} in columns",
                 names(&d["fields"]),
-                names(&sql["columns"])
+                in_sql
             ));
         }
         for (m, md) in d["maps"].as_object().into_iter().flatten() {
@@ -2503,6 +2688,7 @@ fn a_pack_at_a_layer_carries_the_migrations_up_to_it() {
         layer: "base".into(),
         month: None,
         migrations: Vec::new(),
+        forget: Vec::new(),
     };
     assert_eq!(first.expect("read"), std::slice::from_ref(&base));
     assert!(too_early
@@ -2551,6 +2737,7 @@ fn a_pack_at_a_layer_carries_the_migrations_up_to_it() {
                     reason: "renamed".into(),
                 },
             ],
+            forget: Vec::new(),
         }]
     );
     assert_eq!(

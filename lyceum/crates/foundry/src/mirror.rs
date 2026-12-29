@@ -483,12 +483,11 @@ impl Mirror {
             None => files.now(f),
         };
         for (item, (kind, row)) in &after {
-            let below = self.below_read(item)?;
+            let mut below = self.below_read(item)?;
             let mut row = self.times_kept(kind, below.as_ref(), row);
             if kind == PLACEMENT {
                 row = crate::placement_sql::links_as_below(&row, below.as_ref());
             }
-            let delta = layer_rows::delta(&self.vocabulary, kind, below.as_ref(), &row);
             let file = match self.files.get(item) {
                 Some(f) => f.clone(),
                 None => self
@@ -496,6 +495,8 @@ impl Mirror {
                     .join(layer_rows::file_of(&self.vocabulary, kind, &row)?),
             };
             let text = text_of(&out, &file);
+            self.unseen_kept(kind, item, text.as_deref(), below.as_mut(), &mut row)?;
+            let delta = layer_rows::delta(&self.vocabulary, kind, below.as_ref(), &row);
             let new = layer_rows::write_row(
                 &self.vocabulary,
                 kind,
@@ -520,6 +521,49 @@ impl Mirror {
         // A file left as it was is no change.
         out.retain(|f, t| files.now(f) != *t);
         Ok(out)
+    }
+
+    /// Gives `row`, read back from SQL, and `below` the fields the SQL has no column for, as the
+    /// layer's file `text` and the world below have them: what the view can't show, an edit in it
+    /// doesn't take away.
+    fn unseen_kept(
+        &self,
+        kind: &str,
+        item: &str,
+        text: Option<&str>,
+        below: Option<&mut toml::Table>,
+        row: &mut toml::Table,
+    ) -> Result<(), String> {
+        let unseen: Vec<&str> = (self.names.rows.as_ref())
+            .and_then(|r| r.get(kind)?.get("sql")?.get("no_column")?.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        if unseen.is_empty() {
+            return Ok(());
+        }
+        let was = self.below.get(item).map(|b| &b.row);
+        let layers = match text {
+            Some(t) => layer_rows::row_in(&self.vocabulary, kind, t, item)?,
+            None => None,
+        };
+        let now = match &layers {
+            Some(l) => Some(layer_rows::over(&self.vocabulary, kind, was, l)),
+            None => was.cloned(),
+        };
+        let copy = |from: Option<&toml::Table>, to: &mut toml::Table| {
+            for f in &unseen {
+                if let Some(v) = from.and_then(|r| r.get(*f)) {
+                    to.insert((*f).to_owned(), v.clone());
+                }
+            }
+        };
+        copy(now.as_ref(), row);
+        if let Some(below) = below {
+            copy(was, below);
+        }
+        Ok(())
     }
 
     /// Row `row` of `kind` with its times (a `time` field, and a list entry's) as the world below

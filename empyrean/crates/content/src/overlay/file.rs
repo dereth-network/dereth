@@ -27,6 +27,8 @@ pub const FORMAT: &str = "dereth world overlay v1";
 pub const FORMAT_RECIPE_VITALS: &str = "dereth world overlay v2 recipe vitals";
 /// Source loot requires an aware overlay reader.
 pub const FORMAT_SOURCE_LOOT: &str = "dereth world overlay v3 source loot";
+/// Quests counted for the whole server and remembered events need an aware overlay reader.
+pub const FORMAT_SERVER_MARKS: &str = "dereth world overlay v4 server marks";
 
 /// One applied content file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,7 +105,14 @@ impl OverlayFile {
         let Some(format) = self.meta_value("format")? else {
             return Ok(None);
         };
-        if format != FORMAT && format != FORMAT_RECIPE_VITALS && format != FORMAT_SOURCE_LOOT {
+        if ![
+            FORMAT,
+            FORMAT_RECIPE_VITALS,
+            FORMAT_SOURCE_LOOT,
+            FORMAT_SERVER_MARKS,
+        ]
+        .contains(&format.as_str())
+        {
             return Err(OverlayError::Mismatch(format!(
                 "{} is a `{format}` file; this build reads `{FORMAT}`",
                 self.path.display()
@@ -196,12 +205,18 @@ impl OverlayFile {
         )
         .map_err(sql_err)?;
         let seq = tx.last_insert_rowid();
-        if records
+        if records.iter().any(|(t, _, _)| *t == TableId::SERVER_MARKS) {
+            tx.execute(
+                "UPDATE meta SET value=?1 WHERE key='format'",
+                [FORMAT_SERVER_MARKS],
+            )
+            .map_err(sql_err)?;
+        } else if records
             .iter()
             .any(|(t, _, _)| matches!(*t, TableId::GROUPED_TREASURE | TableId::LOOT_POLICY))
         {
             tx.execute(
-                "UPDATE meta SET value=?1 WHERE key='format'",
+                "UPDATE meta SET value=?1 WHERE key='format' AND value<>'dereth world overlay v4 server marks'",
                 [FORMAT_SOURCE_LOOT],
             )
             .map_err(sql_err)?;
@@ -210,7 +225,7 @@ impl OverlayFile {
             .any(|(table, _, _)| *table == TableId::RECIPE_VITAL)
         {
             tx.execute(
-                "UPDATE meta SET value=?1 WHERE key='format' AND value<>'dereth world overlay v3 source loot'",
+                "UPDATE meta SET value=?1 WHERE key='format' AND value NOT IN ('dereth world overlay v3 source loot', 'dereth world overlay v4 server marks')",
                 [FORMAT_RECIPE_VITALS],
             )
             .map_err(sql_err)?;

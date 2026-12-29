@@ -12,12 +12,17 @@
 //! Read-only members take `&World`: a creature's manager that was never created reads as an
 //! empty one, which is what ACE's lazy getter would create.
 
+use std::sync::Arc;
+
 use empyrean_common::dotnet::datetime::TimeSpan;
 use empyrean_common::dotnet::{CsCast, DotNetDict};
+use empyrean_content::models::world::Quest;
+use empyrean_content::server_marks::ServerQuest;
 use empyrean_entity::enums::{ChatMessageType, WeenieError};
 use empyrean_entity::ObjectGuid;
 use empyrean_store::models::shard::{Character, CharacterPropertiesQuestRegistry};
 
+use crate::managers::server_state;
 use crate::network::game_event::events::game_event_inventory_server_save_failed::game_event_inventory_server_save_failed;
 use crate::network::game_event::events::game_event_weenie_error::game_event_weenie_error;
 use crate::network::game_messages::game_message::{enqueue_send, enqueue_send_many, GameMessage};
@@ -322,6 +327,11 @@ pub fn get_quest(
     owner: &QuestOwner<'_>,
     quest_name: &str,
 ) -> Option<CharacterPropertiesQuestRegistry> {
+    // Not ACE (V-server-quests): a quest counted for the whole server has the server's count.
+    if server_state::counting(w, quest_name).is_some() {
+        return server_state::registry(w, quest_name);
+    }
+
     if let Some(player) = player_of(w, owner) {
         return character(w, player).get_quest(quest_name).cloned();
     }
@@ -385,6 +395,82 @@ fn get_or_create_quest<'w>(
 /// Adds or updates a quest completion to the player's registry
 pub fn update(w: &mut World, owner: &mut QuestOwner<'_>, quest_format: &str) {
     let quest_name = get_quest_name(quest_format);
+
+    // Not ACE (V-server-quests)
+    match server_state::counting(w, quest_name) {
+        Some(ServerQuest::First) => {
+            claim(w, owner, quest_name);
+            return;
+        }
+        Some(ServerQuest::Total) => {
+            if !is_max_solves(w, owner, quest_name) {
+                let solves = get_current_solves(w, owner, quest_name);
+                set_server_total(w, owner, quest_name, solves.saturating_add(1));
+            }
+            return;
+        }
+        None => {}
+    }
+
+    if is_max_solves(w, owner, quest_name) {
+        if DEBUG {
+            empyrean_common::console_write_line!(debug: "{}.QuestManager.Update({quest_name}): can not update existing quest. IsMaxSolves({quest_name}) is true.", name(w, owner));
+        }
+        return;
+    }
+    stamp_own(w, owner, quest_name);
+}
+
+/// Not ACE (V-server-quests): sets the count of a quest that everyone does together.
+fn set_server_total(w: &mut World, owner: &QuestOwner<'_>, quest_name: &str, solves: i32) {
+    server_state::set_total(w, quest_name, solves);
+    if let Some(player) = player_of(w, owner) {
+        notify_of_quest_update(w, player, quest_name);
+    }
+}
+
+/// Not ACE (V-server-quests): claims a quest that only the first may have, if this one still may,
+/// and stamps it on the character too, who lists it and keeps it should the operator give one to
+/// each character later. `None` when it can't be had, or could not be written.
+pub fn claim(
+    w: &mut World,
+    owner: &mut QuestOwner<'_>,
+    quest_format: &str,
+) -> Option<server_state::Claimed> {
+    let quest_name = get_quest_name(quest_format);
+    if !can_solve(w, owner, quest_name) {
+        return None;
+    }
+    let player = player_of(w, owner);
+    let claimed = server_state::claim(w, quest_name, player.map(|p| p.full()))?;
+    if player.is_some() {
+        stamp_own(w, owner, quest_name);
+    }
+    Some(claimed)
+}
+
+/// Not ACE (V-server-quests): gives back a claim made in this step, and its stamp.
+pub fn give_back(
+    w: &mut World,
+    player: ObjectGuid,
+    quest_format: &str,
+    claimed: server_state::Claimed,
+) {
+    let quest_name = get_quest_name(quest_format);
+    let mut owner = QuestOwner::Creature(player);
+    let stamps = (character(w, player).get_quest(quest_name)).map_or(0, |q| q.num_times_completed);
+    if stamps > 1 {
+        if let Some(own) = quest_row_mut(w, &mut owner, Some(player), quest_name) {
+            own.num_times_completed = stamps - 1;
+        }
+    } else {
+        erase(w, &mut owner, quest_name);
+    }
+    server_state::give_back(w, claimed);
+}
+
+/// The rest of ACE's `Update`: one more completion in the owner's own registry.
+fn stamp_own(w: &mut World, owner: &mut QuestOwner<'_>, quest_name: &str) {
     let now = unix_time_now(w);
     let id = id_to_use_for_quest_registry(owner);
     let player = player_of(w, owner);
@@ -405,13 +491,6 @@ pub fn update(w: &mut World, owner: &mut QuestOwner<'_>, quest_format: &str) {
         }
         registered_name
     } else {
-        if is_max_solves(w, owner, quest_name) {
-            if DEBUG {
-                empyrean_common::console_write_line!(debug: "{}.QuestManager.Update({quest_name}): can not update existing quest. IsMaxSolves({quest_name}) is true.", name(w, owner));
-            }
-            return;
-        }
-
         // update existing quest
         let quest = quest_row_mut(w, owner, player, quest_name).expect("the existing quest");
         quest.last_time_completed = now;
@@ -456,6 +535,12 @@ pub fn set_quest_completions(
             .checked_abs()
             .expect("ACE: Math.Abs(int.MinValue) (OverflowException)")
     };
+
+    // Not ACE (V-server-quests)
+    if server_state::counting(w, quest_name) == Some(ServerQuest::Total) {
+        set_server_total(w, owner, quest_name, num_times_completed);
+        return;
+    }
 
     let now = unix_time_now(w);
     let id = id_to_use_for_quest_registry(owner);
@@ -508,7 +593,7 @@ pub fn can_solve(w: &World, owner: &QuestOwner<'_>, quest_format: &str) -> bool 
 /// Returns TRUE if player has reached the maximum # of solves for this quest
 #[must_use]
 pub fn is_max_solves(w: &World, owner: &QuestOwner<'_>, quest_name: &str) -> bool {
-    let Some(quest) = w.content.get_cached_quest(quest_name) else {
+    let Some(quest) = world_quest(w, quest_name) else {
         return false;
     };
 
@@ -516,8 +601,28 @@ pub fn is_max_solves(w: &World, owner: &QuestOwner<'_>, quest_name: &str) -> boo
         return false; // player hasn't completed this quest yet
     };
 
+    if has_claimed_for_good(w, owner, &quest) {
+        return true;
+    }
+
     // return TRUE if quest has solve limit, and it has been reached
     quest.max_solves > -1 && player_quest.num_times_completed >= quest.max_solves
+}
+
+/// Not ACE (V-server-quests): whether this player has claimed a quest that only the first may have
+/// and that nobody has twice, as it has no time between solves.
+fn has_claimed_for_good(w: &World, owner: &QuestOwner<'_>, quest: &Quest) -> bool {
+    quest.min_delta == 0
+        && server_state::counting(w, &quest.name) == Some(ServerQuest::First)
+        && owner
+            .creature()
+            .is_some_and(|c| server_state::has_claimed(w, &quest.name, c.full()))
+}
+
+/// The quest's row, with the limit that holds on this server.
+fn world_quest(w: &World, quest_name: &str) -> Option<Arc<Quest>> {
+    let quest = w.content.get_cached_quest(quest_name)?;
+    Some(server_state::limited(w, quest)) // Not ACE (V-server-quests)
 }
 
 // ACE: QuestManager.GetMaxSolves
@@ -526,7 +631,7 @@ pub fn is_max_solves(w: &World, owner: &QuestOwner<'_>, quest_name: &str) -> boo
 pub fn get_max_solves(w: &World, quest_format: &str) -> i32 {
     let quest_name = get_quest_name(quest_format);
 
-    let Some(quest) = w.content.get_cached_quest(quest_name) else {
+    let Some(quest) = world_quest(w, quest_name) else {
         return 0;
     };
 
@@ -566,13 +671,17 @@ pub fn can_scale_quest_min_delta(quest: &empyrean_content::models::world::Quest)
 pub fn get_next_solve_time(w: &World, owner: &QuestOwner<'_>, quest_format: &str) -> TimeSpan {
     let quest_name = get_quest_name(quest_format);
 
-    let Some(quest) = w.content.get_cached_quest(quest_name) else {
+    let Some(quest) = world_quest(w, quest_name) else {
         return TimeSpan::MAX_VALUE; // world quest not found - cannot solve it
     };
 
     let Some(player_quest) = get_quest(w, owner, quest_name) else {
         return TimeSpan::MIN_VALUE; // player hasn't completed this quest yet - can solve immediately
     };
+
+    if has_claimed_for_good(w, owner, &quest) {
+        return TimeSpan::MAX_VALUE;
+    }
 
     if quest.max_solves > -1 && player_quest.num_times_completed >= quest.max_solves {
         return TimeSpan::MAX_VALUE; // cannot solve this quest again - max solves reached / exceeded
@@ -611,6 +720,16 @@ pub fn increment(w: &mut World, owner: &mut QuestOwner<'_>, quest_name: &str, am
 /// Decrement the number of times completed for a quest (`amount` defaults to 1).
 pub fn decrement(w: &mut World, owner: &mut QuestOwner<'_>, quest: &str, amount: i32) {
     let quest_name = get_quest_name(quest);
+
+    // Not ACE (V-server-quests)
+    if server_state::counting(w, quest_name) == Some(ServerQuest::Total) {
+        if let Some(total) = get_quest(w, owner, quest_name) {
+            let solves = total.num_times_completed.wrapping_sub(amount);
+            set_server_total(w, owner, quest_name, solves);
+        }
+        return;
+    }
+
     let now = unix_time_now(w);
     let player = player_of(w, owner);
 
@@ -867,6 +986,39 @@ pub fn handle_solve_error(w: &mut World, owner: &QuestOwner<'_>, quest_name: &st
     }
 }
 
+/// Not ACE (V-server-quests): what a player is told who picks up an item whose quest others on this
+/// server have used up. ACE's words would say that they had solved it.
+pub fn handle_taken_error(w: &mut World, player: ObjectGuid) {
+    let session = session_of(w, player);
+    let error = save_failed_event(
+        w,
+        player,
+        0,
+        WeenieError::YouHaveSolvedThisQuestTooManyTimes,
+    );
+    let text = game_message_system_chat(
+        "Someone else on this server has already done this.",
+        ChatMessageType::Broadcast,
+    );
+    enqueue_send_many(w, session, [text, error]);
+}
+
+/// Not ACE (V-server-quests): whether a quest is one that only the first on the server may have.
+#[must_use]
+pub fn only_the_first_may(w: &World, quest_format: &str) -> bool {
+    server_state::counting(w, get_quest_name(quest_format)) == Some(ServerQuest::First)
+}
+
+/// Not ACE (V-server-quests): whether a quest that only the first may have is used up, and not by
+/// this player.
+#[must_use]
+pub fn is_taken_by_others(w: &World, player: ObjectGuid, quest_format: &str) -> bool {
+    let quest_name = get_quest_name(quest_format);
+    only_the_first_may(w, quest_name)
+        && !server_state::has_claimed(w, quest_name, player.full())
+        && is_max_solves(w, &QuestOwner::Creature(player), quest_name)
+}
+
 // ACE: QuestManager.HandleKillTask
 /// Increments the counter for a kill task for a player (`killed_creature` is `None` for ACE's
 /// null input).
@@ -891,7 +1043,7 @@ pub fn handle_kill_task(
     };
 
     let quest_name = get_quest_name(kill_quest_name);
-    let Some(quest) = w.content.get_cached_quest(quest_name) else {
+    let Some(quest) = world_quest(w, quest_name) else {
         log::error!("{}.QuestManager.HandleKillTask({kill_quest_name}): couldn't find kill task {quest_name} in database", name(w, owner));
         return;
     };

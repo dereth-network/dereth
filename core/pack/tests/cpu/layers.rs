@@ -1075,6 +1075,11 @@ reason = \"Later: the spell is gone\"
 item = \"class  8\"
 remove = true
 reason = \"Later: taken away, nothing given\"
+
+[[migrate]]
+item = \"class 9\"
+forget = true
+reason = \"Later: the gate is shut again\"
 ",
     )
     .unwrap();
@@ -1110,6 +1115,12 @@ reason = \"Later: taken away, nothing given\"
                 "Later: taken away, nothing given",
                 12
             ),
+            (
+                "class 9",
+                MigrateTo::Forgotten,
+                "Later: the gate is shut again",
+                17
+            ),
         ]
     );
 
@@ -1130,6 +1141,9 @@ reason = \"Later: taken away, nothing given\"
         &one("to = \"class 70\"\nrefund = { pyreals = 1 }\n"),
         "a refund goes with `remove`",
     );
+    for more in ["to = \"class 70\"", "remove = true"] {
+        bad(&one(&format!("forget = true\n{more}\n")), "stands alone");
+    }
     bad(&one("to = \"class 7\"\n"), "becomes itself");
     bad(&one("to = \"spell 7\"\n"), "another kind of item");
     bad(&one("to = \"cupboard 7\"\n"), "\"cupboard 7\" is no item");

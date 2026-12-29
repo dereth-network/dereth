@@ -58,7 +58,8 @@
 //! list (`"group": "entry"`, a wielded treasure) is those rows alone, each carrying the kind's own
 //! columns (its `treasure_Type`). A field a row leaves out is
 //! `NULL` when it is among the entry's `nullable` fields, and its default (0, false, empty)
-//! otherwise; a kind's `time` left out is the world's stamp (`world-db.toml`).
+//! otherwise; a field in `no_column` is Empyrean's own, and ACE's tables have no place for it; a
+//! kind's `time` left out is the world's stamp (`world-db.toml`).
 
 use serde_json::{json, Map, Value};
 
@@ -675,8 +676,9 @@ pub fn rows() -> Value {
     );
     for (kind, item) in [("quest", "quest"), ("event", "event"), ("poi", "poi")] {
         let f = match kind {
-            "quest" => fields::<Quest>(&[]),
-            "event" => fields::<Event>(&[]),
+            // Not ACE: how the server itself counts a quest, and how long it remembers an event.
+            "quest" => with::<Quest>(&[("server", "text".into())], &[]),
+            "event" => with::<Event>(&[("remembered", "text".into())], &[]),
             _ => fields::<PointsOfInterest>(&[]),
         };
         let mut k = plain(
@@ -687,6 +689,7 @@ pub fn rows() -> Value {
         );
         if kind == "quest" {
             k["sql"] = own::<Quest>(None);
+            k["sql"]["no_column"] = json!(["server"]);
         }
         kinds.insert(kind.into(), k);
     }

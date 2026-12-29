@@ -34,6 +34,7 @@ use crate::adapter::{BiotaConverter, BiotaUpdater};
 use crate::entity::PossessedBiotas;
 use crate::error::StoreError;
 use crate::models::shard::{Biota, Character};
+use crate::server_state::{ServerState, ServerStateChange};
 
 // ACE: ShardDatabase.PopulatedCollectionFlags
 /// Which child collections of a biota have rows (`[Flags]` enum; stored in
@@ -248,6 +249,25 @@ pub trait ShardDatabase: Send {
     fn claim_one_time_drop(&mut self, _class: u32) -> Result<bool, StoreError> {
         Err(StoreError::Constraint(
             "one-time drops are not supported by this backend".to_owned(),
+        ))
+    }
+
+    /// Not ACE: what this shard keeps of quests counted for all its characters and of remembered
+    /// events; nothing, for a backend that keeps none.
+    ///
+    /// # Errors
+    /// A backend failure.
+    fn server_state(&mut self) -> Result<ServerState, StoreError> {
+        Ok(ServerState::default())
+    }
+
+    /// Not ACE: one change of [`ShardDatabase::server_state`], written whole or not at all.
+    ///
+    /// # Errors
+    /// A backend unable to record it must refuse it.
+    fn change_server_state(&mut self, _change: &ServerStateChange) -> Result<(), StoreError> {
+        Err(StoreError::Constraint(
+            "server quests and events are not supported by this backend".to_owned(),
         ))
     }
 

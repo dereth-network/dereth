@@ -1390,6 +1390,8 @@ pub mod default_property_manager {
         ("player_own_position_heartbeat", true, "With player_server_movement on, a moving player is also sent the server's position of itself every half second, as retail's server sent it. A retail client stops its player after 50 m of travel (20 m indoors) without one, so if FALSE, a retail client stops after running 50 m."),
         // Not ACE's (retail, V550): a report the server's body cannot reach sends the player back.
         ("server_motion_correction", true, "With player_server_movement on, the server moves a player's body to each position report through the world's collision, as retail's did, and sends a player whose report it cannot reach back to where it stopped. If FALSE, every report is taken."),
+        // Not ACE's (V-server-quests): a quest only a server's first players may do, once for each character.
+        ("first_on_server_per_character", false, "(non-ACE function) If enabled, a quest that only the first players on the server may do can be done once by each character instead. For small servers."),
     ];
 
     /// Not ACE's: the long options this server adds to ACE's, each a deliberate divergence, loaded

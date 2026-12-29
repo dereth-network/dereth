@@ -1020,6 +1020,7 @@ fn a_character_enters_with_what_its_worlds_layers_made_of_its_things_and_the_sha
                     refund_pyreals: 0,
                     reason: "the signs are gifts now".into(),
                 }],
+                forget: Vec::new(),
             }));
         },
     );
@@ -1070,6 +1071,7 @@ fn refund(coins: bool) -> Arc<MemContent> {
                 reason: "the signs are gone".into(),
             },
         ],
+        forget: Vec::new(),
     });
     if coins {
         content = content.weenie(

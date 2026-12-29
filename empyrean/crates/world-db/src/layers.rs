@@ -44,6 +44,8 @@ use dereth_pack::Loc;
 use empyrean_common::dotnet::DotNetDateTime;
 use empyrean_common::era::{EraFeatures, EraId};
 use empyrean_common::world_rules::WorldRules;
+use empyrean_content::models::world::{Event, Quest};
+use empyrean_content::server_marks::{RememberedEvent, ServerQuest};
 use empyrean_content::WorldContent;
 use toml::{Table, Value};
 
@@ -492,12 +494,22 @@ pub(crate) fn row_into(
             v.id = k;
             c.spells.push(v);
         }
-        "quest" => c
-            .quests
-            .push(kinds::Fields::take(table, stamp).map_err(err)?),
-        "event" => c
-            .events
-            .push(kinds::Fields::take(table, stamp).map_err(err)?),
+        "quest" => {
+            let mark = kinds::mark_of(table, "server", ServerQuest::NAMES).map_err(err)?;
+            let quest: Quest = kinds::Fields::take(table, stamp).map_err(err)?;
+            if let Some(mark) = mark {
+                c.marks.quests.insert(quest.name.to_lowercase(), mark);
+            }
+            c.quests.push(quest);
+        }
+        "event" => {
+            let mark = kinds::mark_of(table, "remembered", RememberedEvent::NAMES).map_err(err)?;
+            let event: Event = kinds::Fields::take(table, stamp).map_err(err)?;
+            if let Some(mark) = mark {
+                c.marks.events.insert(event.name.to_lowercase(), mark);
+            }
+            c.events.push(event);
+        }
         "poi" => c
             .points_of_interest
             .push(kinds::Fields::take(table, stamp).map_err(err)?),
@@ -570,6 +582,8 @@ pub struct Layers {
     /// Feature dates beyond the last requested layer. A system switched on later
     /// can be absent in a layer whose era would otherwise supply it.
     pub later_features: Vec<(String, Features)>,
+    /// Whether the world has layers beyond these, left out.
+    pub cut: bool,
     /// The classes a weenie the base doesn't have may take, inclusive: the world's own. A weenie
     /// another world's row brings (`from = "source"`) keeps its source's class.
     pub authored_classes: Option<(u32, u32)>,
@@ -776,6 +790,8 @@ pub struct Folding {
     kept: Vec<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
     /// The data files a check looks a layer's records up in; none, and closure isn't checked.
     dats: Option<crate::closure::Dats>,
+    /// Whether the world has layers beyond these, so that what a later one does isn't known.
+    cut: bool,
 }
 
 /// What a check finds in one layer.
@@ -928,12 +944,16 @@ fn check_migrations(
     let mut out = Vec::new();
     for m in migrations {
         let line = m.at.line;
+        // The server's, not a character's (`crate::server_marks`).
+        if m.to == MigrateTo::Forgotten {
+            continue;
+        }
         if let Some(held) =
             Held::parse(&m.item).filter(|h| !matches!(h, Held::Weenie(_) | Held::Spell(_)))
         {
             let to = match &m.to {
                 MigrateTo::Item(target) => Held::parse(target),
-                MigrateTo::Removed { .. } => None,
+                MigrateTo::Removed { .. } | MigrateTo::Forgotten => None,
             };
             if let Err(e) = held.check_target(to) {
                 out.push(format!("migrations.toml line {line}: {held}: {e}"));
@@ -1004,6 +1024,7 @@ impl Folding {
             restored: BTreeMap::new(),
             kept: Vec::new(),
             dats: None,
+            cut: layers.cut,
         };
         let mut switches = Vec::with_capacity(layers.patches.len());
         // No patch's rows are read by another's.
@@ -1371,6 +1392,7 @@ impl Folding {
         mut each: Option<&mut dyn FnMut(usize, WorldContent)>,
     ) -> (Vec<LayerCheck>, Option<R<WorldContent>>) {
         let mut inputs = std::mem::take(&mut self.inputs);
+        let whole = !self.cut && upto + 1 >= inputs.len();
         inputs.truncate(upto + 1);
         let inputs = last_checkpoint(inputs);
         let snapshots: Vec<bool> = (0..inputs.len())
@@ -1408,6 +1430,8 @@ impl Folding {
         let mut loot_below: Option<crate::loot::Loot> = None;
         // What characters may hold of the world below, while it read.
         let mut held_below: Option<Holdings> = None;
+        // What the server itself counts and remembers, by the layers so far.
+        let mut marks = crate::server_marks::Watch::default();
         // The records the world names, for its data files; and what the files below said.
         let mut named: Option<crate::closure::Named> = None;
         let mut files = dats.map(crate::closure::Checker::new);
@@ -1430,6 +1454,7 @@ impl Folding {
                     Some(classes) if !its_migrations.is_empty() => classes.clone(),
                     _ => BTreeSet::new(),
                 };
+                o.problems.extend(marks.forgets(its_migrations));
                 if !changes[n] {
                     if let Some(h) = &held_below {
                         o.problems.extend(check_migrations(h, h, &its_classes, its_migrations));
@@ -1460,6 +1485,7 @@ impl Folding {
                                     }));
                                 }
                             }
+                            o.problems.extend(marks.world(n, &c));
                             let spots = crate::spots::misplaced(&c);
                             if snapshots[n] {
                                 o.inherited.extend(spots.errors.iter().chain(&spots.known).filter(new).cloned());
@@ -1563,6 +1589,11 @@ impl Folding {
             })
             .layers;
         let failed = read.failed.take();
+        if whole && failed.is_none() {
+            for (n, e) in marks.never_ended(upto) {
+                own[n].problems.push(e);
+            }
+        }
         let kinds = read.kinds.into_inner();
         // A row's key, set again by every row of its item, is no change and hides none.
         let keyed = |item: &str, field: Option<&String>| {

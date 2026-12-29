@@ -529,6 +529,11 @@ impl WorldDatabaseBase {
     pub fn get_world_rules(&self) -> Option<empyrean_common::world_rules::WorldRules> {
         self.get(TableId::RULES, 1)
     }
+    /// Not ACE (V-server-quests, V-remembered-events): the quests counted for the whole server and
+    /// the events remembered over a restart.
+    pub fn get_server_marks(&self) -> crate::server_marks::ServerMarks {
+        self.get(TableId::SERVER_MARKS, 1).unwrap_or_default()
+    }
     /// Not ACE: the keys the world's newest checkpoint gives its dump's placements, when they move
     /// any.
     pub fn get_world_keys(&self) -> Option<empyrean_common::world_keys::WorldKeys> {

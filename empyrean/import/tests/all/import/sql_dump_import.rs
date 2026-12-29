@@ -25,6 +25,7 @@ fn every_world_table_is_declared_and_has_rows() {
         "empyrean_grouped_treasure",
         "empyrean_loot_policy",
         "empyrean_rules",
+        "empyrean_server_marks",
         "empyrean_loot_pool",
         "empyrean_loot_mix",
         "empyrean_loot_spells",

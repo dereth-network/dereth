@@ -266,6 +266,7 @@ pub fn from_pack(p: &Pack) -> Result<WorldContent, PackError> {
         versions: rows(p, TableId::VERSION)?,
         era: p.era(),
         rules: p.get(TableId::RULES, 1)?,
+        marks: p.get(TableId::SERVER_MARKS, 1)?.unwrap_or_default(),
         loot_pools: rows(p, TableId::LOOT_POOL)?,
         loot_mixes: rows(p, TableId::LOOT_MIX)?,
         loot_spells: rows(p, TableId::LOOT_SPELLS)?,

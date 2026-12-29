@@ -106,6 +106,11 @@
 //! remove = true                  # taken away ...
 //! refund = { pyreals = 250 }     # ... with what is given for it, by the game's names
 //! reason = "Dark Thaw: the old robe is no more"
+//!
+//! [[migrate]]
+//! item = "event oldgate"
+//! forget = true                  # what the server remembers of it is forgotten from this month on
+//! reason = "Dark Thaw: the gate is shut again"
 //! ```
 //!
 //! A layer's **restore** (a patch's `restore.toml` in its folder, the base's beside the world file)
@@ -413,6 +418,8 @@ pub enum MigrateTo {
     Item(String),
     /// Taken away, with what is given for it: an amount of each thing the game names (`pyreals`).
     Removed { refund: BTreeMap<String, u64> },
+    /// No character's thing: what the server itself remembers of it is forgotten.
+    Forgotten,
 }
 
 #[derive(Deserialize)]
@@ -431,6 +438,8 @@ struct MigrateRow {
     to: Option<String>,
     #[serde(default)]
     remove: bool,
+    #[serde(default)]
+    forget: bool,
     refund: Option<BTreeMap<String, u64>>,
     reason: String,
 }
@@ -1279,7 +1288,7 @@ fn read_restore<D: Dialect>(
 /// # Errors
 /// A file that does not read; an item or a `to` that is none of the game's items; a `to` of
 /// another kind than its item's, or the item itself; both `to` and `remove`, or neither; a
-/// `refund` without `remove`; an empty reason; an item migrated twice.
+/// `forget` with any of them; a `refund` without `remove`; an empty reason; an item migrated twice.
 fn read_migrations<D: Dialect>(
     store: &dyn SourceStore,
     path: &Path,
@@ -1318,6 +1327,21 @@ fn read_migrations<D: Dialect>(
                 &at,
                 format!("{item}: a migration says why, in `reason`"),
             ));
+        }
+        if row.forget {
+            if row.to.is_some() || row.remove || row.refund.is_some() {
+                return Err(Error::source(
+                    &at,
+                    format!("{item}: `forget` stands alone, without `to`, `remove` or `refund`"),
+                ));
+            }
+            out.push(Migrate {
+                item,
+                to: MigrateTo::Forgotten,
+                reason: row.reason,
+                at,
+            });
+            continue;
         }
         let to = match (row.to, row.remove) {
             (Some(_), true) => {

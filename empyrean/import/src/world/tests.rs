@@ -18,7 +18,7 @@ use empyrean_content::models::world::{
     TreasureWielded, Version, Weenie, WeeniePropertiesCreateList, WeeniePropertiesInt,
     WeeniePropertiesPosition, WeeniePropertiesSpellBook, WeeniePropertiesString,
 };
-use empyrean_content::pack::Pack;
+use empyrean_content::pack::{Pack, TableId};
 use empyrean_content::WorldContent;
 use empyrean_entity::enums::PositionType;
 use empyrean_world_db::compare::differences;
@@ -713,6 +713,25 @@ fn a_world_with_vital_recipes_writes_them_where_stock_ace_cant_read_them() {
     let original = Pack::from_bytes(pack_of(&c).expect("a pack")).expect("reads");
     let found = differences(&original, &pack_from_sql(&c)).expect("compared");
     assert!(found.is_empty(), "{found:?}");
+}
+
+/// Divergence: V-server-quests, V-remembered-events
+#[test]
+fn a_world_that_counts_a_quest_for_the_server_says_so_where_ace_does_not_look() {
+    use empyrean_content::server_marks::{RememberedEvent, ServerQuest};
+    let mut c = sample();
+    let marks = &mut c.marks;
+    (marks.quests).insert("firstblade".to_owned(), ServerQuest::First);
+    (marks.events).insert("thegate".to_owned(), RememberedEvent::ForGood);
+    let sql = crate::world_sql::write(&c).expect("the SQL");
+    assert!(!sql.world.contains("empyrean_server_marks"));
+    assert!(sql
+        .empyrean
+        .contains("INSERT INTO `empyrean_server_marks` (`id`,`profile`) VALUES (1,"));
+    let original = Pack::from_bytes(pack_of(&c).expect("a pack")).expect("reads");
+    let found = differences(&original, &pack_from_sql(&c)).expect("compared");
+    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(pack_from_sql(&c).count(TableId::SERVER_MARKS), 1);
 }
 
 #[test]
@@ -5433,6 +5452,7 @@ fn a_layer_that_only_migrates_characters_things_has_a_pack_of_its_own() {
         layer: "base".into(),
         month: month("Launch", "1999-11-23"),
         migrations: Vec::new(),
+        forget: Vec::new(),
     };
     assert_eq!(carried(&pack(0).asset), std::slice::from_ref(&base));
     assert_eq!(
@@ -5448,6 +5468,7 @@ fn a_layer_that_only_migrates_characters_things_has_a_pack_of_its_own() {
                     refund_pyreals: 0,
                     reason: "Apples are pies now".into(),
                 }],
+                forget: Vec::new(),
             }
         ]
     );

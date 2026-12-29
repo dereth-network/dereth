@@ -51,6 +51,7 @@ pub mod mem_shard;
 pub mod models;
 pub mod saved_placements;
 pub mod serialized_shard_database;
+pub mod server_state;
 pub mod shard_config_database;
 pub mod shard_database;
 pub mod shard_database_offline_tools;

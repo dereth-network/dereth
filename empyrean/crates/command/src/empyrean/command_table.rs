@@ -165,10 +165,14 @@ pub const EDITS: [RowEdit; 83] = [
         "Same as @gamecastemote on this server: sends text to all players, formatted exactly as entered.",
         "<message>",
     ),
-    usage(
-        "qst",
-        "[fellow] list [filter] | bestow <quest> | stamp <quest> <count> | erase [quest] | bits <quest>",
-    ),
+    RowEdit {
+        // `qst server` works from the console too.
+        flags: Some(CommandHandlerFlag::None),
+        ..usage(
+            "qst",
+            "[fellow] list [filter] | bestow <quest> | stamp <quest> <count> | erase [quest] | bits <quest>\nserver list [filter] | erase <quest> [character] | stamp <quest> <count>",
+        )
+    },
     text(
         "sticky",
         "Sets whether you keep all your items when you die. Any argument but off turns it on.",

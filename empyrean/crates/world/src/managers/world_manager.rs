@@ -953,6 +953,9 @@ impl World {
         );
         perf::register_event_end(self, MonitorType::DelayManagerRunActions);
 
+        // Not ACE's (V-server-quests)
+        crate::managers::server_state::tick(self);
+
         // Not ACE's (V594): the creatures' physics frame, which wakes on its own clock
         run_stage(
             self,

@@ -50,7 +50,11 @@ pub const FLAG_RECIPE_VITALS: u32 = 1 << 1;
 /// Bits outside this mask must be zero.
 /// Source loot tables require an aware reader.
 pub const FLAG_SOURCE_LOOT: u32 = 1 << 2;
-pub const FLAGS_KNOWN: u32 = FLAG_INDEX_SORTED | FLAG_RECIPE_VITALS | FLAG_SOURCE_LOOT;
+/// Quests are counted for the whole server, or events are remembered. An older reader would give
+/// every character what only the first may have.
+pub const FLAG_SERVER_MARKS: u32 = 1 << 3;
+pub const FLAGS_KNOWN: u32 =
+    FLAG_INDEX_SORTED | FLAG_RECIPE_VITALS | FLAG_SOURCE_LOOT | FLAG_SERVER_MARKS;
 
 /// A single record longer than this is refused by the writer.
 pub const MAX_RECORD_LEN: usize = 64 * 1024 * 1024;

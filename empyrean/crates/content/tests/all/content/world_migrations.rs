@@ -12,6 +12,7 @@ fn layer(id: &str, migrations: Vec<Migration>) -> LayerMigrations {
         layer: id.into(),
         month: None,
         migrations,
+        forget: Vec::new(),
     }
 }
 

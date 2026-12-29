@@ -5855,6 +5855,20 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-testkit::all::emotes::npc_emotes::a_question_left_open_behind_another_can_be_asked_again`",
     },
     Divergence {
+        id: "V-remembered-events",
+        kind: "dereth",
+        headline: "A world can mark an event whose state the server remembers when a script or an \
+                   operator changes it, so a restart leaves it as it was. A later month that \
+                   changes the event or forgets it ends that, and so does `event clear`.",
+        tests: "`empyrean-testkit::all::emotes::server_quests::a_restart_keeps_the_counts_the_claims_and_the_remembered_events`, \
+                `empyrean-testkit::all::emotes::server_quests::a_later_month_ends_what_it_forgets_and_nothing_else`, \
+                `empyrean-testkit::all::emotes::server_quests::a_month_that_changes_the_events_row_ends_what_was_remembered`, \
+                `empyrean-testkit::all::emotes::server_quests::an_operator_starts_and_clears_a_remembered_event_from_the_console`, \
+                `empyrean-store::all::persistence::shard_migrations::a_shard_of_any_version_keeps_the_servers_quests_claims_and_events`, \
+                `empyrean-content::all::content::server_marks::marks_ride_beside_rows_that_are_packed_as_before`, \
+                `empyrean-world-db::tests::the_check_refuses_a_mark_that_cannot_work_and_a_remembered_event_that_never_ends`",
+    },
+    Divergence {
         id: "V-rewards-to-the-last-point",
         kind: "retail",
         headline: "Experience and luminance are paid to the last point however large the reward, and \
@@ -5874,6 +5888,30 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-command::all::commands::fix_and_account_commands::verify_skill_credits_takes_the_second_heritage_sets_skills_as_free`, \
                 `empyrean-world::all::inventory::world_migrations::a_character_on_the_second_set_has_that_sets_skills_taken_back_and_the_first_sets_refunded`, \
                 `empyrean-world::all::world::served_layer::a_heritages_second_set_is_no_part_of_the_creation_table_served`",
+    },
+    Divergence {
+        id: "V-server-quests",
+        kind: "dereth",
+        headline: "A world can mark a quest that only the first players on the server may do, or \
+                   one that everyone's solves add up for. A claim is written before anything is \
+                   handed out, `qst server` lists and erases, and \
+                   `first_on_server_per_character` gives each character one instead.",
+        tests: "`empyrean-testkit::all::emotes::server_quests::only_the_first_player_gets_what_only_the_first_may_have`, \
+                `empyrean-testkit::all::emotes::server_quests::nobody_takes_two_of_what_the_first_few_may_have`, \
+                `empyrean-testkit::all::emotes::server_quests::a_claim_is_in_the_shard_before_its_reward_and_the_player_after_it`, \
+                `empyrean-testkit::all::emotes::server_quests::a_claim_the_shard_cannot_write_hands_out_nothing`, \
+                `empyrean-testkit::all::emotes::server_quests::an_item_for_the_first_is_refused_to_the_next_with_a_line_of_the_servers`, \
+                `empyrean-testkit::all::emotes::server_quests::whoever_has_one_of_the_first_few_items_is_told_so_at_the_second`, \
+                `empyrean-testkit::all::emotes::server_quests::an_item_that_does_not_fit_leaves_its_quest_to_the_next`, \
+                `empyrean-testkit::all::emotes::server_quests::an_operator_can_give_each_character_what_only_the_first_may_have`, \
+                `empyrean-testkit::all::emotes::server_quests::erasing_a_characters_quest_leaves_the_servers_count`, \
+                `empyrean-testkit::all::emotes::server_quests::everyones_solves_add_up`, \
+                `empyrean-testkit::all::emotes::server_quests::a_restart_keeps_the_counts_the_claims_and_the_remembered_events`, \
+                `empyrean-testkit::all::emotes::server_quests::an_operator_lists_and_erases_what_the_server_has_done_from_the_console`, \
+                `empyrean-testkit::all::emotes::server_quests::an_operator_sets_what_everyone_does_together_and_nothing_else`, \
+                `empyrean-testkit::all::emotes::server_quests::erasing_a_claim_takes_the_stamp_off_a_character_who_is_away`, \
+                `empyrean-store::all::persistence::shard_migrations::a_shard_of_any_version_keeps_the_servers_quests_claims_and_events`, \
+                `empyrean-world-db::tests::a_quest_counted_for_the_server_and_a_remembered_event_are_marked_on_their_rows`",
     },
     Divergence {
         id: "V-shots-lead-along-the-ground",

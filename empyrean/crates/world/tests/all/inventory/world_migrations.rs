@@ -105,6 +105,7 @@ fn layers() -> [LayerMigrations; 2] {
                     "apples are pies",
                 ),
             ],
+            forget: Vec::new(),
         },
         LayerMigrations {
             layer: "2000-02-second".into(),
@@ -114,6 +115,7 @@ fn layers() -> [LayerMigrations; 2] {
                 migrate(Held::Spell(10), Some(Held::Spell(11)), 0, "spell 10 is 11"),
                 migrate(Held::Spell(12), None, 0, "spell 12 is gone"),
             ],
+            forget: Vec::new(),
         },
     ]
 }
@@ -372,6 +374,7 @@ fn training_world(heritage: HeritageGroup, logins: i32) -> (World, ObjectGuid) {
             0,
             "New weapon skills.",
         )],
+        forget: Vec::new(),
     };
     let mut w = world(&[transition]);
     let p = player(&mut w, None);
@@ -560,6 +563,7 @@ fn on_the_second_set(heritage: HeritageGroup, set: &[(&str, i32)]) -> (World, Ob
         layer: "2014-05-may".into(),
         month: None,
         migrations: vec![migrate(Held::Weenie(GEM), None, 0, "gems are gone")],
+        forget: Vec::new(),
     };
     let february = w.content.get_world_migrations()[0].clone();
     w.content = Arc::new(content(&[february, may]).table_rows(
@@ -809,6 +813,7 @@ fn each_saved_location_moves_once_per_layer_even_when_two_dungeons_trade_places(
             layer: "base".into(),
             month: None,
             migrations: Vec::new(),
+            forget: Vec::new(),
         },
         LayerMigrations {
             layer: "first".into(),
@@ -817,6 +822,7 @@ fn each_saved_location_moves_once_per_layer_even_when_two_dungeons_trade_places(
                 "rooms 00070110-00070114",
                 "rooms 00070120-00070124 shift 0 -20 0",
             )],
+            forget: Vec::new(),
         },
         LayerMigrations {
             layer: "second".into(),
@@ -829,6 +835,7 @@ fn each_saved_location_moves_once_per_layer_even_when_two_dungeons_trade_places(
                 ),
                 movement("rooms 8A040167", "rooms 00070143 at 70 -60 0"),
             ],
+            forget: Vec::new(),
         },
     ];
     for (visits, already) in [
@@ -901,6 +908,7 @@ fn a_room_move_added_later_applies_only_to_a_place_whose_room_is_gone() {
             .iter()
             .map(|(from, to)| migrate(Held::parse(from).unwrap(), Held::parse(to), 0, name))
             .collect(),
+        forget: Vec::new(),
     };
     // The vault lost its last rooms in "first" and shifted; the hall moved in "second".
     let had = [
@@ -964,6 +972,7 @@ fn classic_world(
             0,
             name,
         )],
+        forget: Vec::new(),
     });
     let mut w = world(&layers);
     let p = player(&mut w, recorded);
@@ -1264,6 +1273,7 @@ fn a_character_away_for_several_releases_has_every_line_in_order() {
         layer: "2000-01-first".into(),
         month: None,
         migrations: vec![line(OLD_SWORD, NEW_SWORD, "new")],
+        forget: Vec::new(),
     }];
     // Two releases on: a line more in the layer it had, and two layers after it.
     let mut now = had.to_vec();
@@ -1279,6 +1289,7 @@ fn a_character_away_for_several_releases_has_every_line_in_order() {
             layer: layer.into(),
             month: None,
             migrations: vec![m],
+            forget: Vec::new(),
         });
     }
     let mut w = world(&had);
@@ -1306,11 +1317,13 @@ fn what_a_later_line_makes_follows_the_lines_the_character_has_already_had() {
             layer: "2000-01-first".into(),
             month: None,
             migrations: Vec::new(),
+            forget: Vec::new(),
         },
         LayerMigrations {
             layer: "2000-02-second".into(),
             month: None,
             migrations: vec![line(PIE, None, 7, "stale")],
+            forget: Vec::new(),
         },
     ];
     let mut now = had.clone();
@@ -1336,6 +1349,7 @@ fn a_thing_that_keeps_its_name_is_only_said_to_be_updated() {
             0,
             "apples have their own number again",
         )],
+        forget: Vec::new(),
     }];
     let mut w = world(&now);
     let p = player(&mut w, None);
@@ -1356,6 +1370,7 @@ fn a_thing_whose_new_class_the_world_lacks_stays_until_a_world_has_it() {
                 0,
                 "baked",
             )],
+            forget: Vec::new(),
         }]
     };
     let mut w = world(&becomes(999));

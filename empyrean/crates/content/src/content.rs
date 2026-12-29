@@ -317,6 +317,9 @@ world_database_api! {
     fn get_grouped_treasure(&self, data_id: u32) -> Option<GroupedTreasureDeath>;
     fn get_source_loot_policy(&self) -> Option<Arc<SourceLootPolicy>>;
     fn get_world_rules(&self) -> Option<Arc<empyrean_common::world_rules::WorldRules>>;
+    /// Not ACE (V-server-quests, V-remembered-events): the quests counted for the whole server and
+    /// the events remembered over a restart.
+    fn get_server_marks(&self) -> Arc<crate::server_marks::ServerMarks>;
     fn get_world_keys(&self) -> Option<Arc<empyrean_common::world_keys::WorldKeys>>;
     fn get_world_calendar(&self) -> Option<Arc<empyrean_common::calendar::WorldCalendar>>;
     /// Not ACE (V596): the world's own table rows, in the order its layers write them
@@ -461,6 +464,25 @@ impl MemContent {
     #[must_use]
     pub fn table_rows(mut self, rows: crate::world_tables::TableRows) -> Self {
         self.table_rows.push(rows);
+        self.db = OnceLock::new();
+        self
+    }
+
+    /// Not ACE: a quest counted for the whole server; its row is added as any quest's is.
+    #[must_use]
+    pub fn server_quest(mut self, name: &str, how: crate::server_marks::ServerQuest) -> Self {
+        self.content.marks.quests.insert(name.to_lowercase(), how);
+        self.db = OnceLock::new();
+        self
+    }
+
+    /// Not ACE: an event remembered over a restart; its row is added as any event's is.
+    #[must_use]
+    pub fn remembered_event(mut self, name: &str) -> Self {
+        self.content.marks.events.insert(
+            name.to_lowercase(),
+            crate::server_marks::RememberedEvent::UntilChanged,
+        );
         self.db = OnceLock::new();
         self
     }

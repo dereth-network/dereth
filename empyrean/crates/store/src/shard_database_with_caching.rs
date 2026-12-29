@@ -18,6 +18,7 @@ use empyrean_common::dotnet::datetime::{DotNetDateTime, TimeSpan};
 use crate::adapter::{BiotaConverter, BiotaUpdater};
 use crate::error::StoreError;
 use crate::models::shard::{Biota, Character};
+use crate::server_state::{ServerState, ServerStateChange};
 use crate::shard_database::{
     is_player, BiotaQuery, CacheRetentionTimes, CharacterQuery, PopulatedCollectionFlags,
     ShardDatabase,
@@ -225,6 +226,12 @@ impl<S: ShardDatabase> ShardDatabase for ShardDatabaseWithCaching<S> {
     }
     fn claim_one_time_drop(&mut self, class: u32) -> Result<bool, StoreError> {
         self.base.claim_one_time_drop(class)
+    }
+    fn server_state(&mut self) -> Result<ServerState, StoreError> {
+        self.base.server_state()
+    }
+    fn change_server_state(&mut self, change: &ServerStateChange) -> Result<(), StoreError> {
+        self.base.change_server_state(change)
     }
     fn cache_retention_times(&mut self) -> Option<CacheRetentionTimes<'_>> {
         Some(CacheRetentionTimes {

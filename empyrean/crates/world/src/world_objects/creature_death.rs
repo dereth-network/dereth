@@ -1082,16 +1082,11 @@ fn generate_treasure(
     dropped_items
 }
 
-/// A queued save could let a player take the item before the shard recorded it. Only a
-/// one-time trophy waits for the database. The insert also decides between competing claims.
+/// Only a one-time trophy waits for the database. The insert also decides between competing claims.
 fn claim_one_time_drop(w: &World, class: u32) -> bool {
-    match w.shard.base_database().claim_one_time_drop(class) {
-        Ok(claimed) => claimed,
-        Err(error) => {
-            log::error!("Could not record one-time drop {class}, withholding it: {error}");
-            false
-        }
-    }
+    crate::managers::server_state::record_first(w, &format!("one-time drop {class}"), |db| {
+        db.claim_one_time_drop(class)
+    })
 }
 
 // ACE: Creature.GenerateTreasure_Olthoi

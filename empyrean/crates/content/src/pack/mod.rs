@@ -129,4 +129,8 @@ tables! {
     /// How often a world's magic loot is for one heritage ([`crate::loot_pools::LootHeritage`]),
     /// keyed by kind of item; declared only by a world that says it.
     LOOT_HERITAGE = 32, "loot_heritage";
+    /// The quests counted for the whole server and the events remembered over a restart
+    /// ([`crate::server_marks::ServerMarks`]), singleton key 1; declared only by a world that
+    /// marks any. Requires the server-marks flag.
+    SERVER_MARKS = 33, "server_marks";
 }

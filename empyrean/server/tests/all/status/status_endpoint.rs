@@ -125,6 +125,7 @@ fn a_world_names_the_month_its_pack_is_of() {
             date: date.to_owned(),
         }),
         migrations: Vec::new(),
+        forget: Vec::new(),
     };
     let base = layer("base", Some(("Launch", "1999-11-23")));
     let coast = Some(("The Iron Coast", "2002-11-12"));

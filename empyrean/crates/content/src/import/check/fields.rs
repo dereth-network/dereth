@@ -135,6 +135,7 @@ fn fields_of(t: TableId, key: u64, p: &Pack) -> Result<Fields, PackError> {
         TableId::GROUPED_TREASURE => one::<GroupedTreasureDeath>(p, t, key),
         TableId::LOOT_POLICY => one::<SourceLootPolicy>(p, t, key),
         TableId::RULES => one::<empyrean_common::world_rules::WorldRules>(p, t, key),
+        TableId::SERVER_MARKS => one::<crate::server_marks::ServerMarks>(p, t, key),
         TableId::WORLD_KEYS => one::<empyrean_common::world_keys::WorldKeys>(p, t, key),
         TableId::CALENDAR => one::<empyrean_common::calendar::WorldCalendar>(p, t, key),
         TableId::TABLE_ROWS => one::<crate::world_tables::TableRows>(p, t, key),
