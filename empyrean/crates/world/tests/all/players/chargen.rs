@@ -2057,7 +2057,7 @@ fn an_infiltration_character_may_not_train_a_skill_from_after_the_2012_consolida
     assert_eq!(create(&mut w, &m).0, CreateResult::Success);
 }
 
-/// Divergence: V583
+/// Divergence: V584
 /// A character created trained in a later skill whose system the world lacks (Two Handed Combat,
 /// October 2009) is refused as one the files lack; where the world has it, the same character is
 /// ACE's success.

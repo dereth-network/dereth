@@ -285,7 +285,7 @@ pub fn handle_action_train_skill(
     credits_spent: i32,
 ) -> bool {
     // DIVERGE: an era's trainable skills (`EraRules::training_skills`, V461), and a later skill
-    // only where the world has its system (`EraFeatures::has_skill`, V583).
+    // only where the world has its system (`EraFeatures::has_skill`, V584).
     if w.era
         .training_skills
         .is_some_and(|skills| !skills.contains(&skill.0.cast_unsigned()))

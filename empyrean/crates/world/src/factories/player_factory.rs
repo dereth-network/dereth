@@ -665,7 +665,7 @@ pub fn create(
                 // `SkillHelper.ValidSkills` for its ruleset): a trained or specialised skill
                 // outside it is refused as a skill the dats do not have is. The list is still the
                 // end-of-retail wire's 55. So is a later skill whose system the world lacks
-                // (`EraFeatures::has_skill`, V583).
+                // (`EraFeatures::has_skill`, V584).
                 if sac != SkillAdvancementClass::Untrained
                     && (w.era.creation_skills.is_some_and(|s| !s.contains(&i_u32))
                         || crate::world_objects::player_migrations::retired(

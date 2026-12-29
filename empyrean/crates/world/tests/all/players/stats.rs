@@ -1308,7 +1308,7 @@ fn raising_a_vital_to_max_rank_plays_the_fireworks() {
     assert!(take_sent().is_empty());
 }
 
-/// Divergence: V583
+/// Divergence: V584
 /// A later skill whose system the world lacks (Void Magic, November 2010; Summoning, February
 /// 2013) is not trained for credits: refused, with nothing sent. Where the world has it, the same
 /// training is ACE's.
