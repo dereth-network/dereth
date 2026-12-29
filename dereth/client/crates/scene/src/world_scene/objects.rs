@@ -479,7 +479,257 @@ impl SceneDraw {
         let static_cypts: Vec<f32> = statics.iter().map(|r| r.cypt).collect();
         let order =
             dereth_world_render::objects::parts::merge_far_to_near(&moving_cypts, &static_cypts);
+        // Drawing the alpha lists: the clip list in insertion order, then the blend list, and both
+        // are left empty.
+        let flush = |gpu: &mut Gpu,
+                     pass: &mut PartPass,
+                     stats: &mut AlphaListStats,
+                     particle_stats: &mut crate::particles::ParticleStats,
+                     clip_tail: &mut dyn FnMut(&mut Gpu) -> Result<(), RenderError>|
+         -> Result<(), RenderError> {
+            stats.clip += pass.lists.clip_len()
+                - std::mem::take(&mut pass.particle_clip)
+                - std::mem::take(&mut pass.static_clip);
+            stats.blend += pass.lists.blend_len()
+                - std::mem::take(&mut pass.particle_blend)
+                - std::mem::take(&mut pass.static_blend);
+            self.frame_alpha_order
+                .borrow_mut()
+                .push(AlphaDraw::FlushStart);
+            let mut tail_drawn = false;
+            let clip_entries = pass.lists.clip_len();
+            for (k, e) in pass.lists.take_draw_order().into_iter().enumerate() {
+                // The clip list is exhausted: the rest of it goes down before the first blend
+                // entry.
+                if k == clip_entries {
+                    clip_tail(gpu)?;
+                    tail_drawn = true;
+                }
+                // A particle's entry: drawn here, in its list and in its place in it, exactly
+                // as a part's is.
+                // A static batch draw's entry. The option's second pass is drawn with surface
+                // setup's force-alpha argument, like a part's.
+                if e.mesh.0 & STATIC_ENTRY != 0 {
+                    let Some(r) = statics.get((e.mesh.0 & !STATIC_ENTRY) as usize) else {
+                        continue;
+                    };
+                    let (batch, origin, outdoors, cell) = match r.source {
+                        StaticBlendSource::Block(key) => {
+                            let Some(block) = self.blocks.get(&key) else {
+                                continue;
+                            };
+                            (block.blended.get(r.batch), block.origin, true, None)
+                        }
+                        StaticBlendSource::Cell(id) => {
+                            let Some((cell, origin)) =
+                                placed_cells.as_ref().and_then(|p| p.get(&id))
+                            else {
+                                continue;
+                            };
+                            (cell.statics_blended.get(r.batch), origin, r.sun, Some(cell))
+                        }
+                    };
+                    let Some(batch) = batch else {
+                        continue;
+                    };
+                    // A cell's batch draws only the parts the cell that queued it drew.
+                    let mut scratch = self.static_scratch.borrow_mut();
+                    let kept = match (cell, r.drawn_by) {
+                        (Some(cell), Some(by)) => kept_vertices(
+                            batch,
+                            &|k| {
+                                cell.objects
+                                    .parts
+                                    .get(k as usize)
+                                    .is_some_and(|p| p.drawn.get() == by)
+                            },
+                            &mut scratch,
+                        ),
+                        _ => Kept::Whole,
+                    };
+                    if kept == Kept::Nothing {
+                        continue;
+                    }
+                    let vertices = if kept == Kept::Some {
+                        &scratch[..]
+                    } else {
+                        drawn_vertices(batch)
+                    };
+                    let world = world_constants(&Frame::new(
+                        Vec3::new(origin.0, origin.1, 0.0),
+                        Quat::IDENTITY,
+                    ));
+                    // The landscape's batches take the outdoor pass's own set (the sun), as
+                    // its flush does; a cell's take its own sphere's, as cell drawing does.
+                    let set = self.cfg.object_lighting.then(|| {
+                        if outdoors {
+                            self.object_light_set(Vec3::ZERO, 0.0, true)
+                        } else {
+                            let c = Vec3::new(
+                                batch.sphere.0.x + origin.0,
+                                batch.sphere.0.y + origin.1,
+                                batch.sphere.0.z,
+                            );
+                            self.object_light_set(c, batch.sphere.1, false)
+                        }
+                    });
+                    if self.submits() {
+                        submit_static_vertices(
+                            gpu,
+                            per_frame,
+                            &world,
+                            batch,
+                            vertices,
+                            set.as_deref(),
+                            self.current_detail(dereth_world_render::detail::DetailClass::Building),
+                            e.multipass,
+                        )?;
+                    }
+                    if let (Some(cell), Some((stamp, by, turn))) = (cell, r.drawn_by) {
+                        // LINT-OK: a batch index bounded by the cell's batch count. Not a float.
+                        #[allow(clippy::cast_possible_truncation)]
+                        self.note_cell_runs(
+                            (cell.id.0, true, r.batch as u32),
+                            batch,
+                            &|k| {
+                                cell.objects
+                                    .parts
+                                    .get(k as usize)
+                                    .is_some_and(|p| p.drawn.get() == (stamp, by, turn))
+                            },
+                            if e.multipass {
+                                CellRunPass::MultiPass
+                            } else {
+                                CellRunPass::AlphaList
+                            },
+                            (stamp, by),
+                        );
+                    }
+                    drop(scratch);
+                    if cell.is_none() {
+                        let mut land = self.frame_landscape_alpha.get();
+                        land.blend += 1;
+                        self.frame_landscape_alpha.set(land);
+                    }
+                    let kind = if e.multipass {
+                        AlphaDraw::CellForced
+                    } else if k < clip_entries {
+                        AlphaDraw::StaticClip
+                    } else {
+                        AlphaDraw::StaticBlend
+                    };
+                    self.frame_alpha_order.borrow_mut().push(kind);
+                    if k >= clip_entries {
+                        self.frame_blend_order.borrow_mut().push((kind, r.cypt));
+                    }
+                    continue;
+                }
+                if e.mesh.0 & PARTICLE_ENTRY != 0 {
+                    let Some(&(p, j)) = pass
+                        .particle_queued
+                        .get((e.mesh.0 & !PARTICLE_ENTRY) as usize)
+                    else {
+                        continue;
+                    };
+                    let r = &ready[p];
+                    let Some(m) = self.particle_gfx.get(r.gfx).and_then(|g| g.meshes.get(j)) else {
+                        continue;
+                    };
+                    if self.submits() {
+                        crate::particles::draw_one(
+                            gpu,
+                            per_frame,
+                            r,
+                            m,
+                            particles_lit,
+                            e.multipass,
+                            particle_stats,
+                        )?;
+                    }
+                    let kind = if k >= clip_entries {
+                        AlphaDraw::ParticleBlend
+                    } else if e.multipass {
+                        AlphaDraw::ParticleForced
+                    } else {
+                        AlphaDraw::ParticleClip
+                    };
+                    self.frame_alpha_order.borrow_mut().push(kind);
+                    if kind == AlphaDraw::ParticleBlend {
+                        self.frame_blend_order.borrow_mut().push((kind, r.cypt));
+                    }
+                    continue;
+                }
+                // The entry's `mesh` handle indexes `queued`, which is the push order; its
+                // `surface_num` is the client's own surface number and is *not* the lookup key,
+                // because two subsets of one part push two entries with different surface numbers
+                // and the same submission.
+                let Some(q) = pass.queued.get(e.mesh.0 as usize) else {
+                    continue;
+                };
+                let Some(s) = subs.get(q.submission as usize) else {
+                    continue;
+                };
+                let Some(m) = s.meshes.get(q.subset) else {
+                    continue;
+                };
+                // The alpha-list flush re-installs the recorded matrix and material for an entry
+                // whose matrix-valid flag is set and lets the rest inherit; this re-installs both
+                // for **every** entry, which is a superset and produces the same device state
+                // for each draw. `first_of_kind` is still recorded, because it is what a test
+                // asserts the queueing against.
+                //
+                // An entry "Multiple Pass Alpha" queued is drawn with surface setup's
+                // force-alpha argument: blended, not alpha-tested, no depth write. Its first
+                // pass, the in-place one, already wrote depth wherever the alpha test passed,
+                // so under `LESS` this one lands only on the edge texels the test cut away.
+                if self.submits() {
+                    submit_part_mesh(
+                        gpu,
+                        per_frame,
+                        s.part,
+                        &s.draw_pos,
+                        m,
+                        material,
+                        sets.get(q.submission as usize).and_then(|x| x.as_deref()),
+                        e.multipass,
+                    )?;
+                }
+                // The trace is in **device submission order**, so a deferred subset is
+                // recorded here and not where it was queued: that is the whole observable.
+                pass.trace.push(PartSubsetDraw {
+                    force_alpha: e.multipass,
+                    ..q.probe
+                });
+                self.frame_alpha_order
+                    .borrow_mut()
+                    .push(if k < clip_entries {
+                        if e.multipass {
+                            AlphaDraw::PartForced
+                        } else {
+                            AlphaDraw::PartClip
+                        }
+                    } else {
+                        AlphaDraw::PartBlend
+                    });
+                if k >= clip_entries {
+                    self.frame_blend_order
+                        .borrow_mut()
+                        .push((AlphaDraw::PartBlend, s.cypt));
+                }
+                stats.flushed += 1;
+                stats.multipass += usize::from(e.multipass);
+            }
+            if !tail_drawn {
+                clip_tail(gpu)?;
+            }
+            Ok(())
+        };
+        let mut stats = AlphaListStats::default();
         for slot in order {
+            // The lists are drawn as they fill, so the cap never cuts off what is nearest.
+            if pass.lists.ready(dereth_terrain::consts::ALPHA_FLUSH_SHARE) {
+                flush(gpu, &mut pass, &mut stats, particle_stats, clip_tail)?;
+            }
             let slot = match slot {
                 dereth_world_render::objects::parts::Merged::First(k) => moving[k],
                 dereth_world_render::objects::parts::Merged::Second(si) => {
@@ -747,249 +997,14 @@ impl SceneDraw {
         cone_out.outside += cone.outside;
         cone_out.no_sphere += cone.no_sphere;
         cone_out.culled += cone.culled;
-        let mut stats = AlphaListStats {
-            parts: subs.len(),
-            clip: pass.lists.clip_len() - pass.particle_clip - pass.static_clip,
-            blend: pass.lists.blend_len() - pass.particle_blend - pass.static_blend,
-            dropped: pass.lists.dropped,
-            immediate: pass.counts.immediate,
-            flushed: 0,
-            multipass: 0,
-        };
-        // Flushing the alpha list at 0.0 draws the clip list in insertion order, then the blend
-        // list. `ready(0.0)` is always true and is *called* rather than assumed,
-        // so the threshold has one statement (`AlphaLists::ready`) and not a second copy here.
-        self.frame_alpha_order
-            .borrow_mut()
-            .push(AlphaDraw::FlushStart);
-        let mut tail_drawn = false;
+        // `ready(0.0)` is always true and is *called* rather than assumed, so the threshold has one
+        // statement (`AlphaLists::ready`) and not a second copy here.
         if pass.lists.ready(0.0) {
-            let clip_entries = pass.lists.clip_len();
-            for (k, e) in pass.lists.take_draw_order().into_iter().enumerate() {
-                // The clip list is exhausted: the rest of it goes down before the first blend
-                // entry.
-                if k == clip_entries {
-                    clip_tail(gpu)?;
-                    tail_drawn = true;
-                }
-                // A particle's entry: drawn here, in its list and in its place in it, exactly
-                // as a part's is.
-                // A static batch draw's entry. The option's second pass is drawn with surface
-                // setup's force-alpha argument, like a part's.
-                if e.mesh.0 & STATIC_ENTRY != 0 {
-                    let Some(r) = statics.get((e.mesh.0 & !STATIC_ENTRY) as usize) else {
-                        continue;
-                    };
-                    let (batch, origin, outdoors, cell) = match r.source {
-                        StaticBlendSource::Block(key) => {
-                            let Some(block) = self.blocks.get(&key) else {
-                                continue;
-                            };
-                            (block.blended.get(r.batch), block.origin, true, None)
-                        }
-                        StaticBlendSource::Cell(id) => {
-                            let Some((cell, origin)) =
-                                placed_cells.as_ref().and_then(|p| p.get(&id))
-                            else {
-                                continue;
-                            };
-                            (cell.statics_blended.get(r.batch), origin, r.sun, Some(cell))
-                        }
-                    };
-                    let Some(batch) = batch else {
-                        continue;
-                    };
-                    // A cell's batch draws only the parts the cell that queued it drew.
-                    let mut scratch = self.static_scratch.borrow_mut();
-                    let kept = match (cell, r.drawn_by) {
-                        (Some(cell), Some(by)) => kept_vertices(
-                            batch,
-                            &|k| {
-                                cell.objects
-                                    .parts
-                                    .get(k as usize)
-                                    .is_some_and(|p| p.drawn.get() == by)
-                            },
-                            &mut scratch,
-                        ),
-                        _ => Kept::Whole,
-                    };
-                    if kept == Kept::Nothing {
-                        continue;
-                    }
-                    let vertices = if kept == Kept::Some {
-                        &scratch[..]
-                    } else {
-                        drawn_vertices(batch)
-                    };
-                    let world = world_constants(&Frame::new(
-                        Vec3::new(origin.0, origin.1, 0.0),
-                        Quat::IDENTITY,
-                    ));
-                    // The landscape's batches take the outdoor pass's own set (the sun), as
-                    // its flush does; a cell's take its own sphere's, as cell drawing does.
-                    let set = self.cfg.object_lighting.then(|| {
-                        if outdoors {
-                            self.object_light_set(Vec3::ZERO, 0.0, true)
-                        } else {
-                            let c = Vec3::new(
-                                batch.sphere.0.x + origin.0,
-                                batch.sphere.0.y + origin.1,
-                                batch.sphere.0.z,
-                            );
-                            self.object_light_set(c, batch.sphere.1, false)
-                        }
-                    });
-                    if self.submits() {
-                        submit_static_vertices(
-                            gpu,
-                            per_frame,
-                            &world,
-                            batch,
-                            vertices,
-                            set.as_deref(),
-                            self.current_detail(dereth_world_render::detail::DetailClass::Building),
-                            e.multipass,
-                        )?;
-                    }
-                    if let (Some(cell), Some((stamp, by, turn))) = (cell, r.drawn_by) {
-                        // LINT-OK: a batch index bounded by the cell's batch count. Not a float.
-                        #[allow(clippy::cast_possible_truncation)]
-                        self.note_cell_runs(
-                            (cell.id.0, true, r.batch as u32),
-                            batch,
-                            &|k| {
-                                cell.objects
-                                    .parts
-                                    .get(k as usize)
-                                    .is_some_and(|p| p.drawn.get() == (stamp, by, turn))
-                            },
-                            if e.multipass {
-                                CellRunPass::MultiPass
-                            } else {
-                                CellRunPass::AlphaList
-                            },
-                            (stamp, by),
-                        );
-                    }
-                    drop(scratch);
-                    if cell.is_none() {
-                        let mut land = self.frame_landscape_alpha.get();
-                        land.blend += 1;
-                        self.frame_landscape_alpha.set(land);
-                    }
-                    let kind = if e.multipass {
-                        AlphaDraw::CellForced
-                    } else if k < clip_entries {
-                        AlphaDraw::StaticClip
-                    } else {
-                        AlphaDraw::StaticBlend
-                    };
-                    self.frame_alpha_order.borrow_mut().push(kind);
-                    if k >= clip_entries {
-                        self.frame_blend_order.borrow_mut().push((kind, r.cypt));
-                    }
-                    continue;
-                }
-                if e.mesh.0 & PARTICLE_ENTRY != 0 {
-                    let Some(&(p, j)) = pass
-                        .particle_queued
-                        .get((e.mesh.0 & !PARTICLE_ENTRY) as usize)
-                    else {
-                        continue;
-                    };
-                    let r = &ready[p];
-                    let Some(m) = self.particle_gfx.get(r.gfx).and_then(|g| g.meshes.get(j)) else {
-                        continue;
-                    };
-                    if self.submits() {
-                        crate::particles::draw_one(
-                            gpu,
-                            per_frame,
-                            r,
-                            m,
-                            particles_lit,
-                            e.multipass,
-                            particle_stats,
-                        )?;
-                    }
-                    let kind = if k >= clip_entries {
-                        AlphaDraw::ParticleBlend
-                    } else if e.multipass {
-                        AlphaDraw::ParticleForced
-                    } else {
-                        AlphaDraw::ParticleClip
-                    };
-                    self.frame_alpha_order.borrow_mut().push(kind);
-                    if kind == AlphaDraw::ParticleBlend {
-                        self.frame_blend_order.borrow_mut().push((kind, r.cypt));
-                    }
-                    continue;
-                }
-                // The entry's `mesh` handle indexes `queued`, which is the push order; its
-                // `surface_num` is the client's own surface number and is *not* the lookup key,
-                // because two subsets of one part push two entries with different surface numbers
-                // and the same submission.
-                let Some(q) = pass.queued.get(e.mesh.0 as usize) else {
-                    continue;
-                };
-                let Some(s) = subs.get(q.submission as usize) else {
-                    continue;
-                };
-                let Some(m) = s.meshes.get(q.subset) else {
-                    continue;
-                };
-                // The alpha-list flush re-installs the recorded matrix and material for an entry
-                // whose matrix-valid flag is set and lets the rest inherit; this re-installs both
-                // for **every** entry, which is a superset and produces the same device state
-                // for each draw. `first_of_kind` is still recorded, because it is what a test
-                // asserts the queueing against.
-                //
-                // An entry "Multiple Pass Alpha" queued is drawn with surface setup's
-                // force-alpha argument: blended, not alpha-tested, no depth write. Its first
-                // pass, the in-place one, already wrote depth wherever the alpha test passed,
-                // so under `LESS` this one lands only on the edge texels the test cut away.
-                if self.submits() {
-                    submit_part_mesh(
-                        gpu,
-                        per_frame,
-                        s.part,
-                        &s.draw_pos,
-                        m,
-                        material,
-                        sets.get(q.submission as usize).and_then(|x| x.as_deref()),
-                        e.multipass,
-                    )?;
-                }
-                // The trace is in **device submission order**, so a deferred subset is
-                // recorded here and not where it was queued: that is the whole observable.
-                pass.trace.push(PartSubsetDraw {
-                    force_alpha: e.multipass,
-                    ..q.probe
-                });
-                self.frame_alpha_order
-                    .borrow_mut()
-                    .push(if k < clip_entries {
-                        if e.multipass {
-                            AlphaDraw::PartForced
-                        } else {
-                            AlphaDraw::PartClip
-                        }
-                    } else {
-                        AlphaDraw::PartBlend
-                    });
-                if k >= clip_entries {
-                    self.frame_blend_order
-                        .borrow_mut()
-                        .push((AlphaDraw::PartBlend, s.cypt));
-                }
-                stats.flushed += 1;
-                stats.multipass += usize::from(e.multipass);
-            }
+            flush(gpu, &mut pass, &mut stats, particle_stats, clip_tail)?;
         }
-        if !tail_drawn {
-            clip_tail(gpu)?;
-        }
+        stats.parts = subs.len();
+        stats.dropped = pass.lists.dropped;
+        stats.immediate = pass.counts.immediate;
         alpha_out.parts += stats.parts;
         alpha_out.clip += stats.clip;
         alpha_out.blend += stats.blend;

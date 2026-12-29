@@ -517,6 +517,12 @@ pub(crate) fn collect(
     out: &mut Vec<ParticlePart>,
 ) {
     for e in mgr.iter() {
+        // An emitter past its distance is hidden along with everything it has in the air. Its
+        // particles stand still until the viewer is back in range, so drawing them would leave
+        // them hanging where they were.
+        if e.degraded_out {
+            continue;
+        }
         let gfx = e.info.hw_gfxobj_id;
         let object_origin = e.object_origin.add(shift);
         for p in e.live() {

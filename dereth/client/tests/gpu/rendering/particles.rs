@@ -8,10 +8,15 @@
 
 #![cfg(gpu)]
 
+use dereth_client_net::client_session::SessionEvent;
 use dereth_client_runtime::objects::ObjectStream;
 use dereth_dat::RetailDatStore;
 use dereth_primitives::num::math;
-use dereth_primitives::{LocalTime, Vec3};
+use dereth_primitives::{LocalTime, ObjectId, Quat, Vec3};
+use dereth_protocol::objects::{ItemCreateObject, ObjectCreatePayload};
+use dereth_protocol::types::physicsdesc::flags;
+use dereth_protocol::types::{PhysicsDesc, PositionWire};
+use dereth_protocol::Message;
 use dereth_render::device::Gpu;
 use std::sync::Arc;
 use {dereth_client_runtime::scene::SceneConfig, dereth_scene::world_scene::WorldScene};
@@ -453,5 +458,149 @@ fn the_explode_and_implode_oddities_still_reach_the_draw() {
     assert!(
         (i.frame.origin.z - cos1).abs() < 1e-6,
         "cos(a.x*t), not cos(a.z*t)"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// 3. Many of them at once, and far ones.
+// ---------------------------------------------------------------------------------------------
+
+/// The falling snow of a deep winter: four emitters over its spot, each with up to a hundred
+/// flakes in the air at a time.
+const FALLING_SNOW: u32 = 0x0200_0703;
+
+/// Have the server place `FALLING_SNOW` number `n`, at `at` in the renderer's space.
+fn place_snow(scene: &WorldScene, stream: &mut ObjectStream, n: u32, at: Vec3) {
+    let block = scene.viewer_block().expect("a resident block");
+    let payload = ObjectCreatePayload {
+        id: ObjectId(0x8000_0100 + n),
+        objdesc: Default::default(),
+        physicsdesc: PhysicsDesc {
+            bitfield: flags::POSITION | flags::SETUP,
+            setup_id: Some(FALLING_SNOW),
+            position: Some(PositionWire {
+                objcell_id: (u32::try_from(block.0).expect("a block") << 24)
+                    | (u32::try_from(block.1).expect("a block") << 16)
+                    | 1,
+                frame: dereth_protocol::types::Frame {
+                    origin: at.into(),
+                    orientation: Quat::IDENTITY.into(),
+                },
+            }),
+            ..Default::default()
+        },
+        wdesc: Default::default(),
+    };
+    stream.apply_event(
+        &SessionEvent::WorldObject {
+            opcode: <ItemCreateObject as Message>::OPCODE,
+            body: dereth_protocol::write_body(&ItemCreateObject(payload)).expect("it encodes"),
+        },
+        LocalTime(0.0),
+    );
+}
+
+/// Behaviour: rendering.particles.many-particles-in-view-leave-none-out
+/// Two alpha lists of 3,000 entries hold what is see-through, and they are filled far to near. They
+/// are drawn and emptied as soon as one is three quarters full, so a snowfall of more flakes than a
+/// list holds is drawn whole. Drawn once at the end, the lists fill up with the far flakes, and
+/// every flake near the viewer is left out.
+#[test]
+fn a_snowfall_of_more_flakes_than_an_alpha_list_holds_is_drawn_whole() {
+    use dereth_scene::world_scene::AlphaDraw;
+    let store = store();
+    let mut gpu = crate::common::test_gpu(320, 240);
+    let mut scene = WorldScene::load(&store, &mut gpu, cfg(true)).expect("the landscape loads");
+    let mut stream = ObjectStream::new();
+    let mut t = 0.0f64;
+    let mut step = |scene: &mut WorldScene, gpu: &mut Gpu, stream: &mut ObjectStream| {
+        t += dereth_client_runtime::platform::clock::HEADLESS_STEP;
+        scene
+            .sync_objects(&store, gpu, stream)
+            .expect("sync_objects");
+        scene.update(
+            dereth_client_runtime::camera::CameraInput::default(),
+            dereth_client_runtime::character::CharacterInput::default(),
+            LocalTime(t),
+            1.0 / 30.0,
+        );
+        scene.stream(&store, gpu).expect("stream");
+        scene.reserve_upload_arena(gpu).expect("reserve the arena");
+        gpu.begin_frame().expect("begin");
+        scene.draw(gpu).expect("draw");
+        gpu.end_frame().expect("end");
+    };
+    step(&mut scene, &mut gpu, &mut stream);
+    let eye = scene.camera.position;
+    // Forty snowfalls from the viewer's own spot out to seventy meters away, high enough that the
+    // flakes fall past eye level.
+    for n in 0..40u16 {
+        let at = Vec3::new(
+            eye.x + f32::from(n % 5) * 10.0 - 20.0,
+            eye.y + f32::from(n / 5) * 10.0,
+            eye.z - 5.0,
+        );
+        place_snow(&scene, &mut stream, u32::from(n), at);
+    }
+    for _ in 0..60 {
+        step(&mut scene, &mut gpu, &mut stream);
+    }
+
+    let ready = scene.drawn_particles().drawn;
+    let order = scene.drawn_alpha_order();
+    let of = |kinds: &[AlphaDraw]| order.iter().filter(|k| kinds.contains(k)).count();
+    let flakes = of(&[AlphaDraw::ParticleClip, AlphaDraw::ParticleBlend]);
+    eprintln!(
+        "{ready} particles ready, {flakes} drawn from the lists in {} flushes",
+        of(&[AlphaDraw::FlushStart])
+    );
+    assert!(
+        ready > dereth_terrain::consts::ALPHA_LIST_CAP,
+        "only {ready} particles, which one list holds: nothing is tested"
+    );
+    assert_eq!(
+        scene.drawn_alpha_lists().dropped,
+        0,
+        "draws the lists had no room for"
+    );
+    assert!(flakes >= ready, "{flakes} particles were drawn of {ready}");
+}
+
+/// Behaviour: rendering.particles.an-emitter-past-its-distance-is-hidden
+/// Past its distance an emitter is hidden with all it has in the air, and stands still. Drawing
+/// what it holds would leave a far torch's sparks and a far snowfall's flakes hanging in the air.
+#[test]
+fn an_emitter_past_its_distance_draws_none_of_what_it_has_in_the_air() {
+    let store = store();
+    let mut gpu = crate::common::test_gpu(640, 480);
+    let mut scene = WorldScene::load(&store, &mut gpu, cfg(true)).expect("the landscape loads");
+    run(&store, &mut gpu, &mut scene, 4);
+    let emitter = look_at_an_emitter(&mut scene);
+    run(&store, &mut gpu, &mut scene, 60);
+    let near = scene.drawn_particles();
+    assert!(near.drawn > 0, "nothing burns in front of the viewer");
+
+    // Straight up, past every emitter's distance.
+    let farthest = scene
+        .emitter_degrade_probe()
+        .iter()
+        .map(|e| e.manager_distance)
+        .fold(0.0f32, f32::max);
+    scene.camera.position = Vec3::new(emitter.x, emitter.y, emitter.z + farthest + 200.0);
+    run(&store, &mut gpu, &mut scene, 2);
+    let held = scene.draw.stats.particles.live;
+    let far = scene.drawn_particles();
+    eprintln!(
+        "near: {} drawn; {farthest} m is the farthest any is seen from; far: {held} held, {} drawn",
+        near.drawn, far.drawn
+    );
+    assert!(
+        held > 0,
+        "the hidden emitters hold no particles, so nothing is tested"
+    );
+    assert_eq!(
+        (far.drawn, far.degraded_out),
+        (0, 0),
+        "particles of hidden emitters reached the draw"
     );
 }

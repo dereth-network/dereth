@@ -1189,6 +1189,15 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "rendering.particles.an-emitter-past-its-distance-is-hidden",
+        says: "A particle effect too far away to be shown, such as a far torch or a far snowfall, \
+               is hidden with all its sparks or flakes: none of them hangs still in the air.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-PARTICLES-HIDDEN-FAR"),
+        station: "dereth-client::gpu::rendering::particles::an_emitter_past_its_distance_draws_none_of_what_it_has_in_the_air",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
         id: "rendering.particles.an-emitter-s-particles-take-their-place-among-the-parts",
         says: "Smoke, sparks and other particles are drawn in their place by distance among the \
                creatures' and objects' translucent parts, so a chimney's smoke behind a \
@@ -1206,6 +1215,15 @@ pub static ROWS: &[Behaviour] = &[
         since: RETAIL,
         evidence: Evidence::Private("AC-EVID-P199-PARTICLES"),
         station: "dereth-client::gpu::rendering::unseen_cell_particles::the_villa_courtyard_floor_does_not_show_unseen_basement_particles",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "rendering.particles.many-particles-in-view-leave-none-out",
+        says: "However many flakes, sparks or puffs of smoke are in view, all are drawn, the ones \
+               nearest the viewer too: heavy snowfall is as thick around the viewer as farther off.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-PARTICLES-ALL-DRAWN"),
+        station: "dereth-client::gpu::rendering::particles::a_snowfall_of_more_flakes_than_an_alpha_list_holds_is_drawn_whole",
         tier: Tier::Gpu,
     },
     behaviour! {

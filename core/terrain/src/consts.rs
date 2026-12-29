@@ -85,6 +85,11 @@ pub const ROAD_TERRAIN_TYPE: u32 = 0x20;
 /// Each alpha list holds at most 3,000 entries.
 pub const ALPHA_LIST_CAP: usize = 3000;
 
+/// How full either alpha list is, as a share of [`ALPHA_LIST_CAP`], when it is drawn and emptied
+/// while the world is still being drawn far to near. What is queued never reaches the cap then, so
+/// the nearest see-through things are not the ones left out.
+pub const ALPHA_FLUSH_SHARE: f32 = 0.75;
+
 /// The alpha-delay mask -- which subset kinds are deferred to the alpha
 /// lists rather than drawn in place.
 ///
