@@ -995,6 +995,52 @@ fn selecting_a_row_fills_the_footer_with_that_rows_own_numbers() {
     eprintln!("nine rows selected, costed and deselected against {SESSION}");
 }
 
+/// Behaviour: attributes.footer.a-vitals-ten-point-button-goes-by-the-cost-of-ten
+/// With experience for one level of Health, Stamina or Mana and not for ten, raise-1 is lit and
+/// raise-10 is gray; with experience for ten, both are lit.
+#[test]
+fn a_vitals_raise_ten_is_gray_until_ten_levels_can_be_paid_for() {
+    let (prelude, _) = round_trips("short-play-with-training");
+    let xp = xp_table();
+    let mut app = app_with(&prelude);
+    for stat in [1, 3, 5] {
+        let vital = {
+            let q = app.objects().world.player_qualities().expect("the 0x0013");
+            q.attribute_2nd(stat).expect("the capture's vital")
+        };
+        let (from_cp, spent) = (vital.attribute.level_from_cp, vital.attribute.cp_spent);
+        let one = dereth_rules::advancement::attribute_cost_to_raise(&xp, from_cp, spent, true);
+        let ten = dereth_rules::advancement::attribute_cost_to_raise_10(&xp, from_cp, spent, true);
+        assert!(0 < one && one < ten);
+        for (available, ten_lit) in [(one, false), (ten - 1, false), (ten, true)] {
+            let q = app
+                .probe_mut()
+                .objects_mut()
+                .world
+                .player_qualities_mut()
+                .expect("the 0x0013");
+            assert!(q.set(
+                dereth_client_model::StatKey::new(
+                    dereth_client_model::StatType::Int64,
+                    dereth_client_runtime::hud::AVAILABLE_EXPERIENCE
+                ),
+                dereth_client_model::StatValue::Int64(i64::from(available))
+            ));
+            let row = row_of(&app, stat + 1, true);
+            press_row(&mut app, row);
+            let lit =
+                |app: &mut App, child| footer_state(app, child) == statmgmt::button_state::ENABLED;
+            assert!(lit(&mut app, statmgmt::child::BUTTON), "vital {stat}");
+            assert_eq!(
+                lit(&mut app, statmgmt::child::BUTTON_10),
+                ten_lit,
+                "vital {stat} with {available} of {ten}"
+            );
+            press_row(&mut app, row);
+        }
+    }
+}
+
 // =============================================================================================
 // 3. Links 3 and 4 — the request, and the bytes.
 // =============================================================================================

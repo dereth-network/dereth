@@ -924,6 +924,14 @@ pub static DIVERGENCES: &[Divergence] = &[
               on landing would get nothing.",
     },
     Divergence {
+        id: "CD-vital-plus-ten-needs-its-cost",
+        title: "The +10 button of Health, Stamina and Mana is gray until ten levels are affordable",
+        change: "On the attributes page, the +10 button of Health, Stamina or Mana goes by what \
+                 ten levels cost, as the six attributes' +10 button does. The final client lit it \
+                 as soon as one level was affordable.",
+        why: "A lit button the player can't pay for does nothing: the server refuses the raise.",
+    },
+    Divergence {
         id: "CD-world-lists",
         title: "A world's own portals and places come over the game connection",
         change: "The client says in its answer to a server's update exchange that it takes the \

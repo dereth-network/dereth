@@ -129,6 +129,16 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "attributes.footer.a-vitals-ten-point-button-goes-by-the-cost-of-ten",
+        says: "With experience for one level of Health, Stamina or Mana and not for ten, the \
+               attributes page's +1 button is lit and its +10 button is gray.",
+        since: THIS_CLIENT,
+        divergence: "CD-vital-plus-ten-needs-its-cost",
+        evidence: Evidence::Private("AC-EVID-VITAL-PLUS-TEN"),
+        station: "dereth-client::dat::panels::attributes_panel::a_vitals_raise_ten_is_gray_until_ten_levels_can_be_paid_for",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "attributes.footer.selecting-a-row-fills-the-footer-with-its-own-numbers",
         says: "With nothing picked the attributes page's footer shows the unspent skill credits \
                and experience; picking any of the nine rows marks only that row as picked and \
