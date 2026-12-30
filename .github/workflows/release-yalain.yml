@@ -150,12 +150,25 @@ jobs:
           # Linux runs on a runner of its own architecture, in each of these images: AlmaLinux 8
           # carries glibc 2.28, the floor the program is linked against; Ubuntu 24.04 is a current
           # distribution.
-          # The images come from Amazon's copy of Docker's official images, which doesn't throttle a
-          # shared runner's address as Docker Hub does.
-          images=""
+          # Each image comes from the first registry that gives it. GitHub's and Microsoft's come
+          # first: Amazon's and Docker Hub's limit what one address may download, and runners share
+          # theirs.
+          almalinux="ghcr.io/almalinux/almalinux:8 public.ecr.aws/docker/library/almalinux:8 docker.io/library/almalinux:8"
+          ubuntu="mcr.microsoft.com/mirror/docker/library/ubuntu:24.04 public.ecr.aws/docker/library/ubuntu:24.04 docker.io/library/ubuntu:24.04"
+          fetch() {
+            for _ in $(seq 1 10); do
+              for image in $1; do
+                docker pull -q "$image" && return
+              done
+              sleep 60
+            done
+            echo "::error::${1%% *} could not be downloaded, nor its copies"
+            return 1
+          }
+          linux=""
           case "$TARGET" in
             *-linux-gnu)
-              images="public.ecr.aws/docker/library/almalinux:8 public.ecr.aws/docker/library/ubuntu:24.04"
+              linux=yes
               run() { docker run --rm -v "$PWD/$dir:/pkg" -w /pkg "$image" "${@/#$dir//pkg}"; } ;;
           esac
           exe=""; case "$TARGET" in *windows*) exe=".exe" ;; esac
@@ -164,9 +177,10 @@ jobs:
             grep -qx "yalain $VERSION" version.txt
             grep -qx "target: $TARGET" version.txt
           }
-          if [ -n "$images" ]; then
-            for image in $images; do
-              echo "::group::$image"
+          if [ -n "$linux" ]; then
+            for copies in "$almalinux" "$ubuntu"; do
+              echo "::group::${copies%% *}"
+              fetch "$copies"
               smoke
               echo "::endgroup::"
             done
