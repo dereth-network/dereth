@@ -13,7 +13,9 @@ use crate::abi::{plugin_dir, settings, Replay, FRAME_RATE};
 
 const ACTOR: &str = "test.actor";
 
-/// The character in the world of `long-solo-play`, the actor loaded, the leave given or not.
+/// The character in the world of `long-solo-play`, the actor loaded, the leave given or not. The
+/// recorded server hides it until 6.8 seconds after it enters, and a hidden one's jump or held
+/// movement waits to be pressed.
 fn in_world(keys: bool) -> Replay {
     let mut r = Replay::new(
         &settings(&[plugin_dir("actor")]).with("keys", keys),
@@ -21,7 +23,7 @@ fn in_world(keys: bool) -> Replay {
     );
     r.frame();
     r.login();
-    r.advance(5.0);
+    r.advance(8.0);
     r.surface.calls.clear();
     r
 }
