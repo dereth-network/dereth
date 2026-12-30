@@ -11,6 +11,7 @@ local monsters = require("monsters")
 local craft = require("craft")
 local gear = require("gear")
 local feedback = require("feedback")
+local buffs = require("buffs")
 local fight = require("dereth.combat")
 
 local arms = {}
@@ -521,9 +522,17 @@ function arms.between_fights(now)
 			return true
 		end
 	end
+	return false
+end
+
+-- Step: between fights, after the buffs, the style's own weapon back in hand.
+function arms.own_again(now)
+	if not now.allowed or now.nearby then return false end
+	local own = gear.style() ~= "auto"
 	-- Something else in hand between fights (a caster a recall took up, say): back to the
 	-- style's own weapon before the next monster, not in the middle of it.
-	if own and domains.can("combat") and (state.rearm_check or 0) <= os.clock() then
+	if own and domains.can("combat")
+		and not (buffs.busy() and domains.can("buff")) and (state.rearm_check or 0) <= os.clock() then
 		state.rearm_check = os.clock() + HAND_AGAIN
 		local held = arms.wielded()
 		if not held or not gear.matches(held, gear.style()) then

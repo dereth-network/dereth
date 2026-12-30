@@ -525,6 +525,7 @@ local STEPS = {
 	rest.look_ahead,
 	healing.restore_idle,
 	buffing.keep_up,
+	arms.own_again,
 	healing.top_off,
 	upkeep.idle,
 	rest.idle,

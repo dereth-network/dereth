@@ -600,6 +600,11 @@ local last_look, last_answer = nil, nil
 -- spell failed TRIES times.
 local mana_wait = 0
 
+-- Whether a buff is in hand: cast and not yet seen to take, or to be cast again.
+function B.busy()
+	return B.step ~= nil and S.get("EnableBuffing") == true
+end
+
 function B.needed(idle)
 	if not S.get("EnableBuffing") or os.clock() < mana_wait then
 		return nil
