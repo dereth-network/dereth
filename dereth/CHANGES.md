@@ -54,6 +54,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - The headless client uses less memory, and less processor time while a character stands idle.
 - Fixed some dungeon rooms being lit differently depending on how you got there.
 - Fixed nearby snow and smoke missing when a lot of it is in view.
+- Fixed travel finding no way inside a few dungeons you walk into.
 
 ## 0.5.10 (2026-12-24)
 

@@ -3492,6 +3492,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.nav.rooms-of-a-dungeon-walked-into-are-on-the-land-its-way-in-opens-onto",
+        says: "A building's rooms, and those of a dungeon that goes on from it, are on the stretch \
+               of land their nearest doorway to it opens onto, whatever land lies over them: a \
+               journey between two rooms of such a dungeon is a walk.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-NAV-DUNGEON-LAND-DOOR"),
+        station: "dereth-client-runtime::lib::planning::land_region_tests::a_journey_inside_a_dungeon_walked_into_is_a_walk_whatever_land_lies_over_it",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "plugins.nav.routes-are-searched-a-polygon-of-the-navigation-mesh-at-a-time",
         says: "The client's planner makes a region's standing places into a navigation mesh: \
                convex polygons, each over places of one floor that a body walks straight \

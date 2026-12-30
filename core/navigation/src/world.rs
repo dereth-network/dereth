@@ -673,6 +673,29 @@ impl<S: NavSource> NavWorld<S> {
         self.joined(cell).map(|j| j == Joined::Outdoors)
     }
 
+    /// Where the building or the dungeon that interior cell `cell` is in opens onto the land: its
+    /// doorway the fewest rooms away. `None` where its rooms open only onto each other, or for a
+    /// cell the source cannot supply.
+    #[must_use]
+    pub fn way_out(&self, cell: CellId) -> Option<Position> {
+        let mut seen = BTreeSet::from([cell.0]);
+        let mut queue = VecDeque::from([cell.0]);
+        while let Some(id) = queue.pop_front() {
+            let g = self.source.env_cell(CellId(id))?;
+            if let Some(at) = crate::rooms::land_doorway(&g) {
+                let frame = dereth_primitives::Frame::new(at, dereth_primitives::Quat::IDENTITY);
+                return Some(Position::new(CellId(id), frame));
+            }
+            for p in &g.portals {
+                if p.other_cell_id & 0xFFFF_0000 == id & 0xFFFF_0000 && seen.insert(p.other_cell_id)
+                {
+                    queue.push_back(p.other_cell_id);
+                }
+            }
+        }
+        None
+    }
+
     /// Where a body standing at `p` can walk: the outdoors (land and the buildings it opens onto),
     /// or the part of a dungeon its cells join, which is not always the whole dungeon. `None` for
     /// a cell the source cannot supply.

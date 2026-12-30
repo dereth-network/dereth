@@ -18,7 +18,7 @@ use dereth_navigation::{
     Done, FallCost, HandBack, Journey, JourneyConfig, NavPath, NoPath, Obstacle, PortalEdge, Realm,
     Refusal, Task, Teleport,
 };
-use dereth_primitives::{CellId, ObjectId, Position};
+use dereth_primitives::{CellId, Frame, ObjectId, Position, Quat};
 use dereth_world_data::land_source::DatLandSource;
 
 use crate::travel::{blocks_round, middle, planner, Planner};
@@ -322,20 +322,21 @@ const BUILDING_CELLS: usize = 64;
 /// walk reaches, or in a dungeon, which only a portal does.
 #[derive(Default)]
 struct FarRealms {
-    known: std::collections::HashMap<u32, Realm>,
+    known: std::collections::HashMap<u32, (Realm, Option<Position>)>,
     buildings: std::collections::HashMap<u16, bool>,
     cells: dereth_world_data::env_cells::EnvCellLoader,
 }
 
 impl FarRealms {
     /// The realm of interior cell `cell`: the outdoors when its cells open onto the land within
-    /// [`BUILDING_CELLS`] of it, in a landblock with buildings; else its landblock's dungeon.
-    fn of(&mut self, store: &RetailDatStore, cell: CellId) -> Realm {
+    /// [`BUILDING_CELLS`] of it, in a landblock with buildings; else its landblock's dungeon. With
+    /// the outdoors, the doorway they open onto it with.
+    fn of(&mut self, store: &RetailDatStore, cell: CellId) -> (Realm, Option<Position>) {
         if let Some(r) = self.known.get(&cell.0) {
             return *r;
         }
         let block = u16::try_from(cell.0 >> 16).unwrap_or(0);
-        let dungeon = Realm::Dungeon(block);
+        let dungeon = (Realm::Dungeon(block), None);
         let has_buildings = *self.buildings.entry(block).or_insert_with(|| {
             crate::world_build::read_lbi(store, i32::from(block >> 8), i32::from(block & 0xFF))
                 .is_some_and(|l| !l.buildings.is_empty())
@@ -354,7 +355,10 @@ impl FarRealms {
             };
             for portal in &d.cell.portals {
                 if portal.other_cell_id == u32::MAX {
-                    found = Realm::Outdoors;
+                    let room = dereth_world_data::env_cells::physics_geometry(&d);
+                    let door = dereth_navigation::rooms::land_doorway(&room)
+                        .map(|at| Position::new(d.id, Frame::new(at, Quat::IDENTITY)));
+                    found = (Realm::Outdoors, door);
                     break 'flood;
                 }
                 let next = base | (portal.other_cell_id & 0xFFFF);
@@ -363,8 +367,9 @@ impl FarRealms {
                 }
             }
         }
-        // Every cell looked at is in the same realm, when the flood went through them all.
-        if found == Realm::Outdoors || seen.len() < BUILDING_CELLS {
+        // Every cell looked at is in the same dungeon, when the flood went through them all; the
+        // nearest doorway onto the land is this cell's own.
+        if found == dungeon && seen.len() < BUILDING_CELLS {
             for id in seen {
                 self.known.insert(id, found);
             }
@@ -649,13 +654,22 @@ impl Worker {
         if let Some(set) = self.nav.walk_set(p) {
             return Some(set);
         }
-        let r = self.nav.realm(p).or_else(|| {
-            (p.cell.0 & 0xFFFF >= 0x0100).then(|| self.far.borrow_mut().of(&self.store, p.cell))
-        });
-        match (r, self.lands.as_ref()) {
-            (Some(Realm::Outdoors), Some(l)) => {
-                Some(l.region_at(p).map_or(Realm::Outdoors, Realm::Land))
+        let interior = p.cell.0 & 0xFFFF >= 0x0100;
+        let (r, door) = match self.nav.realm(p) {
+            Some(Realm::Outdoors) if interior => (Some(Realm::Outdoors), self.nav.way_out(p.cell)),
+            None if interior => {
+                let (r, door) = self.far.borrow_mut().of(&self.store, p.cell);
+                (Some(r), door)
             }
+            r => (r, None),
+        };
+        match (r, self.lands.as_ref()) {
+            // A room is on the stretch of land its way out opens onto. The land over it says
+            // nothing: a dungeon walked into runs on under other stretches.
+            (Some(Realm::Outdoors), Some(l)) => Some(
+                l.region_at(door.as_ref().unwrap_or(p))
+                    .map_or(Realm::Outdoors, Realm::Land),
+            ),
             (r, _) => r,
         }
     }
@@ -1331,13 +1345,19 @@ mod far_realm_tests {
         let store = dereth_dat::testing::open_store_or_fail();
         let mut far = FarRealms::default();
         // The rooms Colier Mine's and the Dry Well's portals stand in.
-        assert_eq!(far.of(&store, CellId(0xAFC6_015C)), Realm::Outdoors);
-        assert_eq!(far.of(&store, CellId(0x9979_0102)), Realm::Outdoors);
+        assert_eq!(far.of(&store, CellId(0xAFC6_015C)).0, Realm::Outdoors);
+        assert_eq!(far.of(&store, CellId(0x9979_0102)).0, Realm::Outdoors);
         // Where they lead.
-        assert_eq!(far.of(&store, CellId(0x01AE_032C)), Realm::Dungeon(0x01AE));
-        assert_eq!(far.of(&store, CellId(0x015A_01AE)), Realm::Dungeon(0x015A));
+        assert_eq!(
+            far.of(&store, CellId(0x01AE_032C)).0,
+            Realm::Dungeon(0x01AE)
+        );
+        assert_eq!(
+            far.of(&store, CellId(0x015A_01AE)).0,
+            Realm::Dungeon(0x015A)
+        );
         // Asked again: the same, from what was kept.
-        assert_eq!(far.of(&store, CellId(0xAFC6_015C)), Realm::Outdoors);
+        assert_eq!(far.of(&store, CellId(0xAFC6_015C)).0, Realm::Outdoors);
     }
 }
 
@@ -1740,6 +1760,51 @@ mod land_region_tests {
             )
             }
             other => panic!("{other:?}"),
+        }
+    }
+
+    /// Behaviour: plugins.nav.rooms-of-a-dungeon-walked-into-are-on-the-land-its-way-in-opens-onto
+    /// The dungeon in 0x2E6C goes on from a building's stairs under land in several stretches no
+    /// walk joins. A journey between two of its rooms is a walk, whichever stretches lie over them.
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_journey_inside_a_dungeon_walked_into_is_a_walk_whatever_land_lies_over_it() {
+        let store = Arc::new(dereth_dat::testing::open_store_or_fail());
+        let region = dereth_world_data::landblock::load_region(&store).expect("the region");
+        let land = Arc::new(DatLandSource::new(Arc::clone(&store), &region).expect("the land"));
+        land.load_block_cells(dereth_primitives::LandblockId(0x2E6C));
+        let to = at(0x2E6C_02F1, -208.0, 136.0, -17.6);
+        for from in [
+            at(0x2E6C_016F, -205.6, 98.5, -35.6),
+            at(0x2E6C_02EF, -207.5, 151.9, -17.6),
+            at(0x2E6C_02EE, -208.5, 154.4, -18.9),
+        ] {
+            let mut planning = Planning::in_frame(&land, &store, None).expect("a planner");
+            planning.ask(Job::Journey {
+                id: 1,
+                from,
+                to: Goal::Place(to),
+                portals: Vec::new(),
+                refused: Vec::new(),
+                teleports: Vec::new(),
+                hand_backs: Vec::new(),
+                reach: None,
+                highest_drop: 0.0,
+                falls: None,
+            });
+            match planning.answers_waited().as_slice() {
+                [Answer::Journey {
+                    journey: Some((j, _)),
+                    ..
+                }] => assert!(
+                    matches!(j.legs.as_slice(), [dereth_navigation::Leg::Walk { .. }]),
+                    "{from:?}: {j:?}"
+                ),
+                other => panic!("{from:?}: {other:?}"),
+            }
         }
     }
 }
