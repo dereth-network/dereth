@@ -734,6 +734,109 @@ fn only_the_newest_three_backups_of_a_database_are_kept() {
     );
 }
 
+/// `file` with `suffix` after its name.
+fn beside(file: &std::path::Path, suffix: &str) -> std::path::PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
+/// A copy cut short is no backup: it doesn't count among the three kept, and is gone once a whole
+/// one is made, as is what an earlier release left under a backup's own name, known by the journal
+/// beside it. Files of other names stay.
+/// Behaviour: server.world.database-backed-up-before-a-schema-upgrade
+#[test]
+fn copies_cut_short_push_out_no_whole_backup_and_go_once_a_new_one_is_whole() {
+    let file = temp("cut-short");
+    earlier_store(&file.0);
+    let named = |ends: &[&str]| -> Vec<std::path::PathBuf> {
+        ends.iter().map(|e| beside(&file.0, e)).collect()
+    };
+    let whole = named(&[
+        ".backup-v0-v1-20240101T000000Z",
+        ".backup-v0-v2-20250101T000000Z",
+        ".backup-update-v0.1.0-v0.2.0-20250601T000000Z",
+    ]);
+    let cut_short = named(&[
+        ".backup-v0-v4-20250701T000000Z.partial",
+        ".backup-v0-v4-20250701T000000Z.partial-journal",
+        ".backup-v0-v4-20250801T000000Z",
+        ".backup-v0-v4-20250801T000000Z-journal",
+        ".backup-v0-v4-20250901T000000Z.2-journal",
+    ]);
+    let others = named(&[".partial", ".backup-notes.partial", ".backup-notes-journal"]);
+    for f in whole.iter().chain(&cut_short).chain(&others) {
+        std::fs::write(f, b"x").expect("writes");
+    }
+    assert_eq!(backups(&file.0), whole, "the whole ones only");
+
+    drop(SqliteStore::open(&file.0).expect("opens"));
+    let kept = backups(&file.0);
+    assert_eq!(kept.len(), KEEP_BACKUPS);
+    assert_eq!(kept[..2], whole[1..], "the two newest whole ones stay");
+    assert_eq!(holds(&kept[2]).2, vec![7], "and the new one");
+    let left: Vec<_> = cut_short.iter().filter(|f| f.exists()).collect();
+    assert!(left.is_empty(), "{left:?}");
+    for f in &others {
+        assert!(f.exists(), "{} is not a backup's", f.display());
+        std::fs::remove_file(f).expect("goes");
+    }
+}
+
+/// On a nearly full disk the next copy has room only once the unfinished one is gone: it goes
+/// first, even when the next copy fails. An earlier release's waits for a whole backup.
+/// Behaviour: server.update.database-backup-and-restore
+#[test]
+fn an_unfinished_copy_goes_before_the_next_one_is_written() {
+    let file = temp("room-first");
+    std::fs::write(&file.0, [b'x'; 4096]).expect("a file that is no database");
+    let unfinished = ["", "-journal"].map(|s| {
+        beside(
+            &file.0,
+            &format!(".backup-v0-v4-20250701T000000Z.partial{s}"),
+        )
+    });
+    let earlier =
+        ["", "-journal"].map(|s| beside(&file.0, &format!(".backup-v0-v4-20250601T000000Z{s}")));
+    for f in unfinished.iter().chain(&earlier) {
+        std::fs::write(f, b"x").expect("writes");
+    }
+    assert!(snapshot(&file.0, "update").is_err(), "cannot be copied");
+    assert!(unfinished.iter().all(|f| !f.exists()), "the room is free");
+    for f in &earlier {
+        assert!(f.exists(), "{}", f.display());
+        std::fs::remove_file(f).expect("goes");
+    }
+}
+
+/// A release that finds a newer one's database names the newest backup it can read, not one of a
+/// version in between that it would refuse too.
+/// Behaviour: server.world.database-backed-up-before-a-schema-upgrade
+#[test]
+fn a_refused_database_names_the_newest_backup_this_release_can_read() {
+    let file = temp("two-back");
+    drop(SqliteStore::open(&file.0).expect("opens"));
+    let (now, next) = (SCHEMA_VERSION, SCHEMA_VERSION + 1);
+    rusqlite::Connection::open(&file.0)
+        .expect("opens")
+        .pragma_update(None, "user_version", next + 1)
+        .expect("as a release two upgrades on keeps it");
+    let readable = beside(&file.0, &format!(".backup-v{now}-v{next}-20260101T000000Z"));
+    let newer = beside(
+        &file.0,
+        &format!(".backup-v{next}-v{}-20260201T000000Z", next + 1),
+    );
+    for f in [&readable, &newer] {
+        std::fs::write(f, b"x").expect("writes");
+    }
+    let e = SqliteStore::open(&file.0).expect_err("refused");
+    assert!(
+        e.0.contains(&readable.display().to_string()),
+        "names the one it can read: {e}"
+    );
+    assert!(!e.0.contains(&newer.display().to_string()), "{e}");
+}
+
 /// The backup before an update: a sibling of the file named for the update, whatever the file's
 /// schema, the newest three kept; putting it back removes what the file became, its write-ahead log
 /// with it; and a file that is not there has no backup.

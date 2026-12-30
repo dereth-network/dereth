@@ -8,13 +8,17 @@
 //! **The schema's versions.** The file records how many of the schema's migrations it has had
 //! (`PRAGMA user_version`; a file kept before versions reads 0). Opening it:
 //!
-//! 1. refuses a file a newer Yalain wrote (a version above this build's), touching nothing;
+//! 1. refuses a file a newer Yalain wrote (a version above this build's), touching nothing, and
+//!    names the newest backup it can read;
 //! 2. with a migration to run on a file that holds anything, first copies the file beside itself
 //!    with SQLite's online backup, as `<file>.backup-v<from>-v<to>-<UTC timestamp>`, as Empyrean
-//!    does; a copy that fails stops the open before anything is migrated (and leaves no partial
-//!    copy);
-//! 3. runs each migration in a transaction of its own, recording the new version in it;
-//! 4. keeps the newest [`KEEP_BACKUPS`] backups of the file and removes older ones.
+//!    does. The copy's name ends in `.partial` until it is whole; an unfinished one an earlier
+//!    start left goes first. A copy that fails stops the open before anything is migrated (and
+//!    leaves nothing behind);
+//! 3. runs every migration still to run, and records the new version, in one transaction: a server
+//!    stopped halfway leaves the version it found, so a backup always holds one a release wrote;
+//! 4. keeps the newest [`KEEP_BACKUPS`] backups of the file and removes older ones, with what
+//!    copies cut short left.
 //!
 //! The migrations so far:
 //!
@@ -30,7 +34,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{params, Connection, DatabaseName, OptionalExtension, Row};
+use rusqlite::{backup, ffi, params, Connection, ErrorCode, OptionalExtension, Row};
 
 use crate::{
     physique_bytes, physique_from, position_bytes, position_from, Account, Ban, Character, Listed,
@@ -194,6 +198,13 @@ pub const KEEP_BACKUPS: usize = 3;
 /// What follows a file's name in its backups' names.
 const BACKUP_MARKER: &str = ".backup-";
 
+/// What follows a backup's name while it is being written.
+const PARTIAL: &str = ".partial";
+
+/// What SQLite appends to a database's name for the journal of a transaction it hasn't finished.
+/// Earlier releases copied straight to the backup's name, so there it marks a copy cut short.
+const JOURNAL: &str = "-journal";
+
 const ACCOUNT_COLUMNS: &str =
     "id, name, secret, created_at, admin, banned_at, banned_until, banned_by, ban_reason, admin_groups";
 
@@ -273,7 +284,7 @@ impl SqliteStore {
     ///
     /// # Errors
     /// The file cannot be opened, a newer Yalain wrote it, its backup failed, or a migration
-    /// failed (that migration is rolled back).
+    /// failed (nothing is migrated then).
     pub fn open(path: &Path) -> StoreResult<Self> {
         let db = Connection::open(path).map_err(err)?;
         db.pragma_update(None, "foreign_keys", "ON").map_err(err)?;
@@ -308,17 +319,31 @@ fn version(db: &Connection) -> StoreResult<i64> {
 /// Bring the file to [`SCHEMA_VERSION`], as the module's documentation says. `file` is `None` for
 /// a database in memory, which is never backed up.
 fn upgrade(db: &Connection, file: Option<&Path>) -> StoreResult<()> {
+    upgrade_with(db, file, MIGRATIONS, copy)
+}
+
+/// [`upgrade`] by `migrations`, the backup written by `copy`.
+fn upgrade_with(
+    db: &Connection,
+    file: Option<&Path>,
+    migrations: &[Migration],
+    copy: impl FnOnce(&Connection, &Path) -> Result<(), String>,
+) -> StoreResult<()> {
     let from = version(db)?;
-    if from > SCHEMA_VERSION {
-        let newest = file.and_then(|f| backups(f).pop());
+    let to = i64::try_from(migrations.len()).unwrap_or(i64::MAX);
+    if from > to {
+        let readable = file.and_then(|f| readable_backup(f, to));
         return Err(StoreError(format!(
             "the database is at schema version {from}, newer than this Yalain's \
-             ({SCHEMA_VERSION}): a newer Yalain kept it; run that, or put back a backup kept \
+             ({to}): a newer Yalain kept it; run that, or put back a backup kept \
              before its upgrade{}",
-            newest.map_or(String::new(), |b| format!(" (the newest: {})", b.display()))
+            readable.map_or(String::new(), |b| format!(
+                " (the newest this one can read: {})",
+                b.display()
+            ))
         )));
     }
-    if from == SCHEMA_VERSION {
+    if from == to {
         return Ok(());
     }
     let holds_anything: i64 = db
@@ -329,45 +354,61 @@ fn upgrade(db: &Connection, file: Option<&Path>) -> StoreResult<()> {
         )
         .map_err(err)?;
     let backup = match file {
-        Some(file) if holds_anything > 0 => Some(back_up(db, file, from)?),
+        Some(file) if holds_anything > 0 => Some(back_up(db, file, (from, to), copy)?),
         _ => None,
     };
     let applied = usize::try_from(from).unwrap_or(0);
-    for (i, migrate) in MIGRATIONS.iter().enumerate().skip(applied) {
-        db.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
-        let to = i64::try_from(i + 1).unwrap_or(i64::MAX);
-        let done = migrate(db).and_then(|()| db.pragma_update(None, "user_version", to));
-        match done {
-            Ok(()) => db.execute_batch("COMMIT").map_err(err)?,
-            Err(e) => {
-                let _ = db.execute_batch("ROLLBACK");
-                return Err(err(e));
-            }
-        }
+    db.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
+    let done = migrations
+        .iter()
+        .skip(applied)
+        .try_for_each(|migrate| migrate(db))
+        .and_then(|()| db.pragma_update(None, "user_version", to))
+        .and_then(|()| db.execute_batch("COMMIT"));
+    if let Err(e) = done {
+        let _ = db.execute_batch("ROLLBACK");
+        return Err(err(e));
     }
     if let (Some(file), Some(_)) = (file, backup) {
-        let all = backups(file);
-        for old in &all[..all.len().saturating_sub(KEEP_BACKUPS)] {
-            let _ = std::fs::remove_file(old);
-        }
+        prune(file);
     }
     Ok(())
 }
 
-/// Copy the file beside itself with SQLite's online backup before migrating it from `from`; a
-/// copy that fails leaves nothing behind.
-fn back_up(db: &Connection, file: &Path, from: i64) -> StoreResult<PathBuf> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
-    let target = backup_path(
-        file,
-        &format!("v{from}-v{SCHEMA_VERSION}-{}", utc_stamp(now)),
+/// The newest backup of `file` a build at schema `version` can read: of those a schema upgrade
+/// made, which name the version they hold, the newest not above it; without one, the newest made
+/// before an update.
+fn readable_backup(file: &Path, version: i64) -> Option<PathBuf> {
+    let prefix = format!("{}{BACKUP_MARKER}v", file_name(file));
+    let held = |backup: &Path| -> Option<i64> {
+        let name = file_name(backup);
+        name.strip_prefix(&prefix)?.split('-').next()?.parse().ok()
+    };
+    let all = backups(file);
+    let newest =
+        |wanted: &dyn Fn(Option<i64>) -> bool| all.iter().rev().find(|b| wanted(held(b))).cloned();
+    newest(&|held| held.is_some_and(|v| v <= version)).or_else(|| newest(&|held| held.is_none()))
+}
+
+/// Copy the file beside itself with SQLite's online backup before migrating it from one version to
+/// another; a copy that fails leaves nothing behind.
+fn back_up(
+    db: &Connection,
+    file: &Path,
+    (from, to): (i64, i64),
+    copy: impl FnOnce(&Connection, &Path) -> Result<(), String>,
+) -> StoreResult<PathBuf> {
+    clear_partial(file);
+    let target = backup_path(file, &format!("v{from}-v{to}-{}", utc_stamp(now())));
+    tracing::info!(
+        "copying {} ({}) to {} before its schema is upgraded",
+        file.display(),
+        size_text(size(db).map_err(err)?),
+        target.display()
     );
-    db.backup(DatabaseName::Main, &target, None).map_err(|e| {
-        let _ = std::fs::remove_file(&target);
+    copy(db, &target).map_err(|e| {
         StoreError(format!(
-            "the backup before upgrading the schema from version {from} to {SCHEMA_VERSION} \
+            "the backup before upgrading the schema from version {from} to {to} \
              ({}) failed, so nothing was upgraded: {e}",
             target.display()
         ))
@@ -389,21 +430,89 @@ pub fn snapshot(file: &Path, label: &str) -> StoreResult<PathBuf> {
             file.display()
         )));
     }
+    clear_partial(file);
     let db = Connection::open(file).map_err(err)?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
-    let target = backup_path(file, &format!("{label}-{}", utc_stamp(now)));
-    db.backup(DatabaseName::Main, &target, None).map_err(|e| {
-        let _ = std::fs::remove_file(&target);
-        StoreError(format!("{}: {e}", target.display()))
-    })?;
+    let target = backup_path(file, &format!("{label}-{}", utc_stamp(now())));
+    copy(&db, &target).map_err(|e| StoreError(format!("{}: {e}", target.display())))?;
     drop(db);
-    let all = backups(file);
-    for old in &all[..all.len().saturating_sub(KEEP_BACKUPS)] {
-        let _ = std::fs::remove_file(old);
-    }
+    prune(file);
     Ok(target)
+}
+
+/// Seconds since 1970, by the machine's clock.
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+}
+
+/// How many bytes the database takes, and so a copy of it.
+fn size(db: &Connection) -> rusqlite::Result<u64> {
+    let pages: u64 = db.pragma_query_value(None, "page_count", |r| r.get(0))?;
+    let page: u64 = db.pragma_query_value(None, "page_size", |r| r.get(0))?;
+    Ok(pages * page)
+}
+
+/// `bytes` in whole MiB, or in KiB below one MiB, rounded up.
+fn size_text(bytes: u64) -> String {
+    const KIB: u64 = 1024;
+    const MIB: u64 = KIB * 1024;
+    if bytes < MIB {
+        format!("{} KiB", bytes.div_ceil(KIB))
+    } else {
+        format!("{} MiB", bytes.div_ceil(MIB))
+    }
+}
+
+/// Copy the database to `target` with SQLite's online backup, under a [`PARTIAL`] name until the
+/// copy is whole. Why it failed; it leaves nothing behind then.
+fn copy(db: &Connection, target: &Path) -> Result<(), String> {
+    copy_to(db, target, |_| Ok(()))
+}
+
+/// [`copy`], with `prepare` run on the new file's connection first.
+fn copy_to(
+    db: &Connection,
+    target: &Path,
+    prepare: impl FnOnce(&Connection) -> rusqlite::Result<()>,
+) -> Result<(), String> {
+    let partial = beside(target, PARTIAL);
+    let copied = (|| {
+        let mut to = Connection::open(&partial)?;
+        prepare(&to)?;
+        let copy = backup::Backup::new(db, &mut to)?;
+        match copy.step(-1)? {
+            backup::StepResult::Done => Ok(()),
+            _ => Err(rusqlite::Error::SqliteFailure(
+                ffi::Error::new(ffi::SQLITE_BUSY),
+                None,
+            )),
+        }
+    })()
+    .map_err(|e| copy_failure(&e, size(db).ok()))
+    .and_then(|()| std::fs::rename(&partial, target).map_err(|e| e.to_string()));
+    if copied.is_err() {
+        for file in [beside(&partial, JOURNAL), partial] {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+    copied
+}
+
+/// Why a copy of a database of `size` bytes failed. A copy that stops halfway leaves SQLite's
+/// message at "not an error", so there the code says it.
+fn copy_failure(e: &rusqlite::Error, size: Option<u64>) -> String {
+    match e {
+        rusqlite::Error::SqliteFailure(code, _) if code.code == ErrorCode::DiskFull => size
+            .map_or_else(
+                || "the disk is full".to_owned(),
+                |size| format!("the disk is full; the copy needs {}", size_text(size)),
+            ),
+        rusqlite::Error::SqliteFailure(code, Some(message)) if message == "not an error" => {
+            ffi::code_to_str(code.extended_code).to_owned()
+        }
+        e => e.to_string(),
+    }
 }
 
 /// Put the backup at `backup` back as the database file `file`: the file's `-wal` and `-shm`
@@ -432,11 +541,18 @@ fn backup_path(file: &Path, label: &str) -> PathBuf {
     let base = format!("{}{BACKUP_MARKER}{label}", file_name(file));
     let mut candidate = dir.join(&base);
     let mut n = 2;
-    while candidate.exists() {
+    while candidate.exists() || beside(&candidate, PARTIAL).exists() {
         candidate = dir.join(format!("{base}.{n}"));
         n += 1;
     }
     candidate
+}
+
+/// `file` with `suffix` after its name.
+fn beside(file: &Path, suffix: &str) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
 }
 
 fn file_name(file: &Path) -> String {
@@ -445,40 +561,90 @@ fn file_name(file: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// The backups of `file` beside it, oldest first: by their timestamp, then their same-second
-/// number.
-#[must_use]
-pub fn backups(file: &Path) -> Vec<PathBuf> {
+/// The files beside `file`, with their names.
+fn files_beside(file: &Path) -> Vec<(String, PathBuf)> {
     let dir = file.parent().unwrap_or_else(|| Path::new(""));
-    let prefix = format!("{}{BACKUP_MARKER}", file_name(file));
     let read = if dir.as_os_str().is_empty() {
         std::fs::read_dir(".")
     } else {
         std::fs::read_dir(dir)
     };
-    let Ok(entries) = read else {
-        return Vec::new();
-    };
-    let mut found: Vec<((String, u32), PathBuf)> = entries
+    read.into_iter()
+        .flatten()
         .filter_map(Result::ok)
-        .filter_map(|e| {
+        .map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            let rest = name.strip_prefix(&prefix)?;
-            let last = rest.rsplit('-').next()?;
-            let (stamp, n) = match last.split_once('.') {
-                Some((s, n)) => (s, n.parse().ok()?),
-                None => (last, 1),
-            };
-            let ok = stamp.len() == 16
-                && stamp.as_bytes()[8] == b'T'
-                && stamp.ends_with('Z')
-                && stamp[..8].bytes().all(|b| b.is_ascii_digit())
-                && stamp[9..15].bytes().all(|b| b.is_ascii_digit());
-            ok.then(|| ((stamp.to_owned(), n), dir.join(&name)))
+            let path = dir.join(&name);
+            (name, path)
         })
+        .collect()
+}
+
+/// What sorts the backups of the file called `file`: the timestamp in `backup`'s name, then its
+/// same-second number. `None` when the name is not a backup's of it.
+fn age(file: &str, backup: &str) -> Option<(String, u32)> {
+    let rest = backup.strip_prefix(file)?.strip_prefix(BACKUP_MARKER)?;
+    let last = rest.rsplit('-').next()?;
+    let (stamp, n) = match last.split_once('.') {
+        Some((s, n)) => (s, n.parse().ok()?),
+        None => (last, 1),
+    };
+    let ok = stamp.len() == 16
+        && stamp.as_bytes()[8] == b'T'
+        && stamp.ends_with('Z')
+        && stamp[..8].bytes().all(|b| b.is_ascii_digit())
+        && stamp[9..15].bytes().all(|b| b.is_ascii_digit());
+    ok.then(|| (stamp.to_owned(), n))
+}
+
+/// The backups of `file` beside it, oldest first: by their timestamp, then their same-second
+/// number. A copy cut short is not one.
+#[must_use]
+pub fn backups(file: &Path) -> Vec<PathBuf> {
+    let name = file_name(file);
+    let mut found: Vec<((String, u32), PathBuf)> = files_beside(file)
+        .into_iter()
+        .filter_map(|(n, path)| age(&name, &n).map(|age| (age, path)))
+        .filter(|(_, path)| !beside(path, JOURNAL).exists())
         .collect();
     found.sort();
     found.into_iter().map(|(_, p)| p).collect()
+}
+
+/// Remove all but the newest [`KEEP_BACKUPS`] backups of `file`, and what copies cut short left,
+/// once there is a whole backup.
+fn prune(file: &Path) {
+    let all = backups(file);
+    if all.is_empty() {
+        return;
+    }
+    let name = file_name(file);
+    clear_partial(file);
+    for (n, journal) in files_beside(file) {
+        // The copy goes first: without its journal it would pass for a whole one.
+        let copy = n.strip_suffix(JOURNAL).filter(|n| age(&name, n).is_some());
+        if let Some(copy) = copy.map(|n| journal.with_file_name(n)) {
+            let gone = !copy.exists() || std::fs::remove_file(&copy).is_ok();
+            if gone {
+                let _ = std::fs::remove_file(&journal);
+            }
+        }
+    }
+    for old in &all[..all.len().saturating_sub(KEEP_BACKUPS)] {
+        let _ = std::fs::remove_file(old);
+    }
+}
+
+/// Remove the unfinished copies of `file` that are named as such, with their journals.
+fn clear_partial(file: &Path) {
+    let name = file_name(file);
+    for (n, path) in files_beside(file) {
+        let copy = n.strip_suffix(JOURNAL).unwrap_or(&n);
+        let backup = copy.strip_suffix(PARTIAL);
+        if backup.is_some_and(|b| age(&name, b).is_some()) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// Seconds since 1970 as a UTC timestamp to the second: `YYYYMMDDTHHMMSSZ`.
@@ -1076,5 +1242,117 @@ impl Store for SqliteStore {
             )
             .map(|_| ())
             .map_err(err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file of its own, with everything beside it, removed when dropped.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("yalain-upgrade-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("stopped")).expect("folder");
+            Self(dir)
+        }
+
+        fn file(&self) -> PathBuf {
+            self.0.join("yalain.sqlite")
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn heroes(db: &Connection) -> rusqlite::Result<()> {
+        db.execute_batch("CREATE TABLE hero (name TEXT, level INTEGER)")
+    }
+
+    fn levels(db: &Connection) -> rusqlite::Result<()> {
+        db.execute_batch("UPDATE hero SET level = level + 1")
+    }
+
+    /// What a hard stop leaves on the disk while this migration runs: the files as they are now.
+    fn stop_here(db: &Connection) -> rusqlite::Result<()> {
+        let file = PathBuf::from(db.path().expect("a file"));
+        let stopped = file.with_file_name("stopped");
+        for name in ["yalain.sqlite", "yalain.sqlite-wal"] {
+            std::fs::copy(file.with_file_name(name), stopped.join(name)).expect("copies");
+        }
+        Ok(())
+    }
+
+    fn open(file: &Path) -> Connection {
+        let db = Connection::open(file).expect("opens");
+        db.pragma_update(None, "journal_mode", "WAL").expect("wal");
+        db
+    }
+
+    /// A server stopped hard between two migrations leaves the version it found; the next start
+    /// backs that one up and upgrades it, nothing lost or done twice.
+    /// Behaviour: server.world.database-backed-up-before-a-schema-upgrade
+    #[test]
+    fn a_hard_stop_between_two_migrations_leaves_the_version_the_upgrade_found() {
+        let dir = Folder::new("stop");
+        let db = open(&dir.file());
+        upgrade_with(&db, Some(&dir.file()), &[heroes], copy).expect("version 1");
+        db.execute("INSERT INTO hero VALUES ('Arwic', 1)", [])
+            .expect("a hero");
+        let all: &[Migration] = &[heroes, levels, stop_here];
+        upgrade_with(&db, Some(&dir.file()), all, copy).expect("version 3");
+
+        let stopped = dir.0.join("stopped").join("yalain.sqlite");
+        let db = open(&stopped);
+        assert_eq!(version(&db), Ok(1), "no version in between");
+        upgrade_with(&db, Some(&stopped), &[heroes, levels, levels], copy).expect("starts again");
+        let level: i64 = db
+            .query_row("SELECT level FROM hero", [], |r| r.get(0))
+            .expect("one hero");
+        assert_eq!((version(&db), level), (Ok(3), 3));
+        let kept = backups(&stopped);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(version(&open(&kept[0])), Ok(1));
+    }
+
+    /// A disk too full for the backup is named, with the room the copy needs; nothing is upgraded,
+    /// and nothing of the copy or of an unfinished one before it stays.
+    /// Behaviour: server.world.database-backed-up-before-a-schema-upgrade
+    #[test]
+    fn a_full_disk_is_named_with_the_room_the_copy_needs_and_nothing_is_upgraded() {
+        let dir = Folder::new("full");
+        let file = dir.file();
+        let db = open(&file);
+        upgrade_with(&db, Some(&file), &[heroes], copy).expect("version 1");
+        db.execute("INSERT INTO hero VALUES (?1, 1)", ["x".repeat(2 << 20)])
+            .expect("two MiB");
+        for end in [PARTIAL, ".partial-journal"] {
+            let unfinished = beside(&file, &format!(".backup-v1-v2-20260101T000000Z{end}"));
+            std::fs::write(unfinished, b"x").expect("writes");
+        }
+        // SQLite answers a write past the cap as it answers one the disk has no room for.
+        let e = upgrade_with(&db, Some(&file), &[heroes, levels], |db, target| {
+            copy_to(db, target, |to| to.pragma_update(None, "max_page_count", 8))
+        })
+        .expect_err("no room");
+        assert!(
+            e.0.contains("nothing was upgraded: the disk is full; the copy needs 3 MiB"),
+            "{e}"
+        );
+        assert_eq!(version(&db), Ok(1));
+        let left: Vec<_> = files_beside(&file)
+            .into_iter()
+            .filter(|(n, _)| n.contains(BACKUP_MARKER))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+        upgrade_with(&db, Some(&file), &[heroes, levels], copy).expect("room again");
+        assert_eq!(version(&db), Ok(2));
     }
 }

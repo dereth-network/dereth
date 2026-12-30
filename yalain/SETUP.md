@@ -375,14 +375,16 @@ Everything that changes as people play is in `yalain.sqlite` (or your `--data` f
   Copying the files while the server runs can give a copy that does not open.
 
 **Automatic backups.** When a new release of the server changes the database's layout, it first
-copies the file beside itself, as `yalain.sqlite.backup-v<from>-v<to>-<UTC time>`, and logs it. If
-the copy fails (a full disk, no permission to write the folder), nothing is changed and the server
-stops with the reason. Only the newest three of these copies are kept. The first start of this
+copies the file beside itself, as `yalain.sqlite.backup-v<from>-v<to>-<UTC time>`. The copy needs as
+much free disk as the file is large; the log says how much before it starts. If it fails (a full
+disk, no permission to write the folder), nothing is changed and the server stops with the reason.
+Until it is whole its name ends in `.partial`, and one a crash cut short is removed before the next
+copy starts. Only the newest three of these copies are kept. The first start of this
 release makes one (`...backup-v0-v1-...`) of a database an earlier Yalain kept.
 
 To go back to a copy, stop the server, delete `yalain.sqlite-wal` and `yalain.sqlite-shm`, and copy
 the backup over `yalain.sqlite`. Play since the copy is lost. A database a newer release has
-upgraded is refused by an older one, which names the versions.
+upgraded is refused by an older one, which names the versions and the newest copy it can read.
 
 ### 3.6 The configuration file
 

@@ -22343,8 +22343,10 @@ pub static ROWS: &[Behaviour] = &[
         id: "server.world.database-backed-up-before-a-schema-upgrade",
         says: "Before its schema is upgraded, a database file that holds anything is copied \
                beside itself as it was, named for the versions and the time, and the newest \
-               three copies are kept, as Empyrean backs up before a migration; a file a newer \
-               Yalain kept is refused and left as it was.",
+               three whole copies are kept, as Empyrean backs up before a migration; an upgrade \
+               stopped halfway leaves the version it found; a full disk is named; a file a newer \
+               Yalain kept is refused and left as it was, naming the newest copy this one can \
+               read.",
         since: TOOLING,
         evidence: Evidence::Private("AC2-EVID-SRV-STORE-BACKUPS"),
         station: "yalain-store::cpu::persistence::a_database_is_backed_up_as_it_was_before_its_schema_is_upgraded",
