@@ -1396,7 +1396,7 @@ impl<S: Shell> App<S> {
     }
 
     /// A patch whose `0xF7EA` has waited [`crate::bulk_patch::PATCH_START_WAIT`] by
-    /// [`App::patch_clock`] for the rest of a manifest sent in parts, with no part coming in, sends
+    /// [`App::patch_clock`] for the manifest or the rest of its parts, with none coming in, sends
     /// it: the parts that came are dropped, and the world is patched without the manifest's checks
     /// and deletions, as a stream declined for want of the manifest is. A minute is the stream's
     /// own wait, and the parts were sent ahead of the patch's start.

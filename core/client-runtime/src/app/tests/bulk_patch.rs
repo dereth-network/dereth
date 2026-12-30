@@ -761,13 +761,20 @@ fn a_stream_that_carries_the_manifest_completes_the_patch_wherever_it_breaks() {
             Vec::new()
         };
         assert_eq!(named, want, "{case}: what is pending");
-        // The server answers the decline the old way, and the patch completes.
-        let mut rest: Vec<Vec<u8>> = Vec::new();
-        if lacks {
-            rest.push(blob(&manifest));
-        }
-        rest.extend(records[brought..].iter().map(blob));
+        // The server answers the decline the old way. The records are short and overtake the
+        // manifest, whose parts are not the stream's: the patch ends once it is in.
+        let rest: Vec<Vec<u8>> = records[brought..].iter().map(blob).collect();
         frame(&mut app, &mut state, &rest);
+        if lacks {
+            assert!(
+                !sent(&mut app)
+                    .iter()
+                    .any(|b| opcode(b) == DddEndDdd::OPCODE.0),
+                "{case}: the 0xF7EA waits for the manifest"
+            );
+            let parts: Vec<Vec<u8>> = cut(&manifest, 2).iter().map(blob).collect();
+            frame(&mut app, &mut state, &parts);
+        }
         ends_with(&mut app, &mut state, &records);
     }
 }

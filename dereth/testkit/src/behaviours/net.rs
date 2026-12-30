@@ -570,9 +570,10 @@ pub static ROWS: &[Behaviour] = &[
     },
     behaviour! {
         id: "net.dat-patch.a-patch-waits-a-minute-at-most-for-a-manifests-missing-parts",
-        says: "The client's end of a patch waits for the rest of a world's overlay manifest sent \
-               in parts a minute at most from the last part that came; then the parts held are \
-               dropped, the end goes once, and the patch ends without the manifest's deletions.",
+        says: "The client's end of a patch waits for a world's overlay manifest that is still to \
+               come, or for the rest of one sent in parts, a minute at most from the last part \
+               that came; then the parts held are dropped, the end goes once, and the patch ends \
+               without the manifest's checks and deletions.",
         since: THIS_CLIENT,
         divergence: "CD-031",
         evidence: Evidence::Private("AC-EVID-MANIFEST-PARTS-STALL"),

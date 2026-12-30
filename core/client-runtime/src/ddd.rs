@@ -560,12 +560,16 @@ pub struct DddPatcher {
     unchecked: Vec<(DatTarget, u32)>,
     /// Whether the manifest has arrived.
     manifest_seen: bool,
+    /// The world has named itself without its files since the server's question: its manifest is
+    /// still to come with the patch.
+    manifest_due: bool,
     /// The parts of a manifest sent in parts that have arrived, by index, until all of them have.
     manifest_parts: BTreeMap<u32, DddOverlayManifest>,
     /// The parts of each record sent in parts that have arrived, by the record's file and id,
     /// until all of its parts have.
     record_parts: BTreeMap<(u32, u32, u32), RecordParts>,
-    /// Nothing is pending, and the `0xF7EA` waits for the rest of a manifest sent in parts.
+    /// Nothing is pending, and the `0xF7EA` waits for the manifest: one that is due, or the rest
+    /// of one sent in parts.
     end_held: bool,
     /// When, by the caller's clock, the `0xF7EA` was first seen waiting since the last part came
     /// in ([`Self::end_if_parts_stall`]).
@@ -756,6 +760,7 @@ impl DddPatcher {
             created: BTreeSet::new(),
             unchecked: Vec::new(),
             manifest_seen: false,
+            manifest_due: false,
             manifest_parts: BTreeMap::new(),
             record_parts: BTreeMap::new(),
             end_held: false,
@@ -918,12 +923,12 @@ impl DddPatcher {
     /// count past [`MOST_MANIFEST_PARTS`], is noted and dropped; one of another count than the
     /// parts held starts a manifest of its own.
     ///
-    /// The patch's `0xF7EA` waits while a manifest's parts are partly in; the caller sends it when
-    /// the answer says so.
+    /// The patch's `0xF7EA` waits while a manifest is due or its parts are partly in; the caller
+    /// sends it when the answer says so.
     pub fn on_manifest_part(&mut self, m: &DddOverlayManifest) -> DddAction {
         self.take_manifest_part(m);
         let mut action = DddAction::default();
-        if self.end_held && self.manifest_parts.is_empty() {
+        if self.end_held && !self.awaits_manifest() {
             self.end_held = false;
             self.phase = DddPhase::EndSent;
             action.send_end = true;
@@ -931,15 +936,20 @@ impl DddPatcher {
         action
     }
 
-    /// Whether nothing is pending and the patch's `0xF7EA` waits for the rest of a manifest sent
-    /// in parts.
+    /// Whether a manifest is due, or partly in.
+    fn awaits_manifest(&self) -> bool {
+        self.manifest_due || !self.manifest_parts.is_empty()
+    }
+
+    /// Whether nothing is pending and the patch's `0xF7EA` waits for the manifest: one that is
+    /// due, or the rest of one sent in parts.
     #[must_use]
     pub fn end_held(&self) -> bool {
         self.end_held
     }
 
-    /// The patch's `0xF7EA`, when it has waited `wait` by the caller's clock (`now`) for the rest
-    /// of a manifest sent in parts with no part coming in: the parts held are dropped, and the
+    /// The patch's `0xF7EA`, when it has waited `wait` by the caller's clock (`now`) for the
+    /// manifest or the rest of its parts with none coming in: the parts held are dropped, and the
     /// patch ends with its records as they came, without the checks and deletions the manifest
     /// names, as a stream declined for want of it does. Each part that comes in starts the wait
     /// again; until the end is first seen waiting here, it has not begun.
@@ -963,15 +973,23 @@ impl DddPatcher {
             .next()
             .and_then(|p| p.part)
             .map_or(0, |p| p.count);
+        let came = if count == 0 {
+            "nothing of the manifest came".to_owned()
+        } else {
+            format!(
+                "{} of the manifest's {count} part(s) came, and no more",
+                self.manifest_parts.len()
+            )
+        };
         let line = format!(
-            "0xF7EC {} of the manifest's {count} part(s) came, and no more in {:.0} s: they are \
-             dropped, and the patch ends without the checks and deletions the manifest names",
-            self.manifest_parts.len(),
+            "0xF7EC {came} in {:.0} s: the patch ends without the checks and deletions the \
+             manifest names",
             waited.as_secs_f64()
         );
         tracing::warn!("DDD {line}");
         self.notices.push(line);
         self.manifest_parts.clear();
+        self.manifest_due = false;
         self.end_held = false;
         self.end_held_since = None;
         self.phase = DddPhase::EndSent;
@@ -1123,6 +1141,7 @@ impl DddPatcher {
         let name_alone = !keeps_none && m.files.is_empty();
         if !name_alone {
             self.manifest_seen = true;
+            self.manifest_due = false;
         }
         if self.target.is_none() {
             if keeps_none {
@@ -1211,6 +1230,7 @@ impl DddPatcher {
         }
         target.world_key.clone_from(&m.world_key);
         if name_alone {
+            self.manifest_due = !self.manifest_seen;
             return;
         }
         let mut mismatch = None;
@@ -1511,6 +1531,7 @@ impl DddPatcher {
         self.asked_again = false;
         // Each exchange's manifest is its own, and so are its revisions and its records' parts.
         self.manifest_seen = false;
+        self.manifest_due = false;
         self.manifest_parts.clear();
         self.parts_came = false;
         self.record_parts.clear();
@@ -1787,8 +1808,11 @@ impl DddPatcher {
         // writer still holding the handle is the kind of thing that works on this platform and
         // not on the next one.
         self.writers.clear();
+        // With the files closed, a manifest still to come has nothing left to hold them to.
+        self.unchecked.clear();
         self.expected.clear();
         self.manifest_tombstones.clear();
+        self.manifest_due = false;
         self.end_held = false;
         self.end_held_since = None;
         self.phase = DddPhase::RunTime;
@@ -1941,16 +1965,12 @@ impl DddPatcher {
         })
     }
 
-    /// Whether the patch's `0xF7EA` goes now that nothing is pending: not while a manifest sent in
-    /// parts is partly in, since the deletions it names are part of the patch. It goes when the
-    /// last part does ([`Self::on_manifest_part`]).
+    /// Whether the patch's `0xF7EA` goes now that nothing is pending: not while the manifest is
+    /// due, or partly in, since its checks and the deletions it names are part of the patch. It
+    /// goes when the manifest is in ([`Self::on_manifest_part`]).
     fn end_now(&mut self) -> bool {
-        if self.manifest_parts.is_empty() {
-            true
-        } else {
-            self.end_held = true;
-            false
-        }
+        self.end_held = self.awaits_manifest();
+        !self.end_held
     }
 
     /// Write the deletions the manifest names in the revision at `index` that the revision's own
@@ -4244,6 +4264,136 @@ mod tests {
             );
         }
         drop(scratch);
+    }
+
+    /// Behaviour: net.dat-patch.a-patch-waits-a-minute-at-most-for-a-manifests-missing-parts
+    /// A world that named itself without its files has its manifest still to come with the patch:
+    /// the `0xF7EA` waits for it though every record is in and no part of it has come, and goes
+    /// with the last part, the records held to it. One that never comes ends the patch after a
+    /// minute; coming later still, it is taken, not refused for the records of a patch that has
+    /// ended. Nothing waits for a world that asked again after its name, nor for one with nothing
+    /// to patch.
+    #[test]
+    fn a_patch_waits_for_the_manifest_of_a_world_that_named_itself_ahead_of_it() {
+        use dereth_protocol::admin::{ManifestPart, OverlayFileManifest, PatchRevision};
+        use std::time::Duration;
+        const MINUTE: Duration = Duration::from_secs(60);
+        let scratch =
+            dereth_dat::testing::ScratchDir::new("ddd-due-manifest").expect("scratch directory");
+        let (old, new) = (0x2100_0001, 0x2100_0002);
+        let base = language_file(&scratch.path().join("base"), [old], 1);
+        let data = vec![7u8; 24];
+        let manifest = |sha256| DddOverlayManifest {
+            world_key: "a world".into(),
+            files: vec![OverlayFileManifest {
+                dat_file_type: 1,
+                dat_file_id: 3,
+                base_name: "client_local_English.dat".into(),
+                base_fingerprint: dereth_dat::overlay::fingerprint(&base),
+                base_records: None,
+                base_iterations: 1,
+                exact_iterations: false,
+                revisions: vec![2],
+                records: vec![dereth_protocol::admin::OverlayRecord {
+                    id: new,
+                    iteration: 2,
+                    size: 24,
+                    sha256,
+                }],
+                tombstones: Vec::new(),
+            }],
+            ..DddOverlayManifest::default()
+        };
+        let whole = manifest(dereth_dat::overlay::record_hash(&data));
+        let name = DddOverlayManifest {
+            files: Vec::new(),
+            ..whole.clone()
+        };
+        let part = |m: &DddOverlayManifest, index| DddOverlayManifest {
+            files: if index == 0 {
+                m.files.clone()
+            } else {
+                Vec::new()
+            },
+            part: Some(ManifestPart { index, count: 2 }),
+            ..m.clone()
+        };
+        let begin = |ids: &[u32]| DddBeginDdd {
+            data_expected: 0,
+            revisions: vec![PatchRevision {
+                dat_file_type: 1,
+                dat_file_id: 3,
+                iteration: 2,
+                ids_to_download: ids.to_vec(),
+                ids_to_purge: Vec::new(),
+            }],
+        };
+        let mut record = language_record(new, 1, data.clone());
+        record.iteration = 2;
+        let patcher = |tag: &str| {
+            let overlay = OverlayDir::new(&scratch.path().join(tag)).expect("an overlay folder");
+            let mut p = DddPatcher::new(Some(OverlayTarget::with_bases(
+                overlay,
+                [(DatTarget::Local, base.clone())],
+                "a world",
+            )));
+            p.on_interrogation();
+            p
+        };
+        // Named, patched, and every record in ahead of the manifest.
+        let waiting = |tag: &str| {
+            let mut p = patcher(tag);
+            assert!(!p.on_manifest_part(&name).send_end, "{tag}");
+            assert!(
+                !p.end_held(),
+                "{tag}: nothing waits before the patch starts"
+            );
+            assert!(!p.on_begin(&begin(&[new])).1.send_end, "{tag}");
+            assert!(!p.on_data(&record).1.send_end, "{tag}: the 0xF7EA waits");
+            assert!(p.end_held(), "{tag}");
+            assert_eq!(p.pending(), 0, "{tag}");
+            p
+        };
+
+        let mut p = waiting("in-parts");
+        assert!(!p.on_manifest_part(&part(&whole, 1)).send_end, "one of two");
+        assert!(p.on_manifest_part(&part(&whole, 0)).send_end, "both are in");
+        assert!(p.manifest_seen());
+        assert_eq!(p.on_end().applied, 1);
+        assert_eq!(p.refused(), None, "{:?}", p.notices());
+
+        let mut p = waiting("another-record");
+        p.on_manifest_part(&manifest([9; 32]));
+        assert_eq!(p.refusal(), Some(&Refusal::BadRecord), "it is held to it");
+
+        let mut p = waiting("never");
+        let at = Duration::from_secs;
+        assert!(!p.end_if_parts_stall(at(5), MINUTE).send_end);
+        assert!(!p.end_if_parts_stall(at(64), MINUTE).send_end);
+        assert!(p.end_if_parts_stall(at(65), MINUTE).send_end, "a minute");
+        assert!(!p.end_if_parts_stall(at(200), MINUTE).send_end, "once");
+        p.on_end();
+        assert!(!p.on_manifest_part(&whole).send_end, "late");
+        assert!(p.manifest_seen());
+        assert_eq!(p.refused(), None, "{:?}", p.notices());
+
+        // The world asks again after its name, and then sends its patch with no manifest.
+        let mut p = patcher("asked-again");
+        p.on_manifest_part(&name);
+        p.on_interrogation();
+        assert!(!p.on_begin(&begin(&[new])).1.send_end);
+        assert!(p.on_data(&record).1.send_end, "nothing is waited for");
+        assert!(!p.end_held());
+
+        // It has nothing to patch: its own `0xF7EA` is the end.
+        let mut p = patcher("nothing-to-patch");
+        p.on_manifest_part(&name);
+        assert!(!p.end_held());
+        p.on_end();
+        assert!(!p.end_held());
+        assert_eq!(p.phase(), DddPhase::RunTime);
+        assert!(!p.end_if_parts_stall(at(100), MINUTE).send_end);
+        assert_eq!(p.refused(), None, "{:?}", p.notices());
     }
 
     /// Behaviour: net.dat-patch.a-patch-waits-a-minute-at-most-for-a-manifests-missing-parts
