@@ -58,4 +58,4 @@ notes = "The shard database migrates to version 3: each character records how fa
 [[release]]
 version = "0.7.0"
 upgrades_from = "0.6.3"
-notes = "The shard database migrates to version 4 to record one-time trophy drops. Existing world packs still work. A server set to server.update = \"patch\" requires a manual update or the \"minor\" setting. To go back to an older release, restore the backup taken before this migration."
+notes = "The shard database migrates to version 5 to record one-time trophy drops, quests counted for the whole server and events a world remembers. The server backs it up first, which needs as much free disk space as the database takes. Existing world packs still work. A server set to server.update = \"patch\" requires a manual update or the \"minor\" setting. To go back to an older release, restore the backup taken before this migration."
