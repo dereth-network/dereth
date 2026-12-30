@@ -588,3 +588,23 @@ fn a_status_line_is_shown_at_the_top_of_the_screen_and_another_line_is_not() {
     h.frame(&state);
     assert_eq!(h.ui.hud.notices(), ["not here"]);
 }
+
+#[test]
+fn a_reply_typed_asks_the_game_to_fill_in_who_it_goes_to() {
+    let mut state = in_world();
+    state.chat_draft.clear();
+    let mut h = Harness::new(Default::default());
+    h.frame(&state);
+    open_line(&mut h);
+    h.frame(&state);
+    h.input.chars = "/r ".chars().collect();
+    let typed = h.frame(&state);
+    assert_eq!(
+        typed.requests,
+        [UiRequest::ChatEntry {
+            window: MAIN,
+            text: "/r ".into(),
+            action: EntryAction::ExpandAlias,
+        }]
+    );
+}

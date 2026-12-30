@@ -28,6 +28,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Horizon: the packs inside a chest are now shown and can be opened.
 - Horizon: a chest with more items than its window fits now scrolls.
 - Horizon: its labels now use American spelling throughout.
+- Horizon: typing /r now fills in the name of who you are replying to.
 - Horizon: the character list no longer draws the level over a long name.
 - Horizon: the map says when it is still being drawn, instead of showing only sea.
 - Horizon: the world map is sharper, with smooth coasts, roads and buildings.
