@@ -10,8 +10,8 @@ release.
   the baselines. A released migration is never edited, reordered or removed: a database somewhere
   has recorded it as applied.
 - **A change is a new migration.** Append `shard_v00N.sql` to `SHARD_MIGRATIONS` (or
-  `auth_v00N.sql` to `AUTH_MIGRATIONS`). Each runs in its own transaction with its version
-  recorded in the same transaction, so a crash leaves the file at the previous version.
+  `auth_v00N.sql` to `AUTH_MIGRATIONS`). All that are pending run in one transaction, which
+  records the version too, so a crash leaves the file at the version it was found at.
 - **Data changes are migrations too**, and must leave an operator's own values alone: guard each
   update by the old value.
 - **A migration makes a minor release.** A patch release never migrates; the release packaging
@@ -24,10 +24,13 @@ release.
   them (`upgrade::restore`) when the new release fails its health check.
 - **The server backs up before it migrates.** With a migration pending on an existing schema it
   first copies the file beside itself, as `<file>.backup-<schema>-v<from>-v<to>-<UTC timestamp>`,
-  with SQLite's online backup; a failed backup stops the open, and nothing is migrated. The newest
-  three backups of each file are kept (`empyrean_common::backups::KEEP_BACKUPS`).
+  with SQLite's online backup; a failed backup stops the open, and nothing is migrated. The copy is
+  named `….partial` until it is whole. The newest three whole backups of each file are kept
+  (`empyrean_common::backups::KEEP_BACKUPS`), and what a copy cut short left goes before
+  the next one is written.
 - **An older build refuses a newer file.** A database whose version is above the migrations the
-  build knows is not opened; the message names both versions and the newest backup.
+  build knows is not opened; the message names both versions and the newest backup it can
+  read.
 
 ## Every release adds its fixture
 

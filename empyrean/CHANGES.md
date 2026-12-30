@@ -46,6 +46,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed crafts and gems being refused until you logged in again after a question timed out behind another.
 - New setting `first_on_server_per_character`: each character can do what only a server's first could.
 - Fixed logins that never finished on a bad connection to a world with a very long record list.
+- The log now says how large the backup before a database upgrade is, and when the disk is too full for it.
 
 ## 0.6.3 (2026-12-24)
 

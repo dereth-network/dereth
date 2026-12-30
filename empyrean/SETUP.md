@@ -708,16 +708,18 @@ Use the corresponding pack for that layer and follow the same backup and switch 
 
 Stop the server, back up (6.3), replace `empyrean-server` and `empyrean-import`, and start.
 Database schema changes are applied automatically: each time the server opens `shard.db` and
-`auth.db`, it applies any migrations the files have not had yet, each in its own transaction.
+`auth.db`, it applies any migrations the files have not had yet, all of a file's in one transaction.
 There is no separate upgrade step.
 
 - **Automatic backups.** Before it migrates a file, the server copies it beside itself with
   SQLite's online backup, as `shard.db.backup-shard-v<from>-v<to>-<UTC timestamp>` (and
-  `auth.db.backup-auth-v…`). If the copy fails (a full disk, no write permission), nothing is
-  migrated and the server stops with the reason. Only the newest three backups of each file are
+  `auth.db.backup-auth-v…`). The copy needs as much free disk as the file is large; the log says
+  how much before it starts. If it fails (a full disk, no write permission), nothing is migrated
+  and the server stops with the reason. Until it is whole its name ends in `.partial`, and one a
+  crash cut short is removed before the next copy starts. Only the newest three backups of each file are
   kept. Nothing is copied when there is nothing to migrate.
 - **Going back.** An older server refuses a database a newer release has upgraded, naming both
-  schema versions and the newest backup. To go back, run the newer release again, or stop the
+  schema versions and the newest backup it can read. To go back, run the newer release again, or stop the
   server and copy the backup over `shard.db` (or `auth.db`), deleting its `-wal` and `-shm` files.
   Play since the upgrade is lost.
 - **The world pack.** A release that changes the pack's format refuses the old `world.pack` and
