@@ -4339,7 +4339,7 @@ dependencies = [
 
 [[package]]
 name = "lyceum-annals"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "dereth-pack",
  "rayon",
@@ -4351,7 +4351,7 @@ dependencies = [
 
 [[package]]
 name = "lyceum-cli"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "dereth-dat",
  "lyceum-annals",
@@ -4360,7 +4360,7 @@ dependencies = [
 
 [[package]]
 name = "lyceum-editor"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "dereth-animation",
  "dereth-assets",
@@ -4402,7 +4402,7 @@ dependencies = [
 
 [[package]]
 name = "lyceum-foundry"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "dereth-ac2-convert",
  "dereth-animation",
