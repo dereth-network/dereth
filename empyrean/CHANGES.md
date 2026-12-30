@@ -14,6 +14,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+## 0.7.0 (2026-12-30)
+
 - Host any month of the game, from Launch to the end of retail.
 - Fixed loot falling through the floor from monsters that leave no corpse.
 - Fixed `verify-skill-credits` miscounting on worlds that aren't at the end of retail.
