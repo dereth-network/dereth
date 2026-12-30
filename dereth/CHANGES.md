@@ -46,7 +46,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Classic: the Field of View slider now works.
 - Classic: taking a pack out of a chest now shows the chest's own items again.
 - Ultrawide screens now show more to the sides, instead of less above and below.
-- Fixed a very slow first join to some worlds with a very large patch.
+- Fixed a very slow join to some worlds with a very large patch.
 - Travel no longer walks back and forth between two creatures in its way.
 - Fixed falling through some rocks and ledges in dungeons.
 - Fixed floors, walls and rocks missing from some dungeon rooms.

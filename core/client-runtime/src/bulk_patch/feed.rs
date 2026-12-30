@@ -11,7 +11,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use dereth_protocol::admin::{DddData, BULK_MAGIC, BULK_VERSION};
+use dereth_protocol::admin::{BulkFrame, DddData, DddOverlayManifest, BULK_VERSION};
 
 use super::{PatchSource, Tally};
 use crate::ddd::Decoded;
@@ -33,11 +33,15 @@ pub struct BulkFeed {
     /// Which stream this is, so the page's connection for an earlier one feeds nothing here.
     id: u32,
     token: [u8; 16],
+    /// The stream's version, by its offer.
+    version: u32,
     /// Whether the page has been asked to open the connection.
     opened: bool,
     /// What came and is not yet a whole record, from `at` on.
     partial: Vec<u8>,
     at: usize,
+    /// The parts of the manifest that came and are not yet taken, which come ahead of the records.
+    manifest: VecDeque<Box<DddOverlayManifest>>,
     queue: VecDeque<Box<DddData>>,
     /// The record bytes in `queue`, and past how many the server is granted no more.
     queued: usize,
@@ -66,9 +70,11 @@ impl BulkFeed {
         Self {
             id,
             token,
+            version: BULK_VERSION,
             opened: false,
             partial: Vec::new(),
             at: 0,
+            manifest: VecDeque::new(),
             queue: VecDeque::new(),
             queued: 0,
             most: MOST_QUEUED,
@@ -83,6 +89,13 @@ impl BulkFeed {
             tally: Tally::default(),
             held_since: None,
         }
+    }
+
+    /// This stream, whose offer said it is of `version`.
+    #[must_use]
+    pub fn of_version(mut self, version: u32) -> Self {
+        self.version = version;
+        self
     }
 
     /// This stream, whose offer said it carries `bytes` of records.
@@ -111,11 +124,7 @@ impl BulkFeed {
             return None;
         }
         self.opened = true;
-        let mut hello = Vec::with_capacity(24);
-        hello.extend_from_slice(&BULK_MAGIC);
-        hello.extend_from_slice(&BULK_VERSION.to_le_bytes());
-        hello.extend_from_slice(&self.token);
-        Some((self.id, hello))
+        Some((self.id, super::hello(self.token, self.version)))
     }
 
     /// One message's bytes from the server.
@@ -140,12 +149,13 @@ impl BulkFeed {
             let Some(body) = self.partial.get(self.at + 4..self.at + 4 + len) else {
                 break;
             };
-            match dereth_protocol::read_body::<DddData>(body) {
-                Ok(d) => {
+            match BulkFrame::read(self.version, body) {
+                Ok(BulkFrame::Manifest(m)) => self.manifest.push_back(m),
+                Ok(BulkFrame::Record(d)) => {
                     self.queued += d.data.len();
                     self.arrived_records += 1;
                     self.arrived_bytes += d.data.len() as u64;
-                    self.queue.push_back(Box::new(d));
+                    self.queue.push_back(d);
                 }
                 Err(e) => {
                     self.fail(e.to_string());
@@ -238,6 +248,14 @@ impl PatchSource for BulkFeed {
         }
     }
 
+    fn carries_manifest(&self) -> bool {
+        self.version != BULK_VERSION
+    }
+
+    fn next_manifest(&mut self) -> Option<Box<DddOverlayManifest>> {
+        self.manifest.pop_front()
+    }
+
     fn next_record(&mut self) -> Option<Decoded> {
         let d = self.queue.pop_front()?;
         self.queued -= d.data.len();
@@ -251,7 +269,7 @@ impl PatchSource for BulkFeed {
     }
 
     fn ended(&self) -> Option<&Result<(), String>> {
-        if self.queue.is_empty() {
+        if self.queue.is_empty() && self.manifest.is_empty() {
             self.end.as_ref()
         } else {
             None

@@ -62,6 +62,53 @@ fn a_stream_split_anywhere_brings_the_same_records() {
     }
 }
 
+/// Behaviour: none (the browser's patch stream, when it carries the manifest)
+/// A stream that carries the world's manifest says so in its hello, and however the page's
+/// messages split it, brings each part of the manifest and then each record.
+#[test]
+fn a_stream_that_carries_the_manifest_brings_its_parts_wherever_it_is_split() {
+    use dereth_protocol::admin::{DddOverlayManifest, ManifestPart, BULK_VERSION_MANIFEST};
+    let parts: Vec<DddOverlayManifest> = (0..3)
+        .map(|index| DddOverlayManifest {
+            world_key: "a world".to_owned(),
+            part: Some(ManifestPart { index, count: 3 }),
+            ..DddOverlayManifest::default()
+        })
+        .collect();
+    let records = [record(1, 600), record(2, 900)];
+    let mut bytes = Vec::new();
+    let messages = parts
+        .iter()
+        .map(|p| dereth_protocol::write_blob(p).expect("a part"))
+        .chain(
+            records
+                .iter()
+                .map(|r| dereth_protocol::write_blob(r).expect("a record")),
+        );
+    for m in messages {
+        bytes.extend_from_slice(&u32::try_from(m.len()).expect("small").to_le_bytes());
+        bytes.extend_from_slice(&m);
+    }
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    for chunk in [1, 5, 64, bytes.len()] {
+        let mut feed = BulkFeed::new([9; 16], 1).of_version(BULK_VERSION_MANIFEST);
+        assert!(feed.carries_manifest());
+        let (_, hello) = feed.take_open().expect("asked once");
+        assert_eq!(hello[4..8], BULK_VERSION_MANIFEST.to_le_bytes());
+        for piece in bytes.chunks(chunk) {
+            feed.push(piece);
+        }
+        assert_eq!(feed.ended(), None, "the manifest waits to be taken");
+        let got: Vec<_> = std::iter::from_fn(|| feed.next_manifest())
+            .map(|m| *m)
+            .collect();
+        assert_eq!(got, parts, "in pieces of {chunk}");
+        let ids: Vec<u32> = drain(&mut feed).iter().map(|r| r.0).collect();
+        assert_eq!(ids, [1, 2], "in pieces of {chunk}");
+        assert_eq!(feed.ended(), Some(&Ok(())), "in pieces of {chunk}");
+    }
+}
+
 /// Behaviour: none (the browser's patch stream grants the server what it can hold)
 /// What is read is granted back while the records waiting are few enough; past that it is
 /// withheld, and granted once a record is taken.

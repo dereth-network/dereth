@@ -340,6 +340,7 @@ fn log_in_through_a_world_sized_patch(enter_world: bool) -> Login {
             token: [5; 16],
             records: u32::try_from(records.len()).expect("small"),
             bytes: 0,
+            ..DddBulkOffer::default()
         },
     );
     let streaming = frames_until(&mut app, &mut out, |app, _| app.bulk.is_some());

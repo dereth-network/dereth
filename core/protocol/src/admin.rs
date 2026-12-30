@@ -671,6 +671,11 @@ impl DddInterrogationResponse {
     /// connection ([`WorldListQuery`]); a server that publishes them says so with
     /// [`ExtensionOffer`].
     pub const FLAG_LISTS: u32 = 0x0000_0400;
+    /// The client takes the world's manifest at the head of the patch stream
+    /// ([`BULK_VERSION_MANIFEST`]); a server sends any other client its manifest over this
+    /// connection. Set only with [`Self::FLAG_BULK`] or [`Self::FLAG_BULK_WEB`], and with
+    /// [`Self::FLAG_MANIFEST_PARTS`].
+    pub const FLAG_MANIFEST_STREAM: u32 = 0x0000_0800;
 
     /// The world the iteration lists are of, by [`OverlayBase::world`]'s hash, when the client
     /// names one.
@@ -1191,8 +1196,10 @@ impl Message for DddOverlayManifest {
 /// to `port` over TCP at the server's address, sends [`BULK_MAGIC`], [`BULK_VERSION`] and
 /// `token`, and reads the records as [`DddData`] bodies, each behind its length as a `u32`, until
 /// a length of 0. A client that cannot take the stream answers [`DddBulkDecline`], and the
-/// server sends what is still pending as `0xF7E2`s.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// server sends what is still pending as `0xF7E2`s. A client that set
+/// [`DddInterrogationResponse::FLAG_MANIFEST_STREAM`] may be offered a stream of
+/// [`BULK_VERSION_MANIFEST`], which carries the world's manifest too.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DddBulkOffer {
     /// The server's TCP port for the stream.
     pub port: u32,
@@ -1202,12 +1209,64 @@ pub struct DddBulkOffer {
     pub records: u32,
     /// The bytes of their [`DddData::data`], as the stream sends them.
     pub bytes: u64,
+    /// The stream's version, which the client's hello repeats. [`BULK_VERSION`] goes unsaid: the
+    /// offer then ends before it.
+    pub version: u32,
+}
+
+impl Default for DddBulkOffer {
+    fn default() -> Self {
+        Self {
+            port: 0,
+            token: [0; 16],
+            records: 0,
+            bytes: 0,
+            version: BULK_VERSION,
+        }
+    }
 }
 
 /// What a client sends on [`DddBulkOffer`]'s stream before anything comes back.
 pub const BULK_MAGIC: [u8; 4] = *b"DBLK";
-/// The stream's version, after [`BULK_MAGIC`].
+/// The stream's version, after [`BULK_MAGIC`]: each frame is a record, a [`DddData`] body behind
+/// its length.
 pub const BULK_VERSION: u32 = 1;
+/// The version of a stream that carries the world's manifest ahead of its records: each frame is
+/// a whole message behind its length, its opcode and its body, [`DddOverlayManifest`] (whole or
+/// in parts) or [`DddData`].
+pub const BULK_VERSION_MANIFEST: u32 = 2;
+
+/// What one frame of a patch stream carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BulkFrame {
+    Record(Box<DddData>),
+    Manifest(Box<DddOverlayManifest>),
+}
+
+impl BulkFrame {
+    /// The frame `frame` (what follows its length) of a stream of `version`.
+    ///
+    /// # Errors
+    /// The body does not read, or a [`BULK_VERSION_MANIFEST`] frame is of another message.
+    pub fn read(version: u32, frame: &[u8]) -> Result<Self, MessageError> {
+        if version == BULK_VERSION {
+            return Ok(Self::Record(Box::new(crate::read_body(frame)?)));
+        }
+        let mut r = Reader::new(frame);
+        let opcode = r.u32()?;
+        let body = &frame[4..];
+        if opcode == DddOverlayManifest::OPCODE.0 {
+            Ok(Self::Manifest(Box::new(crate::read_body(body)?)))
+        } else if opcode == DddData::OPCODE.0 {
+            Ok(Self::Record(Box::new(crate::read_body(body)?)))
+        } else {
+            Err(MessageError::InvalidValue {
+                field: "patch stream frame's opcode",
+                value: u64::from(opcode),
+            })
+        }
+    }
+}
 
 impl Message for DddBulkOffer {
     const OPCODE: Opcode = Opcode::DDD_BULK_OFFER;
@@ -1221,6 +1280,11 @@ impl Message for DddBulkOffer {
             token,
             records: r.u32()?,
             bytes: r.u64()?,
+            version: if r.remaining() >= 4 {
+                r.u32()?
+            } else {
+                BULK_VERSION
+            },
         })
     }
 
@@ -1229,6 +1293,9 @@ impl Message for DddBulkOffer {
         w.bytes(&self.token);
         w.u32(self.records);
         w.u64(self.bytes);
+        if self.version != BULK_VERSION {
+            w.u32(self.version);
+        }
         Ok(())
     }
 }
@@ -1241,6 +1308,10 @@ impl Message for DddBulkOffer {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DddBulkDecline {
     pub pending: Vec<(u32, u32, u32)>,
+    /// The client still lacks the manifest a stream of [`BULK_VERSION_MANIFEST`] was to bring,
+    /// and the server sends it over this connection. Said only when it is so: the message
+    /// otherwise ends with the list.
+    pub manifest: bool,
 }
 
 impl DddBulkDecline {
@@ -1254,6 +1325,7 @@ impl Message for DddBulkDecline {
     fn read(r: &mut Reader<'_>) -> Result<Self, MessageError> {
         Ok(Self {
             pending: r.packed_list(|r| Ok((r.u32()?, r.u32()?, r.u32()?)))?,
+            manifest: r.remaining() >= 4 && r.u32()? != 0,
         })
     }
 
@@ -1263,7 +1335,11 @@ impl Message for DddBulkDecline {
             w.u32(*f);
             w.u32(*id);
             Ok(())
-        })
+        })?;
+        if self.manifest {
+            w.u32(1);
+        }
+        Ok(())
     }
 }
 
@@ -1967,6 +2043,41 @@ mod tests {
         assert_eq!(back, part);
     }
 
+    /// Behaviour: none (how a patch stream's frames are told apart)
+    /// A stream of version 1 is records alone, without their opcode; in one that carries the
+    /// manifest each frame's opcode says what it is, and one of another message does not read.
+    #[test]
+    fn a_patch_streams_frames_say_what_they_carry() {
+        let record = DddData {
+            dat_file_type: 1,
+            dat_file_id: 2,
+            resource_id: 0xA9B4_0100,
+            data: vec![1, 2, 3, 4],
+            data_size: 8,
+            ..DddData::default()
+        };
+        let manifest = DddOverlayManifest {
+            world_key: "a world".to_owned(),
+            part: Some(ManifestPart { index: 1, count: 3 }),
+            ..DddOverlayManifest::default()
+        };
+        let of = |m: &[u8]| BulkFrame::read(BULK_VERSION_MANIFEST, m);
+        assert_eq!(
+            BulkFrame::read(BULK_VERSION, &write_body(&record).unwrap()),
+            Ok(BulkFrame::Record(Box::new(record.clone())))
+        );
+        assert_eq!(
+            of(&crate::write_blob(&record).unwrap()),
+            Ok(BulkFrame::Record(Box::new(record)))
+        );
+        assert_eq!(
+            of(&crate::write_blob(&manifest).unwrap()),
+            Ok(BulkFrame::Manifest(Box::new(manifest)))
+        );
+        assert!(of(&crate::write_blob(&DddBulkOffer::default()).unwrap()).is_err());
+        assert!(of(&[1, 2]).is_err());
+    }
+
     /// Behaviour: none (the bulk offer and decline's own round trips)
     #[test]
     fn the_bulk_offer_and_decline_round_trip() {
@@ -1975,18 +2086,32 @@ mod tests {
             token: [7; 16],
             records: 7261,
             bytes: 0x1_2345_6789,
+            version: BULK_VERSION,
         };
         let bytes = write_body(&offer).unwrap();
-        assert_eq!(bytes.len(), 4 + 16 + 4 + 8);
+        assert_eq!(bytes.len(), 4 + 16 + 4 + 8, "version 1 goes unsaid");
         assert_eq!(round_trip::<DddBulkOffer>(&bytes), offer);
+        let later = DddBulkOffer {
+            version: BULK_VERSION_MANIFEST,
+            ..offer
+        };
+        let bytes = write_body(&later).unwrap();
+        assert_eq!(bytes.len(), 4 + 16 + 4 + 8 + 4);
+        assert_eq!(round_trip::<DddBulkOffer>(&bytes), later);
         assert_eq!(DddBulkOffer::OPCODE.0, 0xF7ED);
         let decline = DddBulkDecline {
             pending: vec![(0, 1, 0x0600_1234), (1, 2, 0xA9B4_0100)],
+            manifest: false,
         };
-        assert_eq!(
-            round_trip::<DddBulkDecline>(&write_body(&decline).unwrap()),
-            decline
-        );
+        let bytes = write_body(&decline).unwrap();
+        assert_eq!(round_trip::<DddBulkDecline>(&bytes), decline);
+        let lacking = DddBulkDecline {
+            manifest: true,
+            ..decline
+        };
+        let more = write_body(&lacking).unwrap();
+        assert_eq!(more.len(), bytes.len() + 4, "said only when it is lacking");
+        assert_eq!(round_trip::<DddBulkDecline>(&more), lacking);
         assert_eq!(DddBulkDecline::OPCODE.0, 0xF7EE);
     }
 

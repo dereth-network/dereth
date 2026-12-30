@@ -433,6 +433,19 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "net.dat-patch.a-bulk-stream-can-bring-the-manifest-ahead-of-its-records",
+        says: "A client that takes the world's manifest from the patch stream reads it there ahead \
+               of the records, behind the patch's start. A stream that ends before the manifest is \
+               whole is declined at once, and the manifest and the records come the old way; one \
+               that breaks behind it is declined with the records still pending alone. The patch \
+               completes each way.",
+        since: THIS_CLIENT,
+        divergence: "CD-bulk-patch",
+        evidence: Evidence::Private("AC-EVID-BULK-PATCH-MANIFEST-STREAM"),
+        station: "dereth-client-runtime::lib::app::tests::bulk_patch::a_stream_that_carries_the_manifest_completes_the_patch_wherever_it_breaks",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "net.dat-patch.a-bulk-stream-holds-a-bounded-number-of-bytes-for-the-frame-loop",
         says: "The records a patch stream has read and the frame loop has not yet applied are bounded \
                by their bytes: past the bound the stream waits, and goes on as they are applied.",

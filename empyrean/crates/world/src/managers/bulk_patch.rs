@@ -7,7 +7,11 @@
 //! a `DddData` body behind its length as a `u32`, until a length of 0. TCP's own flow control is
 //! the only limit on the rate: a client that stops reading for a while, its own queue full, is
 //! waited for, and one that takes nothing for [`Limits::write`] is dropped. The records go in
-//! whatever order the workers that build them finish. A ticket no client claims in
+//! whatever order the workers that build them finish. To a client that also sets
+//! `FLAG_MANIFEST_STREAM` the stream carries the world's manifest too, whole ahead of the first
+//! record, and each frame then opens with the opcode that says which it is
+//! ([`BULK_VERSION_MANIFEST`]); it is built when the stream opens, or when it has to go over the
+//! game connection after all. A ticket no client claims in
 //! [`TICKET_SECONDS`], and whatever a client that could not finish names in `0xF7EE`, goes back to
 //! the rate-limited `0xF7E2` queue, so a client that cannot reach the port is still patched.
 //!
@@ -28,18 +32,19 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use dereth_protocol::admin::{BULK_MAGIC, BULK_VERSION};
+use dereth_protocol::admin::{BULK_MAGIC, BULK_VERSION, BULK_VERSION_MANIFEST};
 use empyrean_dat::{DatDatabaseType, DatManager};
 
-use crate::managers::ddd_manager;
+use crate::managers::{dat_overlay, ddd_manager};
 use crate::network::game_messages::messages::game_message_ddd_data_message::ddd_data_body;
 use crate::World;
 use empyrean_net::SessionId;
 
 /// How long a ticket waits for its client to connect before its records go back to `0xF7E2`.
-/// Long enough for the offer to reach the client behind the manifest and the begin, which list
-/// every record of the patch and can take tens of seconds to arrive over a lossy link; a client
-/// whose stream fails says so (`0xF7EE`) and does not wait for this.
+/// Long enough for the offer to reach the client behind the begin, which lists every record of the
+/// patch, and, to a client whose stream doesn't carry it, the manifest: they can take tens of
+/// seconds to arrive over a lossy link. A client whose stream fails says so (`0xF7EE`) and does
+/// not wait for this.
 pub const TICKET_SECONDS: f64 = 120.0;
 /// A ticket still unclaimed this long after it was made is dropped, whatever became of its
 /// session.
@@ -93,22 +98,60 @@ pub struct BulkItem {
 }
 
 /// A session's offered stream: its ticket's token, when it goes back to `0xF7E2` unless claimed,
-/// whether a client claimed it, and the records not yet sent the old way, for that fallback.
+/// whether a client claimed it, and the records not yet sent the old way, for that fallback, with
+/// the client's bases when its stream was to carry the manifest and none has gone the old way.
 #[derive(Debug, Clone)]
 pub struct BulkPending {
     pub token: [u8; 16],
     pub deadline: empyrean_common::dotnet::DotNetDateTime,
     pub claimed: bool,
     pub items: Vec<(u32, DatDatabaseType)>,
+    pub manifest: Option<dat_overlay::KeptBases>,
+}
+
+/// What a ticket's stream carries: its records, and the world's manifest ahead of them when
+/// `manifest` gives the client's bases.
+#[derive(Debug, Clone, Default)]
+pub struct Load {
+    pub items: Vec<BulkItem>,
+    pub manifest: Option<dat_overlay::KeptBases>,
+}
+
+impl From<Vec<BulkItem>> for Load {
+    fn from(items: Vec<BulkItem>) -> Self {
+        Self {
+            items,
+            manifest: None,
+        }
+    }
 }
 
 struct Ticket {
+    /// The bases of a client whose stream carries the world's manifest, which names them.
+    manifest: Option<dat_overlay::KeptBases>,
     items: Vec<BulkItem>,
     dats: Arc<DatManager>,
     records: Arc<ddd_manager::CompressedRecords>,
     account: String,
     address: IpAddr,
     made: Instant,
+}
+
+impl Ticket {
+    /// The version of the stream it opens.
+    fn version(&self) -> u32 {
+        stream_version(self.manifest.is_some())
+    }
+}
+
+/// The version of a stream that carries the world's manifest, or of one that does not.
+#[must_use]
+pub const fn stream_version(manifest: bool) -> u32 {
+    if manifest {
+        BULK_VERSION_MANIFEST
+    } else {
+        BULK_VERSION
+    }
 }
 
 /// The stream's listener: its tickets and what it is holding.
@@ -278,17 +321,18 @@ impl Service {
         }
     }
 
-    /// A ticket for `items` from `dats`, each compressed one sent as `records` holds it, for
+    /// A ticket for `load` from `dats`, each compressed record sent as `records` holds it, for
     /// `account`, which opens from `address` alone: its token.
     #[must_use]
     pub fn offer(
         &self,
-        items: Vec<BulkItem>,
+        load: impl Into<Load>,
         dats: Arc<DatManager>,
         records: Arc<ddd_manager::CompressedRecords>,
         account: &str,
         address: IpAddr,
     ) -> Option<[u8; 16]> {
+        let Load { items, manifest } = load.into();
         let mut token = [0u8; 16];
         getrandom::fill(&mut token).ok()?;
         let mut tickets = self.tickets.lock().ok()?;
@@ -296,6 +340,7 @@ impl Service {
         tickets.insert(
             token,
             Ticket {
+                manifest,
                 items,
                 dats,
                 records,
@@ -314,12 +359,14 @@ impl Service {
             .is_ok_and(|mut t| t.remove(token).is_some())
     }
 
-    /// The ticket `token` opens from `ip`, taken so that it opens nothing again. A token presented
-    /// from another address opens nothing and is left for its own client.
-    fn claim(&self, token: &[u8; 16], ip: IpAddr) -> Option<Ticket> {
+    /// The ticket `token` opens from `ip` for a stream of `version`, taken so that it opens nothing
+    /// again. A token presented from another address, or for a stream of another version than its
+    /// offer's, opens nothing and is left for its own client.
+    fn claim(&self, (token, version): &([u8; 16], u32), ip: IpAddr) -> Option<Ticket> {
         let mut tickets = self.tickets.lock().ok()?;
         let from_its_own = tickets
             .get(token)
+            .filter(|t| t.version() == *version)
             .is_some_and(|t| !self.limits.same_address || t.address == canonical(ip));
         if from_its_own {
             tickets.remove(token)
@@ -335,9 +382,9 @@ impl Service {
         stream.set_read_timeout(Some(self.limits.hello))?;
         let mut hello = [0u8; 24];
         stream.read_exact(&mut hello)?;
-        let token = token_of(&hello)?;
+        let asked = token_of(&hello)?;
         let ticket = self
-            .claim(&token, ip)
+            .claim(&asked, ip)
             .ok_or_else(|| Error::new(ErrorKind::PermissionDenied, "no such ticket"))?;
         stream.wait_at_most(self.limits.write)?;
         let started = Instant::now();
@@ -357,7 +404,7 @@ impl Service {
     /// stream fails.
     pub fn serve_hello<W: Write>(&self, hello: &[u8], ip: IpAddr, out: W) -> std::io::Result<()> {
         use std::io::{Error, ErrorKind};
-        let token = token_of(hello)?;
+        let asked = token_of(hello)?;
         let held = self.held.fetch_add(1, Ordering::SeqCst) + 1;
         let _slot = Taken(&self.held);
         if held > self.limits.streams {
@@ -372,7 +419,7 @@ impl Service {
         }
         self.peak.fetch_max(held, Ordering::SeqCst);
         let ticket = self
-            .claim(&token, ip)
+            .claim(&asked, ip)
             .ok_or_else(|| Error::new(ErrorKind::PermissionDenied, "no such ticket"))?;
         let started = Instant::now();
         let (records, bytes) = self.send(out, &ticket)?;
@@ -386,10 +433,14 @@ impl Service {
         Ok(())
     }
 
-    /// Every record of `ticket` down `out`, in the ticket's order, built on
-    /// [`Limits::workers`] threads, then a length of 0. A worker builds a record at most
-    /// [`AHEAD`] places past the last one written, so what waits to be written is bounded.
-    fn send<W: Write>(&self, out: W, ticket: &Ticket) -> std::io::Result<(usize, u64)> {
+    /// The world's manifest, when `ticket`'s stream carries it, then every record of
+    /// `ticket` down `out`, in the ticket's order, built on [`Limits::workers`] threads,
+    /// then a length of 0. A worker builds a record at most [`AHEAD`] places past the last
+    /// one written, so what waits to be written is bounded.
+    fn send<W: Write>(&self, mut out: W, ticket: &Ticket) -> std::io::Result<(usize, u64)> {
+        if let Some(bases) = &ticket.manifest {
+            write_manifest(&mut out, dat_overlay::manifest(&ticket.dats, &bases.get()))?;
+        }
         let next = AtomicUsize::new(0);
         // The records written so far, and whether the writer has stopped.
         let written = (Mutex::new((0usize, false)), Condvar::new());
@@ -453,18 +504,40 @@ impl Drop for Taken<'_> {
     }
 }
 
-/// The token a hello carries: the magic, the version and the token, 24 bytes in all.
-fn token_of(hello: &[u8]) -> std::io::Result<[u8; 16]> {
+/// The token and the version a hello carries: the magic, the version and the token, 24 bytes in
+/// all.
+fn token_of(hello: &[u8]) -> std::io::Result<([u8; 16], u32)> {
     let refused =
         || std::io::Error::new(std::io::ErrorKind::InvalidData, "not a bulk patch request");
     let hello: &[u8; 24] = hello.try_into().map_err(|_| refused())?;
     let version = u32::from_le_bytes([hello[4], hello[5], hello[6], hello[7]]);
-    if hello[..4] != BULK_MAGIC || version != BULK_VERSION {
+    if hello[..4] != BULK_MAGIC || !matches!(version, BULK_VERSION | BULK_VERSION_MANIFEST) {
         return Err(refused());
     }
     let mut token = [0u8; 16];
     token.copy_from_slice(&hello[8..]);
-    Ok(token)
+    Ok((token, version))
+}
+
+/// The bytes of records and deletions one part of a manifest carries at most in a stream: a client
+/// gives each frame half a minute, so a part is short enough for a slow line.
+const MANIFEST_FRAME_BYTES: usize = 512 << 10;
+
+/// The world's manifest `m` down `out`, in parts, each a whole message behind its length.
+fn write_manifest<W: Write>(
+    out: &mut W,
+    m: dereth_protocol::admin::DddOverlayManifest,
+) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    for part in dat_overlay::manifest_parts(m, MANIFEST_FRAME_BYTES) {
+        let message = dereth_protocol::write_blob(&part)
+            .map_err(|e| Error::new(ErrorKind::InvalidData, e.to_string()))?;
+        let len = u32::try_from(message.len())
+            .map_err(|e| Error::new(ErrorKind::InvalidData, e.to_string()))?;
+        out.write_all(&len.to_le_bytes())?;
+        out.write_all(&message)?;
+    }
+    out.flush()
 }
 
 /// The log line for a stream sent: `how` it went.
@@ -596,7 +669,8 @@ impl<W: Room, C: FnMut() -> Instant> Write for Patient<W, C> {
     }
 }
 
-/// `item` of `ticket` behind its length, as the stream sends it, or `None` when it cannot be read.
+/// `item` of `ticket` behind its length, as the stream sends it (with its opcode, where the stream
+/// carries more than records), or `None` when it cannot be read.
 /// A compressed record goes as the world's shared copy of it; one the world holds no copy of is
 /// compressed here, and counted in `deflated`.
 fn frame(ticket: &Ticket, item: &BulkItem, deflated: &AtomicUsize) -> Option<Vec<u8>> {
@@ -617,7 +691,13 @@ fn frame(ticket: &Ticket, item: &BulkItem, deflated: &AtomicUsize) -> Option<Vec
         log::warn!("[DDD] bulk patch: 0x{:08X} could not be read", item.id);
         return None;
     };
-    let body = dereth_protocol::write_body(&ddd_data_body(contents, item.db)).ok()?;
+    let record = ddd_data_body(contents, item.db);
+    let body = if ticket.version() == BULK_VERSION {
+        dereth_protocol::write_body(&record)
+    } else {
+        dereth_protocol::write_blob(&record)
+    }
+    .ok()?;
     let len = u32::try_from(body.len()).ok()?;
     let mut frame = Vec::with_capacity(4 + body.len());
     frame.extend_from_slice(&len.to_le_bytes());
@@ -675,8 +755,19 @@ pub fn withdraw(token: &[u8; 16]) -> bool {
     service().is_some_and(|s| s.withdraw(token))
 }
 
-/// A session whose offer is past its deadline: unclaimed, its records go back to `0xF7E2`;
-/// claimed, the stream carries them, and a decline brings back what it did not.
+/// The manifest a session's stream was to carry, sent over the game connection instead: once, and
+/// ahead of the records that go the same way.
+pub fn send_manifest(w: &mut World, session: SessionId, bases: &dat_overlay::KeptBases) {
+    let messages = dat_overlay::game_messages_overlay_manifest(
+        dat_overlay::manifest(&w.dats, &bases.get()),
+        true,
+    );
+    crate::network::game_messages::game_message::enqueue_send_many(w, session, messages);
+}
+
+/// A session whose offer is past its deadline: unclaimed, its records go back to `0xF7E2`, behind
+/// the manifest when the stream was to carry it; claimed, the stream carries them, and a decline
+/// brings back what it did not.
 pub fn expire(w: &mut World, session: SessionId) {
     let now = w.now.utc;
     let Some(s) = w.sessions.get_mut(session) else {
@@ -690,7 +781,14 @@ pub fn expire(w: &mut World, session: SessionId) {
     }
     if withdraw(&p.token) {
         let items = std::mem::take(&mut p.items);
+        let manifest = p.manifest.take();
         s.bulk = None;
+        if let Some(bases) = manifest {
+            send_manifest(w, session, &bases);
+        }
+        let Some(s) = w.sessions.get_mut(session) else {
+            return;
+        };
         let n = items.len();
         for (id, db) in items {
             s.add_to_ddd_queue(id, db);
@@ -781,6 +879,7 @@ mod tests {
             fake = fake.with_raw(DatDatabaseType::Portal, FIRST + n, bytes);
         }
         Ticket {
+            manifest: None,
             items: (0..RECORDS)
                 .map(|n| BulkItem {
                     id: FIRST + n,

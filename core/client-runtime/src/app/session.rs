@@ -808,6 +808,9 @@ impl<S: Shell> App<S> {
                         } else {
                             dereth_protocol::admin::DddInterrogationResponse::FLAG_BULK
                         };
+                        // The world's manifest at the stream's head, from a server that knows it.
+                        response.flags |=
+                            dereth_protocol::admin::DddInterrogationResponse::FLAG_MANIFEST_STREAM;
                     }
                     // A server that answers recipe queries says so (`0xF7EF`); one that does not
                     // reads the bit as nothing.
@@ -1221,18 +1224,46 @@ impl<S: Shell> App<S> {
         );
     }
 
-    /// CD-bulk-patch: apply the records the patch stream has brought, as the `0xF7E2`s they stand
-    /// for, for as long as this frame's share of them lasts (the frame's whole spacing, at least
-    /// [`App::patch_share`]: [`crate::bulk_patch::frame_share`], by
+    /// The patch stream being read, whichever kind it is.
+    fn patch_source(&mut self) -> Option<&mut dyn crate::bulk_patch::PatchSource> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(d) = self.bulk.as_mut() {
+            return Some(d);
+        }
+        self.bulk_feed.as_mut().map(|f| f as _)
+    }
+
+    /// CD-bulk-patch: the parts of the world's manifest the patch stream has brought ahead of its
+    /// records, as the messages they are, to be taken where the game connection's are.
+    pub(super) fn streamed_manifest(
+        &mut self,
+    ) -> Vec<dereth_client_net::client_session::SessionEvent> {
+        let Some(stream) = self.patch_source() else {
+            return Vec::new();
+        };
+        std::iter::from_fn(|| stream.next_manifest())
+            .map(|m| {
+                dereth_client_net::client_session::SessionEvent::Ddd(
+                    dereth_client_net::client_session::DddEvent::OverlayManifest(m),
+                )
+            })
+            .collect()
+    }
+
+    /// CD-bulk-patch: apply the records the patch stream has brought, as the `0xF7E2`s they
+    /// stand for, for as long as this frame's share of them lasts (the frame's whole
+    /// spacing, at least [`App::patch_share`]: [`crate::bulk_patch::frame_share`], by
     /// [`App::patch_clock`]), so the screens go on drawing the patch's progress while it is
-    /// written. They wait for the world's manifest and its `0xF7E7`: the server sends both ahead of
-    /// its offer, but the manifest is large and can come after the stream has begun, and a record
-    /// saved before it would be kept for a world the client had not yet been told of; a stream
-    /// that has brought all it can and still waits for them after
+    /// written. They wait for the world's manifest and its `0xF7E7`: the server sends both
+    /// ahead of its offer, but the manifest is large and can come after the stream has
+    /// begun, and a record saved before it would be kept for a world the client had not yet
+    /// been told of; a stream that has brought all it can and still waits for them after
     /// [`crate::bulk_patch::PATCH_START_WAIT`], with no part of the manifest coming in, is
-    /// declined. Once a stream has ended and every
-    /// record it brought is applied, one that broke, or ended with records still pending, is
-    /// declined, and the server sends what is pending as `0xF7E2`s.
+    /// declined. A stream that carries the manifest itself and ends before all of it has
+    /// come is declined at once, and the server sends the manifest over the game
+    /// connection. Once a stream has ended and every record it brought is applied, one that
+    /// broke, or ended with records still pending, is declined, and the server sends what
+    /// is pending as `0xF7E2`s.
     pub(super) fn apply_bulk_records(&mut self) {
         use crate::bulk_patch::PatchSource;
         use dereth_client_contract::pregame::DddEvent as UiDdd;
@@ -1248,12 +1279,29 @@ impl<S: Shell> App<S> {
         let tcp = self.bulk.as_mut().map(|d| d as &mut dyn PatchSource);
         #[cfg(target_arch = "wasm32")]
         let tcp: Option<&mut dyn PatchSource> = None;
+        let refused = self.ddd.refusal().is_some();
         let Some(download) =
             tcp.or_else(|| self.bulk_feed.as_mut().map(|f| f as &mut dyn PatchSource))
         else {
             return;
         };
-        let ready = (self.ddd.manifest_seen() || self.ddd.refusal().is_some())
+        // The manifest the stream was to bring, and has not.
+        let lacking = download.carries_manifest() && !self.ddd.manifest_seen() && !refused;
+        if let Some(end) = download.ended().cloned().filter(|_| lacking) {
+            self.end_bulk();
+            let pending = self.ddd.pending_wire();
+            tracing::warn!(
+                "the patch stream ended before the world's manifest was in ({}): the manifest and \
+                 the {} records pending come over the game's connection",
+                end.err().unwrap_or_else(|| "it brought none".to_owned()),
+                pending.len()
+            );
+            if let Some(link) = self.link.as_mut() {
+                link.net.session.send_ddd_bulk_decline(&pending, true);
+            }
+            return;
+        }
+        let ready = (self.ddd.manifest_seen() || refused)
             && self.ddd.phase() == crate::ddd::DddPhase::Patching;
         if !ready {
             // A stream that has brought all it can, and whose records still wait after
@@ -1284,7 +1332,7 @@ impl<S: Shell> App<S> {
                 pending.len()
             );
             if let Some(link) = self.link.as_mut() {
-                link.net.session.send_ddd_bulk_decline(&pending);
+                link.net.session.send_ddd_bulk_decline(&pending, lacking);
             }
             return;
         }
@@ -1333,7 +1381,7 @@ impl<S: Shell> App<S> {
         }
         if !pending.is_empty() {
             if let Some(link) = self.link.as_mut() {
-                link.net.session.send_ddd_bulk_decline(&pending);
+                link.net.session.send_ddd_bulk_decline(&pending, false);
             }
         }
     }
@@ -2038,20 +2086,28 @@ fn on_bulk_offer(
     let reading = bulk.is_some() || feed.is_some();
     #[cfg(target_arch = "wasm32")]
     let reading = feed.is_some();
-    match offer_choice(true, asked, reading) {
+    // One that carries the manifest is declined with the manifest still wanted.
+    let carries = offer.version != dereth_protocol::admin::BULK_VERSION;
+    let can_stream = crate::bulk_patch::reads_version(offer.version);
+    match offer_choice(can_stream, asked, reading) {
         OfferChoice::Ignore => {
             tracing::warn!("a second patch stream was offered while one is read; it is left");
         }
         OfferChoice::Decline => {
-            tracing::info!("a patch stream was offered and not asked for; declined");
-            net.session.send_ddd_bulk_decline(&[]);
+            tracing::info!(
+                "a patch stream of version {} was offered, asked for: {asked}; declined",
+                offer.version
+            );
+            net.session.send_ddd_bulk_decline(&[], carries);
         }
         OfferChoice::Take => {
             #[cfg(target_arch = "wasm32")]
             {
                 *feeds = feeds.wrapping_add(1);
                 *feed = Some(
-                    crate::bulk_patch::BulkFeed::new(offer.token, *feeds).expecting(offer.bytes),
+                    crate::bulk_patch::BulkFeed::new(offer.token, *feeds)
+                        .of_version(offer.version)
+                        .expecting(offer.bytes),
                 );
                 tracing::info!(
                     "the patch comes as a stream over the WebSocket: {} records, {} kB",
@@ -2067,7 +2123,7 @@ fn on_bulk_offer(
                     .zip(u16::try_from(offer.port).ok().filter(|&p| p != 0))
                     .map(|(a, port)| std::net::SocketAddr::new(a.ip(), port));
                 let start = |at| {
-                    crate::bulk_patch::BulkDownload::start(at, offer.token)
+                    crate::bulk_patch::BulkDownload::start(at, offer.token, offer.version)
                         .map(|d| d.expecting(offer.bytes))
                 };
                 match at.map(|at| (at, start(at))) {
@@ -2084,7 +2140,7 @@ fn on_bulk_offer(
                             "the patch stream on port {} cannot be opened; it comes as 0xF7E2s",
                             offer.port
                         );
-                        net.session.send_ddd_bulk_decline(&[]);
+                        net.session.send_ddd_bulk_decline(&[], carries);
                     }
                 }
             }

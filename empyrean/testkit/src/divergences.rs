@@ -4608,8 +4608,9 @@ pub static DIVERGENCES: &[Divergence] = &[
         id: "V519",
         kind: "dereth",
         headline: "A Dereth client is sent a world's data patch over one stream when it asks and \
-                   can reach it (over TCP, or in the browser over a second WebSocket), and as \
-                   before when it cannot.",
+                   can reach it (over TCP, or in the browser over a second WebSocket), with the \
+                   world's manifest ahead of the records when it takes it there, and as before \
+                   when it cannot.",
         tests: "`empyrean-world::all::net::bulk_patch::a_client_that_asks_is_offered_the_patch_as_a_stream_that_opens_once`, \
                 `empyrean-world::all::net::bulk_patch::a_client_that_does_not_ask_is_patched_over_udp_as_before`, \
                 `empyrean-world::all::net::bulk_patch::a_world_with_the_stream_off_patches_a_client_that_asks_as_before`, \
@@ -4617,6 +4618,10 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::net::bulk_patch::an_offer_nobody_collects_goes_over_udp`, \
                 `empyrean-world::all::net::bulk_patch::the_overlay_a_client_takes_holds_the_same_bytes_whichever_way_its_records_came`, \
                 `empyrean-world::all::net::bulk_patch::an_overlay_record_is_compressed_once_and_every_client_is_sent_that_copy`, \
+                `empyrean-world::all::net::bulk_patch::a_client_that_takes_the_manifest_from_the_stream_reads_it_there_ahead_of_every_record`, \
+                `empyrean-world::all::net::bulk_patch::a_client_that_does_not_take_the_manifest_from_the_stream_is_served_as_before`, \
+                `empyrean-world::all::net::bulk_patch::a_client_that_lacks_the_streams_manifest_is_sent_it_over_udp_once_ahead_of_its_records`, \
+                `empyrean-world::all::net::bulk_patch::a_manifest_whose_stream_is_not_collected_not_offered_or_off_goes_over_udp`, \
                 `empyrean-world::all::net::bulk_patch_load::a_connection_past_the_cap_is_closed_unread_and_its_token_still_opens_the_stream_later`, \
                 `empyrean-world::all::net::bulk_patch_load::many_clients_at_once_stay_within_the_cap_and_every_thread_ends`, \
                 `empyrean-world::all::net::bulk_patch_load::a_ticket_opens_once_only_with_its_token_and_from_its_sessions_address`, \
@@ -4630,6 +4635,7 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::lib::managers::bulk_patch::tests::a_hello_from_another_address_opens_nothing_and_leaves_the_ticket`, \
                 `empyrean-world::lib::managers::bulk_patch::tests::what_is_no_hello_takes_no_stream_and_past_the_cap_a_ticket_is_kept`, \
                 `empyrean-server::all::websocket::patch_stream::the_websocket_stream_carries_the_tcp_streams_bytes_and_its_ticket_opens_once`, \
+                `empyrean-server::all::websocket::patch_stream::the_websocket_stream_carries_the_manifest_ahead_of_the_records_as_the_tcp_stream_does`, \
                 `empyrean-server::all::websocket::patch_stream::a_ticket_opens_over_the_websocket_only_from_its_sessions_address`, \
                 `empyrean-server::all::websocket::patch_stream::a_connection_whose_hello_is_none_is_closed_and_holds_no_stream`",
     },

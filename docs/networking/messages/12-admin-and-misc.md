@@ -170,6 +170,19 @@ server's patch logic works unchanged. A server that knows the extension can do m
   the list is split; an empty list declines the whole offer. The client declines whole an offer it
   did not ask for or cannot open, and with what is pending a stream that breaks, stalls or ends
   early. A server that sees no connection within 120 seconds sends the whole offer as `0xF7E2`s.
+- **The manifest in the stream.** Bit 11 of the flag word says the client takes the world's manifest
+  from the stream; it is set only beside bit 3 or bit 8, and with bit 6, which joins a manifest from
+  parts. To such a client a server sends, ahead of `0xF7E7`, only a `0xF7EC` that names the world
+  and no files, and its `0xF7ED` ends with one more dword, the stream's version, **2**. An offer
+  that ends without it is of version 1, the stream above, and its manifest comes over the game
+  connection. The hello names the offer's version, and a server opens nothing for another. Each
+  frame of a version 2 stream is a dword length and a whole message, its opcode and its body:
+  `0xF7EC` first, in parts of about 512 KiB, all ahead of the first `0xF7E2`; then a length of 0.
+  Any other opcode is an error. A client whose stream ends before the manifest is whole declines at
+  once, and ends its `0xF7EE` (the first, when it splits the list) with a dword of 1: the server
+  then sends the manifest over the game connection, once, ahead of the records. The dword is left
+  out otherwise. A server that sees no connection within the 120 seconds sends both, and one that
+  cannot offer the stream after all does too.
 - **The stream in the browser.** Bit 8 of the flag word asks for the same stream over the game
   server's WebSocket endpoint; the browser's client sets it whenever it keeps an overlay. A server
   whose endpoint serves the stream offers it with the same `0xF7ED` to a client that plays over

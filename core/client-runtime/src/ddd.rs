@@ -1118,7 +1118,12 @@ impl DddPatcher {
             );
             return;
         }
-        self.manifest_seen = true;
+        // One that names the world and no file of it says which world the patch to come is of; the
+        // manifest itself is still to come.
+        let name_alone = !keeps_none && m.files.is_empty();
+        if !name_alone {
+            self.manifest_seen = true;
+        }
         if self.target.is_none() {
             if keeps_none {
                 return;
@@ -1205,6 +1210,9 @@ impl DddPatcher {
             }
         }
         target.world_key.clone_from(&m.world_key);
+        if name_alone {
+            return;
+        }
         let mut mismatch = None;
         // A manifest names every deletion of the world: one sent again names the same ones, which
         // are not taken twice.
@@ -3720,6 +3728,82 @@ mod tests {
         assert!(!p.take_switched());
         drop(p);
         drop(scratch);
+    }
+
+    /// Behaviour: net.dat-patch.each-world-a-server-serves-keeps-its-own-folder
+    /// A world the client already keeps, reached at an address it has not played it at: named ahead
+    /// of the patch's start, with its manifest to come behind it, the start's deletions go into the
+    /// folder the client keeps for that world. The name alone is not taken for the manifest.
+    #[test]
+    fn a_world_named_ahead_of_the_patchs_start_is_patched_in_the_folder_kept_for_it() {
+        const ADDRESS: &str = "127.0.0.1:9000";
+        let scratch = dereth_dat::testing::ScratchDir::new("ddd-named").expect("scratch");
+        let (gone, kept) = (0x2100_0001, 0x2100_0002);
+        let base = language_file(&scratch.path().join("base"), [gone, kept], 1);
+        let root = scratch.path().join("server");
+        let own = crate::world_overlay::world_folder(&root, "World");
+        land_overlay(&own, &base, "World", 0x2100_0003, &[5; 24]);
+        let start = crate::world_overlay::world_folder(&root, ADDRESS);
+        let mut p = DddPatcher::new(Some(
+            OverlayTarget::with_bases(
+                OverlayDir::new(&start).expect("a folder"),
+                [(DatTarget::Local, base.clone())],
+                ADDRESS,
+            )
+            .for_each_world_in(&root, ADDRESS, ADDRESS),
+        ));
+        p.on_interrogation();
+        p.answered_for(None);
+        let name = DddOverlayManifest {
+            world_key: "World".into(),
+            ..DddOverlayManifest::default()
+        };
+        p.on_manifest_part(&name);
+        assert!(!p.manifest_seen(), "the manifest is still to come");
+        assert!(p.take_switched());
+        assert_eq!(p.dir(), Some(own.as_path()));
+        p.on_begin(&DddBeginDdd {
+            data_expected: 0,
+            revisions: vec![dereth_protocol::admin::PatchRevision {
+                dat_file_type: 1,
+                dat_file_id: 3,
+                iteration: 3,
+                ids_to_download: Vec::new(),
+                ids_to_purge: vec![gone],
+            }],
+        });
+        p.on_manifest_part(&DddOverlayManifest {
+            files: vec![dereth_protocol::admin::OverlayFileManifest {
+                dat_file_type: 1,
+                dat_file_id: 3,
+                base_name: "client_local_English.dat".into(),
+                base_fingerprint: dereth_dat::overlay::fingerprint(&base),
+                base_records: None,
+                base_iterations: 1,
+                exact_iterations: false,
+                revisions: vec![3],
+                records: Vec::new(),
+                tombstones: vec![dereth_protocol::admin::OverlayTombstone {
+                    id: gone,
+                    mask: 0,
+                    iteration: 3,
+                }],
+            }],
+            ..name
+        });
+        p.on_end();
+        assert_eq!(p.refused(), None, "{:?}", p.notices());
+        assert!(p.manifest_seen());
+        let layer = OverlayDir::new(&own)
+            .unwrap()
+            .layer_over(DatTarget::Local, &base, Some("World"))
+            .expect("the world's overlay")
+            .expect("a container");
+        assert!(layer.read(DataId(gone)).is_err(), "deleted there");
+        assert!(
+            !start.is_dir() || OverlayDir::new(&start).unwrap().containers().is_empty(),
+            "nothing is written under the address"
+        );
     }
 
     /// Behaviour: none (tooling: which side a player is told to update)

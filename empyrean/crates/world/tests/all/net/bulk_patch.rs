@@ -5,6 +5,9 @@
 //! that could not finish names in `0xF7EE` goes as `0xF7E2`s, once each, and so does a whole offer
 //! it declines or nobody collects in its 120 seconds. A world with the stream off patches as
 //! before, and the overlay a client takes holds the same records whichever way they came.
+//! To a client that takes it there (`FLAG_MANIFEST_STREAM`) the stream brings the world's manifest
+//! ahead of its records, and nothing but the world's name goes over UDP; a client whose stream did
+//! not bring it says so, and is sent it over UDP ahead of its records, once.
 //! Fixture: the retail dats (`DERETH_TEST_DAT_DIR`) and an overlay written in a scratch folder.
 
 use std::io::{ErrorKind, Read, Write};
@@ -17,9 +20,9 @@ use dereth_dat::overlay::{OverlayDir, OverlayWriter};
 use dereth_dat::{ModernDat, RetailDatStore};
 use dereth_primitives::{DataId, NetQueue};
 use dereth_protocol::admin::{
-    DddBeginDdd, DddBulkDecline, DddBulkOffer, DddData, DddInterrogation, DddInterrogationResponse,
-    DddOverlayManifest, MostlyConsecutiveIntSet, OverlayBase, TaggedIterationList, BULK_MAGIC,
-    BULK_VERSION,
+    BulkFrame, DddBeginDdd, DddBulkDecline, DddBulkOffer, DddData, DddInterrogation,
+    DddInterrogationResponse, DddOverlayManifest, MostlyConsecutiveIntSet, OverlayBase,
+    TaggedIterationList, BULK_MAGIC, BULK_VERSION, BULK_VERSION_MANIFEST,
 };
 use empyrean_common::master_configuration::MasterConfiguration;
 use empyrean_dat::{DatManager, RealDats};
@@ -197,14 +200,28 @@ fn stream(port: u32, offer: &DddBulkOffer) -> Option<Vec<DddData>> {
     stream_with(port, &offer.token)
 }
 
-/// The stream `token` opens.
+/// The stream `token` opens, of records alone.
 fn stream_with(port: u32, token: &[u8; 16]) -> Option<Vec<DddData>> {
+    let frames = frames_of(port, token, BULK_VERSION)?;
+    Some(
+        frames
+            .into_iter()
+            .map(|f| match f {
+                BulkFrame::Record(d) => *d,
+                BulkFrame::Manifest(m) => panic!("a manifest in a stream of version 1: {m:?}"),
+            })
+            .collect(),
+    )
+}
+
+/// Every frame of the stream of `version` that `token` opens.
+fn frames_of(port: u32, token: &[u8; 16], version: u32) -> Option<Vec<BulkFrame>> {
     let at = SocketAddr::from(([127, 0, 0, 1], u16::try_from(port).expect("a port")));
     let mut s = TcpStream::connect_timeout(&at, GUARD).ok()?;
     s.set_read_timeout(Some(GUARD)).expect("a read deadline");
     s.set_write_timeout(Some(GUARD)).expect("a write deadline");
     s.write_all(&BULK_MAGIC).ok()?;
-    s.write_all(&BULK_VERSION.to_le_bytes()).ok()?;
+    s.write_all(&version.to_le_bytes()).ok()?;
     s.write_all(token).ok()?;
     let mut out = Vec::new();
     loop {
@@ -216,7 +233,7 @@ fn stream_with(port: u32, token: &[u8; 16]) -> Option<Vec<DddData>> {
         }
         let mut body = vec![0u8; len];
         fill(&mut s, &mut body)?;
-        out.push(dereth_protocol::read_body::<DddData>(&body).expect("a record"));
+        out.push(BulkFrame::read(version, &body).expect("a frame"));
     }
 }
 
@@ -393,7 +410,14 @@ fn what_a_client_declines_goes_over_udp_once_however_it_is_split() {
         named(5..15),
         vec![(0, 1, 0x0600_0001), (7, 7, FIRST)],
     ] {
-        ts.send_message(id, NetQueue::ClientCache, &DddBulkDecline { pending });
+        ts.send_message(
+            id,
+            NetQueue::ClientCache,
+            &DddBulkDecline {
+                pending,
+                manifest: false,
+            },
+        );
     }
     ts.run_until(8.0, |ts| ts.received::<DddData>(id).len() >= 15);
     ts.run_until(1.0, |_| false);
@@ -430,6 +454,234 @@ fn an_offer_nobody_collects_goes_over_udp() {
     assert!(
         stream(listen(), &offer).is_none(),
         "a withdrawn offer opens no stream"
+    );
+}
+
+/// What a client that takes the manifest from the stream asks for.
+const TAKES_MANIFEST: u32 = DddInterrogationResponse::FLAG_BULK
+    | DddInterrogationResponse::FLAG_MANIFEST_PARTS
+    | DddInterrogationResponse::FLAG_MANIFEST_STREAM;
+
+/// The manifests the server sent `id` over UDP that name the world's files: whole, or the parts of
+/// one. The world's name alone is not among them.
+fn udp_manifests(ts: &TestServer, id: ClientId) -> Vec<DddOverlayManifest> {
+    ts.received::<DddOverlayManifest>(id)
+        .into_iter()
+        .filter(|m| !m.files.is_empty())
+        .collect()
+}
+
+/// The opcode of every message the server sent `id`, in the order they came.
+fn opcodes(ts: &TestServer, id: ClientId) -> Vec<u32> {
+    ts.received_raw(id).iter().map(|m| m.opcode).collect()
+}
+
+/// The opcodes among `of` that the server sent `id`, in the order they came.
+fn order(ts: &TestServer, id: ClientId, of: [u32; 2]) -> Vec<u32> {
+    let mut seen: Vec<u32> = opcodes(ts, id)
+        .into_iter()
+        .filter(|o| of.contains(o))
+        .collect();
+    seen.dedup();
+    seen
+}
+
+/// A client that takes the manifest from the stream hears only the world's name over UDP, ahead of
+/// the patch's start; its stream brings the manifest, the same one a client patched over UDP is
+/// sent, ahead of every record. A hello of the other version opens nothing and leaves the ticket.
+#[test]
+fn a_client_that_takes_the_manifest_from_the_stream_reads_it_there_ahead_of_every_record() {
+    let port = listen();
+    let scratch = dereth_dat::testing::ScratchDir::new("bulk-manifest").expect("scratch");
+    let (dats, base) = world(scratch.path());
+    let (mut before, id) = exchange(&dats, &answer(&base, false));
+    before.run_until(1.0, |_| false);
+    let over_udp = udp_manifests(&before, id);
+    assert_eq!(over_udp.len(), 1, "a small manifest goes whole");
+
+    let (mut ts, id) = exchange(&dats, &answer_asking(&base, TAKES_MANIFEST));
+    ts.run_until(1.0, |_| false);
+    let named = ts.received::<DddOverlayManifest>(id);
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0].world_key, WORLD);
+    assert!(named[0].files.is_empty(), "the world's name alone");
+    assert_eq!(
+        order(
+            &ts,
+            id,
+            [
+                <DddOverlayManifest as dereth_protocol::Message>::OPCODE.0,
+                <DddBeginDdd as dereth_protocol::Message>::OPCODE.0
+            ]
+        ),
+        [0xF7EC, 0xF7E7],
+        "the name comes ahead of the patch's start"
+    );
+    let offer = ts.received::<DddBulkOffer>(id).remove(0);
+    assert_eq!(offer.version, BULK_VERSION_MANIFEST);
+    assert!(
+        frames_of(port, &offer.token, BULK_VERSION).is_none(),
+        "a hello of version 1 opens nothing"
+    );
+    let frames = frames_of(port, &offer.token, offer.version).expect("the stream");
+    let parts = frames
+        .iter()
+        .take_while(|f| matches!(f, BulkFrame::Manifest(_)))
+        .count();
+    assert!(parts > 0, "the manifest comes first");
+    assert_eq!(
+        frames[..parts],
+        [BulkFrame::Manifest(Box::new(over_udp[0].clone()))],
+        "the manifest a client patched over UDP is sent"
+    );
+    let mut ids: Vec<u32> = frames[parts..]
+        .iter()
+        .map(|f| match f {
+            BulkFrame::Record(d) => d.resource_id,
+            BulkFrame::Manifest(_) => panic!("a part of the manifest behind a record"),
+        })
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, (FIRST..FIRST + RECORDS).collect::<Vec<_>>());
+    // Collected: neither goes over UDP when the ticket's 120 seconds are up.
+    ts.run_until(125.0, |_| false);
+    assert!(ts.received::<DddData>(id).is_empty() && udp_manifests(&ts, id).is_empty());
+}
+
+/// A client released before the manifest could come down the stream asks as it always did, and is
+/// answered as it always was: the manifest over UDP, and an offer of version 1, which does not
+/// say its version. So is one that joins no manifest from parts.
+#[test]
+fn a_client_that_does_not_take_the_manifest_from_the_stream_is_served_as_before() {
+    let port = listen();
+    let scratch = dereth_dat::testing::ScratchDir::new("bulk-older-client").expect("scratch");
+    let (dats, base) = world(scratch.path());
+    for asks in [
+        DddInterrogationResponse::FLAG_BULK | DddInterrogationResponse::FLAG_MANIFEST_PARTS,
+        DddInterrogationResponse::FLAG_BULK | DddInterrogationResponse::FLAG_MANIFEST_STREAM,
+    ] {
+        let (mut ts, id) = exchange(&dats, &answer_asking(&base, asks));
+        ts.run_until(1.0, |_| false);
+        assert_eq!(udp_manifests(&ts, id).len(), 1, "{asks:#x}");
+        assert_eq!(ts.received::<DddOverlayManifest>(id).len(), 1, "{asks:#x}");
+        let offer = ts.received::<DddBulkOffer>(id).remove(0);
+        assert_eq!(offer.version, BULK_VERSION, "{asks:#x}");
+        assert_eq!(
+            dereth_protocol::write_body(&offer).expect("a body").len(),
+            32,
+            "{asks:#x}: the offer as it always was"
+        );
+        let records = stream(port, &offer).expect("the stream");
+        assert_eq!(records.len(), RECORDS as usize, "{asks:#x}");
+    }
+}
+
+/// A client whose stream did not bring the manifest is sent it over UDP ahead of its records, and
+/// once however often it says so; one that has it is sent its records alone.
+#[test]
+fn a_client_that_lacks_the_streams_manifest_is_sent_it_over_udp_once_ahead_of_its_records() {
+    listen();
+    let scratch = dereth_dat::testing::ScratchDir::new("bulk-lacking").expect("scratch");
+    let (dats, base) = world(scratch.path());
+    for manifest in [true, false] {
+        let (mut ts, id) = exchange(&dats, &answer_asking(&base, TAKES_MANIFEST));
+        ts.run_until(1.0, |_| false);
+        assert!(udp_manifests(&ts, id).is_empty());
+        let some = (0..10).map(|n| (0, 1, FIRST + n)).collect();
+        for pending in [some, Vec::new()] {
+            ts.send_message(
+                id,
+                NetQueue::ClientCache,
+                &DddBulkDecline { pending, manifest },
+            );
+        }
+        ts.run_until(8.0, |ts| {
+            ts.received::<DddData>(id).len() >= RECORDS as usize
+        });
+        ts.run_until(1.0, |_| false);
+        assert_eq!(
+            udp_ids(&ts, id),
+            (FIRST..FIRST + RECORDS).collect::<Vec<_>>()
+        );
+        assert_eq!(udp_manifests(&ts, id).len(), usize::from(manifest));
+        if manifest {
+            let opcodes = opcodes(&ts, id);
+            let last = opcodes.iter().rposition(|o| *o == 0xF7EC);
+            let first = opcodes.iter().position(|o| *o == 0xF7E2);
+            assert!(last < first, "the manifest comes ahead of the records");
+        }
+    }
+}
+
+/// A stream nobody collects, and one the world cannot offer, are the patch as before: the manifest
+/// over UDP, then every record. So is a world with the stream off, whatever its client asks.
+#[test]
+fn a_manifest_whose_stream_is_not_collected_not_offered_or_off_goes_over_udp() {
+    listen();
+    let scratch = dereth_dat::testing::ScratchDir::new("bulk-unoffered").expect("scratch");
+    let (dats, base) = world(scratch.path());
+    let asks = answer_asking(&base, TAKES_MANIFEST);
+    let whole = |ts: &mut TestServer, id: ClientId, how: &str| {
+        ts.run_until(135.0, |ts| {
+            ts.received::<DddData>(id).len() >= RECORDS as usize
+        });
+        assert_eq!(
+            udp_ids(ts, id),
+            (FIRST..FIRST + RECORDS).collect::<Vec<_>>(),
+            "{how}"
+        );
+        assert_eq!(udp_manifests(ts, id).len(), 1, "{how}");
+        let opcodes = opcodes(ts, id);
+        let last = opcodes.iter().rposition(|o| *o == 0xF7EC);
+        let first = opcodes.iter().position(|o| *o == 0xF7E2);
+        assert!(last < first, "{how}: the manifest first");
+    };
+    let (mut ts, id) = exchange(&dats, &asks);
+    assert_eq!(ts.received::<DddBulkOffer>(id).len(), 1);
+    whole(&mut ts, id, "not collected");
+
+    let mut config = MasterConfiguration::default();
+    config.dat_overlay.bulk = false;
+    let (mut ts, id) = exchange_with(&dats, &asks, config);
+    assert!(ts.received::<DddBulkOffer>(id).is_empty());
+    whole(&mut ts, id, "off");
+
+    // No ticket to be had: the patch is already past the manifest when the offer is refused.
+    let (mut ts, id) = exchange(&dats, &answer_asking(&base, 0));
+    ts.run_until(8.0, |ts| {
+        ts.received::<DddData>(id).len() >= RECORDS as usize
+    });
+    let had = (
+        udp_manifests(&ts, id).len(),
+        ts.received::<DddData>(id).len(),
+    );
+    let session = ts
+        .world
+        .sessions
+        .iter()
+        .next()
+        .map(|(id, _)| id)
+        .expect("the session");
+    let items = (FIRST..FIRST + RECORDS)
+        .map(|n| (n, empyrean_dat::DatDatabaseType::Portal))
+        .collect();
+    let dats = Arc::clone(&ts.world.dats);
+    empyrean_world::network::handlers::ddd_handler::offer_bulk(
+        &mut ts.world,
+        session,
+        (items, Some(Default::default())),
+        &dats,
+        None,
+    );
+    ts.run_until(8.0, |ts| {
+        ts.received::<DddData>(id).len() >= had.1 + RECORDS as usize
+    });
+    assert!(ts.received::<DddBulkOffer>(id).is_empty(), "no offer");
+    assert_eq!(udp_manifests(&ts, id).len(), had.0 + 1, "refused");
+    assert_eq!(
+        ts.received::<DddData>(id).len(),
+        had.1 + RECORDS as usize,
+        "refused"
     );
 }
 
@@ -478,6 +730,7 @@ fn apply(ts: &TestServer, id: ClientId, base: &RetailDatStore, dir: &Path, recor
 
 #[test]
 fn the_overlay_a_client_takes_holds_the_same_bytes_whichever_way_its_records_came() {
+    use dereth_client_runtime::bulk_patch::{BulkDownload, PatchSource};
     let port = listen();
     let scratch = dereth_dat::testing::ScratchDir::new("bulk-identical").expect("scratch");
     let (dats, base) = world(scratch.path());
@@ -493,8 +746,7 @@ fn the_overlay_a_client_takes_holds_the_same_bytes_whichever_way_its_records_cam
     ts.run_until(1.0, |_| false);
     let offer = ts.received::<DddBulkOffer>(id).remove(0);
     let at = std::net::SocketAddr::from(([127, 0, 0, 1], u16::try_from(port).expect("a port")));
-    let mut download =
-        dereth_client_runtime::bulk_patch::BulkDownload::start(at, offer.token).expect("a reader");
+    let mut download = BulkDownload::start(at, offer.token, offer.version).expect("a reader");
     let mut streamed = Vec::new();
     while download.ended().is_none() {
         assert!(download.wait(GUARD), "the stream ends");
@@ -506,6 +758,37 @@ fn the_overlay_a_client_takes_holds_the_same_bytes_whichever_way_its_records_cam
     let by_stream = scratch.path().join("by-stream");
     apply(&ts, id, &base, &by_stream, &streamed);
 
+    // And with the manifest from the stream too, which then comes behind the patch's start.
+    let (mut ts, id) = exchange(&dats, &answer_asking(&base, TAKES_MANIFEST));
+    ts.run_until(1.0, |_| false);
+    let offer = ts.received::<DddBulkOffer>(id).remove(0);
+    let mut download = BulkDownload::start(at, offer.token, offer.version).expect("a reader");
+    let by_both = scratch.path().join("by-stream-with-manifest");
+    {
+        use dereth_client_runtime::ddd::{DddPatcher, OverlayTarget};
+        let dir = OverlayDir::new(&by_both).expect("the client's overlay folder");
+        let mut patcher = DddPatcher::new(Some(OverlayTarget::new(dir, &base, "127.0.0.1:9000")));
+        patcher.on_interrogation();
+        for m in ts.received::<DddOverlayManifest>(id) {
+            patcher.on_manifest(&m);
+        }
+        patcher.on_begin(&ts.received::<DddBeginDdd>(id).remove(0));
+        assert!(!patcher.manifest_seen(), "the world's name is no manifest");
+        while download.ended().is_none() {
+            assert!(download.wait(GUARD), "the stream ends");
+            while let Some(m) = PatchSource::next_manifest(&mut download) {
+                patcher.on_manifest_part(&m);
+            }
+            for d in download.drain(usize::MAX) {
+                assert!(patcher.manifest_seen(), "the manifest came first");
+                patcher.on_data(&d.record);
+            }
+        }
+        let summary = patcher.on_end();
+        assert_eq!(patcher.refused(), None, "{:?}", patcher.notices());
+        assert_eq!((summary.refused, summary.still_pending), (0, 0));
+    }
+
     // Each overlay is read through by the client's own files: every record the world added is
     // the world's own bytes either way, and so is every revision. (The container files are not
     // compared whole: two patches the same way into two folders differ in their headers.)
@@ -514,7 +797,7 @@ fn the_overlay_a_client_takes_holds_the_same_bytes_whichever_way_its_records_cam
             .with_overlay(&OverlayDir::new(dir).expect("an overlay"), None)
             .expect("the overlay lies over the base")
     };
-    let (udp, tcp) = (read(&by_udp), read(&by_stream));
+    let (udp, tcp, both) = (read(&by_udp), read(&by_stream), read(&by_both));
     for n in 0..RECORDS {
         let (id, want) = (
             FIRST + n,
@@ -530,11 +813,18 @@ fn the_overlay_a_client_takes_holds_the_same_bytes_whichever_way_its_records_cam
             want,
             "{id:#010X}"
         );
+        assert_eq!(
+            both.read_portal(DataId(id)).expect("behind its manifest"),
+            want,
+            "{id:#010X}"
+        );
     }
-    assert_eq!(
-        dereth_dat::overlay::base_iterations(udp.portal()),
-        dereth_dat::overlay::base_iterations(tcp.portal())
-    );
+    for streamed in [&tcp, &both] {
+        assert_eq!(
+            dereth_dat::overlay::base_iterations(udp.portal()),
+            dereth_dat::overlay::base_iterations(streamed.portal())
+        );
+    }
     assert!(!files(&by_udp).is_empty() && files(&by_udp).len() == files(&by_stream).len());
 }
 

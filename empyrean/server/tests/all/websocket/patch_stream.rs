@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use empyrean_dat::{DatDatabaseType, FakeDats};
 use empyrean_server::websocket::{patch_route, EndpointConfig, WebSocketEndpoint};
-use empyrean_world::managers::bulk_patch::{BulkItem, Limits, Service};
+use empyrean_world::managers::bulk_patch::{BulkItem, Limits, Load, Service};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::{Message, WebSocket};
@@ -32,6 +32,11 @@ fn service() -> Arc<Service> {
 
 /// A ticket for [`RECORDS`] records of [`SIZE`], some compressed, opening from `address`.
 fn offer(service: &Service, address: IpAddr) -> [u8; 16] {
+    offer_carrying(service, address, false)
+}
+
+/// [`offer`], its stream carrying the world's manifest too when `manifest`.
+fn offer_carrying(service: &Service, address: IpAddr, manifest: bool) -> [u8; 16] {
     let mut fake = FakeDats::new();
     for n in 0..RECORDS {
         let bytes = (0..SIZE)
@@ -39,7 +44,7 @@ fn offer(service: &Service, address: IpAddr) -> [u8; 16] {
             .collect();
         fake = fake.with_raw(DatDatabaseType::Portal, FIRST + n, bytes);
     }
-    let items = (0..RECORDS)
+    let items: Vec<BulkItem> = (0..RECORDS)
         .map(|n| BulkItem {
             id: FIRST + n,
             db: DatDatabaseType::Portal,
@@ -48,7 +53,10 @@ fn offer(service: &Service, address: IpAddr) -> [u8; 16] {
         .collect();
     service
         .offer(
-            items,
+            Load {
+                items,
+                manifest: manifest.then(Default::default),
+            },
             fake.build().expect("fake dats"),
             Arc::default(),
             "a client",
@@ -59,17 +67,22 @@ fn offer(service: &Service, address: IpAddr) -> [u8; 16] {
 
 /// The stream's hello for `token`: its magic, its version (1) and the token.
 fn hello(token: [u8; 16]) -> Vec<u8> {
+    hello_of(token, 1)
+}
+
+/// The hello for `token` of a stream of `version`.
+fn hello_of(token: [u8; 16], version: u32) -> Vec<u8> {
     let mut h = b"DBLK".to_vec();
-    h.extend_from_slice(&1u32.to_le_bytes());
+    h.extend_from_slice(&version.to_le_bytes());
     h.extend_from_slice(&token);
     h
 }
 
 /// The TCP stream `token` opens, whole.
-fn over_tcp(service: &Service, token: [u8; 16]) -> Vec<u8> {
+fn over_tcp(service: &Service, hello: &[u8]) -> Vec<u8> {
     let mut s = TcpStream::connect((LOOPBACK, service.port())).expect("connects");
     s.set_read_timeout(Some(HANG)).expect("set");
-    s.write_all(&hello(token)).expect("the hello");
+    s.write_all(hello).expect("the hello");
     let mut out = Vec::new();
     s.read_to_end(&mut out).expect("the stream");
     out
@@ -125,13 +138,38 @@ fn over_websocket(
     }
 }
 
+/// A stream that carries the world's manifest brings it over the endpoint as over TCP: the same
+/// bytes, a whole message in each frame, the manifest's first.
+#[test]
+fn the_websocket_stream_carries_the_manifest_ahead_of_the_records_as_the_tcp_stream_does() {
+    let service = service();
+    let e = endpoint(&service, false);
+    let ticket = || hello_of(offer_carrying(&service, LOOPBACK, true), 2);
+    let expected = over_tcp(&service, &ticket());
+    let (got, code) = over_websocket(&e, &ticket(), None);
+    assert_eq!(code, Some(CloseCode::Normal));
+    assert!(got == expected, "the same bytes");
+    let (mut at, mut opcodes) = (0, Vec::new());
+    loop {
+        let dword = |at: usize| u32::from_le_bytes(got[at..at + 4].try_into().expect("four"));
+        let len = dword(at) as usize;
+        if len == 0 {
+            break;
+        }
+        opcodes.push(dword(at + 4));
+        at += 4 + len;
+    }
+    assert_eq!(opcodes[0], 0xF7EC, "the manifest first");
+    assert_eq!(opcodes[1..], [0xF7E2; RECORDS as usize], "then the records");
+}
+
 /// A ticket's hello over the endpoint reads the same bytes the TCP stream sends for a ticket of
 /// the same records, and opens its ticket once.
 #[test]
 fn the_websocket_stream_carries_the_tcp_streams_bytes_and_its_ticket_opens_once() {
     let service = service();
     let e = endpoint(&service, false);
-    let expected = over_tcp(&service, offer(&service, LOOPBACK));
+    let expected = over_tcp(&service, &hello(offer(&service, LOOPBACK)));
     assert!(expected.len() > 4 * SIZE, "a stream past the first window");
     let token = offer(&service, LOOPBACK);
     let (got, code) = over_websocket(&e, &hello(token), None);

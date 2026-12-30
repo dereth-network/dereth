@@ -159,6 +159,10 @@ impl<S: Shell> App<S> {
         // CD-bulk-patch: this frame's share of what the patch stream brought goes in as its
         // `0xF7E2`s.
         spans.sub(crate::frame::SubStep::BulkRecords);
+        let manifest = self.streamed_manifest();
+        if !manifest.is_empty() {
+            self.process_logon_event_queue(shell, manifest);
+        }
         self.apply_bulk_records();
         // And of the records that came as `0xF7E2`s.
         self.apply_waiting_records();

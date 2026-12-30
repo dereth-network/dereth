@@ -311,21 +311,9 @@ pub fn ddd_interrogation_response_within(
             if let Some(s) = w.sessions.get_mut(session) {
                 s.overlay_asked_again = true;
             }
-            // The world's name alone: a whole manifest is many fragments, and would arrive after
-            // the question that follows it, which the client would answer before it heard the
-            // name. A world that patches the client sends the whole manifest ahead of its patch.
-            enqueue_send(
-                w,
-                session,
-                dat_overlay::game_message_overlay_manifest(
-                    &dereth_protocol::admin::DddOverlayManifest {
-                        world_key: our_world.clone(),
-                        total_bytes: 0,
-                        files: Vec::new(),
-                        part: None,
-                    },
-                ),
-            );
+            // The world's name alone, which arrives ahead of the question that follows it. A world
+            // that patches the client sends the whole manifest with its patch.
+            enqueue_send(w, session, dat_overlay::game_message_world_name(&dats));
             let again = game_message_ddd_interrogation(w);
             enqueue_send(w, session, again);
             return Ok(());
@@ -541,6 +529,30 @@ pub fn ddd_interrogation_response_within(
         let total_missing_iterations = r.total_missing_iterations;
         let mut total_file_size = r.total_file_size;
         let missing_iterations = r.iterations;
+        // DIVERGE (V519): a client that can take the patch as a TCP stream is offered one in place
+        // of its records' `0xF7E2`s; so is one playing over the WebSocket endpoint that can take it
+        // over a second connection to the endpoint, when the endpoint serves it.
+        let overlay = &empyrean_common::config_manager::ConfigManager::config().dat_overlay;
+        let flags = extension.as_ref().map_or(0, |r| r.flags);
+        let over_stream = w.net.session(session).is_some_and(|s| s.core.over_stream);
+        let asks = flags & dereth_protocol::admin::DddInterrogationResponse::FLAG_BULK != 0
+            || (flags & dereth_protocol::admin::DddInterrogationResponse::FLAG_BULK_WEB != 0
+                && over_stream
+                && bulk_patch::over_websocket());
+        let bulk = overlay_patching && overlay.bulk && bulk_patch::port().is_some() && asks;
+        // And its stream carries the manifest when it takes it there, which joins it from parts,
+        // and there is a record for the stream to bring.
+        let streams_manifest = bulk
+            && in_parts
+            && flags & dereth_protocol::admin::DddInterrogationResponse::FLAG_MANIFEST_STREAM != 0
+            && [
+                (DatDatabaseType::Portal, &**dats.portal_dat()),
+                (DatDatabaseType::Language, &**dats.language_dat()),
+                (DatDatabaseType::Cell, &**dats.cell_dat()),
+            ]
+            .into_iter()
+            .filter_map(|(t, db)| Some((missing_iterations.get(&t)?, db)))
+            .any(|(m, db)| m.values().flatten().any(|f| db.contains_file(*f)));
         // Whether the manifest goes: one too long for one message, to a client that joins no
         // parts, is refused (V590).
         let mut manifest_goes = true;
@@ -549,13 +561,19 @@ pub fn ddd_interrogation_response_within(
             // DIVERGE (V437, V438): the manifest ahead of the patch, the world's cell records in
             // it, and the overlay's deletions purged.
             if overlay_patching {
-                // DIVERGE (V591): in parts to a client that joins them.
-                let manifest = dat_overlay::game_messages_overlay_manifest(
-                    dat_overlay::manifest(&dats, &client_bases),
-                    in_parts,
-                );
-                manifest_goes = dat_overlay::manifest_goes(&manifest);
-                manifest_messages = manifest;
+                // DIVERGE (V591): in parts to a client that joins them. One the stream carries is
+                // built as the stream opens, and comes after the patch's start: the client is told
+                // the world's name ahead of it, so the start's deletions go in that world's folder.
+                if streams_manifest {
+                    manifest_messages = vec![dat_overlay::game_message_world_name(&dats)];
+                } else {
+                    let manifest = dat_overlay::game_messages_overlay_manifest(
+                        dat_overlay::manifest(&dats, &client_bases),
+                        in_parts,
+                    );
+                    manifest_goes = dat_overlay::manifest_goes(&manifest);
+                    manifest_messages = manifest;
+                }
                 if let Some(cells) = missing_iterations.get(&DatDatabaseType::Cell) {
                     let sizes = w.ddd_manager.dat_file_sizes.get(&DatDatabaseType::Cell);
                     for files in cells.values() {
@@ -609,7 +627,6 @@ pub fn ddd_interrogation_response_within(
         enqueue_send(w, session, patch_status_message);
         let now = w.now.utc;
         // DIVERGE (V437): a client that keeps overlays is sent its records at the overlay's rate.
-        let overlay = &empyrean_common::config_manager::ConfigManager::config().dat_overlay;
         let (rate, bytes) = if overlay_patching {
             (overlay.records_per_minute, overlay.bytes_per_second)
         } else {
@@ -629,16 +646,6 @@ pub fn ddd_interrogation_response_within(
             format(total_file_size / 1024, "N0")
         );
 
-        // DIVERGE (V519): a client that can take the patch as a TCP stream is offered one in place
-        // of its records' `0xF7E2`s; so is one playing over the WebSocket endpoint that can take it
-        // over a second connection to the endpoint, when the endpoint serves it.
-        let flags = extension.as_ref().map_or(0, |r| r.flags);
-        let over_stream = w.net.session(session).is_some_and(|s| s.core.over_stream);
-        let asks = flags & dereth_protocol::admin::DddInterrogationResponse::FLAG_BULK != 0
-            || (flags & dereth_protocol::admin::DddInterrogationResponse::FLAG_BULK_WEB != 0
-                && over_stream
-                && bulk_patch::over_websocket());
-        let bulk = overlay_patching && overlay.bulk && bulk_patch::port().is_some() && asks;
         // DIVERGE (V591): a stream's records wait for the manifest, so a client whose manifest
         // cannot go is sent its records as `0xF7E2`s, which do not.
         if bulk && !manifest_goes {
@@ -690,7 +697,14 @@ pub fn ddd_interrogation_response_within(
             }
         }
         if !bulk_items.is_empty() {
-            offer_bulk(w, session, bulk_items, &dats);
+            let manifest = streams_manifest.then(|| (&client_bases).into());
+            offer_bulk(
+                w,
+                session,
+                (bulk_items, manifest),
+                &dats,
+                bulk_patch::service().map(|s| &**s),
+            );
         }
     } else if client_is_missing_iterations && !enable_dat_patching {
         // DIVERGE (V437): a client that keeps no overlay of its own, missing a world's overlay, is
@@ -716,12 +730,15 @@ pub fn ddd_interrogation_response_within(
 }
 
 /// Not ACE (V519): `items` offered to `session` as a TCP stream (`0xF7ED`), with a ticket that
-/// goes back to the `0xF7E2` queue unless its client collects it.
-fn offer_bulk(
+/// goes back to the `0xF7E2` queue unless its client collects it. The stream carries the world's
+/// manifest too when `manifest` gives the client's bases; where none can be offered, or its client
+/// does not collect it, the manifest goes over the game connection ahead of them.
+pub fn offer_bulk(
     w: &mut World,
     session: SessionId,
-    items: Vec<(u32, DatDatabaseType)>,
+    (items, manifest): (Vec<(u32, DatDatabaseType)>, Option<dat_overlay::KeptBases>),
     dats: &std::sync::Arc<empyrean_dat::DatManager>,
+    service: Option<&bulk_patch::Service>,
 ) {
     let sizes = &w.ddd_manager.dat_file_sizes;
     let mut bytes = 0u64;
@@ -746,14 +763,24 @@ fn offer_bulk(
     let address = w.net.session(session).map(|s| s.core.end_point_c2s.ip());
     // Each compressed record goes as the copy the world keeps for every client.
     let records = std::sync::Arc::clone(&w.ddd_manager.overlay_records);
-    let offered = bulk_patch::service()
-        .zip(address)
-        .and_then(|(service, address)| {
-            let token =
-                service.offer(tickets, std::sync::Arc::clone(dats), records, &who, address)?;
-            Some((u32::from(service.port()), token))
-        });
+    let offered = service.zip(address).and_then(|(service, address)| {
+        let token = service.offer(
+            bulk_patch::Load {
+                items: tickets,
+                manifest: manifest.clone(),
+            },
+            std::sync::Arc::clone(dats),
+            records,
+            &who,
+            address,
+        )?;
+        Some((u32::from(service.port()), token))
+    });
+    let version = bulk_patch::stream_version(manifest.is_some());
     let Some((port, token)) = offered else {
+        if let Some(bases) = manifest {
+            bulk_patch::send_manifest(w, session, &bases);
+        }
         for (id, db) in items {
             ddd_manager::add_to_queue(w, session, id, db);
         }
@@ -767,6 +794,7 @@ fn offer_bulk(
             deadline,
             claimed: false,
             items,
+            manifest,
         });
     }
     enqueue_send(
@@ -780,6 +808,7 @@ fn offer_bulk(
                 token,
                 records,
                 bytes,
+                version,
             },
         ),
     );
@@ -791,7 +820,8 @@ fn offer_bulk(
 
 /// Not ACE (V519): `0xF7EE`, a client that did not take or could not finish its stream: what it
 /// names as still pending, or the whole offer when it names nothing, goes as `0xF7E2`s. The offer
-/// stays until `0xF7EA`, so a long list may come as several declines, and a record goes once.
+/// stays until `0xF7EA`, so a long list may come as several declines, and a record goes once. One
+/// that still lacks the manifest its stream was to carry says so, and is sent it first, once.
 pub fn ddd_bulk_decline(
     w: &mut World,
     message: &mut Payload<'_>,
@@ -814,11 +844,15 @@ pub fn ddd_bulk_decline(
     pending.claimed = true;
     let left = pending.items.len();
     let again = bulk_patch::take_declined(pending, &decline.pending);
+    let manifest = pending.manifest.take_if(|_| decline.manifest);
     log::info!(
         "[DDD] client {} declined its patch stream: {} of the {left} records left go as 0xF7E2s",
         account(w, session),
         again.len(),
     );
+    if let Some(bases) = manifest {
+        bulk_patch::send_manifest(w, session, &bases);
+    }
     for (id, db) in again {
         ddd_manager::add_to_queue(w, session, id, db);
     }

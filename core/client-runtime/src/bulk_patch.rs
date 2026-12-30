@@ -6,7 +6,10 @@
 //! as a second connection to the endpoint and feeds it to the client
 //! ([`BulkFeed`](crate::bulk_patch::BulkFeed)). On the desktop, a thread connects to that port at
 //! the server's address, sends the magic, the version and the token, and reads the records as
-//! `DddData` bodies, each behind its length, until a length of 0. TCP's flow control paces it; the
+//! `DddData` bodies, each behind its length, until a length of 0. A client that also set
+//! `FLAG_MANIFEST_STREAM` is offered a stream whose frames say what they are, and which brings the
+//! world's manifest ahead of the records: it is far larger than the records of a patch from one
+//! month to the next, and the game's own messages are slow. TCP's flow control paces it; the
 //! records waiting for the frame loop are bounded by their bytes, so a client that applies them
 //! more slowly than they arrive slows the stream rather than piling them up. The frame loop
 //! applies each one as the `0xF7E2` it stands for. A stream that cannot be opened, breaks, stalls
@@ -99,6 +102,24 @@ pub fn offer_choice(can_stream: bool, asked: bool, reading: bool) -> OfferChoice
     }
 }
 
+/// What a client sends on a stream of `version` before anything comes back: the magic, the
+/// version and the `token` of its offer.
+#[must_use]
+pub fn hello(token: [u8; 16], version: u32) -> Vec<u8> {
+    let mut hello = Vec::with_capacity(24);
+    hello.extend_from_slice(&dereth_protocol::admin::BULK_MAGIC);
+    hello.extend_from_slice(&version.to_le_bytes());
+    hello.extend_from_slice(&token);
+    hello
+}
+
+/// Whether the client reads a stream of `version`.
+#[must_use]
+pub const fn reads_version(version: u32) -> bool {
+    use dereth_protocol::admin::{BULK_VERSION, BULK_VERSION_MANIFEST};
+    matches!(version, BULK_VERSION | BULK_VERSION_MANIFEST)
+}
+
 pub mod feed;
 
 pub use feed::BulkFeed;
@@ -109,6 +130,12 @@ pub trait PatchSource {
     /// How long, by the caller's clock at `now`, the stream has brought nothing more until
     /// records are taken from it, as far as the calls have seen; `None` while it can.
     fn held_for(&mut self, now: std::time::Duration) -> Option<std::time::Duration>;
+    /// Whether the stream brings the world's manifest ahead of its records
+    /// ([`BULK_VERSION_MANIFEST`](dereth_protocol::admin::BULK_VERSION_MANIFEST)).
+    fn carries_manifest(&self) -> bool;
+    /// The next part of the manifest, when that is what comes next: a record that has arrived
+    /// stays for [`Self::next_record`].
+    fn next_manifest(&mut self) -> Option<Box<dereth_protocol::admin::DddOverlayManifest>>;
     /// The next record that has arrived, decoded, if one has.
     fn next_record(&mut self) -> Option<crate::ddd::Decoded>;
     /// The stream's stages as log lines, each once.
@@ -217,9 +244,9 @@ mod stream {
     use std::sync::{Arc, Condvar, Mutex};
     use std::time::Duration;
 
-    use dereth_protocol::admin::{DddData, BULK_MAGIC, BULK_VERSION};
+    use dereth_protocol::admin::{BulkFrame, DddOverlayManifest, BULK_VERSION};
 
-    use super::{PatchSource, Tally, WorkClock};
+    use super::{hello, PatchSource, Tally, WorkClock};
     use crate::ddd::Decoded;
 
     /// How long a stream may take over each step, and how much it may hold, before it is given up
@@ -228,8 +255,8 @@ mod stream {
     pub struct Limits {
         /// To connect.
         pub connect: Duration,
-        /// To bring one whole record, its length and its body, by the stream's clock: a stream
-        /// that stalls or trickles fails here.
+        /// To bring one whole record or part of the manifest, its length and its body, by the
+        /// stream's clock: a stream that stalls or trickles fails here.
         pub record: Duration,
         /// The bytes of records waiting for the frame loop at most, as they came and inflated; a
         /// record larger than this alone still goes.
@@ -251,6 +278,8 @@ mod stream {
 
     #[derive(Debug)]
     enum Msg {
+        /// A part of the manifest, and the bytes it came as.
+        Manifest(Box<DddOverlayManifest>, usize),
         Record(Decoded),
         Done,
         Failed(String),
@@ -328,20 +357,22 @@ mod stream {
         arrived: Arc<Arrived>,
         end: Option<Result<(), String>>,
         tally: Tally,
+        /// The stream's version, by its offer.
+        version: u32,
         /// When [`Self::held_for`] first found the stream held up, by the caller's clock.
         held_since: Option<Duration>,
     }
 
     impl BulkDownload {
-        /// Open the stream at `addr` with `token`, on a thread of its own.
+        /// Open the stream of `version` at `addr` with `token`, on a thread of its own.
         ///
         /// # Errors
         /// The thread cannot start.
-        pub fn start(addr: SocketAddr, token: [u8; 16]) -> std::io::Result<Self> {
+        pub fn start(addr: SocketAddr, token: [u8; 16], version: u32) -> std::io::Result<Self> {
             let limits = Limits::default();
             Self::start_with(
                 move || TcpStream::connect_timeout(&addr, limits.connect),
-                token,
+                (token, version),
                 limits,
                 WorkClock::default(),
             )
@@ -353,7 +384,7 @@ mod stream {
         /// The thread cannot start.
         pub fn start_with(
             dial: impl FnOnce() -> std::io::Result<TcpStream> + Send + 'static,
-            token: [u8; 16],
+            (token, version): ([u8; 16], u32),
             limits: Limits,
             mut clock: WorkClock,
         ) -> std::io::Result<Self> {
@@ -367,7 +398,14 @@ mod stream {
                 .spawn(move || {
                     // Each record is decoded here, off the frame loop: inflated and hashed, so
                     // the frame loop only writes it.
-                    let take = |d: Box<DddData>| {
+                    let take = |f: BulkFrame, came: usize| {
+                        let d = match f {
+                            BulkFrame::Manifest(m) => {
+                                return theirs.take(came, limits.queued)
+                                    && tx.send(Msg::Manifest(m, came)).is_ok();
+                            }
+                            BulkFrame::Record(d) => d,
+                        };
                         let n = d.data.len() as u64;
                         let d = crate::ddd::decode(d);
                         let taken =
@@ -378,7 +416,10 @@ mod stream {
                         }
                         taken
                     };
-                    let end = match dial().and_then(|s| read(s, token, &limits, &mut clock, take)) {
+                    let hello = hello(token, version);
+                    let end = match dial()
+                        .and_then(|s| read(s, (&hello, version), &limits, &mut clock, take))
+                    {
                         Ok(()) => {
                             counted.all.store(true, Ordering::Release);
                             Msg::Done
@@ -395,6 +436,7 @@ mod stream {
                 arrived,
                 end: None,
                 tally: Tally::default(),
+                version,
                 held_since: None,
             })
         }
@@ -433,25 +475,52 @@ mod stream {
 
         fn take(&mut self, m: Msg) {
             match m {
-                Msg::Record(_) => unreachable!("records are taken by drain"),
+                Msg::Record(_) | Msg::Manifest(..) => unreachable!("taken by their own calls"),
                 Msg::Done => self.end = Some(Ok(())),
                 Msg::Failed(e) => self.end = Some(Err(e)),
             }
         }
 
-        /// The records that have arrived, decoded, up to about `max_bytes` of them as they came.
+        /// The next message off the channel, one put back first, when one has come.
+        fn receive(&mut self) -> Option<Msg> {
+            match self.next.take().map_or_else(|| self.rx.try_recv(), Ok) {
+                Ok(m) => Some(m),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => {
+                    Some(Msg::Failed("the stream's thread ended".to_owned()))
+                }
+            }
+        }
+
+        /// The next part of the manifest, when that is what the stream brought next; a stream
+        /// that ends before any more of it has [ended](Self::ended).
+        pub fn next_manifest(&mut self) -> Option<Box<DddOverlayManifest>> {
+            if self.end.is_some() {
+                return None;
+            }
+            match self.receive()? {
+                Msg::Manifest(m, came) => {
+                    self.budget.give(came);
+                    return Some(m);
+                }
+                Msg::Record(d) => self.next = Some(Msg::Record(d)),
+                end => self.take(end),
+            }
+            None
+        }
+
+        /// The records that have arrived, decoded, up to about `max_bytes` of them as they came,
+        /// and none past a part of the manifest that still waits ([`Self::next_manifest`]).
         pub fn drain(&mut self, max_bytes: usize) -> Vec<Decoded> {
             let mut out = Vec::new();
             let mut taken = 0usize;
             while self.end.is_none() && taken < max_bytes {
-                let m = match self.next.take().map_or_else(|| self.rx.try_recv(), Ok) {
-                    Ok(m) => m,
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        Msg::Failed("the stream's thread ended".to_owned())
-                    }
-                };
+                let Some(m) = self.receive() else { break };
                 match m {
+                    Msg::Manifest(..) => {
+                        self.next = Some(m);
+                        break;
+                    }
                     Msg::Record(d) => {
                         taken += d.data.len();
                         self.tally.took(d.data.len());
@@ -535,6 +604,14 @@ mod stream {
             Self::held_for(self, now)
         }
 
+        fn carries_manifest(&self) -> bool {
+            self.version != BULK_VERSION
+        }
+
+        fn next_manifest(&mut self) -> Option<Box<DddOverlayManifest>> {
+            Self::next_manifest(self)
+        }
+
         fn next_record(&mut self) -> Option<Decoded> {
             Self::next_record(self)
         }
@@ -615,21 +692,18 @@ mod stream {
         Ok(())
     }
 
-    /// Read the stream on `s`, handing each record to `take` until it answers false or the stream
-    /// ends with a length of 0; each record's time is measured by `clock`.
+    /// Read the stream of `version` on `s`, asked for with `hello`, handing each record and part
+    /// of the manifest to `take`, with the bytes it came as, until it answers false or the stream
+    /// ends with a length of 0; the time of each is measured by `clock`.
     fn read(
         mut s: TcpStream,
-        token: [u8; 16],
+        (hello, version): (&[u8], u32),
         limits: &Limits,
         clock: &mut WorkClock,
-        mut take: impl FnMut(Box<DddData>) -> bool,
+        mut take: impl FnMut(BulkFrame, usize) -> bool,
     ) -> std::io::Result<()> {
         s.set_write_timeout(Some(limits.record))?;
-        let mut hello = Vec::with_capacity(24);
-        hello.extend_from_slice(&BULK_MAGIC);
-        hello.extend_from_slice(&BULK_VERSION.to_le_bytes());
-        hello.extend_from_slice(&token);
-        s.write_all(&hello)?;
+        s.write_all(hello)?;
         let mut r = BufReader::with_capacity(1 << 20, s);
         loop {
             let deadline = clock.now() + limits.record;
@@ -644,9 +718,9 @@ mod stream {
             }
             let mut body = vec![0u8; len];
             read_by(&mut r, &mut body, deadline, clock)?;
-            let d = dereth_protocol::read_body::<DddData>(&body)
+            let f = BulkFrame::read(version, &body)
                 .map_err(|e| Error::new(ErrorKind::InvalidData, e.to_string()))?;
-            if !take(Box::new(d)) {
+            if !take(f, len) {
                 return Ok(());
             }
         }

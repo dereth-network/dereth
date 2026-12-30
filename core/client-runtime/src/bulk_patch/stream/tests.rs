@@ -2,6 +2,7 @@
 //! end, each of which the frame loop turns into a decline so the patch completes the old way.
 
 use super::*;
+use dereth_protocol::admin::DddData;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
@@ -94,7 +95,7 @@ fn open_after(addr: SocketAddr, limits: Limits, ahead: usize) -> BulkDownload {
             }
             Ok(s)
         },
-        TOKEN,
+        (TOKEN, BULK_VERSION),
         limits,
         still(),
     )
@@ -338,7 +339,7 @@ fn a_stream_refused_or_blocked_fails_at_once() {
     // Blocked by a firewall: the connection never opens, and the attempt times out.
     let mut d = BulkDownload::start_with(
         || Err(std::io::Error::from(ErrorKind::TimedOut)),
-        TOKEN,
+        (TOKEN, BULK_VERSION),
         Limits::default(),
         still(),
     )
