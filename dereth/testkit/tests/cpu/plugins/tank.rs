@@ -397,6 +397,120 @@ fn a_weapon_hunter_walks_during_mana_recovery_and_buffs_when_ready() {
     );
 }
 
+/// Behaviour: plugins.samples.the-tank-buffs-at-the-level-its-skill-reaches-and-climbs-as-it-rises
+#[test]
+fn the_tank_refills_mana_while_it_can_still_afford_stamina_to_mana() {
+    let (mut run, _) = tank(vec![wand()]);
+    run.casts_land(true);
+    for buff in [2087, 1133, 2215] {
+        run.set_spell_mana(buff, 30);
+    }
+    run.set_spell_mana(1676, 20);
+    // Enough for the next buff, but not for it and a Stamina to Mana after it.
+    run.set_vitals((100, 100), (100, 100), (40, 100));
+    run.type_line("/tank set EnableNav false");
+    run.type_line("/tank forcebuff");
+    run.advance(1.0);
+    let sent = run.sent();
+    let first = sent.iter().find(|s| s.starts_with("cast "));
+    assert_eq!(
+        first.map(String::as_str),
+        Some("cast 1676 0x50000001"),
+        "{:#?}",
+        run.console(TANK)
+    );
+}
+
+/// Behaviour: plugins.samples.the-tank-buffs-at-the-level-its-skill-reaches-and-climbs-as-it-rises
+#[test]
+fn a_tank_with_mana_conversion_holds_back_only_what_its_casts_have_been_taking() {
+    let (mut run, _) = tank(vec![wand()]);
+    run.casts_land(true);
+    run.set_skill("Mana Conversion", 300);
+    let buffs = [2087, 1133, 2215];
+    for buff in buffs {
+        run.set_spell_mana(buff, 30);
+    }
+    run.set_spell_mana(1676, 20);
+    run.set_vitals((100, 100), (100, 100), (100, 100));
+    run.type_line("/tank set EnableNav false");
+    run.type_line("/tank forcebuff");
+    // Each cast takes 3 of the spell's 30 mana.
+    let mut mana = 100;
+    let mut seen = 0;
+    for _ in 0..400 {
+        run.advance(0.04);
+        let cast = buffs
+            .iter()
+            .map(|b| sent_count(&run, &format!("cast {b} 0x50000001")))
+            .sum::<usize>();
+        if cast > seen {
+            seen = cast;
+            mana -= 3;
+            run.set_vitals((100, 100), (100, 100), (mana, 100));
+        }
+    }
+    assert_eq!(seen, 3, "{:#?}", run.console(TANK));
+    // Too little for a buff and a Stamina to Mana at full price, plenty at this character's.
+    run.set_vitals((100, 100), (100, 100), (30, 100));
+    run.type_line("/tank forcebuff");
+    run.advance(6.0);
+    assert_eq!(
+        sent_count(&run, "cast 1676 0x50000001"),
+        0,
+        "{:?}",
+        run.sent()
+    );
+}
+
+/// Between fights the Tank takes its stamina back with Revitalize, which costs mana. A character
+/// whose mana does not hold a buff, a refill and that Revitalize still gets its buffs, rather than
+/// Stamina to Mana and Revitalize in turn without end.
+///
+/// Behaviour: plugins.samples.the-tank-buffs-at-the-level-its-skill-reaches-and-climbs-as-it-rises
+#[test]
+fn the_tank_goes_on_buffing_with_too_little_mana_to_hold_a_refill_back() {
+    const BUFFS: [u32; 3] = [2087, 1133, 2215];
+    const BUFF: u32 = 70;
+    const TO_MANA: u32 = 60;
+    const REVITALIZE: u32 = 70;
+    const MOST: (u32, u32) = (200, 270);
+    let (mut run, _) = tank(vec![wand()]);
+    run.casts_land(true);
+    for buff in BUFFS {
+        run.set_spell_mana(buff, BUFF as i32);
+    }
+    run.set_spell_mana(1676, TO_MANA as i32);
+    run.set_spell_mana(1177, REVITALIZE as i32);
+    let (mut stamina, mut mana) = MOST;
+    run.set_vitals((100, 100), (stamina, MOST.0), (mana, MOST.1));
+    run.type_line("/tank set EnableNav false");
+    // Every buff stays due.
+    run.type_line("/tank set RebuffTimeRemainingSeconds 100000");
+    run.type_line("/tank start");
+    let (mut seen, mut buffed) = (0, 0);
+    for _ in 0..600 {
+        run.advance(0.1);
+        let casts: Vec<String> = run.sent()[seen..].to_vec();
+        seen += casts.len();
+        for cast in casts {
+            if cast.starts_with("cast 1676 ") {
+                mana = mana.saturating_sub(TO_MANA) + stamina / 2 * 3 / 2;
+                stamina -= stamina / 2;
+            } else if cast.starts_with("cast 1177 ") {
+                mana = mana.saturating_sub(REVITALIZE);
+                stamina += 120;
+            } else if cast.starts_with("cast ") {
+                mana = mana.saturating_sub(BUFF);
+                buffed += 1;
+            }
+            (stamina, mana) = (stamina.min(MOST.0), mana.min(MOST.1));
+        }
+        run.set_vitals((100, 100), (stamina, MOST.0), (mana, MOST.1));
+    }
+    assert!(buffed > 5, "{buffed} buffs in a minute: {:?}", run.sent());
+}
+
 /// VTank's Force Buff: every buff is cast again at once, whatever time it has left, each once; a
 /// pause holds the sequence and the resumed run carries it on without casting again what it has
 /// cast; a cancel ends it; and with the macro stopped, a run for the buffs alone casts them and

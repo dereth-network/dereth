@@ -5683,8 +5683,8 @@ pub static ROWS: &[Behaviour] = &[
         id: "plugins.samples.the-tank-buffs-at-the-level-its-skill-reaches-and-climbs-as-it-rises",
         says: "The Tank casts each buff at the highest level its buffed skill casts reliably (the \
                spell's difficulty and SpellDiffExcessThreshold-Buff more), climbs to a higher \
-               level once the skill reaches it, and with too little mana for a buff casts Stamina \
-               to Mana first.",
+               level once the skill reaches it, and where its mana allows refills it with Stamina \
+               to Mana before a buff would leave too little to cast that.",
         since: THIS_CLIENT,
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-TANK-PYRAMID"),

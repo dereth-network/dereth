@@ -28,6 +28,29 @@ local FAST_CAST_MS = 5000
 -- The mana wanted over what the spell costs; and the share of stamina under which mana is not made of it.
 local MANA_OVER, STAMINA_LOW = 5, 0.4
 
+-- Mana Conversion takes less than a spell's mana: the share of it each of the last buffs took.
+local paid = {}
+
+local function converts_mana()
+	for _, sk in ipairs(game.player.skills or {}) do
+		if sk.name == "Mana Conversion" then
+			return sk.training ~= "untrained"
+		end
+	end
+	return false
+end
+
+-- The share of a spell's mana to allow for: the largest the last buffs took, or all of it until
+-- a few have been seen.
+local function mana_share()
+	if #paid < 3 then return 1 end
+	local most = 0.25
+	for _, s in ipairs(paid) do
+		most = math.max(most, s)
+	end
+	return math.min(most, 1)
+end
+
 -- One buff step for `wanted` (a buff `buffs.needed` answered): into magic stance, the mana cycle
 -- when there is too little for it, then the cast. Answers true when it did something.
 function buffing.step(wanted, on_route)
@@ -37,19 +60,34 @@ function buffing.step(wanted, on_route)
 	-- Too little mana for the buff: the mana cycle first. Stamina to Mana while there is the
 	-- stamina for it, else Revitalize (stamina back for mana) while there is the mana for that.
 	local mana = game.player.mana
-	local need = (wanted.spell.mana or 0) + MANA_OVER
+	local share_paid = mana_share()
+	local need = math.ceil((wanted.spell.mana or 0) * share_paid) + MANA_OVER
 	-- A new character may only have the spell's base cost. At full mana let
 	-- the server decide what the spell costs after mana conversion.
 	if mana and mana.max then need = math.min(need, mana.max) end
 	if on_route and mana and mana.current < need then return false end
 	if not arms.ready_magic() or not run.active() then return false end
 	run.set_state("Buffing")
-	if mana ~= nil and mana.current ~= nil and mana.current < need then
+	-- Refill while there is still the mana to do it: a Revitalize and a Stamina to Mana are
+	-- held back from the buffs.
+	local keep = need
+	if not on_route and mana and mana.max then
+		local restam = recharge.cost("stamina") * share_paid
+		local refill = math.ceil(restam + recharge.cost("mana") * share_paid)
+		-- Between fights a Revitalize takes the stamina back too. Where the character's mana does
+		-- not hold that as well, it would fall under this again each time, and no buff be cast.
+		if buffs.forcing() or need + refill + restam <= mana.max then
+			keep = math.min(need + refill, mana.max)
+		end
+	end
+	if mana ~= nil and mana.current ~= nil and mana.current < keep then
+		local tried = false
 		local stam = vitals.share("stamina") or 0
 		local order = stam < STAMINA_LOW and { "stamina", "mana" } or { "mana" }
 		for _, vital in ipairs(order) do
 			local ok, line = recharge.step(vital, "magic", false)
 			if line ~= nil then
+				tried = true
 				run.note("%s (for %s, %d mana wanted)", line, wanted.spell.name, need)
 				if ok then
 					run.count("recharges")
@@ -58,12 +96,25 @@ function buffing.step(wanted, on_route)
 			end
 		end
 		-- Neither: a rest gets it back.
-		rest.step(need)
-		return true
+		if mana.current < need then
+			rest.step(need)
+			return true
+		end
+		-- A fizzle is tried again before the buff spends what is left.
+		if tried then return true end
 	end
 	-- Fast-cast buffs (VTank's): the character moves backward while it casts, which casts sooner.
 	local backing = S.get("FastCastBuffs") and domains.can("nav") and nav.motion("backward", FAST_CAST_MS) or nil
+	local before = game.player.mana and game.player.mana.current
 	local ok, line = buffs.cast(wanted)
+	local after = game.player.mana and game.player.mana.current
+	local base = wanted.spell.mana or 0
+	if ok and base > 0 and before and after and after < before and converts_mana() then
+		table.insert(paid, (before - after) / base)
+		if #paid > 10 then table.remove(paid, 1) end
+	elseif not ok and string.find(line, "too little mana", 1, true) then
+		paid = {}
+	end
 	recharge.other_cast()
 	if backing ~= nil then
 		nav.stop()

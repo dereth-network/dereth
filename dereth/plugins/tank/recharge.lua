@@ -689,6 +689,12 @@ function R.apply(vital, way)
 	return false, ok and (line .. " (no increase)") or line
 end
 
+-- The mana the spell for `vital` takes, 0 when the character has none to cast.
+function R.cost(vital)
+	local sp = spell(vital)
+	return sp and said(sp.id).mana or 0
+end
+
 function R.step(vital, stance, low, save_items)
 	return R.apply(vital, R.choose(vital, stance, low, save_items))
 end
