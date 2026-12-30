@@ -7,6 +7,8 @@ what they see, not how it was done.
 
 ## Unreleased
 
+## 0.10.8 (2026-12-30)
+
 - An update stopped by a full disk now says so, and how much room its backup needs.
 
 ## 0.10.7 (2026-12-24)
