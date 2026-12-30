@@ -1,0 +1,15 @@
+says = "A plugin that wants its fellows' vitals live asks once: the server is asked again each time a character enters the world, until the plugin wants them no more."
+[case]
+profile = "pregame"
+since = "0.19"
+game = "dereth"
+needs = ["world.pregame"]
+[scenario]
+world = "scripted"
+seconds = 12
+[scenario.pregame]
+characters = ["Alpha", "Bravo"]
+[expect]
+status = "running"
+console = ["in the world\t1\tAlpha", "in the world\t2\tBravo", "in the world\t3\tAlpha", "in the world\t4\tAlpha"]
+sent = ["fellowship_updates on", "fellowship_updates on", "fellowship_updates on", "fellowship_updates off"]

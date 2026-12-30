@@ -1,0 +1,11 @@
+id = "conformance.fellowship-watch-again"
+name = "Conformance: fellowship-watch-again"
+version = "0.1.0"
+api = "0.19"
+contexts = ["pregame", "world"]
+
+[permissions]
+"session.control" = "Logs your character in and out."
+
+[capabilities]
+required = ["session.pregame"]

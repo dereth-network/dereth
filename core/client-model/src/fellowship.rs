@@ -25,6 +25,16 @@ pub enum FellowUpdate {
     Other(u32),
 }
 
+/// Who wants the fellows' live vitals in this session. The server has one switch for them, so what
+/// goes out is the two together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FellowFeed {
+    /// The fellowship panel, by its last request.
+    pub panel: bool,
+    /// The plugins.
+    pub plugins: bool,
+}
+
 impl FellowUpdate {
     #[must_use]
     pub fn from_raw(v: u32) -> Self {
@@ -304,7 +314,27 @@ impl crate::World {
     ///
     /// The shard sends `0x02C0 Fellowship_UpdateFellow` only while a client has asked for it.
     /// Runtime traffic contains an enable request, then sixteen updates, then a disable request.
+    ///
+    /// The panel's disable is not sent while a plugin wants the feed
+    /// ([`Self::watch_fellows`]); with no plugin wanting it, every request goes out.
     pub fn fellowship_update_request(&mut self, req: &mut dyn crate::RequestSink, on: bool) {
+        self.fellow_feed.panel = on;
+        if on || !self.fellow_feed.plugins {
+            Self::send_fellowship_update_request(req, on);
+        }
+    }
+
+    /// Whether the plugins want the fellows' live vitals. Each want is asked of the server,
+    /// whoever has the feed on already: it answers with the whole fellowship. Their end is sent
+    /// once, and not while the panel has the feed on.
+    pub fn watch_fellows(&mut self, req: &mut dyn crate::RequestSink, on: bool) {
+        let wanted = std::mem::replace(&mut self.fellow_feed.plugins, on);
+        if on || (wanted && !self.fellow_feed.panel) {
+            Self::send_fellowship_update_request(req, on);
+        }
+    }
+
+    fn send_fellowship_update_request(req: &mut dyn crate::RequestSink, on: bool) {
         req.send(crate::Request::FellowshipUpdateRequest(
             dereth_protocol::social::FellowshipUpdateRequest { on: i32::from(on) },
         ));

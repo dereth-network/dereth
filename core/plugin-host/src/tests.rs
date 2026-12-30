@@ -426,7 +426,7 @@ fn a_manifest_that_needs_more_than_the_host_offers_is_refused_with_the_reason() 
                 b"id = \"test.newer\"
 name = \"N\"
 version = \"1.0.0\"
-api = \"0.19\"
+api = \"0.20\"
 "
                 .to_vec(),
             ),
@@ -459,7 +459,7 @@ required = [\"overlay.world\"]
     );
     assert!(
         text.contains(
-            "test.newer was not loaded: it needs plugin API 0.19, and this host has 0.18"
+            "test.newer was not loaded: it needs plugin API 0.20, and this host has 0.19"
         ),
         "{text}"
     );
@@ -519,7 +519,7 @@ fn a_plugin_too_new_for_the_host_is_refused_for_its_version_whatever_else_its_ma
         files: [
             (
                 "plugin.toml".to_owned(),
-                b"id = \"test.newer\"\nname = \"N\"\nversion = \"1.0.0\"\napi = \"0.19\"\n\
+                b"id = \"test.newer\"\nname = \"N\"\nversion = \"1.0.0\"\napi = \"0.20\"\n\
                   future = true\n[capabilities]\nrequired = [\"telepathy\"]\n"
                     .to_vec(),
             ),
@@ -535,7 +535,7 @@ fn a_plugin_too_new_for_the_host_is_refused_for_its_version_whatever_else_its_ma
     let text = String::from_utf8(same.files["plugin.toml"].clone())
         .expect("text")
         .replace("test.newer", "test.same")
-        .replace("0.19", "0.18");
+        .replace("0.20", "0.19");
     same.files.insert("plugin.toml".into(), text.into_bytes());
     let mut h = Harness::new(vec![newer, same]);
     h.frame();
@@ -543,7 +543,7 @@ fn a_plugin_too_new_for_the_host_is_refused_for_its_version_whatever_else_its_ma
     let text = h.printed_text().join("\n");
     assert!(
         text.contains(
-            "test.newer was not loaded: it needs plugin API 0.19, and this host has 0.18"
+            "test.newer was not loaded: it needs plugin API 0.20, and this host has 0.19"
         ),
         "{text}"
     );
@@ -4764,6 +4764,112 @@ end)
             "line\tThe quick one's line\tquick",
             "line\tThe queued one's line\tqueued",
         ]
+    );
+}
+
+/// What a frame `dt` seconds on asks of the server about the fellows' vitals, carried out as the
+/// client's interaction step does.
+fn fellows_asked(h: &mut Harness, dt: f64, typed: &[ExtensionCommand]) -> Vec<bool> {
+    h.frame_with(dt, &[], typed);
+    let on: Vec<bool> = h
+        .requests
+        .iter()
+        .filter_map(|(r, _)| match r {
+            dereth_client_contract::UiRequest::FellowshipWatch { on } => Some(*on),
+            _ => None,
+        })
+        .collect();
+    if let Some(&last) = on.last() {
+        h.world.fellow_feed.plugins = last;
+    }
+    on
+}
+
+/// Each time a plugin says it wants the fellows' vitals the server is asked again, for it answers
+/// with the whole fellowship: at most once a second for all the plugins together, those said
+/// sooner waiting as one. An end is sent at once, and lets go of an ask still waiting.
+/// Behaviour: plugins.actions.a-plugin-keeps-its-fellows-vitals-live-until-none-wants-them
+#[test]
+fn a_want_of_the_fellows_vitals_said_again_asks_again_at_most_once_a_second() {
+    let watcher = |id: &str, verb: &str| {
+        package(
+            id,
+            &format!(
+                "commands.add(\"{verb}\", \"\", function(a) social.fellowship_watch(a ~= \"off\") end)"
+            ),
+            "",
+        )
+    };
+    let mut h = Harness::new(vec![watcher("test.a", "wanta"), watcher("test.b", "wantb")]);
+    h.login();
+    let (a, b) = ([typed("wanta", "")], [typed("wantb", "")]);
+    assert_eq!(fellows_asked(&mut h, 0.3, &a), [true], "the first want");
+    // Said by both, every frame for four seconds: at most one a second goes out.
+    let both = [typed("wanta", ""), typed("wantb", "")];
+    let on: Vec<bool> = (0..13)
+        .flat_map(|_| fellows_asked(&mut h, 0.3, &both))
+        .collect();
+    assert_eq!(on, [true; 3]);
+    // The last ones said wait for their second, and go as one.
+    let on: Vec<bool> = (0..12)
+        .flat_map(|_| fellows_asked(&mut h, 0.3, &[]))
+        .collect();
+    assert_eq!(on, [true; 1]);
+    assert_eq!(fellows_asked(&mut h, 0.3, &b), [true], "at once by now");
+    // One plugin's end stops nothing for the other; the last one's stops it, waiting ask and all.
+    assert_eq!(
+        fellows_asked(&mut h, 0.3, &[typed("wanta", "off"), typed("wantb", "")]),
+        [false; 0]
+    );
+    assert_eq!(
+        fellows_asked(&mut h, 0.3, &[typed("wantb", "off")]),
+        [false]
+    );
+    assert_eq!(fellows_asked(&mut h, 2.0, &[]), [false; 0]);
+}
+
+/// The fellows' vitals are asked for against what this session's world was asked: once wanted,
+/// each new session asks again, a plugin that failed too often lets go of its want, and nothing
+/// goes out with no character in the world.
+/// Behaviour: plugins.actions.a-plugin-keeps-its-fellows-vitals-live-until-none-wants-them
+#[test]
+fn a_want_of_the_fellows_vitals_is_asked_in_every_session_and_ends_with_a_plugin_that_fails() {
+    use dereth_client_contract::UiRequest;
+    // A frame a little over a second after the last.
+    let asked = |h: &mut Harness| fellows_asked(h, 1.01, &[]);
+    let mut h = Harness::new(vec![package(
+        "test.watch",
+        "social.fellowship_watch(true)\ncommands.add(\"fail\", \"\", function() error(\"always\") end)",
+        "",
+    )]);
+    assert_eq!(asked(&mut h), [false; 0], "no character in the world");
+    h.login();
+    h.world.fellow_feed.plugins = true;
+    assert_eq!(
+        asked(&mut h),
+        [false; 0],
+        "asked at the login, and not again"
+    );
+    // The character leaves and another comes: the client's world is a new one.
+    h.view.player = None;
+    h.world = World::new();
+    assert_eq!(asked(&mut h), [false; 0]);
+    h.view.player = Some(0x5000_0002);
+    assert_eq!(asked(&mut h), [true], "asked again in the new session");
+    // The connection is lost and made again between two frames.
+    h.world = World::new();
+    assert_eq!(asked(&mut h), [true], "and after a reconnection");
+    for _ in 0..40 {
+        h.frame_with(0.05, &[], &[typed("fail", "")]);
+    }
+    assert_eq!(h.host.plugins()[0].status, "suspended");
+    assert!(
+        matches!(
+            h.requests.as_slice(),
+            [(UiRequest::FellowshipWatch { on: false }, _)]
+        ),
+        "{:?}",
+        h.requests
     );
 }
 

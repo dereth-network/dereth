@@ -1,0 +1,20 @@
+says = "The server is asked for the fellows' vitals each time a plugin says it wants them, at most once a second, and told to stop when the last wants them no more: it says so, or stops."
+[case]
+profile = "core"
+since = "0.19"
+game = "dereth"
+needs = ["host.also", "input.unload", "world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 8
+[host]
+also = ["other"]
+[[step]]
+after = 1
+unload = "conformance.fellowship-watch-other"
+[[step]]
+after = 7
+unload = "conformance.fellowship-watch"
+[expect]
+status = "absent"
+sent = ["fellowship_updates on", "fellowship_updates on", "fellowship_updates on", "fellowship_updates off", "fellowship_updates on", "fellowship_updates off"]

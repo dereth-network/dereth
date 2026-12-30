@@ -1,0 +1,30 @@
+says = "A plugin tells an object something by its id, within its chat allowance and never as a command; a tell to an object the client does not know, to the character itself or without a line of words is refused and takes nothing of the allowance."
+[case]
+profile = "core"
+since = "0.19"
+game = "dereth"
+needs = ["world.scripted"]
+[scenario]
+world = "scripted"
+seconds = 5
+[[object]]
+id = 0x80000051
+name = "Town Crier"
+type = "creature"
+[expect]
+status = "running"
+console = [
+  "unknown\tfalse\trefused",
+  "itself\tfalse\trefused",
+  "empty\tfalse\trefused",
+  "blank\tfalse\trefused",
+  "two lines\tfalse\trefused",
+  "too long\tfalse\trefused",
+  "no text\tfalse\trefused",
+  "no object\tfalse\trefused",
+  "first\ttrue\t",
+  "second\ttrue\t",
+  "over\tfalse\tthree chat lines",
+  "later\ttrue\t",
+]
+sent = ["tell 0x80000051: level 1", "talk good day", "tell 0x80000051: /quit", "tell 0x80000051: again"]

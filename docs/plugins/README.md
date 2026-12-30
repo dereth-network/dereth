@@ -1,4 +1,4 @@
-# Dereth plugins: the specification (0.18)
+# Dereth plugins: the specification (0.19)
 
 **Provenance: design.** The plugin interface is Dereth's own addition, not part of the original game client; every statement here is what each of Dereth's hosts does.
 
@@ -11,7 +11,7 @@ Every Dereth client runs the same plugin API: the desktop client, the browser cl
 client and the retail client ([Dereth's hosts](#dereths-hosts)). Each says which capabilities it
 backs, and a plugin reads that rather than assuming.
 
-**The API version is `0.18`.** A plugin written for `0.1` to `0.17` runs unchanged. From 0.7 on, a
+**The API version is `0.19`.** A plugin written for `0.1` to `0.18` runs unchanged. From 0.7 on, a
 minor version only adds; only a major removes or changes anything, and 1.0 will run every 0.x
 plugin. A plugin written for a newer API is refused, and the player is told why
 ([API versions](manifest.md#api-versions)).
@@ -206,7 +206,7 @@ refused without them) and checks the rest at run time with `host.has(name)`.
 | `bindings` | the player's keys, by what they do: the keys on an action or a plugin's command, and, after a gesture, a key the player presses in the host's prompt given to one ([api](api.md#key-bindings)) |
 | `status` | the status board: short values each plugin publishes for the others in the client, read or heard as they change ([services](services.md#the-status-board)) |
 
-0.18 defines every capability. A host says which it offers, and how far, in `host.capabilities`
+0.19 defines every capability. A host says which it offers, and how far, in `host.capabilities`
 ([below](#how-far-a-host-backs-a-capability)). A host that draws nothing (the headless client)
 offers none of the capabilities that need the game drawn ([reference](reference/capabilities.md));
 a host without sound does not offer `audio.play`.
@@ -232,7 +232,7 @@ falls back otherwise.
 
 ## Dereth's hosts
 
-| host | `host.name` | capabilities (0.18) |
+| host | `host.name` | capabilities (0.19) |
 |---|---|---|
 | Dereth, desktop | `dereth-desktop` | `core`, `ui.window`, `ui.hud`, `ui.icons`, the four `overlay.*`, `map.clicks`, `world.picks`, `ui.camera`, `world.light`, `audio.play` (with sound), `nav.moveto`, `nav.sit`, `nav.journey`, `nav.path`, `session.pregame`, `session.notice`, `peers.local`, `net.http`, `messages`, `retail_ui`, `game.data`, `craft.recipes`, `quests`, `quests.flags`, `toolbar`, `bindings`, `ui.immediate`, `ui.immediate.textinput`, `ui.drag`, `status` |
 | Dereth in a browser | `dereth-web` | as the desktop but `ui.drag` (`audio.play`, `peers.local` and `net.http` where the page offers them) |

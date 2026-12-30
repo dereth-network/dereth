@@ -14,6 +14,18 @@ From 0.7 on, a minor version only adds ([the promise](manifest.md#the-promise)).
 is what a plugin can still notice: a host doing something in more cases or at a better time, a
 message that reads differently, or a limit the spec now states as hosts always kept it.
 
+## API 0.19
+
+### Added
+
+- `social.fellowship_watch` keeps the fellows' vitals live for the plugin with the fellowship page
+  closed ([api.md](api.md#the-fellows-vitals)).
+- `social.tell` tells a player or a creature something by its id, so that an NPC hears it
+  ([api.md](api.md#a-tell-by-id)).
+
+How a plugin uses these where the host has them and still runs on an older one:
+[manifest.md](manifest.md#what-a-plugin-meets-the-api-it-declares).
+
 ## API 0.18
 
 ### Added

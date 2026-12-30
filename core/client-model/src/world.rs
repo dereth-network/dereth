@@ -190,6 +190,9 @@ pub struct World {
     pub player_initialized: bool,
     /// The current fellowship, or `None` when not in one.
     pub fellowship: Option<dereth_rules::fellowship::Fellowship>,
+    /// Who wants the fellows' live vitals. The server keeps what it was asked for one session, and
+    /// so does this: a new session's world starts with nothing asked.
+    pub fellow_feed: crate::fellowship::FellowFeed,
     /// The secure-trade mirror and the ids needed to reject a second partner and defer an
     /// item-on-player gesture until registration.
     pub trade: crate::trade::TradeSystem,
@@ -350,6 +353,7 @@ impl World {
             minigame: crate::minigame::MiniGame::new(),
             player_initialized: false,
             fellowship: None,
+            fellow_feed: crate::fellowship::FellowFeed::default(),
             trade: crate::trade::TradeSystem::default(),
             shop: crate::vendor::Shop::default(),
             split: crate::inventory::SplitState::default(),

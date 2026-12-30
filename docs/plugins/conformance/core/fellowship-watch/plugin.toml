@@ -1,0 +1,4 @@
+id = "conformance.fellowship-watch"
+name = "Conformance: fellowship-watch"
+version = "0.1.0"
+api = "0.19"

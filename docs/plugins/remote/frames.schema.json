@@ -902,6 +902,56 @@
           }
         },
         {
+          "description": "Whether the plugin wants its fellows' vitals live, whatever pages are open: until it says false or stops, for each character it runs with. True again asks the server for the whole fellowship anew, at most once a second.",
+          "properties": {
+            "args": {
+              "additionalProperties": false,
+              "properties": {
+                "on": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "on"
+              ],
+              "type": "object"
+            },
+            "op": {
+              "const": "social.fellowship_watch"
+            }
+          },
+          "x-result": {
+            "type": "null"
+          }
+        },
+        {
+          "description": "Tell an object, a player or a creature, a line by its id, so that an NPC hears it. It counts in the plugin's chat allowance and is never read as a command.",
+          "properties": {
+            "args": {
+              "additionalProperties": false,
+              "properties": {
+                "object": {
+                  "type": "integer"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "object",
+                "text"
+              ],
+              "type": "object"
+            },
+            "op": {
+              "const": "social.tell"
+            }
+          },
+          "x-result": {
+            "type": "null"
+          }
+        },
+        {
           "description": "A spell of the spell table, or null.",
           "properties": {
             "args": {

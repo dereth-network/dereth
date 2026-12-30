@@ -230,6 +230,15 @@ api.social = {
 	fellowship_openness = function()
 		return request("social.fellowship_openness")
 	end,
+	-- Keep the fellows' vitals live, whatever pages are open, until `fellowship_watch(false)` or the
+	-- plugin stops.
+	fellowship_watch = function(on)
+		hostcall("social.fellowship_watch", on)
+	end,
+	-- Tell object `id`, a player or a creature, something: an NPC hears it as a tell of its own.
+	tell = function(id, text)
+		hostcall("social.tell", id, text)
+	end,
 	friend_add = function(name)
 		return request("social.friend_add", { name = name })
 	end,

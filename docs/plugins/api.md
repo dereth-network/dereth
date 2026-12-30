@@ -262,9 +262,18 @@ read the line, after it is narrowed to the client's code page (a full-width `／
 its plain form) and with any commas after it dropped. And a line a plugin sends is never taken for
 a command, even its own or one claimed after the line went: only the player's typing is.
 
+### A tell by id
+
+`social.tell(id, text)` tells the object with that id, a player or a creature, one line of at most
+400 characters: an NPC that answers to a word hears it, which `/tell Name, …` does not reach. It
+answers nothing; what the server says to it (`You tell …`, or that the one told is not there) comes
+in the chat. The text is never read as a command, whatever it begins with. A tell to an object the
+client does not know, to the character itself or with no text raises an error and does not count
+against the chat allowance; one that goes out does. It is covered by the permission `chat.send`.
+
 ### The chat allowance
 
-A plugin sends at most three lines in any three seconds, its says and its commands together: a
+A plugin sends at most three lines in any three seconds, its says, commands and tells together: a
 line is refused while three of the plugin's lines went out less than three seconds before it, so
 three may go at once and the fourth three seconds after the first. A refused line is not sent and
 does not count, and the call raises the error `a plugin may send three chat lines in any three
@@ -354,6 +363,19 @@ runs, so a read made again in the same run (a field of `game.player` or of an ob
 | `magic.find(name)` | every spell of the spell table with this name, case aside, each as `magic.spell` gives it: the ones the character knows first, then the rest, each in id order; an empty list when no spell has the name. One name can be several spells (a spell and the versions items and creatures cast often share it), and their icons can differ: `magic.find("Heal Self I")[1].icon` is a spell's icon by name. An item's icon by name is a known object's: `game.world:find{ name = "Pyreal", limit = 1 }[1].icon` |
 | `magic.known([from, count])` | the character's spell book: `{ id, name, school, level, category, difficulty, mana }` for each spell it knows that the spell table has, in id order; with `from` and `count`, only `count` of them from the `from`th (counting from 1). A character can know thousands of spells: read the book a page at a time, a page a frame, to stay within the time budget |
 | `regex.match(pattern, text [, ignore_case])` | the first match of a regular expression, `{ text, groups, named }`, or nil (the dialect: [automation.md](automation.md#patterns)) |
+
+### The fellows' vitals
+
+The server sends a fellow's health, stamina and mana as they change only to a client that asked for
+them, and the game asks while its fellowship page is open. `social.fellowship_watch(true)` asks for
+them whatever pages are open, until the plugin says `social.fellowship_watch(false)` or stops
+(unloaded, reloaded or suspended). A plugin says it once: the client asks again each time a
+character enters the world, in a fellowship or not. Saying `true` again fetches the whole
+fellowship anew, changed or not, from a server that answers each ask with it, as ACE and Empyrean
+do. The server is asked at most once a second for all plugins together: a sooner ask waits, and
+several go as one. Each plugin's want is its own, and so is the
+page's, so none ends it for another. The numbers are read as before: `game.player.fellowship`, or
+`world.object_changed` with `health` for a fellow in sight.
 
 ### Quests
 

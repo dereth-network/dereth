@@ -140,11 +140,11 @@ folder's name>` (lowercase, each run of other characters a `-`), the name the fo
 
 The API version, `MAJOR.MINOR`, is the one number a plugin declares (`api` in its manifest, the
 newest API version whose items it uses) and reads (`host.api`, and `host.info().api`). The WIT
-package's version is the API version as WIT writes it: API `0.18` is `@0.18.0`. The message bytes
+package's version is the API version as WIT writes it: API `0.19` is `@0.19.0`. The message bytes
 are the game's own protocol, named by `game`.
 
 **Every Dereth client runs the same API.** The desktop, browser, headless and retail clients each
-run plugins of API 0.18, and each says which capabilities it backs and how far
+run plugins of API 0.19, and each says which capabilities it backs and how far
 (`host.capabilities`, [the README](README.md#dereths-hosts)): a plugin reads that rather than
 assuming.
 
@@ -173,9 +173,9 @@ why.
 
 | the plugin declares | the host runs | what happens |
 |---|---|---|
-| `0.2` | `0.18` | it loads |
-| `0.19` or `1.0` | `0.18` | it is refused: "it needs plugin API 1.0, and this host has 0.18" |
-| `0.7`, `0.18` | `1.x` | it loads, read as `1.0` |
+| `0.2` | `0.19` | it loads |
+| `0.20` or `1.0` | `0.19` | it is refused: "it needs plugin API 1.0, and this host has 0.19" |
+| `0.7`, `0.19` | `1.x` | it loads, read as `1.0` |
 | `1.2` | `1.5` | it loads |
 | `1.5` | `1.2` | it is refused: "it needs plugin API 1.5, and this host has 1.2" |
 | `2.0` | `1.x` | it is refused for its version |
@@ -204,7 +204,10 @@ every item added in a 0.x is 1.0's. Each operation and event of the schema, each
 each action records the version that added it ([the reference](reference/operations.md)); one the
 first released host (0.7) had is marked 0.7, whenever it came. To use something newer than its
 `api` where the host has it, a plugin lists its capability as optional and checks `host.has`; to
-use an addition to a capability with no name of its own, it raises its `api`.
+use an addition to a capability with no name of its own, it raises its `api`. A plugin that must
+also run on hosts older than such an operation keeps its `api` and takes the operation's absence as
+"not here": in Lua the function is nil there, and a plugin program's call answers `unknown` (a
+compiled plugin that imports it is not loaded).
 
 ### What each version added
 

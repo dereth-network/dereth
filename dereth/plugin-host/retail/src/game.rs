@@ -48,6 +48,9 @@ const LOGIN_COMPLETE: u32 = 0x00A1;
 const GIVE: u32 = 0x00CD;
 const USE: u32 = 0x0036;
 const USE_ON: u32 = 0x0035;
+/// `Fellowship_UpdateRequest`: whether the server sends the fellows' vitals as they change. The
+/// client sends it as its fellowship page opens and closes.
+const FELLOWSHIP_UPDATES: u32 = 0x00A6;
 /// The game action that ends a trade, which the client sends as its trade window is closed.
 const TRADE_CLOSE: u32 = 0x01F7;
 /// The game actions that put an object in a slot of the shortcut bar and empty one
@@ -167,6 +170,9 @@ pub struct Game {
     /// The questions the model has held for a plugin, by kind and number, the newest last: a
     /// question answered at once is still known as a plugin's.
     plugins_questions: VecDeque<(i32, u32)>,
+    /// The asks for the fellows' vitals made for the plugins and not yet seen to go out, so that
+    /// one is not taken for the client's own.
+    feed_asks: VecDeque<bool>,
 }
 
 impl Default for Game {
@@ -199,6 +205,7 @@ impl Game {
             body: None,
             autorun: false,
             plugins_questions: VecDeque::new(),
+            feed_asks: VecDeque::new(),
         }
     }
 
@@ -463,7 +470,12 @@ impl Game {
             RADAR_RADIUS,
             LocalTime(now),
         );
-        self.interaction.take_pending_requests()
+        let made = self.interaction.take_pending_requests();
+        self.feed_asks.extend(made.iter().filter_map(|r| match r {
+            Request::FellowshipUpdateRequest(m) => Some(m.on != 0),
+            _ => None,
+        }));
+        made
     }
 
     /// Keep each frame's messages for the plugins, or not.
@@ -526,6 +538,7 @@ impl Game {
     /// client sent: a question that follows it is a plugin's only when the plugin asked for it. Its
     /// trade close is its trade window closed. Its shortcut put in a slot or taken out is the
     /// model's shortcut bar changed, as the client's own bar changed: the server says nothing back.
+    /// Its fellowship page opened or closed is what the page wants of the fellows' vitals.
     fn action_sent(&mut self, blob: &[u8]) {
         use dereth_client_sdk::model::questions::Act;
         let word = |at: usize| {
@@ -534,7 +547,22 @@ impl Game {
         };
         let world = &mut self.objects.world;
         match (word(8), word(12), word(16)) {
-            (Some(LOGIN_COMPLETE), ..) => self.facts.portal_space = false,
+            (Some(LOGIN_COMPLETE), ..) => {
+                self.facts.portal_space = false;
+                // One the client refused to send never goes out.
+                self.feed_asks.clear();
+            }
+            (Some(FELLOWSHIP_UPDATES), Some(on), _) => {
+                let on = on != 0;
+                if self.feed_asks.front() == Some(&on) {
+                    self.feed_asks.pop_front();
+                } else {
+                    world.fellow_feed.panel = on;
+                    // The page's close turned the server's one switch off: with the plugins' want
+                    // no longer met, the next frame asks for it again.
+                    world.fellow_feed.plugins &= on;
+                }
+            }
             (Some(GIVE), Some(target), _) => {
                 world.plugin_questions.last_act = Some((Act::Give, ObjectId(target)));
             }

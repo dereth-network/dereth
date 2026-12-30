@@ -3217,9 +3217,24 @@ impl PluginHost {
         } else {
             std::mem::take(&mut self.shared.chat_out)
         };
-        for text in said {
-            // Sent on the player's behalf: the client never takes it for a line they typed.
-            frame.request(dereth_client_contract::UiRequest::ChatLineOnBehalf { text, window: 0 });
+        for said in said {
+            frame.request(match said {
+                // Sent on the player's behalf: the client never takes it for a line they typed.
+                calls::Said::Line(text) => {
+                    dereth_client_contract::UiRequest::ChatLineOnBehalf { text, window: 0 }
+                }
+                calls::Said::Tell(target, text) => {
+                    dereth_client_contract::UiRequest::TellObject { target, text }
+                }
+            });
+        }
+        if self.context == Some(Context::World) {
+            if let Some(on) = self
+                .shared
+                .fellowship_watch_due(frame.world.fellow_feed.plugins, frame.local_time)
+            {
+                frame.request(dereth_client_contract::UiRequest::FellowshipWatch { on });
+            }
         }
         for r in self.shared.session.take_requests() {
             frame.session_request(r);
@@ -4903,6 +4918,7 @@ impl PluginHost {
             self.put_import();
         }
         self.release_character(id);
+        self.shared.fellow_watchers.remove(id);
         self.shared.session.forget(id);
         self.shared.net_pending.retain(|_, (p, _)| p != id);
         self.overlays.markers.retain(|m| m.plugin != id);

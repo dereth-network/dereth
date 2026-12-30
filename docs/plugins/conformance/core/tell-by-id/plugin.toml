@@ -1,0 +1,7 @@
+id = "conformance.tell-by-id"
+name = "Conformance: tell-by-id"
+version = "0.1.0"
+api = "0.19"
+
+[permissions]
+"chat.send" = "Tells the town crier something."

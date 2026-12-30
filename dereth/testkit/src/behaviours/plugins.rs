@@ -177,6 +177,20 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "plugins.actions.a-plugin-keeps-its-fellows-vitals-live-until-none-wants-them",
+        says: "A plugin can want its fellows' vitals live whatever pages are open. The server is \
+               asked for them each time a plugin says it wants them, at most once a second for \
+               all of them, again each time a character enters the world, and told to stop when \
+               the last wants them no more or stops. The fellowship page's own want is kept \
+               apart: its closing stops nothing while a plugin wants them, and a plugin's end \
+               stops nothing while the page is open.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-FELLOWSHIP-WATCH"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugin_keeps_its_fellows_vitals_live_until_none_wants_them",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "plugins.actions.a-plugin-reads-a-vendors-terms-and-hears-its-list-change",
         says: "A plugin reads the open vendor's terms: its name, what it charges and pays as \
                multiples of an item's value, the item it takes as payment with what the character \
@@ -1694,6 +1708,19 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-plugins",
         evidence: Evidence::Private("AC-EVID-PLUGINS-CHAT-FILTER"),
         station: "dereth-testkit::cpu::plugins::scenario_a_plugin_hides_incoming_lines",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "plugins.chat.a-plugin-tells-an-object-something-by-its-id",
+        says: "A plugin tells a player or a creature something by its id, so that a \
+               townsperson, whom a tell by name does not reach, hears it. The tell counts in the plugin's chat \
+               allowance and is never read as a command. A tell to an object the client does not \
+               know, to the character itself or without a line of words is refused and takes \
+               nothing of the allowance.",
+        since: THIS_CLIENT,
+        divergence: "CD-plugins",
+        evidence: Evidence::Private("AC-EVID-PLUGINS-TELL-BY-ID"),
+        station: "dereth-testkit::cpu::plugins::scenario_a_plugin_tells_an_object_something_by_its_id",
         tier: Tier::Cpu,
     },
     behaviour! {

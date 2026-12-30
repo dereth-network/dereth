@@ -382,8 +382,9 @@ and a question's context are in lower-case hexadecimal with `0x` and no leading 
 | a trade accepted | `trade_accept` |
 | a line said | `talk <text>` |
 | a chat emote | `emote <text>`, the text after the command (`/e waves 1` is `emote waves 1`) |
-| a tell | `tell <name>: <text>` |
+| a tell | `tell <name>: <text>`; one to an object by its id, `tell <object>: <text>` (`tell 0x80000051: hello`) |
 | a fellowship invitation | `fellowship_recruit <target>` |
+| the fellows' vitals asked for, or no more | `fellowship_updates on`, `fellowship_updates off` |
 | a recipe query | `recipe_query <request> <item> …` |
 | a shortcut set or cleared | `add_shortcut <slot> <object>`, `remove_shortcut <slot>` |
 | a contract abandoned | `abandon_contract <contract>` |
@@ -535,7 +536,7 @@ named, `detail` text or absent; `place` `[ns, ew]` or null; each of the others a
 text, as a case's expectations write them.
 
 **The host's description** is `{ host, version, api, game, profiles, capabilities, extensions,
-needs, clock }`: its name and version, the API version it implements (`"0.18"`), its game, the
+needs, clock }`: its name and version, the API version it implements (`"0.19"`), its game, the
 profiles it claims, the capabilities it offers by name, the extensions it offers with their
 versions (none of Dereth's hosts offers any), what its fixture can do, as a case's header names its
 needs (a need ending in `*` covers every one it begins, `input.*`), and the clock its frames run on:
@@ -608,7 +609,7 @@ A host's claims are a file it keeps with itself:
 
 ```toml
 host = "dereth-testkit"         # the host, as it describes itself
-api = "0.18"                    # the API version it claims at
+api = "0.19"                    # the API version it claims at
 profiles = ["core", "ui"]       # the profiles it passes
 lacks = ["world.scripted"]      # what its fixture lacks, as a case's needs name it (none when absent)
 [[skip]]                        # a case of them it may skip, and why, as the run says

@@ -196,6 +196,12 @@ pub enum UiRequest {
         text: String,
         window: u32,
     },
+    /// Tell the object `target`, a player or a creature, `text`: event `0x0032`. The text is
+    /// narrowed as a chat line is and is never read as a command.
+    TellObject {
+        target: ObjectId,
+        text: String,
+    },
     /// Sends `0x01E9 Character_RequestPing`.
     ///
     /// The link-status panel's update is the **only** thing in the client that sends it, and
@@ -994,6 +1000,12 @@ pub enum UiRequest {
     /// `on` goes out at t=259.371, the `off` at t=365.392, and all sixteen `0x02C0` of that session
     /// fall between the two.
     FellowshipUpdateRequest {
+        on: bool,
+    },
+    /// Whether a plugin wants the live vitals feed, whatever the fellowship panel shows. The two
+    /// wants are kept apart: the feed stops only when neither wants it. Each `on` asks the server
+    /// again, which answers with the whole fellowship.
+    FellowshipWatch {
         on: bool,
     },
     /// Create the named fellowship with the requested XP-sharing state — event `0x00A2`, the Create button `0x10000274`.

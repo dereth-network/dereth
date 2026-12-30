@@ -2,7 +2,7 @@
 
 **Provenance: design.** Generated from the plugin interface's own code, so it cannot drift from it. Do not edit it: `DERETH_TEST_GOLDEN=1 cargo test -p dereth-testkit --test cpu plugins::the_plugin_reference` rewrites it.
 
-Every operation a plugin reaches in its host, from the API's schema (API 0.18.0). A compiled plugin imports each as a function of the WIT interface `host` in [`wit/dereth-plugin.wit`](../wit/dereth-plugin.wit) ([wasm.md](../wasm.md)). A Lua plugin reaches each through the Lua API ([api.md](../api.md)); where one Lua function is the operation one to one, it is named here, and [`dereth.d.luau`](../dereth.d.luau) declares it. The rest of the Lua API (`on`, promises, window and object handles, the libraries) is built on these operations in Lua and is described in [api.md](../api.md).
+Every operation a plugin reaches in its host, from the API's schema (API 0.19.0). A compiled plugin imports each as a function of the WIT interface `host` in [`wit/dereth-plugin.wit`](../wit/dereth-plugin.wit) ([wasm.md](../wasm.md)). A Lua plugin reaches each through the Lua API ([api.md](../api.md)); where one Lua function is the operation one to one, it is named here, and [`dereth.d.luau`](../dereth.d.luau) declares it. The rest of the Lua API (`on`, promises, window and object handles, the libraries) is built on these operations in Lua and is described in [api.md](../api.md).
 
 An operation that fails answers an error saying why (a wrong argument says which). A Lua plugin sees it raised; a compiled one receives it as `err`.
 
@@ -43,6 +43,7 @@ Where the schema declares what an operation's `value` holds, it says so (*Answer
 | `inventory` | `inventory.items`, `inventory.open_container`, `inventory.free_slots`, `inventory.packs` |
 | `vendor` | `vendor.info` |
 | `trade` | `trade.info` |
+| `social` | `social.fellowship_watch`, `social.tell` |
 | `magic` | `magic.spell`, `magic.find`, `magic.known` |
 | `quests` | `quests.list`, `quests.get`, `quests.flags` |
 | `toolbar` | `toolbar.get` |
@@ -69,7 +70,7 @@ Where the schema declares what an operation's `value` holds, it says so (*Answer
 | `host` | `host.info`, `host.has` |
 | `time` | `time.clock`, `time.unix` |
 
-124 operations in 36 namespaces.
+126 operations in 37 namespaces.
 
 ## `console`
 
@@ -404,6 +405,24 @@ The open trade, or null.
 - Lua: `trade.info() -> TradeInfoResult`
 - Answers: { `partner` (a whole number, or nil), `partner_name` (text), `mine` (a list, each a whole number: the items the player offers), `theirs` (a list, each a whole number: the items the partner offers), `accepted` (true or false: the player accepted), `partner_accepted` (true or false) }, or nil
 - Added in: API 0.7 or earlier
+
+## `social`
+
+### `social.fellowship_watch`
+
+Whether the plugin wants its fellows' vitals live, whatever pages are open: until it says false or stops, for each character it runs with. True again asks the server for the whole fellowship anew, at most once a second.
+
+- WIT: `social-fellowship-watch: func(on: bool) -> result<_, string>`
+- Lua: `social.fellowship_watch(on: boolean) -> ()`
+- Added in: API 0.19
+
+### `social.tell`
+
+Tell an object, a player or a creature, a line by its id, so that an NPC hears it. It counts in the plugin's chat allowance and is never read as a command.
+
+- WIT: `social-tell: func(object: s64, text: string) -> result<_, string>`
+- Lua: `social.tell(object: number, text: string) -> ()`
+- Added in: API 0.19
 
 ## `magic`
 

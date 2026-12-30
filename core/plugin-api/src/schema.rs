@@ -89,6 +89,7 @@ const V0_13: ApiVersion = ApiVersion::new(0, 13);
 const V0_14: ApiVersion = ApiVersion::new(0, 14);
 const V0_16: ApiVersion = ApiVersion::new(0, 16);
 const V0_17: ApiVersion = ApiVersion::new(0, 17);
+const V0_19: ApiVersion = ApiVersion::new(0, 19);
 
 const OPT_STR: Ty = Ty::Opt(&Ty::Str);
 const OPT_INT: Ty = Ty::Opt(&Ty::Int);
@@ -99,7 +100,7 @@ const ID: Param = p("object", Ty::Int);
 pub const WIT_PACKAGE: &str = "dereth:plugin";
 
 /// The API version of the schema, as the WIT package's version.
-pub const WIT_VERSION: &str = "0.18.0";
+pub const WIT_VERSION: &str = "0.19.0";
 
 /// Every host operation, in the order the WIT interface lists them: Dereth's interface, of which
 /// each game has its part ([`Game::ops`]).
@@ -179,6 +180,10 @@ pub const OPS: &[Op] = &[
          doc: "The open vendor, or null." },
     Op { name: "trade.info", since: FIRST, lua: Some("trade.info"), params: &[], result: Some(Ty::Value),
          doc: "The open trade, or null." },
+    Op { name: "social.fellowship_watch", since: V0_19, lua: Some("social.fellowship_watch"), params: &[p("on", Ty::Bool)], result: None,
+         doc: "Whether the plugin wants its fellows' vitals live, whatever pages are open: until it says false or stops, for each character it runs with. True again asks the server for the whole fellowship anew, at most once a second." },
+    Op { name: "social.tell", since: V0_19, lua: Some("social.tell"), params: &[ID, p("text", Ty::Str)], result: None,
+         doc: "Tell an object, a player or a creature, a line by its id, so that an NPC hears it. It counts in the plugin's chat allowance and is never read as a command." },
     Op { name: "magic.spell", since: FIRST, lua: Some("magic.spell"), params: &[p("spell", Ty::Int)], result: Some(Ty::Value),
          doc: "A spell of the spell table, or null." },
     Op { name: "magic.find", since: FIRST, lua: Some("magic.find"), params: &[p("name", Ty::Str)], result: Some(Ty::Value),
@@ -1217,10 +1222,10 @@ mod tests {
     fn each_games_interface_is_generated_under_its_own_package_with_its_own_operations() {
         let dereth = wit(Game::Dereth);
         assert!(dereth.starts_with("// The Dereth plugin interface"));
-        assert!(dereth.contains("package dereth:plugin@0.18.0;"));
+        assert!(dereth.contains("package dereth:plugin@0.19.0;"));
         let auberean = wit(Game::Auberean);
         assert!(auberean.starts_with("// The Auberean plugin interface"));
-        assert!(auberean.contains("package auberean:plugin@0.18.0;"));
+        assert!(auberean.contains("package auberean:plugin@0.19.0;"));
         assert!(auberean.contains("task-timer: func(") && !auberean.contains("magic-known: func("));
         let defs = luau_definitions(Game::Auberean);
         assert!(defs.contains("declare task:") && !defs.contains("declare magic:"));

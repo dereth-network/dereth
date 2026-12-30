@@ -173,6 +173,13 @@ declare session: {
 	info: () -> SessionInfoResult,
 }
 
+declare social: {
+	-- Whether the plugin wants its fellows' vitals live, whatever pages are open: until it says false or stops, for each character it runs with. True again asks the server for the whole fellowship anew, at most once a second.
+	fellowship_watch: (on: boolean) -> (),
+	-- Tell an object, a player or a creature, a line by its id, so that an NPC hears it. It counts in the plugin's chat allowance and is never read as a command.
+	tell: (object: number, text: string) -> (),
+}
+
 declare status: {
 	-- Publish a value under one of the plugin's keys on the status board, or withdraw it with none. A key is letters, digits, `_`, `-` and `.`, at most 64 bytes; a value is a plain value (no bytes), at most 1 KiB as JSON; a plugin publishes at most 64 keys; needs `status`.
 	publish: (key: string, value: any?) -> (),

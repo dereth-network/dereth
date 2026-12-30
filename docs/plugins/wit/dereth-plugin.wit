@@ -2,7 +2,7 @@
 // Generated from the plugin API's schema; the Lua definitions come from the same schema.
 // Do not edit: regenerate it (`docs/plugins/wasm.md` says how).
 
-package dereth:plugin@0.18.0;
+package dereth:plugin@0.19.0;
 
 /// The host: every operation a plugin reaches. An operation that fails (a missing
 /// permission, wrong arguments) answers `err` with the reason.
@@ -120,6 +120,12 @@ interface host {
 
     /// The open trade, or null.
     trade-info: func() -> result<value, string>;
+
+    /// Whether the plugin wants its fellows' vitals live, whatever pages are open: until it says false or stops, for each character it runs with. True again asks the server for the whole fellowship anew, at most once a second.
+    social-fellowship-watch: func(on: bool) -> result<_, string>;
+
+    /// Tell an object, a player or a creature, a line by its id, so that an NPC hears it. It counts in the plugin's chat allowance and is never read as a command.
+    social-tell: func(object: s64, text: string) -> result<_, string>;
 
     /// A spell of the spell table, or null.
     magic-spell: func(spell: s64) -> result<value, string>;

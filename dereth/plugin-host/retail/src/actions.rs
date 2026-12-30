@@ -220,6 +220,9 @@ pub struct Asked {
     pub casts: Vec<u32>,
     /// The character's on and off options set, by number, in order.
     pub options: Vec<(u32, bool)>,
+    /// The objects told something by their ids. A tell a chat line makes (a reply) is not among
+    /// them: the client says the line itself.
+    pub tells: Vec<ObjectId>,
 }
 
 impl Asked {
@@ -249,6 +252,7 @@ impl Asked {
                     a.attack = Some((*height, p));
                 }
                 UiRequest::CombatAbortAttack => a.stop_attack = true,
+                UiRequest::TellObject { target, .. } => a.tells.push(*target),
                 UiRequest::CastSpell { spell_id } => a.casts.push(*spell_id),
                 UiRequest::SetPlayerOption(option, on) => {
                     let number = dereth_client_sdk::runtime::hud::option_ordinal(*option);
@@ -366,6 +370,9 @@ pub fn route(
         }
         Request::CastUntargetedSpell(m) if asked.casts.contains(&m.spell_id) => {
             Some(Out::Cast(m.spell_id))
+        }
+        Request::TalkDirect(m) if asked.tells.contains(&m.target) => {
+            Some(Out::Send(Box::new(r.clone())))
         }
         r if shared(r) => Some(Out::Send(Box::new(r.clone()))),
         _ => None,
@@ -512,6 +519,7 @@ pub fn shared(r: &Request) -> bool {
             | Request::FellowshipDismiss(_)
             | Request::FellowshipAssignNewLeader(_)
             | Request::FellowshipChangeFellowOpenness(_)
+            | Request::FellowshipUpdateRequest(_)
             | Request::SocialAddFriend(_)
             | Request::SocialRemoveFriend(_)
             | Request::TrainSkill(_)

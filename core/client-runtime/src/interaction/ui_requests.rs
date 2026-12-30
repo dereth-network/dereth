@@ -542,6 +542,23 @@ feedback,channel: 0x1A, text},
                     self.stats.ui_requests_handled += 1;
                     continue;
                 }
+                UiRequest::TellObject { target, text } => {
+                    match crate::frame_hook::submitted_line(&*game.chat.text_conversion, &text) {
+                        Some(message) => {
+                            dereth_client_model::RequestSink::send(
+                                &mut req,
+                                Request::TalkDirect(
+                                    dereth_protocol::comms::CommunicationTalkDirect {
+                                        message,
+                                        target,
+                                    },
+                                ),
+                            );
+                            self.stats.tells_sent += 1;
+                        }
+                        None => self.stats.chat_commands_refused += 1,
+                    }
+                }
                 UiRequest::ChatLine { text, window } => {
                     // Convert submitted chat from wide to narrow text BEFORE command parsing and
                     // every destination. Input history remains the original wide text.
@@ -1452,6 +1469,7 @@ feedback,channel: 0x1A, text},
                     game.fellowship_update_request(&mut req, on);
                     self.stats.fellowship_requests += 1;
                 }
+                UiRequest::FellowshipWatch { on } => game.watch_fellows(&mut req, on),
                 UiRequest::FellowshipCreate { name, share_xp } => {
                     game.create_fellowship(&mut req, &name, share_xp);
                     self.stats.fellowship_requests += 1;

@@ -125,8 +125,15 @@ pub struct Shared {
     pub net_pending: BTreeMap<i64, (String, bool)>,
     pub next_marker: i64,
     pub next_image: i64,
-    /// Lines to send, for this frame's interaction step.
-    pub chat_out: Vec<String>,
+    /// Lines and tells to send, in order, for this frame's interaction step.
+    pub chat_out: Vec<Said>,
+    /// The plugins that want the fellows' vitals live, by id: each until it says otherwise or
+    /// stops.
+    pub fellow_watchers: BTreeSet<String>,
+    /// A plugin has said it wants them since the server was last asked.
+    pub fellow_ask: bool,
+    /// When the server was last asked for them, by the frame's local time.
+    pub fellow_asked_at: Option<f64>,
     /// An attack to stop, for this frame's interaction step.
     pub abort_attack: bool,
     /// An attack to stop if the client is still attacking: an unloaded or suspended plugin's.
@@ -173,11 +180,41 @@ pub struct Shared {
     pub bindings: crate::bindings::Bindings,
 }
 
+/// What a plugin says: a line, as typed in the chat bar, or a tell to an object by its id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Said {
+    Line(String),
+    Tell(ObjectId, String),
+}
+
 /// The most toasts one plugin shows at once, and the longest a toast shows, in seconds.
 pub const TOASTS_PER_PLUGIN: usize = 3;
 pub const TOAST_MAX_SECS: f64 = 30.0;
 
+/// The least seconds between two asks for the fellows' vitals, for all plugins together.
+const FELLOW_ASK_SECS: f64 = 1.0;
+
 impl Shared {
+    /// What the server is due to be asked about the fellows' vitals at `now`, where this session
+    /// has it send them for the plugins or not (`live`). The client's world is new with each
+    /// session, so each asks anew; besides, it asks each time a plugin says it wants them, for the
+    /// server answers with the whole fellowship. An ask sooner than the last allows waits, and
+    /// those waiting go as one.
+    pub(crate) fn fellowship_watch_due(&mut self, live: bool, now: f64) -> Option<bool> {
+        if self.fellow_watchers.is_empty() {
+            return live.then_some(false);
+        }
+        let too_soon = self
+            .fellow_asked_at
+            .is_some_and(|t| (0.0..FELLOW_ASK_SECS).contains(&(now - t)));
+        if too_soon || (live && !self.fellow_ask) {
+            return None;
+        }
+        self.fellow_ask = false;
+        self.fellow_asked_at = Some(now);
+        Some(true)
+    }
+
     /// Tell the player `text` in the host's own words: a line in the chat, and a note of it.
     pub fn tell(&mut self, text: &str) {
         self.note(crate::Note::Told(text.to_owned()));
@@ -302,6 +339,15 @@ fn arg_str<'v>(args: &'v [Value], i: usize, what: &str) -> Result<&'v str, CallE
         .ok_or_else(|| bad(format!("{what} must be a string")))
 }
 
+/// Argument `i`, one line of chat: its ends trimmed, at most 400 characters.
+fn chat_text(args: &[Value], i: usize, what: &str) -> Result<String, CallError> {
+    let text = arg_str(args, i, what)?.trim();
+    if text.is_empty() || text.len() > 400 || text.contains(['\n', '\r']) {
+        return Err(bad("a chat line is one line of at most 400 characters"));
+    }
+    Ok(text.to_owned())
+}
+
 /// A duration given in milliseconds, as seconds within `min`..=`max` seconds.
 fn millis(v: &Value, min: f64, max: f64, what: &str) -> Result<f64, CallError> {
     v.as_f64()
@@ -389,6 +435,36 @@ impl Call<'_, '_> {
                 "{op} is not available while the plugin loads outside the game"
             ))
         })
+    }
+
+    /// `text` as the client narrows it before it sends it.
+    fn submitted(&self, text: &str) -> Result<String, CallError> {
+        let default = dereth_client_model::HostText::default();
+        let conversion = self
+            .frame
+            .map_or(&*default, |f| &*f.world.chat.text_conversion);
+        dereth_client_runtime::frame_hook::submitted_line(conversion, text)
+            .ok_or_else(|| bad("the line has characters the client cannot send"))
+    }
+
+    /// Say `said` within the plugin's chat allowance: three lines in any three seconds, a line
+    /// counting until three seconds after it.
+    fn say(&mut self, said: Said) -> Result<Value, CallError> {
+        let now = self.now();
+        let sends = &mut self.slot.chat_sends;
+        while sends.front().is_some_and(|t| now - t >= 3.0) {
+            sends.pop_front();
+        }
+        if sends.len() >= 3 {
+            return Err(CallError::Failed(
+                "a plugin may send three chat lines in any three seconds".into(),
+            ));
+        }
+        sends.push_back(now);
+        // A line right after a move's arrival may be a recall's command: said standing.
+        self.shared.nav.act_instead(self.slot.manifest.id.as_str());
+        self.shared.chat_out.push(said);
+        Ok(Value::Nil)
     }
 
     pub(crate) fn now(&self) -> f64 {
@@ -1662,9 +1738,10 @@ impl Call<'_, '_> {
         }
         let id = self.shared.actions.allocate();
         if self.shared.quest_flags.ask(now, (me, id)) {
-            self.shared
-                .chat_out
-                .extend([crate::quest_flags::ASK, crate::quest_flags::BOUND].map(str::to_owned));
+            self.shared.chat_out.extend(
+                [crate::quest_flags::ASK, crate::quest_flags::BOUND]
+                    .map(|l| Said::Line(l.to_owned())),
+            );
         }
         Ok(Value::Int(id))
     }
@@ -2734,21 +2811,10 @@ impl HostCalls for Call<'_, '_> {
             "nav.parse" => crate::navfile::parse(arg_str(args, 0, "the route's text")?)
                 .map_err(CallError::Failed),
             "chat.send" => {
-                let text = arg_str(args, 0, "the line")?.trim().to_owned();
-                if text.is_empty() || text.len() > 400 || text.contains(['\n', '\r']) {
-                    return Err(bad("a chat line is one line of at most 400 characters"));
-                }
+                let text = chat_text(args, 0, "the line")?;
                 // The verb as the client will read it: after the line is narrowed to the host's
                 // code page (where a full-width `／` is a `/`) and with its trailing commas gone.
-                let default = dereth_client_model::HostText::default();
-                let conversion = self
-                    .frame
-                    .map_or(&*default, |f| &*f.world.chat.text_conversion);
-                let Some(sent) =
-                    dereth_client_runtime::frame_hook::submitted_line(conversion, &text)
-                else {
-                    return Err(bad("the line has characters the client cannot send"));
-                };
+                let sent = self.submitted(&text)?;
                 if let Some((verb, _)) = dereth_client_runtime::frame_hook::command_verb(&sent) {
                     if verb == crate::HOST_VERB || self.shared.verbs.contains_key(&verb) {
                         return Err(bad(format!(
@@ -2756,21 +2822,36 @@ impl HostCalls for Call<'_, '_> {
                         )));
                     }
                 }
-                let now = self.now();
-                let sends = &mut self.slot.chat_sends;
-                while sends.front().is_some_and(|t| now - t >= 3.0) {
-                    sends.pop_front();
+                self.say(Said::Line(text))
+            }
+            "social.tell" => {
+                let target = arg_id(args, 0)?;
+                let text = chat_text(args, 1, "the text")?;
+                self.submitted(&text)?;
+                let world = self.frame(op)?.world;
+                if world.player == Some(target) {
+                    return Err(bad("the character cannot tell itself something"));
                 }
-                // Three lines in any three seconds: a line counts until three seconds after it.
-                if sends.len() >= 3 {
-                    return Err(CallError::Failed(
-                        "a plugin may send three chat lines in any three seconds".into(),
-                    ));
+                if world.weenie(target).is_none() {
+                    return Err(bad(format!(
+                        "the client knows no object {:#010X} to tell",
+                        target.0
+                    )));
                 }
-                sends.push_back(now);
-                // A line right after a move's arrival may be a recall's command: said standing.
-                self.shared.nav.act_instead(self.slot.manifest.id.as_str());
-                self.shared.chat_out.push(text);
+                self.say(Said::Tell(target, text))
+            }
+            "social.fellowship_watch" => {
+                let on = args
+                    .first()
+                    .and_then(Value::as_bool)
+                    .ok_or_else(|| bad("whether to watch must be true or false"))?;
+                let id = self.slot.manifest.id.as_str();
+                if on {
+                    self.shared.fellow_watchers.insert(id.to_owned());
+                    self.shared.fellow_ask = true;
+                } else {
+                    self.shared.fellow_watchers.remove(id);
+                }
                 Ok(Value::Nil)
             }
             "session.info" => Ok(crate::session::info(self.frame(op)?)),

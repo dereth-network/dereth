@@ -726,3 +726,104 @@ fn the_plugins_read_the_shortcut_bar_as_the_player_changes_it() {
         ],
     );
 }
+
+/// The client's own fellowship page asks for the fellows' vitals as it opens and stops them as it
+/// closes. A page closed while a plugin wants them has them asked for again, a plugin's want asks
+/// under the open page too, each time it says so, and its end stops nothing the page wants.
+/// Behaviour: plugins.actions.a-plugin-keeps-its-fellows-vitals-live-until-none-wants-them
+#[test]
+fn the_fellows_vitals_a_plugin_wants_outlast_the_clients_own_fellowship_page() {
+    use dereth_client_sdk::protocol::social::FellowshipUpdateRequest;
+    let table = Table::built_in().expect("the table");
+    let hooks = Mutex::new(Some(
+        Hooks::with_packages(&table, None, vec![actor()]).expect("hooks"),
+    ));
+    let mut client = Fake::new(&hooks);
+    client.screen = Some(screen(&table, "in_world"));
+    on_frame(&hooks, &mut client, 0.0);
+    let mut now = replay_to(&hooks, &mut client, "fellowship-two-monarch", RECRUIT).time;
+    client.actions.clear();
+    // What the host sent, over a second and a half of frames, of a line typed or of the page opened or closed.
+    let mut asked = |line: Option<&str>, page: Option<i32>| -> Vec<(u32, u32)> {
+        if let Some(on) = page {
+            let blob = pack_action(900, &FellowshipUpdateRequest { on }).expect("it encodes");
+            on_sent(&hooks, &blob, now);
+        }
+        if let Some(line) = line {
+            assert!(on_line_typed(&hooks, line), "{line}");
+        }
+        for _ in 0..15 {
+            now += 0.1;
+            client.time = now;
+            on_frame(&hooks, &mut client, now);
+        }
+        client
+            .actions
+            .drain(..)
+            .map(|a| (word(&a, 8), word(&a, 12)))
+            .collect()
+    };
+    const FEED: u32 = 0x00A6;
+    assert_eq!(asked(None, Some(0)), [], "the player's page is closed");
+    assert_eq!(asked(Some("/fwatch on"), None), [(FEED, 1)]);
+    assert_eq!(asked(None, Some(1)), [], "the page opens");
+    assert_eq!(asked(None, Some(0)), [(FEED, 1)], "it closes: asked again");
+    assert_eq!(asked(Some("/fwatch off"), None), [(FEED, 0)]);
+    assert_eq!(asked(None, Some(1)), []);
+    assert_eq!(asked(Some("/fwatch on"), None), [(FEED, 1)]);
+    assert_eq!(asked(Some("/fwatch on"), None), [(FEED, 1)], "said again");
+    assert_eq!(asked(Some("/fwatch off"), None), [], "the page keeps them");
+    assert_eq!(asked(None, Some(0)), [], "the client's own stop was enough");
+}
+
+/// A plugin's tell to an object goes out through the client's sender, once; a reply a plugin
+/// types is the client's own to say, and the host sends no second one.
+/// Behaviour: plugins.chat.a-plugin-tells-an-object-something-by-its-id
+#[test]
+fn a_tell_by_id_goes_through_the_clients_sender_and_a_typed_reply_does_not() {
+    use dereth_client_sdk::contract::UiRequest;
+    use dereth_client_sdk::model::Request;
+    use dereth_client_sdk::protocol::comms::CommunicationTalkDirect;
+    use dereth_plugin_host_retail::actions::{route, Asked, Paths};
+    let table = Table::built_in().expect("the table");
+    let hooks = Mutex::new(Some(
+        Hooks::with_packages(&table, None, vec![actor()]).expect("hooks"),
+    ));
+    let mut client = Fake::new(&hooks);
+    client.screen = Some(screen(&table, "in_world"));
+    on_frame(&hooks, &mut client, 0.0);
+    let r = replay_to(&hooks, &mut client, "fellowship-two-monarch", RECRUIT);
+    let target = word(&r.action, 12);
+    client.actions.clear();
+    act(
+        &hooks,
+        &mut client,
+        &format!("/tellid {target} hello"),
+        r.time + 1.0,
+        1,
+    );
+    let told = |client: &Fake<'_>| -> Vec<(u32, String)> {
+        client
+            .actions
+            .iter()
+            .filter(|a| word(a, 8) == 0x0032)
+            .map(|a| {
+                let mut body = unpack_action(a).expect("an action").body;
+                let m = CommunicationTalkDirect::read(&mut body).expect("a tell");
+                (m.target.0, m.message)
+            })
+            .collect()
+    };
+    assert_eq!(told(&client), [(target, "hello".to_owned())]);
+    // A tell the step makes of a chat line, a reply, is said by the client itself.
+    let reply = Request::TalkDirect(CommunicationTalkDirect {
+        message: "yes".into(),
+        target: ObjectId(target),
+    });
+    let line = UiRequest::ChatLineOnBehalf {
+        text: "/r yes".into(),
+        window: 0,
+    };
+    let asked = Asked::of(&[line]);
+    assert_eq!(route(&reply, &asked, &Paths::default(), |_| None), None);
+}

@@ -1621,7 +1621,12 @@ pub fn intent_text(r: &Request) -> String {
         Request::TradeAcceptTrade(_) => "trade_accept".to_owned(),
         Request::Emote(m) => format!("emote {}", m.message),
         Request::TalkDirectByName(m) => format!("tell {}: {}", m.target_name, m.message),
+        Request::TalkDirect(m) => format!("tell {:#x}: {}", m.target.0, m.message),
         Request::Talk(m) => format!("talk {}", m.message),
+        Request::FellowshipUpdateRequest(m) => format!(
+            "fellowship_updates {}",
+            if m.on != 0 { "on" } else { "off" }
+        ),
         Request::FellowshipCreate(m) => format!("fellowship_create {} {}", m.name, m.share_xp),
         Request::FellowshipAssignNewLeader(m) => format!("fellowship_leader {:#x}", m.target.0),
         Request::FellowshipRecruit(m) => format!("fellowship_recruit {:#x}", m.target.0),
@@ -1686,7 +1691,6 @@ fn message_name(r: &Request) -> String {
         ForceObjdesc,
         AdminGetServerVersion,
         TurbineChat,
-        TalkDirect,
         SoulEmote,
         ChannelBroadcast,
         ChangeCombatMode,
@@ -1722,7 +1726,6 @@ fn message_name(r: &Request) -> String {
         AllegianceListOfficers,
         AllegianceClearOfficers,
         AllegianceRecallHometown,
-        FellowshipUpdateRequest,
         FellowshipQuit,
         FellowshipDismiss,
         FellowshipChangeFellowOpenness,

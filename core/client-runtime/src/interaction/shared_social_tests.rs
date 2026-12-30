@@ -118,3 +118,84 @@ fn one_quit_intent_sends_the_leadership_transfer_before_the_quit() {
     );
     assert!(matches!(sent.as_slice(), [Request::FellowshipQuit(quit)] if quit.disband == 1));
 }
+
+/// The server has one switch for the fellows' vitals, and the fellowship page and the plugins may
+/// each want them: it goes off only when neither does, and with no plugin wanting them the page's
+/// every request goes out as before.
+/// Behaviour: plugins.actions.a-plugin-keeps-its-fellows-vitals-live-until-none-wants-them
+#[test]
+fn neither_the_page_nor_the_plugins_turn_the_fellows_vitals_off_for_the_other() {
+    use UiRequest::{FellowshipUpdateRequest as Page, FellowshipWatch as Plugins};
+    let sent = |steps: Vec<UiRequest>| -> Vec<Option<i32>> {
+        let (mut world, mut interaction) = actors();
+        steps
+            .into_iter()
+            .map(|r| {
+                let out = deliver(&mut world, &mut interaction, vec![r]);
+                match out.as_slice() {
+                    [] => None,
+                    [Request::FellowshipUpdateRequest(m)] => Some(m.on),
+                    other => panic!("{other:?}"),
+                }
+            })
+            .collect()
+    };
+    let (open, close) = (Page { on: true }, Page { on: false });
+    let (watch, leave) = (Plugins { on: true }, Plugins { on: false });
+    // The page alone, a second close and all.
+    assert_eq!(
+        sent(vec![
+            open.clone(),
+            close.clone(),
+            close.clone(),
+            open.clone()
+        ]),
+        [Some(1), Some(0), Some(0), Some(1)]
+    );
+    // The page opened and closed under a plugin's want; then the plugin's end.
+    assert_eq!(
+        sent(vec![
+            watch.clone(),
+            open.clone(),
+            close.clone(),
+            leave.clone()
+        ]),
+        [Some(1), Some(1), None, Some(0)]
+    );
+    // A plugin's want come and gone under the open page: asked, for the whole fellowship the
+    // server answers with, and not stopped; then the page's close.
+    assert_eq!(
+        sent(vec![open, watch.clone(), leave.clone(), close]),
+        [Some(1), Some(1), None, Some(0)]
+    );
+    // Each want asks again; the end is sent once.
+    assert_eq!(
+        sent(vec![watch.clone(), watch, leave.clone(), leave]),
+        [Some(1), Some(1), Some(0), None]
+    );
+}
+
+/// A tell to an object goes out by its id, its text narrowed as a typed line is and never read as
+/// a command.
+/// Behaviour: plugins.chat.a-plugin-tells-an-object-something-by-its-id
+#[test]
+fn a_tell_to_an_object_goes_out_by_its_id_with_its_text_narrowed() {
+    let (mut world, mut interaction) = actors();
+    let tell = |text: &str| UiRequest::TellObject {
+        target: ObjectId(10),
+        text: text.to_owned(),
+    };
+    let requests = deliver(
+        &mut world,
+        &mut interaction,
+        vec![tell("level 1"), tell("\u{FF0F}quit")],
+    );
+    let told: Vec<(u32, &str)> = requests
+        .iter()
+        .map(|r| match r {
+            Request::TalkDirect(m) => (m.target.0, m.message.as_str()),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(told, [(10, "level 1"), (10, "/quit")]);
+}

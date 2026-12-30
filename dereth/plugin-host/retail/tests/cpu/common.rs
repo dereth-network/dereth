@@ -1332,6 +1332,8 @@ pub fn actor() -> Package {
                 commands.add(\"friendremove\", \"\", function(args) social.friend_remove(tonumber(args)) end)\n\
                 commands.add(\"frecruit\", \"\", function(args) social.fellowship_recruit(tonumber(args)) end)\n\
                 commands.add(\"fleader\", \"\", function(args) social.fellowship_leader(tonumber(args)) end)\n\
+                commands.add(\"fwatch\", \"\", function(args) social.fellowship_watch(args == \"on\") end)\n\
+                commands.add(\"tellid\", \"\", function(args, w) social.tell(tonumber(w[1]), w[2]) end)\n\
                 commands.add(\"raise\", \"\", function(args) character.raise_attribute(tonumber(args)) end)\n\
                 commands.add(\"vital\", \"\", function(args) character.raise_vital(tonumber(args)) end)\n\
                 commands.add(\"skill\", \"\", function(args) character.raise_skill(tonumber(args)) end)\n\

@@ -1,0 +1,4 @@
+id = "conformance.fellowship-watch-other"
+name = "Conformance: another plugin's watch"
+version = "0.1.0"
+api = "0.19"
