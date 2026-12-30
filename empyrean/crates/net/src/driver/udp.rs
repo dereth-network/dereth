@@ -11,7 +11,7 @@
 // Windows a blocking `recv_from` whose `SO_RCVTIMEO` expires can discard a datagram that arrives
 // at that moment ("If a blocking receive call times out, the socket state is indeterminate"). On
 // loopback, with the old 100 ms timeout, most datagrams sent on the timer tick it expired on were
-// lost (`net::real_sockets::the_listeners_lose_no_datagram_after_a_quiet_spell`).
+// lost.
 // Shutdown instead wakes each thread with an empty datagram to its own socket.
 
 use std::io;
@@ -304,4 +304,58 @@ fn spawn_listener(
                 }
             }
         })
+}
+
+#[cfg(test)]
+mod tests {
+    //! Vectors: loopback UDP delivery and shutdown cases in this module
+    //! Fixture: loopback UDP sockets on ports the system picks.
+    use super::*;
+
+    /// How long a datagram that never comes is waited for: a guard against a hang, not a limit.
+    const HANG: Duration = Duration::from_secs(60);
+
+    fn bind() -> UdpDriver {
+        UdpDriver::bind(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 0).expect("bind P and P + 1")
+    }
+
+    /// The listeners wait for a datagram with no timeout, however long none comes, so none can
+    /// arrive as a wait expires and be lost; each one reaches the caller, from its own port.
+    #[test]
+    fn the_listeners_wait_without_a_timeout_and_deliver_every_datagram() {
+        let driver = bind();
+        let kinds = [PortKind::C2S, PortKind::S2C];
+        for kind in kinds {
+            assert_eq!(driver.socket(kind).read_timeout().expect("option"), None);
+        }
+        let sender = UdpSocket::bind("127.0.0.1:0").expect("sender");
+        let from = sender.local_addr().expect("addr");
+        for i in 0..40u8 {
+            let port_kind = kinds[usize::from(i % 2)];
+            let to = driver.local_addr(port_kind).expect("addr");
+            sender.send_to(&[i], to).expect("send");
+            assert_eq!(
+                driver.recv_timeout(HANG),
+                Some(Inbound {
+                    port_kind,
+                    from,
+                    bytes: vec![i],
+                })
+            );
+        }
+        driver.shutdown();
+    }
+
+    /// Shutdown wakes both listeners from their wait: their threads end and let go of the sockets.
+    #[test]
+    fn shutdown_ends_both_blocked_listeners() {
+        let driver = bind();
+        let sockets = [Arc::downgrade(&driver.c2s), Arc::downgrade(&driver.s2c)];
+        driver.shutdown();
+        let start = std::time::Instant::now();
+        while sockets.iter().any(|s| s.strong_count() > 0) {
+            assert!(start.elapsed() < HANG, "a listener never woke");
+            std::thread::yield_now();
+        }
+    }
 }
