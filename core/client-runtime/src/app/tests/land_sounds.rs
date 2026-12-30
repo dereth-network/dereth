@@ -12,6 +12,10 @@ const HOUSE: CellId = CellId(0xA9B4_0100);
 
 /// Behaviour: audio.ambient.the-lands-sounds-go-on-in-a-room-that-sees-outside
 #[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
 fn the_lands_sounds_are_heard_outdoors_and_in_a_room_that_sees_outside() {
     let (mut app, _shell) = bring_up(true);
     let ws = app.world.as_mut().expect("a world");
