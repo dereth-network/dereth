@@ -961,10 +961,11 @@
         return { world: w, clients: [], dat_sets: [], classic_sets: [], requires: "modern", default_client: state.world_prefs[slug]?.client ?? null, offers_private_copy: false,
           accounts: state.accounts.filter((a) => a.world_slug === slug), prefs: state.world_prefs[slug] ?? {}, live: null };
       }
-      const clients = [dereth, platform === "windows" ? state.retail : null].filter(Boolean).map((i) => ({ kind: i.kind, install: i, accepted: accepts(w, i), runnable: true }));
+      const retailCanPlay = !["launch", "newdereth"].includes(w.era) && !(w.month && w.month.date < "2014-05");
+      const clients = [dereth, platform === "windows" && retailCanPlay ? state.retail : null].filter(Boolean).map((i) => ({ kind: i.kind, install: i, accepted: accepts(w, i), runnable: true }));
       const last = state.world_prefs[slug]?.client;
       return {
-        world: w, clients, dat_sets: setsFor(w),
+        world: w, clients, retail_can_play: retailCanPlay, dat_sets: setsFor(w),
         classic_sets: state.dat_sets.filter((s) => s.kind === "classic" && (s.files.find((f) => f.role === "portal")?.iterations < 2000) === (w.era === "launch")),
         requires: eras.find((e) => e.name === w.era)?.needs ?? "modern",
         default_client: (last && clients.some((c) => c.kind === last) ? last : (clients.find((c) => c.accepted) ?? clients[0])?.kind) ?? null,

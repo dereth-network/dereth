@@ -8,10 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use dereth_primitives::EraId;
 
-use crate::datset::{ClassicPair, DatOrigin, DatRole, DatSet, SetKind};
+use crate::datset::{ClassicPair, DatOrigin, DatRole, DatSet, Iterations, SetKind};
 use crate::install::{ClientKind, Installation};
 use crate::state::LauncherState;
-use crate::world::World;
+use crate::world::{Game, World};
 
 /// One client a world page can offer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,12 +24,48 @@ pub struct ClientOption {
 
 /// Whether the retail client can play `world`: not one on the 1999 files, whose wire and data it
 /// has never spoken, nor a Launch world, whose month only the Dereth client lays over its files,
-/// nor a New Dereth world, whose land only the Dereth client takes in.
+/// nor a New Dereth world, whose land only the Dereth client takes in, nor one that serves other
+/// files than the end of retail's ([`serves_retails_files`]). A retail client of Asheron's Call 2
+/// plays every world of that game.
 #[must_use]
 pub fn retail_can_play(world: &World) -> bool {
-    !plays_1999_pair(world)
-        && world.era.as_deref().and_then(EraId::parse) != Some(EraId::Launch)
-        && !plays_new_dereth(world)
+    world.game == Game::Auberean
+        || (!plays_1999_pair(world)
+            && world.era.as_deref().and_then(EraId::parse) != Some(EraId::Launch)
+            && !plays_new_dereth(world)
+            && serves_retails_files(world))
+}
+
+/// Whether a retail client has the files `world` serves, or is given them: the end of retail's.
+///
+/// The iterations its server says it opened decide, whatever month it names. One that says none,
+/// as a world heard only by its status ping does, is judged by its month: each before the last has
+/// files of its own. One that says neither is taken to serve the end of retail's. A world of the
+/// later files that updates a client's own brings it up to its iterations, and one that publishes
+/// files of its own gives them to any client.
+fn serves_retails_files(world: &World) -> bool {
+    if world.dats.custom.is_some() {
+        return true;
+    }
+    let updates = world.patches() && required_set_for(world) == SetKind::Modern;
+    match world.dats.served {
+        Some(served) => {
+            let c = Iterations::END_OF_RETAIL.compare(&served, compared_roles(world));
+            c.newer.is_empty() && (c.older.is_empty() || updates)
+        }
+        None => updates || !names_a_month_before_the_last(world),
+    }
+}
+
+/// Whether the month `world` names began before the game's last, May 2014. A date that doesn't
+/// read as `YYYY-MM-DD` counts as no month.
+fn names_a_month_before_the_last(world: &World) -> bool {
+    let began = world.month.as_ref().and_then(|m| {
+        let mut parts = m.date.splitn(3, '-').map(|p| p.parse::<u32>().ok());
+        let (year, month, _day) = (parts.next()??, parts.next()??, parts.next()??);
+        (year >= 1999 && (1..=12).contains(&month)).then_some((year, month))
+    });
+    began.is_some_and(|b| b < (2014, 5))
 }
 
 /// Whether `world` plays New Dereth: the end of retail's data files with the world's own land,
@@ -341,8 +377,8 @@ pub fn offers_private_copy(state: &LauncherState, world: &World) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::datset::Iterations;
     use crate::install::IdentifiedBy;
+    use crate::world::Month;
 
     fn install(kind: ClientKind, client_id: &str) -> Installation {
         Installation {
@@ -732,6 +768,141 @@ mod tests {
         for d in &s.dat_sets {
             let _ = std::fs::remove_dir_all(&d.path);
         }
+    }
+
+    /// What a world's server says it opened decides, whatever month it names: other files than the
+    /// end of retail's are served to the Dereth client alone, and the last choice there doesn't
+    /// bring the retail client back.
+    #[test]
+    fn a_world_serving_other_files_than_the_end_of_retails_offers_dereth_alone() {
+        let s = LauncherState {
+            retail: Some(install(ClientKind::Retail, "retail")),
+            ..LauncherState::default()
+        };
+        let dereth = install(ClientKind::Dereth, "dereth");
+        let eor = Iterations::END_OF_RETAIL;
+        let month = |title: &str, date: &str| Month::of(date, title, date);
+        let mut w = World::new("coldeve", "Coldeve");
+        w.era = Some("eor".into());
+        assert!(retail_can_play(&w), "it says nothing of its files");
+        w.dats.served = Some(eor);
+        w.month = month("May Patch", "2014-05-01");
+        assert!(retail_can_play(&w));
+
+        // One file is enough, in a month of any name.
+        for (role, it) in [
+            (DatRole::Portal, 2073),
+            (DatRole::Cell, 983),
+            (DatRole::Local, 995),
+            (DatRole::Portal, 2050),
+        ] {
+            let mut served = eor;
+            served.set(role, Some(it));
+            w.dats.served = Some(served);
+            let opts = clients_for(&s, &w, Some(&dereth));
+            assert_eq!(
+                opts.iter().map(|o| o.kind).collect::<Vec<_>>(),
+                [ClientKind::Dereth],
+                "{role:?} {it}"
+            );
+            assert_eq!(
+                default_client(&opts, &w, Some(ClientKind::Retail)),
+                Some(ClientKind::Dereth)
+            );
+        }
+
+        // A month before Throne of Destiny, on the February 2005 files.
+        w.era = Some("infiltration".into());
+        w.dats.served = Some(Iterations {
+            portal: Some(2113),
+            cell: Some(1594),
+            local: Some(2113),
+            highres: None,
+        });
+        assert!(!retail_can_play(&w));
+        // An Infiltration world on the end of retail's own files.
+        w.dats.served = Some(eor);
+        w.month = None;
+        assert!(retail_can_play(&w));
+        // Whatever month it names.
+        w.month = month("Shifting Tactics", "2009-01-13");
+        assert!(retail_can_play(&w));
+    }
+
+    /// A world heard only by its status ping says its month and no iterations. A month before the
+    /// last has files of its own, whatever it is called; the last, a date that doesn't read and no
+    /// month at all keep the retail client.
+    #[test]
+    fn a_world_that_says_no_iterations_is_judged_by_its_months_date() {
+        let mut w = World::new("coldeve", "Coldeve");
+        let mut plays = |id: &str, date: &str| {
+            w.month = Month::of(id, "A month", date);
+            assert!(w.month.is_some());
+            retail_can_play(&w)
+        };
+        for date in ["2002-11-12", "2009-01-13", "2014-03-11", "2014-04-30"] {
+            assert!(!plays("2014-05-may-patch", date), "{date}");
+        }
+        for date in ["2014-05-08", "2014-06-01", "2015-01-01"] {
+            assert!(plays("2009-01-shifting-tactics", date), "{date}");
+        }
+        for date in [
+            "January 2009",
+            "2009",
+            "2009-01",
+            "2009-13-01",
+            "13-01-2009",
+            "2009-01-x",
+        ] {
+            assert!(plays("2009-01-shifting-tactics", date), "{date}");
+        }
+        w.month = None;
+        assert!(retail_can_play(&w));
+    }
+
+    /// A world that updates a client's own files, and one that publishes its files for anyone to
+    /// fetch, keep the retail client; so does every world of Asheron's Call 2, whose files have
+    /// iterations of their own.
+    #[test]
+    fn a_world_whose_files_a_retail_client_can_get_keeps_it() {
+        let newer = Iterations {
+            portal: Some(2080),
+            ..Iterations::END_OF_RETAIL
+        };
+        let mut w = World::new("frostfell", "Frostfell");
+        w.dats.served = Some(newer);
+        assert!(!retail_can_play(&w));
+        w.dats.patches_over_wire = Some(true);
+        assert!(retail_can_play(&w));
+        w.dats.served = Some(Iterations {
+            portal: Some(2050),
+            ..Iterations::END_OF_RETAIL
+        });
+        assert!(!retail_can_play(&w), "nothing takes a client back");
+        // No update reaches a client of the files before Throne of Destiny.
+        w.era = Some("infiltration".into());
+        w.dats.served = Some(Iterations {
+            portal: Some(2113),
+            cell: Some(1594),
+            ..Iterations::default()
+        });
+        assert!(!retail_can_play(&w));
+
+        let mut own = World::new("harvestgain", "Harvestgain");
+        own.dats.custom = Some(crate::world::CustomDats {
+            url: "https://harvestgain.example/dats".into(),
+            sha256: None,
+            size: None,
+            iterations: newer,
+            license_note: None,
+        });
+        own.dats.served = Some(newer);
+        assert!(retail_can_play(&own));
+
+        let mut ac2 = World::new("dawnsong", "Dawnsong");
+        ac2.game = Game::Auberean;
+        ac2.dats.served = Some(crate::auberean::END_OF_RETAIL);
+        assert!(retail_can_play(&ac2));
     }
 
     #[test]

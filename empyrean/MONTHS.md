@@ -63,6 +63,9 @@ client always needs the end of retail's data files, and for a month before Thron
 February 2005's. The Library downloads both, or takes a folder you have with **Add Folder**. The month's
 own changes to them come from the server, the first time you join.
 
+The retail client can join only May 2014, and only in a folder that didn't move on to it from another
+month since Throne of Destiny. Every other month needs Dereth.
+
 **With the client alone,** use the command in `README.txt`. It names the data files, the era and the
 systems, which the launcher would have asked for.
 

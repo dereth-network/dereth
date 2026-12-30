@@ -557,6 +557,9 @@ pub struct WorldView {
     pub requires: SetKind,
     /// The world is drawn from the 1999 pair ([`choices::plays_1999_pair`]).
     pub launch_pair: bool,
+    /// Whether the retail client can play the world ([`choices::retail_can_play`]): with one that
+    /// can't, the page doesn't show it.
+    pub retail_can_play: bool,
     /// An Asheron's Call world's page offers a set of the world's own; an Asheron's Call 2
     /// world's says playing it with the retail client first makes it a copy of the install.
     pub offers_private_copy: bool,
@@ -1756,6 +1759,7 @@ impl Backend {
                 classic_sets: Vec::new(),
                 requires: choices::required_set_for(&world),
                 launch_pair: false,
+                retail_can_play: choices::retail_can_play(&world),
                 offers_private_copy: choices::copies_retail_at_play(
                     &self.state,
                     &self.with_hosted_facts(world.clone()),
@@ -1782,6 +1786,7 @@ impl Backend {
             classic_sets: choices::classic_sets_for(&self.state, &world),
             requires: choices::required_set_for(&world),
             launch_pair: choices::plays_1999_pair(&world),
+            retail_can_play: choices::retail_can_play(&world),
             offers_private_copy: choices::offers_private_copy(&self.state, &world),
             accounts: self.state.accounts_for(slug).cloned().collect(),
             prefs,
@@ -7069,6 +7074,37 @@ mod tests {
             matches!(&out, LaunchOutcome::Error { message } if message.contains("can't play")),
             "{out:?}"
         );
+    }
+
+    /// A world that names an early month and says nothing of its files, as its status ping does,
+    /// can't be played with the retail client: neither its page nor a saved choice starts it.
+    /// Its server saying it opened the end of retail's own files brings the client back.
+    #[test]
+    fn a_month_the_retail_client_cannot_join_is_not_started_on_it() {
+        use dereth_launch::status::LiveStatus;
+        use dereth_launch::world::Month;
+        let (mut b, _dir) = backend("retail-on-a-month");
+        let refused = |b: &mut Backend| {
+            let out = b.launch(Choice {
+                client: ClientKind::Retail,
+                ..choice(Some("pw"))
+            });
+            matches!(&out, LaunchOutcome::Error { message } if message.contains("can't play"))
+        };
+        assert!(b.world_view("eulmore").unwrap().retail_can_play);
+        b.live.insert(
+            "eulmore".into(),
+            LiveStatus {
+                era: Some("eor".into()),
+                month: Month::of("2009-01-shifting-tactics", "Shifting Tactics", "2009-01-13"),
+                ..LiveStatus::default()
+            },
+        );
+        assert!(!b.world_view("eulmore").unwrap().retail_can_play);
+        assert!(refused(&mut b));
+        b.live.get_mut("eulmore").unwrap().dats = Some(Iterations::END_OF_RETAIL);
+        assert!(b.world_view("eulmore").unwrap().retail_can_play);
+        assert!(!refused(&mut b));
     }
 
     /// A Launch world is drawn from the February 2005 pair, its month laid over it: the 1999 pair
