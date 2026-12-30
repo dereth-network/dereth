@@ -207,6 +207,10 @@ pub struct Landblock {
     /// passing through a door that hasn't spawned in yet, and other scenarios.
     create_world_objects_completed: bool,
 
+    /// Not ACE: what `CreateWorldObjects` built and has yet to put on the landblock
+    /// ([`put_objects_in`]).
+    objects_to_put_in: Option<ObjectsToPutIn>,
+
     last_active_time: DotNetDateTime,
 
     // ACE: Landblock.IsDormant
@@ -294,6 +298,7 @@ impl Landblock {
             permaload: false,
             has_no_keep_alive_objects: true,
             create_world_objects_completed: false,
+            objects_to_put_in: None,
             last_active_time: w.now.utc,
             is_dormant: false,
             world_objects: DotNetDict::new(),
@@ -639,6 +644,15 @@ pub fn init(w: &mut World, id: LandblockId, reload: bool) {
     //LoadMeshes(objects);
 }
 
+/// What [`create_world_objects`] built for a landblock: the objects, and the rows their links are read
+/// from.
+#[derive(Debug)]
+struct ObjectsToPutIn {
+    factory_objects: Vec<WorldObject>,
+    objects: Arc<Vec<LandblockInstance>>,
+    shard_objects: Vec<Biota>,
+}
+
 // ACE: Landblock.CreateWorldObjects
 /// Monster Locations, Generators.
 /// `false` where ACE's `CreateNewWorldObjects` throws (the load task ends; see [`init`]).
@@ -660,61 +674,95 @@ fn create_world_objects(w: &mut World, id: LandblockId) -> bool {
         }
     };
 
-    lb_mut(w, id).enqueue_action(Action::delegate(move |w: &mut World| {
-        // Not ACE: offline house copies (`House.Load`) leave the store first.
-        crate::world_objects::house::evict_offline_copies(w, id.landblock());
-
-        // for mansion linking
-        let mut houses: Vec<ObjectGuid> = Vec::new();
-
-        // the factory's objects join the store first, so each creature runs the object-creating
-        // half of its constructor (`Creature::post_insert`) in the factory's order, before any
-        // of them is added to the landblock (ACE built them all before this delegate)
-        let mut built = Vec::with_capacity(factory_objects.len());
-        for fo in factory_objects {
-            let fo = Box::new(fo);
-            let guid = fo.guid;
-            let weenie_type = fo.biota.weenie_type;
-            let house_type = fo.house_type();
-            insert_into_store(w, fo);
-            built.push((guid, weenie_type, house_type));
-        }
-
-        for (guid, weenie_type, house_type) in built {
-            let mut parent: Option<ObjectGuid> = None;
-            if weenie_type == WeenieType::House {
-                let house = guid;
-                lb_mut(w, id).houses.push(house);
-
-                if house_type == HouseType::Mansion {
-                    houses.push(house);
-                    house_linked_houses_add(w, house, houses[0]);
-
-                    if houses.len() > 1 {
-                        house_linked_houses_add(w, houses[0], house);
-                        parent = Some(houses[0]);
-                    }
-                }
-            }
-
-            add_world_object(w, id, guid);
-            world_object_activate_links(w, guid, &objects, &shard_objects, parent);
-
-            if let Some(h) = phys_ext::physics_obj(w, guid) {
-                // `fo.PhysicsObj.Order = 0`
-                if let Some(e) = phys_ext::ext_mut(w, h) {
-                    e.order = 0;
-                }
-            }
-        }
-
-        lb_mut(w, id).create_world_objects_completed = true;
-
-        // `PhysicsLandblock.SortObjects()`
-        phys_ext::sort_objects(w, id.landblock());
-    }));
+    let block = lb_mut(w, id);
+    block.objects_to_put_in = Some(ObjectsToPutIn {
+        factory_objects,
+        objects,
+        shard_objects,
+    });
+    block.enqueue_action(Action::delegate(move |w: &mut World| put_objects_in(w, id)));
 
     true
+}
+
+/// Not ACE: puts a landblock's objects on it now rather than at its next tick, when they are still
+/// to come. A house's rooms are closed until their house is there, so whoever is placed in one, or
+/// beside one, needs it there first.
+pub fn put_objects_in_now(w: &mut World, id: LandblockId) {
+    let to_come = w
+        .landblock_manager
+        .landblocks
+        .get(id)
+        .is_some_and(|b| b.objects_to_put_in.is_some());
+    if to_come {
+        action_queue::act_caught(w, "Landblock", |w| put_objects_in(w, id));
+    }
+}
+
+// ACE: Landblock.CreateWorldObjects
+/// The half of `CreateWorldObjects` that ACE leaves to the landblock's next tick. Does nothing once
+/// done.
+fn put_objects_in(w: &mut World, id: LandblockId) {
+    let Some(ObjectsToPutIn {
+        factory_objects,
+        objects,
+        shard_objects,
+    }) = lb_mut(w, id).objects_to_put_in.take()
+    else {
+        return;
+    };
+
+    // Not ACE: offline house copies (`House.Load`) leave the store first.
+    crate::world_objects::house::evict_offline_copies(w, id.landblock());
+
+    // for mansion linking
+    let mut houses: Vec<ObjectGuid> = Vec::new();
+
+    // the factory's objects join the store first, so each creature runs the object-creating
+    // half of its constructor (`Creature::post_insert`) in the factory's order, before any
+    // of them is added to the landblock (ACE built them all before this delegate)
+    let mut built = Vec::with_capacity(factory_objects.len());
+    for fo in factory_objects {
+        let fo = Box::new(fo);
+        let guid = fo.guid;
+        let weenie_type = fo.biota.weenie_type;
+        let house_type = fo.house_type();
+        insert_into_store(w, fo);
+        built.push((guid, weenie_type, house_type));
+    }
+
+    for (guid, weenie_type, house_type) in built {
+        let mut parent: Option<ObjectGuid> = None;
+        if weenie_type == WeenieType::House {
+            let house = guid;
+            lb_mut(w, id).houses.push(house);
+
+            if house_type == HouseType::Mansion {
+                houses.push(house);
+                house_linked_houses_add(w, house, houses[0]);
+
+                if houses.len() > 1 {
+                    house_linked_houses_add(w, houses[0], house);
+                    parent = Some(houses[0]);
+                }
+            }
+        }
+
+        add_world_object(w, id, guid);
+        world_object_activate_links(w, guid, &objects, &shard_objects, parent);
+
+        if let Some(h) = phys_ext::physics_obj(w, guid) {
+            // `fo.PhysicsObj.Order = 0`
+            if let Some(e) = phys_ext::ext_mut(w, h) {
+                e.order = 0;
+            }
+        }
+    }
+
+    lb_mut(w, id).create_world_objects_completed = true;
+
+    // `PhysicsLandblock.SortObjects()`
+    phys_ext::sort_objects(w, id.landblock());
 }
 
 /// Hands a factory-built object to the store (the owner of every live object).

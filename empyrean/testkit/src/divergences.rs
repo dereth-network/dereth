@@ -5680,6 +5680,17 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::content::object_use::hotspot_cycle::a_hotspot_with_a_cycle_time_hits_again_each_cycle`",
     },
     Divergence {
+        id: "V-house-before-its-visitors",
+        kind: "fix",
+        headline: "A player who logs in in a house, or is sent to one, on a landblock being loaded for \
+                   them finds the house already there, so whoever may enter it comes back where they \
+                   logged off. A stranger in a closed house is sent to the lifestone. ACE makes the \
+                   house a moment after the player and lets anyone stand in the cell they are placed in.",
+        tests: "`empyrean-testkit::all::housing::housing::whoever_may_enter_a_house_comes_back_in_it_on_a_landblock_loaded_for_them`, \
+                `empyrean-testkit::all::housing::housing::a_cell_whose_house_is_missing_sends_its_player_to_the_lifestone`, \
+                `empyrean-testkit::all::housing::housing::an_owner_sent_home_to_a_landblock_not_loaded_is_set_down_in_the_house`",
+    },
+    Divergence {
         id: "V-house-boot-spots",
         kind: "dereth",
         headline: "Homes using the same exit share its location without sharing ownership.",

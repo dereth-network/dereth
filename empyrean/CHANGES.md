@@ -34,6 +34,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Yes/no questions now close after 10 seconds, and offers of fellowship and allegiance after 15, as on retail.
 - Plural names of items and kills now read as on retail.
 - Arriving where a creature stands now puts you beside it.
+- Fixed players who logged out in their own house coming back at their lifestone.
 - Fixed players being pulled back over and over on uneven ramps and stairs.
 - Fixed arrows and war spells flying over something that had just climbed a step.
 - Scrolls now say which spell is on them and what it does, as on retail.

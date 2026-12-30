@@ -5,8 +5,8 @@
 
 use std::sync::Arc;
 
-use dereth_primitives::NetQueue;
-use dereth_primitives::ObjectId;
+use dereth_assets::world::RestrictionTable;
+use dereth_primitives::{DataId, NetQueue, ObjectId};
 use dereth_protocol::comms::CommunicationTextboxString;
 use dereth_protocol::events::split_ui_blob;
 use dereth_protocol::items::InventoryPutItemInContainer;
@@ -15,7 +15,7 @@ use dereth_protocol::login::{
 };
 use dereth_protocol::trade::{
     HouseAddPermanentGuest, HouseBuyHouse, HouseDataMessage, HouseProfileMessage, HouseRentHouse,
-    HouseUpdateRestrictions,
+    HouseSetOpenHouseStatus, HouseUpdateRestrictions,
 };
 use dereth_protocol::Message;
 use empyrean_content::models::world::{
@@ -23,28 +23,31 @@ use empyrean_content::models::world::{
 };
 use empyrean_content::MemContent;
 use empyrean_dat::fake::sample;
+use empyrean_dat::file_types::LandblockInfo;
 use empyrean_dat::FakeDats;
 use empyrean_entity::enums::{
     AccessLevel, DestinationType, HouseType, ItemType, PositionType, PropertyDataId, PropertyFloat,
     PropertyInt, PropertyString, WeenieType,
 };
-use empyrean_entity::{Biota, ObjectGuid};
+use empyrean_entity::{Biota, LandblockId, ObjectGuid};
 use empyrean_net::SessionState;
 use empyrean_testkit::land;
 use empyrean_testkit::{ClientId, TestServer};
 use empyrean_world::managers::guid_manager;
 use empyrean_world::managers::world_manager::WorldStatusState;
-use empyrean_world::managers::{house_manager, player_manager};
+use empyrean_world::managers::{house_manager, landblock_manager, player_manager};
 use empyrean_world::physics::phys_ext;
 use empyrean_world::physics::weenie_object::WeenieObject;
 use empyrean_world::world_objects::world_object::CtorEnv;
-use empyrean_world::world_objects::{container, house, player_house};
+use empyrean_world::world_objects::{container, house, player_house, player_location};
 use empyrean_world::World;
 
 const PLAYER_SETUP: u32 = 0x0200_0001;
 const START: u16 = 0xA9B4;
 const HEIGHT: u8 = 47;
 const CELL: u32 = 0xA9B4_0019;
+/// A cell far enough away that the house's landblock may be unloaded.
+const FAR: u32 = 0xB3B4_0019;
 
 // characters (synthetic names)
 const OWNER: u32 = 0x5000_0001;
@@ -227,6 +230,14 @@ fn pos(x: f32, y: f32) -> empyrean_entity::models::PropertiesPosition {
     }
 }
 
+/// Where the characters' lifestone is: north of the cottage's cell, at y 40.
+fn lifestone() -> empyrean_entity::models::PropertiesPosition {
+    empyrean_entity::models::PropertiesPosition {
+        obj_cell_id: 0xA9B4_001A,
+        ..pos(84.0, 40.0)
+    }
+}
+
 fn give(ts: &mut TestServer, player: u32, wcid: u32, stack_size: Option<i32>) -> ObjectGuid {
     let w = &mut ts.world;
     let weenie = w.content.get_cached_weenie(wcid).expect("test weenie");
@@ -295,6 +306,7 @@ fn seed_on(
     biota.set_property(PropertyFloat::HeartbeatInterval, 5.0);
     biota.set_property(empyrean_entity::enums::PropertyBool::Account15Days, true);
     biota.set_property_position(PositionType::Location, pos(x, 10.0));
+    biota.set_property_position(PositionType::Sanctuary, lifestone());
     biota.properties_enchantment_registry = Some(Vec::new());
     let character = empyrean_store::models::shard::Character {
         id: guid,
@@ -314,6 +326,27 @@ fn server() -> TestServer {
 
 /// The server, with `alt` a second character (`ALT`) on the owner's account.
 fn server_with(alt: bool) -> TestServer {
+    server_over(FakeDats::new(), alt)
+}
+
+/// The server, whose data files close the cell the characters start in ([`CELL`]) but for those the
+/// house `keeper` lets in.
+fn server_fenced_by(keeper: u32) -> TestServer {
+    let info = LandblockInfo {
+        id: DataId(u32::from(START) << 16 | 0xFFFE),
+        num_cells: 0,
+        objects: vec![],
+        pack_mask: 1,
+        buildings: vec![],
+        restrictions: Some(RestrictionTable {
+            buckets: 1,
+            entries: vec![(CELL, keeper)],
+        }),
+    };
+    server_over(FakeDats::new().with_cell(info.id.0, info), false)
+}
+
+fn server_over(dats: FakeDats, alt: bool) -> TestServer {
     let setup = move |w: &mut World| {
         seed(w, "owneracct", OWNER, "Owner", 83.0, &mut []);
         if alt {
@@ -328,7 +361,7 @@ fn server_with(alt: bool) -> TestServer {
         seed(w, "guestacct", GUEST, "Guest", 85.0, &mut []);
         seed(w, "strangeracct", STRANGER, "Stranger", 87.0, &mut []);
     };
-    let dats = empyrean_testkit::dats::with_stat_tables(FakeDats::new())
+    let dats = empyrean_testkit::dats::with_stat_tables(dats)
         .with_skill_table(sample::skill_table())
         .build()
         .expect("fake dats");
@@ -338,7 +371,7 @@ fn server_with(alt: bool) -> TestServer {
     guid_manager::initialize(&mut ts.world, &mut EmptyShard);
     land::use_flat_land_with_setup(
         &mut ts.world,
-        &blocks(),
+        &[blocks(), vec![(FAR >> 16) as u16]].concat(),
         HEIGHT,
         PLAYER_SETUP,
         land::test_setup_geometry(),
@@ -1311,4 +1344,163 @@ fn a_world_without_housing_refuses_the_cottage_and_an_early_one_the_later_house_
     step_away(&mut ts, OWNER);
     ts.world.era = EraId::Infiltration.rules();
     assert!(recalls_home(&mut ts, OWNER));
+}
+
+/// The house's landblock.
+fn house_block() -> LandblockId {
+    LandblockId::new(u32::from(START) << 16 | 0xFFFF)
+}
+
+/// Unloads every landblock; nobody is in the world.
+fn unload_the_land(ts: &mut TestServer) {
+    for id in landblock_manager::get_loaded_landblocks(&ts.world) {
+        landblock_manager::add_to_destruction_queue(&mut ts.world, id);
+    }
+    ts.advance(1.0);
+    assert!(
+        ts.world
+            .landblock_manager
+            .landblocks
+            .get(house_block())
+            .is_none(),
+        "the house's landblock is unloaded"
+    );
+}
+
+/// The cell the character's body is in, and how far north it stands.
+fn stands(ts: &TestServer, who: u32) -> (u32, f32) {
+    let h = phys_ext::physics_obj(&ts.world, guid(who)).expect("a body");
+    let p = phys_ext::position(&ts.world, h).expect("in a cell");
+    (p.cell.0, p.frame.origin.y)
+}
+
+/// Logs the character in on a landblock that is not loaded, and off again: whether it came back
+/// where it had logged off, rather than at its lifestone.
+fn comes_back(ts: &mut TestServer, id: ClientId, account: &str, who: u32) -> bool {
+    unload_the_land(ts);
+    enter(ts, id, account, who);
+    let (cell, y) = stands(ts, who);
+    log_off(ts, id, who);
+    let back = cell == CELL && (y - 10.0).abs() < 0.5;
+    assert!(
+        back || (y - 40.0).abs() < 0.5,
+        "at the lifestone if not back: {cell:08X}, y {y}"
+    );
+    back
+}
+
+/// Divergence: V-house-before-its-visitors
+///
+/// All three logged off in the cottage before it was bought. Whoever may enter it comes back there
+/// when its landblock is loaded for them; a stranger to a closed one is sent to the lifestone.
+#[test]
+fn whoever_may_enter_a_house_comes_back_in_it_on_a_landblock_loaded_for_them() {
+    let mut ts = server_fenced_by(HOUSE_GUID);
+    let stranger = login(&mut ts, "strangeracct", STRANGER);
+    let guest = login(&mut ts, "guestacct", GUEST);
+    ts.advance(1.0);
+    log_off(&mut ts, guest, GUEST);
+    log_off(&mut ts, stranger, STRANGER);
+
+    let owner = login(&mut ts, "owneracct", OWNER);
+    ts.advance(1.0);
+    let coins = give(&mut ts, OWNER, COINSTACK, Some(500));
+    ts.send_game_action(
+        owner,
+        &HouseBuyHouse {
+            slumlord: ObjectId(SLUMLORD_GUID),
+            items: vec![ObjectId(coins.full())],
+        },
+    );
+    ts.advance(4.0);
+    ts.send_game_action(
+        owner,
+        &HouseAddPermanentGuest {
+            name: "Guest".to_owned(),
+        },
+    );
+    ts.advance(0.5);
+    let set_open = |ts: &mut TestServer, id: ClientId, open: bool| {
+        ts.send_game_action(id, &HouseSetOpenHouseStatus { open: open.into() });
+        ts.advance(0.5);
+        assert_eq!(house::open_status(&ts.world, guid(HOUSE_GUID)), open);
+    };
+    set_open(&mut ts, owner, true);
+    log_off(&mut ts, owner, OWNER);
+    assert!(
+        comes_back(&mut ts, stranger, "strangeracct", STRANGER),
+        "a stranger, in an open house"
+    );
+
+    assert!(comes_back(&mut ts, owner, "owneracct", OWNER), "the owner");
+    enter(&mut ts, owner, "owneracct", OWNER);
+    ts.advance(1.0);
+    set_open(&mut ts, owner, false);
+    log_off(&mut ts, owner, OWNER);
+
+    assert!(
+        comes_back(&mut ts, owner, "owneracct", OWNER),
+        "the owner, closed"
+    );
+    assert!(comes_back(&mut ts, guest, "guestacct", GUEST), "a guest");
+    assert!(
+        !comes_back(&mut ts, stranger, "strangeracct", STRANGER),
+        "a stranger, in a closed house"
+    );
+}
+
+/// A cell closed by a house the world does not have lets nobody in, and keeps nobody from logging
+/// in: the player is sent to its lifestone.
+#[test]
+fn a_cell_whose_house_is_missing_sends_its_player_to_the_lifestone() {
+    let mut ts = server_fenced_by(HOUSE_GUID + 0x500);
+    let guest = login(&mut ts, "guestacct", GUEST);
+    log_off(&mut ts, guest, GUEST);
+    assert!(!comes_back(&mut ts, guest, "guestacct", GUEST));
+}
+
+/// Divergence: V-house-before-its-visitors
+///
+/// A teleport (a portal's and an administrator's are the same) and a recall to the house's landblock
+/// while it is not loaded: the house is there as soon as its owner is set down, and the owner stands
+/// in its cell.
+#[test]
+fn an_owner_sent_home_to_a_landblock_not_loaded_is_set_down_in_the_house() {
+    let mut ts = server_fenced_by(HOUSE_GUID);
+    let owner = login(&mut ts, "owneracct", OWNER);
+    ts.advance(1.0);
+    let coins = give(&mut ts, OWNER, COINSTACK, Some(500));
+    ts.send_game_action(
+        owner,
+        &HouseBuyHouse {
+            slumlord: ObjectId(SLUMLORD_GUID),
+            items: vec![ObjectId(coins.full())],
+        },
+    );
+    ts.advance(4.0);
+
+    let at = |cell: u32| {
+        empyrean_entity::Position::from_components(
+            cell, 90.0, 10.0, 94.005, 0.0, 0.0, 0.0, 1.0, false,
+        )
+    };
+    let leave = |ts: &mut TestServer| {
+        player_location::teleport(&mut ts.world, guid(OWNER), &at(FAR), false);
+        ts.advance(1.0);
+        landblock_manager::add_to_destruction_queue(&mut ts.world, house_block());
+        ts.advance(1.0);
+        assert!(ts.world.objects.get(guid(HOUSE_GUID)).is_none(), "unloaded");
+    };
+
+    leave(&mut ts);
+    player_location::teleport(&mut ts.world, guid(OWNER), &at(CELL), false);
+    assert!(
+        ts.world.objects.get(guid(HOUSE_GUID)).is_some(),
+        "the house is there with its owner"
+    );
+    assert_eq!(stands(&ts, OWNER).0, CELL);
+
+    leave(&mut ts);
+    assert!(recalls_home(&mut ts, OWNER));
+    assert_eq!(stands(&ts, OWNER).0, CELL);
 }

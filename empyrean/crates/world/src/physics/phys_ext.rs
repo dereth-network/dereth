@@ -2440,7 +2440,7 @@ fn prepare_mover_to(w: &mut World, h: PhysHandle, to: CellId) {
     let Some((cell, mover_id)) = w.physics.get(h).map(|o| (o.position.cell.0, o.id)) else {
         return;
     };
-    let barriers: Vec<u32> = w
+    let barriers: Vec<(u16, u32)> = w
         .phys_ext
         .restriction_objs
         .iter()
@@ -2448,10 +2448,17 @@ fn prepare_mover_to(w: &mut World, h: PhysHandle, to: CellId) {
             let lb = u32::from(lb) << 16;
             get_block_dist(lb, cell) <= 1 || get_block_dist(lb, to.0) <= 1
         })
-        .flat_map(|(_, objs)| objs.iter().copied())
+        .flat_map(|(&lb, objs)| objs.iter().map(move |&obj| (lb, obj)))
         .collect();
     let mut answers = BTreeMap::new();
-    for id in barriers {
+    for (lb, id) in barriers {
+        // DIVERGE (V-house-before-its-visitors): on a landblock just loaded the house is still to
+        // come, and comes now. ACE makes it at the landblock's next tick, but asks nothing of the
+        // cell a body is placed in.
+        if server_object_manager::get_object_a(w, id).is_none() {
+            let block = empyrean_entity::LandblockId::new((u32::from(lb) << 16) | 0xFFFF);
+            crate::entity::landblock::put_objects_in_now(w, block);
+        }
         // `var restrictionObj = ServerObjectManager.GetObjectA(RestrictionObj);` (a missing one
         // collides: no answer, which the host reads as closed)
         let Some(barrier) = server_object_manager::get_object_a(w, id) else {
