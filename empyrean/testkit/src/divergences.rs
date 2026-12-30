@@ -5702,6 +5702,22 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-content::all::content::world_migrations::a_worlds_migrations_ride_in_its_pack_in_lineage_order`",
     },
     Divergence {
+        id: "V-long-messages-paced",
+        kind: "fix",
+        headline: "A message longer than 2 MiB, such as a world's list of 300,000 records, goes out \
+                   at 1 MiB a second, with no more on the way than the client can ask for again, so \
+                   it arrives over a line that loses a lot or goes quiet. What follows it on its \
+                   queue waits for it; the other queues don't. ACE sends any length at once, and \
+                   the login then waits for good.",
+        tests: "`empyrean-net::all::net::long_messages::a_long_message_arrives_at_the_pace_over_a_line_that_loses_nothing`, \
+                `empyrean-net::all::net::long_messages::a_long_message_arrives_over_a_line_that_goes_quiet`, \
+                `empyrean-net::all::net::long_messages::a_long_message_keeps_its_pace_over_a_line_that_always_loses_some`, \
+                `empyrean-net::all::net::long_messages::a_long_message_waits_with_a_window_unacknowledged`, \
+                `empyrean-net::all::net::long_messages::only_the_messages_behind_a_long_one_on_its_queue_wait_for_it`, \
+                `empyrean-net::all::net::long_messages::a_message_up_to_the_limit_goes_at_once_and_so_does_any_over_a_stream`, \
+                `empyrean-testkit::all::login::dat_patching::a_record_sent_at_the_long_messages_pace_costs_a_patch_no_more_than_its_size`",
+    },
+    Divergence {
         id: "V-loot-heritage",
         kind: "era",
         headline: "A world can say how much of its magic loot is for one heritage: until April 2010 \

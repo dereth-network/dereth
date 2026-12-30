@@ -448,11 +448,12 @@ fn the_patch_window_carries_what_a_message_cost_past_its_budget() {
     assert_eq!(paced_window(w, t0.add_seconds(0.05), budget), w);
 }
 
-/// A patch of a 2 MiB record and a small one, at the overlay rate of 1 MiB a second, to a client
-/// over UDP or over a stream: the seconds of the server's time between the two records' arrivals.
-fn gap_between_records(over_stream: bool) -> f64 {
+/// A patch of a record of `length` bytes and a small one, at the overlay rate of 1 MiB a second,
+/// to a client over UDP or over a stream: the seconds of the server's time from the client's answer
+/// to each record's arrival.
+fn arrivals_of_two_records(length: usize, over_stream: bool) -> [f64; 2] {
     use empyrean_common::clock::Clock as _;
-    let mut ts = server_with(server_dats_with(noise(2 << 20)));
+    let mut ts = server_with(server_dats_with(noise(length)));
     let (id, session) = login(&mut ts);
     ddd_handler::ddd_interrogation_response_with(
         &mut ts.world,
@@ -482,25 +483,42 @@ fn gap_between_records(over_stream: bool) -> f64 {
             .end_point_c2s;
         ts.world.net.mark_over_stream(end_point);
     }
-    assert!(ts.run_until(30.0, |ts| ts.received::<DddData>(id).len() == 1));
-    let first = ts.clock.monotonic();
-    assert!(ts.run_until(30.0, |ts| ts.received::<DddData>(id).len() == 2));
-    (ts.clock.monotonic() - first).as_secs_f64()
+    let start = ts.clock.monotonic();
+    [1, 2].map(|n| {
+        assert!(ts.run_until(30.0, |ts| ts.received::<DddData>(id).len() >= n));
+        (ts.clock.monotonic() - start).as_secs_f64()
+    })
 }
 
 /// Divergence: V437
-/// Over UDP, a 2 MiB record holds the record after it back by its size at the rate, about two
-/// seconds at 1 MiB a second, where the budget once forgot it a tenth of a second later. A client
+/// Over UDP, a 1 MiB record holds the record after it back by its size at the rate, about a
+/// second at 1 MiB a second, where the budget once forgot it a tenth of a second later. A client
 /// over a stream (the WebSocket endpoint) is not held to the byte budget.
 #[test]
 fn a_large_record_holds_the_next_back_by_its_size_over_udp_and_not_over_a_stream() {
-    let udp = gap_between_records(false);
-    assert!(udp >= 1.8, "over UDP the next record waits {udp} s");
-    let stream = gap_between_records(true);
+    let [first, next] = arrivals_of_two_records(1 << 20, false);
+    let udp = next - first;
+    assert!(udp >= 0.8, "over UDP the next record waits {udp} s");
+    let [first, next] = arrivals_of_two_records(1 << 20, true);
+    let stream = next - first;
     assert!(
         stream < 0.5,
         "over a stream the next record waits {stream} s"
     );
+}
+
+/// Divergence: V-long-messages-paced
+/// A record long enough to go out at the long messages' pace is not held to the patch's rate as
+/// well: a 6 MiB one takes its six seconds at 1 MiB a second, and the record after it is there as
+/// soon as it is.
+#[test]
+fn a_record_sent_at_the_long_messages_pace_costs_a_patch_no_more_than_its_size() {
+    // When a patch's first record goes: a short one is in at once.
+    let [start, _] = arrivals_of_two_records(1 << 10, false);
+    let [first, next] = arrivals_of_two_records(6 << 20, false);
+    let took = first - start;
+    assert!((5.8..6.8).contains(&took), "the record takes {took} s");
+    assert!(next - first < 0.3, "the next waits {} s", next - first);
 }
 
 /// Divergence: V590

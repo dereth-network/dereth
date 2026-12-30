@@ -13,6 +13,7 @@ use crate::client_packet::{ClientPacket, ClientPacketFragment};
 use crate::enums::{SessionState, SessionTerminationReason};
 use crate::game_message_group::GameMessageGroup;
 use crate::handlers::authentication_handler;
+use crate::long_messages::LongMessages;
 use crate::message_buffer::MessageBuffer;
 use crate::message_fragment::{
     MessageFragment, MAX_FRAGMENTS, MAX_FRAGMENT_DATA_SIZE, MAX_MESSAGE_BYTES,
@@ -104,6 +105,10 @@ pub struct NetworkSession {
     /// ACE's `default(DateTime)` at first, so the first `Update` prunes.
     last_cached_packet_prune_time: DotNetDateTime,
     packet_queue: VecDeque<ServerPacket>,
+    /// DIVERGE (V-long-messages-paced): the long messages still going out.
+    long_messages: LongMessages,
+    /// The newest sequence the client has said it has everything up to.
+    acknowledged: u32,
     pub connection_data: SessionConnectionData,
     /// ACE `TimeoutTick`: when an active session times out.
     pub timeout_tick: DotNetDateTime,
@@ -151,6 +156,8 @@ impl NetworkSession {
             cached_packets: BTreeMap::new(),
             last_cached_packet_prune_time: DotNetDateTime::MIN_VALUE,
             packet_queue: VecDeque::new(),
+            long_messages: LongMessages::default(),
+            acknowledged: 0,
             connection_data: SessionConnectionData::new(rand),
             // "New network auth session timeouts will always be low."
             timeout_tick: utc_now
@@ -260,8 +267,28 @@ impl NetworkSession {
             }
         }
 
+        self.send_long_messages(now);
         self.flush_packets(core, io);
         self.resend_connect_request_if_due(core, io);
+    }
+
+    /// DIVERGE (V-long-messages-paced): the part of the long messages that may go now, behind what
+    /// the bundles sent.
+    fn send_long_messages(&mut self, now: DotNetDateTime) {
+        if self.long_messages.is_empty() {
+            return;
+        }
+        let queued = u32::try_from(self.packet_queue.len()).unwrap_or(u32::MAX);
+        let out = self
+            .connection_data
+            .packet_sequence
+            .current_value
+            .wrapping_sub(self.acknowledged)
+            .saturating_add(queued);
+        for mut packet in self.long_messages.due(out, now) {
+            packet.add_flags(PacketFlags::BLOB_FRAGMENTS | PacketFlags::ENCRYPTED_CHECKSUM);
+            self.enqueue_send_packet(packet);
+        }
     }
 
     /// The next TimeSync goes at the next chance, not when it falls due.
@@ -298,12 +325,16 @@ impl NetworkSession {
         // encrypted CRC"
         if packet.has_flag(PacketFlags::REQUEST_RETRANSMIT) {
             let mut uncached: Option<Vec<u32>> = None;
-            for &sequence in packet
+            let asked = packet
                 .header_optional
                 .retransmit_data
                 .as_deref()
-                .unwrap_or(&[])
-            {
+                .unwrap_or(&[]);
+            // It asks for the oldest first, so it has everything before that one.
+            if let Some(oldest) = asked.first() {
+                self.note_acknowledged(oldest.wrapping_sub(1));
+            }
+            for &sequence in asked {
                 if !self.retransmit(sequence, core, io) {
                     uncached.get_or_insert_with(Vec::new).push(sequence);
                 }
@@ -672,7 +703,16 @@ impl NetworkSession {
 
     // ACE: NetworkSession.AcknowledgeSequence
     fn acknowledge_sequence(&mut self, sequence: u32) {
+        self.note_acknowledged(sequence);
         self.cached_packets.retain(|&k, _| k >= sequence);
+    }
+
+    /// Keeps the newest acknowledgement of a packet that has been sent.
+    fn note_acknowledged(&mut self, sequence: u32) {
+        let sent = self.connection_data.packet_sequence.current_value;
+        if sent.wrapping_sub(sequence) < sent.wrapping_sub(self.acknowledged) {
+            self.acknowledged = sequence;
+        }
     }
 
     // ACE: NetworkSession.Retransmit
@@ -799,15 +839,27 @@ impl NetworkSession {
         core: &SessionCore,
         io: &mut NetIo<'_>,
     ) {
-        let _ = core;
         let mut write_optional_headers = true;
         let mut fragments: Vec<MessageFragment> = Vec::new();
 
+        let mut paced = false;
         while let Some(message) = bundle.dequeue() {
+            // DIVERGE (V-long-messages-paced): ACE sends a message of any length at once, and a
+            // very long one loses more on the way than the client can ask for again. It goes at a
+            // pace instead, with what is behind it on its queue. A stream loses nothing.
+            let long = !core.over_stream && self.long_messages.takes(group, message.data.len());
             let fragment = MessageFragment::new(message, self.connection_data.fragment_sequence);
             self.connection_data.fragment_sequence =
                 self.connection_data.fragment_sequence.wrapping_add(1);
-            fragments.push(fragment);
+            if long {
+                self.long_messages.push(group, fragment);
+                paced = true;
+            } else {
+                fragments.push(fragment);
+            }
+        }
+        if paced && fragments.is_empty() && !bundle.has_optional_headers() {
+            return;
         }
 
         while !fragments.is_empty() || write_optional_headers {
@@ -944,6 +996,7 @@ impl NetworkSession {
         self.out_of_order_fragments.clear();
         self.cached_packets.clear();
         self.packet_queue.clear();
+        self.long_messages.clear();
         // Not ACE's: the client's keys are the shared receive window,
         // whose parked keys are dropped here (ACE releases its `CryptoSystem`).
         self.connection_data.crypto_client.seq_ids_we_naked.clear();

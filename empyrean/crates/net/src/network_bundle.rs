@@ -101,6 +101,12 @@ impl NetworkBundle {
         self.messages.push_back(message);
     }
 
+    /// Whether it carries an acknowledgement, the time or an echo's answer.
+    #[must_use]
+    pub const fn has_optional_headers(&self) -> bool {
+        self.prop_changed
+    }
+
     // ACE: NetworkBundle.Dequeue
     pub fn dequeue(&mut self) -> Option<OutboundMessage> {
         self.messages.pop_front()

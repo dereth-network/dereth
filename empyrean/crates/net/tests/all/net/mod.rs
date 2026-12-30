@@ -4,6 +4,7 @@ pub(crate) mod fragmentation;
 pub(crate) mod handshake;
 pub(crate) mod hub_challenge;
 pub(crate) mod login_request;
+pub(crate) mod long_messages;
 pub(crate) mod loss_and_reordering;
 pub(crate) mod optional_header_sections;
 #[cfg(feature = "real-sockets")]

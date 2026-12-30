@@ -42,6 +42,7 @@ pub mod enums;
 pub mod extensions;
 pub mod game_message_group;
 pub mod handlers;
+pub mod long_messages;
 pub mod managers;
 pub mod message_buffer;
 pub mod message_fragment;
