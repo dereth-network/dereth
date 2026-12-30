@@ -97,6 +97,15 @@ const TEST_FEATURES: &[(&str, &str)] = &[
     ("yalain-store", "sqlite"),
 ];
 
+/// Tests of a build without one of the [`TEST_FEATURES`], which turning it on leaves out: each
+/// crate, its test target and the tests' path. They run in a second build of the crate, with its
+/// default features, when the crate itself changed; a workspace-wide run never has the feature off.
+const TESTS_WITHOUT_FEATURE: &[(&str, &str, &str)] = &[(
+    "dereth-horizon",
+    "cpu",
+    "windows::settings::without_the_remaster_the_client_page_has_none_of_its_boxes",
+)];
+
 /// Workspace-root files that change how every crate builds or lints.
 const WORKSPACE_FILES: &[&str] = &[
     "Cargo.toml",
@@ -702,6 +711,22 @@ fn test_args<'a>(
     argv
 }
 
+/// Each of [`TESTS_WITHOUT_FEATURE`] whose crate is tested: the crate, and `cargo test`'s arguments.
+fn without_feature_args(
+    profile: Profile,
+    tested: &BTreeSet<String>,
+) -> Vec<(&'static str, Vec<&'static str>)> {
+    TESTS_WITHOUT_FEATURE
+        .iter()
+        .filter(|(krate, _, _)| tested.contains(*krate))
+        .map(|(krate, target, test)| {
+            let mut argv = profile.cargo_args().to_vec();
+            argv.extend(["-p", krate, "--test", target, "--", test]);
+            (*krate, argv)
+        })
+        .collect()
+}
+
 /// A line for each of `tested` that has test targets and none of whose tests `ran`, naming the
 /// targets and the features they need.
 fn nothing_ran(
@@ -1095,6 +1120,19 @@ pub fn check(args: &[String]) -> i32 {
             ),
         ));
     }
+    for (krate, argv) in without_feature_args(profile, &tested) {
+        let done = counted::run(&ws, &argv, &meta.dirs);
+        let ran: u64 = done.ran.values().sum();
+        let test = argv.last().copied().unwrap_or_default();
+        if done.ok && ran == 0 {
+            unchecked.push(format!("0 tests ran of {test}"));
+        }
+        reports.push(step(
+            format!("cargo test {krate}, a feature off"),
+            done.ok,
+            format!("{ran} test(s)"),
+        ));
+    }
     for w in &watchers {
         let rest = w.test_args();
         let mut argv = profile.cargo_args().to_vec();
@@ -1437,6 +1475,34 @@ mod tests {
             clippy_features(&tested, &tiers),
             "retail-dats,dereth-scene/remaster,yalain-store/sqlite"
         );
+    }
+
+    /// **A test of the build without a feature runs in a second build**, the feature off, when its
+    /// own crate changed and not for another's change.
+    #[test]
+    fn a_test_of_the_build_without_a_feature_runs_when_its_crate_changed() {
+        let set = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|s| (*s).to_owned()).collect()
+        };
+        let runs = without_feature_args(Profile::Dev, &set(&["dereth-horizon", "dereth-ui"]));
+        assert_eq!(
+            runs,
+            [(
+                "dereth-horizon",
+                vec![
+                    "-p",
+                    "dereth-horizon",
+                    "--test",
+                    "cpu",
+                    "--",
+                    "windows::settings::without_the_remaster_the_client_page_has_none_of_its_boxes"
+                ]
+            )]
+        );
+        assert!(without_feature_args(Profile::Dev, &set(&["dereth-client-contract"])).is_empty());
+        for (krate, _, _) in TESTS_WITHOUT_FEATURE {
+            assert!(!test_features(&set(&[krate])).is_empty(), "{krate}");
+        }
     }
 
     /// **Every feature named for its tests is one its crate has**, so a rename can't fail every
