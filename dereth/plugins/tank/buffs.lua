@@ -138,8 +138,11 @@ B.in_profile = in_profile
 local function candidates(carrying)
 	local fams, why = {}, {}
 	for _, f in ipairs(list_setting("BuffSpells")) do
-		table.insert(fams, f)
-		why[string.lower(f)] = "chosen"
+		-- "none", as other settings write an empty one, names no buff.
+		if string.lower(f) ~= "none" then
+			table.insert(fams, f)
+			why[string.lower(f)] = "chosen"
+		end
 	end
 	if #fams == 0 then
 		for _, f in ipairs(B.ALWAYS) do
