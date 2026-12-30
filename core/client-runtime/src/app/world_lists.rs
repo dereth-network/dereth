@@ -4,7 +4,7 @@
 //!
 //! A frame sends a question, joins a part or takes one list in, already read; reading the copies
 //! kept, unpacking what was sent and writing it are done off the frame
-//! ([`Errands`](crate::travel::Errands)).
+//! ([`Errands`]).
 
 use dereth_protocol::admin::{ExtensionOffer, WorldList, WorldListAnswer};
 

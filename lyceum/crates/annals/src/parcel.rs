@@ -1,7 +1,7 @@
 //! A file people send each other: texts in a zip, with nothing in it of the machine it was made on.
 //!
 //! It comes from strangers, so it is read as data and at limits: how large it is, packed and
-//! unpacked, how much there is in it, and what its texts may hold ([`line`], [`prose`]). Nothing of
+//! unpacked, how much there is in it, and what its texts may hold ([`line()`], [`prose`]). Nothing of
 //! it names a file here, and nothing is unpacked but the one text that is asked for, into memory.
 
 use std::io::{Cursor, Read as _, Write as _};

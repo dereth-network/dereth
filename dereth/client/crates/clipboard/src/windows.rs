@@ -22,7 +22,7 @@
 //! 4. **One thread of this process has the clipboard open at a time, and always closes it.**
 //!    `OpenClipboard` with a null owner does not see to the first: it succeeds for a second thread
 //!    while the first still has the clipboard open, and the one that closes it first frees the
-//!    block the other is reading, which corrupts the heap. So [`Open`] holds a lock of our own
+//!    block the other is reading, which corrupts the heap. So `Open` holds a lock of our own
 //!    from before the open until after the close. It closes on every path, early returns and a
 //!    panic included: holding the clipboard open would freeze copy and paste for every other
 //!    application on the desktop.

@@ -133,7 +133,7 @@ fn placed(dir: &Path, files: &BTreeMap<String, String>, said: &str) -> Result<()
 /// `empyrean-import world known`.
 ///
 /// # Errors
-/// As [`write`], and arguments that don't read.
+/// As [`write()`], and arguments that don't read.
 pub fn run(args: &[String]) -> Result<bool, String> {
     let (mut world, mut out, mut layer, mut dumps) = (None, None, None, None);
     let mut it = args.iter();

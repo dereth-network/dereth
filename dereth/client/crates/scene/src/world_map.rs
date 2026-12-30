@@ -2,8 +2,8 @@
 //!
 //! The picture draws three of its pixels to a landcell, [`SIDE`] to a side: the land in its
 //! terrain's colour shaded by its relief, the roads, the sea with a lighter band along the shore,
-//! and a grid line every five units. The colours are the original map's, by terrain name
-//! ([`PALETTE`]), so the older data draws as the later does.
+//! and a grid line every five units. The colours are the original map's, by terrain name,
+//! so the older data draws as the later does.
 //!
 //! A [`MapGrid`] holds the landblocks' vertices as read; [`MapGrid::prepare`] leaves out the
 //! placeholder land and works out the shore and the shading once, into a [`WorldMap`], which draws

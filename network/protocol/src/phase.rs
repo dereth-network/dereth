@@ -82,7 +82,7 @@ pub const LINK_ROOM: usize = 64 * 1024;
 pub const SAY_WAITS_SECS: f64 = 10.0;
 
 /// The pace of a world's phase messages to the hub, and of the hub's to a world, apart from
-/// `messages_per_world`: what [`crate::Limits::phase_per_world`] is unless the hub's operator
+/// `messages_per_world`: what [`crate::limits::Limits::phase_per_world`] is unless the hub's operator
 /// lowers it.
 pub const PACE: Rate = Rate {
     burst: 40.0,
