@@ -18,6 +18,18 @@ use crate::store::SourceStore;
 /// Files' texts by path; `None` for no file.
 pub type Texts = BTreeMap<PathBuf, Option<String>>;
 
+/// The text of `path` in `store` now; `None` for no file.
+///
+/// # Errors
+/// A file that is there and doesn't read.
+pub fn read_now(store: &dyn SourceStore, path: &Path) -> io::Result<Option<String>> {
+    match store.read_to_string(path) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// Source files as a session holds them: each one's text now, and as the store last had it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sources {
@@ -101,6 +113,32 @@ impl Sources {
         self.texts
             .iter()
             .any(|(p, t)| self.stored.get(p).is_some_and(|d| d != t))
+    }
+
+    /// Of the changed files `writes` allows, those the store has otherwise by now than when the
+    /// session last read or saved them: another program changed them, and a save would write over
+    /// that. A file changed there to just what the session has counts as saved.
+    pub fn changed_elsewhere(
+        &mut self,
+        store: &dyn SourceStore,
+        writes: impl Fn(&Path) -> bool,
+    ) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for (path, text) in &self.texts {
+            let stored = self.stored.get(path);
+            if stored.is_none_or(|d| d == text) || !writes(path) {
+                continue;
+            }
+            match read_now(store, path) {
+                Ok(now) if stored == Some(&now) => {}
+                Ok(now) if now == *text => {
+                    self.stored.insert(path.clone(), now);
+                }
+                // One that doesn't read isn't what the session read.
+                Ok(_) | Err(_) => out.push(path.clone()),
+            }
+        }
+        out
     }
 
     /// Every file the session holds, with its text now.

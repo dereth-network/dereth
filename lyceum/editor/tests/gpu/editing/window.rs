@@ -8024,3 +8024,70 @@ fn with_collide_on_the_flying_camera_passes_through_a_door_and_still_stops_at_a_
         "stopped at the stone: y {at_stone}"
     );
 }
+
+#[test]
+fn a_save_asks_which_is_kept_of_a_file_another_program_changed_and_does_as_answered() {
+    let _gpu = gpu_lock();
+    let (dir, world) = sample("editor-elsewhere");
+    let mut ed = editor(&world);
+    stone_west(&mut ed);
+    ed.session.save().unwrap();
+    let file = dir.path().join("holtburg/edits/landblocks/A9B4.toml");
+    let before = std::fs::read_to_string(&file).unwrap();
+    let raise = |ed: &mut EditorApp| {
+        ed.edit(&Edit::Brush {
+            brush: Brush::Raise(30),
+            landblock: HOLTBURG,
+            x: 96.0,
+            y: 120.0,
+            radius: 30.0,
+        })
+        .unwrap();
+    };
+    let ask = |ed: &mut EditorApp| {
+        let key = |vk: usize, pressed| HostEvent::KeyboardInput {
+            key: dereth_input::keys::Key::new(vk, 0),
+            pressed,
+            text: None,
+        };
+        ed.queue(key(0x11, true));
+        hold_key(ed, 0x53, 1);
+        ed.queue(key(0x11, false));
+        // The question laid out, then shown.
+        for _ in 0..3 {
+            ed.frame();
+        }
+        assert!(ed.asks_which, "{}", ed.panels.message);
+    };
+    let answer = |ed: &mut EditorApp, key: &str| {
+        let s = ed.ui_scale();
+        let at = ed.which_rects.iter().find(|(k, _)| *k == key).unwrap().1;
+        click(ed, (at.center().x * s, at.center().y * s));
+        ed.frame();
+        assert!(!ed.asks_which);
+    };
+    raise(&mut ed);
+    let theirs = format!("# Another program was here.\n{before}");
+    std::fs::write(&file, &theirs).unwrap();
+    ask(&mut ed);
+    // Faded in.
+    for _ in 0..30 {
+        ed.frame();
+    }
+    ed.capture(&shots("elsewhere").join("01-the-question.png"))
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs);
+    answer(&mut ed, "cancel");
+    assert!(ed.session.unsaved(), "nothing is lost by Cancel");
+    ask(&mut ed);
+    answer(&mut ed, "disk");
+    assert!(!ed.session.unsaved() && ed.session.history() == (0, 0));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs);
+    // Overwritten, the file is this session's.
+    raise(&mut ed);
+    std::fs::write(&file, &before).unwrap();
+    ask(&mut ed);
+    answer(&mut ed, "mine");
+    let now = std::fs::read_to_string(&file).unwrap();
+    assert!(!ed.session.unsaved() && now.contains("Another program") && now != theirs);
+}

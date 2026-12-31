@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use auberean_pack::Item as ItemKey;
-use dereth_pack::session::{History, Sources, Step, Texts};
+use dereth_pack::session::{read_now, History, Sources, Step, Texts};
 use dereth_pack::store::{DiskStore, SourceStore};
 use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
 use yalain_world_db::compile::outdoor_cell;
@@ -405,26 +405,9 @@ impl Session {
     /// # Errors
     /// A file that will not write, and why; or the files left unsaved for a clash.
     pub fn save(&mut self) -> Result<Vec<PathBuf>, String> {
-        let changed: Vec<PathBuf> = self
-            .sources
-            .iter()
-            .map(|(p, _)| p.to_path_buf())
-            .filter(|p| self.sources.differs(p))
-            .collect();
-        for path in changed {
-            let Ok(now) = read_now(&*self.store, &path) else {
-                continue;
-            };
-            let stored = self.sources.stored(&*self.store, &path);
-            if now == stored {
-                continue;
-            }
-            if now == self.sources.text(&*self.store, &path) {
-                self.sources.set_stored(&path, now);
-            } else {
-                let rel = self.rel(&path);
-                self.clashes.insert(rel);
-            }
+        for path in self.sources.changed_elsewhere(&*self.store, |_| true) {
+            let rel = self.rel(&path);
+            self.clashes.insert(rel);
         }
         let held: BTreeSet<PathBuf> = self.clashes.iter().map(|r| self.dir.join(r)).collect();
         let written = self
@@ -2163,15 +2146,6 @@ impl Session {
         }
         self.commit(changes);
         Ok(())
-    }
-}
-
-/// What the store has at `path` now: `None` for no file.
-fn read_now(store: &dyn SourceStore, path: &Path) -> std::io::Result<Option<String>> {
-    match store.read_to_string(path) {
-        Ok(t) => Ok(Some(t)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
     }
 }
 

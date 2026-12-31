@@ -726,3 +726,57 @@ fn a_placement_of_a_class_the_world_lacks_is_a_fault() {
         "the world below's class is the world's: {found:?}"
     );
 }
+
+/// A repository's row file changed on disk after an edit of it is not written over by the save;
+/// taken from the disk and the layer opened again, the world has the disk's rows, and is edited on.
+#[test]
+fn a_row_file_changed_on_disk_after_an_edit_is_kept_and_read_again() {
+    let f = Fixture::new("repo-spawns-elsewhere");
+    let world = repo(&f);
+    let rows = world.with_file_name("base/emergence/landblock/0101.toml");
+    let mut s = session(&f, &world);
+    let place = |s: &mut Session, landblock: u16| {
+        s.apply(&Op::PlaceSpawn {
+            landblock,
+            weenie: Weenie::Class(100),
+            origin: Vec3::new(50.0, 60.0, 8.0),
+            heading: 0.0,
+        })
+    };
+    let guids = |s: &Session| -> Vec<String> { s.spawns().into_iter().map(|s| s.guid).collect() };
+    // The layer's rows in another landblock, saved here and changed there since.
+    let other = rows.with_file_name("0102.toml");
+    place(&mut s, 0x0102).unwrap();
+    s.save().unwrap();
+    let theirs_too = format!("# Theirs.\n{}", std::fs::read_to_string(&other).unwrap());
+    std::fs::write(&other, &theirs_too).unwrap();
+    let file = place(&mut s, HOME)
+        .unwrap()
+        .spawned
+        .expect("a spawn placed");
+    let theirs = OWN.replace("0x70101800", "0x70101900");
+    std::fs::write(&rows, &theirs).unwrap();
+    let why = s.save().unwrap_err().to_string();
+    assert!(why.contains("base/emergence/landblock/0101.toml"), "{why}");
+    assert_eq!(std::fs::read_to_string(&rows).unwrap(), theirs);
+    assert!(s.rows_unsaved() && s.sql_unsaved(&file));
+
+    assert!(s.take_disk().unwrap().rows);
+    let repo = Repo::open(&world).unwrap();
+    s.open_repository(&repo, repo.shown_layers() - 1).unwrap();
+    assert_eq!(guids(&s), ["0x70101900", "0x70102800"]);
+    assert!(!s.unsaved());
+    place(&mut s, HOME).unwrap();
+    place(&mut s, 0x0102).unwrap();
+    s.save().unwrap();
+    let text = std::fs::read_to_string(&rows).unwrap();
+    assert!(
+        text.starts_with(&theirs) && text.contains("0x70101800"),
+        "{text}"
+    );
+    let text = std::fs::read_to_string(&other).unwrap();
+    assert!(
+        text.starts_with(&theirs_too) && text != theirs_too,
+        "{text}"
+    );
+}

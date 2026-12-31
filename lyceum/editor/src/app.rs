@@ -786,6 +786,11 @@ pub struct EditorApp {
     ground_names: std::cell::OnceCell<BTreeMap<u16, String>>,
     /// The history's place and the clock when the world was last saved.
     pub saved: Option<(usize, f64)>,
+    /// Whether it is asked which is kept of the files another program changed too
+    /// ([`Self::which_is_kept_question`]).
+    pub asks_which: bool,
+    /// That question's answers as they are drawn, by their texts' keys.
+    pub which_rects: Vec<(&'static str, egui::Rect)>,
     /// Every message the status bar has shown, the newest last, and the last one logged.
     pub log: Vec<String>,
     log_last: String,
@@ -1323,6 +1328,8 @@ impl EditorApp {
             show_world_data: panels::world_data_switch(|n| std::env::var_os(n)),
             ground_names: std::cell::OnceCell::new(),
             saved: None,
+            asks_which: false,
+            which_rects: Vec::new(),
             log: Vec::new(),
             log_last: String::new(),
             fetching: None,
@@ -1830,6 +1837,81 @@ impl EditorApp {
             self.reload(touched)?;
         }
         Ok(())
+    }
+
+    /// Save the world; when another program changed a file it would write over, ask which is kept.
+    fn save(&mut self) -> Result<(), String> {
+        let saved = self.session.save();
+        self.asks_which = !self.session.changed_elsewhere().is_empty();
+        if self.asks_which || saved.is_ok() {
+            // A repository is checked as it is saved.
+            self.start_repo_check();
+        }
+        if self.asks_which {
+            let n = self.session.changed_elsewhere().len();
+            return Err(self.say_with("elsewhere.title", &[("n", &n)]));
+        }
+        let written = saved.map_err(|e| e.to_string())?;
+        self.saved = Some((self.session.history().0, self.core.timer.local_time));
+        self.panels.message = self.say_with("messages.saved", &[("n", &written.len())]);
+        Ok(())
+    }
+
+    /// The files another program changed, read from the disk in place of what was changed here.
+    fn take_disk(&mut self) -> Result<(), String> {
+        self.asks_which = false;
+        let touched = self.session.take_disk().map_err(|e| e.to_string())?;
+        self.saved = None;
+        if touched.rows {
+            if let Some(path) = self.rows.repo.as_ref().map(|r| r.path.clone()) {
+                self.rows_open(&path);
+            }
+        }
+        self.after(&touched)
+    }
+
+    /// The question after a save that left files another program changed too: whose are kept.
+    fn which_is_kept_question(&mut self, ctx: &egui::Context, out: &mut Vec<UiAction>) {
+        self.which_rects.clear();
+        if !self.asks_which {
+            return;
+        }
+        const SHOWN: usize = 12;
+        let files = self.session.changed_elsewhere();
+        let names: Vec<String> = files.iter().map(|p| self.session.shown_path(p)).collect();
+        let t = self.text.table();
+        let shown = egui::Modal::new(egui::Id::new("which is kept")).show(ctx, |ui| {
+            ui.strong(t.fill("elsewhere.title", &[("n", &names.len())]));
+            ui.label(t.get("elsewhere.about"));
+            ui.add_space(4.0);
+            for name in names.iter().take(SHOWN) {
+                ui.label(format!("• {name}"));
+            }
+            if names.len() > SHOWN {
+                ui.weak(t.fill("usages.more", &[("n", &(names.len() - SHOWN))]));
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                for (key, action) in [
+                    ("mine", UiAction::SaveMine),
+                    ("disk", UiAction::TakeDisk),
+                    ("cancel", UiAction::LeaveUnsaved),
+                ] {
+                    let mut r = ui.button(t.get(&format!("elsewhere.{key}")));
+                    let about = format!("elsewhere.{key}_about");
+                    if t.has(&about) {
+                        r = r.on_hover_text(t.get(&about));
+                    }
+                    self.which_rects.push((key, r.rect));
+                    if r.clicked() {
+                        out.push(action);
+                    }
+                }
+            });
+        });
+        if shown.should_close() {
+            out.push(UiAction::LeaveUnsaved);
+        }
     }
 
     /// Bring the scratch overlay up to the edit (the records it reached, into the folder the
@@ -2728,16 +2810,16 @@ impl EditorApp {
                 self.play_options = o;
                 play::write_play_options(&self.live_args.playtest.join("client"), o)
             }
-            UiAction::Save => match self.session.save() {
-                Ok(w) => {
-                    self.saved = Some((self.session.history().0, self.core.timer.local_time));
-                    self.panels.message = self.say_with("messages.saved", &[("n", &w.len())]);
-                    // A repository is checked as it is saved.
-                    self.start_repo_check();
-                    Ok(())
-                }
-                Err(e) => Err(e.to_string()),
-            },
+            UiAction::Save => self.save(),
+            UiAction::SaveMine => {
+                self.session.keep_mine();
+                self.save()
+            }
+            UiAction::TakeDisk => self.take_disk(),
+            UiAction::LeaveUnsaved => {
+                self.asks_which = false;
+                Ok(())
+            }
             UiAction::Delete => self.delete_selected(),
             // Escape lets go of a picking first.
             UiAction::Deselect if self.links.picking.is_some() => {
@@ -6073,6 +6155,11 @@ enum UiAction {
     /// A dungeon taken away (one of the world's own once the creator confirms it); the question
     /// answered no.
     DeleteDungeon(u16),
+    /// Of the files another program changed too: mine saved over them, theirs read in place of
+    /// mine, or neither yet.
+    SaveMine,
+    TakeDisk,
+    LeaveUnsaved,
     KeepDungeon,
     /// The selected statics and spawns copied beside themselves.
     Duplicate,

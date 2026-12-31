@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 use dereth_assets::world::{CellLandblock, LandblockInfo, ObjectEntry};
 use dereth_assets::Region;
 use dereth_dat::ModernDat;
-use dereth_pack::session::{History, Sources, Step};
+use dereth_pack::session::{read_now, History, Sources, Step};
 use dereth_pack::store::DiskStore;
 use dereth_primitives::land_grid::LandGrid;
 use dereth_primitives::{DataId, Frame, Quat, Vec3};
@@ -519,6 +519,10 @@ pub struct Session {
     packs: Vec<Pack>,
     target: usize,
     opened_lock: Lock,
+    /// The ids as the lockfile was last read or saved.
+    saved_lock: Lock,
+    /// The files the last save left as they are ([`Session::changed_elsewhere`]).
+    elsewhere: BTreeSet<PathBuf>,
     compiled: Compiled,
     /// What the record checks found of each record when the world was last checked, and what the
     /// session has changed since ([`Self::check`]).
@@ -1586,6 +1590,8 @@ impl Session {
             base,
             packs,
             target,
+            saved_lock: opened_lock.clone(),
+            elsewhere: BTreeSet::new(),
             opened_lock,
             compiled,
             region,
@@ -4648,32 +4654,131 @@ impl Session {
 
     /// Write every file of the target pack the session changed whose text differs from the
     /// disk's (and remove one the session made and took away again), and the lockfile when its
-    /// ids changed. Answers the files written or removed.
+    /// ids changed. Answers the files written or removed. A file another program has changed since
+    /// it was read or saved is left as it is ([`Self::changed_elsewhere`]), and the rest are
+    /// written.
     ///
     /// # Errors
-    /// A file that will not write.
+    /// A file that will not write; or the files left as they are.
     pub fn save(&mut self) -> Result<Vec<PathBuf>, Error> {
         // The mirror of a repository's layer is never saved: its rows are.
         let mirror = self.mirror.as_ref().map(|m| m.dir.clone());
         let mirrored = |p: &Path| mirror.as_ref().is_some_and(|d| p.starts_with(d));
+        self.elsewhere = self
+            .sources
+            .changed_elsewhere(&DiskStore, |p| !mirrored(p))
+            .into_iter()
+            .collect();
         let mut written = self
             .sources
-            .save_where(&DiskStore, |p| !mirrored(p))
+            .save_where(&DiskStore, |p| !mirrored(p) && !self.elsewhere.contains(p))
             .map_err(|(path, e)| Error::io(&path, e))?;
-        let held: Vec<(PathBuf, Option<String>)> = self
-            .sources
-            .iter()
-            .filter(|(p, _)| mirrored(p))
-            .map(|(p, t)| (p.to_path_buf(), t.map(str::to_owned)))
-            .collect();
-        for (p, t) in held {
-            self.sources.set_stored(&p, t);
+        // The mirror is as saved as its rows are.
+        if !self.elsewhere.iter().any(|p| self.is_rows(p)) {
+            let held: Vec<(PathBuf, Option<String>)> = self
+                .sources
+                .iter()
+                .filter(|(p, _)| mirrored(p))
+                .map(|(p, t)| (p.to_path_buf(), t.map(str::to_owned)))
+                .collect();
+            for (p, t) in held {
+                self.sources.set_stored(&p, t);
+            }
         }
-        let lock_path = self.world.lock_path();
-        if self.compiled.lock.save(&DiskStore, &lock_path)? {
-            written.push(lock_path);
+        written.extend(self.save_lock()?);
+        if self.elsewhere.is_empty() {
+            return Ok(written);
         }
-        Ok(written)
+        let names: Vec<String> = self.elsewhere.iter().map(|p| self.shown_path(p)).collect();
+        Err(Error::Refused(format!(
+            "saved {} file(s), but not these, which changed on disk since they were read: {}",
+            written.len(),
+            names.join(", ")
+        )))
+    }
+
+    /// Write the lockfile when its ids changed; `None` when there was nothing to write. Ids
+    /// another program has given since it was read stay, and the session's join them: a symbol
+    /// whose id was given to another there is numbered again by the next build.
+    fn save_lock(&mut self) -> Result<Option<PathBuf>, Error> {
+        let path = self.world.lock_path();
+        let disk = Lock::read(&path)?;
+        if disk == self.saved_lock {
+            let written = self.compiled.lock.save(&DiskStore, &path)?;
+            if written {
+                self.saved_lock = self.compiled.lock.clone();
+            }
+            return Ok(written.then_some(path));
+        }
+        let mut both = disk.clone();
+        for kind in symbol::Kind::ALL {
+            let mut taken: BTreeSet<u32> = disk.of(kind).map(|(_, id)| id).collect();
+            for (symbol, id) in self.compiled.lock.of(kind) {
+                if disk.get(kind, symbol).is_none() && taken.insert(id) {
+                    both.insert(kind, symbol, id);
+                }
+            }
+        }
+        Ok(both.save(&DiskStore, &path)?.then_some(path))
+    }
+
+    /// The files the last save left as they are because another program changed them too. The
+    /// session keeps its own text of each, unsaved, until [`Self::keep_mine`] or
+    /// [`Self::take_disk`].
+    #[must_use]
+    pub fn changed_elsewhere(&self) -> &BTreeSet<PathBuf> {
+        &self.elsewhere
+    }
+
+    /// `path` as it is shown to a person: in the world's folder, by its place there.
+    #[must_use]
+    pub fn shown_path(&self, path: &Path) -> String {
+        let root = self.world.path.parent().unwrap_or(Path::new(""));
+        let shown = path.strip_prefix(root).unwrap_or(path);
+        shown.to_string_lossy().replace('\\', "/")
+    }
+
+    /// Settle every file of [`Self::changed_elsewhere`] for the session's text: the next save
+    /// writes it over what is there now.
+    pub fn keep_mine(&mut self) {
+        for path in std::mem::take(&mut self.elsewhere) {
+            let now = std::fs::read_to_string(&path).ok();
+            self.sources.set_stored(&path, now);
+        }
+    }
+
+    /// Settle every file of [`Self::changed_elsewhere`] for the text on disk: the session's
+    /// changes to them are let go, and the history with them, which would put them back. A
+    /// repository's layer whose rows are among them is to be opened again
+    /// ([`Self::open_repository`]) from the disk.
+    ///
+    /// # Errors
+    /// A file that doesn't read or compile: everything stays as it was.
+    pub fn take_disk(&mut self) -> Result<Touched, Error> {
+        let mut texts = BTreeMap::new();
+        for path in &self.elsewhere {
+            let now = read_now(&DiskStore, path).map_err(|e| Error::io(path, e))?;
+            texts.insert(path.clone(), now);
+        }
+        let touched = self.change(&texts)?;
+        for (path, text) in texts {
+            self.sources.set_stored(&path, text);
+        }
+        if touched.rows {
+            // The layer's other rows may have changed there too: they are read again with it.
+            let read: Vec<PathBuf> = self
+                .sources
+                .iter()
+                .map(|(p, _)| p.to_path_buf())
+                .filter(|p| self.is_rows(p) && !self.sources.differs(p))
+                .collect();
+            for path in read {
+                self.sources.forget(&path);
+            }
+        }
+        self.elsewhere.clear();
+        self.history = History::default();
+        Ok(touched)
     }
 
     // ---------------------------------------------------------------------------------------

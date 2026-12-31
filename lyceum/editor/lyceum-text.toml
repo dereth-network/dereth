@@ -397,6 +397,15 @@ treasure_items = "Items: {chance}"
 treasure_magic = "Magic items: {chance}"
 treasure_mundane = "Mundane items: {chance}"
 
+[elsewhere]
+title = "{n} file(s) not saved"
+about = "These files changed on disk after you opened them. Everything else was saved."
+mine = "Overwrite"
+mine_about = "Save your version of these files over what is on disk now."
+disk = "Discard My Changes"
+disk_about = "Load these files from disk. You lose your changes to them, and the undo history."
+cancel = "Cancel"
+
 [messages]
 database_no_cache = "World database cache folder could not be found."
 database_fetching = "Downloading the world database..."

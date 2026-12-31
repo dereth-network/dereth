@@ -556,6 +556,40 @@ fn a_session_holds_text_against_the_store_undoes_and_redoes_as_text_and_saves_on
 }
 
 #[test]
+fn a_file_another_program_changed_is_told_before_a_save_would_write_over_it() {
+    use dereth_pack::session::Sources;
+    use dereth_pack::store::MemoryStore;
+    let store = MemoryStore::default();
+    let at = |name: &str| PathBuf::from(name);
+    let write = |name: &str, text: &[u8]| store.write(&at(name), text).unwrap();
+    for name in ["mine", "theirs", "both", "gone", "alike", "unreadable"] {
+        write(name, b"as it was");
+    }
+    let mut sources = Sources::default();
+    for name in ["mine", "both", "gone", "alike", "new", "unreadable"] {
+        sources.put(&store, &at(name), Some("mine".into()));
+    }
+    let _ = sources.text(&store, &at("theirs"));
+    assert!(sources.changed_elsewhere(&store, |_| true).is_empty());
+    for name in ["theirs", "both", "new"] {
+        write(name, b"theirs");
+    }
+    write("alike", b"mine");
+    write("unreadable", &[0xFF]);
+    store.remove(&at("gone")).unwrap();
+    // One only they changed isn't written, and one they changed to the same is as saved.
+    assert_eq!(
+        sources.changed_elsewhere(&store, |_| true),
+        ["both", "gone", "new", "unreadable"].map(at)
+    );
+    assert!(!sources.differs(&at("alike")));
+    assert_eq!(
+        sources.changed_elsewhere(&store, |p| p == at("both")),
+        [at("both")]
+    );
+}
+
+#[test]
 fn steps_merged_are_one_step_holding_the_text_before_the_first_and_after_the_last() {
     use dereth_pack::session::{History, Step, Texts};
     let a = PathBuf::from("a");

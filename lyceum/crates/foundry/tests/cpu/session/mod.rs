@@ -14,6 +14,7 @@ mod models;
 mod place_quests;
 mod quests;
 mod rows;
+mod safe_save;
 mod scenery;
 mod scratch;
 mod server_spawns;
