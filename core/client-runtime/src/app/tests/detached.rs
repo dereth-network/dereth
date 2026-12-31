@@ -180,3 +180,50 @@ fn the_first_window_of_a_game_opens_at_the_size_the_last_one_closed_at() {
     store::clear();
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// A window that writes down what its title is changed to.
+#[derive(Debug)]
+struct Titled(std::rc::Rc<std::cell::RefCell<Vec<String>>>);
+
+impl crate::platform::window::WindowHost for Titled {
+    fn has_window(&self) -> bool {
+        true
+    }
+    fn client_size(&self) -> (u32, u32) {
+        (800, 600)
+    }
+    fn screen_metrics(&self, _: (i32, i32, i32)) -> dereth_client_contract::window::ScreenMetrics {
+        crate::platform::window::headless_screen_metrics()
+    }
+    fn set_title(&self, title: &str) {
+        self.0.borrow_mut().push(title.to_owned());
+    }
+}
+
+/// A window keeps the title its program opened it with (the world builder's has its own) until
+/// there is a character to name, or it only shows the session.
+///
+/// Behaviour: presentation.window.the-title-names-the-account-as-it-was-typed
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "needs the retail dats (clients/00.00.11.6096): --features retail-dats"
+)]
+fn a_window_keeps_its_programs_title_until_there_is_something_to_say() {
+    let folder = std::env::temp_dir().join(format!("window-title-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let dats = bulk_patch::retail_store();
+    let mut app = bulk_patch::app(&dats, &folder, folder.join("overlay"), false);
+    let said = std::rc::Rc::default();
+    app.window = Box::new(Titled(std::rc::Rc::clone(&said)));
+    app.keep_title();
+    assert_eq!(*said.borrow(), Vec::<String>::new());
+    app.watching = true;
+    app.keep_title();
+    app.watching = false;
+    app.keep_title();
+    let plain = app.cfg.window_title();
+    let shows = app.cfg.window_title_in_world("", true);
+    assert_eq!(*said.borrow(), [shows, plain]);
+    let _ = std::fs::remove_dir_all(&folder);
+}

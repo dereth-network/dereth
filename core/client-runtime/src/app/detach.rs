@@ -50,8 +50,10 @@ impl<S: Shell> App<S> {
             .player
             .and_then(|p| Some(world.weenie(p)?.pwd.name.as_str()))
             .unwrap_or_default();
+        // One just opened has its program's own title, which names no character.
         let said = self.titled.as_ref();
-        if said.is_some_and(|(who, watching)| who == character && *watching == self.watching) {
+        let (who, watching) = said.map_or(("", false), |(who, watching)| (who.as_str(), *watching));
+        if who == character && watching == self.watching {
             return;
         }
         let title = self.cfg.window_title_in_world(character, self.watching);
