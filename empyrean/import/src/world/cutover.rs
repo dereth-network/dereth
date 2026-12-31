@@ -17,7 +17,9 @@
 //! `--pack` checks against a built pack instead, as the server will when it starts on it: by the
 //! keys the pack carries, and, for a pack without keys, a shard numbered by a world's keys against
 //! the pack's own placements (a saved house under a guid it doesn't place, or places as another
-//! weenie, is refused). A launcher moving a world onto another world database runs it first.
+//! weenie, is refused). It is also refused when the pack no longer has an owned house, or a hook or
+//! storage of one with things in it, or has something else in its place. The server doesn't check that when
+//! it starts. A launcher moving a world onto another world database runs it first.
 
 use std::path::{Path, PathBuf};
 
@@ -73,17 +75,22 @@ pub fn check_pack(
     let saved = saved_placements::read(shard).map_err(|e| format!("{}: {e}", shard.display()))?;
     let content = empyrean_content::PackContent::open(pack)
         .map_err(|e| format!("{}: {e}", pack.display()))?;
-    if let Some(keys) = content.get_world_keys() {
-        let found = saved_placements::refusals(&saved, &keys);
-        return Ok((Some(keys.checkpoint.clone()), saved, found));
-    }
     let placement = |guid: u32| {
         content
             .get_landblock_instance_by_guid(guid)
             .map(|i| i.weenie_class_id)
     };
-    let found = saved_placements::unkeyed_refusals(&saved, &placement);
-    Ok((saved.numbered_by.clone(), saved, found))
+    let keys = content.get_world_keys();
+    let mut found = keys.as_ref().map_or_else(
+        || saved_placements::unkeyed_refusals(&saved, &placement),
+        |keys| saved_placements::refusals(&saved, keys),
+    );
+    let checkpoint = keys.map_or_else(|| saved.numbered_by.clone(), |k| Some(k.checkpoint.clone()));
+    // Rows under another numbering say nothing of what this world has.
+    if found.is_empty() {
+        found = saved_placements::lost(&saved, &placement);
+    }
+    Ok((checkpoint, saved, found))
 }
 
 /// `world cutover --world <world.toml> --layer <id> --shard <shard database>`, or
@@ -155,15 +162,14 @@ fn run_pack(pack: &Path, shard: &Path) -> Result<bool, String> {
         saved.house_permissions.len()
     );
     let name = pack.display();
-    match checkpoint {
-        None => println!("{name}: {rows}, none under a guid it numbers otherwise"),
-        Some(c) if found.is_empty() => {
-            println!("{name}: {rows}, none under a guid it numbers otherwise ({c}'s keys)")
-        }
-        Some(c) => println!(
-            "{name}: {rows}; {} under a guid it numbers otherwise ({c}'s keys): refused",
+    let keys = checkpoint.map_or_else(String::new, |c| format!(" ({c}'s keys)"));
+    if found.is_empty() {
+        println!("{name}: {rows}, none lost or under a guid it numbers otherwise{keys}");
+    } else {
+        println!(
+            "{name}: {rows}; {} lost or under a guid it numbers otherwise{keys}: refused",
             found.len()
-        ),
+        );
     }
     Ok(found.is_empty())
 }

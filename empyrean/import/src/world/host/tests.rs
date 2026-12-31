@@ -1140,6 +1140,19 @@ fn a_move_that_fails_leaves_the_folder_serving_the_month_it_did() {
     let why = f.host(FIRST).unwrap_err();
     assert!(why.contains("0x70009005"), "{why}");
     unchanged(&why);
+    // Somebody's house that the new month doesn't have, under the month's own numbering.
+    f.played(
+        "DELETE FROM world_numbering;
+         INSERT INTO character (id, account_Id, name, is_Plussed, is_Deleted) VALUES (0x50000001, 1, 'Rowan', 0, 0);
+         INSERT INTO biota_properties_i_i_d (object_Id, type, value) VALUES (0x70009005, 32, 0x50000001);
+         INSERT INTO biota_properties_d_i_d (object_Id, type, value) VALUES (0x70009005, 42, 11);",
+    );
+    let why = f.host(FIRST).unwrap_err();
+    assert!(
+        why.contains("House) of Rowan: this world doesn't have it"),
+        "{why}"
+    );
+    unchanged(&why);
     // A configuration that can't be written, with the new month built.
     f.played("DELETE FROM biota;");
     let why = f.host(FIRST).unwrap_err();

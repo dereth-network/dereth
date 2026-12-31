@@ -23,6 +23,10 @@
 //! a house permission's house is no placement there ([`unkeyed_refusals`]): such a row would
 //! follow its guid onto another placement or onto none. Once nothing is, the mark is taken off
 //! ([`leave_world_keys`]), since its later saves are under that world's numbering.
+//!
+//! A world of the same numbering can still have lost a placement, or put something else in its
+//! place. [`lost`] finds the saved statics somebody would miss there: an owned house, and its hooks
+//! and storage with things in them.
 
 use std::path::Path;
 
@@ -46,6 +50,17 @@ pub struct SavedStatic {
     pub weenie_type: i32,
 }
 
+/// A saved static somebody would miss: an owned house or its slumlord, or a hook or storage of one
+/// with things in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InUse {
+    pub saved: SavedStatic,
+    /// The house's owner by name, or by guid when the shard has no such character any more.
+    pub owner: String,
+    /// How many things it holds.
+    pub holds: u32,
+}
+
 /// A house permission: who may enter (and, with `storage`, open the chests of) a house.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HousePermission {
@@ -62,6 +77,8 @@ pub struct SavedPlacements {
     pub statics: Vec<SavedStatic>,
     /// The house permissions.
     pub house_permissions: Vec<HousePermission>,
+    /// The statics of owned houses that somebody would miss.
+    pub in_use: Vec<InUse>,
     /// The checkpoint whose world's keys the shard is numbered by, once a server has started it on
     /// such a world ([`take_world_keys`]); `None` while it is numbered as a world database's dump.
     pub numbered_by: Option<String>,
@@ -161,6 +178,34 @@ pub fn unkeyed_refusals(
     out
 }
 
+/// Every static of `saved` in use that a world of the shard's own numbering doesn't have any more,
+/// whose placement under a guid is `placement` (its weenie class; `None` when it has none): its
+/// owner would lose the house, and what it holds would be out of reach. One plain line each.
+#[must_use]
+pub fn lost(saved: &SavedPlacements, placement: &dyn Fn(u32) -> Option<u32>) -> Vec<String> {
+    let line = |u: &InUse| {
+        let s = &u.saved;
+        let why = match placement(s.guid) {
+            Some(w) if w == s.weenie_class_id => return None,
+            Some(w) => format!("this world has weenie {w} in its place"),
+            None => "this world doesn't have it".to_owned(),
+        };
+        let with = match u.holds {
+            0 => String::new(),
+            1 => ", with 1 item in it".to_owned(),
+            n => format!(", with {n} items in it"),
+        };
+        Some(format!(
+            "saved static 0x{:08X} (weenie {}, {}) of {}{with}: {why}",
+            s.guid,
+            s.weenie_class_id,
+            kind(s.weenie_type),
+            u.owner,
+        ))
+    };
+    saved.in_use.iter().filter_map(line).collect()
+}
+
 /// A weenie type's name, for a refusal's line.
 fn kind(weenie_type: i32) -> &'static str {
     usize::try_from(weenie_type)
@@ -248,6 +293,54 @@ pub fn of(conn: &Connection) -> Result<SavedPlacements, StoreError> {
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
+    // Of the instance properties, 32 is a house's owner and 2 what a thing is in; the data property
+    // 42 is the number a house shares with its slumlord, hooks and storage. An abandoned house stays
+    // saved with no owner, and what was left in it, whose own owner may be out of date, is nobody's.
+    let mut q = conn.prepare(
+        "SELECT b.id, b.weenie_Class_Id, b.weenie_Type, o.value, c.name, IFNULL(i.held, 0)
+         FROM biota b
+         JOIN biota_properties_d_i_d n ON n.object_Id = b.id AND n.type = 42
+         JOIN (SELECT n.value AS house, MAX(o.value) AS value
+               FROM biota h
+               JOIN biota_properties_i_i_d o ON o.object_Id = h.id AND o.type = 32 AND o.value <> 0
+               JOIN biota_properties_d_i_d n ON n.object_Id = h.id AND n.type = 42
+               WHERE h.id >= ?1 AND h.id <= ?2 AND h.weenie_Type = ?3 GROUP BY n.value) o
+           ON o.house = n.value
+         LEFT JOIN character c ON c.id = o.value
+         LEFT JOIN (SELECT value AS holder, COUNT(*) AS held FROM biota_properties_i_i_d
+                    WHERE type = 2 AND value >= ?1 AND value <= ?2 GROUP BY value) i
+                ON i.holder = b.id
+         WHERE b.id >= ?1 AND b.id <= ?2 ORDER BY b.id",
+    )?;
+    let in_use = q
+        .query_map(
+            [
+                ObjectGuid::STATIC_OBJECT_MIN,
+                ObjectGuid::STATIC_OBJECT_MAX,
+                WeenieType::House.0,
+            ],
+            |r| {
+                let owner: u32 = r.get(3)?;
+                let name: Option<String> = r.get(4)?;
+                Ok(InUse {
+                    saved: SavedStatic {
+                        guid: r.get(0)?,
+                        weenie_class_id: r.get(1)?,
+                        weenie_type: r.get(2)?,
+                    },
+                    owner: name.unwrap_or_else(|| format!("0x{owner:08X}")),
+                    holds: r.get(5)?,
+                })
+            },
+        )?
+        .filter(|u| {
+            u.as_ref().map_or(true, |u| {
+                let kind = u32::try_from(u.saved.weenie_type).map(WeenieType);
+                let house = matches!(kind, Ok(WeenieType::House | WeenieType::SlumLord));
+                house || u.holds > 0
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let numbered: bool = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'world_numbering')",
         [],
@@ -270,6 +363,7 @@ pub fn of(conn: &Connection) -> Result<SavedPlacements, StoreError> {
     Ok(SavedPlacements {
         statics,
         house_permissions,
+        in_use,
         numbered_by,
     })
 }
@@ -418,6 +512,56 @@ mod tests {
         assert_eq!(
             read(&path).expect("reads").numbered_by.as_deref(),
             Some("2014-05-may-patch")
+        );
+        drop(shard);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// On a world of its own numbering, a shard's owned house and what holds things are listed, with
+    /// the owner's name, when the world doesn't have them or has something else in their place. An
+    /// abandoned house with what was left in it, and an empty hook, are nobody's loss.
+    #[test]
+    fn an_owned_house_and_a_full_chest_that_a_world_lacks_are_listed_with_their_owner() {
+        let dir = scratch("lost");
+        let path = dir.join("shard.sqlite");
+        let shard = SqliteShard::open(&path).expect("opens");
+        shard
+            .connection()
+            .execute_batch(
+                "INSERT INTO character (id, account_Id, name, is_Plussed, is_Deleted) VALUES
+                   (0x50000001, 1, 'Rowan', 0, 0);
+                 INSERT INTO biota (id, weenie_Class_Id, weenie_Type) VALUES
+                   (0x70009001, 9621, 53), (0x70009002, 9625, 55), (0x70009003, 9621, 53),
+                   (0x70009004, 9687, 57), (0x70009005, 9686, 56), (0x70009006, 9621, 53),
+                   (0x70009007, 9687, 57),
+                   (0x80000001, 300, 1), (0x80000002, 300, 1), (0x80000003, 300, 1);
+                 INSERT INTO biota_properties_i_i_d (object_Id, type, value) VALUES
+                   (0x70009001, 32, 0x50000001), (0x70009002, 32, 0x50000001),
+                   (0x70009004, 32, 0x50000001), (0x70009005, 32, 0x50000001),
+                   (0x70009006, 32, 0x50000009), (0x70009007, 32, 0x50000001),
+                   (0x80000001, 2, 0x70009004), (0x80000002, 2, 0x70009004),
+                   (0x80000003, 2, 0x70009007);
+                 INSERT INTO biota_properties_d_i_d (object_Id, type, value) VALUES
+                   (0x70009001, 42, 11), (0x70009002, 42, 11), (0x70009004, 42, 11),
+                   (0x70009005, 42, 11), (0x70009003, 42, 12), (0x70009007, 42, 12),
+                   (0x70009006, 42, 13);",
+            )
+            .expect("rows");
+        let saved = of(shard.connection()).expect("reads");
+        let same = |guid: u32| {
+            let s = saved.statics.iter().find(|s| s.guid == guid);
+            s.map(|s| s.weenie_class_id)
+        };
+        assert!(lost(&saved, &same).is_empty());
+        let other = |guid: u32| (guid == 0x7000_9002).then_some(7);
+        assert_eq!(
+            lost(&saved, &other),
+            [
+                "saved static 0x70009001 (weenie 9621, House) of Rowan: this world doesn't have it",
+                "saved static 0x70009002 (weenie 9625, SlumLord) of Rowan: this world has weenie 7 in its place",
+                "saved static 0x70009004 (weenie 9687, Storage) of Rowan, with 2 items in it: this world doesn't have it",
+                "saved static 0x70009006 (weenie 9621, House) of 0x50000009: this world doesn't have it",
+            ]
         );
         drop(shard);
         let _ = std::fs::remove_dir_all(&dir);

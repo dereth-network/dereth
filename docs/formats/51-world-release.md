@@ -189,9 +189,8 @@ world on the one it played.
 
 A world on a world database that is no release's (for Launch, Infiltration and the end of retail,
 ACE's, or the Launch world published before) is never moved by itself: the host is offered a
-one-time move to the layer, which first checks the world's saved houses against the new pack as
-the server will when it starts on it (`empyrean-import world cutover --pack`), refuses with the
-rows that would move, and otherwise swaps as an update does, keeping the old world database for
+one-time move to the layer, which first checks the world's saved houses against the new pack
+(`empyrean-import world cutover --pack`), refuses with the rows that would move or be lost, and otherwise swaps as an update does, keeping the old world database for
 Undo.
 
 ## 6. Example

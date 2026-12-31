@@ -3864,6 +3864,22 @@ fn a_cutover_against_a_pack_checks_its_keys_and_a_numbered_shard_against_a_pack_
         ["saved static 0x70009005 (weenie 9621, House), saved under 2005-02-infiltration's keys: this world has no placement 0x70009005"]
     );
     assert!(!super::cutover::run(&args(&base)).expect("runs"));
+    // Once the house is somebody's, the keyed world is refused too: it doesn't have the house.
+    let owned = "INSERT INTO biota_properties_i_i_d (object_Id, type, value) VALUES (0x70009005, 32, 0x50000001);
+        INSERT INTO biota_properties_d_i_d (object_Id, type, value) VALUES (0x70009005, 42, 11);";
+    rows(owned);
+    let gone = [
+        "saved static 0x70009005 (weenie 9621, House) of 0x50000001: this world doesn't have it",
+    ];
+    let (_, _, found) = super::cutover::check_pack(&later, &shard).expect("checks");
+    assert_eq!(found, gone);
+    assert!(!super::cutover::run(&args(&later)).expect("runs"));
+    // So is a world without keys, for a shard that was never numbered by any.
+    rows("DELETE FROM world_numbering;");
+    let (checkpoint, _, found) = super::cutover::check_pack(&base, &shard).expect("checks");
+    assert_eq!(checkpoint, None);
+    assert_eq!(found, gone);
+    assert!(!super::cutover::run(&args(&base)).expect("runs"));
     // Neither a pack nor a world and layer, or both: the usage.
     assert!(super::cutover::run(&["--shard".into(), "x".into()]).is_err());
     let mut both = args(&base);

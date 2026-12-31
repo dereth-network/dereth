@@ -101,7 +101,8 @@
 //! `cutover` checks a server's shard database before the server is pointed at the world's layer:
 //! it refuses when a saved house, or a house permission, is under a guid the world's newest
 //! checkpoint up to the layer re-keys ([`cutover`]). With `--pack` it checks against a built pack,
-//! as the server starting on it does. The file is only read.
+//! as the server starting on it does, and also refuses when the pack doesn't have somebody's house.
+//! The file is only read.
 //!
 //! `host` makes a folder a server hosts one month from, with everything the month needs found or
 //! fetched, and moves such a folder on to a later month ([`host`]).

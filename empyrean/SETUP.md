@@ -642,7 +642,8 @@ Without your own content, steps 2 and 3 reduce to building `world-new.pack` and,
 
 Existing characters keep their items unless a layer names a migration. Check a layered pack
 against a backup of the shard with `empyrean-import world cutover --pack world-new.pack --shard
-shard-backup.db` before switching.
+shard-backup.db` before switching. It lists owned houses that the new pack doesn't have: keep them in
+your content, or have their owners abandon them first.
 
 #### Comparing a run of patches
 

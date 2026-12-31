@@ -33,8 +33,8 @@
 //! files are written as a revision of those the folder served, so a returning player's client is
 //! sent what changed; a month over another base pair starts afresh, under a key of its own. Once a
 //! server has made characters there, they are backed up first and checked against the new world as
-//! its server will check them, and an earlier month is refused, since nothing undoes what a later
-//! one did to a character. Whatever fails, the folder still serves the month it did.
+//! its server will check them, and for owned houses it doesn't have ([`super::cutover`]). An earlier
+//! month is refused, since nothing undoes what a later one did to a character. Whatever fails, the folder still serves the month it did.
 
 use std::hash::{BuildHasher as _, Hasher as _};
 use std::net::SocketAddr;
