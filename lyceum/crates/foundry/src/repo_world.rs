@@ -466,7 +466,22 @@ pub fn world_of(
     check_land(repo, land)?;
     let mut packs: Vec<PathBuf> = Vec::new();
     let mut names: Vec<&str> = Vec::new();
+    let mut overrides = Vec::new();
     for l in repo.layers.iter().take(layer + 1) {
+        // What a layer sets stands over what the layers before it set, as with the rows: its
+        // land and records are the world's from then on. Between its own packs its word stands.
+        overrides.extend(l.overrides.iter().cloned());
+        for (over, p) in names
+            .iter()
+            .flat_map(|n| l.packs.iter().map(move |p| (n, p)))
+        {
+            overrides.push(dereth_pack::conflict::Override {
+                pack: p.name.clone(),
+                over: (*over).to_owned(),
+                items: None,
+                at: crate::error::Loc::new(&repo.path, 1),
+            });
+        }
         for p in &l.packs {
             if names.contains(&p.name.as_str()) {
                 return Err(format!(
@@ -486,7 +501,7 @@ pub fn world_of(
         imports: land.map(Path::to_path_buf).into_iter().collect(),
         out: out.to_path_buf(),
         ids: std::collections::BTreeMap::new(),
-        overrides: Vec::new(),
+        overrides,
         base: None,
         lineage: Vec::new(),
         land_steps: None,

@@ -218,6 +218,68 @@ fn a_repository_is_the_world_of_its_layers_packs_and_its_land_edits_go_into_the_
     assert!(why.contains("two packs are named emergence"), "{why}");
 }
 
+/// A later patch changes land an earlier one changed: what the later sets stands, at its layer and
+/// not before it, and what it leaves alone stays the earlier's. The two aren't a conflict.
+#[test]
+fn a_later_patchs_land_stands_over_an_earlier_patchs() {
+    let f = Fixture::new("repo-land-order");
+    let path = repo(&f, None);
+    f.write(
+        "repo/base/emergence/edits/landblocks/0101.toml",
+        "[[vertex]]\nat = [1, 1]\nheight = 20\n\n[[vertex]]\nat = [2, 1]\nheight = 21\n",
+    );
+    let repo = Repo::open(&path).unwrap();
+    let at = |layer: usize| {
+        let world = world_of(&repo, layer, None, &f.path().join("out")).unwrap();
+        Session::open_world(world, &f.dats(), None, None).unwrap()
+    };
+    let heights = |s: &Session| {
+        [(9, 9), (10, 9)].map(|(x, y)| s.vertex(x, y).expect("a vertex of the land").height)
+    };
+    let mut s = at(1);
+    let sculpt = |gx: u32, value: u16| {
+        Op::SetVertices(vec![VertexSet {
+            gx,
+            gy: 9,
+            field: Field::Height,
+            value,
+        }])
+    };
+    s.apply(&sculpt(9, 30)).unwrap();
+    assert_eq!(heights(&s), [30, 21]);
+    s.save().unwrap();
+    assert_eq!(heights(&at(1)), [30, 21], "the later patch's, opened again");
+    assert_eq!(heights(&at(0)), [20, 21], "the world before it");
+}
+
+/// Two packs of one patch set one vertex: the one its patch file says wins stands, whichever of
+/// them comes first.
+#[test]
+fn a_patchs_word_on_which_of_its_packs_wins_holds_for_its_land() {
+    let f = Fixture::new("repo-land-word");
+    let path = repo(&f, None);
+    f.write(
+        "repo/patches/2027-01-fixes/packs/more/pack.toml",
+        "name = \"more\"\nversion = \"1\"\n",
+    );
+    for (pack, height) in [("fixes", 30), ("more", 40)] {
+        f.write(
+            &format!("repo/patches/2027-01-fixes/packs/{pack}/edits/landblocks/0101.toml"),
+            &format!("[[vertex]]\nat = [1, 1]\nheight = {height}\n"),
+        );
+    }
+    for (pack, over, height) in [("fixes", "more", 30), ("more", "fixes", 40)] {
+        f.write(
+            "repo/patches/2027-01-fixes/patch.toml",
+            &format!("id = \"2027-01-fixes\"\ntitle = \"Fixes\"\ndate = \"2027-01-01\"\nafter = \"\"\npacks = [\"fixes\", \"more\"]\n\n[[override]]\npack = \"{pack}\"\nover = \"{over}\"\n"),
+        );
+        let world = world_of(&Repo::open(&path).unwrap(), 1, None, &f.path().join("out")).unwrap();
+        let s = Session::open_world(world, &f.dats(), None, None).unwrap();
+        assert_eq!(s.vertex(9, 9).unwrap().height, height, "{pack} wins");
+        assert!(s.compiled().conflicts().is_empty());
+    }
+}
+
 /// A lockfile two branches each added an id to, merged with git's markers in it, is regenerated:
 /// every id kept, but the one both gave to two symbols, which the earlier pack's keeps; the later
 /// pack's symbol is numbered again, and its own pack's rows that named the old id name the new one.
