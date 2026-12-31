@@ -44,15 +44,15 @@ pub(crate) const COIN: u32 = 14; // stackable
 pub(crate) const CREATURE: u32 = 15;
 pub(crate) const SWORD: u32 = 16;
 const GREATSWORD: u32 = 17;
-const SHIELD: u32 = 18;
+pub(crate) const SHIELD: u32 = 18;
 const DAGGER_LEFT: u32 = 19; // off-hand weapon
-const BOW: u32 = 20;
-const ARROW: u32 = 21;
-const SHIRT: u32 = 22;
-const PANTS: u32 = 23;
-const COAT: u32 = 24; // clothing overlapping the shirt
-const HELM: u32 = 25; // outerwear
-const RING: u32 = 26; // gear rating
+pub(crate) const BOW: u32 = 20;
+pub(crate) const ARROW: u32 = 21;
+pub(crate) const SHIRT: u32 = 22;
+pub(crate) const PANTS: u32 = 23;
+pub(crate) const COAT: u32 = 24; // clothing overlapping the shirt
+pub(crate) const HELM: u32 = 25; // outerwear
+pub(crate) const RING: u32 = 26; // gear rating
 pub(crate) const STORAGE: u32 = 27;
 const NOTE: u32 = 28; // "tradenote250"
 pub(crate) const PLAYER: u32 = 29;
@@ -1146,8 +1146,8 @@ fn monster_weapon_choice_ammo_and_dual_wield() {
     assert_eq!(mi::select_wielded_weapons(&mut w, dualist), [sword, dagger]);
 }
 
-/// The wielded-treasure sets: a set that misses skips its subset, and the next entry continuing
-/// the set is rolled on its own (probability 1).
+/// The wielded-treasure sets: an item that is not given skips the set nested under it, and the
+/// next one continuing the set is given.
 #[test]
 fn generate_wielded_treasure_follows_the_set_structure() {
     let mut w = world();

@@ -7,20 +7,19 @@
 //!   starts a new set when it says so (`set_Start`), or when the chances of the set before it
 //!   already reach 1; they are added up in single precision. A row's chance is what is left of 1
 //!   at most: a set whose chances add up past 1 makes its later rows less likely than they say.
-//! - **Sub-sets.** A row that has a sub-set (`has_Sub_Set`) is followed by the rows of its own
-//!   sets, drawn only when it is made (and made or not, they are read past). Those rows end at a
-//!   row that continues the set before them (`continues_Previous_Set`), which takes up the sets
-//!   the row with the sub-set was in, where they were. A row that continues a set when no sub-set
-//!   came before it ends the table: the rows after it are never read.
+//! - **Sub-sets.** A row that has a sub-set (`has_Sub_Set`) is followed by the rows drawn only when
+//!   it is made (and made or not, they are read past). They end at a row that continues the set
+//!   before them (`continues_Previous_Set`), which is one more row of the set the row with the
+//!   sub-set is in, or at a row that starts a set of its own, which is drawn whatever was made.
 //! - A row of class 0 makes nothing, but its sub-set is drawn all the same when it is chosen.
 //!
 //! [`read`] makes of the rows a tree of sets, each row with the chance it is made in its set as
-//! the server reads it ([`Entry::chance`]), and the rows the server never reads ([`Wielded::unread`]).
-//! [`write()`] makes rows of a tree that the server reads back as the same tree: each set's first row
-//! starts it, each row's chance is written as it is, a row with sub-sets says so and the row after
-//! them continues. Where a row would be read into a sub-set it does not belong to (after sub-sets
-//! that end with sub-sets of their own), a row of class 0 at no chance is written between to end
-//! them, which [`read`] passes over. The rows the server never reads are left out.
+//! the server reads it ([`Entry::chance`]). [`write()`] makes rows of a tree that the server reads
+//! back as the same tree: each set at the top starts at its first row, each row's chance is written
+//! as it is, and a row with a sub-set says so. Rows of class 0 are written between where the rows
+//! alone would be read into another set: at no chance, to end sub-sets that end with sub-sets of
+//! their own, and at every chance left, to fill a sub-set that another follows under the same row.
+//! [`read`] passes over them.
 //!
 //! The editing functions change a tree so that its sets still add up to 1 at most: a chance
 //! changed takes from what makes nothing, and is refused when its set has no room for it.
@@ -56,38 +55,39 @@ impl Set {
     }
 }
 
-/// A wielded treasure as the server draws it: its sets, and the rows it never reads.
+/// A wielded treasure as the server draws it: its sets.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Wielded {
     pub sets: Vec<Set>,
-    pub unread: Vec<WieldedItem>,
 }
 
 /// Where an entry is: the set and the place in it of each entry on the way down, the first of
 /// the top's sets.
 pub type At = [(usize, usize)];
 
-/// Whether `item` is a row [`write()`] puts in to end sub-sets: class 0, no chance, no sub-set.
+/// Whether `e` makes nothing at all: class 0 with no sub-set, as the rows [`write()`] puts between.
 fn is_spacer(e: &Entry) -> bool {
-    crate::sql_ids::number(&e.item.weenie) == Some(0) && e.chance <= 0.0 && e.then.is_empty()
+    crate::sql_ids::number(&e.item.weenie) == Some(0) && e.then.is_empty()
 }
 
-/// The rows of one level, from `rows[*at]` on: its sets, and whether it ended at a row that
-/// continues a set (left for the level above), which at the top ends the table.
-fn read_level(rows: &[WieldedItem], at: &mut usize) -> (Vec<Set>, bool) {
+/// The rows of one level, from `rows[*at]` on: its sets. A level under a row (`under`) ends at the
+/// first row that is the levels' above.
+fn read_level(rows: &[WieldedItem], at: &mut usize, under: bool) -> Vec<Set> {
+    let start = *at;
     let mut sets: Vec<Set> = Vec::new();
     // The chances of the set being drawn, added up as the server adds them.
     let mut total = 0.0f32;
     let mut after_sub_set = false;
     while *at < rows.len() {
         let row = &rows[*at];
+        let own_set = row.set_start && !row.continues;
+        if under && ((own_set && *at != start) || (row.continues && !after_sub_set)) {
+            break;
+        }
         if row.continues {
-            if !after_sub_set {
-                return (sets, true);
-            }
             after_sub_set = false;
         }
-        if sets.is_empty() || row.set_start || total >= 1.0 {
+        if sets.is_empty() || own_set || total >= 1.0 {
             sets.push(Set::default());
             total = 0.0;
         }
@@ -97,9 +97,8 @@ fn read_level(rows: &[WieldedItem], at: &mut usize) -> (Vec<Set>, bool) {
         let chance = (f64::from((total.min(1.0) - before).max(0.0)) * 1e7).round() / 1e7;
         *at += 1;
         let then = if row.has_sub_set {
-            let (then, _) = read_level(rows, at);
             after_sub_set = true;
-            then
+            read_level(rows, at, true)
         } else {
             Vec::new()
         };
@@ -112,22 +111,22 @@ fn read_level(rows: &[WieldedItem], at: &mut usize) -> (Vec<Set>, bool) {
             .entries
             .push(Entry { item, chance, then });
     }
-    (sets, false)
+    sets
 }
 
-/// The sets `sets` with the rows [`write()`] put in to end sub-sets taken out, and a set left
-/// with none gone.
+/// The sets `sets` without the rows that make nothing ([`is_spacer`]), and a set left with none
+/// gone.
 fn without_spacers(sets: Vec<Set>) -> Vec<Set> {
     sets.into_iter()
         .map(|s| Set {
             entries: s
                 .entries
                 .into_iter()
-                .filter(|e| !is_spacer(e))
                 .map(|mut e| {
                     e.then = without_spacers(std::mem::take(&mut e.then));
                     e
                 })
+                .filter(|e| !is_spacer(e))
                 .collect(),
         })
         .filter(|s| !s.entries.is_empty())
@@ -137,41 +136,52 @@ fn without_spacers(sets: Vec<Set>) -> Vec<Set> {
 /// A wielded treasure's rows, in order, read as the server draws them.
 #[must_use]
 pub fn read(rows: &[WieldedItem]) -> Wielded {
-    let mut at = 0;
-    let (sets, _) = read_level(rows, &mut at);
     Wielded {
-        sets: without_spacers(sets),
-        unread: rows[at.min(rows.len())..].to_vec(),
+        sets: without_spacers(read_level(rows, &mut 0, false)),
     }
 }
 
-/// A row that ends sub-sets: class 0, no chance, continuing the set before them.
-fn spacer() -> WieldedItem {
+/// A row that makes nothing at `chance`; after a sub-set (`continues`), one more row of the set the
+/// row with the sub-set is in.
+fn spacer(chance: f32, continues: bool) -> WieldedItem {
     WieldedItem {
         weenie: "0".into(),
-        continues: true,
+        probability: chance,
+        continues,
         ..WieldedItem::default()
     }
 }
 
-/// Write `sets` (one level) after `out`: `pending` counts the levels just written that ended
-/// right after sub-sets of their own, each of which needs a row of its own before the next row of
-/// a level above can be read as that level's. Answers whether this level ended right after
-/// sub-sets.
-fn write_level(sets: &[Set], out: &mut Vec<WieldedItem>, pending: &mut usize) -> bool {
+/// Write `sets` (one level, under a row or the top's) after `out`: `pending` counts the levels just
+/// written that ended right after sub-sets of their own, each of which needs a row of its own
+/// before the next row of a level above can be read as that level's. Answers whether this level
+/// ended right after sub-sets.
+fn write_level(sets: &[Set], out: &mut Vec<WieldedItem>, pending: &mut usize, under: bool) -> bool {
     let mut after_sub_set = false;
-    for set in sets {
+    // The chances of the set before, added up as the server adds them.
+    let mut total = 0.0f32;
+    for (i, set) in sets.iter().enumerate() {
+        if !under {
+            // Its first row starts it, wherever the rows before it were.
+            *pending = 0;
+            after_sub_set = false;
+        } else if i > 0 && total < 1.0 {
+            // Under a row, only a full set is followed by another.
+            out.extend((0..std::mem::take(pending)).map(|_| spacer(0.0, true)));
+            out.push(spacer(1.0, after_sub_set));
+            after_sub_set = false;
+        }
+        total = 0.0;
         for (j, e) in set.entries.iter().enumerate() {
-            for _ in 0..std::mem::take(pending) {
-                out.push(spacer());
-            }
+            out.extend((0..std::mem::take(pending)).map(|_| spacer(0.0, true)));
             let mut item = e.item.clone();
-            item.set_start = j == 0;
+            item.set_start = j == 0 && (!under || i == 0);
             item.continues = after_sub_set;
             #[allow(clippy::cast_possible_truncation)] // the server's own single precision
             {
                 item.probability = e.chance as f32;
             }
+            total += item.probability;
             let then: Vec<Set> = e
                 .then
                 .iter()
@@ -180,25 +190,20 @@ fn write_level(sets: &[Set], out: &mut Vec<WieldedItem>, pending: &mut usize) ->
                 .collect();
             item.has_sub_set = !then.is_empty();
             out.push(item);
-            after_sub_set = false;
-            if !then.is_empty() {
-                if write_level(&then, out, pending) {
-                    *pending += 1;
-                }
-                after_sub_set = true;
+            after_sub_set = !then.is_empty();
+            if after_sub_set && write_level(&then, out, pending, true) {
+                *pending += 1;
             }
         }
     }
     after_sub_set
 }
 
-/// The rows that write `w`, in order: read back, the same sets at the same chances. The rows
-/// the server never reads are left out.
+/// The rows that write `w`, in order: read back, the same sets at the same chances.
 #[must_use]
 pub fn write(w: &Wielded) -> Vec<WieldedItem> {
     let mut out = Vec::new();
-    let mut pending = 0;
-    write_level(&w.sets, &mut out, &mut pending);
+    write_level(&w.sets, &mut out, &mut 0, false);
     out
 }
 
@@ -479,24 +484,25 @@ mod tests {
             rows: &[WieldedItem],
             i: &mut usize,
             skip: bool,
+            under: bool,
             rng: &mut Lcg,
             out: &mut Vec<usize>,
         ) {
+            let start = *i;
             let mut roll = rng.next();
             let mut total = 0.0f32;
             let mut rolled = false;
             let mut continued = false;
             while *i < rows.len() {
                 let r = &rows[*i];
-                if r.continues {
-                    if !continued {
-                        return;
-                    }
-                    continued = false;
+                let own_set = r.set_start && !r.continues;
+                if under && ((own_set && *i != start) || (r.continues && !continued)) {
+                    return;
                 }
+                continued &= !r.continues;
                 let mut made = false;
                 if !skip {
-                    if r.set_start || total >= 1.0 {
+                    if own_set || total >= 1.0 {
                         roll = rng.next();
                         total = 0.0;
                         rolled = false;
@@ -510,13 +516,13 @@ mod tests {
                 }
                 *i += 1;
                 if r.has_sub_set {
-                    level(rows, i, !made, rng, out);
+                    level(rows, i, !made, true, rng, out);
                     continued = true;
                 }
             }
         }
         let mut out = Vec::new();
-        level(rows, &mut 0, false, rng, &mut out);
+        level(rows, &mut 0, false, false, rng, &mut out);
         out
     }
 
@@ -562,8 +568,8 @@ mod tests {
     }
 
     /// A treasure of the server's own shape: an always row; a set of one row at 30% with a
-    /// sub-set of two halves; a row continuing that set but starting its own, with a sub-set of
-    /// its own continued by a row that starts the last set, which makes nothing half the time.
+    /// sub-set of two halves, a row continuing that set with a sub-set of its own, and one that
+    /// continues it to the full; and a last set, which makes nothing half the time.
     fn crossbow_and_bolts() -> Vec<WieldedItem> {
         vec![
             row(273, 1.0, "s"),
@@ -597,10 +603,11 @@ mod tests {
                 (1, 1442, 0.1),
             ]
         );
-        // Five sets at the top: 273; 258; 547; 549; and the last three, half of it nothing.
-        assert_eq!(w.sets.len(), 5);
-        assert!((w.sets[4].nothing() - 0.5).abs() < 1e-6);
-        assert!(w.unread.is_empty());
+        // Three sets at the top: 273; 258, 547 or 549; and the last three, half of it nothing.
+        assert_eq!(w.sets.len(), 3);
+        assert_eq!(w.sets[1].entries.len(), 3);
+        assert!(w.sets[1].nothing() < 1e-6);
+        assert!((w.sets[2].nothing() - 0.5).abs() < 1e-6);
         near(
             &made(&crossbow_and_bolts(), 200_000),
             &odds_by_class(&w),
@@ -633,35 +640,76 @@ mod tests {
     }
 
     #[test]
-    fn a_row_continuing_a_set_with_no_sub_set_before_it_ends_the_table_and_what_follows_is_never_read(
-    ) {
-        // A sub-set, the row that continues after it, then rows that each say they continue too:
-        // the first of them ends the table.
+    fn a_row_that_continues_a_set_is_one_more_of_it_with_a_sub_set_before_it_or_not() {
         let rows = vec![
             row(10, 0.6, "sh"),
             row(11, 1.0, "s"),
             row(12, 0.1, "sc"),
             row(13, 0.1, "c"),
-            row(14, 0.5, "c"),
+            row(14, 0.2, "c"),
             row(15, 0.7, "s"),
         ];
         let w = read(&rows);
-        assert_eq!(shape(&w), [(1, 10, 0.6), (2, 11, 1.0), (1, 12, 0.1)]);
+        assert_eq!(w.sets.len(), 2, "one of four, and one of its own");
         assert_eq!(
-            w.unread
-                .iter()
-                .map(|r| r.weenie.as_str())
-                .collect::<Vec<_>>(),
-            ["13", "14", "15"]
+            shape(&w),
+            [
+                (1, 10, 0.6),
+                (2, 11, 1.0),
+                (1, 12, 0.1),
+                (1, 13, 0.1),
+                (1, 14, 0.2),
+                (1, 15, 0.7)
+            ]
         );
         near(&made(&rows, 100_000), &odds_by_class(&w), 0.005);
-        // Its first row continuing: the table makes nothing.
-        let none = read(&[row(1, 0.1, "shc"), row(2, 1.0, "s")]);
-        assert!(none.is_empty() && none.unread.len() == 2);
-        // Written, the rows never read are left out, and what is read draws the same.
         let back = write(&w);
-        assert_eq!(back.len(), 3);
+        assert_eq!(shape(&read(&back)), shape(&w));
         near(&made(&back, 100_000), &odds_by_class(&w), 0.005);
+        // Its first row continuing: the same, a set with a sub-set.
+        let first = read(&[row(1, 0.1, "shc"), row(2, 1.0, "s")]);
+        assert_eq!(shape(&first), [(1, 1, 0.1), (2, 2, 1.0)]);
+    }
+
+    #[test]
+    fn a_set_after_a_sub_set_is_drawn_whatever_was_made() {
+        let rows = vec![
+            row(1, 0.5, "sh"),
+            row(2, 1.0, "s"),
+            row(3, 0.25, "s"),
+            row(4, 0.75, "s"),
+        ];
+        let w = read(&rows);
+        assert_eq!(w.sets.len(), 3);
+        assert_eq!(
+            shape(&w),
+            [(1, 1, 0.5), (2, 2, 1.0), (1, 3, 0.25), (1, 4, 0.75)]
+        );
+        near(&made(&rows, 100_000), &odds_by_class(&w), 0.005);
+        // Written as it was read, with nothing between.
+        assert_eq!(write(&w), rows);
+    }
+
+    #[test]
+    fn sub_sets_that_follow_one_another_under_a_row_are_written_so_each_is_drawn() {
+        // Under 258: half and half, then 7 always; under 547, 260 with 6 under it at 40%, then 7
+        // and 8 at 30% each.
+        let mut w = read(&crossbow_and_bolts());
+        w.add_set(&[(1, 0)], row(7, 0.0, "")).unwrap();
+        w.add_set(&[(1, 1), (0, 0)], row(6, 0.0, "")).unwrap();
+        w.set_chance(&[(1, 1), (0, 0), (0, 0)], 40.0).unwrap();
+        w.set_chance(&[(1, 1), (0, 0)], 80.0).unwrap();
+        w.add_set(&[(1, 1)], row(7, 0.0, "")).unwrap();
+        w.set_chance(&[(1, 1), (1, 0)], 30.0).unwrap();
+        w.add_set(&[(1, 1)], row(8, 0.0, "")).unwrap();
+        w.set_chance(&[(1, 1), (2, 0)], 30.0).unwrap();
+        let rows = write(&w);
+        let again = read(&rows);
+        assert_eq!(shape(&again), shape(&w));
+        assert_eq!(again.sets[1].entries[1].then.len(), 3);
+        assert!((again.sets[1].entries[1].then[1].nothing() - 0.7).abs() < 1e-6);
+        near(&made(&rows, 200_000), &odds_by_class(&w), 0.005);
+        assert_eq!(write(&again), rows);
     }
 
     #[test]
@@ -700,7 +748,6 @@ mod tests {
                 },
                 Set { entries: vec![e] },
             ],
-            unread: Vec::new(),
         };
         let rows = write(&w);
         // A row of nothing ends B's level, whose last row had a sub-set, so D is read at the top.
@@ -727,13 +774,13 @@ mod tests {
     fn a_chance_changed_takes_from_nothing_and_more_than_the_set_has_room_for_is_refused() {
         let mut w = read(&crossbow_and_bolts());
         // The last set, 30% 10% 10%: the first made 40%, nothing goes from 50% to 40%.
-        w.set_chance(&[(4, 0)], 40.0).unwrap();
-        assert!((w.sets[4].nothing() - 0.4).abs() < 1e-6);
+        w.set_chance(&[(2, 0)], 40.0).unwrap();
+        assert!((w.sets[2].nothing() - 0.4).abs() < 1e-6);
         assert_eq!(
-            w.set_chance(&[(4, 1)], 60.0),
+            w.set_chance(&[(2, 1)], 60.0),
             Err(Refused::TooLikely { most: 50.0 })
         );
-        assert_eq!(w.set_chance(&[(4, 1)], 0.0), Err(Refused::NoChance));
+        assert_eq!(w.set_chance(&[(2, 1)], 0.0), Err(Refused::NoChance));
         // In a sub-set: 265 and 259 at half each; 265 at 70% has no room.
         assert!(matches!(
             w.set_chance(&[(1, 0), (0, 0)], 70.0),
@@ -750,8 +797,8 @@ mod tests {
     fn entries_added_taken_away_and_moved_keep_their_sets_whole() {
         let mut w = read(&crossbow_and_bolts());
         // Added to the last set: it takes what made nothing.
-        w.add_to_set(&[], 4, row(9, 0.0, "")).unwrap();
-        assert!((w.sets[4].entries[3].chance - 0.5).abs() < 1e-9);
+        w.add_to_set(&[], 2, row(9, 0.0, "")).unwrap();
+        assert!((w.sets[2].entries[3].chance - 0.5).abs() < 1e-9);
         // Added to a full set: an even share, the others made less likely.
         w.add_to_set(&[(1, 0)], 0, row(8, 0.0, "")).unwrap();
         let sub = &w.sets[1].entries[0].then[0];
@@ -760,18 +807,20 @@ mod tests {
             .iter()
             .all(|e| (e.chance - 1.0 / 3.0).abs() < 1e-9));
         // A set of its own under 549, always.
-        w.add_set(&[(3, 0)], row(7, 0.0, "")).unwrap();
-        assert_eq!(w.sets[3].entries[0].then.len(), 1);
+        w.add_set(&[(1, 2)], row(7, 0.0, "")).unwrap();
+        assert_eq!(w.sets[1].entries[2].then.len(), 1);
         let back = read(&write(&w));
         assert_eq!(shape(&back), shape(&w));
         // Moved: each keeps its chance.
-        w.swap(&[(4, 0)], true).unwrap();
-        assert_eq!(w.sets[4].entries[1].item.weenie, "297");
+        w.swap(&[(2, 0)], true).unwrap();
+        assert_eq!(w.sets[2].entries[1].item.weenie, "297");
         assert!(w.swap(&[(0, 0)], true).is_err(), "nothing after it");
         // Taken away with its sub-set; a set left empty goes.
         let n = w.len();
         w.remove(&[(1, 0)]).unwrap();
         assert_eq!(w.len(), n - 4);
-        assert_eq!(w.sets.len(), 4);
+        assert_eq!(w.sets.len(), 3);
+        w.remove(&[(0, 0)]).unwrap();
+        assert_eq!(w.sets.len(), 2);
     }
 }

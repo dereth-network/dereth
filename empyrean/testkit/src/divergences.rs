@@ -6045,6 +6045,20 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-world::all::content::world_pack_corrections::recorded_content_real::real_content::eighteen_weapons_are_made_with_retails_attack_skill`",
     },
     Divergence {
+        id: "V-wielded-sets",
+        kind: "fix",
+        headline: "Creatures carry weapons and shields as often as they did in retail. In a \
+                   creature's table of weapons, the bows and blades that are one choice are rolled \
+                   as one, so it gets one of them, and what is listed after a bow's own arrows is \
+                   rolled whether it got the bow or not. ACE rolls each bow apart, so a creature can \
+                   get none or several, and gives the rest only with the last bow.",
+        tests: "`empyrean-world::all::inventory::wielded_sets::items_that_continue_a_set_are_one_choice_with_it`, \
+                `empyrean-world::all::inventory::wielded_sets::a_set_after_a_bows_arrows_does_not_hang_on_the_bow`, \
+                `empyrean-world::all::inventory::wielded_sets::a_set_that_reaches_a_full_share_starts_a_new_roll_at_the_next_item`, \
+                `empyrean-world::all::inventory::wielded_sets::a_table_of_bows_blades_and_a_shield_gives_each_its_own_share`, \
+                `empyrean-world::all::inventory::wielded_sets::items_that_continue_a_set_with_nothing_nested_before_them_are_given_too`",
+    },
+    Divergence {
         id: "V-world-lists",
         kind: "dereth",
         headline: "A world that publishes its portals and places sends them to a Dereth client \

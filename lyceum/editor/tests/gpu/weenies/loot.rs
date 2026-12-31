@@ -217,9 +217,9 @@ fn a_wielded_sets_chance_is_edited_in_percent_and_written_as_the_server_reads_it
     keep(&mut ed, "loot", "04-wielded-server.png");
     press(&mut ed, "change_here");
     let steps = ed.session.history().0;
-    // The club, 60% of its set: made 80%.
+    // The club, 60% of its set beside darts alone at 25%: made 70%.
     let field = ed.loot.field("0.0:chance").expect("the club's chance");
-    type_in(&mut ed, field, "80", true);
+    type_in(&mut ed, field, "70", true);
     assert_eq!(ed.session.history().0, steps + 1, "one step");
     let rows = ed
         .session
@@ -228,7 +228,7 @@ fn a_wielded_sets_chance_is_edited_in_percent_and_written_as_the_server_reads_it
         .wielded()
         .unwrap()
         .to_vec();
-    assert!((rows[0].probability - 0.8).abs() < 1e-6, "{rows:?}");
+    assert!((rows[0].probability - 0.7).abs() < 1e-6, "{rows:?}");
     let w = wielded::read(&rows);
     assert_eq!(
         w.sets[0].entries[0].then.len(),
@@ -236,11 +236,11 @@ fn a_wielded_sets_chance_is_edited_in_percent_and_written_as_the_server_reads_it
         "the darts under it kept"
     );
     assert!(
-        (w.sets[1].nothing() - 0.75).abs() < 1e-6,
-        "the last set as it was"
+        (w.sets[0].entries[1].chance - 0.25).abs() < 1e-6,
+        "the darts alone as they were"
     );
     // More than its set has room for: refused, and said.
-    let field = ed.loot.field("1.0:chance").unwrap();
+    let field = ed.loot.field("0.1:chance").unwrap();
     type_in(&mut ed, field, "120", true);
     assert!(ed.loot.note.is_some());
     assert_eq!(ed.session.history().0, steps + 1);

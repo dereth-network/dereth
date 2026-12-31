@@ -998,18 +998,6 @@ impl EditorApp {
                 out.push(write_wielded(id, &new, edit, &t));
             }
         }
-        if !w.unread.is_empty() {
-            ui.colored_label(
-                super::panels::mark::WARN,
-                t.fill("loot.unread", &[("n", &w.unread.len())]),
-            );
-            for r in &w.unread {
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    self.weenie_row(ui, &r.weenie, None, &mut budget, out);
-                });
-            }
-        }
     }
 
     /// The sets of one level (under the entry at `at`, the top's for none), indented by its depth.

@@ -14,6 +14,7 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 - New Dereth worlds open at a starting town, not over open sea.
 - New Dereth worlds can have loot tables of their own.
+- The Loot tab shows the chances of creatures' weapons as Empyrean now rolls them.
 - Fixed a world's second patch not being able to change land its first patch changed.
 - Saving no longer overwrites files that changed on disk since you opened the world.
 

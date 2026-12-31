@@ -416,7 +416,7 @@ fn every_wielded_treasure_of_both_eras_is_written_back_so_it_draws_the_same() {
                     content.wielded.len(),
                     content.treasure.len()
                 );
-                let (mut deep, mut cut) = (0, 0);
+                let mut deep = 0;
                 for (id, rows) in &content.wielded {
                     let w = wielded::read(rows);
                     let back = wielded::write(&w);
@@ -429,12 +429,9 @@ fn every_wielded_treasure_of_both_eras_is_written_back_so_it_draws_the_same() {
                             "{id}: {x:?} against {y:?}"
                         );
                     }
-                    assert!(again.unread.is_empty(), "{id}: all of it read");
                     deep += usize::from(a.iter().any(|(_, d, _)| *d > 1));
-                    cut += usize::from(!w.unread.is_empty());
                 }
-                // Some have sub-sets, and a few end before their last rows.
-                assert!(deep > 0 && cut > 0, "{deep} deep, {cut} cut");
+                assert!(deep > 0, "some have sub-sets");
             });
         }
     });

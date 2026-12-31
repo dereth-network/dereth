@@ -97,18 +97,24 @@ pub fn get_create_list_for_slum_lord(
 
 /// Rolls a wielded-treasure table: `None` when nothing was generated (ACE's `null` list). The
 /// objects are returned outside `World.objects`.
+///
+/// A table is a list of sets. Each set is one roll that gives at most one of its items, and the
+/// item given brings the set nested under it (a bow its arrows).
 // ACE: WorldObject.GenerateWieldedTreasureSets
+// DIVERGE: V-wielded-sets. ACE makes a new roll at an item that continues the set before,
+// and takes every set after a nested one as nested too, so it comes only with the last bow.
 pub fn generate_wielded_treasure_sets(
     w: &mut World,
     items: &[TreasureWielded],
 ) -> Option<Vec<WorldObject>> {
     let mut cur_idx: i32 = 0;
     let mut results = None;
-    generate_wielded_treasure_sets_ref(w, items, &mut results, &mut cur_idx, false);
+    generate_wielded_treasure_sets_ref(w, items, &mut results, &mut cur_idx, false, false);
     results
 }
 
-/// The private recursive overload (`ref results`, `ref curIdx`, `skip`).
+/// The private recursive overload (`ref results`, `ref curIdx`, `skip`). `nested` is a call for the
+/// set under an item, which holds that one set and returns at the row after it.
 // ACE: WorldObject.GenerateWieldedTreasureSets
 fn generate_wielded_treasure_sets_ref(
     w: &mut World,
@@ -116,18 +122,26 @@ fn generate_wielded_treasure_sets_ref(
     results: &mut Option<Vec<WorldObject>>,
     cur_idx: &mut i32,
     skip: bool,
+    nested: bool,
 ) {
     let mut rng = ThreadSafeRandom::next_float(0.0, 1.0);
     let mut probability = 0.0f32;
     let mut rolled = false;
     let mut continued = false;
+    let start = *cur_idx;
 
     let count = i32::try_from(items.len()).unwrap_or(i32::MAX);
     while *cur_idx < count {
         let item = &items[usize::try_from(*cur_idx).expect("curIdx >= 0")];
+        let new_set = item.set_start && !item.continues_previous_set;
+
+        if nested && new_set && *cur_idx != start {
+            *cur_idx -= 1;
+            return;
+        }
 
         if item.continues_previous_set {
-            if !continued {
+            if nested && !continued {
                 *cur_idx -= 1;
                 return;
             }
@@ -137,7 +151,7 @@ fn generate_wielded_treasure_sets_ref(
         let mut skip_next = true;
 
         if !skip {
-            if item.set_start || probability >= 1.0 {
+            if new_set || probability >= 1.0 {
                 rng = ThreadSafeRandom::next_float(0.0, 1.0);
                 probability = 0.0;
                 rolled = false;
@@ -160,7 +174,7 @@ fn generate_wielded_treasure_sets_ref(
 
         if item.has_sub_set {
             *cur_idx += 1;
-            generate_wielded_treasure_sets_ref(w, items, results, cur_idx, skip_next);
+            generate_wielded_treasure_sets_ref(w, items, results, cur_idx, skip_next, true);
             continued = true;
         }
 

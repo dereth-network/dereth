@@ -114,13 +114,13 @@ fn every_table_is_listed_with_each_weenie_that_names_it_by_data_id_or_generator_
         [(Weenie::Class(9002), Use::Generator)]
     );
     // The server's wielded table, read as the server draws it: the club 60% with its darts
-    // always, then darts a quarter of the time.
+    // always, or darts a quarter of the time.
     let rows = s.loot_table(LootKind::Wielded, 37).unwrap();
     let w = wielded::read(rows.wielded().unwrap());
-    assert_eq!(w.sets.len(), 2);
+    assert_eq!((w.sets.len(), w.sets[0].entries.len()), (1, 2));
     assert!((w.sets[0].entries[0].chance - 0.6).abs() < 1e-6);
     assert_eq!(w.sets[0].entries[0].then[0].entries[0].item.stack, 10);
-    assert!((w.sets[1].nothing() - 0.75).abs() < 1e-6);
+    assert!((w.sets[0].nothing() - 0.15).abs() < 1e-6);
 }
 
 #[test]
@@ -277,15 +277,15 @@ fn a_wielded_tables_sets_are_written_back_as_edited_and_read_as_the_server_draws
         .unwrap()
         .to_vec();
     let mut w = wielded::read(&rows);
-    // The club 80%, darts in the second set half the time.
-    w.set_chance(&[(0, 0)], 80.0).unwrap();
-    w.set_chance(&[(1, 0)], 50.0).unwrap();
+    // The club 50%, darts alone 40%.
+    w.set_chance(&[(0, 0)], 50.0).unwrap();
+    w.set_chance(&[(0, 1)], 40.0).unwrap();
     let op = s.wielded_set(37, &wielded::write(&w)).unwrap();
     s.apply(&op).unwrap();
     let t = s.loot_table(LootKind::Wielded, 37).unwrap();
     let again = wielded::read(t.wielded().unwrap());
-    assert!((again.sets[0].entries[0].chance - 0.8).abs() < 1e-6);
-    assert!((again.sets[1].entries[0].chance - 0.5).abs() < 1e-6);
+    assert!((again.sets[0].entries[0].chance - 0.5).abs() < 1e-6);
+    assert!((again.sets[0].entries[1].chance - 0.4).abs() < 1e-6);
     assert_eq!(again.sets[0].entries[0].then.len(), 1, "its sub-set kept");
     match &t.server {
         Some(LootRows::Wielded(server)) => assert_eq!(server, &rows),
