@@ -460,7 +460,7 @@ zlib-rs = { version = "0.6", default-features = false, features = ["std"] }
 
 # Shared versions; platform, optional and feature choices remain on each consumer.
 base64 = { version = "0.23", default-features = false, features = ["std"] }
-cpal = { version = "0.17.3", default-features = false }
+cpal = { version = "0.18.2", default-features = false }
 ctrlc = "3.5"
 # The desktop host's pads; no other crate depends on it.
 lyceum-annals = { path = "lyceum/crates/annals" }
