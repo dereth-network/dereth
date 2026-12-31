@@ -31,6 +31,112 @@ fn falling_object(w: &mut PhysicsWorld, z: f32) -> PhysHandle {
     h
 }
 
+/// Each cell's lists, for the cells that have any: who is in it, who reaches into it, and who
+/// fences it.
+type Lists = Vec<(u32, Vec<PhysHandle>, Vec<PhysHandle>, Option<ObjectId>)>;
+
+fn lists(w: &PhysicsWorld) -> Lists {
+    w.cells
+        .iter()
+        .map(|(id, c)| {
+            let (inside, reaching) = (c.object_list.clone(), c.shadow_object_list.clone());
+            (*id, inside, reaching, c.restriction_obj)
+        })
+        .filter(|(_, inside, reaching, fence)| {
+            !inside.is_empty() || !reaching.is_empty() || fence.is_some()
+        })
+        .collect()
+}
+
+/// Destroying a body, alone or with others, leaves each cell's lists as they were but for it,
+/// wherever it has been: through many cells, or put into one without leaving the last.
+#[test]
+fn a_destroyed_body_is_gone_from_every_cell_it_was_in_and_the_rest_stay() {
+    for together in [false, true] {
+        let mut w = world();
+        let block = LandblockId::new(0xA9, 0xB4);
+        let geometry = Arc::new(SetupGeometry::default());
+        let hs: Vec<PhysHandle> = (0..40)
+            .map(|n| w.create(ObjectId(100 + n), Arc::clone(&geometry), true))
+            .collect();
+        // Each body's own walk, from a fixed sequence.
+        let mut seed = 7u32;
+        for step in 0..600usize {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let h = hs[step % hs.len()];
+            if seed & 0x1_0000 != 0 {
+                w.leave_cell(h);
+            }
+            w.enter_cell(h, block.cell(1 + (seed >> 17) as u16 % 64));
+        }
+        let gone: Vec<PhysHandle> = hs.iter().copied().step_by(3).collect();
+        let mut expected = lists(&w);
+        assert!(
+            expected.iter().map(|c| c.1.len()).sum::<usize>() > hs.len(),
+            "some bodies are listed in more than one cell"
+        );
+        for (_, inside, ..) in &mut expected {
+            inside.retain(|h| !gone.contains(h));
+        }
+        expected.retain(|(_, inside, ..)| !inside.is_empty());
+
+        if together {
+            w.destroy_all(&gone);
+        } else {
+            for &h in &gone {
+                w.destroy(h);
+            }
+        }
+
+        assert_eq!(lists(&w), expected);
+    }
+}
+
+/// A landblock that unloads takes its empty cells' records with it, land and rooms; a cell with a
+/// body in it, one a body reaches into and one a house fences stay, and so does every other
+/// landblock's.
+#[test]
+fn an_unloaded_landblocks_empty_cells_are_forgotten_and_no_others() {
+    let mut w = world();
+    let h = falling_object(&mut w, 20.0);
+    let gone = LandblockId::new(0xA9, 0xB3);
+    let visitor = w.create(ObjectId(2), Arc::new(SetupGeometry::default()), true);
+    for cell in [
+        gone.cell(1),
+        gone.cell(64),
+        gone.cell(0x100),
+        gone.cell(0xFFFD),
+    ] {
+        w.enter_cell(visitor, cell);
+        w.leave_cell(visitor);
+    }
+    let below = LandblockId::new(0xA9, 0xB2).cell(0xFFFD);
+    let above = LandblockId::new(0xA9, 0xB4).cell(2);
+    for cell in [below, above] {
+        w.enter_cell(visitor, cell);
+        w.leave_cell(visitor);
+    }
+    w.enter_cell(visitor, gone.cell(5));
+    w.cell_mut(gone.cell(6)).shadow_object_list.push(h);
+    w.set_cell_restriction(gone.cell(0x101), Some(ObjectId(77)));
+    let before = lists(&w);
+
+    w.forget_empty_cells(gone);
+
+    let left: Vec<u32> = w.cells.keys().copied().collect();
+    let own = LandblockId::new(0xA9, 0xB4).cell(1);
+    let kept = [
+        below,
+        gone.cell(5),
+        gone.cell(6),
+        gone.cell(0x101),
+        own,
+        above,
+    ];
+    assert_eq!(left, kept.map(|c| c.0));
+    assert_eq!(lists(&w), before, "nothing that is kept changes");
+}
+
 /// A body whose geometry reaches from its own landblock into a neighbour's land cell keeps a
 /// shadow there until the neighbour unloads; the release forgets that cell on the body and
 /// empties the cell's collision list, and leaves the body's own cells alone.

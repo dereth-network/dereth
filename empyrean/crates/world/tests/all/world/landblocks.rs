@@ -1006,6 +1006,28 @@ fn an_idle_landblock_goes_dormant_after_a_minute_and_unloads_after_five() {
     );
 }
 
+/// A landblock that unloads leaves no record of its cells in the physics world, so what a server
+/// keeps does not grow with the ground its players have crossed.
+#[test]
+fn an_unloaded_landblock_leaves_no_cells_behind() {
+    let mut h = H::plain();
+    for (guid, x) in [
+        (0x8000_0001, 0x30),
+        (0x8000_0002, 0x31),
+        (0x8000_0003, 0x32),
+    ] {
+        let id = lbid(x, x);
+        lm::get_landblock(&mut h.w, id, false, false);
+        h.spawn(plain_object(guid, 1), u32::from(id.landblock()) << 16 | 1);
+        h.tick();
+        assert!(h.w.physics.cell_count() > 0, "it stands in a cell");
+        h.advance(301.0);
+        h.tick();
+        assert!(!lm::is_loaded(&h.w, id));
+        assert_eq!(h.w.physics.cell_count(), 0);
+    }
+}
+
 /// A player who arrives in an idle landblock just before its unload keeps it loaded, though the
 /// player has not yet had a heartbeat there to mark it active.
 #[test]

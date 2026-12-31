@@ -2470,8 +2470,10 @@ pub fn physics_landblock_set_adjacents(w: &mut World, id: LandblockId) {
 /// that cell, and the cell's collision list is emptied.
 // ACE: Physics.Common.Landblock.release_shadow_objs
 fn physics_landblock_release_shadow_objs(w: &mut World, id: LandblockId) {
-    w.physics
-        .release_shadows_into_landblock(dereth_primitives::LandblockId(id.landblock()));
+    let block = dereth_primitives::LandblockId(id.landblock());
+    w.physics.release_shadows_into_landblock(block);
+    // Not ACE's (its cells go with the landblock).
+    w.physics.forget_empty_cells(block);
 }
 
 /// `PhysicsLandblock.GetZ(origin)`: the terrain height under a point of this landblock, or the

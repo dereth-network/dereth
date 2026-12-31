@@ -15,6 +15,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 ## Unreleased
 
 - Fixed a way for a modified client to freeze the server.
+- Fixed the server slowing down as players visit more of the world.
 
 ## 0.7.0 (2026-12-30)
 

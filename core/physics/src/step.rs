@@ -410,11 +410,13 @@ impl PhysicsWorld {
         if let Some(o) = self.objects.get(h) {
             let id = o.id;
             self.object_table.remove(id.0);
+            for c in &o.listed_in {
+                if let Some(rt) = self.cells.get_mut(&c.0) {
+                    rt.object_list.retain(|x| *x != h);
+                }
+            }
         }
         self.remove_shadows_from_cells(h);
-        for c in self.cells.values_mut() {
-            c.object_list.retain(|x| *x != h);
-        }
         // The manager dies with the object it hangs off.
         self.interpolation.remove(&h);
         if self.player == Some(h) {
@@ -423,18 +425,19 @@ impl PhysicsWorld {
         self.objects.remove(h);
     }
 
-    /// [`Self::destroy`] for every body of `hs`, with one pass over the cells' object lists for
-    /// all of them rather than one each: releasing a landblock's thousands of statics would
-    /// otherwise walk every cell once per static.
+    /// [`Self::destroy`] for every body of `hs`, each cell they are in cleared of all of them at
+    /// once: a landblock's thousands of statics share its cells.
     pub fn destroy_all(&mut self, hs: &[PhysHandle]) {
         let gone: std::collections::BTreeSet<PhysHandle> = hs.iter().copied().collect();
         // The cells the bodies are registered in, each cleared of all of them at once.
         let mut shadowed: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
+        let mut listed: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
         for &h in hs {
             if let Some(o) = self.objects.get(h) {
                 let id = o.id;
                 self.object_table.remove(id.0);
                 shadowed.extend(o.shadow_objects.iter().map(|s| s.cell_id.0));
+                listed.extend(o.listed_in.iter().map(|c| c.0));
             }
             self.interpolation.remove(&h);
             if self.player == Some(h) {
@@ -446,8 +449,10 @@ impl PhysicsWorld {
                 rt.shadow_object_list.retain(|x| !gone.contains(x));
             }
         }
-        for c in self.cells.values_mut() {
-            c.object_list.retain(|x| !gone.contains(x));
+        for c in listed {
+            if let Some(rt) = self.cells.get_mut(&c) {
+                rt.object_list.retain(|x| !gone.contains(x));
+            }
         }
         for &h in hs {
             self.objects.remove(h);
@@ -621,6 +626,9 @@ impl PhysicsWorld {
         }
         if let Some(o) = self.objects.get_mut(h) {
             o.cell = Some(cell);
+            if !o.listed_in.contains(&cell) {
+                o.listed_in.push(cell);
+            }
             o.position.cell = cell;
         }
     }
@@ -630,6 +638,7 @@ impl PhysicsWorld {
         if let Some(o) = self.objects.get_mut(h) {
             let cell = o.cell.take();
             if let Some(c) = cell {
+                o.listed_in.retain(|x| *x != c);
                 if let Some(rt) = self.cells.get_mut(&c.0) {
                     rt.object_list.retain(|x| *x != h);
                 }
@@ -669,6 +678,26 @@ impl PhysicsWorld {
                     o.shadow_objects.retain(|s| s.cell_id.0 != cell_id);
                 }
             }
+        }
+    }
+
+    /// Forgets the cells of a landblock that is being unloaded, except those something is still
+    /// in, reaches into or fences. A forgotten cell answers as an empty one does, and is made
+    /// again when something next enters it.
+    pub fn forget_empty_cells(&mut self, landblock: dereth_primitives::LandblockId) {
+        let cells = landblock.cell(0).0..=landblock.cell(0xFFFF).0;
+        let empty: Vec<u32> = self
+            .cells
+            .range(cells)
+            .filter(|(_, c)| {
+                c.object_list.is_empty()
+                    && c.shadow_object_list.is_empty()
+                    && c.restriction_obj.is_none()
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in empty {
+            self.cells.remove(&id);
         }
     }
 

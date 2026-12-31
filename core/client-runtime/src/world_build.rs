@@ -971,6 +971,8 @@ pub fn release_block_interiors(
         let (cells, buildings) = land.release_visible_cells(dereth_primitives::LandblockId(block));
         out.cells_released += cells;
         out.buildings_released += buildings;
+        c.world
+            .forget_empty_cells(dereth_primitives::LandblockId(block));
         out.blocks_released += 1;
     }
     out

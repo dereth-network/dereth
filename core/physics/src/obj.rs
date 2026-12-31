@@ -406,6 +406,9 @@ pub struct PhysicsObj {
     pub position: Position,
     /// The cell containing the object's origin. `None` means not in the world / lost.
     pub cell: Option<CellId>,
+    /// The cells whose object lists name this object: [`Self::cell`], and any it was in before
+    /// and was put into another without leaving.
+    pub(crate) listed_in: Vec<CellId>,
     pub shadow_objects: Vec<ShadowObj>,
     pub state: PhysicsState,
     pub transient_state: TransientState,
@@ -638,6 +641,7 @@ impl PhysicsObj {
             children: Vec::new(),
             position: Position::new(CellId(0), Frame::new(Vec3::ZERO, Quat::IDENTITY)),
             cell: None,
+            listed_in: Vec::new(),
             shadow_objects: Vec::new(),
             state,
             transient_state: TransientState::default(),
