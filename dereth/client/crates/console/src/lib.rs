@@ -1,14 +1,14 @@
 //! The desktop's native console attachment, error box, read-only display queries, window class
-//! icon, and the game window's thread's inert windows.
+//! icon, the game window's thread's inert windows, and what Quit does in a Mac's menu.
 //!
 //! **Depends on** no other crate. **Used by** the client
 //! (`dereth-client`) and the desktop host (`dereth-desktop`).
 //!
 //! **Must never** own or close a native handle, retain a caller's buffer or reach the client
 //! runtime. Unsafe calls are confined to console attachment, the modal error box, the
-//! read-only caret/monitor queries, the executable's shared icon on a window's class, and hiding
-//! and showing again the inert windows of the game window's thread. Each call returns plain values
-//! and keeps its buffers local.
+//! read-only caret/monitor queries, the executable's shared icon on a window's class, hiding
+//! and showing again the inert windows of the game window's thread, and one item of a Mac's menu.
+//! Each call returns plain values and keeps its buffers local.
 //!
 //! Under the windows subsystem Windows creates no console, and this crate never makes one: a player
 //! who starts the client from Explorer or from the launcher sees the game's window and nothing
@@ -52,6 +52,19 @@ mod thread_windows;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod memory;
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+mod quit;
+
+/// Have Quit in a Mac's application menu, and Command+Q with it, close the window in front as its
+/// red button does. The menu's own ends the program on the spot: the character isn't logged off,
+/// nothing is saved, and the program's other games go with it. Asked on the program's first
+/// thread, once there is a menu.
+#[cfg(target_os = "macos")]
+pub fn quit_closes_window() {
+    quit::quit_closes_window();
+}
 
 /// How much of the program's heaps is in use, and how much they hold, in bytes; nothing off
 /// Windows.

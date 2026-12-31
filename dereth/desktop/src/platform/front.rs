@@ -68,11 +68,12 @@ pub fn round<T>(what: impl FnOnce() -> T) -> T {
     what()
 }
 
-/// A window has opened (macOS): the client stands in the Dock.
+/// A window has opened (macOS): the client stands in the Dock, and Quit closes the window in front.
 /// Asked on the program's first thread, and nothing on another.
 #[cfg(target_os = "macos")]
 pub fn window_opened() {
     stand_in_dock(true);
+    dereth_console::quit_closes_window();
 }
 
 /// Have the client stand in the Dock and among the open apps, or not (macOS): it does while it has
