@@ -366,10 +366,10 @@ fn the_live_option_array_and_the_static_row_table_agree_on_every_default() {
     let n = s.config_page.restore_default_values(&mut ui);
     assert_eq!(
         n,
-        35 + remaster::options(),
+        36 + remaster::options(),
         "the 27 retail controls (the chat font's two are the Chat Options page's), this client's \
          three rows from another era, its two frame rate rows, its players of other worlds \
-         row, its performance row and its landscape detail row, and the remaster's where the build has them; its interface row \
+         row, its performance row, its original map row and its landscape detail row, and the remaster's where the build has them; its interface row \
          stays as it is"
     );
     let live: Vec<(&str, PrefValue)> = ui
@@ -383,7 +383,7 @@ fn the_live_option_array_and_the_static_row_table_agree_on_every_default() {
         .collect();
     let stat = config::restore_default_values();
     assert_eq!(live, stat, "the built page and CONFIG_PAGE disagree");
-    assert_eq!(live.len(), 35 + remaster::options());
+    assert_eq!(live.len(), 36 + remaster::options());
 
     // The control kinds, counted: 11 check boxes (retail's 12 less Sync with Refresh Rate),
     // 10 sliders, 8 menus.
@@ -789,10 +789,10 @@ mod sound_defaults {
         let out = ui.requests.take();
         assert_eq!(
             out.len(),
-            35 + remaster::options(),
+            36 + remaster::options(),
             "25 rows (the chat font's two are the Chat Options page's) plus the three paired \
              volume sliders, this client's three era rows, its two frame rate rows, its \
-             players of other worlds row and its performance row, and the remaster's where the build has them; its interface row \
+             players of other worlds row, its performance row and its original map row, and the remaster's where the build has them; its interface row \
              stays as it is"
         );
 
@@ -874,13 +874,13 @@ mod sound_defaults {
             .expect("the option box is in the shipped layout");
         assert_eq!(
             ui.children(box_h).len(),
-            42 + remaster::box_rows(),
+            43 + remaster::box_rows(),
             "24 retail option rows (the chat font's two are on the Chat Options page), this \
              client's 3 era rows and its interface, two frame rate limits, players of other \
-             worlds, performance and landscape detail rows, 5 headings and 4 separators, and the remaster's rows where \
+             worlds, performance, original map and landscape detail rows, 5 headings and 4 separators, and the remaster's rows where \
              the build has them"
         );
-        assert_eq!(screen.config_page.row_count(), 42 + remaster::box_rows());
+        assert_eq!(screen.config_page.row_count(), 43 + remaster::box_rows());
         assert_eq!(screen.config_page.headers, 5 + remaster::headings());
         assert_eq!(screen.config_page.separators, 4 + remaster::headings());
         assert_eq!(screen.config_page.failures, 0, "every row template built");
@@ -901,9 +901,9 @@ mod sound_defaults {
         let delta = |ty: u32| count(&ui, &all, ty) as i64 - count(&base_ui, &base_all, ty) as i64;
         assert_eq!(
             delta(0x1000_0035),
-            63 + remaster::checks() as i64,
+            64 + remaster::checks() as i64,
             "checkbox options: the client-options panel's 8 retail toggle rows + 3 paired \
-             boxes + the performance panel's and the landscape detail's, and the \
+             boxes + the performance panel's, the original map's and the landscape detail's, and the \
              character-settings panel's 50, and the remaster's where the build has them"
         );
         assert_eq!(
