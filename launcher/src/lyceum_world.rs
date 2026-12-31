@@ -71,8 +71,9 @@ pub fn is_repository(world: &Path) -> bool {
     table_of(world).contains_key("lineage")
 }
 
-/// Whether `world` is a world repository built on a converted land: its `[land]` pins the land's
-/// files by their hashes, and Lyceum and its publish are given that land's folder.
+/// Whether `world` is a world repository built on a converted land: its `[land]` names the land's
+/// format, or in an older world pins the land's files by their hashes. Lyceum and its publish are
+/// given that land's folder.
 #[must_use]
 pub fn needs_land(world: &Path) -> bool {
     let table = table_of(world);
@@ -80,7 +81,10 @@ pub fn needs_land(world: &Path) -> bool {
         && table
             .get("land")
             .and_then(toml::Value::as_table)
-            .is_some_and(|l| l.keys().any(|k| k.ends_with("_overlay_sha256")))
+            .is_some_and(|l| {
+                l.keys()
+                    .any(|k| k == "land_format" || k.ends_with("_overlay_sha256"))
+            })
 }
 
 /// Every file under `dir`, links passed over.

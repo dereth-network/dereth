@@ -643,12 +643,17 @@ fn publish_repository(
         .filter_map(|f| f.strip_prefix(root).ok())
         .map(|f| f.to_string_lossy().replace('\\', "/"))
         .collect();
-    let last_published: Option<Publication> = last_publication(dir, &key)
+    let last_folder = last_publication(dir, &key);
+    let last_published: Option<Publication> = last_folder
+        .as_ref()
         .and_then(|p| std::fs::read(p.join("publication.json")).ok())
         .and_then(|b| serde_json::from_slice(&b).ok());
     let tools = server.parent().ok_or("Missing runtime folder")?;
     let folder = new_snapshot(dir)?;
     let built = (|| -> Result<Publication, String> {
+        if let Some(last) = &last_folder {
+            follow_published(last, &folder)?;
+        }
         let mut args = vec![
             OsStr::new("publish"),
             world.as_os_str(),
@@ -721,6 +726,35 @@ fn publish_repository(
         }
     }
     built
+}
+
+/// Give the new snapshot `folder` what `lyceum publish` follows of the last one, `last`: the
+/// overlay it served, the ledger numbering what this host has served, and the README that marks
+/// a publish's folder. The publish is then the next iteration, with what changed alone in it, and
+/// a player patched to the last is sent that; a folder with nothing to follow starts the numbers
+/// again, and that player would be told there is nothing new. A last publish of another kind,
+/// which has no such README, is not followed.
+///
+/// # Errors
+/// A file that will not copy.
+fn follow_published(last: &Path, folder: &Path) -> Result<(), String> {
+    let readme = last.join("README.txt");
+    if !readme.is_file() {
+        return Ok(());
+    }
+    let mut ledgers = Vec::new();
+    for entry in std::fs::read_dir(last).map_err(|e| at(last, &e))? {
+        let path = entry.map_err(|e| at(last, &e))?.path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if name.starts_with("served-") && name.ends_with(".tsv") {
+            ledgers.push(path);
+        }
+    }
+    for file in ledgers.iter().chain([&readme]) {
+        let name = file.file_name().ok_or("A published file has no name.")?;
+        std::fs::copy(file, folder.join(name)).map_err(|e| at(file, &e))?;
+    }
+    crate::hosts::copy_tree(&last.join("overlay"), &folder.join("overlay"))
 }
 
 /// Configuration `doc` of the world in `dir` made to play the world repository published in
@@ -1868,6 +1902,58 @@ packs = [\"town\"]
         let newest = numbered(&dir, 10, "test");
         assert_eq!(last_publication(&dir, "test"), Some(newest));
         assert_eq!(snapshots(&dir)[0].0, 10, "numbered newest first");
+    }
+    /// A `lyceum` that lists its output folder as it is given it, in `given.txt` beside itself,
+    /// and fails.
+    fn listing_builder(dir: &Path) -> PathBuf {
+        if cfg!(windows) {
+            let p = dir.join("lyceum.cmd");
+            std::fs::write(&p, "@dir /b %6 > \"%~dp0given.txt\"\r\n@exit /b 1\r\n").unwrap();
+            return p;
+        }
+        let p = dir.join("lyceum");
+        std::fs::write(
+            &p,
+            "#!/bin/sh\nls \"$6\" > \"$(dirname \"$0\")/given.txt\"\nexit 1\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        p
+    }
+
+    /// A world repository's next publish has the last one's overlay and ledger to follow, so its
+    /// changed records are the next iteration and reach the players patched to the last. One
+    /// published before by something else has nothing to follow.
+    #[test]
+    fn a_world_repository_published_again_is_given_the_last_overlay_and_its_numbers() {
+        let (_root, dir) = host_of("newdereth");
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let world = repo.join("world.toml");
+        std::fs::write(
+            &world,
+            "key = 'test'\nera = 'newdereth'\npacks = []\nlineage = []\n",
+        )
+        .unwrap();
+        let builder = listing_builder(&dir);
+        let given = || {
+            publish(&dir, &world, &builder, None).unwrap_err();
+            let text = std::fs::read_to_string(dir.join("given.txt")).unwrap();
+            let mut names: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
+            names.sort();
+            names
+        };
+        let last = numbered(&dir, 0, "test");
+        std::fs::write(last.join("served-nd-land-1.tsv"), b"digest\tgeneration\n").unwrap();
+        std::fs::write(last.join("world.pack"), b"pack").unwrap();
+        assert_eq!(given(), Vec::<String>::new());
+        std::fs::write(last.join("README.txt"), b"A world repository published").unwrap();
+        assert_eq!(given(), ["README.txt", "overlay", "served-nd-land-1.tsv"]);
+        assert_eq!(snapshots(&dir).len(), 1, "a failed publish leaves nothing");
     }
     #[test]
     fn a_world_with_a_content_overlay_neither_publishes_nor_goes_back_and_says_why() {

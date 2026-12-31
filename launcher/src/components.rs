@@ -3239,6 +3239,14 @@ mod tests {
         let unpinned = temp.path().join("unpinned.toml");
         std::fs::write(&unpinned, "lineage = []\n[land]\nledger = \"land/g.tsv\"\n").unwrap();
         assert!(crate::lyceum_world::needs_land(&world));
+        // One that names its land by format keeps the hashes only as where it was written.
+        let by_format = temp.path().join("by-format.toml");
+        std::fs::write(
+            &by_format,
+            "lineage = []\n[land]\nland_format = 1\n[land.authored]\ncell_overlay_sha256 = \"00\"\n",
+        )
+        .unwrap();
+        assert!(crate::lyceum_world::needs_land(&by_format));
         assert!(!crate::lyceum_world::needs_land(&plain));
         assert!(!crate::lyceum_world::needs_land(&unpinned));
 
