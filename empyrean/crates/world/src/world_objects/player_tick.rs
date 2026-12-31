@@ -2126,7 +2126,7 @@ pub fn update_object_server_new(
         // a teleport (only player killers took this path in ACE).
         let near = phys_ext::get_block_dist(position.cell.0, request_pos.cell.0) <= 1;
         if !server_movement_enabled(w) || !is_teleport && near {
-            if let Some(transit) = w.physics.transition(h, &position, &request_pos, false) {
+            if let Some(transit) = sweep_to_request(w, h, &position, &request_pos) {
                 track_collisions(w, h, &transit);
             }
         }
@@ -2169,7 +2169,7 @@ fn update_object_internal_server(
 
     let request_cell = request_pos.cell.0;
 
-    let transit = w.physics.transition(h, &position, &request_pos, false);
+    let transit = sweep_to_request(w, h, &position, &request_pos);
     if let Some(transit) = transit {
         let offset = dereth_physics::math::get_offset(&position, &transit.sphere_path.curr_pos);
         #[allow(clippy::cast_possible_truncation)] // `(float)quantum`
@@ -2187,6 +2187,29 @@ fn update_object_internal_server(
 
     request_cell >> 16 != 0x18A
         || phys_ext::cur_cell(w, h).is_some_and(|c| c.0 >> 16 == request_cell >> 16)
+}
+
+// ACE: Transition.FindTransitionalPosition
+/// The most steps ACE sweeps a body in one move.
+pub const MAX_SWEEP_STEPS: f32 = 1000.0;
+
+/// The sweep of the body from where it is to the position its client asks for, none where it would
+/// take more than [`MAX_SWEEP_STEPS`] steps, each the radius of the body's lowest sphere: a report
+/// names any coordinate it likes beside the player's own cell, and the sweep goes all the way.
+fn sweep_to_request(
+    w: &mut World,
+    h: PhysHandle,
+    from: &PPosition,
+    to: &PPosition,
+) -> Option<Transition> {
+    let body = w.physics.get(h)?;
+    if let Some(sphere) = body.geometry.path_spheres().first() {
+        let way = dereth_physics::math::get_offset(from, to).magnitude();
+        if way > MAX_SWEEP_STEPS * sphere.radius * body.scale {
+            return None;
+        }
+    }
+    w.physics.transition(h, from, to, false)
 }
 
 /// `track_object_collision` for each object the transition touched, and the mover's collision

@@ -551,6 +551,50 @@ fn a_move_over_50_m_across_two_landblocks_is_refused() {
     assert!(sent_opcodes().is_empty());
 }
 
+/// ACE sweeps a body at most 1000 steps, each the radius of its lowest sphere, to where its
+/// client asks for: the old movement moves the body there by the sweep alone, so a position within
+/// the steps is reached and one past them is not, whatever cell the report names.
+#[test]
+fn a_position_past_a_thousand_steps_is_not_swept_to() {
+    let swept_to = |steps: f32| {
+        let mut w = world();
+        without_server_movement(&mut w);
+        let h = body(&w);
+        let own = w.physics.get(h).unwrap();
+        let step = own.geometry.path_spheres()[0].radius * own.scale;
+        let mut to = outdoor(HOME, 100.0, 100.0, 20.0);
+        to.position_x += steps * step;
+        let cell = phys_ext::cur_cell(&w, h);
+        player_tick::set_request_pos(&mut w, g(), h, to.pos(), to.rotation(), cell, to.cell());
+        assert!(player_tick::update_object_server(&mut w, g(), h, false));
+        let at = phys_ext::position(&w, h).unwrap();
+        dereth_physics::math::get_offset(&phys_ext::to_physics_position(&to), &at).magnitude() < 1.0
+    };
+    assert!(swept_to(999.0));
+    assert!(!swept_to(1001.0));
+}
+
+/// A report with the player's own cell and a coordinate far outside the world is answered at once,
+/// by either movement, and the world goes on: without ACE's limit its sweep would take two billion
+/// steps, and the world would stand still for minutes.
+#[test]
+fn a_report_far_outside_the_world_is_not_swept_to() {
+    for server_movement in [true, false] {
+        let mut w = world();
+        without_motion_correction(&mut w);
+        if !server_movement {
+            without_server_movement(&mut w);
+        }
+        let mut to = outdoor(HOME, 100.0, 100.0, 20.0);
+        to.position_x = 1.0e30;
+        player_tick::update_player_position(&mut w, g(), to, false);
+
+        w.now.portal_year_ticks += 0.2;
+        player_tick::player_update_object_physics(&mut w, g());
+        assert!(!obj(&w).wo.world_object.is_destroyed);
+    }
+}
+
 /// The z-position hack: in the same landblock, over 10 m above the last ground position, with no
 /// jump in the last second and Jump skill under 1000, a player off the ground with velocity is
 /// snapped back to the last ground position, with a force-position sequence and an
