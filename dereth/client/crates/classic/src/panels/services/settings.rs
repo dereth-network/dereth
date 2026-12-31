@@ -176,6 +176,7 @@ impl Settings {
             let id = match act {
                 sheet::Act::ExitToCharacterSelection => "leave",
                 sheet::Act::ExitGame => "exit",
+                sheet::Act::Detach => "detach",
                 sheet::Act::ConfigureKeyboard => "keyboard",
                 sheet::Act::UrgentAssistance => "urgent",
                 sheet::Act::ReportAbuse => "abuse",
@@ -877,6 +878,11 @@ impl Panel for Settings {
                        game.\n\nAre you sure?"
                     .into(),
                 accept: vec![PanelAction::Host(HostAction::Quit)],
+            }],
+            "detach" => vec![PanelAction::Confirm {
+                id: "detach".into(),
+                text: format!("\n\n{}", dereth_client_contract::options::detach::QUESTION),
+                accept: request(UiRequest::Detach),
             }],
             "keyboard" => vec![crate::panels::configure_keyboard()],
             "urgent" => vec![PanelAction::Open("urgent-assistance".into())],

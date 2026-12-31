@@ -611,6 +611,8 @@ pub struct GamePlayScreen {
     /// the client's guard is "no context yet", which is `is_none()` here. See the note on
     /// [`Self::make_logout_confirmation_dialog`] for what is not the factory's yet.
     logout_dialog: Option<ElemHandle>,
+    /// The dialog asks about leaving the character playing, not about the log-out.
+    detach_asked: bool,
     /// The `StringInfo`'s **symbolic id**, from table enum
     /// [`logout::STRING_TABLE_ENUM`]. This crate has no string service, so the host resolves it and
     /// hands the text back, exactly as it does for the disconnected screen's reason and the

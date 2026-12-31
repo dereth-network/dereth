@@ -44,13 +44,9 @@ impl Bodies for crate::character::Character {
 pub fn spell_table(
     store: &dereth_dat::RetailDatStore,
 ) -> Option<Arc<dereth_assets::tables::SpellTable>> {
-    let b = store.read(crate::hud::SPELL_TABLE).ok()?;
-    <dereth_assets::tables::SpellTable as dereth_assets::Decode>::decode_payload(
-        crate::hud::SPELL_TABLE,
-        &b,
-    )
-    .ok()
-    .map(Arc::new)
+    let id = crate::hud::SPELL_TABLE;
+    let b = store.read(id).ok()?;
+    dereth_assets::shared::decoded(store.era_of(id), id, &b).ok()
 }
 
 /// How fast the character's full-power jump leaves the ground, metres a second, as the jump

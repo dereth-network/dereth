@@ -91,6 +91,7 @@ impl<S: Shell> App<S> {
         // the rectangle `<SBOX>` occupies *this* frame.
         self.note_game_viewport(shell);
         if !shell.has_ui() {
+            self.hud.keep_latest_lines();
             // An absent local UI/module consumer has no replay history for placement calls, and
             // with no UI there is no request queue for any to be waiting in.
             // Destroying the external-container panel unregisters its range watches.

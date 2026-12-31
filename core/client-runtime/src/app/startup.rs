@@ -279,13 +279,10 @@ impl<S: Shell> App<S> {
         // The object identity verdicts start now, whatever look is chosen, so a later switch to
         // the other era's look is instant. A presentation that draws no objects has no look to
         // switch, and nothing else reads them.
-        let scene_cfg = cfg.scene_config();
-        let object_identity = scene_cfg
-            .object_identity_budget
-            .filter(|_| present.draws_objects())
-            .and_then(|budget| {
-                ObjectIdentityPrep::start(&store, budget, scene_cfg.object_identity_cache)
-            });
+        let object_identity = present
+            .draws_objects()
+            .then(|| object_identity_for(&cfg, &store))
+            .flatten();
         let explore = cfg.explore.then(crate::explore::Explore::default);
         let mut app = Self {
             cfg,
@@ -380,6 +377,11 @@ impl<S: Shell> App<S> {
             perf_steps: [0.0; crate::frame::STEPS],
             perf_detail: crate::perf_capture::FrameDetail::default(),
             perf_font: false,
+            detached: false,
+            watching: false,
+            titled: None,
+            window_options: false,
+            carried_world: None,
             window_has_no_extent: false,
             perf_capture: None,
             explore,
@@ -500,24 +502,19 @@ impl<S: Shell> App<S> {
         Ok(())
     }
 
-    /// Start input, sound, and the UI shell in the client's order.
-    ///
-    /// Split out of [`App::bring_up`] because only the first is fatal and because the two offline
-    /// slices and the headless capture gate must keep running with none of them.
-    /// Startup order is *data files* → *network* → *keymap* → *UI*, and sound comes up after
-    /// the dat cache; the keymap is loaded before the UI
-    /// because a text element registers input maps as soon as a screen builds one.
-    ///
-    /// # Errors
-    /// [`StartupError::Device`] when the UI's own two dat objects are missing; without them no
-    /// screen can be reached.
-    pub fn start_shell(&mut self, shell: &mut S) -> Result<(), StartupError> {
-        // The front end's device input first: a client with no key bindings is useless but can
-        // still draw, so a front end that cannot load its bindings says so and carries on.
-        shell.start_input(&mut UiContext::new(self));
+    /// The look verdicts for a presentation that draws objects, `None` for one that doesn't.
+    pub(super) fn start_object_identity(&self) -> Option<ObjectIdentityPrep> {
+        self.present
+            .draws_objects()
+            .then(|| object_identity_for(&self.cfg, &self.store))
+            .flatten()
+    }
 
-        // A headless run never takes the machine's audio endpoint.
-        let want_device = self.cfg.sound && !self.cfg.headless;
+    /// Open the sound, with the interface's own sound table in it.
+    pub(super) fn start_sound(&mut self) {
+        // A headless run never takes the machine's audio endpoint, nor does a session without a
+        // window.
+        let want_device = self.cfg.sound && !self.cfg.headless && !self.detached;
         // Seed the random stream from `time(NULL)`. Called once immediately after timer
         // initialization and unconditionally, i.e.
         // **not** gated on DirectSound the way the CRT `srand` is.
@@ -573,10 +570,32 @@ impl<S: Shell> App<S> {
             }
         }
         self.audio = Some(audio);
+    }
+
+    /// Start input, sound, and the UI shell in the client's order.
+    ///
+    /// Split out of [`App::bring_up`] because only the first is fatal and because the two offline
+    /// slices and the headless capture gate must keep running with none of them.
+    /// Startup order is *data files* → *network* → *keymap* → *UI*, and sound comes up after
+    /// the dat cache; the keymap is loaded before the UI
+    /// because a text element registers input maps as soon as a screen builds one.
+    ///
+    /// # Errors
+    /// [`StartupError::Device`] when the UI's own two dat objects are missing; without them no
+    /// screen can be reached.
+    pub fn start_shell(&mut self, shell: &mut S) -> Result<(), StartupError> {
+        // The front end's device input first: a client with no key bindings is useless but can
+        // still draw, so a front end that cannot load its bindings says so and carries on.
+        shell.start_input(&mut UiContext::new(self));
+
+        self.start_sound();
 
         // Initialize the UI after input and sound.
         if self.cfg.ui {
-            shell.start_ui(&mut UiContext::new(self))?;
+            // A session started with nothing to draw it brings its interface up with its window.
+            if !self.detached {
+                shell.start_ui(&mut UiContext::new(self))?;
+            }
             // The preference store, if the front end did not start it at its own point.
             if !self.duties.preferences_started {
                 dereth_client_contract::options::store::init();
@@ -641,6 +660,7 @@ impl<S: Shell> App<S> {
     pub fn start_preferences(&mut self) {
         use dereth_client_contract::options::{interface, store};
         self.duties.preferences_started = true;
+        self.window_options = self.window.has_window();
         self.register_display_modes();
         // A window that goes by its screen's own pixels offers the interface scale, which the
         // profile keeps.
@@ -716,6 +736,47 @@ impl<S: Shell> App<S> {
             .map(|world| interface::WorldChoice::new(world, started));
     }
 
+    /// Offer what a window brings, as [`Self::start_preferences`] does, for a session that began
+    /// without one: its screen's display modes, at the player's saved choice, and the interface
+    /// scale only where the window takes it. A window the player sizes brings the size the last one
+    /// closed at too, as [`Self::bring_up`] has it.
+    pub(super) fn offer_window_options(&mut self) {
+        use dereth_client_contract::options::{interface_scale, store};
+        if std::mem::replace(&mut self.window_options, true) {
+            return;
+        }
+        self.register_display_modes();
+        if !self.window.scales_interface() {
+            store::unregister_preference(interface_scale::INTERFACE_SCALE);
+        }
+        let Some(mut ini) = crate::platform::files::read_to_string(&self.cfg.preferences_file)
+            .ok()
+            .and_then(|t| {
+                dereth_client_contract::persist::preferences::UserPreferences::parse(&t).ok()
+            })
+        else {
+            return;
+        };
+        let resolution = self.cfg.display.resolution;
+        if self.window.player_sizes_window()
+            && self.unforced_resolution == (resolution >> 16, resolution & 0xFFFF)
+        {
+            let saved = ini.get(crate::config::DISPLAY_WINDOW_SIZE);
+            self.unforced_resolution = crate::config::fit_window_size(
+                saved
+                    .and_then(crate::config::window_size)
+                    .unwrap_or(self.unforced_resolution),
+                self.window.largest_client_size(),
+            );
+            self.started_window_size = self.unforced_resolution;
+        }
+        let brought = [store::DISPLAY_RESOLUTION, store::DISPLAY_REFRESH_RATE];
+        ini.entries
+            .retain(|(key, _)| brought.iter().any(|b| b.eq_ignore_ascii_case(key.trim())));
+        // The shared ones: a character in the world may have its own.
+        dereth_client_contract::options::character_settings::put_away_for(|| store::load(&ini));
+    }
+
     /// The interface shown is now `shown`: kept for the world the launcher named once it is a
     /// switch the player made ([`dereth_client_contract::options::interface::WorldChoice`]).
     pub fn note_interface_shown(
@@ -785,4 +846,15 @@ pub(super) fn read_chat_pose_table(
         .map(std::sync::Arc::new)
         .map_err(|e| tracing::warn!("ChatPoseTable: {e}"))
         .ok()
+}
+
+/// The object identity verdicts started for `store`, as the configuration asks.
+fn object_identity_for(
+    cfg: &Config,
+    store: &std::sync::Arc<dereth_dat::RetailDatStore>,
+) -> Option<ObjectIdentityPrep> {
+    let scene = cfg.scene_config();
+    scene
+        .object_identity_budget
+        .and_then(|budget| ObjectIdentityPrep::start(store, budget, scene.object_identity_cache))
 }

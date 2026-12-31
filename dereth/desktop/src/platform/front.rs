@@ -51,6 +51,49 @@ pub fn started_by_the_front_app() -> bool {
     )
 }
 
+/// Do one round of a client's loop, `what`, and let go of what the system's own calls in it left to
+/// be let go of later (macOS), which nobody does for a program that runs its own loop: a closed
+/// window would be kept for good, with its last picture. So would its layer by what a thread
+/// without a loop of the system's changed on it, which is handed on here.
+pub fn round<T>(what: impl FnOnce() -> T) -> T {
+    #[cfg(target_os = "macos")]
+    {
+        objc2::rc::autoreleasepool(|_| {
+            let done = what();
+            objc2_quartz_core::CATransaction::flush();
+            done
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    what()
+}
+
+/// A window has opened (macOS): the client stands in the Dock.
+/// Asked on the program's first thread, and nothing on another.
+#[cfg(target_os = "macos")]
+pub fn window_opened() {
+    stand_in_dock(true);
+}
+
+/// Have the client stand in the Dock and among the open apps, or not (macOS): it does while it has
+/// a window. Asked on the program's first thread, and nothing on another.
+#[cfg(target_os = "macos")]
+pub fn stand_in_dock(stand: bool) {
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy as Policy};
+    let Some(first_thread) = objc2::MainThreadMarker::new() else {
+        return;
+    };
+    let policy = if stand {
+        Policy::Regular
+    } else {
+        Policy::Accessory
+    };
+    let app = NSApplication::sharedApplication(first_thread);
+    if app.activationPolicy() != policy {
+        app.setActivationPolicy(policy);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

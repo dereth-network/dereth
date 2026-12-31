@@ -654,6 +654,7 @@ fn a_playtest_stays_in_the_world_where_a_scripted_entry_logs_off_at_once() {
 
 mod backdrop_vista;
 mod bulk_patch;
+mod detached;
 mod found_as_drawn;
 mod interface_scale;
 mod land_sounds;

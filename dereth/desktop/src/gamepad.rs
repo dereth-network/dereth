@@ -6,10 +6,11 @@ use dereth_client_shell::gamepad::{HostGamepad, PadState};
 /// The desktop's pad: on Windows the pad library, opened the first time it is read; elsewhere
 /// nothing.
 #[derive(Default)]
-pub struct DesktopGamepad {
-    #[cfg(windows)]
-    pads: Option<Pads>,
-}
+pub struct DesktopGamepad;
+
+/// The process's one pad library: its threads run to the process's end however often it is opened.
+#[cfg(windows)]
+static PADS: std::sync::Mutex<Option<Pads>> = std::sync::Mutex::new(None);
 
 impl std::fmt::Debug for DesktopGamepad {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -28,7 +29,10 @@ struct Pads {
 impl HostGamepad for DesktopGamepad {
     #[cfg(windows)]
     fn poll(&mut self) -> Option<PadState> {
-        let pads = self.pads.get_or_insert_with(|| Pads {
+        let mut pads = PADS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let pads = pads.get_or_insert_with(|| Pads {
             gilrs: match gilrs::Gilrs::new() {
                 Ok(g) => Some(g),
                 Err(e) => {

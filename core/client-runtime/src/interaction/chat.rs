@@ -813,6 +813,20 @@ impl Interaction {
                     self.stats.chat_commands_refused += 1;
                 }
             },
+            H::Detach if dereth_client_contract::options::detach::offered() => {
+                self.pending_detach = true;
+            }
+            H::Detach => {
+                game.scroll.add_feedback_to_scroll(
+                    dereth_client_contract::options::detach::REFUSAL,
+                    dereth_client_model::chat::text_type::LOCAL_ERROR,
+                    true,
+                    self.chat.current_command_source,
+                    dereth_client_contract::feedback::Feedback::LOCAL,
+                );
+                self.stats.chat_command_lines += 1;
+                self.stats.chat_commands_refused += 1;
+            }
             H::PerfCapture => match dereth_client_model::cmd::report::parse_capture(args) {
                 Ok(seconds) => self
                     .pending_perf_captures

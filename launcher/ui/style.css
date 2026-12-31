@@ -886,3 +886,60 @@ h2.fold-head:hover { color: #fff; }
 .row.source-row .line { display: flex; align-items: baseline; gap: 12px; white-space: nowrap; min-width: 0; }
 .row.source-row .line .name { font-size: 18px; flex: none; }
 .row.source-row .line .addr { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* ----- accounts, and the characters playing on them ------------------------------------------------ */
+
+.vitals { display: inline-grid; gap: 3px; width: 92px; flex: none; }
+.vital { display: block; height: 5px; border-radius: 3px; background: rgba(0, 0, 0, 0.55); overflow: hidden; }
+.vital i { display: block; height: 100%; border-radius: 3px; transition: width 0.5s ease; }
+.vital.health i { background: #c8402f; }
+.vital.stamina i { background: #cf9a2e; }
+.vital.mana i { background: #3f78cf; }
+.sess-page { height: 100%; }
+.sess-two { display: grid; grid-template-columns: 350px minmax(0, 1fr); gap: 20px; flex: 1; min-height: 0; }
+.sess-roster { display: flex; flex-direction: column; gap: 10px; min-height: 0; border-right: 1px solid var(--line); padding-right: 14px; }
+.sess-roster .scroll { flex: 1; }
+.sess-roster .row { cursor: pointer; }
+.sess-roster .name.idle { color: var(--muted); }
+.sess-roster .vitals { width: 72px; }
+details.sess-fold > summary h2 { margin: 6px 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+details.sess-fold { margin-bottom: 8px; }
+/* The room around the box is clicked as the box. */
+.sess-pick { align-self: stretch; margin: 0 -8px 0 0; padding: 0 8px; }
+.sess-pick:has(input:disabled), .sess-pick input:disabled { cursor: default; }
+.sess-picks { display: flex; justify-content: space-between; }
+.sess-note { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: 16px; color: var(--muted); }
+.sess-window { padding: 0; border: 0; background: none; color: var(--gold-bright); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.sess-window:hover { color: #fff; }
+.sess-one { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.sess-one > .grow, .sess-head > .grow { flex: 1; min-width: 0; }
+.sess-head { display: flex; align-items: flex-start; gap: 12px; }
+.sess-head .name.big { font: 600 22px var(--display); color: var(--gold-bright); }
+.sess-head .name.big.account { font: 600 22px var(--body); }
+.sess-head .sub { font-size: 15px; color: var(--muted); margin-bottom: 6px; }
+.sess-head .btns { flex-wrap: nowrap; }
+.sess-nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 10px 0; }
+.sess-nums .vital { height: 9px; }
+.sess-chat {
+  flex: 1; min-height: 120px; overflow-y: auto; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--well);
+  font-size: 15px; line-height: 1.3; user-select: text; -webkit-user-select: text;
+}
+.sess-chat::-webkit-scrollbar { width: 8px; }
+.sess-chat::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 4px; }
+.sess-chat .k-other { color: #9ed48f; }
+.sess-chat .k-say { color: var(--text); }
+.sess-chat .k-tell { color: #f0dc6a; }
+.sess-chat .k-told { color: #c9a94f; }
+.sess-chat .k-fight { color: #ef8a7c; }
+.sess-chat .k-magic { color: #86b8f2; }
+.sess-line { display: flex; gap: 8px; margin-top: 8px; }
+.sess-line .field { flex: 1; min-width: 0; }
+.btns.end { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 8px; }
+
+/* ----- a question over the page --------------------------------------------------------------------- */
+
+dialog.asks { width: min(440px, 90vw); padding: 16px 22px 18px; background: var(--stone); color: var(--text); }
+dialog.asks::backdrop { background: rgba(6, 5, 9, 0.6); }
+dialog.asks h1 { margin: 0 0 8px; font: 600 19px var(--display); letter-spacing: 0.04em; color: var(--gold-bright); }
+dialog.asks .btns { margin-top: 16px; }

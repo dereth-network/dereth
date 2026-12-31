@@ -103,6 +103,7 @@ impl<S: Shell> App<S> {
             )
         }) {
             shell.clear_chat_history();
+            self.hud.latest_chat.clear();
         }
         // A Turbine callback is a synchronous notice to the CURRENT chat subscribers.
         // Preserve that generation through the deferred Hud delivery, not across a rebuild.

@@ -37,6 +37,7 @@ pub mod player_count;
 pub mod plugins;
 /// What the world's server publishes, read off the frame's thread.
 pub mod published;
+pub mod sessions;
 
 /// The Dereth client, as a product on the desktop host.
 #[derive(Debug, Clone, Copy, Default)]

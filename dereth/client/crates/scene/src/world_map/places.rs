@@ -56,7 +56,10 @@ pub fn dungeon_name(portal: &str) -> &str {
 /// - a portal the player used into a dungeon in another landblock, as that dungeon's entrance;
 /// - a house whose crystal the player used, with its owner, or for sale.
 #[must_use]
-pub fn learned(places: &[dereth_navigation::KnownPlace], named: &[Place]) -> Vec<Place> {
+pub fn learned(
+    places: &[impl std::borrow::Borrow<dereth_navigation::KnownPlace>],
+    named: &[Place],
+) -> Vec<Place> {
     use dereth_navigation::PlaceKind as Learned;
     // The data's places by the square of the map they stand in, a town's width across, so a
     // place indoors is looked for among those near it alone: a server may publish thousands.
@@ -82,6 +85,7 @@ pub fn learned(places: &[dereth_navigation::KnownPlace], named: &[Place]) -> Vec
     };
     let mut out = Vec::new();
     for p in places {
+        let p: &dereth_navigation::KnownPlace = p.borrow();
         let (ns, ew) = coords(&p.at);
         if !outdoors(&p.at) && !in_town(ns, ew) {
             continue;

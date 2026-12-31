@@ -17,6 +17,7 @@
 // ORDER-OK: the import; `PlaceStore::index` says why its order cannot reach an answer.
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use dereth_primitives::Position;
 
@@ -177,7 +178,8 @@ pub struct PlaceStore {
     /// so of a world that names its own. Otherwise they are what the world's content was read to
     /// name, which the maps do not show.
     pub own_names: bool,
-    places: Vec<KnownPlace>,
+    /// Shared with whoever else holds the same place, as a portal store's edges are.
+    places: Vec<Arc<KnownPlace>>,
     /// The spells that send to a fixed place, as the document read says them.
     sendings: Vec<Sending>,
     /// Each kind's places by the landblock they stand in, so a place is found among its
@@ -199,7 +201,7 @@ impl PlaceStore {
     }
 
     /// The store of `places`, in that order.
-    fn of(world: String, places: Vec<KnownPlace>, revision: u64) -> Self {
+    fn of(world: String, places: Vec<Arc<KnownPlace>>, revision: u64) -> Self {
         // ORDER-OK: see `PlaceStore::index`.
         let mut index: HashMap<(PlaceKind, u32), Vec<usize>> = HashMap::new();
         for (i, p) in places.iter().enumerate() {
@@ -240,7 +242,7 @@ impl PlaceStore {
 
     /// Every place, every source.
     #[must_use]
-    pub fn places(&self) -> &[KnownPlace] {
+    pub fn places(&self) -> &[Arc<KnownPlace>] {
         &self.places
     }
 
@@ -259,7 +261,8 @@ impl PlaceStore {
     /// The character saw `place` at `now`: kept, or the place already kept updated (its name,
     /// its owner, when it was last seen, and its source, now that it is seen). Whether
     /// anything a reader shows changed.
-    pub fn see(&mut self, place: KnownPlace) -> bool {
+    pub fn see(&mut self, place: impl Into<Arc<KnownPlace>>) -> bool {
+        let place = place.into();
         let Some(i) = self.find(&place) else {
             self.index
                 .entry((place.kind, block(&place.at)))
@@ -269,7 +272,11 @@ impl PlaceStore {
             self.revision += 1;
             return true;
         };
-        let p = &mut self.places[i];
+        if Arc::ptr_eq(&self.places[i], &place) {
+            return false;
+        }
+        let place = Arc::unwrap_or_clone(place);
+        let p = Arc::make_mut(&mut self.places[i]);
         let was_in = block(&p.at);
         let before = (p.name.clone(), p.owner.clone(), p.to, p.source, p.wcid);
         p.last_seen = p.last_seen.max(place.last_seen);
@@ -307,7 +314,7 @@ impl PlaceStore {
 
     /// Take in published or seeded places, each as [`Self::see`] takes it, but never over a
     /// place the character saw itself.
-    pub fn merge(&mut self, places: impl IntoIterator<Item = KnownPlace>) {
+    pub fn merge(&mut self, places: impl IntoIterator<Item = impl Into<Arc<KnownPlace>>>) {
         for p in places {
             self.see(p);
         }
@@ -433,7 +440,7 @@ impl PlaceStore {
                     let Some(kind) = PlaceKind::parse(f[1]) else {
                         continue;
                     };
-                    store.places.push(KnownPlace {
+                    store.places.push(Arc::new(KnownPlace {
                         kind,
                         source: EdgeSource::parse(f[2]).ok_or_else(|| bad("source"))?,
                         wcid: read_opt(f[3]).map_err(|()| bad("wcid"))?,
@@ -447,7 +454,7 @@ impl PlaceStore {
                         } else {
                             Some(read_position(f[9]).ok_or_else(|| bad("to"))?)
                         },
-                    });
+                    }));
                 }
                 Some("place") => return Err(bad("not a place line")),
                 // A later writer may add fields to a sending; those it has are read.

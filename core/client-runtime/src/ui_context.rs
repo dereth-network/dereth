@@ -681,6 +681,11 @@ impl<'a, S: Shell> UiContext<'a, S> {
             .unregister_all(dereth_client_model::range::RangeHandler::ExternalContainer);
     }
 
+    /// Save the options the player changed. See [`App::save_options`].
+    pub fn save_options(&self) -> bool {
+        self.app.save_options()
+    }
+
     /// Bring the preferences up into the UI's option store. See [`App::start_preferences`].
     pub fn start_preferences(&mut self) {
         self.app.start_preferences();
@@ -757,6 +762,17 @@ impl<'a, S: Shell> UiContext<'a, S> {
     }
 
     // ---- the window
+
+    /// Whether the window only shows the session.
+    #[must_use]
+    pub fn watching(&self) -> bool {
+        self.app.watching()
+    }
+
+    /// See [`App::set_watching`].
+    pub fn watch(&mut self, shell: &mut S, watching: bool) {
+        self.app.set_watching(shell, watching);
+    }
 
     /// A window lifecycle event (resize, focus, close). See [`App::handle_window_event`].
     pub fn window_event(

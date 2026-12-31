@@ -90,6 +90,29 @@ fn is_retail_install(key: &Path) -> bool {
     crate::locate::is_protected(key)
 }
 
+/// The container already walked for `key`, if the file still looks as it did then.
+fn walked(key: &Path, now: Stamp) -> Option<Arc<DatFile>> {
+    table()
+        .get(key)
+        .and_then(|e| (e.stamp == now).then(|| e.file.upgrade()).flatten())
+}
+
+/// The lock held while the file at `key` is walked.
+fn walking(key: &Path) -> Arc<Mutex<()>> {
+    static WALKING: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+    let mut locks = WALKING
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    locks.retain(|_, l| l.strong_count() > 0);
+    if let Some(lock) = locks.get(key).and_then(Weak::upgrade) {
+        return lock;
+    }
+    let lock = Arc::new(Mutex::new(()));
+    locks.insert(key.to_path_buf(), Arc::downgrade(&lock));
+    lock
+}
+
 /// The container at `path`, walked once per process for as long as the file does not move.
 ///
 /// # Errors
@@ -99,17 +122,19 @@ pub(crate) fn open(path: &Path) -> Result<Arc<DatFile>, DatError> {
     let key = key(path);
     let before = stamp(&key);
     if let Some(before) = before {
-        if let Some(hit) = table()
-            .get(&key)
-            .and_then(|e| (e.stamp == before).then(|| e.file.upgrade()).flatten())
-        {
+        if let Some(hit) = walked(&key, before) {
             return Ok(hit);
         }
     }
 
-    // Walked outside the lock: this is tens of milliseconds of disk, and a second directory must
-    // not queue behind it. Two openers racing on one path both walk it and the loser's container
-    // simply lives until its store is dropped.
+    // Walked outside the table's lock: this is tens of milliseconds of disk, and a second
+    // directory must not queue behind it. A second opener of the same path waits for the first's
+    // walk and takes it: its own would be another tens of megabytes for as long as its store lives.
+    let walking = walking(&key);
+    let _walking = walking.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(hit) = before.and_then(|b| walked(&key, b)) {
+        return Ok(hit);
+    }
     let file = Arc::new(DatFile::open(path)?);
 
     // Only a file that did not move across its own walk goes in the table.
@@ -159,4 +184,36 @@ pub(crate) fn replace(path: &Path, file: &Arc<DatFile>) {
 /// [`open`]'s stamp check.
 pub(crate) fn forget(path: &Path) {
     drop(table().remove(&key(path)));
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (tooling: one walk of a file, however many open it)
+    use super::*;
+
+    #[test]
+    fn openers_at_the_same_moment_take_one_walk() {
+        let dir = crate::testing::ScratchDir::new("one-walk").unwrap();
+        let path = dir.path().join("cell.dat");
+        let records: Vec<(u32, Vec<u8>)> = (0..2_000).map(|k| (0x0100_0000 + k, vec![7])).collect();
+        std::fs::write(
+            &path,
+            crate::testing::classic_container(0x100, 1593, &records),
+        )
+        .unwrap();
+        let start = std::sync::Barrier::new(8);
+        let opened: Vec<Arc<DatFile>> = std::thread::scope(|scope| {
+            let openers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        open(&path).unwrap()
+                    })
+                })
+                .collect();
+            openers.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        assert_eq!(opened[0].len(), records.len());
+        assert!(opened.iter().all(|f| Arc::ptr_eq(f, &opened[0])));
+    }
 }

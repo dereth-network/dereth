@@ -37,6 +37,12 @@ pub trait Host: 'static {
     /// [`StartupError::Device`] when the window cannot be made.
     fn open_platform(cfg: &Config, events: WindowEvents) -> Result<OpenedPlatform, StartupError>;
 
+    /// Close a window of [`Self::open_platform`]'s in a run that goes on, so that it can open
+    /// another later.
+    fn close_window(window: Box<dyn super::window::WindowHost>) {
+        drop(window);
+    }
+
     /// The shift from UTC the host's `localtime` would apply to `unix_secs`, in seconds, for
     /// every local date the client draws.
     fn local_utc_offset_secs(unix_secs: i64) -> i32;

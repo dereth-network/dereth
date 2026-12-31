@@ -41,6 +41,16 @@ pub(crate) struct PluginSurface {
     trail_art: Option<f32>,
 }
 
+impl PluginSurface {
+    /// The presentation is another one, `present`: everything drawn is uploaded to it again.
+    pub(crate) fn forget_uploads(&mut self, present: &mut dyn crate::present::ClientPresentation) {
+        self.layer.forget_uploads(present);
+        self.trail_uploaded = false;
+        self.trail_art = None;
+        self.path_pictures.clear();
+    }
+}
+
 /// One window event, offered to the plugins' layer before the modern or the classic interface
 /// sees it: whether the layer keeps it. A press is the layer's where it lands on one of the
 /// layer's surfaces and nothing of the interface's stands over it there (the classic interface's

@@ -421,6 +421,7 @@ impl<S: Shell> App<S> {
                 UiRequest::EndCharacterSession { .. } => self.log_off_character(),
                 UiRequest::DeviceDone => self.pump.done(),
                 UiRequest::Quit => self.quit_game(),
+                UiRequest::Detach => self.interaction.ask_detach(),
                 UiRequest::SaveKeyMap => {
                     let outcome = shell.save_bindings();
                     tracing::debug!("key bindings saved: {outcome:?}");

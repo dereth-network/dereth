@@ -438,14 +438,16 @@ async fn prepare_window(
 ) -> Result<Prepared, String> {
     let (desc, compiler) = compiler::native_instance();
     let instance = wgpu::Instance::new(desc);
-    // SAFETY: the handles are the live window's, and the window outlives the device: the client
-    // drops its presentation before the window it was made from.
-    let surface = unsafe {
-        instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
-            raw_display_handle: Some(window.display),
-            raw_window_handle: window.window,
-        })
-    }
+    let surface = crate::device::make_surface(window, |window| {
+        // SAFETY: the handles are the live window's, and the window outlives the device: the client
+        // drops its presentation before the window it was made from.
+        unsafe {
+            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+                raw_display_handle: Some(window.display),
+                raw_window_handle: window.window,
+            })
+        }
+    })
     .map_err(|e| format!("no surface: {e}"))?;
     let (adapter, device, queue) =
         device_for(&instance, &on_screen_requests(Some(&surface))).await?;

@@ -34,6 +34,10 @@ impl<P: Product> Host for Desktop<P> {
         crate::launch::open_platform::<P>(cfg, events)
     }
 
+    fn close_window(window: Box<dyn dereth_client_shell::platform::window::WindowHost>) {
+        crate::platform::window::close_window(window);
+    }
+
     fn local_utc_offset_secs(unix_secs: i64) -> i32 {
         crate::platform::local_utc_offset_secs(unix_secs)
     }
@@ -92,7 +96,7 @@ impl<P: Product> Host for Desktop<P> {
     }
 
     fn gamepad() -> Box<dyn dereth_client_shell::gamepad::HostGamepad> {
-        Box::new(crate::gamepad::DesktopGamepad::default())
+        Box::new(crate::gamepad::DesktopGamepad)
     }
 
     fn movie_bytes(path: &std::path::Path) -> Option<Vec<u8>> {

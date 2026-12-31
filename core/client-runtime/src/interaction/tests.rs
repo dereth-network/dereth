@@ -599,6 +599,31 @@ fn typed_weather_is_answered_by_this_client_and_nothing_reaches_the_server() {
     assert_eq!(inter.stats.chat_commands_refused, 2);
 }
 
+/// Behaviour: options.detach.only-a-game-that-can-be-found-again-offers-it
+#[test]
+fn typed_detach_is_carried_out_where_the_game_can_be_found_again_and_refused_elsewhere() {
+    use dereth_client_contract::options::detach;
+    let mut game = dereth_client_model::World::new();
+    let mut inter = Interaction::new();
+    for can in [false, true] {
+        detach::offer(can);
+        inter.queue(
+            Vec::new(),
+            vec![UiRequest::ChatLine {
+                window: 1,
+                text: "/detach".into(),
+            }],
+        );
+        inter.run_ui_requests(&mut game, false, ServerTime(1.0));
+        assert_eq!(inter.take_pending_requests(), Vec::<Request>::new());
+        assert_eq!(inter.take_detach_request(), can);
+        let lines = game.scroll.drain();
+        let refused = lines.iter().any(|l| l.body.contains(detach::REFUSAL));
+        assert_eq!(refused, !can, "{lines:?}");
+    }
+    assert_eq!(inter.stats.chat_commands_refused, 1);
+}
+
 /// Behaviour: chat.commands.report-and-perfcapture-are-answered-by-this-client-and-never-sent
 #[test]
 fn typed_report_and_perfcapture_are_answered_by_this_client_and_nothing_reaches_the_server() {

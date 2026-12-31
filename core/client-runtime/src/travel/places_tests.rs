@@ -142,6 +142,7 @@ fn named<'a>(t: &'a Travel, kind: PlaceKind, name: &str) -> Vec<&'a KnownPlace> 
         .places()
         .iter()
         .filter(|p| p.kind == kind && p.name == name)
+        .map(|p| &**p)
         .collect()
 }
 
@@ -202,7 +203,7 @@ fn a_recorded_session_teaches_its_lifestones_portals_vendors_people_and_where_it
     let text = std::fs::read_to_string(dir.join("navigation-places-Recorded_127_0_0_1_9000.tsv"))
         .expect("the world's places are written");
     let back = PlaceStore::from_text(&text).expect("they read back");
-    let key = |p: &KnownPlace| (p.kind, p.name.clone(), p.at.cell, p.wcid);
+    let key = |p: &std::sync::Arc<KnownPlace>| (p.kind, p.name.clone(), p.at.cell, p.wcid);
     assert_eq!(
         back.places().iter().map(key).collect::<Vec<_>>(),
         t.places().places().iter().map(key).collect::<Vec<_>>()
@@ -646,4 +647,34 @@ fn a_portal_walked_into_is_learned_where_it_lands_and_a_no_recall_one_leaves_por
     );
     assert_eq!(landed(&t, "Holtburg Portal"), None);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two clients in one process that are sent the same list hold its places once, and what one of
+/// them learns of a place is its own.
+///
+/// Behaviour: none (tooling: what several sessions in one program hold in common)
+#[test]
+fn two_clients_hold_a_published_place_once_and_learn_of_it_apart() {
+    let text = "dereth-places-store\t1\nworld\tShared\n\
+place\tlifestone\tpublished\t509\tLife Stone\t0xA9B40011 10.000 10.000 0.000\t0\t0\t-\t-\n\
+place\tportal\tpublished\t2068\tDrudge Hideout\t0xA9B30002 5.400 29.500 94.000\t0\t0\t-\t-\n";
+    let client = || {
+        let mut t = Travel::new(StoreFiles::default());
+        t.note_world("Shared@10.0.0.1:9000");
+        assert_eq!(t.take_published(text), Ok(2));
+        t
+    };
+    let (mut one, other) = (client(), client());
+    let same = |a: &Travel, b: &Travel, i: usize| {
+        std::sync::Arc::ptr_eq(&a.places().places()[i], &b.places().places()[i])
+    };
+    assert!(same(&one, &other, 0) && same(&one, &other, 1));
+
+    let mut seen = KnownPlace::clone(&one.places().places()[0]);
+    seen.source = EdgeSource::Learned;
+    seen.name = "Holtburg's stone".into();
+    assert!(std::sync::Arc::make_mut(&mut one.places.store).see(seen));
+    assert_eq!(one.places().places()[0].name, "Holtburg's stone");
+    assert_eq!(other.places().places()[0].name, "Life Stone");
+    assert!(same(&one, &other, 1), "the rest is still held once");
 }

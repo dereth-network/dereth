@@ -37,6 +37,7 @@ impl<S: Shell> App<S> {
         self.perf_capture_use_time(interval);
         self.events.drain_frame();
         self.keep_map_places();
+        self.keep_title();
         // `--capture-at` and `--set-at`: a picture of the frame just drawn, then the settings for
         // the one about to be.
         self.scripted_use_time();
@@ -257,6 +258,7 @@ impl<S: Shell> App<S> {
             self.deliver_object_notices();
         }
         self.sync_objects();
+        self.resume_carried_world();
         // The teleport's second half. Run the smart-box teleport arm at its own frame step and
         // **after** the UI animation ran inside step 7; see
         // `crate::teleport::Teleport::step_world_view` for why that order is load-bearing. It
@@ -742,8 +744,8 @@ impl<S: Shell> App<S> {
     /// one.
     fn pacing(&self) -> (bool, bool) {
         (
-            self.pump.state.is_active_app && !self.window_has_no_extent,
-            self.window_has_no_extent || self.present.window_hidden(),
+            self.pump.state.is_active_app && !self.window_has_no_extent && !self.detached,
+            self.window_has_no_extent || self.detached || self.present.window_hidden(),
         )
     }
 
@@ -752,6 +754,13 @@ impl<S: Shell> App<S> {
     /// the frame hook wants one and the pacer waits between frames.
     fn frame_spacings(&self) -> (u64, Option<u64>) {
         let (active, hidden) = self.pacing();
+        if self.detached {
+            // Nothing is drawn, and the world steps no more often than this.
+            return (
+                dereth_client_contract::options::frame_rate::PLUGIN_TICK_SPACING_US,
+                None,
+            );
+        }
         let ticking =
             self.pacer.waits() && self.frame_hook.as_ref().is_some_and(|h| h.wants_ticks());
         (

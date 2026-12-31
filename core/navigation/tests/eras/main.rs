@@ -551,7 +551,7 @@ fn tusker_abode_is_reached_through_the_facility_hub_and_by_its_gem_never_used() 
     let p = package(EraId::Eor);
     let realms = Realms::of(EraId::Eor);
     let realm = |at: &Position| realms.realm(at);
-    let inside = |e: &&dereth_navigation::PortalEdge| {
+    let inside = |e: &&std::sync::Arc<dereth_navigation::PortalEdge>| {
         e.name == "Tusker Abode" && e.to.is_some_and(|t| t.cell.0 >> 16 == 0x5C45)
     };
     let goal = p

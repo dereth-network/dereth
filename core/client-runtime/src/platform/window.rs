@@ -64,6 +64,9 @@ pub trait WindowHost {
     /// Ask the window system to minimize this window.
     fn minimize(&self) {}
 
+    /// Ask the window system to show this window in front of the others.
+    fn bring_to_front(&self) {}
+
     /// The native window's identity, which the host's cursor images find the window by; `None`
     /// without a window.
     fn raw_handle(&self) -> Option<isize> {

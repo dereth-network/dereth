@@ -188,12 +188,15 @@ pub const CHAT_OPTIONS_SLIDER_CHILD: ElementId = ElementId(0x1000_021C);
 pub use dereth_client_contract::options::SHELL_EXECUTE_ERROR_TITLE;
 
 /// The meaning of a Game / Support control. Keyboard and support actions are delivered by
-/// the button's input action; the page answers the remaining actions itself. Help stays hidden.
+/// the button's input action; the page answers the remaining actions itself. Help's button is the
+/// Detach one.
 #[must_use]
 pub fn gameplay_option_action(element: ElementId) -> Option<Act> {
     Some(match element.0 {
         0x1000_0203 => Act::ExitToCharacterSelection,
         0x1000_0617 => Act::ExitGame,
+        // Retail's In-Game Help, which no help ships for.
+        0x1000_0205 => Act::Detach,
         0x1000_0204 => Act::ConfigureKeyboard,
         0x1000_05CC => Act::MouseTurningSettings,
         0x1000_0206 => Act::UrgentAssistance,
@@ -379,6 +382,7 @@ mod tests {
         for (id, action) in [
             (0x1000_0203, Act::ExitToCharacterSelection),
             (0x1000_0617, Act::ExitGame),
+            (0x1000_0205, Act::Detach),
             (0x1000_0204, Act::ConfigureKeyboard),
             (0x1000_05CC, Act::MouseTurningSettings),
             (0x1000_0206, Act::UrgentAssistance),
@@ -386,7 +390,6 @@ mod tests {
         ] {
             assert_eq!(gameplay_option_action(ElementId(id)), Some(action));
         }
-        assert_eq!(gameplay_option_action(ElementId(0x1000_0205)), None);
         assert_eq!(gameplay_option_action(ElementId(0xDEAD)), None);
     }
 

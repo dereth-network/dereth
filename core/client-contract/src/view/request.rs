@@ -558,6 +558,8 @@ pub enum UiRequest {
     /// between. Without the character session's end the account stays logged in on the server
     /// until its own timeout.
     Quit,
+    /// Close the window and leave the character in the world, for a window to be opened on it again.
+    Detach,
     /// A player-session operation the character-management screen asks for (log on, delete,
     /// restore). The screen has no session; the UI shell's request drain routes it to the host's
     /// character-action queue, in emission order.

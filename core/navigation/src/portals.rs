@@ -22,6 +22,7 @@
 //! [`PortalStore::to_text`].
 
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use dereth_primitives::{CellId, Frame, Position, Quat, Vec3};
 use dereth_world_places::requirement;
@@ -414,7 +415,9 @@ pub enum StoreError {
 pub struct PortalStore {
     /// The world this knowledge is about: the server's own identity, never mixed with another's.
     pub world: String,
-    portals: Vec<PortalEdge>,
+    /// Shared with whoever else holds the same edge: thousands may be published, and several
+    /// characters may play in one program.
+    portals: Vec<Arc<PortalEdge>>,
     recalls: Vec<RecallEdge>,
     /// The portals that refused one character, with the server's reason.
     refused: Vec<CharacterRefusal>,
@@ -514,7 +517,7 @@ struct Squares {
 }
 
 impl Squares {
-    fn of(portals: &[PortalEdge]) -> Self {
+    fn of(portals: &[Arc<PortalEdge>]) -> Self {
         let mut squares = Self {
             edges: Default::default(),
         };
@@ -580,7 +583,7 @@ impl PortalStore {
 
     /// Every portal edge, every source, retired ones included.
     #[must_use]
-    pub fn portals(&self) -> &[PortalEdge] {
+    pub fn portals(&self) -> &[Arc<PortalEdge>] {
         &self.portals
     }
 
@@ -627,6 +630,7 @@ impl PortalStore {
         self.portals
             .iter_mut()
             .find(|e| e.source == source && e.same_portal(wcid, at))
+            .map(Arc::make_mut)
     }
 
     /// The character sees `portal`: what it sees of its body is known of every edge for it.
@@ -634,7 +638,7 @@ impl PortalStore {
         let Some(shape) = portal.shape else { return };
         for e in &mut self.portals {
             if e.shape != Some(shape) && e.same_portal(portal.wcid, &portal.position) {
-                e.shape = Some(shape);
+                Arc::make_mut(e).shape = Some(shape);
                 self.revision += 1;
             }
         }
@@ -657,7 +661,7 @@ impl PortalStore {
             e.shape = portal.shape.or(e.shape);
             return;
         }
-        self.portals.push(PortalEdge {
+        self.portals.push(Arc::new(PortalEdge {
             source: EdgeSource::Learned,
             wcid: portal.wcid,
             name: portal.name.clone(),
@@ -670,7 +674,7 @@ impl PortalStore {
             retired: None,
             requires: Vec::new(),
             shape: portal.shape,
-        });
+        }));
     }
 
     /// `character` used `portal` at `now` and the server refused it, saying why (`reason`): the
@@ -734,6 +738,7 @@ impl PortalStore {
         let mut learned = false;
         for e in &mut self.portals {
             if e.same_portal(portal.wcid, &portal.position) {
+                let e = Arc::make_mut(e);
                 e.failures += 1;
                 e.retired = Some(reason.to_owned());
                 e.verified = now;
@@ -744,7 +749,7 @@ impl PortalStore {
         // The refusal is the character's own knowledge, kept even where only a hint or the
         // server's table spoke of the portal before.
         if !learned {
-            self.portals.push(PortalEdge {
+            self.portals.push(Arc::new(PortalEdge {
                 source: EdgeSource::Learned,
                 wcid: portal.wcid,
                 name: portal.name.clone(),
@@ -757,16 +762,17 @@ impl PortalStore {
                 retired: Some(reason.to_owned()),
                 requires: Vec::new(),
                 shape: portal.shape,
-            });
+            }));
         }
     }
 
     /// Take in published or seeded edges. An edge replaces one of the same source for the same
     /// portal; it never replaces a more trusted one, which stays beside it and wins at routing.
-    pub fn merge(&mut self, edges: impl IntoIterator<Item = PortalEdge>) {
+    pub fn merge(&mut self, edges: impl IntoIterator<Item = impl Into<Arc<PortalEdge>>>) {
         self.revision += 1;
         let mut squares = Squares::of(&self.portals);
         for e in edges {
+            let e = e.into();
             let same = squares.near(&e.from).into_iter().find(|&i| {
                 let old = &self.portals[i];
                 old.source == e.source && old.same_portal(e.wcid, &e.from)
@@ -789,9 +795,9 @@ impl PortalStore {
         let mut changed = false;
         for e in &other.portals {
             match self.find_mut(e.source, e.wcid, &e.from) {
-                Some(o) if e.verified > o.verified => *o = e.clone(),
+                Some(o) if e.verified > o.verified => *o = PortalEdge::clone(e),
                 Some(_) => continue,
-                None => self.portals.push(e.clone()),
+                None => self.portals.push(Arc::clone(e)),
             }
             changed = true;
         }
@@ -855,7 +861,7 @@ impl PortalStore {
             let same: Vec<&PortalEdge> = squares
                 .near(&e.from)
                 .into_iter()
-                .map(|i| &self.portals[i])
+                .map(|i| &*self.portals[i])
                 .filter(|o| o.same_portal(e.wcid, &e.from))
                 .collect();
             if same.iter().any(|o| o.retired.is_some()) {
@@ -868,7 +874,7 @@ impl PortalStore {
             else {
                 continue;
             };
-            if !std::ptr::eq(*best, e) || !admits(best) {
+            if !std::ptr::eq(*best, &raw const **e) || !admits(best) {
                 continue;
             }
             out.push(e);
@@ -1037,7 +1043,7 @@ impl PortalStore {
                             Some(s) => Some(PortalShape::read(s).ok_or_else(|| bad("shape"))?),
                         },
                     };
-                    store.portals.push(e);
+                    store.portals.push(Arc::new(e));
                 }
                 Some("recall") if f.len() == 6 => {
                     store.recalls.push(RecallEdge {
@@ -1170,7 +1176,7 @@ mod tests {
         for e in edges {
             match searched.find_mut(e.source, e.wcid, &e.from) {
                 Some(old) => *old = e,
-                None => searched.portals.push(e),
+                None => searched.portals.push(Arc::new(e)),
             }
         }
         assert!(searched.portals.len() < 1_400, "some are the same portal");
@@ -1325,7 +1331,7 @@ mod tests {
                 .filter(|e| e.source == EdgeSource::Hint)
                 .map(|e| PortalEdge {
                     retired: None,
-                    ..e.clone()
+                    ..PortalEdge::clone(e)
                 }),
         );
         assert!(kept.routable(None).is_empty());

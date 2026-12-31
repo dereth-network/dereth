@@ -153,6 +153,11 @@ impl Textures {
         self.bytes
     }
 
+    /// Count every texture as changed, for a presentation that has none of them.
+    pub fn offer_again(&mut self) {
+        self.changed = self.by_id.keys().copied().collect();
+    }
+
     /// What changed since the last call, for the presentation to upload and release: the ids
     /// made or changed (each as it is now) and the ids released.
     pub fn take_changes(&mut self) -> (Vec<(u32, &Texture)>, Vec<u32>) {

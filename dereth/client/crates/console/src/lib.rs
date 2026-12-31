@@ -39,11 +39,40 @@ mod desktop_queries;
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
+mod front;
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
 mod window_class;
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod thread_windows;
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod memory;
+
+/// How much of the program's heaps is in use, and how much they hold, in bytes; nothing off
+/// Windows.
+#[must_use]
+pub fn heap_use() -> (usize, usize) {
+    #[cfg(windows)]
+    {
+        memory::heap_use()
+    }
+    #[cfg(not(windows))]
+    {
+        (0, 0)
+    }
+}
+
+/// Have the program's heaps hand back to the system what they hold unused. Off Windows nothing is
+/// done.
+pub fn give_back_unused_memory() {
+    #[cfg(windows)]
+    memory::give_back_unused_memory();
+}
 
 /// The system's caret interval in milliseconds; 530 on hosts without the native query.
 #[must_use]
@@ -55,6 +84,20 @@ pub fn caret_blink_millis() -> u32 {
     #[cfg(not(windows))]
     {
         530
+    }
+}
+
+/// Let the process `process` bring a window of its own to the front, which Windows allows only a
+/// process the one in front has started or let; `false` when this one may not let it either.
+pub fn allow_front(process: u32) -> bool {
+    #[cfg(windows)]
+    {
+        front::allow_front(process)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = process;
+        true
     }
 }
 

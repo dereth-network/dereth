@@ -13,8 +13,8 @@
 //! and its floating chat windows; Horizon's status bars' colors and numbers. A row for something
 //! the world's era does not have is left out ([`Needs`]).
 //! So is a row for something only some hosts do, where the host does not ([`Row::hosted`]): the
-//! render scale, which only the browser offers, and the switch to a character's own settings, which
-//! is there while a character is in.
+//! render scale, which only the browser offers, the switch to a character's own settings, which is
+//! there while a character is in, and Detach, which a game nobody could find again leaves out.
 
 use crate::options::{config::PrefValueConst, interface::Interface};
 use crate::view::PlayerOption;
@@ -193,6 +193,8 @@ pub enum Act {
     ExitToCharacterSelection,
     /// Quits the client.
     ExitGame,
+    /// Closes the window and leaves the character playing.
+    Detach,
     /// The key bindings page.
     ConfigureKeyboard,
     /// The mouse-turning preset: six Client Options rows and the wheel on the camera zoom.
@@ -292,10 +294,14 @@ impl Row {
     }
 
     /// Whether this host offers the row: every row but a [`Row::hosted`] one, which a host offers
-    /// by registering its preference.
+    /// by registering its preference, or by saying so for the one button ([`super::detach`]).
     #[must_use]
     pub fn offered(&self) -> bool {
-        !self.hosted || self.preference().is_some_and(super::store::is_registered)
+        !self.hosted
+            || match self.value {
+                Value::Action(Act::Detach) => super::detach::offered(),
+                _ => self.preference().is_some_and(super::store::is_registered),
+            }
     }
 
     /// The profile preference the row edits, if it edits one (a sound row's on/off one).
@@ -424,6 +430,7 @@ const GAME_SUPPORT: [Heading; 1] = [Heading {
             ..button("Exit to Character Selection", Act::ExitToCharacterSelection)
         },
         button("Exit Game", Act::ExitGame),
+        hosted(button(super::detach::CAPTION, Act::Detach)),
         button("Configure Keyboard", Act::ConfigureKeyboard),
         only(
             Shown::Only(Interface::Modern),

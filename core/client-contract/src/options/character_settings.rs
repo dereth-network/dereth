@@ -106,18 +106,21 @@ fn settings() -> impl Iterator<Item = &'static str> {
         .flatten()
 }
 
+/// What `ini` has for `key` in `section`.
+fn words(ini: &UserPreferences, section: &str, key: &str) -> Option<String> {
+    let key = UserPreferences::key(section, key);
+    ini.entries
+        .iter()
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case(&key))
+        .map(|(_, v)| v.trim().to_owned())
+}
+
 /// The character `name` of `world` is in: its switch joins the page, and its own settings come into
 /// force if `ini`, the profile as it is now, has the switch on.
 pub fn enter(world: &str, name: &str, ini: Option<&UserPreferences>) {
     leave();
     let section = section(world, name);
-    let read = |key: &str| {
-        let key = UserPreferences::key(&section, key);
-        ini?.entries
-            .iter()
-            .find(|(k, _)| k.trim().eq_ignore_ascii_case(&key))
-            .map(|(_, v)| v.trim().to_owned())
-    };
+    let read = |key: &str| words(ini?, &section, key);
     let own = settings()
         .filter_map(covered)
         .filter_map(|n| Some((n, store::parse(n, &read(n)?)?)))
@@ -149,6 +152,32 @@ pub fn leave() {
         CHANGES.set(CHANGES.get().wrapping_add(1));
     }
     store::unregister_preference(USE_CHARACTER_SETTINGS);
+}
+
+/// Run `f` with the settings of the character that is in put away, and bring them back into force
+/// after it, those not saved yet included. For what reads the shared settings into the store
+/// again, or starts the store over, while a character is in. Nothing moves for whoever follows
+/// the settings ([`take_moved`]): the same ones are in force after it as before.
+pub fn put_away_for<T>(f: impl FnOnce() -> T) -> T {
+    let moved = MOVED.take();
+    let on = CHARACTER.with_borrow(|c| c.as_ref().is_some_and(|c| c.on));
+    turn(false);
+    let away = CHARACTER.take();
+    store::unregister_preference(USE_CHARACTER_SETTINGS);
+    let done = f();
+    if let Some(away) = away {
+        CHARACTER.set(Some(away));
+        store::register_preference(
+            USE_CHARACTER_SETTINGS,
+            PrefValue::Bool(false),
+            store::DataType::Bool,
+        );
+        if on {
+            turn(true);
+        }
+    }
+    MOVED.set(moved);
+    done
 }
 
 /// The store starts over with nothing registered: so does this.
@@ -245,6 +274,12 @@ pub fn save_into(ini: &mut UserPreferences) {
             .filter(|n| store::is_registered(n))
         {
             match own.iter().find(|(n, _)| *n == name) {
+                // Words that say the same stay: a resolution this screen does not offer has none
+                // of its own.
+                Some((_, v))
+                    if words(ini, &c.section, name)
+                        .and_then(|w| store::parse(name, &w))
+                        .is_some_and(|held| held == *v) => {}
                 Some((_, v)) => {
                     ini.write_profile_string(&c.section, name, &convert_to_string(name, v));
                 }
@@ -419,6 +454,46 @@ mod tests {
             "[Character/Frostfell/Asha]\nUseCharacterSettings=False\nSound.SoundVolume=0.10\n"
         ));
         assert_eq!(file.get("Sound.SoundVolume"), Some("0.60"));
+        clear();
+    }
+
+    /// While a character is in, the shared settings can be read again and the store started over,
+    /// as when a window opens on a session that had none: the character's own are in force after
+    /// it, one not saved yet too, and what was read is everyone's.
+    ///
+    /// Behaviour: options.client-page.a-character-has-settings-of-its-own
+    #[test]
+    fn a_character_keeps_its_settings_when_the_store_starts_over_under_it() {
+        let file = parsed(PROFILE);
+        started(&file);
+        enter("Frostfell", "Asha", Some(&file));
+        turn_to(true);
+        assert!(set_value(SOUND_VOLUME, PrefValue::Float(0.3)));
+        put_away_for(|| {
+            assert_eq!(volume(), Some(PrefValue::Float(0.9)));
+            assert!(!is_registered(USE_CHARACTER_SETTINGS));
+            started(&parsed("[Sound]\nSoundVolume=0.70\n"));
+        });
+        assert!(is_in("Frostfell", "Asha"));
+        assert_eq!(volume(), Some(PrefValue::Float(0.3)));
+        assert_eq!(shared(SOUND_VOLUME), Some(PrefValue::Float(0.7)));
+        assert!(take_moved().is_empty(), "the same are in force as before");
+        turn_to(false);
+        assert_eq!(volume(), Some(PrefValue::Float(0.7)));
+        turn_to(true);
+        // A resolution this screen does not offer keeps its words.
+        let mut wide = parsed(
+            "[Character/Frostfell/Asha]\nUseCharacterSettings=True\nDisplay.Resolution=3441x1441\n",
+        );
+        enter("Frostfell", "Asha", Some(&wide));
+        save_into(&mut wide);
+        assert!(wide.to_text().contains("\nDisplay.Resolution=3441x1441\n"));
+
+        // Nobody in, nothing to bring back.
+        leave();
+        put_away_for(|| ());
+        assert!(!anyone_in());
+        assert!(!is_registered(USE_CHARACTER_SETTINGS));
         clear();
     }
 

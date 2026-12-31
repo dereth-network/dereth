@@ -1480,6 +1480,7 @@ impl ObjectStream {
     /// of them. Each takes up what it was doing, unless a newer movement is waiting.
     pub fn create_again(&mut self) {
         self.created = self.presences.keys().copied().collect();
+        self.redressed.clear();
         for p in self.presences.values_mut() {
             if p.pending_movement.is_none() {
                 p.pending_movement = p.applied_movement.take();

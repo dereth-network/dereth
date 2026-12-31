@@ -134,27 +134,9 @@ impl<S: Shell> App<S> {
                 // which is every test that does not ask for a profile. The client's own skip.
                 Outcome::Nothing
             } else {
-                let mut n = 0;
-                let saved = crate::platform::files::update(&path, |now| {
-                    let mut ini = profile(now);
-                    n = dereth_client_contract::options::store::save_into(&mut ini);
-                    self.save_window_size(&mut ini);
-                    // The interface the player chose in game on the world the launcher named is that
-                    // world's from now on.
-                    if let Some(world) = &self.interface_world {
-                        world.keep(&mut ini);
-                    }
-                    Ok(ini.to_text())
-                });
-                match saved {
-                    Ok(()) => {
-                        tracing::info!("saved {n} preferences to {}", path.display());
-                        Outcome::Ran
-                    }
-                    Err(e) => {
-                        tracing::warn!("saving user preferences failed: {e}");
-                        Outcome::Nothing
-                    }
+                match self.write_profile(|ini| self.save_window_size(ini)) {
+                    true => Outcome::Ran,
+                    false => Outcome::Nothing,
                 }
             }
         });
@@ -211,6 +193,40 @@ impl<S: Shell> App<S> {
             let (section, name) = key.split_once('.').unwrap_or(("Display", key));
             ini.write_profile_string(section, name, &format!("{w}x{h}"));
         }
+    }
+}
+
+impl<S: Shell> App<S> {
+    /// Save what the player changed of the options, the character's own among them, for the
+    /// interface to read again as it comes back. False where no file has them now.
+    pub fn save_options(&self) -> bool {
+        !self.cfg.preferences_file.as_os_str().is_empty() && self.write_profile(|_| {})
+    }
+
+    /// Write what changed of the options into the profile, and what `more` adds; false when it
+    /// can't be written.
+    fn write_profile(
+        &self,
+        more: impl Fn(&mut dereth_client_contract::persist::preferences::UserPreferences),
+    ) -> bool {
+        let path = &self.cfg.preferences_file;
+        let mut n = 0;
+        let saved = crate::platform::files::update(path, |now| {
+            let mut ini = profile(now);
+            n = dereth_client_contract::options::store::save_into(&mut ini);
+            more(&mut ini);
+            // The interface the player chose in game on the world the launcher named is that
+            // world's from now on.
+            if let Some(world) = &self.interface_world {
+                world.keep(&mut ini);
+            }
+            Ok(ini.to_text())
+        });
+        match &saved {
+            Ok(()) => tracing::info!("saved {n} preferences to {}", path.display()),
+            Err(e) => tracing::warn!("saving user preferences failed: {e}"),
+        }
+        saved.is_ok()
     }
 }
 

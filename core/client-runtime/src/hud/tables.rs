@@ -49,7 +49,7 @@ impl Hud {
                 .read(SPELL_TABLE)
                 .map_err(|e| e.to_string())
                 .and_then(|b| {
-                    SpellTable::decode_payload_in(store.era_of(SPELL_TABLE), SPELL_TABLE, &b)
+                    dereth_assets::shared::decoded(store.era_of(SPELL_TABLE), SPELL_TABLE, &b)
                         .map_err(|e| e.to_string())
                 }) {
                 Ok(t) => self.spell_table = Some(t),
@@ -290,7 +290,7 @@ impl Hud {
         // `cast_spell` takes its "no table" arm and every cast is a silent no-op.
         if world.magic.spell_table.is_none() {
             if let Some(t) = self.spell_table.as_ref() {
-                world.magic.spell_table = Some(std::sync::Arc::new(t.clone()));
+                world.magic.spell_table = Some(std::sync::Arc::clone(t));
             }
         }
         if world.magic.spell_beneficial.is_empty() {

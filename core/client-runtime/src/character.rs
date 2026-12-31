@@ -1820,6 +1820,33 @@ impl Character {
         self.reset_viewer();
     }
 
+    /// Go on as `was`, this body in a world that has been let go: its motion and its speed, the
+    /// keys held and the camera.
+    pub fn resume(&mut self, was: Self, now: LocalTime) {
+        if self.setup_id != was.setup_id || self.object_id != was.object_id {
+            return;
+        }
+        self.driver.swap(&was.driver);
+        self.motion_table_id = was.motion_table_id;
+        let moving = was
+            .world
+            .get(was.handle)
+            .map(|o| (o.velocity_vector, o.omega_vector, o.state));
+        if let (Some((velocity, omega, state)), Some(o)) = (moving, self.world.get_mut(self.handle))
+        {
+            o.state = state;
+            o.set_velocity(velocity, now.0);
+            o.set_omega(omega);
+        }
+        self.camera = was.camera;
+        self.input = was.input;
+        self.applied = was.applied;
+        self.drawn_between_ticks = was.drawn_between_ticks;
+        self.held_run_rate = was.held_run_rate;
+        self.held_jump_skill = was.held_jump_skill;
+        self.refresh_env();
+    }
+
     /// The positioning half of [`Self::teleport`], without the viewer reset: what the server
     /// putting the player back (the force-position blip) does when the distance is within the
     /// body's autonomy blip distance.

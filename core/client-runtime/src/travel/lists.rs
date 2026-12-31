@@ -241,11 +241,11 @@ impl ListReading {
     }
 }
 
-/// A published list, read.
+/// A published list, read: one copy for every client in the process that reads the same text.
 #[derive(Debug, Clone)]
 pub enum Table {
-    Portals(PortalStore),
-    Places(PlaceStore),
+    Portals(std::sync::Arc<PortalStore>),
+    Places(std::sync::Arc<PlaceStore>),
 }
 
 impl Table {
@@ -255,11 +255,11 @@ impl Table {
     /// The text is neither.
     pub fn of(text: &str) -> Result<Self, String> {
         if text.starts_with("dereth-places-store") {
-            PlaceStore::from_text(text)
+            dereth_assets::shared::read(0, text.as_bytes(), || PlaceStore::from_text(text))
                 .map(Self::Places)
                 .map_err(|e| e.to_string())
         } else {
-            PortalStore::from_text(text)
+            dereth_assets::shared::read(0, text.as_bytes(), || PortalStore::from_text(text))
                 .map(Self::Portals)
                 .map_err(|e| e.to_string())
         }

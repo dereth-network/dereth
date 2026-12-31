@@ -2,7 +2,8 @@
 //! captures show.
 //!
 //! Each line is one step, taken on its own frame: anything `--input-replay` takes after its frame
-//! number, `capture <path>` to write the frame to a PNG, or `quit`. A line that doesn't read is
+//! number, `capture <path>` to write the frame to a PNG, `detach` to give up the drawing half,
+//! `attach` to take one again, or `quit`. A line that doesn't read is
 //! logged and passed over, since the run is being driven by hand.
 
 use std::collections::VecDeque;
@@ -18,6 +19,8 @@ const READ_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
 pub enum Step {
     Event(HostEvent),
     Capture(PathBuf),
+    Detach,
+    Attach,
     Quit,
 }
 
@@ -83,6 +86,12 @@ impl LiveInput {
 fn parse(line: &str) -> Result<Step, &'static str> {
     if line == "quit" {
         return Ok(Step::Quit);
+    }
+    if line == "detach" {
+        return Ok(Step::Detach);
+    }
+    if line == "attach" {
+        return Ok(Step::Attach);
     }
     if let Some(path) = line.strip_prefix("capture ") {
         return Ok(Step::Capture(PathBuf::from(path.trim())));

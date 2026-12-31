@@ -511,7 +511,7 @@ impl HorizonUi {
                 out.questions_from = Some(p.list.quads.len());
                 prompts(&mut p, &mut ctx, state, &mut out);
                 let before = p.list.quads.len();
-                self.hud.log_out_question(&mut p, &mut ctx, &mut out);
+                self.hud.leaving_question(&mut p, &mut ctx, &mut out);
                 self.windows
                     .options_questions(&mut p, &mut ctx, state, &mut out);
                 self.windows.questions(&mut p, &mut ctx, state, &mut out);

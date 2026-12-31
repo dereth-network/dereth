@@ -45,7 +45,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::Mutex;
 
 use ash::vk;
@@ -761,6 +761,55 @@ fn pinned_entry() -> Result<ash::Entry, RenderError> {
     Ok(PINNED.get_or_init(|| (entry, keep)).0.clone())
 }
 
+/// The view of a macOS window's `handle`.
+#[cfg(target_os = "macos")]
+fn view_of(handle: RawWindowHandle) -> Option<std::ptr::NonNull<objc2::runtime::AnyObject>> {
+    match handle {
+        RawWindowHandle::AppKit(window) => Some(window.ns_view.cast()),
+        _ => None,
+    }
+}
+
+/// The Metal layer a macOS window's view has, if it has one. Asked on the program's first thread.
+#[cfg(target_os = "macos")]
+fn metal_layer(handle: RawWindowHandle) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
+    use objc2::runtime::AnyObject;
+    let view = view_of(handle)?;
+    // SAFETY: the view is a live window's, and a view answers for its layer on the first thread.
+    let layer: Option<objc2::rc::Retained<AnyObject>> =
+        unsafe { objc2::msg_send![view.as_ref(), layer] };
+    layer.filter(|l| l.class().name().to_bytes() == b"CAMetalLayer")
+}
+
+/// Let go of what `ash_window` keeps when it makes a macOS window's surface: a hold on the view, and
+/// one on the layer it made for a view that had none. The surface holds the layer and the window the
+/// view; with these left, neither would ever go, nor the last picture shown.
+#[cfg(target_os = "macos")]
+fn let_view_go(handle: RawWindowHandle, had_layer: bool) {
+    use objc2::rc::Retained;
+    let layer = metal_layer(handle).filter(|_| !had_layer);
+    let view = view_of(handle);
+    // SAFETY: each object is alive, held by its window or its view, and each is released once for
+    // the one hold `ash_window::create_surface` has just left on it.
+    unsafe {
+        drop(layer.and_then(|l| Retained::from_raw(Retained::as_ptr(&l).cast_mut())));
+        drop(view.and_then(|v| Retained::from_raw(v.as_ptr())));
+    }
+}
+
+/// What a window's instance was made of: its version, its flags, its layers and its extensions.
+type InstanceKind = (u32, vk::InstanceCreateFlags, Vec<CString>, Vec<CString>);
+
+/// The instances that show windows, kept for the life of the process, one of each kind.
+///
+/// The windows of one process share one connection to the window system, and a driver can keep
+/// what it knows of that connection with an instance: destroying the instance of one window then
+/// takes it from under another that is still open. The measured result was a call through a null
+/// pointer in the driver at the other window's next present, on Wayland. So a window's instance
+/// stays when its device goes, and the next window that asks for the same uses it again.
+static WINDOW_INSTANCES: std::sync::Mutex<Vec<(InstanceKind, ash::Instance)>> =
+    std::sync::Mutex::new(Vec::new());
+
 impl Gpu {
     /// Create the device. Reproduces the *shape* of the client's creation ladder:
     /// try the best rung first, fall back, and report which
@@ -795,11 +844,21 @@ impl Gpu {
         let surface = match window {
             Some(w) => {
                 let loader = ash::khr::surface::Instance::new(&entry, &instance);
-                // SAFETY: the handles came from a live window that the caller keeps alive for
-                // the lifetime of the device, which is the contract `Gpu::new` states.
-                let s = vkr("vkCreateSurface", unsafe {
-                    ash_window::create_surface(&entry, &instance, w.display, w.window, None)
-                })?;
+                let made = crate::device::make_surface(w, |w| {
+                    #[cfg(target_os = "macos")]
+                    let had_layer = metal_layer(w.window).is_some();
+                    // SAFETY: the handles came from a live window that the caller keeps alive for
+                    // the lifetime of the device, which is the contract `Gpu::new` states.
+                    let made = unsafe {
+                        ash_window::create_surface(&entry, &instance, w.display, w.window, None)
+                    };
+                    #[cfg(target_os = "macos")]
+                    if made.is_ok() {
+                        let_view_go(w.window, had_layer);
+                    }
+                    made
+                });
+                let s = vkr("vkCreateSurface", made)?;
                 Some((loader, s))
             }
             None => None,
@@ -1215,10 +1274,34 @@ impl Gpu {
                 .push_next(&mut export_device)
                 .push_next(&mut export_queue);
         }
-        // SAFETY: every pointer in `info` is to a live local or a `'static` name.
-        let instance = vkr("vkCreateInstance", unsafe {
-            entry.create_instance(&info, None)
-        })?;
+        let make = || {
+            // SAFETY: every pointer in `info` is to a live local or a `'static` name.
+            vkr("vkCreateInstance", unsafe {
+                entry.create_instance(&info, None)
+            })
+        };
+        let instance = if window.is_some() {
+            let names = |v: &[*const c_char]| -> Vec<CString> {
+                v.iter()
+                    // SAFETY: every name is a live NUL-terminated string.
+                    .map(|p| unsafe { CStr::from_ptr(*p) }.to_owned())
+                    .collect()
+            };
+            let kind = (api, flags, names(&layers), names(&extensions));
+            let mut kept = WINDOW_INSTANCES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match kept.iter().find(|(k, _)| *k == kind) {
+                Some((_, instance)) => instance.clone(),
+                None => {
+                    let instance = make()?;
+                    kept.push((kind, instance.clone()));
+                    instance
+                }
+            }
+        } else {
+            make()?
+        };
         let debug_utils = if want_debug {
             let loader = ash::ext::debug_utils::Instance::new(entry, &instance);
             let info = vk::DebugUtilsMessengerCreateInfoEXT::default()
@@ -4517,13 +4600,17 @@ impl Drop for Gpu {
             tracing::debug!(target: "dereth::render", "the device closes: destroying it");
             self.device.destroy_device(None);
             tracing::debug!(target: "dereth::render", "the device closes: it is gone");
+            let windowed = self.surface.is_some();
             if let Some((loader, s)) = self.surface.take() {
                 loader.destroy_surface(s, None);
             }
             if let Some((loader, m)) = self.debug_utils.take() {
                 loader.destroy_debug_utils_messenger(m, None);
             }
-            self.instance.destroy_instance(None);
+            // A window's is kept for the next one (`WINDOW_INSTANCES`).
+            if !windowed {
+                self.instance.destroy_instance(None);
+            }
             tracing::debug!(target: "dereth::render", "the device closes: its instance is gone");
         }
         let _ = &self.entry;

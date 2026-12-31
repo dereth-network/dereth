@@ -98,8 +98,7 @@ impl Hud {
                     }
                     let lines = self.collect_scroll(world, panels);
                     if let Some(generation) = self.turbine_chat_generation {
-                        self.pending_chat
-                            .extend(lines.iter().cloned().map(|m| (Some(generation), m)));
+                        self.queue_chat(Some(generation), &lines);
                     }
                     chat.extend(lines);
                 }
@@ -367,8 +366,7 @@ impl Hud {
                     // Queued as they arrive, so a `LoggedOff` later in the same batch clears them:
                     // logging off takes the chat windows down with the screen, and a line still in
                     // flight is gone with them.
-                    self.pending_chat
-                        .extend(chat[before..].iter().cloned().map(|m| (None, m)));
+                    self.queue_chat(None, &chat[before..]);
                 }
                 SessionEvent::StateChanged(
                     dereth_client_net::client_session::SessionState::CharacterSelect

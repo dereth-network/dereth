@@ -36,6 +36,14 @@ impl GamePlayScreen {
         self.make_logout_confirmation_dialog(ui, logout::LOGOFF_CONFIRM);
     }
 
+    /// Asks whether to close the window and leave the character playing, in the same dialog.
+    pub fn ask_detach(&mut self, ui: &mut UiSystem) {
+        if self.make_logout_confirmation_dialog(ui, "") {
+            self.detach_asked = true;
+            self.show_logout_prompt(ui, dereth_client_contract::options::detach::QUESTION);
+        }
+    }
+
     /// The game play screen's logout confirmation dialog build.
     ///
     /// Only when no dialog context exists: clear the confirmation, show the framework, and make
@@ -135,7 +143,11 @@ impl GamePlayScreen {
         self.logout_prompt_text = None;
         self.logout_prompt_applied = false;
         self.ending_session = false;
-        if accepted {
+        if std::mem::take(&mut self.detach_asked) {
+            if accepted {
+                ui.requests.emit(crate::view::UiRequest::Detach);
+            }
+        } else if accepted {
             self.logout_confirmed = true;
             self.do_end_session = true;
         }

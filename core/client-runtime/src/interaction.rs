@@ -374,6 +374,9 @@ pub struct Interaction {
     /// each came from. App owns the frame loop the capture records.
     pending_perf_captures: Vec<(u32, u32)>,
 
+    /// `@detach` was typed: the client closes its window and plays on.
+    pending_detach: bool,
+
     /// Ordered payloads from the title command. The live gameplay
     /// screen and its retained `PlayerModule` write-back share one App-owned delivery point.
     pending_chat_window_titles: Vec<(u32, String)>,
@@ -1177,6 +1180,16 @@ impl Interaction {
     /// answer goes to.
     pub fn take_report_requests(&mut self) -> Vec<u32> {
         std::mem::take(&mut self.pending_reports)
+    }
+
+    /// Ask for the window to be closed and the character left in the world.
+    pub fn ask_detach(&mut self) {
+        self.pending_detach = true;
+    }
+
+    /// Whether `@detach` was typed, or a Detach button pressed, since the last call.
+    pub fn take_detach_request(&mut self) -> bool {
+        std::mem::take(&mut self.pending_detach)
     }
 
     /// The performance captures asked for since the last call, in command order: the seconds to

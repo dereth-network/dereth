@@ -52,6 +52,7 @@ pub mod material;
 pub mod motion;
 pub mod packed_art;
 pub mod region;
+pub mod shared;
 pub mod skill_rows;
 pub mod skinned;
 pub mod spell_rows;

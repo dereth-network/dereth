@@ -113,7 +113,7 @@ fn the_shipped_page_carries_the_seven_buttons_in_layout_order() {
         .iter()
         .map(|h| {
             let n = ui.node(*h).expect("alive");
-            (n.element_id().0, n.ty().0, n.original_position().y0)
+            (n.element_id().0, n.ty().0, n.desc.box_().y0)
         })
         .collect();
     assert_eq!(kids.len(), 7, "the page's direct children: {kids:?}");
@@ -381,4 +381,58 @@ fn a_message_that_is_not_element_message_1_is_not_a_press() {
         bound.on_element_message(&ui, &msg(MessageId(1))),
         Some(Act::ExitToCharacterSelection)
     );
+}
+
+/// Behaviour: options.detach.only-a-game-that-can-be-found-again-offers-it
+/// Detach stands under Exit Game, or under Exit to Character Selection on the page that has no Exit
+/// Game, one step of that page below it, and the buttons after it make room. In a game that doesn't
+/// offer it there is no such button, and no gap where it would be.
+#[test]
+fn detach_stands_under_the_exits_and_leaves_no_gap_where_it_is_not_offered() {
+    use dereth_client_contract::options::detach;
+    let places = |fixed: bool, offered: bool| -> Vec<(ElementId, i32)> {
+        detach::offer(offered);
+        let mut ui = env();
+        if fixed {
+            ui.lib.arrange = Some(dereth_ui_screens::hud::fixed_panels::arrange);
+        }
+        let mut s = GamePlayScreen::default();
+        s.create(&mut dereth_ui::framework::ScreenCx::new(&mut ui))
+            .expect("the gameplay screen builds");
+        detach::offer(false);
+        let p = page(&ui);
+        // A larger window gives the page more room, which is no reason for a button to go back.
+        let b = ui.node(p).expect("alive").region.box_;
+        ui.resize_to(p, b.width(), b.height() + 100);
+        let mut all: Vec<_> = BUTTONS
+            .iter()
+            .filter_map(|(id, _)| {
+                let r = &ui.node(ui.get_child_recursive(p, *id)?)?.region;
+                r.flags.visible.then_some((*id, r.box_.y0))
+            })
+            .collect();
+        all.sort_by_key(|b| b.1);
+        all
+    };
+    use button::*;
+    let keys = [KEY_BINDINGS, MOUSE_TURNING_SETTINGS];
+    let support = [SUPPORT_TICKET_UPPER, SUPPORT_TICKET_LOWER];
+    let on = |first: &[ElementId], ys: &[i32]| -> Vec<(ElementId, i32)> {
+        let ids = first.iter().chain(&keys).chain(&support).copied();
+        ids.zip(ys.iter().copied()).collect()
+    };
+    let (exit, game) = (EXIT_TO_CHARACTER_SELECTION, EXIT_GAME);
+    assert_eq!(
+        places(false, true),
+        on(&[exit, game, HELP], &[20, 60, 100, 150, 190, 240, 280])
+    );
+    assert_eq!(
+        places(false, false),
+        on(&[exit, game], &[20, 60, 110, 150, 200, 240])
+    );
+    assert_eq!(
+        places(true, true),
+        on(&[exit, HELP], &[48, 100, 152, 204, 256, 308])
+    );
+    assert_eq!(places(true, false), on(&[exit], &[48, 100, 152, 204, 256]));
 }

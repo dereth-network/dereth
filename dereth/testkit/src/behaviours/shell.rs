@@ -1861,6 +1861,19 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "options.detach.only-a-game-that-can-be-found-again-offers-it",
+        says: "Detach stands under Exit Game on the gameplay options page, or under Exit to \
+               Character Selection on the fixed interface's page, which has no Exit Game, and the \
+               buttons after it make room. A game that is on no list of sessions, which nobody \
+               could open a window on again, has no such button and no gap where it would be, and \
+               answers the typed command that it ends when its window closes.",
+        since: THIS_CLIENT,
+        divergence: "CD-detach",
+        evidence: Evidence::Private("AC-EVID-SESSIONS-DETACH"),
+        station: "dereth-ui-screens::dat::panels::options_gameplay_page::detach_stands_under_the_exits_and_leaves_no_gap_where_it_is_not_offered",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "options.distance-fog.turns-world-fog-off-and-back",
         says: "Ticking Disable Distance Fog turns the world's distance fog off, and unticking it \
                turns the fog back on.",

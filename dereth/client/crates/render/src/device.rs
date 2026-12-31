@@ -76,6 +76,29 @@ pub struct WindowHandles {
     pub window: RawWindowHandle,
 }
 
+/// What `make` makes of a window's handles, its surface, on a thread the window answers. On macOS a
+/// view answers the program's first thread alone, so a window drawn from another thread has it made
+/// there, while that thread runs the event loop.
+#[cfg(any(feature = "vulkan", all(feature = "wgpu", not(target_arch = "wasm32"))))]
+pub(crate) fn make_surface<T: Send>(
+    window: WindowHandles,
+    make: impl FnOnce(WindowHandles) -> T + Send,
+) -> T {
+    #[cfg(target_os = "macos")]
+    {
+        struct Carried(WindowHandles);
+        // SAFETY: the handles are only read on the first thread, which owns what they name.
+        unsafe impl Send for Carried {}
+        let carried = Carried(window);
+        dispatch2::run_on_main(move |_| {
+            let Carried(window) = { carried };
+            make(window)
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    make(window)
+}
+
 /// Whether the remaster may draw on an adapter of this kind. A machine that fell back to a CPU
 /// rasteriser, having no working graphics driver, would take several times as long a frame as the
 /// ordinary picture does there, so the remaster draws on one only when it was asked for.

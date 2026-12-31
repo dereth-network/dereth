@@ -10,6 +10,8 @@ use std::rc::Rc;
 struct Window {
     granted: Rc<Cell<(u32, u32)>>,
     requests: Rc<Cell<u32>>,
+    /// The size asked for last.
+    asked: Rc<Cell<Option<(u32, u32)>>>,
     /// Whether the player sizes it; the client's own window on macOS, and no other.
     player_sizes: bool,
     /// Whether the window system has made it full screen by itself.
@@ -28,7 +30,8 @@ impl crate::platform::window::WindowHost for Window {
     fn client_size(&self) -> (u32, u32) {
         self.granted.get()
     }
-    fn request_inner_size(&self, _w: u32, _h: u32) -> (u32, u32) {
+    fn request_inner_size(&self, w: u32, h: u32) -> (u32, u32) {
+        self.asked.set(Some((w, h)));
         self.requests.set(self.requests.get() + 1);
         self.granted.get()
     }
@@ -100,6 +103,7 @@ fn a_window_the_player_does_not_size_keeps_no_size_for_the_next_start() {
     a.window = Box::new(Window {
         granted: Rc::new(Cell::new((800, 600))),
         requests: Rc::default(),
+        asked: Rc::default(),
         player_sizes: false,
         full_screen_of_its_own: Rc::default(),
     });
@@ -108,6 +112,42 @@ fn a_window_the_player_does_not_size_keeps_no_size_for_the_next_start() {
     let mut ini = dereth_client_contract::persist::preferences::UserPreferences::default();
     a.save_window_size(&mut ini);
     assert_eq!(ini.get(crate::config::DISPLAY_WINDOW_SIZE), None);
+}
+
+/// A window closed while the character plays on, and another opened on the game: it is asked for the
+/// size the player had given the last one, and not while the picture is held at the login size.
+///
+/// Behaviour: presentation.window.the-window-opens-at-the-size-it-closed-at
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail data: --features retail-dats"
+)]
+fn a_window_opened_on_a_game_again_is_asked_for_the_size_the_last_one_had() {
+    let mut a = app();
+    let window = |size| {
+        Box::new(Window {
+            granted: Rc::new(Cell::new(size)),
+            requests: Rc::default(),
+            asked: Rc::default(),
+            player_sizes: true,
+            full_screen_of_its_own: Rc::default(),
+        })
+    };
+    a.window = window((1000, 700));
+    resized(&mut a, 1000, 700);
+    a.give_up_window(&mut NullShell);
+    let again = window((800, 600));
+    let asked = again.asked.clone();
+    a.take_window(&mut NullShell, again);
+    assert_eq!(asked.get(), Some((1000, 700)));
+    assert_eq!(a.windowed_size, Some((1000, 700)));
+    a.give_up_window(&mut NullShell);
+    a.use_forced_resolution = true;
+    let at_login = window((800, 600));
+    let asked = at_login.asked.clone();
+    a.take_window(&mut NullShell, at_login);
+    assert_eq!(asked.get(), None);
 }
 
 /// Behaviour: presentation.window.the-green-button-does-not-change-the-size-it-reopens-at
@@ -122,6 +162,7 @@ fn a_full_screen_the_window_system_made_is_not_the_size_it_reopens_at() {
     a.window = Box::new(Window {
         granted: Rc::new(Cell::new((1000, 700))),
         requests: Rc::default(),
+        asked: Rc::default(),
         player_sizes: true,
         full_screen_of_its_own: of_its_own.clone(),
     });
@@ -159,6 +200,7 @@ fn a_window_not_resized_here_leaves_the_size_another_client_saved() {
     a.window = Box::new(Window {
         granted: Rc::new(Cell::new((1000, 700))),
         requests: Rc::default(),
+        asked: Rc::default(),
         player_sizes: true,
         full_screen_of_its_own: Rc::default(),
     });
@@ -211,6 +253,7 @@ fn a_window_drawn_at_its_own_pixels_reopens_at_its_points() {
     a.window = Box::new(TwicePoints(Window {
         granted: Rc::new(Cell::new((1000, 700))),
         requests: Rc::default(),
+        asked: Rc::default(),
         player_sizes: true,
         full_screen_of_its_own: Rc::default(),
     }));
@@ -240,6 +283,7 @@ fn a_dragged_size_survives_full_screen_and_the_saved_resolution_can_still_be_cho
     a.window = Box::new(Window {
         granted: granted.clone(),
         requests: requests.clone(),
+        asked: Rc::default(),
         player_sizes: true,
         full_screen_of_its_own: Rc::default(),
     });
@@ -305,6 +349,7 @@ fn display_requests_wait_for_actual_host_size_and_rearm_each_revert() {
     a.window = Box::new(Window {
         granted: granted.clone(),
         requests: requests.clone(),
+        asked: Rc::default(),
         player_sizes: false,
         full_screen_of_its_own: Rc::default(),
     });

@@ -211,6 +211,94 @@ impl<H: Host> App<H> {
         self.shell.host_hides_ui = hide_ui;
     }
 
+    /// Only show the session in its window, or let the window play it. See
+    /// [`dereth_client_runtime::app::App::set_watching`].
+    pub fn watch(&mut self, watching: bool) {
+        self.core.set_watching(&mut self.shell, watching);
+    }
+
+    /// Give up the drawing half: the graphics device, what is on it and the sound are let go, and
+    /// the session goes on, its world built with nothing to draw it. Nothing when it is given up
+    /// already.
+    pub fn detach(&mut self) {
+        if self.core.detached() {
+            return;
+        }
+        self.shell.let_interface_go(&mut self.core.ui_context());
+        let windowed = self.core.window.has_window();
+        let window = windowed.then(|| {
+            let window = self.core.give_up_window(&mut self.shell);
+            self.shell.use_window(None);
+            window
+        });
+        let (w, h) = self.core.present.size();
+        let sim = dereth_client_runtime::sim_present::SimPresentation::new(w, h);
+        let mut old = self.show_through(Box::new(sim));
+        if let Err(e) = old.wait_idle() {
+            tracing::warn!("detaching: the device did not finish its frame: {e}");
+        }
+        drop(old);
+        // After the device, whose surface is the window's.
+        if let Some(window) = window {
+            H::close_window(window);
+        }
+        self.core.rest_detached();
+    }
+
+    /// Take a drawing half again, on a new device: the world is built on it around the player and
+    /// shown from the next frame, in a window unless the run is `--headless`. Nothing when there
+    /// is one.
+    ///
+    /// # Errors
+    /// The device would not come up; the session goes on detached.
+    #[cfg(gpu)]
+    pub fn attach(&mut self) -> Result<(), StartupError> {
+        if !self.core.detached() {
+            return Ok(());
+        }
+        let opened = if self.core.cfg.headless {
+            None
+        } else {
+            Some(H::open_platform(
+                &self.core.cfg,
+                self.shell.window_events(),
+            )?)
+        };
+        let (handles, window) = opened.map_or((None, None), |o| {
+            (o.render_handles, Some(o.platform.window))
+        });
+        let (w, h) = window
+            .as_ref()
+            .map_or_else(|| self.core.present.size(), |w| w.client_size());
+        let present = match Self::device_presentation(handles, w, h, &self.core.cfg) {
+            Ok(present) => present,
+            Err(e) => {
+                if let Some(window) = window {
+                    H::close_window(window);
+                }
+                return Err(e);
+            }
+        };
+        drop(self.show_through(present));
+        if let Some(window) = window {
+            self.shell.use_window(window.raw_handle());
+            self.core.take_window(&mut self.shell, window);
+        }
+        self.core.wake_attached();
+        self.shell.bring_interface_back(&mut self.core.ui_context())
+    }
+
+    /// Show the session through `present`, and answer what it was shown through.
+    fn show_through(
+        &mut self,
+        present: Box<dyn ClientPresentation>,
+    ) -> Box<dyn ClientPresentation> {
+        let old = self.core.swap_presentation(present);
+        self.shell.forget_uploads(&mut *self.core.present);
+        crate::front_end::offer_plugin_textures_again(&mut self.core.ui_context());
+        old
+    }
+
     /// Advance a hosted session while another view may own the display.
     pub fn frame_with_drawing(&mut self, draw: bool) -> bool {
         self.core.frame_with_drawing(&mut self.shell, draw)
@@ -587,7 +675,12 @@ impl<H: Host> App<H> {
     #[cfg(gpu)]
     #[must_use]
     pub fn world_scene(&self) -> Option<dereth_scene::world_scene::WorldSceneRef<'_>> {
-        let draw = self.renderer().world()?;
+        let draw = self
+            .core
+            .present
+            .as_any()
+            .downcast_ref::<crate::gpu::Renderer>()?
+            .world()?;
         Some(dereth_scene::world_scene::WorldSceneRef {
             world: self.core.world.as_ref()?,
             draw,
@@ -868,7 +961,7 @@ impl<H: Host> App<H> {
                     .map_or_else(|| "nothing yet".to_owned(), lacks)
             );
         }
-        if want_ui {
+        if want_ui && !self.core.detached() {
             let t = self.renderer_mut().ui_stats;
             tracing::info!(target: "dereth_client",
                 "UI draw -- {} quad(s), {} image(s) uploaded, {} decode failure(s), \

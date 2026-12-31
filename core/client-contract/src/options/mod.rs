@@ -7,6 +7,7 @@
 pub mod character_settings;
 pub mod classic;
 pub mod config;
+pub mod detach;
 pub mod drawn_map;
 pub mod fidelity;
 pub mod frame_rate;

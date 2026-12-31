@@ -777,6 +777,15 @@ impl Canvas {
         self.runtime_pixels.clear();
         self.world_indexed.clear();
     }
+    /// The presentation is another one, which holds nothing this canvas uploaded: the pictures and
+    /// the font sheets go up again as the screens name them.
+    pub fn forget_uploads(&mut self) {
+        self.textures.clear();
+        self.item_icons.clear();
+        self.indexed.clear();
+        self.spells.clear();
+        self.white = None;
+    }
     /// Take `land`, red, green, blue and alpha of `width` by `height`, as the map page's drawn land
     /// ([`crate::panels::services::world::DRAWN_LAND`]), in place of the one it had.
     pub fn set_drawn_land<P: Presentation + ?Sized>(

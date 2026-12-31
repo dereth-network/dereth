@@ -72,6 +72,10 @@ impl GamePlayScreen {
                 self.handle_key_press(ui, 0x1000_0027);
                 0
             }
+            A::Detach => {
+                self.ask_detach(ui);
+                0
+            }
             A::MouseTurningSettings => {
                 let lines = self.config_page.set_mouse_turning_defaults(ui);
                 let n = lines.len();

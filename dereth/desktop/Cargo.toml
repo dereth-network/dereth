@@ -64,9 +64,11 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 open = "5"
 
 # Which app is in front as the window opens: the client takes the front only from the app that
-# started it.
+# started it. And whether the client stands in the Dock, which it does while it has a window.
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSRunningApplication", "NSWorkspace"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWorkspace"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CATransaction"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 winit = { workspace = true, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }

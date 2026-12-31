@@ -997,7 +997,7 @@ mod tests {
             movement,
             ..crate::orbit::OrbitSettings::default()
         });
-        app.objects.world.magic.spell_table = Some(Arc::new(table));
+        app.objects.world.magic.spell_table = Some(table);
         let server_motion = |app: &mut App<NullShell>, stamp: u16, forward: u16| {
             let buf = dereth_protocol::movement::MovementBuffer {
                 movement_timestamp: stamp,

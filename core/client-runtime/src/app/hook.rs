@@ -75,7 +75,7 @@ impl<S: Shell> App<S> {
             foreground: self.pump.state.is_active_app,
             // Focus can arrive after a restore or before the zero-size
             // event. Match what actually suppresses drawing in this frame.
-            minimized: self.window_has_no_extent,
+            minimized: self.window_has_no_extent || self.detached,
             width,
             height,
             typing: shell.typing(),

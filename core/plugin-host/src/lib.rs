@@ -2092,6 +2092,14 @@ impl PluginHost {
         self.shared.immediate.unfocused();
     }
 
+    /// The presentation is another one, which holds none of the plugins' textures: the next
+    /// [`Self::take_immediate_textures`] hands over every one.
+    pub fn offer_immediate_textures_again(&mut self) {
+        for s in &mut self.plugins {
+            s.state.immediate_textures.offer_again();
+        }
+    }
+
     /// What changed of the plugins' textures since the last call, for the presentation: each
     /// texture made or changed, as it is now, and each one let go (`None`), a plugin's all of
     /// them once it is unloaded. `seen` is called once for each, with the plugin's id and the

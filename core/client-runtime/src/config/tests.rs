@@ -975,6 +975,29 @@ fn the_window_title_carries_the_account_as_typed() {
     assert_eq!(c.window_title(), "Dereth | Tester:Secret");
 }
 
+/// In the world the title names the character before the account, and a window that only shows the
+/// session says how to take control of it.
+///
+/// Behaviour: presentation.window.the-title-names-the-account-as-it-was-typed
+#[test]
+fn the_window_title_names_the_character_in_the_world() {
+    let c = parse(&["-a", "Tester:Secret"]).unwrap();
+    assert_eq!(c.window_title_in_world("", false), "Dereth | Tester");
+    assert_eq!(
+        c.window_title_in_world("Torvald", false),
+        "Dereth | Torvald | Tester"
+    );
+    assert_eq!(
+        c.window_title_in_world("Torvald", true),
+        "Dereth | Torvald | Tester | Observing: Enter takes control"
+    );
+    let offline = parse(&[]).unwrap();
+    assert_eq!(
+        offline.window_title_in_world("Torvald", false),
+        "Dereth | Torvald"
+    );
+}
+
 /// `--no-console` parses like any other arity-`None` rebuild switch, and records itself.
 #[test]
 fn no_console_is_a_rebuild_switch() {

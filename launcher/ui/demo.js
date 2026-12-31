@@ -26,6 +26,26 @@
   const ac2Files = (it) => [["portal", "portal.dat"], ["cell", "cell_1.dat"], ["local", "local_English.dat"], ["highres", "highres.dat"]]
     .map(([role, file_name]) => ({ role, file_name, size: 512 * 1048576, modified: 0, read_only: false, iterations: it[role] }));
 
+  const demoAgo = (hours) => Math.floor(Date.now() / 1000) - hours * 3600;
+
+  // The characters running here, and what their chat says.
+  const demoSessions = [
+    ["Torvald", 48, [212, 240], [180, 260], [60, 60], "24.1N, 61.3W", true, true], ["Selwyn", 51, [130, 165], [140, 150], [90, 310], "", true, true],
+    ["Maelis", 126, [228, 228], [300, 300], [512, 540], "33.6S, 72.9E", false, true], ["Zahira", 20, [73, 73], [91, 91], [76, 76], "21.5S, 1.8W", false, false],
+    ["Odran", 15, [60, 60], [85, 85], [54, 54], "33.3N, 56.6E", false, true],
+  ].map(([character, level, health, stamina, mana, place, fighting, detached], i) => ({ key: `4120-${i + 1}`, pid: 4120, character, world: i < 2 ? "Eulmore" : i < 4 ? "AChard" : "Lakeside", account: ["player", "alt1", "player2", "buffs", "odran"][i], server: i < 2 ? "eulmore.dereth.network:9000" : i < 4 ? "achard.dereth.network:9000" : "127.0.0.1:9350", level, health, stamina, mana, place, fighting, detached, watching: false }));
+  const demoChat = {
+    "4120-1": [[6, "You hit Auroch Bull for 41 points with your attack."], [6, "Auroch Bull evaded your attack."], [6, "You killed Auroch Bull!"], [0, "You've earned 2,310 experience."]],
+    "4120-2": [[17, "You cast Frost Bolt IV on Drudge Ravener"], [6, "You scarred Drudge Ravener for 38 points with Frost Bolt IV."]],
+    "4120-3": [[3, "Bryn tells you, \"buffs please\""], [17, "You cast Strength Other VI on Bryn"], [17, "You cast Endurance Other VI on Bryn"], [4, "You tell Bryn, \"All done, good hunting!\""]],
+  };
+  const moveDemoSessions = () => {
+    for (const x of demoSessions) if (x.fighting) { x.health[0] = Math.max(40, Math.min(x.health[1], x.health[0] + Math.round(Math.random() * 30 - 14))); x.stamina[0] = Math.max(20, Math.min(x.stamina[1], x.stamina[0] + Math.round(Math.random() * 20 - 9))); }
+    return structuredClone(demoSessions);
+  };
+  const demoSessionsNow = () => ({ running: moveDemoSessions(), last: [{ account: "player", server: "leafcull.dereth.network:9000", character: "Packrat", level: 21, place: "42.1N, 33.6E", at: demoAgo(5) }] });
+  if (new URLSearchParams(location.search).get("characters") === "none") demoSessions.length = 0;
+
   // The client's era table, as the backend sends it.
   const NAMES = ["ratings", "consolidated_weapon_skills", "item_spell_auras", "assessed_armor_and_ratings", "swear_to_lower_level", "pre_order_items_and_rares", "dual_wield", "weapon_masteries", "innate_augmentations", "aetheria", "luminance", "contracts", "titles", "cloaks", "trinkets", "journal", "trade", "housing", "apartments", "tinkering", "cantrips", "spell_research", "chess", "swear_xp_cost", "lifestone_protection", "creation_credit_carry_over", "skill_alteration", "augmentations", "pk_lite", "marketplace_recall", "endurance_benefits", "lifestone_recall", "pk_arena_recalls", "player_corpse_hour_minimum", "component_burn_skill_discount", "war_and_life_projectile_criticals", "war_magic_skill_damage_bonus", "transfer_overflow_reduces_source", "item_enchantment_redirection", "spell_tabs", "fellowship_options", "corpse_permissions", "corpse_location_notices", "chat_log", "corpse_command", "allegiance_messages", "allegiance_oath_confirmation", "allegiance_boot", "appraisal_without_skills", "trade_notes_cash_anywhere", "allegiance_officers_and_bans", "allegiance_name", "fellowship_share_loot", "fellowship_auto_accept", "fellowship_open", "allegiance_chat", "creation_skill_bonus_as_experience", "global_chat_rooms", "spell_charge", "spell_economy", "allegiance_titles_and_lock", "allegiance_house_commands", "heritage_viamontian", "heritage_umbraen", "heritage_gear_knight", "heritage_tumerok", "heritage_lugian", "heritage_empyrean", "heritage_penumbraen", "heritage_undead", "heritage_olthoi", "heritage_olthoi_spitter", "character_restore", "squelch_filters", "multi_strike_attacks", "salvaging", "two_handed_combat", "void_magic", "shield_skill", "recklessness", "sneak_attack", "dirty_fighting", "summoning", "mansion_recall", "house_available", "allegiance_storage", "still_creatures_on_radar", "fellowship_bonus", "seven_spell_tabs", "eighth_spell_tab", "level_eight_filter", "enlightenment"];
   const SECOND = NAMES.slice(24, 62);
@@ -122,6 +142,8 @@
       { world_slug: "eulmore", username: "player", remember: true, created_by_launcher: false },
       { world_slug: "eulmore", username: "alt1", remember: false, created_by_launcher: false },
       { world_slug: "achard", username: "player2", remember: true, created_by_launcher: false },
+      { world_slug: "leafcull", username: "player", remember: true, created_by_launcher: false },
+      { world_slug: "harvestgain", username: "alt1", remember: true, created_by_launcher: false },
       { world_slug: "lumenvale", username: "player", remember: true, created_by_launcher: false },
       { world_slug: "shardfall", username: "alt1", remember: true, created_by_launcher: false },
     ],
@@ -132,15 +154,15 @@
       { id: "f4", world_slug: "lumenvale", account: "player", client: "auberean", dat_set_id: null },
     ],
     world_prefs: {
-      leafcull: { account: "player", client: "dereth", dat_set_id: "eor", last_played: 20 },
-      harvestgain: { account: "alt1", client: "retail", last_played: 10 },
+      leafcull: { account: "player", client: "dereth", dat_set_id: "eor", last_played: demoAgo(3) },
+      harvestgain: { account: "alt1", client: "retail", last_played: demoAgo(200) },
     },
     recent: [
-      { world_slug: "leafcull", account: "player", client: "dereth", dat_set_id: "eor", last_played: 20 },
-      { world_slug: "eulmore", account: "player", client: "dereth", dat_set_id: "eor", last_played: 15 },
-      { world_slug: "harvestgain", account: "alt1", client: "retail", last_played: 10 },
-      { world_slug: "shardfall", account: "alt1", client: "auberean", last_played: 18 },
-      { world_slug: "duskmere", account: "player", client: "auberean", last_played: 12 },
+      { world_slug: "leafcull", account: "player", client: "dereth", dat_set_id: "eor", last_played: demoAgo(3) },
+      { world_slug: "eulmore", account: "player", client: "dereth", dat_set_id: "eor", last_played: demoAgo(30) },
+      { world_slug: "harvestgain", account: "alt1", client: "retail", last_played: demoAgo(200) },
+      { world_slug: "shardfall", account: "alt1", client: "auberean", last_played: demoAgo(20) },
+      { world_slug: "duskmere", account: "player", client: "auberean", last_played: demoAgo(60) },
     ],
     settings: { allow_play_anyway: false, auto_update: true, discord_presence: true, update_components: true, realm },
     custom_worlds: [{ slug: "custom-1", name: "My test world", host: "127.0.0.1", port: 9000, ruleset: "PvE" }],
@@ -856,7 +878,13 @@
     // As the backend's art packs: Dereth's own source lists two, nothing is installed at first,
     // and an install lands at the top of the stack.
     ...artDemo(),
+    sessions_now: demoSessionsNow,
+    forget_last_seen: () => {},
+    session_ask: ({ key, ask }) => { if (ask === "front") return; const x = demoSessions.find((q) => q.key === key); if (ask === "quit") demoSessions.splice(demoSessions.indexOf(x), 1); else Object.assign(x, { detached: ask === "detach", watching: ask === "watch" }); },
+    session_say: ({ keys, text }) => { for (const key of keys) (demoChat[key] ??= []).push([2, text.startsWith("/") || text.startsWith("@") ? text : `You say, "${text}"`]); },
+    session_chat: ({ key }) => demoChat[key] ?? [],
     snapshot: () => ({
+      sessions: demoSessionsNow(),
       hosts, components, local: looked ? local : [], sharing, join_waiting: !!join, worlds: allWorlds(), list_state: "loaded", list_error: null, list_fetched_at: Math.floor(Date.now() / 1000) - 3600, eras, classic_pairs, features,
       state: structuredClone(state), dereth, auberean, running: [], job, message,
       vault_name: "Windows Credential Manager", platform, library_dir: "C:\\Users\\you\\AppData\\Local\\Dereth\\launcher\\library",
@@ -982,9 +1010,9 @@
       if (!password) return { kind: "need_password", message: `Enter the password for ${choice.account}.` };
       if (choice.remember) vault.set(key, password); else vault.delete(key);
       if (!state.accounts.some((a) => a.world_slug === choice.world_slug && a.username === choice.account)) state.accounts.push({ world_slug: choice.world_slug, username: choice.account, remember: true, created_by_launcher: false });
-      state.world_prefs[choice.world_slug] = { account: choice.account, client: choice.client, dat_set_id: choice.dat_set_id, last_played: Date.now() };
+      state.world_prefs[choice.world_slug] = { account: choice.account, client: choice.client, dat_set_id: choice.dat_set_id, last_played: Math.floor(Date.now() / 1000) };
       const same = (r) => r.world_slug === choice.world_slug && r.account === choice.account && r.client === choice.client && (r.dat_set_id ?? null) === (choice.dat_set_id ?? null);
-      state.recent = [{ world_slug: choice.world_slug, account: choice.account, client: choice.client, dat_set_id: choice.dat_set_id, last_played: Date.now() }, ...state.recent.filter((r) => !same(r))].slice(0, 5);
+      state.recent = [{ world_slug: choice.world_slug, account: choice.account, client: choice.client, dat_set_id: choice.dat_set_id, last_played: Math.floor(Date.now() / 1000) }, ...state.recent.filter((r) => !same(r))].slice(0, 5);
       return { kind: "launched", world: choice.world_slug, account: choice.account };
     },
     // `game` auberean reads the folder for Auberean's realm: the install with its client, or (once

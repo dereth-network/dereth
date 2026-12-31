@@ -41,6 +41,8 @@ pub mod dialog;
 pub mod front;
 /// The window, the display, and the event pump.
 pub mod window;
+/// The thread every session's window lives on, when one program holds several.
+pub mod window_thread;
 
 /// Re-exported as `crate::platform::local_utc_offset_secs`, the path tests and other crates
 /// name.

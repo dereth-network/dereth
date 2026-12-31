@@ -291,9 +291,18 @@ function gb(n) {
 
 // ----- data from the backend ------------------------------------------------------------------------
 
+// Whether the pointer is pressed on something: drawn anew before it is let go of, it would not be
+// clicked.
+let pressed = 0;
+const pressing = () => pressed > 0 && performance.now() - pressed < 3000;
+document.addEventListener("pointerdown", () => { pressed = performance.now(); }, true);
+for (const over of ["pointerup", "pointercancel"]) document.addEventListener(over, () => setTimeout(() => { pressed = 0; }), true);
+
 // Redrawn only when something changed: an open drop-down would otherwise close under the player
 // once a second.
 let lastSnap = "";
+// Somebody whose characters have run here is no first-time player.
+const charactersRan = () => (ui.hadSessions ||= sessions().length > 0) && ui.realm === "dereth";
 async function pull() {
   let snap;
   try {
@@ -308,26 +317,33 @@ async function pull() {
   const status = snap.downloads?.status;
   const look = { ...snap };
   if (status) look.downloads = { ...snap.downloads, status: { ...status, done: 0, total: 0 } };
+  // How the characters do changes every second: their own rows are painted for it.
+  look.sessions = (snap.sessions?.running ?? []).map((x) => x.detached);
   if (snap.hosts) look.hosts = snap.hosts.map((h) => (h.making?.done == null ? h : { ...h, making: { ...h.making, done: 0 } }));
   const json = JSON.stringify(look, (key, value) => (key === "players_age" ? countLook(value) : value));
   if (!ui.snap) openRealm(snap);
   ui.snap = snap;
   // The first start asks which interface the Dereth client plays in, before anything else, while
   // the client's preferences name none.
-  if (ui.realm === "dereth" && (ui.screen === "home" || ui.screen === "first-run") && interfaceAsked()) {
+  const playing = charactersRan();
+  if (playing && ["first-run", "interface"].includes(ui.screen) && !ui.iface.fromLibrary) { ui.screen = "home"; lastSnap = ""; }
+  if (!playing && ui.realm === "dereth" && (ui.screen === "home" || ui.screen === "first-run") && interfaceAsked()) {
     ui.screen = "interface";
     ui.iface = { ...ui.iface, pick: null, fromLibrary: false };
     lastSnap = "";
   }
   const realmSets = ui.realm === "auberean" ? snap.state.auberean?.dat_sets ?? [] : snap.state.dat_sets;
-  if (ui.screen === "home" && realmSets.length === 0 && !ui.firstRun.dismissed[ui.realm]) {
+  if (!playing && ui.screen === "home" && realmSets.length === 0 && !ui.firstRun.dismissed[ui.realm]) {
     ui.screen = "first-run";
     lastSnap = "";
   }
   if (snap.join_waiting) await takeJoin();
+  // What is being pressed stays until it is let go of; the next look draws the page.
+  if (json !== lastSnap && pressing()) return;
   if (json === lastSnap) {
     paintDownload();
     paintMaking();
+    paintSessions();
     return;
   }
   lastSnap = json;
@@ -501,13 +517,15 @@ function render() {
   const openDetails = sameScreen ? [...main.querySelectorAll("details[open][id]")].map((el) => el.id) : [];
   const scrolled = sameScreen ? [...main.querySelectorAll(".scroll")].map((el) => el.scrollTop) : [];
   const logs = sameScreen ? logPlaces() : {};
-  main.innerHTML = (screens[ui.screen] ?? home)();
+  // The Sessions page changes what is drawn in place.
+  if (!sameScreen || ui.screen !== "accounts") main.innerHTML = (screens[ui.screen] ?? home)();
   main.dataset.screen = ui.screen;
   for (const id of openDetails) { const detail = document.getElementById(id); if (detail) detail.open = true; }
   main.querySelectorAll(".scroll").forEach((el, i) => {
     if (scrolled[i] !== undefined) el.scrollTop = scrolled[i];
   });
   keepLogPlaces(logs);
+  paintSessions();
 
   if (keep) {
     const el = document.getElementById(keep.id);
@@ -1854,7 +1872,7 @@ function rail() {
   return [
     item("home", "PLAY"),
     item("worlds", "WORLDS"),
-    item("accounts", "ACCOUNTS"),
+    item("accounts", ui.realm !== "dereth" ? "ACCOUNTS" : sessions().length ? `SESSIONS (${sessions().length})` : "SESSIONS"),
     item("plugins", "PLUGINS", "dereth"),
     divider,
     offered("hosting") && tool("server", "empyrean"),
@@ -2004,7 +2022,7 @@ function home() {
     ? `${ac2().check?.ok ? "" : installLine()}${ac2Ready("auberean") ? "" : `<div class="client-line">${programLine("auberean")}</div>`}`
     : !ui.snap.dereth && comp("dereth") ? `<h2>THE CLIENT</h2>${programLine("dereth")}` : "";
   return `<div class="column narrow">
-      <section class="panel"><header><h1>PLAY AGAIN</h1></header>
+      <section class="panel"><header><h1>PLAY AGAIN</h1></header>${sessionsNote()}
         <div class="scroll">${client}${list}</div>${runningLine}</section>
       <button class="play" data-act="home-play" ${canPlay ? "" : "disabled"}>PLAY</button>
     </div>`;
@@ -2475,14 +2493,18 @@ function worldPage() {
     </${login ? "form" : "div"}>`;
 }
 
-async function play(choice) {
+// Playing a combination again, with its kept password.
+const choiceOf = (e) => ({ world_slug: e.world_slug, account: e.account, password: null, remember: true, client: e.client, dat_set_id: ["dereth", "auberean"].includes(e.client) ? e.dat_set_id ?? null : null, classic_set_id: e.client === "dereth" ? e.classic_set_id ?? null : null });
+
+// Play `choice`; the page then stays on `after`.
+async function play(choice, after = "home") {
   const out = await act("launch", { choice });
   if (!out) return;
   if (out.kind === "launched") {
     // The client takes this page, which waits as it is for its return.
     if (out.stays) { ui.homeSel = 0; return; }
     toast(`Launching ${out.world} | ${out.account}...`, false);
-    ui.screen = "home";
+    ui.screen = after;
     const at = homeEntries().findIndex((e) => sameCombo(e, choice));
     ui.homeSel = at < 0 ? 0 : at;
     render();
@@ -2996,29 +3018,59 @@ function findSummary(f, purpose) {
 
 // ----- accounts ------------------------------------------------------------------------------------
 
-// Each account of the realm's worlds, and the way to forget it. In Auberean's realm an account's
-// kept password is shown when asked: earlier launchers made some up, and the player needs theirs
-// to play the account anywhere else.
+// The page itself is `sessions.js`'s: the accounts by world, with the characters playing on them.
 function accounts() {
-  const s = ui.snap.state;
+  return '<div class="column wide sess-page" data-sess></div>';
+}
+
+// An account nobody plays on now: playing on it, and forgetting it. In Auberean's realm its kept
+// password is shown when asked: earlier launchers made some up, and the player needs theirs to
+// play the account anywhere else.
+function accountPane(r) {
   const ac2Realm = realmGame() === "auberean";
-  const mine = s.accounts.map((a, i) => [a, i]).filter(([a]) => inRealm(worldBy(a.world_slug) ?? { game: "dereth" }));
-  const rows = mine.map(([a, i]) => {
-    const shown = ui.shownPasswords[`${a.world_slug}/${a.username}`];
-    const password = shown === undefined ? ""
-      : shown === null ? `<div class="sub muted">No password is saved for it.</div>`
-      : `<div class="sub"><span class="addr">${esc(shown)}</span> <button class="btn mini-btn" data-copy="${esc(shown)}">Copy</button></div>`;
-    const show = ac2Realm && offered("kept_passwords") ? `<button class="btn" data-show-password="${i}">${shown === undefined ? "Show password" : "Hide password"}</button>` : "";
-    return `<div class="row static"><div class="grow"><div class="name">${esc(worldBy(a.world_slug)?.name ?? a.world_slug)} · ${esc(a.username)}</div>${password}</div>
-        ${show}<button class="btn" data-forget-account="${i}" title="Forget this account">Forget</button></div>`;
-  }).join("") || `<p class="muted">No accounts yet. They are added the first time you sign in to a world.</p>`;
-  return `<div class="column wide" style="height:100%">
-      <section class="panel grow"><header><h1>ACCOUNTS</h1></header>
-        <div class="scroll"><div class="list">${rows}</div></div>
-        ${host.words?.["accounts.note"] ? `<p class="small muted">${esc(host.words["accounts.note"])}</p>` : ""}
-        <div class="btns end" style="margin-top:12px"><button class="btn" data-act="forget-all-accounts" ${mine.length ? "" : "disabled"}>Forget all accounts</button></div>
-      </section>
-    </div>`;
+  const shown = ui.shownPasswords[`${r.slug}/${r.account}`];
+  const password = shown === undefined ? ""
+    : shown === null ? `<div class="sub muted">No password is saved for it.</div>`
+    : `<div class="sub"><span class="addr">${esc(shown)}</span> <button class="btn mini-btn" data-copy="${esc(shown)}">Copy</button></div>`;
+  const show = ac2Realm && offered("kept_passwords") ? `<button class="btn" data-show-password="${r.i}">${shown === undefined ? "Show password" : "Hide password"}</button>` : "";
+  const w = worldBy(r.slug);
+  const e = comboOf(r);
+  const played = playedWords(r);
+  // Dereth's client writes down how a character was when it was last in the world.
+  const seen = lastSeen(r);
+  const said = ac2Realm ? [played && `${played}${e ? ` in ${clientShort(e.client)}` : ""}`, w && eraFact(w)].filter(Boolean).join(" · ")
+    : seen ? `Level ${seen.level} · ${seen.place || "Indoors"} · Not playing` : "Not playing";
+  const online = w && w.state !== "offline" && w.players != null ? ` · ${playersCount(w, `${w.players} online`)}` : w?.state === "offline" ? " · offline" : "";
+  return `<div class="sess-head"><div class="grow"><div class="name big account">${esc(r.account)}</div><div class="sub">${esc(r.world)}${online}<br><span ${seen ? `title="${esc(`${seen.character}, ${whenWords(seen.at)}`)}"` : ""}>${esc(said)}</span></div></div>
+      <div class="btns"><button class="btn" data-play-account="${r.i}" ${w?.endpoint ? "" : "disabled"}>Play</button><button class="btn" data-open-account="${r.i}" ${w ? "" : "disabled"}>World</button></div></div>
+    ${password}<div class="grow"></div>
+    <div class="btns end">${show}<button class="btn" data-act="forget-all-accounts">Forget all accounts</button><button class="btn" data-forget-account="${r.i}">Forget</button></div>`;
+}
+
+// Asks over the page before what can't be taken back. Answers whether to go on.
+function confirmed(title, text, yes) {
+  const asks = document.createElement("dialog");
+  asks.className = "panel asks";
+  asks.innerHTML = `<h1>${esc(title)}</h1><p>${esc(text)}</p><div class="btns end"><button class="btn" value="">Cancel</button><button class="btn" value="yes">${esc(yes)}</button></div>`;
+  for (const b of asks.querySelectorAll("button")) b.onclick = () => asks.close(b.value);
+  document.body.append(asks);
+  asks.showModal();
+  return new Promise((answer) => asks.addEventListener("close", () => { asks.remove(); answer(asks.returnValue === "yes"); }));
+}
+async function forgetAccount(a) {
+  const w = worldBy(a.world_slug);
+  if (!await confirmed(`Forget ${a.username}?`, `The launcher forgets this account and its saved password. Its characters stay on ${w?.name ?? a.world_slug}.`, "Forget")) return;
+  if (w?.endpoint) await api("forget_last_seen", { account: a.username, server: `${w.endpoint.address}:${w.endpoint.port}` });
+  await act("forget_account", { slug: a.world_slug, username: a.username });
+}
+async function forgetAllAccounts() {
+  const all = ui.snap.state.accounts;
+  // The other realm's go with them.
+  const others = all.filter((a) => !inRealm(worldBy(a.world_slug) ?? { game: "dereth" })).length;
+  const which = `${all.length === 1 ? "the one account" : `all ${all.length} accounts`}${others ? `, ${ui.realm === "dereth" ? "Auberean" : "Dereth"}'s ${others} included,` : ""}`;
+  if (!await confirmed("Forget all accounts?", `The launcher forgets ${which} and the saved passwords. The characters stay on their worlds.`, "Forget all")) return;
+  await api("forget_last_seen", {});
+  await act("forget_all_accounts");
 }
 
 // ----- plugins -------------------------------------------------------------------------------------
@@ -3406,7 +3458,7 @@ async function saveInterface() {
 // ----- events -------------------------------------------------------------------------------------
 
 document.addEventListener("click", async (ev) => {
-  const t = ev.target.closest("[data-ath-open],[data-ath-export],[data-ath-publish],[data-ath-row],[data-ath-confirm-delete],[data-ath-delete],[data-srv-start],[data-srv-stop],[data-srv-prepare],[data-srv-prepare-ace],[data-month-era],[data-month-step],[data-month-cancel],[data-world-take],[data-world-cancel],[data-world-undo],[data-world-move],[data-srv-play],[data-srv-open],[data-srv-publish],[data-srv-republish],[data-srv-unpublish],[data-srv-service],[data-srv-config],[data-srv-folder],[data-srv-delete],[data-confirm-delete],[data-srv-export],[data-local-open],[data-local-start],[data-local-stop],[data-local-play],[data-local-forget],[data-reveal-local],[data-reveal-host],[data-copy],[data-copy-link],[data-check-outside],[data-allow-service],[data-send],[data-shutdown-cancel],[data-ly-row],[data-ly-export],[data-ly-publish],[data-ly-confirm-delete],[data-ly-delete],[data-srv-check],[data-srv-approve],[data-srv-cancel-update],[data-srv-rollback],[data-lyceum-world],[data-lyceum-upgrade],[data-ly-fetch],[data-ly-update],[data-get],[data-remove],[data-dismiss-update],[data-go],[data-act],[data-url],[data-home],[data-world],[data-filter],[data-unfav],[data-fav],[data-client],[data-default-set],[data-reset-set],[data-delete-set],[data-get-ask],[data-get-never],[data-get-start],[data-get-cancel],[data-get-clear],[data-remember],[data-forget-account],[data-show-password],[data-section],[data-open-world],[data-trash],[data-iface],[data-stop],[data-lib-fold],[data-art-row],[data-art-move],[data-art-update],[data-art-remove],[data-art-install],[data-art-source-remove],[data-plugin-install],[data-plugin-import],[data-plugin-update],[data-plugin-remove],[data-plugin-source-remove],[data-plugin-open],[data-plugin-folder-remove],[data-plugin-row],[data-plugin-fold],[data-realm-pick],[data-world-fav]");
+  const t = ev.target.closest("[data-ath-open],[data-ath-export],[data-ath-publish],[data-ath-row],[data-ath-confirm-delete],[data-ath-delete],[data-srv-start],[data-srv-stop],[data-srv-prepare],[data-srv-prepare-ace],[data-month-era],[data-month-step],[data-month-cancel],[data-world-take],[data-world-cancel],[data-world-undo],[data-world-move],[data-srv-play],[data-srv-open],[data-srv-publish],[data-srv-republish],[data-srv-unpublish],[data-srv-service],[data-srv-config],[data-srv-folder],[data-srv-delete],[data-confirm-delete],[data-srv-export],[data-local-open],[data-local-start],[data-local-stop],[data-local-play],[data-local-forget],[data-reveal-local],[data-reveal-host],[data-copy],[data-copy-link],[data-check-outside],[data-allow-service],[data-send],[data-shutdown-cancel],[data-ly-row],[data-ly-export],[data-ly-publish],[data-ly-confirm-delete],[data-ly-delete],[data-srv-check],[data-srv-approve],[data-srv-cancel-update],[data-srv-rollback],[data-lyceum-world],[data-lyceum-upgrade],[data-ly-fetch],[data-ly-update],[data-get],[data-remove],[data-dismiss-update],[data-go],[data-act],[data-url],[data-home],[data-world],[data-filter],[data-unfav],[data-fav],[data-client],[data-default-set],[data-reset-set],[data-delete-set],[data-get-ask],[data-get-never],[data-get-start],[data-get-cancel],[data-get-clear],[data-remember],[data-forget-account],[data-play-account],[data-open-account],[data-show-password],[data-section],[data-open-world],[data-trash],[data-iface],[data-stop],[data-lib-fold],[data-art-row],[data-art-move],[data-art-update],[data-art-remove],[data-art-install],[data-art-source-remove],[data-plugin-install],[data-plugin-import],[data-plugin-update],[data-plugin-remove],[data-plugin-source-remove],[data-plugin-open],[data-plugin-folder-remove],[data-plugin-row],[data-plugin-fold],[data-realm-pick],[data-world-fav]");
   if (!t) return;
   if (t.dataset.stop !== undefined && !ev.target.closest("[data-act]")) return;
   // A form's own submit button submits it (below).
@@ -3606,7 +3658,14 @@ document.addEventListener("click", async (ev) => {
     render();
     return;
   }
-  if (d.forgetAccount) { const a = ui.snap.state.accounts[Number(d.forgetAccount)]; await act("forget_account", { slug: a.world_slug, username: a.username }); return; }
+  if (d.forgetAccount) { const a = ui.snap.state.accounts[Number(d.forgetAccount)]; await forgetAccount(a); return; }
+  if (d.playAccount || d.openAccount) {
+    const a = ui.snap.state.accounts[Number(d.playAccount ?? d.openAccount)];
+    const e = d.playAccount && comboOf({ slug: a.world_slug, account: a.username });
+    if (e) await play(choiceOf(e), "accounts");
+    else await openWorld(a.world_slug, null, { account: a.username });
+    return;
+  }
   if (d.iface) { ui.iface.pick = d.iface; render(); return; }
 
   switch (d.act) {
@@ -3714,7 +3773,7 @@ document.addEventListener("click", async (ev) => {
     case "refresh": await act("refresh"); break;
     case "home-play": {
       const e = homeEntries()[ui.homeSel];
-      if (e) await play({ world_slug: e.world_slug, account: e.account, password: null, remember: true, client: e.client, dat_set_id: ["dereth", "auberean"].includes(e.client) ? e.dat_set_id ?? null : null, classic_set_id: e.client === "dereth" ? e.classic_set_id ?? null : null });
+      if (e) await play(choiceOf(e));
       break;
     }
     case "world-play": { const c = formChoice(); if (c) await play(c); break; }
@@ -3757,7 +3816,7 @@ document.addEventListener("click", async (ev) => {
     }
     case "retail-delete": ui.retailDelete = null; await act("forget_retail", { game: realmGame(), delete: true }); break;
     case "retail-delete-cancel": ui.retailDelete = null; render(); break;
-    case "forget-all-accounts": await act("forget_all_accounts"); break;
+    case "forget-all-accounts": await forgetAllAccounts(); break;
     case "plugins-refresh": await pluginFetch("refresh_plugins", {}); break;
     case "art-refresh": await artFetch("refresh_art", {}); break;
     case "art-source-add": await addArtSource(false); break;
@@ -4018,7 +4077,7 @@ document.addEventListener("keydown", async (ev) => {
 // every control, rows included; the pointer moving puts the page back as it was.
 
 // Every control a click acts on, in the page's order: a row is one, and so is a button on it.
-const PAD_CONTROLS = "button, a[href], input:not([type=hidden]), select, textarea, [data-go], [data-act], [data-url], [data-home], [data-world], [data-filter], [data-section], [data-open-world], [data-iface], [data-srv-open], [data-local-open], [data-plugin-row], [data-plugin-fold]";
+const PAD_CONTROLS = "button, a[href], input:not([type=hidden]), select, textarea, [data-go], [data-act], [data-url], [data-home], [data-world], [data-filter], [data-section], [data-open-world], [data-iface], [data-srv-open], [data-local-open], [data-plugin-row], [data-plugin-fold], [data-sess-open]";
 
 // The sections the shoulder buttons step through, as the rail lists them: Plugins only in Dereth's
 // realm.
@@ -4034,7 +4093,7 @@ function padControls() {
     return r.width > 0 && r.height > 0;
   };
   const main = document.getElementById("main");
-  const all = [...document.querySelectorAll(PAD_CONTROLS)].filter(drawn);
+  const all = [...(document.querySelector("dialog[open]") ?? document).querySelectorAll(PAD_CONTROLS)].filter(drawn);
   return [...all.filter((el) => main.contains(el)), ...all.filter((el) => !main.contains(el))];
 }
 
@@ -4514,6 +4573,13 @@ async function demoJump() {
   const [what, arg] = location.hash.slice(1).split("=");
   if (!what) return;
   await pull();
+  // `#accounts=<world>/<account>` one of them opened, and `#accounts=several` a line for several.
+  if (what === "accounts" && arg) {
+    if (arg === "several") ses.picked = sessions().slice(0, 3).map((x) => x.key); else ses.open = arg;
+    ui.screen = "accounts";
+    render();
+    return;
+  }
   if (what === "server" || what === "make") {
     // `#server` and `#make` as a first-time player sees them; `=ready` with the program
     // downloaded; `#server=new` the new server's form; `#server=running` and `#server=update` a
@@ -4610,6 +4676,7 @@ async function demoJump() {
       if (arg === "playing") await api("launch", { choice: { world_slug: "duskmere", account: "alt1", password: null, remember: true, client: "auberean", dat_set_id: null, classic_set_id: null } });
       ui.screen = arg.startsWith("accounts") ? "accounts" : "home";
       // `#ac2=accounts-shown`: an account's kept password shown.
+      ses.open = "shardfall/player";
       if (arg === "accounts-shown") ui.shownPasswords["shardfall/player"] = await api("kept_password", { slug: "shardfall", username: "player" });
     } else if (["server", "servers", "settings", "publish", "published", "settings-published", "athenaeum"].includes(arg)) {
       // A Yalain world running; `#ac2=servers` the list, `#ac2=settings` its settings;

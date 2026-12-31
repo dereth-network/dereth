@@ -632,6 +632,18 @@ pub static DIVERGENCES: &[Divergence] = &[
               and nothing opens without the player saying so.",
     },
     Divergence {
+        id: "CD-detach",
+        title: "A window can be closed while its character plays on",
+        change: "Detach, on the gameplay options page and in Horizon's menu, closes the window and \
+                 leaves the character playing, after asking; the launcher's Sessions page opens a \
+                 window on it again. Closing the window any other way logs the character out. A \
+                 game that is on no list of sessions, such as one started from Lyceum to try a \
+                 month or one in a browser, has no Detach. The final client's character left with \
+                 its window.",
+        why: "A player can leave a character standing somewhere, or a plugin at work, without a \
+              window, and come back to it.",
+    },
+    Divergence {
         id: "CD-device-lost-ends-the-run",
         title: "A lost graphics device is reported, and the client closes",
         change: "When the graphics device is lost (the driver removed or reset it, or the card \

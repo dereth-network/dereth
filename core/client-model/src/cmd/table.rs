@@ -70,6 +70,8 @@ pub enum CommandHandler {
     Off,
     Olthoi,
     On,
+    /// This client's own command to close the window and play on.
+    Detach,
     /// This client's own performance capture command, not retail's (CD-report-commands).
     PerfCapture,
     Permit,
@@ -800,6 +802,11 @@ pub const DERETH_COMMANDS: &[CommandEntry] = &[
         handler: Some(CommandHandler::PerfCapture),
         help: Some("help_perfcapture"),
     },
+    CommandEntry {
+        name: "detach",
+        handler: Some(CommandHandler::Detach),
+        help: Some("help_detach"),
+    },
 ];
 
 /// The names the Turbine-chat startup removes before re-adding, so the Turbine-chat entry wins.
@@ -908,5 +915,6 @@ pub const HELP_TEXTS: &[(&str, &[&str], &[&str])] = &[
     // This client's own commands' help (CD-report-commands), not retail's.
     ("help_report", &["@report - Prints a debug line with diagnostic information about where you are (@loc), what you're looking at (camera values), and various client rendering state.\n"], &["@report - Prints a debug line with diagnostic information about where you are (@loc), what you're looking at (camera values), and various client rendering state. Please include this when reporting bugs.\n"]),
     ("help_perfcapture", &["@perfcapture <seconds> - Records performance metrics for <seconds> (default 10) to a file in your settings folder.\n"], &["@perfcapture <seconds> - Records performance metrics for <seconds> (default 10) to a file in your settings folder. Please include this when reporting performance-related bugs.\n"]),
+    ("help_detach", &["@detach - Closes the window. Your character stays in the world.\n"], &["@detach - Closes the window. Your character stays in the world, and plugins go on. To come back: dereth-client --attach <name>\n"]),
     ("help_version", &["@version - Tells you what version of the software you are using.\n"], &["@version - Tells you what version of the software you are using.\n"]),
 ];

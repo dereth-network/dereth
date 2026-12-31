@@ -626,6 +626,8 @@ pub struct Hud {
     /// time, which is step 7 and not step 4, so a
     /// line decoded while the network was pumped waits here until the UI ticks.
     pub pending_chat: Vec<(Option<u64>, ChatMessage)>,
+    /// The latest lines of chat as text, whoever has shown them, and how many there have been.
+    pub latest_chat: chat::LatestLines,
     /// The lines a frame hook printed, waiting for the interface's other receiver: the floating
     /// text takes a `0x1A` line, which the main chat window's default filter leaves out, as it
     /// takes the client's own and the server's. Their chat half is in [`Self::pending_chat`].
@@ -671,7 +673,7 @@ pub struct Hud {
     pub skill_table: Option<SkillTable>,
     /// `SpellTable 0x0E00000E`, loaded once — the spell name, icon, school, display order and
     /// the formula the level heuristic reads.
-    pub spell_table: Option<SpellTable>,
+    pub spell_table: Option<std::sync::Arc<SpellTable>>,
     /// Experience table `0x0E000018`, loaded once — every raise cost the footer shows.
     pub xp_table: Option<dereth_assets::tables::XpTable>,
     /// What the world's era means for what the front ends can show, filled as the tables load

@@ -203,9 +203,7 @@ impl EnvCellLoader {
             .entry(id)
             .or_insert_with(|| {
                 let bytes = store.read_typed(DbType::Environment, id).ok()?;
-                Environment::decode_payload_in(store.era_of(id), id, &bytes)
-                    .ok()
-                    .map(Arc::new)
+                dereth_assets::shared::decoded(store.era_of(id), id, &bytes).ok()
             })
             .clone()
     }

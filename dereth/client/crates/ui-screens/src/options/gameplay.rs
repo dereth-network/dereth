@@ -3,12 +3,13 @@
 //! Logout, exit and mouse-turning defaults are handled by the screen. Keyboard uses its
 //! authored input action; the support buttons receive their forms' input actions during
 //! arrangement. They are excluded from manual dispatch so a click opens a form only once.
-//! Help remains hidden. The shipped button positions are retained in `BUTTONS`.
+//! Help's button is Detach's, and hidden where the game doesn't offer that. The shipped button
+//! positions are retained in `BUTTONS`.
 
 use dereth_ui::{ElemHandle, ElementId, MessageId, UiSystem};
 
 use super::pages::gameplay_option_action;
-use dereth_client_contract::options::sheet::Act;
+use dereth_client_contract::options::{detach, sheet::Act};
 
 /// The class name, so that `panels/catalogue.rs`'s row has a module that names it.
 pub const CLASS: &str = "GameplayOptionsPanel";
@@ -92,43 +93,70 @@ impl GameplayOptionsPage {
         Self { page }
     }
 
-    /// Lay the page out as both interfaces' pages are: In-Game Help is hidden, since no help
-    /// ships, and the two support buttons close up over its place and open the in-game forms
-    /// (Urgent Assistance, Report Abuse), each through its form's input action, as Configure
-    /// Keyboard opens the key page. Returns whether the page was there to lay out.
+    /// Lay the page out as both interfaces' pages are. In-Game Help, for which no help ships, is
+    /// the Detach button and stands under Exit Game, the two buttons after that making room for it;
+    /// in a game that doesn't offer it ([`detach::offered`]) it is hidden and the two support
+    /// buttons close up over its place. Those open the in-game forms (Urgent Assistance, Report
+    /// Abuse), each through its form's input action, as Configure Keyboard opens the key page.
+    /// Returns whether the page was there to lay out.
     pub fn arrange(&self, ui: &mut UiSystem) -> bool {
         let Some(page) = self.page else { return false };
-        let Some(help) = ui.get_child_recursive(page, button::HELP) else {
-            return false;
+        let detach = detach::offered();
+        let top = |id| {
+            let h = ui.get_child_recursive(page, id)?;
+            let n = ui.node(h).filter(|n| n.region.flags.visible)?;
+            Some(n.region.box_.y0)
         };
-        ui.set_visible(help, false);
-        ui.set_mouse_visible(help, false);
-        let rise = BUTTONS
-            .iter()
-            .find(|(b, _)| *b == button::SUPPORT_TICKET_UPPER)
-            .map_or(0, |(_, y)| *y)
-            - BUTTONS
-                .iter()
-                .find(|(b, _)| *b == button::HELP)
-                .map_or(0, |(_, y)| *y);
+        // From one button to the next, which is not the same in both interfaces.
+        let step = match (
+            top(button::KEY_BINDINGS),
+            top(button::MOUSE_TURNING_SETTINGS),
+        ) {
+            (Some(a), Some(b)) => b - a,
+            _ => 0,
+        };
+        // The older pages have no Exit Game.
+        let above = top(button::EXIT_GAME).or_else(|| top(button::EXIT_TO_CHARACTER_SELECTION));
         for (id, _) in BUTTONS {
-            let action = match gameplay_option_action(id) {
-                Some(Act::UrgentAssistance) => URGENT_ASSISTANCE_ACTION,
-                Some(Act::ReportAbuse) => REPORT_ABUSE_ACTION,
-                _ => continue,
-            };
             let Some(h) = ui.get_child_recursive(page, id) else {
                 continue;
             };
-            if let Some(n) = ui.node_mut(h) {
+            let action = match gameplay_option_action(id) {
+                Some(Act::UrgentAssistance) => Some(URGENT_ASSISTANCE_ACTION),
+                Some(Act::ReportAbuse) => Some(REPORT_ABUSE_ACTION),
+                // None: the page answers the press itself.
+                Some(Act::Detach) if detach => Some(1),
+                _ => None,
+            };
+            if let (Some(action), Some(n)) = (action, ui.node_mut(h)) {
                 n.instance_properties.set(
                     dereth_ui::props::attr::BUTTON_INPUT_ACTION,
                     dereth_assets::ui::PropertyValue::Enum(action),
                 );
             }
-            let at = ui.node(h).map(|n| (n.region.box_.x0, n.region.box_.y0));
-            if let Some((x, y)) = at {
-                ui.move_to(h, x, y - rise + 10);
+            let Some((x, y)) = ui.node(h).map(|n| (n.region.box_.x0, n.region.box_.y0)) else {
+                continue;
+            };
+            let to = match id {
+                button::HELP => above.map_or(y, |above| above + step),
+                button::KEY_BINDINGS | button::MOUSE_TURNING_SETTINGS if detach => y + step,
+                button::SUPPORT_TICKET_UPPER | button::SUPPORT_TICKET_LOWER if !detach => y - step,
+                _ => y,
+            };
+            if to != y {
+                ui.move_to(h, x, to);
+                // And that is its place from now on: the page's own size goes back to it.
+                if let Some(n) = ui.node_mut(h) {
+                    n.default_location.y0 += to - y;
+                    n.default_location.y1 += to - y;
+                }
+            }
+            if id == button::HELP {
+                if let Some(t) = ui.text_element_mut(h) {
+                    t.set_text(detach::CAPTION);
+                }
+                ui.set_visible(h, detach);
+                ui.set_mouse_visible(h, detach);
             }
         }
         true
@@ -153,11 +181,10 @@ impl GameplayOptionsPage {
 }
 
 fn manual_action(id: ElementId) -> Option<Act> {
-    gameplay_option_action(id).filter(|action| {
-        !matches!(
-            action,
-            Act::ConfigureKeyboard | Act::UrgentAssistance | Act::ReportAbuse
-        )
+    gameplay_option_action(id).filter(|action| match action {
+        Act::ConfigureKeyboard | Act::UrgentAssistance | Act::ReportAbuse => false,
+        Act::Detach => detach::offered(),
+        _ => true,
     })
 }
 
@@ -192,10 +219,12 @@ mod tests {
         for b in [button::SUPPORT_TICKET_UPPER, button::SUPPORT_TICKET_LOWER] {
             assert_eq!(manual_action(b), None, "the forms' actions open them");
         }
-        // And the two the class does not answer.
-        for (b, _) in LAYOUT_DRIVEN {
-            assert_eq!(manual_action(b), None, "{:#010X} has no class arm", b.0);
-        }
+        // The key page's button opens it by itself, and Help's is this client's Detach.
+        assert_eq!(manual_action(button::KEY_BINDINGS), None);
+        assert_eq!(manual_action(button::HELP), None, "not offered");
+        detach::offer(true);
+        assert_eq!(manual_action(button::HELP), Some(Act::Detach));
+        detach::offer(false);
     }
 
     /// The switch subtraction establishes `0x100005CC + 0x4B == 0x10000617`.

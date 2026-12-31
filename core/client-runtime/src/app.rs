@@ -29,6 +29,8 @@ pub use probe::{AppProbe, AppProbeMut};
 
 mod access;
 mod character_settings;
+mod detach;
+pub use detach::SessionNow;
 mod display;
 mod explore;
 mod frame;
@@ -1015,6 +1017,18 @@ pub struct App<S: Shell> {
     perf_detail: crate::perf_capture::FrameDetail,
     /// Whether the performance panel's font is on the device.
     perf_font: bool,
+    /// The drawing half was given up ([`App::rest_detached`]).
+    detached: bool,
+    /// The window only shows the session: its keys and clicks do nothing to it.
+    watching: bool,
+    /// The character and whether the window only shows the session, as the title says them; `None`
+    /// for a window that has not been told yet.
+    titled: Option<(String, bool)>,
+    /// Whether the options a window brings are offered (`App::offer_window_options`).
+    window_options: bool,
+    /// The world let go with the last presentation, until the one built for the next has taken
+    /// up its motion ([`App::swap_presentation`]).
+    carried_world: Option<crate::world_state::WorldState>,
     /// The host's last size for the window had no extent: it is minimized, where a display shows
     /// nothing and some renderers can't tell.
     window_has_no_extent: bool,

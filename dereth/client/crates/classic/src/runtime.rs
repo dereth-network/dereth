@@ -1567,6 +1567,13 @@ impl ClassicUi {
         }
         self.previews.forget_built();
     }
+    /// The presentation is another one: everything drawn is uploaded to it again.
+    pub fn forget_uploads(&mut self) {
+        if let Some(canvas) = &mut self.canvas {
+            canvas.forget_uploads();
+        }
+        self.previews.forget_built();
+    }
     /// Take `land` as what the map page draws for the drawn map, where the canvas doesn't hold it
     /// already. Whether the canvas holds it now.
     pub fn take_drawn_land<S: Host>(

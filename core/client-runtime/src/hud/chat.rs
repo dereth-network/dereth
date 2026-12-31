@@ -117,8 +117,7 @@ impl Hud {
         // The chat half is queued exactly as a network line is; `drive` routes it through the five
         // interfaces, where the filter that drops `0x1A` lives. Only this drain's lines are
         // appended: it also runs before incoming Turbine callbacks to preserve event order.
-        self.pending_chat
-            .extend(lines.iter().cloned().map(|m| (None, m)));
+        self.queue_chat(None, &lines);
         chat.extend(lines);
     }
 
@@ -394,6 +393,27 @@ impl Hud {
         world.chat.reply_targets()
     }
 
+    /// Queue lines for the chat windows, tied to the screen `generation` if any.
+    pub(super) fn queue_chat(&mut self, generation: Option<u64>, lines: &[ChatMessage]) {
+        // The floating lines are no chat: the chat windows leave them out too.
+        for line in lines.iter().filter(|l| l.ty != 0x1A) {
+            self.latest_chat.push(line);
+        }
+        self.pending_chat
+            .extend(lines.iter().cloned().map(|m| (generation, m)));
+    }
+
+    /// How many lines wait for an interface that is not up.
+    pub const LINES_KEPT: usize = 200;
+
+    /// With no interface to take them, only the latest lines wait for one, and nothing for the
+    /// moments a line floats over the view.
+    pub fn keep_latest_lines(&mut self) {
+        let over = self.pending_chat.len().saturating_sub(Self::LINES_KEPT);
+        self.pending_chat.drain(..over);
+        self.pending_spew.clear();
+    }
+
     /// The chat lines waiting for the chat windows, oldest first, for the screen generation
     /// `screen`: a line raised for an earlier generation of the screen (a notice of a window that
     /// has since been rebuilt) is dropped, and a line tied to no screen is kept. The queue is
@@ -534,5 +554,46 @@ pub(super) fn failure_line(m: ChatMessage) -> ChatMessage {
     ChatMessage {
         body: dereth_client_model::chat::composition::add_text_to_scroll_trim(&m.body).to_owned(),
         ..m
+    }
+}
+
+/// The latest lines of chat, as text.
+#[derive(Debug, Clone, Default)]
+pub struct LatestLines {
+    lines: std::collections::VecDeque<(u8, String)>,
+    count: u64,
+}
+
+impl LatestLines {
+    const KEPT: usize = 100;
+
+    fn push(&mut self, line: &ChatMessage) {
+        let text = format!(
+            "{}{}",
+            line.prefix.as_deref().unwrap_or_default(),
+            line.body
+        );
+        self.lines.push_back((line.ty, text));
+        if self.lines.len() > Self::KEPT {
+            self.lines.pop_front();
+        }
+        self.count += 1;
+    }
+
+    /// Forget them: another character's follow.
+    pub(crate) fn clear(&mut self) {
+        self.lines.clear();
+        self.count += 1;
+    }
+
+    /// How many lines there have been, and how often they were forgotten.
+    #[must_use]
+    pub const fn count(&self) -> u64 {
+        self.count
+    }
+
+    /// The kept lines, oldest first, each with its kind.
+    pub fn iter(&self) -> impl Iterator<Item = (u8, &str)> {
+        self.lines.iter().map(|(ty, text)| (*ty, text.as_str()))
     }
 }

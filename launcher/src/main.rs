@@ -46,6 +46,7 @@ mod release_land;
 mod release_restore;
 mod retail_host;
 mod services;
+mod sessions;
 mod share;
 mod shortcut;
 mod spawn;
@@ -100,6 +101,8 @@ struct PageSnapshot {
     /// Auberean's realm, which the page offers beside Dereth's: a pair of portals above the rail
     /// picks which it shows.
     auberean: auberean::View,
+    /// The Dereth clients running here.
+    sessions: sessions::Sessions,
 }
 
 /// The web view's developer tools, and with them its right-click menu, exist only in a debug
@@ -107,9 +110,10 @@ struct PageSnapshot {
 /// enabled, and the window is built with them off.
 const DEVTOOLS: bool = cfg!(debug_assertions);
 
-// A command is given each piece of the launcher's state it reads, one argument each.
+// A command is given each piece of the launcher's state it reads, one argument each. It reads files,
+// once a second, so it is not run on the thread that answers the mouse.
 #[allow(clippy::too_many_arguments)]
-#[tauri::command]
+#[tauri::command(async)]
 fn snapshot(
     b: State<'_, Shared>,
     u: State<'_, update::Updates>,
@@ -157,6 +161,7 @@ fn snapshot(
         development: components::checkout_builds(&c),
         devtools: DEVTOOLS,
         auberean: auberean::view(&a, &b, &c),
+        sessions: sessions::sessions_now(),
     }
 }
 
@@ -1410,6 +1415,11 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            sessions::session_ask,
+            sessions::session_say,
+            sessions::session_chat,
+            sessions::sessions_now,
+            sessions::forget_last_seen,
             auberean::choose_auberean_install,
             auberean::set_auberean_client,
             auberean::open_athenaeum,
@@ -1765,7 +1775,7 @@ mod tests {
             page_function("formChoice").contains("if (!f.password && !f.remembered) return null;")
         );
         // Its Accounts page shows an account's kept password when asked.
-        let accounts = page_function("accounts");
+        let accounts = page_function("accountPane");
         assert!(accounts.contains(
             r#"ac2Realm && offered("kept_passwords") ? `<button class="btn" data-show-password="#
         ));

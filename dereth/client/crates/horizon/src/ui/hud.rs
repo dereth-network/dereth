@@ -11,7 +11,7 @@
 //! * the main menu at the bottom right.
 
 use crate::art::AcArt as _;
-use dereth_client_contract::options::status_bars;
+use dereth_client_contract::options::{detach, status_bars};
 use dereth_client_contract::UiRequest;
 
 use crate::art::{Family, Sprite};
@@ -81,10 +81,11 @@ pub struct Hud {
     /// The spell tab the second bar shows, and the spell the cast key casts.
     spell_tab: usize,
     spell_index: usize,
-    /// The log-out question is up.
-    log_out_asked: bool,
-    /// Its words, from the game's string table.
+    /// The question about leaving that is up.
+    asked: Option<Leaving>,
+    /// The log-out question's words and the exit question's, from the game's string table.
     pub log_out_text: String,
+    pub exit_text: String,
     /// A window's text box has the keyboard.
     pub other_text_focus: bool,
     /// The attack power notch is being dragged.
@@ -432,7 +433,13 @@ impl Hud {
     /// Whether the log-out question is up.
     #[must_use]
     pub fn log_out_asked(&self) -> bool {
-        self.log_out_asked
+        self.asked == Some(Leaving::LogOut)
+    }
+
+    /// The question about leaving that is up.
+    #[must_use]
+    pub const fn asked(&self) -> Option<Leaving> {
+        self.asked
     }
 
     /// Log out, as the game asks it: refused in the air, and otherwise a question first.
@@ -440,26 +447,48 @@ impl Hud {
         if ctx.airborne {
             push_notice(&mut self.notices, AIRBORNE_REFUSAL, ctx.time);
         } else {
-            self.log_out_asked = true;
+            self.asked = Some(Leaving::LogOut);
         }
     }
 
-    /// The log-out question, while it is up.
-    pub fn log_out_question(&mut self, p: &mut Painter<'_>, ctx: &mut Ctx<'_>, out: &mut Outcome) {
-        if !self.log_out_asked {
-            return;
-        }
-        let text = if self.log_out_text.is_empty() {
-            "This will exit your character from the game world. Are you sure?"
-        } else {
-            self.log_out_text.as_str()
+    /// The question about leaving, while one is up.
+    pub fn leaving_question(&mut self, p: &mut Painter<'_>, ctx: &mut Ctx<'_>, out: &mut Outcome) {
+        let Some(asked) = self.asked else { return };
+        let or = |text: &'_ str, else_: &'static str| {
+            if text.is_empty() {
+                else_.to_owned()
+            } else {
+                text.to_owned()
+            }
+        };
+        let (title, text) = match asked {
+            Leaving::LogOut => (
+                "Log Out",
+                or(
+                    &self.log_out_text,
+                    "This will exit your character from the game world. Are you sure?",
+                ),
+            ),
+            Leaving::Exit => (
+                "Exit Game",
+                or(
+                    &self.exit_text,
+                    "This will exit your character from the game world and close the game. Are \
+                     you sure?",
+                ),
+            ),
+            Leaving::Detach => (detach::CAPTION, detach::QUESTION.to_owned()),
         };
         if let Some(b) =
-            crate::ui::pregame::dialog_box(p, ctx, "Log Out", text, &["Yes", "No"], true, 0)
+            crate::ui::pregame::dialog_box(p, ctx, title, &text, &["Yes", "No"], true, 0)
         {
-            self.log_out_asked = false;
+            self.asked = None;
             if b == 0 {
-                out.log_off = true;
+                match asked {
+                    Leaving::LogOut => out.log_off = true,
+                    Leaving::Exit => out.quit = true,
+                    Leaving::Detach => out.requests.push(UiRequest::Detach),
+                }
             }
         }
     }
@@ -501,10 +530,10 @@ impl Hud {
         );
     }
 
-    /// Whether the log-out question is up.
+    /// Whether a question about leaving is up.
     #[must_use]
     pub const fn log_out_open(&self) -> bool {
-        self.log_out_asked
+        self.asked.is_some()
     }
 
     /// Whether the HUD has something open that Escape closes.
@@ -512,7 +541,7 @@ impl Hud {
     pub fn wants_escape(&self) -> bool {
         self.log.wants_escape()
             || self.menu_open.is_some()
-            || self.log_out_asked
+            || self.asked.is_some()
             || self.effects_open.is_some()
     }
 }
@@ -638,7 +667,7 @@ impl Hud {
         self.drop_slots = placed;
         element!("exp", self.exp_bar(p, ctx, state));
         element!("split", windows.ground_split(p, ctx, state, out));
-        element!("menu", self.main_menu(p, ctx, windows, out));
+        element!("menu", self.main_menu(p, ctx, windows));
         for ask in self.asks.drain(..) {
             windows.ask(ask, ctx.time);
         }
@@ -2067,13 +2096,7 @@ impl Hud {
     // The main menu
     // -----------------------------------------------------------------------------------------
 
-    fn main_menu(
-        &mut self,
-        p: &mut Painter<'_>,
-        ctx: &mut Ctx<'_>,
-        windows: &mut Windows,
-        out: &mut Outcome,
-    ) {
+    fn main_menu(&mut self, p: &mut Painter<'_>, ctx: &mut Ctx<'_>, windows: &mut Windows) {
         let k = p.scale;
         let (sw, sh) = p.screen;
         // Character, Journal, Spellbook, Travel, Social, Allegiance, System: the menu's seven
@@ -2108,12 +2131,8 @@ impl Hud {
             ),
             (
                 "System",
-                &[
-                    ("Settings", MenuAction::Open(WindowId::Options)),
-                    ("HUD Layout", MenuAction::Open(WindowId::Layout)),
-                    ("Log Out", MenuAction::LogOut),
-                    ("Exit Game", MenuAction::Quit),
-                ],
+                // The last, Detach, only where the game offers it.
+                &SYSTEM_MENU[..SYSTEM_MENU.len() - usize::from(!detach::offered())],
             ),
         ];
         // The seven buttons close together on one shared bar, with room above and below them,
@@ -2233,7 +2252,8 @@ impl Hud {
                         match action {
                             MenuAction::Open(id) => windows.open(*id, ctx.time),
                             MenuAction::LogOut => self.ask_log_out(ctx),
-                            MenuAction::Quit => out.quit = true,
+                            MenuAction::Quit => self.asked = Some(Leaving::Exit),
+                            MenuAction::Detach => self.asked = Some(Leaving::Detach),
                         }
                         self.menu_open = None;
                     }
@@ -2463,6 +2483,27 @@ enum MenuAction {
     Open(WindowId),
     LogOut,
     Quit,
+    Detach,
+}
+
+/// The System menu.
+const SYSTEM_MENU: [(&str, MenuAction); 5] = [
+    ("Settings", MenuAction::Open(WindowId::Options)),
+    ("HUD Layout", MenuAction::Open(WindowId::Layout)),
+    ("Log Out", MenuAction::LogOut),
+    ("Exit Game", MenuAction::Quit),
+    (detach::CAPTION, MenuAction::Detach),
+];
+
+/// A way of leaving the game that asks first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leaving {
+    /// Back to the character screen.
+    LogOut,
+    /// Out of the game.
+    Exit,
+    /// The window closes and the character stays.
+    Detach,
 }
 
 /// What clicking a link in a chat line does, and a link in one: the log window's

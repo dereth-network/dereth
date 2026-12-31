@@ -337,6 +337,24 @@ impl<H: Host> ClientShell<H> {
         Self::with_window_events(hwnd, crate::platform::window::WindowEvents::default())
     }
 
+    /// Put the cursor on `hwnd` from now on, and take the pointer and the pad from it; `None` lets
+    /// go of all three.
+    pub fn use_window(&mut self, hwnd: Option<isize>) {
+        self.shared.cursor = crate::cursor::CursorSystem::with_images(H::cursor_images(hwnd));
+        self.shared.pointer = crate::pointer::PointerHold::new(H::pointer(hwnd));
+        self.shared.gamepad = if hwnd.is_some() {
+            H::gamepad()
+        } else {
+            Box::new(crate::gamepad::NoGamepad)
+        };
+    }
+
+    /// The queue a window of this front end fills.
+    #[cfg(gpu)]
+    pub(crate) fn window_events(&self) -> crate::platform::window::WindowEvents {
+        std::rc::Rc::clone(&self.shared.window_events)
+    }
+
     /// Queue a host event as the window would, to be routed with the next frame's: the way an
     /// in-process driver gives the client real input.
     pub fn queue_window_event(&self, event: dereth_input::host::HostEvent) {
@@ -1508,6 +1526,13 @@ fn build_classic<H: Host>(
     Ok(ui)
 }
 
+/// The presentation is another one: the plugins' own textures are handed over again.
+pub(crate) fn offer_plugin_textures_again<H: Host>(cx: &mut Cx<'_, H>) {
+    if let Some(host) = plugins::host_mut(cx) {
+        host.offer_immediate_textures_again();
+    }
+}
+
 impl<H: Host> ClientShell<H> {
     /// After the data files are reopened (a data patch), both interfaces read them again, the
     /// one not shown too, so whichever is shown next draws the new records.
@@ -1541,6 +1566,89 @@ impl<H: Host> ClientShell<H> {
                     .and_then(crate::ui::UiShell::chargen_tables),
             );
         }
+    }
+
+    /// Let every interface go, for a session nobody sees: the one shown is put away as for
+    /// another, and the lines its chat showed are kept for the one brought back.
+    pub(crate) fn let_interface_go(&mut self, cx: &mut Cx<'_, H>) {
+        use dereth_client_contract::options::interface::Interface;
+        if !self.has_ui() {
+            return;
+        }
+        let shown = self.shown_interface();
+        let delivered = std::mem::take(&mut cx.hud_mut().delivered_chat);
+        self.classic
+            .remember(&delivered, shown.windows_of() == Interface::Modern);
+        self.front_and_services().0.host_question(None);
+        match shown {
+            Interface::Modern | Interface::Fixed => self.leave_modern(cx),
+            Interface::Classic => self.leave_classic(cx),
+            Interface::Horizon => self.leave_horizon(cx),
+        }
+        if let Some(host) = plugins::host_mut(cx) {
+            host.set_windows_shown(false);
+        }
+        self.cleanup_ui(cx);
+        self.shared.ui_draw_list = Vec::new();
+        self.modern.targeted_dialogs = Default::default();
+        self.modern.resolution_dialog = Default::default();
+        self.modern.retail_ui_before.clear();
+    }
+
+    /// Bring the interface up again after [`Self::let_interface_go`], on the screen the game is
+    /// at and with the chat it missed. The player's choice of interface is followed from the
+    /// next frame.
+    #[cfg(gpu)]
+    pub(crate) fn bring_interface_back(&mut self, cx: &mut Cx<'_, H>) -> Result<(), StartupError> {
+        use dereth_client_contract::options::interface::{Interface, INTERFACE};
+        use dereth_client_contract::options::{character_settings, store};
+        use dereth_client_contract::PrefValue;
+        if self.has_ui() || !cx.config().ui {
+            return Ok(());
+        }
+        // Bringing the interface up registers every option afresh, from the file: what the
+        // player changed since goes there first. In a run without a file it is put back after.
+        let chosen = Interface::chosen();
+        let saved = cx.save_options();
+        character_settings::put_away_for(|| {
+            let options = (!saved).then(store::save);
+            self.start_ui(cx)?;
+            if let Some(options) = options {
+                store::load(&options);
+            }
+            Ok::<(), StartupError>(())
+        })?;
+        // A run can be started in an interface of its own whatever the file says, and the player
+        // may have left it since.
+        if Interface::chosen() != chosen {
+            store::set_value(INTERFACE, PrefValue::Int(chosen.value()));
+        }
+        let want = match chosen {
+            Interface::Fixed => Interface::Fixed,
+            _ => Interface::Modern,
+        };
+        self.enter_modern(cx, want);
+        if want == Interface::Modern {
+            cx.load_screen_layout_again();
+        }
+        cx.hud_mut().replayed_chat = self.classic.history().cloned().collect();
+        self.classic.wait();
+        Ok(())
+    }
+
+    /// The presentation is another one, `present`: every interface uploads what it draws to it
+    /// again.
+    pub(crate) fn forget_uploads(&mut self, present: &mut dyn ClientPresentation) {
+        self.modern.preview_chargen = None;
+        self.modern.paper_doll_built = None;
+        self.modern.examine_3d_built = None;
+        if let Some(ui) = self.classic.ui.as_mut() {
+            ui.forget_uploads();
+        }
+        if let Some(ui) = self.horizon.ui.as_mut() {
+            ui.forget_uploads(present);
+        }
+        self.plugins.forget_uploads(present);
     }
 
     fn front(&self) -> &dyn FrontEnd<H> {
@@ -3098,6 +3206,21 @@ pub(crate) fn route_host_event<H: Host>(
             }
         }
         return;
+    }
+    if cx.watching() {
+        // Enter takes control. The number pad turns the camera; nothing else is passed on.
+        const ENTER: usize = 0x0D;
+        match event {
+            HostEvent::KeyboardInput {
+                key, pressed: true, ..
+            } if key.virtual_key == ENTER => {
+                cx.watch(shell, false);
+                return;
+            }
+            HostEvent::KeyboardInput { key, .. }
+                if matches!(key.scan_code, 0x37 | 0x47..=0x53 | 0xE035) => {}
+            _ => return,
+        }
     }
     // The plugins' own windows stand over the interface's, under the client's question.
     if !shell.plugins.layer.asking() && plugin_immediate::route(cx, shell, event) {

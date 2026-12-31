@@ -1068,8 +1068,9 @@ pub static ROWS: &[Behaviour] = &[
     behaviour! {
         id: "presentation.window.the-window-opens-at-the-size-it-closed-at",
         says: "The windowed size is saved on exit as Display.WindowSize, once it differs from the \
-               resolution, and the next start opens the window at it once the login size lifts. A \
-               saved size below the login size is not read.",
+               resolution, and the next start opens the window at it once the login size lifts. So \
+               does a window opened again on a game that went on without one. A saved size below \
+               the login size is not read.",
         since: THIS_CLIENT,
         divergence: "CD-resizable-window",
         evidence: Evidence::Private("AC-EVID-WINDOW-CLOSED-SIZE"),

@@ -3742,13 +3742,14 @@ impl PluginRun {
 
     /// Install the world's spell definitions in the HUD and simulation after entering a scripted world.
     pub fn set_spell_table(&mut self, table: std::sync::Arc<dereth_assets::tables::SpellTable>) {
-        self.hud.spell_table = Some((*table).clone());
+        self.hud.spell_table = Some(std::sync::Arc::clone(&table));
         self.objects.world.magic.spell_table = Some(table);
     }
 
     /// Give a scripted spell a fixed range in meters, in the HUD and simulation alike.
     pub fn set_spell_range(&mut self, spell: u32, range: f32) {
         let table = self.hud.spell_table.as_mut().expect("scripted world");
+        let table = std::sync::Arc::make_mut(table);
         let base = table.spells.get_mut(&spell).expect("scripted spell");
         base.base_range_constant = range;
         base.base_range_mod = 0.0;
@@ -3758,6 +3759,7 @@ impl PluginRun {
     /// Give a scripted spell its base mana cost in the HUD and simulation.
     pub fn set_spell_mana(&mut self, spell: u32, cost: i32) {
         let table = self.hud.spell_table.as_mut().expect("scripted world");
+        let table = std::sync::Arc::make_mut(table);
         table
             .spells
             .get_mut(&spell)
@@ -3898,7 +3900,8 @@ impl PluginRun {
                 b.category = *category;
             }
         }
-        w.magic.spell_table = Some(std::sync::Arc::new(table.clone()));
+        let table = std::sync::Arc::new(table);
+        w.magic.spell_table = Some(std::sync::Arc::clone(&table));
         self.hud.spell_table = Some(table);
         self.hud.contract_table = Some(contract_table(&self.contracts));
         self.places.player = dereth_plugin_host::places::from_coords(START_NS, START_EW, 0.0);

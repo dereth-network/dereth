@@ -240,6 +240,13 @@ pub(crate) struct LayerHost {
 const SEAT_IDS: u32 = 0x7E00_0000;
 
 impl LayerHost {
+    /// The presentation is another one: the layer's pictures are uploaded to it again.
+    pub fn forget_uploads(&mut self, present: &mut dyn ClientPresentation) {
+        if let Some(overlay) = self.overlay.as_mut() {
+            overlay.release(&mut Sink(present));
+        }
+    }
+
     /// Whether the host's question is up in the layer: Escape and the pad's cancel are its own.
     #[must_use]
     pub fn asking(&self) -> bool {

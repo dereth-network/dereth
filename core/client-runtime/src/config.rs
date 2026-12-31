@@ -1452,6 +1452,22 @@ impl Config {
         self.window_title_for("Dereth")
     }
 
+    /// [`Self::window_title`] while `character` is in the world, by its name between the two. A
+    /// window that only shows the session says how to take control of it.
+    #[must_use]
+    pub fn window_title_in_world(&self, character: &str, watching: bool) -> String {
+        let name = if character.is_empty() {
+            "Dereth".to_owned()
+        } else {
+            format!("Dereth | {character}")
+        };
+        let mut title = self.window_title_for(&name);
+        if watching {
+            title.push_str(" | Observing: Enter takes control");
+        }
+        title
+    }
+
     /// [`Self::window_title`] for a product named `name`: the name, and the account after it.
     #[must_use]
     pub fn window_title_for(&self, name: &str) -> String {
@@ -2389,7 +2405,7 @@ const LARGEST_WINDOW_SIZE: u32 = 16_384;
 
 /// A [`DISPLAY_WINDOW_SIZE`] value: `None` unless it is `<width>x<height>` from the login size up
 /// to [`LARGEST_WINDOW_SIZE`].
-fn window_size(v: &str) -> Option<(u32, u32)> {
+pub(crate) fn window_size(v: &str) -> Option<(u32, u32)> {
     let (w, h) = v.trim().split_once(['x', 'X'])?;
     let size: (u32, u32) = (w.trim().parse().ok()?, h.trim().parse().ok()?);
     let fits = |n: u32, least: u32| (least..=LARGEST_WINDOW_SIZE).contains(&n);

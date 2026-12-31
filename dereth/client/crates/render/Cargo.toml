@@ -102,6 +102,11 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# A window's surface is made on the program's first thread, the only one a view answers.
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
+objc2 = "0.6"
+
 # This crate is allowed unsafe (Vulkan and Win32 interop). It does NOT inherit the workspace
 # lints, because those forbid unsafe outright. Unsafe is isolated in `src/vulkan.rs` and the Win32 modules with a SAFETY
 # comment per block; see `src/lib.rs`'s module documentation.

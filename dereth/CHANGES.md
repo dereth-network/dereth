@@ -18,6 +18,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - New Interface Scale option for Classic, Fixed and Modern: 100, 200 or 300%.
 - Fixed a setting changed in one client being undone when another closed later.
 - New option: Use Character-specific Settings.
+- Detach: close the window and your character plays on; open it again from the launcher.
 
 ## 0.5.11 (2026-12-30)
 

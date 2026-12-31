@@ -22,7 +22,7 @@ fn appraisal_display_facts_survive_the_live_projection_and_snapshot() {
     profile.spell_book = Some(vec![5, 999999, 0x8000_0005]);
     world.appraisal.set(id, profile);
     let mut hud = Hud::new();
-    hud.spell_table = Some(dereth_assets::tables::SpellTable {
+    hud.spell_table = Some(std::sync::Arc::new(dereth_assets::tables::SpellTable {
         id: dereth_primitives::DataId(0x0e00_000e),
         spell_buckets: 1,
         spells: [(
@@ -62,7 +62,7 @@ fn appraisal_display_facts_survive_the_live_projection_and_snapshot() {
         spellset_bucket_index: 0,
         spellsets: Default::default(),
         spellset_order: Vec::new(),
-    });
+    }));
     let view = HudView {
         hud: &hud,
         world: &world,

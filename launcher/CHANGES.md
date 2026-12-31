@@ -11,6 +11,7 @@ section, dated, and opens a new empty one in the same commit as the version.
 ## Unreleased
 
 - Retail is no longer offered for months the retail client can't join.
+- The Accounts page is now Sessions: see who is playing, watch or open their window, and send commands.
 
 ## 0.5.24 (2026-12-30)
 

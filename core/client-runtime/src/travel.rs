@@ -1575,8 +1575,11 @@ pub struct Travel {
     recall_watch: recalls::RecallWatch,
     /// What the server publishes, kept to merge into each world's store as it loads: its
     /// portal table, and its places.
-    published: Vec<dereth_navigation::PortalEdge>,
-    published_places: Vec<dereth_navigation::KnownPlace>,
+    published: Vec<std::sync::Arc<dereth_navigation::PortalEdge>>,
+    published_places: Vec<std::sync::Arc<dereth_navigation::KnownPlace>>,
+    /// The lists those came from, held so the next client in this process to read the same text
+    /// is given them.
+    published_tables: Vec<Table>,
     /// The spells its places say send to a fixed place.
     published_sendings: Vec<dereth_navigation::Sending>,
     /// The towns and landmarks of the places the server publishes, when it says they are the
@@ -1684,6 +1687,7 @@ impl Travel {
             recall_watch: recalls::RecallWatch::default(),
             published: Vec::new(),
             published_places: Vec::new(),
+            published_tables: Vec::new(),
             published_sendings: Vec::new(),
             published_own_places: None,
             hinted: Vec::new(),
@@ -2055,7 +2059,8 @@ impl Travel {
         if let Some(path) = self.files.hints.as_ref().map(|d| d.join(HINT_PORTALS)) {
             match crate::platform::files::read_to_string(&path) {
                 Ok(text) => match PortalStore::from_text(&text) {
-                    Ok(h) => self.portals.merge(h.portals().iter().cloned().map(|mut e| {
+                    Ok(h) => self.portals.merge(h.portals().iter().map(|e| {
+                        let mut e = dereth_navigation::PortalEdge::clone(e);
                         e.source = EdgeSource::Hint;
                         e
                     })),
@@ -2094,6 +2099,9 @@ impl Travel {
     /// Take in what the server publishes, read already ([`Table::of`]), so that only the merge
     /// is left to the frame. How many portals or places it holds.
     pub fn take_published_table(&mut self, table: Table) -> usize {
+        let same = |t: &Table| std::mem::discriminant(t) == std::mem::discriminant(&table);
+        self.published_tables.retain(|t| !same(t));
+        self.published_tables.push(table.clone());
         match table {
             Table::Portals(t) => self.take_published_portals(&t),
             Table::Places(t) => self.take_published_places(&t),
@@ -2116,8 +2124,8 @@ impl Travel {
             self.hinted_places = table
                 .places()
                 .iter()
-                .cloned()
-                .map(|mut p| {
+                .map(|p| {
+                    let mut p = dereth_navigation::KnownPlace::clone(p);
                     p.source = EdgeSource::Hint;
                     p
                 })
@@ -2134,8 +2142,8 @@ impl Travel {
         self.hinted = table
             .portals()
             .iter()
-            .cloned()
-            .map(|mut e| {
+            .map(|e| {
+                let mut e = dereth_navigation::PortalEdge::clone(e);
                 e.source = EdgeSource::Hint;
                 e
             })
@@ -4790,7 +4798,7 @@ impl Travel {
                 _ => None,
             });
         journey
-            .chain(self.portals.portals())
+            .chain(self.portals.portals().iter().map(|e| &**e))
             .find(|e| {
                 global_distance(&e.from, before) < PORTAL_REACH + 3.0
                     && e.to

@@ -357,6 +357,17 @@ fn adapter_display_modes(
 // The real window
 // -------------------------------------------------------------------------------------------
 
+/// The thread's event loop, which can be made only once in a run.
+type SharedLoop = std::rc::Rc<std::cell::RefCell<winit::event_loop::EventLoop<()>>>;
+
+/// Where a window's events come from.
+enum Source {
+    /// This thread's own loop.
+    Own(SharedLoop),
+    /// The thread that runs every session's windows ([`super::window_thread`]).
+    Served(std::sync::mpsc::Receiver<super::window_thread::Said>),
+}
+
 /// The window and the event loop it belongs to, shared by the [`WinitWindow`] that pumps the loop
 /// and the cursor images that make cursors on it ([`cursor_window`]).
 ///
@@ -366,8 +377,14 @@ pub struct DesktopWindow {
     window: winit::window::Window,
     #[cfg(target_os = "macos")]
     window: AppKitWindow,
-    /// Borrowed mutably only while a drain runs; a cursor is made between drains.
-    event_loop: std::cell::RefCell<winit::event_loop::EventLoop<()>>,
+    /// Borrowed mutably only while a drain runs; a cursor is made between drains. Shared, since it
+    /// outlives a window closed for another to be opened later ([`close_window`]).
+    source: Source,
+    /// The window's own handle, which it answers only on the thread that made it.
+    #[cfg(windows)]
+    handle: Option<winit::raw_window_handle::Win32WindowHandle>,
+    #[cfg(target_os = "macos")]
+    handle: Option<usize>,
     /// How the window holds the pointer for a camera drag, if it does.
     hold: std::cell::Cell<Hold>,
     /// What the client counts the window's size and the pointer in.
@@ -500,9 +517,11 @@ impl Drop for DesktopWindow {
         #[cfg(target_os = "macos")]
         if !std::thread::panicking() {
             use winit::platform::pump_events::EventLoopExtPumpEvents;
-            self.event_loop
-                .get_mut()
-                .pump_app_events(Some(std::time::Duration::ZERO), &mut self.window);
+            if let Source::Own(event_loop) = &self.source {
+                event_loop
+                    .borrow_mut()
+                    .pump_app_events(Some(std::time::Duration::ZERO), &mut self.window);
+            }
         }
     }
 }
@@ -560,8 +579,16 @@ impl DesktopWindow {
     /// which no caller does.
     #[must_use]
     pub fn make_cursor(&self, picture: CursorPicture) -> Option<HostCursor> {
-        let event_loop = self.event_loop.try_borrow().ok()?;
-        Some(HostCursor(event_loop.create_custom_cursor(picture.0)))
+        match &self.source {
+            Source::Own(event_loop) => {
+                let event_loop = event_loop.try_borrow().ok()?;
+                Some(HostCursor(event_loop.create_custom_cursor(picture.0)))
+            }
+            Source::Served(_) => super::window_thread::ask(move |event_loop, _| {
+                event_loop.create_custom_cursor(picture.0)
+            })
+            .map(HostCursor),
+        }
     }
 
     /// Make `cursor` the pointer's image over the window's client area.
@@ -712,6 +739,70 @@ std::thread_local! {
     /// The window this thread opened, by its [`WindowHost::raw_handle`], for the cursor images.
     static CURSOR_WINDOW: std::cell::RefCell<Option<(isize, std::rc::Weak<DesktopWindow>)>> =
         const { std::cell::RefCell::new(None) };
+
+    /// The event loop of the window [`close_window`] closed, until [`open_window`] opens another.
+    static KEPT_LOOP: std::cell::RefCell<Option<SharedLoop>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Close `window` in a run that goes on, keeping what the next one is opened on.
+pub fn close_window(window: Box<dyn WindowHost>) {
+    use winit::platform::pump_events::EventLoopExtPumpEvents;
+
+    let kept = CURSOR_WINDOW
+        .with(|w| w.borrow_mut().take())
+        .and_then(|(_, window)| window.upgrade())
+        .and_then(|window| match &window.source {
+            Source::Own(event_loop) => Some(std::rc::Rc::clone(event_loop)),
+            Source::Served(_) => None,
+        });
+    drop(window);
+    let Some(kept) = kept else { return };
+    // The window system closes it when the loop next runs. A Mac's has said so already, while the
+    // window was dropped.
+    let mut closing = Closing {
+        closed: cfg!(target_os = "macos"),
+    };
+    #[cfg(target_os = "macos")]
+    super::front::stand_in_dock(false);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    while !closing.closed && std::time::Instant::now() < deadline {
+        let wait = std::time::Duration::from_millis(5);
+        kept.borrow_mut().pump_app_events(Some(wait), &mut closing);
+    }
+    KEPT_LOOP.with(|k| *k.borrow_mut() = Some(kept));
+}
+
+/// Answer the window system while the window is closed ([`close_window`]), once a frame: to a loop
+/// that stops it looks like a program that hangs, and on Windows whoever sends every window a
+/// message waits for it.
+pub fn rest_closed() {
+    use winit::platform::pump_events::EventLoopExtPumpEvents;
+
+    let kept = KEPT_LOOP.with(|k| k.borrow().clone());
+    if let Some(kept) = kept {
+        let mut nobody = Closing { closed: true };
+        let now = std::time::Duration::ZERO;
+        kept.borrow_mut().pump_app_events(Some(now), &mut nobody);
+    }
+}
+
+/// The event loop's handler while a window closes: its last events are nobody's.
+struct Closing {
+    closed: bool,
+}
+
+impl winit::application::ApplicationHandler for Closing {
+    fn resumed(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {}
+
+    fn window_event(
+        &mut self,
+        _event_loop: &winit::event_loop::ActiveEventLoop,
+        _window_id: winit::window::WindowId,
+        event: winit::event::WindowEvent,
+    ) {
+        self.closed |= matches!(event, winit::event::WindowEvent::Destroyed);
+    }
 }
 
 /// The window opened on this thread whose [`WindowHost::raw_handle`] is `handle`, for the cursor
@@ -1075,6 +1166,26 @@ impl WinitWindow {
     /// offscreen device, which is what the caller would have made of the error anyway.
     #[must_use]
     pub fn render_handles(&self) -> Option<dereth_render::device::WindowHandles> {
+        #[cfg(windows)]
+        if let Some(handle) = self.shared.handle {
+            use winit::raw_window_handle::{HasDisplayHandle as _, RawWindowHandle};
+            return Some(dereth_render::device::WindowHandles {
+                display: self.shared.window.display_handle().ok()?.as_raw(),
+                window: RawWindowHandle::Win32(handle),
+            });
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(view) = self
+            .shared
+            .handle
+            .and_then(|view| std::ptr::NonNull::new(std::ptr::with_exposed_provenance_mut(view)))
+        {
+            use winit::raw_window_handle::{AppKitWindowHandle, HasDisplayHandle as _};
+            return Some(dereth_render::device::WindowHandles {
+                display: self.shared.window.display_handle().ok()?.as_raw(),
+                window: AppKitWindowHandle::new(view).into(),
+            });
+        }
         window_handles(&self.shared.window)
             .map_err(|e| tracing::warn!("{e}"))
             .ok()
@@ -1111,10 +1222,23 @@ impl WinitWindow {
             ),
             queue,
         };
-        self.shared
-            .event_loop
-            .borrow_mut()
-            .pump_app_events(Some(std::time::Duration::ZERO), &mut drain)
+        match &self.shared.source {
+            Source::Own(event_loop) => event_loop
+                .borrow_mut()
+                .pump_app_events(Some(std::time::Duration::ZERO), &mut drain),
+            Source::Served(said) => {
+                use super::window_thread::Said;
+                for said in said.try_iter() {
+                    match said {
+                        Said::Window(event) => drain.window(event),
+                        Said::Motion(delta) => drain.motion(delta),
+                    }
+                }
+                #[cfg(target_os = "macos")]
+                drain.resize_window();
+                winit::platform::pump_events::PumpStatus::Continue
+            }
+        }
     }
 
     fn counted(&self) -> Counted<'_> {
@@ -1231,22 +1355,8 @@ fn window_attributes(
 /// How long the startup sequence waits for the window system to let it make its window.
 const OPEN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// The startup sequence's window-creation half.
-///
-/// The window is made inside the event loop, when the loop reports itself running (`resumed`),
-/// which every desktop backend does on the first drain; the events the new window raises while
-/// that drain lasts -- its first focus, its first size -- are queued as any later drain's are.
-///
-/// # Errors
-/// The window system's reason when the event loop or the window cannot be created. `App` turns it
-/// into a `StartupError::Device`.
-pub fn open_window(
-    cfg: &dereth_client_runtime::config::Config,
-    look: &WindowLook,
-    events: WindowEvents,
-) -> Result<WinitWindow, String> {
-    use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
-
+/// The event loop, set up for the client's window.
+fn build_event_loop() -> Result<winit::event_loop::EventLoop<()>, String> {
     let mut builder = winit::event_loop::EventLoop::builder();
     // **A deliberate modernization** (client divergence CD-004). Display resolutions name
     // physical client pixels, not retail's DPI-virtualized logical pixels. winit's
@@ -1266,12 +1376,62 @@ pub fn open_window(
         use winit::platform::macos::EventLoopBuilderExtMacOS;
         builder.with_activate_ignoring_other_apps(super::front::started_by_the_front_app());
     }
-    let mut event_loop = builder.build().map_err(|e| format!("event loop: {e}"))?;
+    builder.build().map_err(|e| format!("event loop: {e}"))
+}
 
+/// The startup sequence's window-creation half.
+///
+/// The window is made inside the event loop, when the loop reports itself running (`resumed`),
+/// which every desktop backend does on the first drain; the events the new window raises while
+/// that drain lasts -- its first focus, its first size -- are queued as any later drain's are.
+///
+/// # Errors
+/// The window system's reason when the event loop or the window cannot be created. `App` turns it
+/// into a `StartupError::Device`.
+pub fn open_window(
+    cfg: &dereth_client_runtime::config::Config,
+    look: &WindowLook,
+    events: WindowEvents,
+) -> Result<WinitWindow, String> {
+    use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
+
+    if super::window_thread::serving() {
+        let (cfg_there, look_there) = (cfg.clone(), *look);
+        let (window, handle, pins_size_limits, said) =
+            super::window_thread::ask(move |event_loop, windows| {
+                make_window(event_loop, &cfg_there, &look_there).map(|(window, pins)| {
+                    let said = windows.follow(window.id());
+                    let handle = own_handle(&window);
+                    (window, handle, pins, said)
+                })
+            })
+            .ok_or("window: the windows' thread has ended")??;
+        return Ok(opened_window(
+            window,
+            handle,
+            Source::Served(said),
+            look,
+            events,
+            pins_size_limits,
+            HeldSize::default(),
+        ));
+    }
+    let kept = KEPT_LOOP.with(|k| k.borrow_mut().take());
+    // A loop that has run before does not say again that it is running.
+    let running = kept.is_some();
+    #[cfg(target_os = "macos")]
+    if running {
+        super::front::stand_in_dock(true);
+    }
+    let event_loop = match kept {
+        Some(kept) => kept,
+        None => std::rc::Rc::new(std::cell::RefCell::new(build_event_loop()?)),
+    };
     let held = HeldSize::default();
     let mut opening = Opening {
         cfg,
         look,
+        running,
         opened: None,
         queue: Vec::new(),
         held: &held,
@@ -1279,7 +1439,9 @@ pub fn open_window(
     let deadline = std::time::Instant::now() + OPEN_DEADLINE;
     let mut wait = std::time::Duration::ZERO;
     let (window, pins_size_limits) = loop {
-        let status = event_loop.pump_app_events(Some(wait), &mut opening);
+        let status = event_loop
+            .borrow_mut()
+            .pump_app_events(Some(wait), &mut opening);
         if let Some(opened) = opening.opened.take() {
             break opened?;
         }
@@ -1294,6 +1456,30 @@ pub fn open_window(
         wait = std::time::Duration::from_millis(10);
     };
     events.borrow_mut().append(&mut opening.queue);
+    #[cfg(target_os = "macos")]
+    super::front::window_opened();
+    let handle = own_handle(&window);
+    Ok(opened_window(
+        window,
+        handle,
+        Source::Own(event_loop),
+        look,
+        events,
+        pins_size_limits,
+        held,
+    ))
+}
+
+/// The window just made, with what the client keeps of it.
+fn opened_window(
+    window: winit::window::Window,
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(unused_variables))] handle: OwnHandle,
+    source: Source,
+    look: &WindowLook,
+    events: WindowEvents,
+    pins_size_limits: bool,
+    held: HeldSize,
+) -> WinitWindow {
     set_application_icon(&window);
 
     // The process is DPI-aware (see above), so these are physical pixels; an OS-side query of the
@@ -1316,7 +1502,9 @@ pub fn open_window(
         window,
         #[cfg(target_os = "macos")]
         window: AppKitWindow(Some(window)),
-        event_loop: std::cell::RefCell::new(event_loop),
+        source,
+        #[cfg(any(windows, target_os = "macos"))]
+        handle: handle.0,
         hold: std::cell::Cell::new(Hold::Free),
         units: ClientUnits::of(look),
     });
@@ -1335,7 +1523,7 @@ pub fn open_window(
         let weak = std::rc::Rc::downgrade(&opened.shared);
         CURSOR_WINDOW.with(|w| *w.borrow_mut() = Some((handle, weak)));
     }
-    Ok(opened)
+    opened
 }
 
 /// The event loop's handler while the window is being made: it makes the window when the loop
@@ -1343,6 +1531,8 @@ pub fn open_window(
 struct Opening<'a> {
     cfg: &'a dereth_client_runtime::config::Config,
     look: &'a WindowLook,
+    /// Whether the loop was running before, so that the window is made at once.
+    running: bool,
     /// The window and whether its size limits are held here, or why it could not be made.
     opened: Option<Result<(winit::window::Window, bool), String>>,
     queue: Vec<HostEvent>,
@@ -1356,27 +1546,13 @@ impl winit::application::ApplicationHandler for Opening<'_> {
         _cause: winit::event::StartCause,
     ) {
         event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
+        if self.running {
+            self.make(event_loop);
+        }
     }
 
     fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
-        if self.opened.is_some() {
-            return;
-        }
-        let monitor = event_loop.primary_monitor();
-        let attributes = window_attributes(self.cfg, self.look, monitor.as_ref());
-        self.opened = Some(
-            event_loop
-                .create_window(attributes)
-                .map(|window| {
-                    // First, before this thread does anything that keeps it from answering.
-                    set_class_icon(&window);
-                    // A window the player resizes holds no limits: they would hold it at its
-                    // first size.
-                    let pins = is_wayland(&window) && !self.look.resizable;
-                    (window, pins)
-                })
-                .map_err(|e| format!("window: {e}")),
-        );
+        self.make(event_loop);
     }
 
     fn window_event(
@@ -1403,6 +1579,61 @@ impl winit::application::ApplicationHandler for Opening<'_> {
     }
 }
 
+impl Opening<'_> {
+    fn make(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+        if self.opened.is_some() {
+            return;
+        }
+        self.opened = Some(make_window(event_loop, self.cfg, self.look));
+    }
+}
+
+/// A window's own handle as its thread is told it, for the session on another thread. Windows and
+/// macOS (the view, as a number) answer that thread alone; elsewhere it is nothing.
+struct OwnHandle(
+    #[cfg(windows)] Option<winit::raw_window_handle::Win32WindowHandle>,
+    #[cfg(target_os = "macos")] Option<usize>,
+);
+
+#[cfg(windows)]
+fn own_handle(window: &winit::window::Window) -> OwnHandle {
+    use winit::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+    OwnHandle(match window.window_handle().map(|h| h.as_raw()) {
+        Ok(RawWindowHandle::Win32(h)) => Some(h),
+        _ => None,
+    })
+}
+#[cfg(target_os = "macos")]
+fn own_handle(window: &winit::window::Window) -> OwnHandle {
+    use winit::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+    OwnHandle(match window.window_handle().map(|h| h.as_raw()) {
+        Ok(RawWindowHandle::AppKit(h)) => Some(h.ns_view.as_ptr().expose_provenance()),
+        _ => None,
+    })
+}
+#[cfg(not(any(windows, target_os = "macos")))]
+const fn own_handle(_window: &winit::window::Window) -> OwnHandle {
+    OwnHandle()
+}
+
+/// Make the window, and answer whether its size limits are held here.
+fn make_window(
+    event_loop: &winit::event_loop::ActiveEventLoop,
+    cfg: &dereth_client_runtime::config::Config,
+    look: &WindowLook,
+) -> Result<(winit::window::Window, bool), String> {
+    let monitor = event_loop.primary_monitor();
+    let attributes = window_attributes(cfg, look, monitor.as_ref());
+    let window = event_loop
+        .create_window(attributes)
+        .map_err(|e| format!("window: {e}"))?;
+    // First, before this thread does anything that keeps it from answering.
+    set_class_icon(&window);
+    // A window the player resizes holds no limits: they would hold it at its first size.
+    let pins = is_wayland(&window) && !look.resizable;
+    Ok((window, pins))
+}
+
 /// The event loop's handler for one drain: every window event, routed onto the queue, and the
 /// mouse's own movement while the window holds the pointer.
 struct Drain<'a> {
@@ -1414,6 +1645,36 @@ struct Drain<'a> {
     /// screen.
     presentation: (Option<winit::dpi::PhysicalSize<u32>>, bool),
     queue: &'a mut Vec<HostEvent>,
+}
+
+impl Drain<'_> {
+    /// One of the window's events.
+    fn window(&mut self, event: winit::event::WindowEvent) {
+        match self.shared.held(&event) {
+            HeldEvent::Report | HeldEvent::LetGo => {}
+            HeldEvent::Swallow => return,
+            HeldEvent::Motion((dx, dy)) => {
+                self.queue.push(HostEvent::PointerMotion { dx, dy });
+                return;
+            }
+        }
+        route_window_event(
+            &self.shared.window,
+            self.shared.units,
+            self.held,
+            self.pins_size_limits,
+            self.presentation,
+            self.queue,
+            event,
+        );
+    }
+
+    /// The mouse's own movement, which counts while the window holds the pointer locked.
+    fn motion(&mut self, (dx, dy): (f64, f64)) {
+        if self.shared.holds_pointer_locked() {
+            self.queue.push(HostEvent::PointerMotion { dx, dy });
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1452,23 +1713,7 @@ impl winit::application::ApplicationHandler for Drain<'_> {
         _window_id: winit::window::WindowId,
         event: winit::event::WindowEvent,
     ) {
-        match self.shared.held(&event) {
-            HeldEvent::Report | HeldEvent::LetGo => {}
-            HeldEvent::Swallow => return,
-            HeldEvent::Motion((dx, dy)) => {
-                self.queue.push(HostEvent::PointerMotion { dx, dy });
-                return;
-            }
-        }
-        route_window_event(
-            &self.shared.window,
-            self.shared.units,
-            self.held,
-            self.pins_size_limits,
-            self.presentation,
-            self.queue,
-            event,
-        );
+        self.window(event);
     }
 
     /// The mouse's own movement, reported while the window holds the pointer locked, as the
@@ -1479,10 +1724,8 @@ impl winit::application::ApplicationHandler for Drain<'_> {
         _device_id: winit::event::DeviceId,
         event: winit::event::DeviceEvent,
     ) {
-        if let winit::event::DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
-            if self.shared.holds_pointer_locked() {
-                self.queue.push(HostEvent::PointerMotion { dx, dy });
-            }
+        if let winit::event::DeviceEvent::MouseMotion { delta } = event {
+            self.motion(delta);
         }
     }
 }
@@ -1666,13 +1909,9 @@ struct NativeThread<'w>(&'w winit::window::Window);
 #[cfg(windows)]
 impl ThreadWindows for NativeThread<'_> {
     fn hide_inert(&self) -> Vec<isize> {
-        use winit::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
-        match self.0.window_handle().map(|h| h.as_raw()) {
-            Ok(RawWindowHandle::Win32(h)) => {
-                dereth_console::hide_inert_thread_windows(h.hwnd.get())
-            }
-            _ => Vec::new(),
-        }
+        // On Windows a window's identity is its handle, which any thread can read.
+        isize::try_from(u64::from(self.0.id()))
+            .map_or_else(|_| Vec::new(), dereth_console::hide_inert_thread_windows)
     }
 
     fn show(&self, windows: &[isize]) {
@@ -1724,6 +1963,11 @@ impl WindowHost for WinitWindow {
 
     fn minimize(&self) {
         self.shared.window.set_minimized(true);
+    }
+
+    fn bring_to_front(&self) {
+        self.shared.window.set_minimized(false);
+        self.shared.window.focus_window();
     }
 
     fn has_window(&self) -> bool {

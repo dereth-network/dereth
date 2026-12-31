@@ -328,6 +328,11 @@ impl HorizonFrontEnd {
             dereth_ui_screens::screens::gameplay::logout::STRING_TABLE_ENUM,
             dereth_ui_screens::screens::gameplay::logout::END_SESSION_CONFIRM,
         );
+        self.ui.hud.exit_text = self.strings.text(
+            &store,
+            dereth_ui_screens::screens::gameplay::logout::STRING_TABLE_ENUM,
+            dereth_ui_screens::screens::gameplay::logout::LOGOFF_CONFIRM,
+        );
         self.reread_option_rows(cx);
     }
 
@@ -355,6 +360,18 @@ impl HorizonFrontEnd {
         // This frame's list names the old art's pictures: none of it is drawn from the new art.
         self.list.clear();
         self.ui.art = art;
+    }
+
+    /// The presentation is another one, `present`: everything drawn is uploaded to it again.
+    pub fn forget_uploads<P: dereth_client_runtime::present::Presentation + ?Sized>(
+        &mut self,
+        present: &mut P,
+    ) {
+        self.overlay.release(present);
+        self.list.clear();
+        self.ring_uploaded = false;
+        self.creation_built = None;
+        self.doll_built = None;
     }
 
     /// Whether the game screen is up.

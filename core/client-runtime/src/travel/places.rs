@@ -395,6 +395,7 @@ impl Travel {
     pub(super) fn forget_published(&mut self) {
         self.published.clear();
         self.published_places.clear();
+        self.published_tables.clear();
         self.published_sendings.clear();
         self.published_own_places = None;
     }
@@ -414,12 +415,13 @@ impl Travel {
             Ok(text) => match PlaceStore::from_text(&text) {
                 Ok(p) => {
                     self.package_sendings = super::hints(p.sendings());
-                    std::sync::Arc::make_mut(&mut self.places.store).merge(
-                        p.places().iter().cloned().map(|mut k| {
+                    std::sync::Arc::make_mut(&mut self.places.store).merge(p.places().iter().map(
+                        |k| {
+                            let mut k = dereth_navigation::KnownPlace::clone(k);
                             k.source = EdgeSource::Hint;
                             k
-                        }),
-                    );
+                        },
+                    ));
                 }
                 Err(e) => tracing::warn!(target: "travel", "{}: {e}", path.display()),
             },
