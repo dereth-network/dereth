@@ -12,6 +12,7 @@
 use std::path::PathBuf;
 
 fn main() {
+    stack();
     println!("cargo:rerun-if-changed=assets/auberean-client.rc");
     println!("cargo:rerun-if-changed=assets/auberean.ico");
     if std::env::var("CARGO_CFG_WINDOWS").is_ok() {
@@ -25,6 +26,16 @@ fn main() {
         )
         .manifest_optional()
         .expect("the icon and version resources must compile");
+    }
+}
+
+/// Give the first thread, which runs the game, the 8 MB on Windows that Linux and macOS give it.
+/// Windows' own 1 MB is barely enough to start in.
+fn stack() {
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
+        let msvc = std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc");
+        let switch = if msvc { "/STACK:" } else { "-Wl,--stack," };
+        println!("cargo:rustc-link-arg-bins={switch}{}", 8 << 20);
     }
 }
 

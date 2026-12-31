@@ -3,4 +3,6 @@
 
 mod crash_log;
 mod display_mode_list;
+#[cfg(windows)]
+mod stack;
 mod window_placement;

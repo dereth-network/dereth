@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 mod fly;
+#[cfg(windows)]
+mod stack;
 mod weenie_looks;
 
 #[test]
