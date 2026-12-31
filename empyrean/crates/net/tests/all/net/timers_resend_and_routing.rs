@@ -9,7 +9,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use dereth_transport::conn::{ConnectRequest, ConnectSeeds};
-use dereth_transport::wire::{OutPacket, PacketFlags, ProtoHeader};
+use dereth_transport::wire::{OutPacket, PacketFlags, ParsedPacket, ProtoHeader};
 use empyrean_net::client_message::ClientMessage;
 use empyrean_net::extensions::{
     build_packet_string, calculate_pad_multiple, write_packed_dword,
@@ -793,4 +793,62 @@ fn a_packet_further_ahead_than_a_retransmit_request_reaches_is_not_held() {
             .last_received_packet_sequence(),
         260
     );
+}
+
+/// A packet sent again says the time it is sent again, not the time it first went out: the client
+/// sets its clock to whatever time arrives. The seconds an echo was held are counted anew too, and
+/// the rest of the packet is as it was.
+#[test]
+fn a_packet_sent_again_carries_the_time_of_the_resend() {
+    let (mut net, session, from, mut stream, now) = crate::keys::by_hand();
+    let mut p = OutPacket::new(ProtoHeader {
+        seq_id: 2,
+        rec_id: session.client_id,
+        iteration: 1,
+        ..ProtoHeader::default()
+    });
+    p.add_optional_header(PacketFlags::ECHO_REQUEST, 0.75f32.to_le_bytes().to_vec())
+        .expect("section");
+    let request = p.serialize(Some(stream.next())).expect("encrypted");
+    net.on_datagram(PortKind::C2S, from, &request, now);
+
+    // Past the 20 s between two times, so the reply carries one.
+    let sent = now.advanced(Duration::from_secs(21));
+    let first = parse_all(&net.poll(sent).collect::<Vec<_>>());
+    let first = first
+        .iter()
+        .find(|p| p.header.header.contains(PacketFlags::ECHO_RESPONSE))
+        .expect("an EchoResponse");
+    let time = |p: &ParsedPacket| {
+        let body = &p.optional[&PacketFlags::TIME_SYNC];
+        f64::from_le_bytes(body[..].try_into().expect("8 bytes"))
+    };
+    let held = |p: &ParsedPacket| {
+        let body = &p.optional[&PacketFlags::ECHO_RESPONSE];
+        assert_eq!(body[..4], 0.75f32.to_le_bytes(), "the client's own time");
+        f32::from_le_bytes(body[4..].try_into().expect("4 bytes"))
+    };
+    assert_eq!(time(first).to_bits(), sent.portal_year_ticks.to_bits());
+
+    // Asked for twice: each says its own moment.
+    for seconds in [3, 7] {
+        let again = sent.advanced(Duration::from_secs(seconds));
+        let asked = seq_list(&[first.header.seq_id]);
+        let nak = client_packet(
+            session.client_id,
+            0,
+            &[(PacketFlags::REQUEST_RETRANSMIT, asked)],
+        );
+        net.on_datagram(PortKind::C2S, from, &nak, again);
+        let out = parse_all(&net.poll(again).collect::<Vec<_>>());
+        let resent = out
+            .iter()
+            .find(|p| p.header.header.contains(PacketFlags::RETRANSMISSION))
+            .expect("resent");
+        assert_eq!(resent.header.seq_id, first.header.seq_id);
+        assert_eq!(time(resent).to_bits(), again.portal_year_ticks.to_bits());
+        let since = f64::from(held(resent) - held(first));
+        assert!((since - Duration::from_secs(seconds).as_secs_f64()).abs() < 1e-3);
+        assert_eq!(resent.recovered_key(), first.recovered_key());
+    }
 }

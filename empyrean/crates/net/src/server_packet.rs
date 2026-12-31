@@ -3,11 +3,15 @@
 // Also carries `ServerPacketFragment.cs` and the send side of `PacketHeader.cs` and
 // `PacketFragmentHeader.cs`, whose byte layouts are the shared `dereth_transport::wire` types.
 
+use std::time::Duration;
+
 use dereth_transport::crc::{hash32, wire_checksum};
 use dereth_transport::wire::{
     FragmentHeader, PacketFlags, ProtoHeader, FRAG_HEADER_SIZE, HEADER_SIZE,
 };
 use empyrean_common::dotnet::CsCast;
+
+use crate::ClockSnapshot;
 
 /// ACE `ServerPacket.MaxPacketSize`: the room after the 20-byte header.
 pub const MAX_PACKET_SIZE: i32 = 464;
@@ -61,6 +65,10 @@ pub struct ServerPacket {
     /// ACE `Data`: the optional-header bytes, written through `DataWriter`.
     pub data: Option<Vec<u8>>,
     pub fragments: Vec<ServerPacketFragment>,
+    /// Where in `data` the server's time is, when the packet carries it.
+    pub(crate) time_at: Option<usize>,
+    /// Where in `data` the seconds an echo was held are, and when its request came.
+    pub(crate) held_at: Option<(usize, Duration)>,
     final_checksum: u32,
     issac_xor: u32,
     issac_xor_set: bool,
@@ -79,6 +87,8 @@ impl ServerPacket {
             header: ProtoHeader::default(),
             data: None,
             fragments: Vec::new(),
+            time_at: None,
+            held_at: None,
             final_checksum: 0,
             issac_xor: 0,
             issac_xor_set: false,
@@ -125,6 +135,22 @@ impl ServerPacket {
     // ACE: ServerPacket.InitializeDataWriter
     pub fn initialize_data_writer(&mut self) -> &mut Vec<u8> {
         self.data.get_or_insert_with(|| Vec::with_capacity(32))
+    }
+
+    /// Writes what the packet says of the clock as it is at `now`: the server's time, and the
+    /// seconds an echo has been held.
+    pub(crate) fn write_clock(&mut self, now: ClockSnapshot) {
+        let Some(data) = &mut self.data else {
+            return;
+        };
+        if let Some(at) = self.time_at {
+            data[at..at + 8].copy_from_slice(&now.portal_year_ticks.to_le_bytes());
+        }
+        if let Some((at, received)) = self.held_at {
+            let held = now.monotonic.saturating_sub(received);
+            let holding: f32 = held.as_secs_f64().cs_cast();
+            data[at..at + 4].copy_from_slice(&holding.to_le_bytes());
+        }
     }
 
     // ACE: ServerPacket.CreateReadyToSendPacket

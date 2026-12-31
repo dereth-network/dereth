@@ -721,6 +721,9 @@ impl NetworkSession {
             if !cached_packet.has_flag(PacketFlags::RETRANSMISSION) {
                 cached_packet.add_flags(PacketFlags::RETRANSMISSION);
             }
+            // DIVERGE (V-fresh-clock-when-sent-again): ACE sends the time the packet first had, and
+            // the client sets its clock back to it.
+            cached_packet.write_clock(io.now);
             let bytes = cached_packet.create_ready_to_send_packet();
             push_raw(bytes, core, io);
             return true;
@@ -961,10 +964,10 @@ impl NetworkSession {
         }
         if bundle.time_sync() {
             packet.add_flags(PacketFlags::TIME_SYNC);
-            let t = io.now.portal_year_ticks;
-            packet
-                .initialize_data_writer()
-                .extend_from_slice(&t.to_le_bytes());
+            let w = packet.initialize_data_writer();
+            let at = w.len();
+            w.extend_from_slice(&[0; 8]);
+            packet.time_at = Some(at);
         }
         #[allow(clippy::float_cmp)]
         if bundle.client_time() != -1.0 {
@@ -973,12 +976,13 @@ impl NetworkSession {
             // The holding time: the seconds between the EchoRequest's arrival and this reply.
             // The client takes its round trip as (its time now) - (the echoed time) - (the holding
             // time).
-            let held = io.now.monotonic.saturating_sub(bundle.client_time_received);
-            let holding: f32 = held.as_secs_f64().cs_cast();
             let w = packet.initialize_data_writer();
             w.extend_from_slice(&client_time.to_le_bytes());
-            w.extend_from_slice(&holding.to_le_bytes());
+            let at = w.len();
+            w.extend_from_slice(&[0; 4]);
+            packet.held_at = Some((at, bundle.client_time_received));
         }
+        packet.write_clock(io.now);
     }
 
     /// Whether [`Self::release_resources`] has run.

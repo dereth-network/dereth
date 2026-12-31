@@ -5620,6 +5620,14 @@ pub static DIVERGENCES: &[Divergence] = &[
         tests: "`empyrean-world::all::content::crafting::a_world_can_give_tinkering_its_first_smaller_effects`",
     },
     Divergence {
+        id: "V-fresh-clock-when-sent-again",
+        kind: "retail",
+        headline: "A lost packet that is sent again carries the server's time as it is then, and \
+                   counts anew how long an echo was held, as retail's server did. ACE repeats what \
+                   the packet first said, so the client's clock goes back by the packet's age.",
+        tests: "`empyrean-net::all::net::timers_resend_and_routing::a_packet_sent_again_carries_the_time_of_the_resend`",
+    },
+    Divergence {
         id: "V-gearcraft-augmentation",
         kind: "era",
         headline: "An augmentation gem can specialize Gearcraft, once, as one of 2010 did. ACE has no \
