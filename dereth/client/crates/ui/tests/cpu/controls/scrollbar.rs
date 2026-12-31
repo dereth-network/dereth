@@ -226,6 +226,37 @@ fn the_increment_arrow_is_moved_to_the_origin_and_the_decrement_to_the_far_end()
     );
 }
 
+/// A bar that is moved or made longer with its window keeps its arrows at their ends, and its
+/// thumb in the track between them: giving a bar its size lays it out again, even when the size
+/// is the one it had.
+///
+/// Behaviour: ui.scrollbar.its-arrows-keep-their-ends-when-the-window-changes
+#[test]
+fn a_bar_moved_or_resized_with_its_window_keeps_its_arrows_at_their_ends() {
+    let mut ui = UiSystem::new((800, 600));
+    let (container, _, bar) = tree(&mut ui);
+    let ends = |ui: &UiSystem| {
+        let height = box_of(ui, bar).height();
+        assert_eq!(box_of(ui, child(ui, bar, ARROW_72)).y0, 0, "increment");
+        assert_eq!(box_of(ui, child(ui, bar, ARROW_71)).y0, height - 16);
+        let thumb = box_of(ui, child(ui, bar, THUMB));
+        assert!(thumb.y0 >= 16 && thumb.y1 < height - 16, "{thumb:?}");
+    };
+    ends(&ui);
+    for (width, height) in [(320, 100), (320, 180), (220, 100)] {
+        ui.resize_to(container, width, height);
+        ends(&ui);
+        // What a window made wider does to a bar at its right edge: it goes along, as long as it
+        // was.
+        ui.move_to(bar, width - 16, 0);
+        let b = box_of(&ui, bar);
+        ui.resize_to(bar, b.width(), b.height());
+        ends(&ui);
+        ui.resize_to(bar, 16, height);
+        ends(&ui);
+    }
+}
+
 /// The same function on a **horizontal** bar, where the move to `(right, bottom)` is a move in x.
 ///
 /// This is the case the shipped data gets wrong and the runtime repairs: `0x2100003E`'s

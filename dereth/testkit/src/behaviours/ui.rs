@@ -1416,6 +1416,15 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "ui.scrollbar.its-arrows-keep-their-ends-when-the-window-changes",
+        says: "A scrollbar moved or resized with its window keeps each arrow at its own end and \
+               the thumb between them.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-SCROLLBAR-RESIZE"),
+        station: "dereth-ui::cpu::controls::scrollbar::a_bar_moved_or_resized_with_its_window_keeps_its_arrows_at_their_ends",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "ui.scrollbar.the-arrows-step-the-content-the-right-way",
         says: "The arrow at the top of a scrollbar scrolls the content back towards its start and \
                the arrow at the bottom forward, wherever the window's layout first put the two \

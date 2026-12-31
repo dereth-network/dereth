@@ -175,6 +175,27 @@ pub fn update_layout_of(ui: &mut UiSystem, bar: ElemHandle) {
     s.update_layout(ui, bar);
 }
 
+/// Lay a scroll bar's arrows and thumb out again after it was given a size, its own included:
+/// the anchoring put each arrow back at its design place, which on some bars is the other
+/// arrow's end. Nothing for an element that is not a scroll bar.
+pub(crate) fn lay_out_again(ui: &mut UiSystem, bar: ElemHandle) {
+    let is_bar = ui
+        .node(bar)
+        .and_then(|n| n.behaviour.as_ref())
+        .and_then(|b| b.as_any())
+        .is_some_and(|a| a.is::<Scrollbar>());
+    if !is_bar {
+        return;
+    }
+    let Some(mut b) = ui.take_behaviour(bar) else {
+        return;
+    };
+    if let Some(s) = b.as_any_mut().and_then(|a| a.downcast_mut::<Scrollbar>()) {
+        s.update_layout(ui, bar);
+    }
+    ui.put_behaviour(bar, b);
+}
+
 /// The client's float-to-long conversion, which truncates towards zero.
 fn ftol(v: f32) -> i32 {
     dereth_primitives::num::to_i32(v)
@@ -841,6 +862,9 @@ pub(crate) fn wheel(ui: &mut UiSystem, bar: ElemHandle, up: bool) -> Option<crat
 impl Element for Scrollbar {
     /// Behavior: the type query returns this scrollbar for type `0x0B` and null otherwise.
     /// Its one caller is the scrollable wheel arm; see [`wheel`].
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         Some(self)
     }

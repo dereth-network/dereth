@@ -109,6 +109,7 @@ impl UiSystem {
         let w = clamp(w, props::attr::MAX_WIDTH, props::attr::MIN_WIDTH);
         let b = n.region.box_;
         if b.width() == w && b.height() == hgt {
+            crate::widgets::scrollbar::lay_out_again(self, h);
             let mut out = std::mem::take(&mut self.requests);
             if let Some(b) = self.node(h).and_then(|n| n.behaviour.as_ref()) {
                 b.after_resize(self, &mut out, h);
@@ -126,6 +127,7 @@ impl UiSystem {
         // A list box lays its rows out again at its new size: the anchoring above moved each row
         // as though it were a fixed child, and the rows' places are the list's to give.
         crate::widgets::listbox::lay_out_again(self, h);
+        crate::widgets::scrollbar::lay_out_again(self, h);
         if notify {
             self.broadcast_element_message(h, msg::element::id::RESIZED, 0, 0);
             self.broadcast_global(msg::global::ELEMENT_GEOMETRY, 0);
