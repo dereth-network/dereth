@@ -1908,7 +1908,7 @@ packs = [\"town\"]
     fn listing_builder(dir: &Path) -> PathBuf {
         if cfg!(windows) {
             let p = dir.join("lyceum.cmd");
-            std::fs::write(&p, "@dir /b %6 > \"%~dp0given.txt\"\r\n@exit /b 1\r\n").unwrap();
+            std::fs::write(&p, "@dir /b \"%~6\" > \"%~dp0given.txt\"\r\n@exit /b 1\r\n").unwrap();
             return p;
         }
         let p = dir.join("lyceum");
