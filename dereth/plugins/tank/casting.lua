@@ -248,7 +248,7 @@ local function debuff_step(o, row)
 		run.count("debuffs")
 		run.log_as("DebuffChoice", "%s on %s", s.name, o.name)
 	elseif spells.missing_component(s, why) then
-		run.note("missing components for %s", s.name)
+		run.note_once(spells.revision, "missing components for " .. s.name)
 	elseif no_mana(why) then
 		state.mana_wait = os.clock() + MANA_WAIT
 	else
@@ -405,6 +405,26 @@ function casting.attack_spell(o, row, damage)
 	return spells.within_mana(s, S.get("SpellDiffExcessThreshold-Hunt")), how
 end
 
+-- No attack spell is known for `target`: said once for the damage asked, and the monster left alone
+-- until there is one, a debuff or a ring to cast on it, or something else to fight it with.
+local function leave_spell_less(target, row)
+	local style, gears, weapon, held = gear.style(), S.gear_revision, row.weapon, arms.wielded()
+	run.note_once(spells.revision .. "/" .. gears, "no attack spell known for " .. (row.damage or "auto"))
+	targets.leave_while(target.id, function(o)
+		local now, wielded = monsters.match(o, metas.state()), arms.wielded()
+		if S.gear_revision ~= gears or gear.style() ~= style or now.weapon ~= weapon
+			or (wielded and wielded.id) ~= (held and held.id) or casting.due_debuff(o, now) then
+			return false
+		end
+		local damage = casting.damage_of(o, now)
+		if casting.ring_wanted(now) and spells.ring(spells.MODES[damage] and "auto" or damage,
+			S.get("MaxSpellLevel"), S.get("SpellDiffExcessThreshold-Hunt")) then
+			return false
+		end
+		return casting.attack_spell(o, now, damage) == nil
+	end)
+end
+
 -- How far off its heading the character turns to cast at a monster before a breakable turn looks
 -- again, degrees.
 local TURN_BREAK = 20
@@ -446,7 +466,7 @@ function casting.step(target, row)
 				run.log_as("SpellCast", "ring: %s", ring.name)
 				casting.jiggle(target)
 			elseif spells.missing_component(ring, why) then
-				run.note("missing components for %s", ring.name)
+				run.note_once(spells.revision, "missing components for " .. ring.name)
 			elseif no_mana(why) then
 				state.mana_wait = os.clock() + MANA_WAIT
 			else
@@ -466,7 +486,7 @@ function casting.step(target, row)
 		if gear.magic[gear.style()] and (row.damage or "auto") == "auto" then
 			parts.engine.pause("no usable attack spell for " .. gear.style())
 		else
-			run.note("no attack spell known for %s", tostring(row.damage))
+			leave_spell_less(target, row)
 		end
 		return false
 	end
@@ -532,7 +552,7 @@ function casting.step(target, row)
 		local reason = "missing components for " .. s.name
 		local next_spell = casting.attack_spell(target, row, casting.damage_of(target, row))
 		if next_spell then
-			run.note("%s, using %s", reason, next_spell.name)
+			run.note_once(spells.revision, reason .. ", using " .. next_spell.name)
 		else
 			arms.no_supplies(row, reason, s)
 		end

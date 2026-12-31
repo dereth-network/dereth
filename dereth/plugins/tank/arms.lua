@@ -214,7 +214,11 @@ function arms.take_up(name, id)
 	end
 	local ok, why = gear.take_up(want, parts.engine)
 	if not run.active() then return false end
-	run.note(ok and "taking up %s" or "could not take up %s: %s", want.name, tostring(why))
+	if ok then
+		run.note("taking up %s", want.name)
+	else
+		run.note_once(S.gear_revision, string.format("could not take up %s: %s", want.name, tostring(why)))
+	end
 	state.missile = ok and want.class == "MissileWeapon" or false
 	-- A thrown weapon is its own ammunition.
 	if state.missile and not arms.is_grenade(want) then

@@ -58,6 +58,7 @@ function run.reset_tally()
 		heals = 0, recharges = 0, rests = 0, given_up = 0, swings = 0, buffs = 0, debuffs = 0, started = os.clock(), started_at = os.time(),
 	}
 	feedback.reset(state.tally)
+	run.forget_said()
 end
 
 -- One more (or `n` more) of `what` in the run's tally.
@@ -162,6 +163,17 @@ end
 -- the console.
 function run.note(fmt, ...)
 	run.log_as("Misc", fmt, ...)
+end
+
+-- A line every round can come to: said once a run, and again when `mark`, what it was true of (the
+-- spells known, the weapons set), is another.
+local said = {}
+function run.forget_said() said = {} end
+function run.note_once(mark, line)
+	if said[line] ~= mark then
+		said[line] = mark
+		run.note("%s", line)
+	end
 end
 
 -- An error's own words: its first line, without the place in the code it came from.

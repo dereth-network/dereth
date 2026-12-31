@@ -23,6 +23,8 @@ local state = {
 	strikes = {}, -- how many times each has been left alone, so one that keeps failing is left longer
 	-- Those passed over on patrol, by id: { route, until_at, distance }.
 	detours = {},
+	-- Those the character has nothing to fight with, by id: { holds, look_at }.
+	unarmed = {},
 	-- A named victim stays dead until removal. A match by location can
 	-- instead be a living neighbor standing over the corpse.
 	dead_ids = {},
@@ -78,6 +80,7 @@ function targets.reset()
 	state.ghost_casts = {}
 	state.sights = {}
 	state.detours = {}
+	state.unarmed = {}
 end
 
 -- How long a monster passed over is left, seconds, and how much closer it comes to count again, meters.
@@ -108,6 +111,7 @@ end
 -- An object gone from the world: what was known of it as a monster is let go.
 function targets.forget(id)
 	state.detours[id] = nil
+	state.unarmed[id] = nil
 	state.ghosts[id] = nil
 	state.dead_ids[id] = nil
 	state.ignored[id] = nil
@@ -135,6 +139,32 @@ function targets.blacklist(id, name, why)
 	if state.target ~= nil and state.target.id == id then
 		state.target = nil
 	end
+end
+
+-- How often what keeps a monster from being fought is looked at again, seconds.
+local LOOK_AGAIN = 1
+
+-- Leave monster `id`, which the character has nothing to fight with, alone, near or far, for as long
+-- as `holds(o)` answers true.
+function targets.leave_while(id, holds)
+	state.unarmed[id] = { holds = holds, look_at = os.clock() + LOOK_AGAIN }
+	if state.target ~= nil and state.target.id == id then
+		state.target = nil
+	end
+end
+
+-- Whether `o` is still one the character has nothing to fight with.
+local function left_unarmed(o)
+	local left = state.unarmed[o.id]
+	if not left then return false end
+	if os.clock() >= left.look_at then
+		if not left.holds(o) then
+			state.unarmed[o.id] = nil
+			return false
+		end
+		left.look_at = os.clock() + LOOK_AGAIN
+	end
+	return true
 end
 
 -- A ghost: a monster the client shows that the server no longer has. It is left alone until the
@@ -284,6 +314,7 @@ function targets.eligible(o, d, min, me)
 		if dead == true or os.clock() < dead then return nil end
 		state.dead_ids[o.id] = nil
 	end
+	if left_unarmed(o) then return nil end
 	-- One hitting the character from within reach is fought whatever its strikes: resting beside
 	-- it would only let it finish the fight.
 	if targets.is_ignored(o.id) and (d > targets.AT_HAND or (state.strikes[o.id] or 0) >= STRIKES and not feedback.threat(o.id)) then

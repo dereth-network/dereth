@@ -7388,6 +7388,113 @@ fn missing_spell_components_change_the_spell_and_never_blacklist_a_monster() {
 }
 
 /// Behaviour: plugins.samples.the-tank-equips-and-fights-in-the-selected-combat-style
+/// A Drudge hits the caster from a step away, and the row asks for frost, which it knows no spell of.
+#[test]
+fn a_monster_with_no_attack_spell_for_it_is_left_alone_and_said_once_until_something_changes() {
+    let mut run = tank_in(
+        PluginRun::new(),
+        &SharedFiles::default(),
+        vec![
+            wand(),
+            monster_at(0x8000_0310, "Drudge", 0.0, 1.0),
+            monster_at(0x8000_0311, "Rat", 0.0, 4.0),
+        ],
+    );
+    run.casts_land(true);
+    hunt(
+        &mut run,
+        &[
+            "/tank set CombatStyle war",
+            "/tank monster damage cold Drudge",
+            "/tank monster damage fire Rat",
+        ],
+        20.0,
+    );
+    let unknown = "no attack spell known for cold";
+    let lines = run.console(TANK);
+    assert_eq!(logged_count(&run, unknown), 1, "{lines:?} {:?}", run.sent());
+    assert_eq!(logged_count(&run, "target Drudge"), 1, "{lines:?}");
+    let sent = run.sent();
+    assert!(sent_count(&run, "cast 27") >= 1, "the Rat: {sent:?}");
+    run.remove(0x8000_0311);
+    run.advance(5.0);
+    let before = sent_count(&run, "cast 27");
+    assert_eq!(logged_count(&run, "target Drudge"), 1);
+    // What the row asks for is one the caster knows: the Drudge is fought.
+    run.type_line("/tank monster damage fire Drudge");
+    run.advance(5.0);
+    assert_eq!(logged_count(&run, "target Drudge"), 2);
+    assert!(sent_count(&run, "cast 27") > before, "{:?}", run.sent());
+    // One it does not know, of another kind: said for that one.
+    run.type_line("/tank monster damage acid Drudge");
+    run.advance(5.0);
+    assert_eq!(logged_count(&run, "no attack spell known for acid"), 1);
+    assert_eq!(logged_count(&run, unknown), 1);
+}
+
+/// Behaviour: plugins.samples.the-tank-equips-and-fights-in-the-selected-combat-style
+/// What goes wrong again and again in a fight: a weapon the row names and the pack lacks, combat
+/// mode refused, and a debuff's components missing.
+#[test]
+fn what_every_step_of_a_fight_can_say_again_is_said_once() {
+    let drudge = || monster_at(0x8000_0310, "Drudge", 0.0, 1.0);
+    let said =
+        |run: PluginRun, objects: Vec<ScriptedObject>, lines: &[&str], secs: f64, line: &str| {
+            let mut run = tank_in(run, &SharedFiles::default(), objects);
+            run.casts_land(true);
+            hunt(&mut run, lines, secs);
+            assert_eq!(
+                logged_count(&run, line),
+                1,
+                "{line}: {:?}",
+                run.console(TANK)
+            );
+            run
+        };
+    let run = said(
+        PluginRun::new(),
+        vec![blade(0x8000_0152, "Sword", 12), drudge()],
+        &["/tank monster weapon Mace Drudge"],
+        20.0,
+        "no Mace to fight Drudge with",
+    );
+    assert!(sent_count(&run, "melee_attack 0x80000310") > 1);
+    let bomb = ScriptedObject {
+        locations: Some(loc::MISSILE_WEAPON),
+        stack: Some(10),
+        ..held(0x8000_00F0, "Fire Bomb", item_type::MISSILE_WEAPON)
+    };
+    said(
+        PluginRun::new(),
+        vec![bomb, drudge()],
+        &[
+            "/tank set EnableNav false",
+            "/tank set Consumables Fire Bomb",
+            "/tank set MinimumRingTargets 1",
+            "/tank monster ring on Drudge",
+            "/tank monster damage fire Drudge",
+        ],
+        20.0,
+        "could not enter combat mode",
+    );
+    // A spell without components is tried again after a minute.
+    let run = said(
+        PluginRun::new()
+            .with_spells(&[(25, "Imperil Other I", 4)], true)
+            .with_cast_failures([0x0400; 8]),
+        vec![wand(), drudge()],
+        &[
+            "/tank set CombatStyle war",
+            "/tank monster imperil on Drudge",
+            "/tank monster attack off Drudge",
+        ],
+        150.0,
+        "missing components for Imperil Other I",
+    );
+    assert!(sent_count(&run, "cast 25") > 1, "{:?}", run.sent());
+}
+
+/// Behaviour: plugins.samples.the-tank-equips-and-fights-in-the-selected-combat-style
 #[test]
 fn a_busy_caster_and_a_fizzle_do_not_cost_the_target_its_remaining_attempts() {
     let mut run = tank_in(

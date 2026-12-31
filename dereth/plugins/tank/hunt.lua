@@ -111,6 +111,24 @@ function hunt.fighting(o)
 		and S.get("EnableCombat") and domains.can("combat")
 end
 
+-- How long after combat mode was refused it is asked for again, milliseconds.
+local NO_COMBAT = 1000
+-- The times combat mode was entered: a refusal is said again only after one.
+local entered = 0
+
+-- Into combat mode, from peace. Answers false after a refusal, waited out.
+local function into_combat()
+	if (game.player.combat_mode or 1) > 1 then return true end
+	local ok, why = pawait(combat.set_mode("combat"))
+	if ok then
+		entered = entered + 1
+		return true
+	end
+	run.note_once(entered, "could not enter combat mode: " .. tostring(why))
+	task.sleep(NO_COMBAT)
+	return false
+end
+
 -- Throw `grenade` at `target`: taken up in place of the weapon (the shield or offhand weapon kept),
 -- the weapon remembered to be taken up again, then a missile attack.
 local function throw_grenade(grenade, target)
@@ -119,15 +137,8 @@ local function throw_grenade(grenade, target)
 		arms.set_put_away(now)
 	end
 	run.note("throwing %s at %s", grenade.name, target.name)
-	if not arms.take_up(grenade.name, grenade.id) then
+	if not arms.take_up(grenade.name, grenade.id) or not into_combat() then
 		return
-	end
-	if (game.player.combat_mode or 1) <= 1 then
-		local ok, why = pawait(combat.set_mode("combat"))
-		if not ok then
-			run.note("could not enter combat mode: %s", tostring(why))
-			return
-		end
 	end
 	kills.attack(run.tally(), target, grenade.name)
 	run.count("grenades")
@@ -211,8 +222,8 @@ local WATCHED, CHARGE = 250, 3
 -- Attacks refused as unready in a row before the monster is left alone.
 local UNREADY = 8
 -- Moments waited, milliseconds: for an answer or a swing under way; after a failed attack; for the
--- character to come to rest, a busy one to finish and combat mode to be refused no more.
-local SHORT, SWING, FAILED, SETTLE, BUSY, NO_COMBAT = 150, 100, 500, 700, 750, 1000
+-- character to come to rest and a busy one to finish.
+local SHORT, SWING, FAILED, SETTLE, BUSY = 150, 100, 500, 700, 750
 
 -- One fighting step on `target`: into combat, close in if needed, one attack.
 function hunt.step(target, reason, defending)
@@ -341,7 +352,7 @@ function hunt.step(target, reason, defending)
 	if preset and (not held or not gear.matches(held, style)) then
 		if not gear.equip(parts.engine, style) then return end
 	elseif weapon_name ~= nil and weapon_name ~= "" and not arms.take_up(weapon_name, weapon_id) then
-		run.note("no %s to fight %s with", weapon_name, target.name)
+		run.note_once(S.gear_revision, string.format("no %s to fight %s with", weapon_name, target.name))
 	end
 	local weapon = arms.wielded()
 	if (not weapon or weapon.class == "MeleeWeapon") and avoid_drop(target) then return end
@@ -354,14 +365,7 @@ function hunt.step(target, reason, defending)
 		arms.no_supplies(row, "out of ammunition", nil, weapon)
 		return
 	end
-	if game.player.combat_mode == nil or game.player.combat_mode <= 1 then
-		local ok, why = pawait(combat.set_mode("combat"))
-		if not ok then
-			run.note("could not enter combat mode: %s", tostring(why))
-			task.sleep(NO_COMBAT)
-			return
-		end
-	end
+	if not into_combat() then return end
 	if weapon ~= nil and weapon.class == "WandStaffOrb" then
 		casting.step(target, row)
 		return
