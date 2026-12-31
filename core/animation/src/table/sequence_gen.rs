@@ -17,6 +17,10 @@ use crate::seq::Sequence;
 
 use super::{add_motion, combine_motion, same_sign, subtract_motion, MotionState, MotionTable};
 
+/// The most modifiers put back for one request. The requests of the shipped tables that end by
+/// themselves need 10 at most, in 187 million tried at random.
+const MOST_PUT_BACK: u32 = 32;
+
 /// `num_anims` of an optional `MotionData`.
 fn n(md: Option<&MotionData>) -> u32 {
     md.map_or(0, MotionData::num_anims)
@@ -66,7 +70,6 @@ impl MotionTable {
     /// The `assets` argument supplies animation data explicitly: the observed client uses a global
     /// dat-object cache when appending an animation, whereas this crate resolves ids through the host.
     /// It has no global cache.
-    #[allow(clippy::too_many_lines)]
     pub fn get_object_sequence(
         &self,
         motion: MotionCommand,
@@ -75,6 +78,23 @@ impl MotionTable {
         speed: f32,
         stop_modifiers: bool,
         assets: &dyn AnimAssets,
+    ) -> Option<u32> {
+        let mut left = MOST_PUT_BACK;
+        self.sequence_for(motion, state, seq, speed, stop_modifiers, assets, &mut left)
+    }
+
+    /// [`Self::get_object_sequence`], with how many modifiers may still be put back for the
+    /// request it is part of.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn sequence_for(
+        &self,
+        motion: MotionCommand,
+        state: &mut MotionState,
+        seq: &mut Sequence,
+        speed: f32,
+        stop_modifiers: bool,
+        assets: &dyn AnimAssets,
+        left: &mut u32,
     ) -> Option<u32> {
         if state.style == MotionCommand::NONE {
             return None;
@@ -155,7 +175,7 @@ impl MotionTable {
                     state.substate = new_substate;
                     state.style = motion;
                     state.substate_mod = speed;
-                    self.re_modify(state, seq, assets);
+                    self.re_modify(state, seq, assets, left);
                     return Some(num_anims);
                 }
             }
@@ -226,7 +246,7 @@ impl MotionTable {
                     }
                     state.substate_mod = speed;
                     state.substate = motion;
-                    self.re_modify(state, seq, assets);
+                    self.re_modify(state, seq, assets, left);
                     return Some(num_anims);
                 }
             }
@@ -246,7 +266,7 @@ impl MotionTable {
                     seq.remove_cyclic_anims();
                     add_motion(seq, Some(&link), speed, assets);
                     add_motion(seq, Some(&cycle), state.substate_mod, assets);
-                    self.re_modify(state, seq, assets);
+                    self.re_modify(state, seq, assets, left);
                     return Some(num_anims);
                 }
 
@@ -278,7 +298,7 @@ impl MotionTable {
                         add_motion(seq, Some(&b), speed, assets);
                         add_motion(seq, d.as_ref(), 1.0, assets);
                         add_motion(seq, Some(&c), state.substate_mod, assets);
-                        self.re_modify(state, seq, assets);
+                        self.re_modify(state, seq, assets, left);
                         return Some(num_anims);
                     }
                 }
@@ -296,7 +316,7 @@ impl MotionTable {
             if !state.add_modifier(motion, speed) {
                 // Already present: stop it and re-add, so the speed is the new one.
                 let mut ignored = 0;
-                self.stop_sequence_motion(motion, 1.0, state, seq, &mut ignored, assets);
+                self.stop_sequence_motion(motion, 1.0, state, seq, &mut ignored, assets, left);
                 if !state.add_modifier(motion, speed) {
                     return None;
                 }
@@ -313,14 +333,29 @@ impl MotionTable {
     /// Every active modifier is re-applied on top of the new cycle, taken from the **head** of the
     /// real list each time. Because branch (D) pushes at the head again, the list comes out
     /// reversed — which is the client's own behaviour and is observable in the modifier order.
-    fn re_modify(&self, state: &mut MotionState, seq: &mut Sequence, assets: &dyn AnimAssets) {
+    ///
+    /// The client has no end to it: in a table where two modifiers are cycles of the same style,
+    /// each puts the other back for good. [`MOST_PUT_BACK`] ends that here and forgets them, which
+    /// leaves the motion asked for.
+    fn re_modify(
+        &self,
+        state: &mut MotionState,
+        seq: &mut Sequence,
+        assets: &dyn AnimAssets,
+        left: &mut u32,
+    ) {
         let mut remaining = state.modifiers.len();
         while remaining > 0 {
             let Some(m) = state.modifiers.first().copied() else {
                 return;
             };
+            let Some(fewer) = left.checked_sub(1) else {
+                state.clear_modifiers();
+                return;
+            };
+            *left = fewer;
             state.modifiers.remove(0);
-            self.get_object_sequence(m.motion, state, seq, m.speed_mod, false, assets);
+            self.sequence_for(m.motion, state, seq, m.speed_mod, false, assets, left);
             remaining -= 1;
         }
     }
@@ -336,13 +371,15 @@ impl MotionTable {
         assets: &dyn AnimAssets,
     ) -> Option<u32> {
         let mut num_anims = 0;
-        if self.stop_sequence_motion(motion, speed, state, seq, &mut num_anims, assets) {
+        let mut left = MOST_PUT_BACK;
+        if self.stop_sequence_motion(motion, speed, state, seq, &mut num_anims, assets, &mut left) {
             Some(num_anims)
         } else {
             None
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn stop_sequence_motion(
         &self,
         motion: MotionCommand,
@@ -351,6 +388,7 @@ impl MotionTable {
         seq: &mut Sequence,
         num_anims: &mut u32,
         assets: &dyn AnimAssets,
+        left: &mut u32,
     ) -> bool {
         *num_anims = 0;
         if motion.is_substate() && motion == state.substate {
@@ -358,7 +396,7 @@ impl MotionTable {
                 return false;
             };
             // `stop_modifiers = TRUE`: this is the one caller that passes it.
-            if let Some(k) = self.get_object_sequence(sd, state, seq, 1.0, true, assets) {
+            if let Some(k) = self.sequence_for(sd, state, seq, 1.0, true, assets, left) {
                 *num_anims = k;
             }
             return true;
@@ -389,7 +427,8 @@ impl MotionTable {
         let mut total: u32 = 0;
         while let Some(head) = state.modifiers.first().copied() {
             let mut n: u32 = 0;
-            if !self.stop_sequence_motion(head.motion, 1.0, state, seq, &mut n, assets) {
+            let mut left = MOST_PUT_BACK;
+            if !self.stop_sequence_motion(head.motion, 1.0, state, seq, &mut n, assets, &mut left) {
                 // the client loops on `state.modifier_head` until it is empty and
                 // relies on `StopSequenceMotion` removing the head every time. It can refuse — the
                 // modifier lookup misses — and what retail does then is not known; a
@@ -402,7 +441,8 @@ impl MotionTable {
         }
         let substate = state.substate;
         let mut n: u32 = 0;
-        self.stop_sequence_motion(substate, 1.0, state, seq, &mut n, assets);
+        let mut left = MOST_PUT_BACK;
+        self.stop_sequence_motion(substate, 1.0, state, seq, &mut n, assets, &mut left);
         total.wrapping_add(n)
     }
 }
@@ -797,6 +837,45 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// Two modifiers that are both cycles of the style each put the other back when they start:
+    /// turning with sidestepping, and turning right with turning left, as four shipped tables have
+    /// them. The request ends all the same with the motion asked for, however often they are
+    /// asked for in turn, and the motions after it work as ever.
+    #[test]
+    fn two_modifiers_that_put_each_other_back_come_to_an_end() {
+        let turn = MotionCommand::TURN_RIGHT;
+        for other in [MotionCommand::SIDE_STEP_RIGHT, MotionCommand::TURN_LEFT] {
+            let (t, assets) = fixture();
+            let mut d = t.data().clone();
+            let still = d.cycles[&MotionTable::key(STYLE, MotionCommand::READY)].clone();
+            for m in [turn, other] {
+                d.cycles.insert(MotionTable::key(STYLE, m), still.clone());
+            }
+            let t = MotionTable::new(Arc::new(d));
+            let mut state = MotionState::new();
+            let mut seq = Sequence::new();
+            t.set_default_state(&mut state, &mut seq, &assets)
+                .expect("default");
+            for m in [turn, other].repeat(20) {
+                assert!(t
+                    .do_object_motion(m, &mut state, &mut seq, 1.0, &assets)
+                    .is_some());
+                assert_eq!(state.substate, m);
+                assert!(state.modifiers.is_empty(), "{:?}", state.modifiers);
+            }
+            t.stop_object_completely(&mut state, &mut seq, &assets);
+            t.do_object_motion(
+                MotionCommand::WALK_FORWARD,
+                &mut state,
+                &mut seq,
+                1.0,
+                &assets,
+            )
+            .expect("walk");
+            assert_eq!(state.substate, MotionCommand::WALK_FORWARD);
+        }
     }
 
     /// `re_modify` re-applies the modifiers over the new cycle, and the list comes out reversed

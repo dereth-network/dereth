@@ -290,3 +290,47 @@ fn count_removed(before: &[(DataId, i32, i32, u32)], after: &Sequence) -> usize 
         .count();
     before.len() - keep
 }
+
+/// Turning, sidestepping and walking in any order come to an end in every shipped table. In four
+/// of them turning and sidestepping, or turning right and left, put each other back.
+#[test]
+fn every_order_of_turning_sidestepping_and_walking_ends_in_every_shipped_table() {
+    let assets = common::open();
+    let steps = [
+        (MotionCommand::TURN_RIGHT, 1.0),
+        (MotionCommand::TURN_RIGHT, -1.0),
+        (MotionCommand::TURN_LEFT, 1.0),
+        (MotionCommand::SIDE_STEP_RIGHT, 1.0),
+        (MotionCommand::SIDE_STEP_RIGHT, -1.0),
+        (MotionCommand::SIDE_STEP_LEFT, 1.0),
+        (MotionCommand::WALK_FORWARD, 1.0),
+    ];
+    let ids = assets.ids_of(DbType::MTable);
+    for four in [0x0900_01A9, 0x0900_01FE, 0x0900_020F, 0x0900_0230] {
+        assert!(ids.contains(&DataId(four)));
+    }
+    for id in ids {
+        let data = assets.motion_table(id).expect("a motion table");
+        let styles: Vec<u32> = data.style_defaults.keys().copied().collect();
+        let table = MotionTable::new(data);
+        for style in styles {
+            for order in 0..steps.len().pow(3) {
+                let mut state = MotionState::new();
+                let mut seq = Sequence::new();
+                if table
+                    .set_default_state(&mut state, &mut seq, &assets)
+                    .is_none()
+                {
+                    continue;
+                }
+                table.do_object_motion(MotionCommand(style), &mut state, &mut seq, 1.0, &assets);
+                for place in 0..3 {
+                    let (m, speed) = steps[order / steps.len().pow(place) % steps.len()];
+                    table.do_object_motion(m, &mut state, &mut seq, speed, &assets);
+                }
+                table.stop_object_completely(&mut state, &mut seq, &assets);
+                assert!(state.modifiers.is_empty(), "{id} {style:08X}");
+            }
+        }
+    }
+}
