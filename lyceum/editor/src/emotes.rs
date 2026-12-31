@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 use lyceum_foundry::content::{self, RowRef, SqlDoc, ACTION_COLUMNS, EMOTE_COLUMNS};
 use lyceum_foundry::edit::Weenie;
+use lyceum_foundry::sql_ids::{SETS_BY_HEALTH, SETS_BY_ITEM, SETS_BY_NAME, SETS_BY_TRADE};
 
 use super::collections::{decimal, percent_typed, percent_words, TableRow};
 use super::form::FormEdit;
@@ -32,21 +33,6 @@ const CALLED_BY: [&str; 8] = [
     "min_Health",
     "max_Health",
 ];
-
-/// The categories whose sets answer to a quest, a test, a set's name, words heard or a signal:
-/// their `quest`.
-const ANSWERS: [u32; 17] = [
-    12, 13, 22, 23, 24, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
-];
-
-/// The categories whose sets answer to an item given: their `weenie_Class_Id`.
-const ITEMS: [u32; 2] = [1, 6];
-
-/// The trading category, whose sets answer to a kind of trade.
-const VENDOR: u32 = 2;
-
-/// Taunting when hurt, whose sets answer to how hurt it is.
-const WOUNDED: u32 = 15;
 
 /// One set as the server draws it: the event's draw it is in (by its first set's place), and its
 /// own chance, 0 to 1.
@@ -842,7 +828,7 @@ impl EditorApp {
             return;
         };
         let has = |c: &str| doc.cell(s.emote, c).is_some_and(|v| v.trim() != "NULL");
-        if ANSWERS.contains(&category) || has("quest") {
+        if SETS_BY_NAME.contains(&category) || has("quest") {
             ui.horizontal(|ui| {
                 ui.weak(t.get("emotes.answers_to"));
                 let now = doc
@@ -869,7 +855,7 @@ impl EditorApp {
                 );
             });
         }
-        if ITEMS.contains(&category) || has("weenie_Class_Id") {
+        if SETS_BY_ITEM.contains(&category) || has("weenie_Class_Id") {
             ui.horizontal(|ui| {
                 ui.weak(t.get("emotes.field_item"));
                 let now = doc.cell(s.emote, "weenie_Class_Id").unwrap_or_default();
@@ -891,7 +877,7 @@ impl EditorApp {
                 }
             });
         }
-        if category == VENDOR || has("vendor_Type") {
+        if category == SETS_BY_TRADE || has("vendor_Type") {
             let values = super::fields::enum_values(self.schema.as_ref(), "VendorType");
             let now = doc
                 .cell(s.emote, "vendor_Type")
@@ -920,7 +906,7 @@ impl EditorApp {
                     });
             });
         }
-        if category == WOUNDED || has("min_Health") {
+        if category == SETS_BY_HEALTH || has("min_Health") {
             ui.horizontal(|ui| {
                 ui.weak(t.get("emotes.health_from"));
                 for (c, k) in [("min_Health", "from"), ("max_Health", "to")] {

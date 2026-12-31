@@ -71,7 +71,8 @@ pub mod id {
 }
 
 /// The weenie types whose objects are creatures, and dress as creatures do: creature, admin,
-/// vendor, cow, sentinel, game piece, pet and combat pet.
+/// vendor, cow, sentinel, game piece, pet and combat pet. They are the ones whose weenies in a
+/// server's world database have a creature's attributes.
 pub const CREATURE_TYPES: [u32; 8] = [10, 11, 12, 15, 41, 61, 69, 71];
 
 /// The corpse's weenie type: it shows its own changes when it lists any.

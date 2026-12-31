@@ -15,8 +15,9 @@ use dereth_primitives::{DataId, Vec3};
 use dereth_progression::check::{Field, Finding};
 use dereth_progression::gear::{self, Requirement, Slot};
 use dereth_progression::load::{self, Carried};
+use dereth_rules::appearance::CREATURE_TYPES;
 use lyceum_foundry::edit::Weenie;
-use lyceum_foundry::sql_ids::WeenieFacts;
+use lyceum_foundry::sql_ids::{WeenieFacts, STUCK_TYPES};
 
 use super::{EditorApp, Selection, UiAction};
 use crate::characters::{GearChoice, Recipe, RecipeItem, RecipeSlot, Shown, Start};
@@ -28,25 +29,15 @@ const GIVE_COUNT: u32 = 20;
 /// How many weenies the Add picker lists at once.
 const PICKER_ROWS: usize = 60;
 
-/// The weenie types the server makes creatures of: creatures, administrators, vendors, cows,
-/// sentinels, game pieces and pets.
-const CREATURES: [u32; 8] = [10, 11, 12, 15, 41, 61, 69, 71];
-
-/// The weenie types that stand where they are put whatever their weenie says: portals (a house's
-/// too), hot spots, corpses, doors, pressure plates, lifestones, switches, houses, their slum
-/// lords, hooks, storage and boot spots, and allegiance bindstones.
-const FIXED: [u32; 14] = [7, 13, 14, 19, 24, 25, 26, 53, 55, 56, 57, 58, 59, 65];
-
-/// Whether a player can keep weenie `f` in a pack, by the server's own checks of what a player
-/// picks up: nothing stuck where it stands, and no creature. Things that stand where they are put
-/// (a portal, a door and the like) and generators are left out even when their weenie forgets to
-/// say it is stuck.
+/// Whether a player can keep weenie `f` in a pack: nothing stuck where it stands, and no creature.
+/// Things that stand where they are put (a portal, a door and the like) and generators are left
+/// out even when their weenie forgets to say it is stuck.
 #[must_use]
 pub fn keepable(f: &WeenieFacts) -> bool {
     f.stuck != Some(true)
         && !f.generates
         && f.kind
-            .is_none_or(|k| !CREATURES.contains(&k) && !FIXED.contains(&k))
+            .is_none_or(|k| !CREATURE_TYPES.contains(&k) && !STUCK_TYPES.contains(&k))
 }
 
 /// How far in front of the selected object Play As puts the character, in meters.

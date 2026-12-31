@@ -3,8 +3,12 @@
 use std::path::Path;
 
 use lyceum_foundry::compile;
+use lyceum_foundry::content::Schema;
+use lyceum_foundry::content_check::QUEST_ACTIONS;
 use lyceum_foundry::dats::DatSet;
-use lyceum_foundry::sql_ids::{check, named_ids};
+use lyceum_foundry::sql_ids::{
+    check, named_ids, QUEST_ANSWERS, QUEST_TESTS, SETS_BY_HEALTH, SETS_BY_NAME,
+};
 use lyceum_foundry::Error;
 
 use crate::common::Fixture;
@@ -209,5 +213,53 @@ INSERT INTO `points_of_interest` VALUES (5,'Ayan Baqur',7194,'2026-10-08 05:42:1
             ("Holtburg", 42_820),
             ("Linvak's Tower", 1234)
         ]
+    );
+}
+
+/// The values of the server's enum `of` whose names are `like`, by its schema.
+fn named(of: &str, like: impl Fn(&str) -> bool) -> Vec<u32> {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cpu/world/row_sql_pair/schema.json");
+    let schema = Schema::read(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let names = &schema.enums[of];
+    let mut out: Vec<u32> = names
+        .iter()
+        .filter(|(_, n)| like(n))
+        .map(|(v, _)| *v)
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+#[test]
+fn the_quest_actions_and_the_tests_among_them_are_those_the_server_names_so() {
+    assert_eq!(
+        QUEST_ACTIONS[..],
+        named("EmoteType", |n| n.contains("Quest"))
+    );
+    assert_eq!(
+        QUEST_TESTS[..],
+        named("EmoteType", |n| n.starts_with("InqQuest"))
+    );
+    assert_eq!(
+        QUEST_ANSWERS[..],
+        named("EmoteCategory", |n| n.starts_with("Quest"))
+    );
+}
+
+#[test]
+fn the_sets_called_by_a_name_are_those_that_come_of_a_question_and_four_more() {
+    let outcome = |n: &str| n.ends_with("Success") || n.ends_with("Failure") || n.contains("No");
+    let others = [
+        "HearChat",
+        "GotoSet",
+        "ReceiveLocalSignal",
+        "ReceiveTalkDirect",
+    ];
+    let by_name = named("EmoteCategory", |n| outcome(n) || others.contains(&n));
+    assert_eq!(SETS_BY_NAME[..], by_name);
+    assert_eq!(
+        [SETS_BY_HEALTH][..],
+        named("EmoteCategory", |n| n.contains("Wounded"))
     );
 }

@@ -984,8 +984,28 @@ pub fn class_uses(text: &str) -> Vec<ClassUse> {
     out
 }
 
+/// The emote categories whose sets are called by a name, their `quest`: what comes of a question
+/// (the server's names of these end in Success or Failure, or say there is no such thing, as
+/// `TestNoQuality`), and words heard, a set gone to, a signal and words told, most of whose sets in
+/// the world database have one.
+pub const SETS_BY_NAME: [u32; 17] = [
+    12, 13, 22, 23, 24, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
+];
+
+/// The emote categories whose sets are for an item given, their `weenie_Class_Id`: every set of
+/// these in the world database has one, and no other set does.
+pub const SETS_BY_ITEM: [u32; 2] = [1, 6];
+
+/// The emote category whose sets are for a kind of trade, their `vendor_Type`: every set of it in
+/// the world database has one, and no other set does.
+pub const SETS_BY_TRADE: u32 = 2;
+
+/// The emote category whose sets are for how hurt its weenie is, their `min_Health` and
+/// `max_Health`: the server's name of it is a wounded weenie's taunt.
+pub const SETS_BY_HEALTH: u32 = 15;
+
 /// The emote categories a test of a quest answers with, its set's `quest` the test's message:
-/// done, not done, and not in a fellowship.
+/// done, not done, and not in a fellowship. The server's names of these begin with Quest.
 pub const QUEST_ANSWERS: [u32; 3] = [12, 13, 30];
 
 /// The string properties that name a quest: 33, stamped on whoever picks it up or opens it; 37,
@@ -1311,7 +1331,7 @@ pub struct WeenieFacts {
 }
 
 /// The emote actions that ask after a quest of the player's: whether it has it, how many times
-/// it solved it, and its bits.
+/// it solved it, and its bits. The server's names of these begin with `InqQuest`.
 pub const QUEST_TESTS: [u32; 4] = [21, 30, 102, 103];
 
 /// The quests each weenie's emotes test, read in order: an action's weenie is its set's, found
@@ -1362,6 +1382,15 @@ impl QuestScan {
         }
     }
 }
+
+/// The weenie types, but for the creatures', that stand where they are put: every weenie of these
+/// in the world database is stuck. Portals (a house's too), hot spots, corpses, doors, pressure
+/// plates, lifestones, switches, houses, their slum lords, hooks, storage and boot spots,
+/// allegiance bindstones, altars, games, spells in flight, and other kinds no player holds.
+pub const STUCK_TYPES: [u32; 30] = [
+    7, 13, 14, 17, 19, 24, 25, 26, 27, 30, 33, 36, 39, 42, 43, 45, 46, 47, 49, 52, 53, 55, 56, 57,
+    58, 59, 60, 65, 66, 68,
+];
 
 /// The int properties of the four wield requirements, in [`WeenieFacts::wield`] order.
 pub const WIELD_PROPERTIES: [u32; 12] =

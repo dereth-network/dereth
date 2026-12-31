@@ -46,7 +46,7 @@ pub struct Links {
     has_activate: Option<((Weenie, u64), bool)>,
 }
 
-/// The emote action that sets off what its weenie's spawn is linked to.
+/// The emote action that sets off what its weenie's spawn is linked to: the server's `Activate`.
 pub const ACTIVATE: u32 = 15;
 
 /// What an Activate step of a weenie's emotes sets off: what its spawns are linked to, the
@@ -415,4 +415,18 @@ impl EditorApp {
 fn distance(a: Vec3, b: Vec3) -> f32 {
     let (x, y, z) = (a.x - b.x, a.y - b.y, a.z - b.z);
     (x * x + y * y + z * z).sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_action_that_sets_off_a_link_is_the_one_the_server_names_activate() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../crates/foundry/tests/cpu/world/row_sql_pair/schema.json");
+        let schema = std::fs::read_to_string(path).unwrap();
+        let schema = lyceum_foundry::content::Schema::read(&schema).unwrap();
+        assert_eq!(schema.value("EmoteType", ACTIVATE), Some("Activate"));
+    }
 }

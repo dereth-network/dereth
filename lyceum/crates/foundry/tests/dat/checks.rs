@@ -1,17 +1,20 @@
 //! Behaviour: none (tooling: the building footprint warning and the SQL's data ids, on the retail files; the blanks a new weenie starts from, and every wielded treasure read as the server draws it and written back the same, in both eras' world databases)
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use dereth_assets::world::LandblockInfo;
 use dereth_assets::Decode;
 use dereth_primitives::DataId;
+use dereth_rules::appearance::CREATURE_TYPES;
 use lyceum_foundry::content::{self, PropertyKind, SqlDoc, BLANKS};
 use lyceum_foundry::content_check::{self, Known};
 use lyceum_foundry::dats::DatSet;
 use lyceum_foundry::export::{database_cache, newest_database_for, Era};
 use lyceum_foundry::footprint::{statics_inside, Environments, Footprints};
-use lyceum_foundry::sql_ids::{self, number};
+use lyceum_foundry::sql_ids::{
+    self, number, SETS_BY_HEALTH, SETS_BY_ITEM, SETS_BY_NAME, SETS_BY_TRADE, STUCK_TYPES,
+};
 use lyceum_foundry::validate::{validate, Scope};
 use lyceum_foundry::wielded;
 use lyceum_foundry::{compile, Error};
@@ -276,6 +279,61 @@ fn every_blank_is_a_class_of_its_kind_drawn_with_a_model_in_both_eras_world_data
             s.spawn(move || blanks_in(&world_sql(var, era)));
         }
     });
+}
+
+#[test]
+fn the_lists_of_creatures_stuck_things_and_what_calls_a_set_are_the_world_databases_own() {
+    let path = world_sql("EMPYREAN_WORLD_SQL", Era::Eor);
+    let world = String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned();
+    let weenies = sql_ids::weenie_facts(&world);
+    let mut living = BTreeSet::new();
+    // By category: its sets, and of them those with each of the columns that say what calls one.
+    let columns = ["quest", "weenie_Class_Id", "vendor_Type", "min_Health"];
+    let mut sets: BTreeMap<u32, (u32, [u32; 4])> = BTreeMap::new();
+    sql_ids::rows(&world, |row| {
+        let of = |c| row.get(c).and_then(number);
+        match row.table {
+            "weenie_properties_attribute" => {
+                living.insert(of("object_Id").expect("its weenie").to_string());
+            }
+            "weenie_properties_emote" => {
+                let s = sets
+                    .entry(of("category").expect("its category"))
+                    .or_default();
+                s.0 += 1;
+                for (n, c) in columns.into_iter().enumerate() {
+                    let v = row.get(c).map(content::unquote);
+                    s.1[n] += u32::from(v.is_some_and(|v| v != "NULL" && !v.is_empty()));
+                }
+            }
+            _ => {}
+        }
+    });
+
+    let creatures = living.iter().filter_map(|w| weenies.get(w)?.kind);
+    let creatures: BTreeSet<u32> = creatures.collect();
+    assert_eq!(creatures, BTreeSet::from(CREATURE_TYPES));
+    let mut stand: BTreeSet<u32> = weenies.values().filter_map(|w| w.kind).collect();
+    for w in weenies.values().filter(|w| w.stuck != Some(true)) {
+        w.kind.map(|k| stand.remove(&k));
+    }
+    let stand: Vec<u32> = stand.difference(&creatures).copied().collect();
+    assert_eq!(stand, STUCK_TYPES);
+
+    let mostly = |column: usize| -> Vec<u32> {
+        let most = sets
+            .iter()
+            .filter(|(_, (all, with))| with[column] * 2 > *all);
+        most.map(|(c, _)| *c).collect()
+    };
+    let used: Vec<u32> = SETS_BY_NAME
+        .into_iter()
+        .filter(|c| sets.contains_key(c))
+        .collect();
+    assert_eq!(mostly(0), used);
+    assert_eq!(mostly(1), SETS_BY_ITEM);
+    assert_eq!(mostly(2), [SETS_BY_TRADE]);
+    assert_eq!(mostly(3), [SETS_BY_HEALTH]);
 }
 
 /// Every blank checked in the world database at `path`.

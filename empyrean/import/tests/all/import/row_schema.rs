@@ -454,14 +454,18 @@ fn the_row_and_sql_pair_an_editors_view_is_checked_against_is_the_worlds_own() {
             "the fixture has a {kind}"
         );
     }
-    // The schema's names the rows use, and the weenie's rows' description.
+    // The schema's names the rows use, every one of the emotes', which the builder's lists of them
+    // are checked against, and the weenie's rows' description.
     let mut schema = empyrean_import_schema();
     schema
         .as_object_mut()
         .expect("the schema")
         .retain(|part, _| ["enums", "properties", "rows", "rules"].contains(&part.as_str()));
     for part in ["properties", "enums"] {
-        for (_, names) in schema[part].as_object_mut().expect(part).iter_mut() {
+        for (of, names) in schema[part].as_object_mut().expect(part).iter_mut() {
+            if ["EmoteCategory", "EmoteType"].contains(&of.as_str()) {
+                continue;
+            }
             names
                 .as_object_mut()
                 .expect("names")

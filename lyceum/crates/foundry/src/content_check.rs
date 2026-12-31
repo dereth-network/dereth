@@ -24,12 +24,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use dereth_rules::appearance::CREATURE_TYPES;
+
 use crate::content::{bare, unquote, PropertyKind, Schema};
 use crate::error::Loc;
 use crate::sql_ids::{self, Lines};
 
-/// The emote actions whose message names a quest: the quest, fellowship quest and quest-bit
-/// actions, the object's own as well as the player's.
+/// The emote actions whose message names a quest: those with a quest in the server's name of them,
+/// the object's own and a fellowship's as well as the player's.
 pub const QUEST_ACTIONS: [u32; 27] = [
     20, 21, 22, 30, 31, 32, 33, 58, 60, 61, 70, 79, 80, 81, 82, 83, 84, 85, 86, 102, 103, 104, 105,
     106, 107, 108, 109,
@@ -318,9 +320,6 @@ fn missing_loot(
         })
 }
 
-/// The weenie types of the creatures, which draw what they carry by chance.
-const CREATURES: [u32; 9] = [10, 11, 12, 15, 41, 60, 61, 69, 71];
-
 /// A portal's weenie type.
 const PORTAL: u32 = 7;
 
@@ -436,7 +435,7 @@ impl WeenieRows {
                 }
             }
         }
-        if CREATURES.contains(&kind) {
+        if CREATURE_TYPES.contains(&kind) {
             out.extend(self.sets_past_whole());
         }
         out
