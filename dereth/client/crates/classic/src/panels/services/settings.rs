@@ -13,6 +13,7 @@
 //! that pack is not made for this world, NVIDIA's DLSS named under them where the client carries
 //! its library, and each box's note on the hint line while the pointer rests on it.
 use super::*;
+use dereth_client_contract::options::character_settings;
 use dereth_client_contract::options::interface::Interface;
 use dereth_client_contract::options::remaster;
 use dereth_client_contract::options::sheet::{self, PageId, Row, Value};
@@ -592,6 +593,16 @@ impl Settings {
                 let Some(name) = p.preference() else {
                     return vec![];
                 };
+                if name == character_settings::USE_CHARACTER_SETTINGS {
+                    // The page is about other settings from here on: at once, and what was
+                    // changed and not applied is dropped.
+                    let value = PrefValue::Bool(checked);
+                    let _ = store::set_value(name, value);
+                    self.own.clear();
+                    self.dirty = false;
+                    self.draft = None;
+                    return vec![];
+                }
                 let s = self.draft.as_mut().unwrap();
                 match name {
                     dereth_client_contract::options::names::SOUND_DISABLED => s.effects = checked,

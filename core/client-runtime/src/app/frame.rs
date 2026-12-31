@@ -203,6 +203,7 @@ impl<S: Shell> App<S> {
         spans.step(FrameStep::UiStep);
         self.events.push(FrameEvent::Step(FrameStep::UiStep));
         spans.sub(crate::frame::SubStep::Interface);
+        self.character_settings_use_time();
         self.ui_use_time(shell, dereth_primitives::LocalTime(self.timer.cur_time));
         spans.sub(crate::frame::SubStep::UiInput);
         // Input action dispatch's

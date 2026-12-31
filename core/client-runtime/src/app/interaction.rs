@@ -172,6 +172,12 @@ impl<S: Shell> App<S> {
                 name, value,
             ));
         }
+        // So do the settings that moved because a character's own came into force or left it.
+        for (name, value) in dereth_client_contract::options::character_settings::take_moved() {
+            unowned.push(dereth_client_contract::UiRequest::SetPreference(
+                name, value,
+            ));
+        }
         // The component-fill operation raises its notice synchronously; the vendor-panel
         // receiver opens buying tab `0x100000BA`. The command/model half above
         // owns the basket but not this live tree. Take the edge every frame even without a shell,

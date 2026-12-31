@@ -17,6 +17,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Fixed everyone and everything around you disappearing if a data patch finished while you played.
 - New Interface Scale option for Classic, Fixed and Modern: 100, 200 or 300%.
 - Fixed a setting changed in one client being undone when another closed later.
+- New option: Use Character-specific Settings.
 
 ## 0.5.11 (2026-12-30)
 

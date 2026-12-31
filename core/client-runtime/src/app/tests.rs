@@ -1218,6 +1218,54 @@ fn a_window_that_draws_at_a_share_of_its_screen_offers_the_render_scale_at_its_s
     let _ = std::fs::remove_dir_all(&folder);
 }
 
+/// A character's own settings are saved as it leaves, before anything else of the profile is, and
+/// come back into force when it enters again, each handed to whatever follows it; the character
+/// between the two has everyone's.
+///
+/// Behaviour: options.client-page.a-character-has-settings-of-its-own
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "needs the retail dats (clients/00.00.11.6096): --features retail-dats"
+)]
+fn a_characters_settings_are_saved_as_it_leaves_and_come_back_with_it() {
+    use dereth_client_contract::options::character_settings::{take_moved, USE_CHARACTER_SETTINGS};
+    use dereth_client_contract::options::{names::SOUND_VOLUME, store};
+    use dereth_client_contract::PrefValue;
+    let folder = std::env::temp_dir().join(format!("character-settings-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let store_of_dats = bulk_patch::retail_store();
+    let mut app = bulk_patch::app(&store_of_dats, &folder, folder.join("overlay"), false);
+    let profile = app.cfg.preferences_file.clone();
+    std::fs::write(&profile, "[Sound]\r\nSoundVolume=0.90\r\n").unwrap();
+    store::init();
+    app.start_preferences();
+    app.settings_follow(Some("Asha".into()), "Frostfell");
+    assert!(store::set_value(
+        USE_CHARACTER_SETTINGS,
+        PrefValue::Bool(true)
+    ));
+    assert!(store::set_value(SOUND_VOLUME, PrefValue::Float(0.3)));
+    app.settings_follow(None, "Frostfell");
+    assert_eq!(take_moved(), [(SOUND_VOLUME, PrefValue::Float(0.9))]);
+    assert_eq!(
+        std::fs::read_to_string(&profile).unwrap(),
+        "[Sound]\r\nSoundVolume=0.90\r\n[Character/Frostfell/Asha]\r\n\
+         UseCharacterSettings=True\r\nSound.SoundVolume=0.30\r\n"
+    );
+    for (name, volume) in [("Bron", 0.9), ("Asha", 0.3)] {
+        app.settings_follow(Some(name.into()), "Frostfell");
+        assert_eq!(
+            store::inq_value(SOUND_VOLUME),
+            Some(PrefValue::Float(volume)),
+            "{name}"
+        );
+    }
+    assert_eq!(take_moved(), [(SOUND_VOLUME, PrefValue::Float(0.3))]);
+    store::clear();
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 /// A landscape or remaster option set while playing is recorded in the next world's scene;
 /// an option the store holds is read back from it instead, and is not.
 ///

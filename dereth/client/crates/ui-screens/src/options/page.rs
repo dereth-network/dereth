@@ -104,6 +104,7 @@
 //! of [`dereth_client_contract::options::sheet`], all of them wide; `Input.MouseLookSensitivity` is the one
 //! narrow slider and has none.
 
+use dereth_client_contract::options::character_settings::USE_CHARACTER_SETTINGS;
 use dereth_ui::{ElemHandle, ElementId, StateId, UiSystem};
 
 use crate::element_types::ty;
@@ -1425,8 +1426,10 @@ impl PlayerOptionPage {
     pub fn restore_default_values(&mut self, ui: &mut UiSystem) -> usize {
         let mut n = 0;
         for i in 0..self.options.len() {
-            // The interface choice stays the interface being shown: Defaults does not leave it.
+            // The interface choice stays the interface being shown: Defaults does not leave it. And
+            // whose settings these are stays: Defaults is for the ones in force.
             if self.options[i].preference == dereth_client_contract::options::interface::INTERFACE
+                || self.options[i].preference == USE_CHARACTER_SETTINGS
                 || self.elsewhere.contains(&i)
             {
                 continue;
@@ -1593,6 +1596,14 @@ impl PlayerOptionPage {
                     },
                 ));
             }
+        } else if self.options[i].preference == USE_CHARACTER_SETTINGS {
+            // The page is about other settings from here on, and Cancel has nothing to go back to:
+            // a change that was not applied is dropped first, as when the page closes.
+            let chosen = self.options[i].current.clone();
+            self.restore_saved_values(ui);
+            self.options[i].current = chosen;
+            self.apply(&mut ui.requests, i);
+            self.reread(ui);
         } else {
             self.apply(&mut ui.requests, i);
         }

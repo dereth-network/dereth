@@ -932,6 +932,71 @@ fn the_client_page_s_render_scale_is_there_where_the_host_offers_it_and_apply_ke
     store::clear();
 }
 
+/// While a character is in, the classic page's first row is Use Character-specific Settings. A
+/// click on it is in force at once, and what was changed and not applied is dropped, so Apply does
+/// not write one set's values into the other.
+///
+/// Behaviour: options.client-page.a-character-has-settings-of-its-own
+#[test]
+fn the_client_page_s_switch_to_a_characters_own_settings_is_first_and_works_at_once() {
+    use dereth_client_contract::options::{character_settings, names, store};
+    use dereth_client_contract::PrefValue;
+    let v = View::default();
+    let id = format!("row:{}", character_settings::USE_CHARACTER_SETTINGS);
+    store::init();
+    let mut p = make("sound-graphics").unwrap();
+    let (words, controls) = with_context(&v, |c| {
+        p.event(ControlEvent::Tick, c);
+        whole_client_page(&mut *p, c)
+    });
+    assert!(!words.iter().any(|w| w == character_settings::CAPTION));
+    assert!(controls.iter().all(|k| k.id != id), "no character is in");
+
+    character_settings::enter("Frostfell", "Asha", None);
+    let (words, controls) = with_context(&v, |c| whole_client_page(&mut *p, c));
+    assert!(words.iter().any(|w| w == character_settings::CAPTION));
+    assert!(
+        matches!(controls.iter().find(|k| k.id.starts_with("row:")), Some(k) if k.id == id),
+        "the first row"
+    );
+    let view = names::FIELD_OF_VIEW;
+    let before = store::inq_value(view);
+    event(
+        &mut *p,
+        ControlEvent::Value {
+            id: format!("row:{view}"),
+            value: 10,
+        },
+        &v,
+    );
+    let check = |checked| ControlEvent::Check {
+        id: id.clone(),
+        checked,
+    };
+    event(&mut *p, check(true), &v);
+    assert_eq!(
+        store::inq_value(character_settings::USE_CHARACTER_SETTINGS),
+        Some(PrefValue::Bool(true)),
+        "at once"
+    );
+    let applied = activate(&mut *p, "apply", &v);
+    assert!(
+        !applied
+            .iter()
+            .any(|a| matches!(a, PanelAction::Game(UiRequest::SetPreference(..)))),
+        "{applied:?}"
+    );
+    assert_eq!(store::inq_value(view), before);
+    activate(&mut *p, "defaults", &v);
+    activate(&mut *p, "apply", &v);
+    assert_eq!(
+        store::inq_value(character_settings::USE_CHARACTER_SETTINGS),
+        Some(PrefValue::Bool(true)),
+        "Defaults leaves it"
+    );
+    store::clear();
+}
+
 /// The classic Client Options page has Interface Scale where the host offers it, with the steps
 /// the window has room for, and Apply keeps the choice.
 ///

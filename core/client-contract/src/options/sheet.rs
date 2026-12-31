@@ -13,7 +13,8 @@
 //! and its floating chat windows; Horizon's status bars' colors and numbers. A row for something
 //! the world's era does not have is left out ([`Needs`]).
 //! So is a row for something only some hosts do, where the host does not ([`Row::hosted`]): the
-//! render scale, which only the browser offers.
+//! render scale, which only the browser offers, and the switch to a character's own settings, which
+//! is there while a character is in.
 
 use crate::options::{config::PrefValueConst, interface::Interface};
 use crate::view::PlayerOption;
@@ -259,7 +260,9 @@ impl Row {
     /// UI restore value for either preference owned by this row.
     #[must_use]
     pub fn default_for(&self, preference: &str) -> Option<PrefValueConst> {
-        if preference == super::interface::INTERFACE {
+        if preference == super::interface::INTERFACE
+            || preference == super::character_settings::USE_CHARACTER_SETTINGS
+        {
             return None;
         }
         if self.preference() == Some(preference) {
@@ -866,7 +869,16 @@ const CHAT: [Heading; 6] = [
 
 // ---- Client Options --------------------------------------------------------------------------
 
-const CLIENT_SHARED: [Heading; 5] = [
+const CLIENT_SHARED: [Heading; 6] = [
+    Heading {
+        title: "Character",
+        text: Text::literal("Character"),
+        rows: &[hosted(pref(
+            crate::options::character_settings::CAPTION,
+            Value::Check(crate::options::character_settings::USE_CHARACTER_SETTINGS),
+            Bool(false),
+        ))],
+    },
     Heading {
         title: "Sound",
         text: Text::preference("ID_Sound_SoundSection", "Sound Options"),
@@ -1210,12 +1222,12 @@ const CLIENT_SHARED: [Heading; 5] = [
 ];
 
 #[cfg(not(feature = "fidelity"))]
-const CLIENT: [Heading; 5] = CLIENT_SHARED;
+const CLIENT: [Heading; 6] = CLIENT_SHARED;
 
 /// With the remaster built in, the Client Options page ends with the remaster's boxes under a
 /// heading of their own, on every interface's page.
 #[cfg(feature = "fidelity")]
-const CLIENT: [Heading; 6] = {
+const CLIENT: [Heading; 7] = {
     let s = CLIENT_SHARED;
     [
         s[0],
@@ -1223,6 +1235,7 @@ const CLIENT: [Heading; 6] = {
         s[2],
         s[3],
         s[4],
+        s[5],
         Heading {
             title: super::remaster::HEADING,
             text: Text::literal(super::remaster::HEADING),

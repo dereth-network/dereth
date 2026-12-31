@@ -193,10 +193,15 @@ fn shared_values(s: &ClassicSettings) -> Vec<(&'static str, PrefValue)> {
     out
 }
 
-/// Write the page's values into the shared store.
+/// Write the page's values into the shared store, those it shows otherwise than the store has
+/// them. A value between two of the page's steps stays as it is until the player moves it.
 fn write_shared(s: &ClassicSettings) {
+    let held = from_shared(s);
+    let held = shared_values(&quantize(&held, &held));
     for (name, v) in shared_values(s) {
-        let _ = store::set_value(name, v);
+        if !held.contains(&(name, v.clone())) {
+            let _ = store::set_value(name, v);
+        }
     }
 }
 
@@ -761,6 +766,39 @@ mod tests {
             ),
             sizes
         );
+    }
+    /// Apply writes what the page shows otherwise than the store has it. A camera stiffness
+    /// between two of the slider's steps is not moved to a step, which would make it one of the
+    /// character's own settings though the player never touched it.
+    ///
+    /// Behaviour: options.client-page.a-character-has-settings-of-its-own
+    #[test]
+    fn apply_leaves_a_value_between_two_steps_until_its_slider_moves() {
+        use dereth_client_contract::options::character_settings;
+        use dereth_client_contract::options::names::{CAMERA_STIFFNESS, SCREEN_BRIGHTNESS};
+        store::init();
+        assert!(store::set_value(CAMERA_STIFFNESS, PrefValue::Float(0.45)));
+        character_settings::enter("Frostfell", "Asha", None);
+        assert!(store::set_value(
+            character_settings::USE_CHARACTER_SETTINGS,
+            PrefValue::Bool(true)
+        ));
+        let mut host = SettingsHost::load(from_shared(&settings())).unwrap();
+        host.projection.values.brightness = 0.75;
+        host.persist_resolution((800, 600)).unwrap();
+        assert_eq!(
+            store::inq_value(CAMERA_STIFFNESS),
+            Some(PrefValue::Float(0.45))
+        );
+        assert_eq!(character_settings::shared(CAMERA_STIFFNESS), None);
+        assert!(character_settings::shared(SCREEN_BRIGHTNESS).is_some());
+        host.projection.values.camera_stiffness = 0.9;
+        host.persist_resolution((800, 600)).unwrap();
+        assert_ne!(
+            store::inq_value(CAMERA_STIFFNESS),
+            Some(PrefValue::Float(0.45))
+        );
+        store::clear();
     }
     /// Behaviour: options.client-page.the-classic-page-sends-the-environment-detail-textures-as-set
     #[test]

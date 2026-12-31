@@ -134,18 +134,9 @@ impl<S: Shell> App<S> {
                 // which is every test that does not ask for a profile. The client's own skip.
                 Outcome::Nothing
             } else {
-                use dereth_client_contract::persist::preferences::UserPreferences;
                 let mut n = 0;
                 let saved = crate::platform::files::update(&path, |now| {
-                    let mut ini = now
-                        .and_then(|t| std::str::from_utf8(t).ok())
-                        .and_then(|t| UserPreferences::parse(t).ok())
-                        .unwrap_or(UserPreferences {
-                            // `fopen(path, "w")` is text mode on Windows: a file the client wrote has
-                            // CRLF, and a first run has to start that way too.
-                            crlf: true,
-                            ..Default::default()
-                        });
+                    let mut ini = profile(now);
                     n = dereth_client_contract::options::store::save_into(&mut ini);
                     self.save_window_size(&mut ini);
                     // The interface the player chose in game on the world the launcher named is that
@@ -221,4 +212,19 @@ impl<S: Shell> App<S> {
             ini.write_profile_string(section, name, &format!("{w}x{h}"));
         }
     }
+}
+
+/// The profile as the file holds it now, or an empty one where there is none that can be read.
+pub(super) fn profile(
+    now: Option<&[u8]>,
+) -> dereth_client_contract::persist::preferences::UserPreferences {
+    use dereth_client_contract::persist::preferences::UserPreferences;
+    now.and_then(|t| std::str::from_utf8(t).ok())
+        .and_then(|t| UserPreferences::parse(t).ok())
+        .unwrap_or(UserPreferences {
+            // `fopen(path, "w")` is text mode on Windows: a file the client wrote has CRLF, and a
+            // first run has to start that way too.
+            crlf: true,
+            ..Default::default()
+        })
 }

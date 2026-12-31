@@ -28,6 +28,7 @@ mod probe;
 pub use probe::{AppProbe, AppProbeMut};
 
 mod access;
+mod character_settings;
 mod display;
 mod explore;
 mod frame;
@@ -163,8 +164,8 @@ pub fn shell_error_text(result: i32, url: &str) -> String {
 /// file would be. `None` for a name no option has, or a value it cannot take.
 fn scripted_preference(setting: &str) -> Option<(&'static str, dereth_client_contract::PrefValue)> {
     use dereth_client_contract::options::{
-        classic, drawn_map, frame_rate, interface, landscape, other_worlds, performance,
-        preferences, status_bars, store,
+        character_settings, classic, drawn_map, frame_rate, interface, landscape, other_worlds,
+        performance, preferences, status_bars, store,
     };
     let (key, value) = setting.split_once('=')?;
     let key = key.trim();
@@ -207,6 +208,7 @@ fn scripted_preference(setting: &str) -> Option<(&'static str, dereth_client_con
             landscape::SKY,
             landscape::OBJECTS,
             interface::INTERFACE,
+            character_settings::USE_CHARACTER_SETTINGS,
             performance::PERFORMANCE_PANEL,
             frame_rate::MAX_FRAME_RATE,
             frame_rate::MAX_BACKGROUND_FRAME_RATE,

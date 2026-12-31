@@ -126,6 +126,10 @@ pub struct ClassicUi {
     /// The field of view the options page shows before it is applied, and the stored one it
     /// stands in for.
     field_of_view_preview: Option<(f32, f32)>,
+    /// The settings in force the page last read ([`character_settings::changes`]).
+    ///
+    /// [`character_settings::changes`]: dereth_client_contract::options::character_settings::changes
+    character_settings_changes: u32,
     /// The classic key map as the host last handed it over.
     classic_keys: crate::keystore::ClassicKeys,
     ui_actions: Vec<String>,
@@ -273,6 +277,8 @@ impl ClassicUi {
             preview_held: None,
             settings_host: None,
             field_of_view_preview: None,
+            character_settings_changes:
+                dereth_client_contract::options::character_settings::changes(),
             classic_keys: crate::keystore::ClassicKeys::default(),
             ui_actions: vec![],
             pending_tell: None,
@@ -388,6 +394,12 @@ impl ClassicUi {
             cx.apply_interface_overrides(
                 dereth_client_runtime::ui_context::InterfaceOverrides::ClassicInput,
             );
+        }
+        // Other settings are in force: a character's own, or everyone's again.
+        let changes = dereth_client_contract::options::character_settings::changes();
+        if self.character_settings_changes != changes {
+            self.character_settings_changes = changes;
+            self.shown_again();
         }
         let stretched = crate::keyboard_runtime::stretch_ui();
         let height = cx.present().size().1.saturating_sub(118);

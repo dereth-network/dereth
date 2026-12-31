@@ -609,6 +609,17 @@ pub static DIVERGENCES: &[Divergence] = &[
               stream paced by TCP takes a large world's data in a fraction of the time. The manifest of a large world is itself many megabytes, most of the wait when only a little of the world is new.",
     },
     Divergence {
+        id: "CD-character-settings",
+        title: "A character can have client settings of its own",
+        change: "The Client Options page starts with Use Character-specific Settings, off at first. \
+                 While it is on, what is changed on the page is kept for the character being \
+                 played alone, and everything it has not changed follows the settings every \
+                 character shares. The final client had one set of client settings for all \
+                 characters.",
+        why: "A player can have one character play quietly, or in a smaller window, without \
+              changing the others.",
+    },
+    Divergence {
         id: "CD-chat-links",
         title: "Web addresses in chat are links",
         change: "An http or https address in any chat line, in every interface, is a link: \

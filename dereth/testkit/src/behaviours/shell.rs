@@ -1656,6 +1656,22 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "options.client-page.a-character-has-settings-of-its-own",
+        says: "Use Character-specific Settings is the first row of the client options page in every \
+               interface while a character is in, and off until the player turns it on for that \
+               character, named by its world and its name. While it is on, what is changed on the \
+               page is that character's alone, and the preferences file keeps only what differs \
+               from the shared settings, so a shared change still reaches the rest. Turned off, or \
+               once the character leaves, the shared settings are in force again; turned on again, \
+               the character's own come back. Defaults leaves the switch as it is, and the \
+               interface and the render scale stay everyone's.",
+        since: THIS_CLIENT,
+        divergence: "CD-character-settings",
+        evidence: Evidence::Private("AC-EVID-CHARACTER-SETTINGS"),
+        station: "dereth-client-contract::lib::options::character_settings::tests::a_change_made_with_the_switch_on_is_that_characters_alone",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "options.client-page.a-slider-drag-writes-the-preference-every-tick",
         says: "A press on the client options page's sound volume slider writes the sound volume at \
                once, and no other setting, as the position the bar then reports: a press near the \

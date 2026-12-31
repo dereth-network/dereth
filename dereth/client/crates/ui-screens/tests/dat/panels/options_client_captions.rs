@@ -558,10 +558,11 @@ fn shared_heading_descriptors_use_each_asset_environment_or_their_fallback() {
             std::sync::Arc::new(store),
         )));
         let headings = sheet::page(PageId::Client).headings;
-        assert_eq!(config::resolve_text(&ui, headings[0].text), expected);
-        assert_eq!(config::resolve_text(&ui, headings[3].text), "Era Look");
+        assert_eq!(config::resolve_text(&ui, headings[0].text), "Character");
+        assert_eq!(config::resolve_text(&ui, headings[1].text), expected);
+        assert_eq!(config::resolve_text(&ui, headings[4].text), "Era Look");
         assert_eq!(
-            config::resolve_text(&ui, headings[4].text),
+            config::resolve_text(&ui, headings[5].text),
             "Camera and Mouse"
         );
     }

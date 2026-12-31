@@ -905,3 +905,85 @@ fn the_interface_scale_lists_the_steps_the_window_has_room_for_and_a_press_choos
         assert_eq!(s.config_page.options[i].current, PrefValue::Int(200));
     }
 }
+
+/// While a character is in, the page's first row is Use Character-specific Settings. A press on it
+/// drops what was not applied, and the page shows the settings in force from then on, with nothing
+/// for Cancel to put back; Defaults leaves it as it is.
+///
+/// Behaviour: options.client-page.a-character-has-settings-of-its-own
+#[test]
+fn the_page_starts_with_the_characters_switch_and_follows_it() {
+    use dereth_client_contract::options::{character_settings, names::SOUND_VOLUME};
+    let (_, s) = screen();
+    assert!(
+        s.config_page
+            .options
+            .iter()
+            .all(|o| o.preference != character_settings::USE_CHARACTER_SETTINGS),
+        "no character is in"
+    );
+
+    let mut ui = ui_system(true);
+    assert!(store::set_value(SOUND_VOLUME, PrefValue::Float(0.9)));
+    let kept = dereth_client_contract::persist::preferences::UserPreferences::parse(
+        "[Character/Frostfell/Asha]\nSound.SoundVolume=0.30\n",
+    )
+    .expect("the ini parses");
+    character_settings::enter("Frostfell", "Asha", Some(&kept));
+    let mut s = GamePlayScreen::default();
+    s.create(&mut dereth_ui::framework::ScreenCx::new(&mut ui))
+        .expect("the gameplay screen builds");
+    let volume = index_of(&s.config_page, SOUND_VOLUME);
+    let switch = index_of(&s.config_page, character_settings::USE_CHARACTER_SETTINGS);
+    assert_eq!(switch, 0);
+    assert_eq!(
+        s.config_page.options[switch].label.as_deref(),
+        Some("Use Character-specific Settings")
+    );
+    assert_eq!(
+        s.config_page.options[switch].current,
+        PrefValue::Bool(false)
+    );
+
+    // A change under way when the switch is pressed.
+    assert!(store::set_value(SOUND_VOLUME, PrefValue::Float(0.5)));
+    s.config_page.options[volume].current = PrefValue::Float(0.5);
+    let row = s.config_page.options[switch].row;
+    let list = s
+        .config_page
+        .option_box
+        .as_ref()
+        .expect("option box")
+        .handle;
+    let h = control(&s.config_page, character_settings::USE_CHARACTER_SETTINGS);
+    reveal(&mut ui, h);
+    dereth_ui::widgets::listbox::scroll_item_to_view(&mut ui, list, row);
+    pump(&mut ui, &mut s);
+    for (on, shown) in [(true, 0.3), (false, 0.9), (true, 0.3)] {
+        let b = ui.screen_box(h);
+        let (cx, cy) = (b.x0 + 8, (b.y0 + b.y1) / 2);
+        ui.mouse_down(dereth_ui::focus::action::PRIMARY_CLICK, cx, cy);
+        ui.mouse_up(dereth_ui::focus::action::PRIMARY_CLICK, cx, cy, false);
+        pump(&mut ui, &mut s);
+        assert_eq!(
+            store::inq_value(character_settings::USE_CHARACTER_SETTINGS),
+            Some(PrefValue::Bool(on))
+        );
+        assert_eq!(
+            store::inq_value(SOUND_VOLUME),
+            Some(PrefValue::Float(shown))
+        );
+        assert_eq!(
+            s.config_page.options[volume].current,
+            PrefValue::Float(shown),
+            "the page shows the settings in force"
+        );
+        assert!(s.config_page.options.iter().all(|o| o.current == o.saved));
+    }
+    s.config_page.restore_default_values(&mut ui);
+    assert_eq!(
+        store::inq_value(character_settings::USE_CHARACTER_SETTINGS),
+        Some(PrefValue::Bool(true))
+    );
+    assert!(character_settings::shared(SOUND_VOLUME).is_some());
+}

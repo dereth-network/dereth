@@ -243,7 +243,25 @@ pub fn inq_value_as(name: &str, want: DataType) -> Option<PrefValue> {
 ///
 /// The variable store's whole body is: if the stored type matches, store the value through the
 /// variable pointer and call the change callback if there is one — so a type mismatch is a **silent no-op** in the client, and `false` here.
+///
+/// While a character uses settings of its own, a setting of the Client Options page set here is
+/// the character's ([`super::character_settings`]), whose switch is set here like any other.
 pub fn set_value(name: &str, v: PrefValue) -> bool {
+    use super::character_settings::{note_set, turn, USE_CHARACTER_SETTINGS};
+    if name == USE_CHARACTER_SETTINGS {
+        return matches!(v, PrefValue::Bool(on) if turn(on));
+    }
+    let was = inq_value(name);
+    put(name, v) && {
+        if let Some(was) = &was {
+            note_set(name, was);
+        }
+        true
+    }
+}
+
+/// Put a value into the variable, whoever's setting it is.
+pub(super) fn put(name: &str, v: PrefValue) -> bool {
     REGISTRY.with(|r| {
         let mut r = r.borrow_mut();
         let Some(slot) = r.get_mut(name) else {
@@ -277,6 +295,7 @@ pub fn set_value(name: &str, v: PrefValue) -> bool {
 /// ([`super::landscape::register`]), which are not retail's and are not in the count it returns.
 pub fn init() -> usize {
     REGISTRY.with(|r| r.borrow_mut().clear());
+    super::character_settings::forget();
     let mut n = 0;
     for p in super::preferences::UI_PREFERENCES {
         let (v, t) = match p.registered_default {
@@ -321,6 +340,7 @@ pub fn init() -> usize {
 /// test's enumerated adapter visible to the next one on the same thread.
 pub fn clear() {
     REGISTRY.with(|r| r.borrow_mut().clear());
+    super::character_settings::forget();
     clear_display_choices();
 }
 
@@ -355,16 +375,10 @@ pub fn load(ini: &UserPreferences) -> (usize, usize) {
             let Some((name, slot)) = r.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(key)) else {
                 return false;
             };
-            let parsed = match slot.data_type {
-                DataType::Bool => parse_bool(text).map(PrefValue::Bool),
-                DataType::Int | DataType::UInt => {
-                    set_from_string_uint(name, text).map(PrefValue::Int)
-                }
-                DataType::Float => text.parse::<f32>().ok().map(PrefValue::Float),
-            };
-            match parsed {
+            match parse_as(slot.data_type, name, text) {
                 Some(v) => {
-                    slot.value = v;
+                    let was = std::mem::replace(&mut slot.value, v);
+                    super::character_settings::note_set(name, &was);
                     true
                 }
                 None => false,
@@ -379,6 +393,20 @@ pub fn load(ini: &UserPreferences) -> (usize, usize) {
     // The background frame rate limit replaced an earlier option, read here once.
     super::frame_rate::migrate(ini);
     (applied, ignored)
+}
+
+fn parse_as(data_type: DataType, name: &str, text: &str) -> Option<PrefValue> {
+    match data_type {
+        DataType::Bool => parse_bool(text).map(PrefValue::Bool),
+        DataType::Int | DataType::UInt => set_from_string_uint(name, text).map(PrefValue::Int),
+        DataType::Float => text.parse::<f32>().ok().map(PrefValue::Float),
+    }
+}
+
+/// The value `text` stands for as the registered preference `name`, as [`load`] reads it.
+pub(super) fn parse(name: &str, text: &str) -> Option<PrefValue> {
+    let data_type = REGISTRY.with(|r| r.borrow().get(name).map(|v| v.data_type))?;
+    parse_as(data_type, name, text)
 }
 
 /// A named integer preference with its own parser, stored words and menu rows.
@@ -579,21 +607,28 @@ pub fn save_into(ini: &mut UserPreferences) -> usize {
         let all = r.borrow();
         // The renderer option is left out while it holds no choice, and the render scale where
         // the browser's front page keeps it.
+        // A character's own settings go to its section below, and the shared ones here.
+        let shared = |name: &str, var: &Variable| {
+            super::character_settings::shared(name).unwrap_or_else(|| var.value.clone())
+        };
         let chosen = all.iter().filter(|(name, var)| {
-            !super::renderer::left_out_of_save(name, &var.value)
+            let value = shared(name, var);
+            !super::renderer::left_out_of_save(name, &value)
                 && !super::render_scale::left_out_of_save(name)
-                && (convert_to_string(name, &var.value) != convert_to_string(name, &var.read)
+                && name.as_str() != super::character_settings::USE_CHARACTER_SETTINGS
+                && (convert_to_string(name, &value) != convert_to_string(name, &var.read)
                     || !ini
                         .entries
                         .iter()
                         .any(|(k, _)| k.trim().eq_ignore_ascii_case(name)))
         });
         #[cfg(feature = "fidelity")]
-        let kept =
-            chosen.filter(|(name, var)| !super::fidelity::left_out_of_save(name, &var.value, ini));
+        let kept = chosen.filter(|(name, var)| {
+            !super::fidelity::left_out_of_save(name, &shared(name, var), ini)
+        });
         #[cfg(not(feature = "fidelity"))]
         let kept = chosen;
-        kept.map(|(name, var)| (name.clone(), convert_to_string(name, &var.value)))
+        kept.map(|(name, var)| (name.clone(), convert_to_string(name, &shared(name, var))))
             .collect()
     });
     for (name, value) in &rows {
@@ -604,6 +639,7 @@ pub fn save_into(ini: &mut UserPreferences) -> usize {
         };
         ini.write_profile_string(section, key, value);
     }
+    super::character_settings::save_into(ini);
     rows.len()
 }
 

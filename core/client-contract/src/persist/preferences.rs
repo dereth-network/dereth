@@ -244,6 +244,24 @@ impl UserPreferences {
         true
     }
 
+    /// Take `key` out of `section`, where it is there; every other line stays.
+    pub fn remove_profile_string(&mut self, section: &str, key: &str) {
+        let qualified = Self::key(section, key);
+        while let Some(at) = self
+            .entries
+            .iter()
+            .position(|(k, _)| k.trim().eq_ignore_ascii_case(&qualified))
+        {
+            self.entries.remove(at);
+            let anchors = self.interleaved.iter_mut().map(|(i, _)| i);
+            for i in anchors.chain(self.sections.iter_mut().map(|(i, _)| i)) {
+                if *i > at {
+                    *i -= 1;
+                }
+            }
+        }
+    }
+
     /// The save, reproducing the input byte for byte when nothing changed.
     #[must_use]
     pub fn to_text(&self) -> String {
