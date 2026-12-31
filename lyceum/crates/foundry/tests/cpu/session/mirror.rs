@@ -236,6 +236,37 @@ fn a_change_is_refused_once_the_repositorys_rows_changed_on_the_disk() {
     assert!(e.to_string().contains("changed on the disk"), "{e}");
 }
 
+/// A new loot table of the layer takes the first number no table of the world has, as a row knows
+/// a table by its number alone, whichever kind it is; it is the layer's own, deleted by taking its
+/// row away.
+#[test]
+fn a_new_loot_table_of_the_layer_takes_a_number_no_table_has() {
+    let f = Fixture::new("mirror-new-loot");
+    let (mut s, patch) = session(&f);
+    let (op, first) = s
+        .loot_new(LootKind::Death, None, None, Some("ashen-loot"))
+        .unwrap();
+    s.apply(&op).unwrap();
+    assert_eq!(s.loot_id_of_new(&first), Some(100_000));
+    let row = patch.join("treasure_death/100000.toml");
+    let text = s.rows_text(&row).expect("the new table's row");
+    assert!(text.contains("type = 100000"), "{text}");
+    let (op, second) = s
+        .loot_new(LootKind::Wielded, None, Some("100"), None)
+        .unwrap();
+    s.apply(&op).unwrap();
+    assert_eq!(s.loot_id_of_new(&second), Some(100_001));
+    assert!(s
+        .rows_text(&patch.join("treasure_wielded/100001.toml"))
+        .is_some());
+    s.apply(&s.death_set(100_000, "tier", "3").unwrap())
+        .unwrap();
+    assert!(s.rows_text(&row).unwrap().contains("tier = 3"));
+    let op = s.loot_take_away(LootKind::Death, 100_000, false).unwrap();
+    s.apply(&op).unwrap();
+    assert_eq!(s.rows_text(&row), None);
+}
+
 /// A new weenie of the layer, made from the world below's weenie as the editor makes one, takes
 /// the repository's first free class and is written whole as the patch's row; it is the layer's
 /// own, deleted by taking its row away.
@@ -270,9 +301,15 @@ fn a_new_weenie_of_the_layer_takes_the_repositorys_first_free_class() {
         "{text}"
     );
     assert!(s.layer_makes(class));
-    assert_eq!(
-        s.mirror().unwrap().free_class(&Default::default()),
-        Some(2_000_001)
+    let mirror = s.mirror().unwrap();
+    assert_eq!(mirror.free_class(&Default::default()), Some(2_000_001));
+    let files = s.packs()[s.target()]
+        .sql
+        .iter()
+        .map(|f| (f.path.as_path(), f.text.as_str()));
+    assert!(
+        mirror.classes_in(files).contains(&class),
+        "the checks know it before the world opens again"
     );
     let op = s
         .weenie_removal(&lyceum_foundry::edit::Weenie::Class(class))

@@ -405,7 +405,7 @@ impl EditorApp {
                     .map_err(refused)?;
                 self.apply(&op, false)?;
                 self.loot.new_name.clear();
-                self.loot.open = self.session.treasure_id(&symbol).map(|id| (kind, id));
+                self.loot.open = self.session.loot_id_of_new(&symbol).map(|id| (kind, id));
                 self.show_tab(super::Tab::Loot);
                 Ok(())
             }

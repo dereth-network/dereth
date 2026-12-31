@@ -225,6 +225,12 @@ fn without_head(text: &str) -> &str {
         .map_or(text, |end| t[end + 2..].trim_start_matches(['\r', '\n']))
 }
 
+/// Whether a plain weenie is offered: a world repository's by whether its own world has the blank
+/// (`in_world`), any other world's by whether there is a server's `database` to take it from.
+fn plain_offered(in_world: Option<bool>, database: bool) -> bool {
+    in_world.unwrap_or(database)
+}
+
 impl EditorApp {
     /// The dialog opened: plain, or (`copy_of`) a copy of that weenie, named as it is. The weenie
     /// the editor or the Definition pane shows is first in the copy list.
@@ -234,7 +240,7 @@ impl EditorApp {
             .or_else(|| self.editor.weenie().cloned())
             .or_else(|| self.form_weenie());
         let entry = shown.as_ref().and_then(|w| self.weenie_entry(w)).cloned();
-        let server = self.server_sql.is_some();
+        let plain = self.has_blank(self.editor.creator.kind);
         // The server's database read while a name is typed, for a plain one to start from.
         if let Some(path) = self.server_sql.clone() {
             self.server_classes.read_ahead(path);
@@ -246,7 +252,7 @@ impl EditorApp {
         c.search.clear();
         c.of.clone_from(&shown);
         c.shown = shown;
-        c.copy = copy_of.is_some() || !server;
+        c.copy = copy_of.is_some() || !plain;
         c.name.clear();
         // A copy is named as what it copies, and listed among its own kind.
         if let (Some(_), Some(e)) = (&copy_of, entry) {
@@ -255,6 +261,16 @@ impl EditorApp {
                 c.kind = NewKind::of_entry(&e).unwrap_or(c.kind);
             }
         }
+    }
+
+    /// Whether a plain weenie of `kind` can be made: a world repository's own world has the kind's
+    /// blank, or there is a server's database, which has every one.
+    fn has_blank(&self, kind: NewKind) -> bool {
+        let in_world = self
+            .session
+            .mirror()
+            .map(|m| m.below_has(&format!("weenie {}", kind.blank())));
+        plain_offered(in_world, self.server_sql.is_some())
     }
 
     /// Make it pressed: the weenie made as the dialog says, and the dialog closed; or why not,
@@ -508,7 +524,6 @@ impl EditorApp {
             return;
         }
         let t = self.text.table();
-        let server = self.server_sql.is_some();
         let shown = egui::Modal::new(egui::Id::new("new weenie")).show(ctx, |ui| {
             ui.set_width(460.0);
             ui.heading(t.get("creator.title"));
@@ -553,10 +568,13 @@ impl EditorApp {
                         });
                     ui.end_row();
 
+                    let plain_there = self.has_blank(self.editor.creator.kind);
+                    let c = &mut self.editor.creator;
+                    c.copy |= !plain_there;
                     ui.label(t.get("creator.start"));
                     ui.vertical(|ui| {
                         let plain = ui.add_enabled(
-                            server,
+                            plain_there,
                             egui::RadioButton::new(
                                 !c.copy,
                                 t.get(&format!("creator.plain_{}", c.kind.key())),
@@ -588,7 +606,7 @@ impl EditorApp {
             } else {
                 None
             };
-            let ready = why.is_none() && (c.copy || server);
+            let ready = why.is_none() && (c.copy || self.has_blank(c.kind));
             if let Some(p) = &c.problem {
                 ui.add_space(4.0);
                 ui.colored_label(super::panels::mark::FAULT, p);
@@ -670,6 +688,16 @@ impl EditorApp {
 mod tests {
     //! Behaviour: none (tooling: the world editor's New Weenie dialog)
     use super::*;
+
+    /// A world repository offers a plain weenie when its own world has the blank, with or without a
+    /// server's database on this computer; any other world needs the database.
+    #[test]
+    fn a_repository_offers_the_plain_weenies_its_own_world_has() {
+        assert!(plain_offered(Some(true), false));
+        assert!(!plain_offered(Some(false), true));
+        assert!(plain_offered(None, true));
+        assert!(!plain_offered(None, false));
+    }
 
     #[test]
     fn every_kind_has_a_name_and_a_plain_choice_and_the_dialog_its_words() {

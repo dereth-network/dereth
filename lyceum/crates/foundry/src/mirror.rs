@@ -331,7 +331,8 @@ impl Mirror {
     }
 
     /// The weenie classes the mirror's files `files` (each one's path and text) hold: the
-    /// layer's own, as the session has them.
+    /// layer's own, as the session has them, one made since it opened (in a file of its name)
+    /// among them.
     #[must_use]
     pub fn classes_in<'a>(
         &self,
@@ -339,7 +340,9 @@ impl Mirror {
     ) -> BTreeSet<u32> {
         files
             .into_iter()
-            .filter(|(p, _)| p.starts_with(self.dir.join("weenie")))
+            .filter(|(p, _)| {
+                p.starts_with(self.dir.join("weenie")) || p.starts_with(self.dir.join("weenies"))
+            })
             .filter_map(|(_, t)| self.items(Some(t)).ok())
             .flatten()
             .filter(|(_, kind, _)| kind == "weenie")

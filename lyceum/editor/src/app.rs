@@ -989,6 +989,17 @@ fn world_dats(cfg: &Config, era: dereth_primitives::EraId) -> PathBuf {
     }
 }
 
+/// The landblock a world opens at: the one `asked` for, else where a world repository's characters
+/// start, else the first its packs edit, else `otherwise`.
+fn opening_landblock(
+    asked: Option<u16>,
+    starts_at: Option<u16>,
+    edited: Option<u16>,
+    otherwise: u16,
+) -> u16 {
+    asked.or(starts_at).or(edited).unwrap_or(otherwise)
+}
+
 /// A landblock's coordinates in the window's terms.
 fn block_xy(lb: u16) -> (i32, i32) {
     (i32::from(lb >> 8), i32::from(lb & 0xFF))
@@ -1077,8 +1088,10 @@ impl EditorApp {
         // A world repository is the world of its layers' packs over its land, edited at its
         // newest layer; any other world file is Lyceum's own.
         let repo_world = lyceum_foundry::repo_world::is_repository(&args.world);
+        let mut starts_at = None;
         let mut session = if repo_world {
             let repo = lyceum_foundry::repo::Repo::open(&args.world)?;
+            starts_at = lyceum_foundry::repo_world::start_landblock(&repo);
             let land = args
                 .on
                 .clone()
@@ -1122,16 +1135,12 @@ impl EditorApp {
             let text = std::fs::read_to_string(w).map_err(|e| format!("{}: {e}", w.display()))?;
             session.learn_weenies(&text);
         }
-        let landblock = args
-            .landblock
-            .or_else(|| {
-                session
-                    .packs()
-                    .iter()
-                    .flat_map(|p| p.edits.iter().map(|e| e.landblock))
-                    .next()
-            })
-            .unwrap_or(cfg.landblock);
+        let edited = session
+            .packs()
+            .iter()
+            .flat_map(|p| p.edits.iter().map(|e| e.landblock))
+            .next();
+        let landblock = opening_landblock(args.landblock, starts_at, edited, cfg.landblock);
         cfg.landblock = landblock;
         cfg.width = args.size.0;
         cfg.height = args.size.1;
@@ -6359,6 +6368,18 @@ mod tests {
             !own_weenie(&Weenie::Class(2082), false, None),
             "the server's"
         );
+    }
+
+    /// A world repository opens where its characters start, though its packs change dungeons far
+    /// from there; a world with no start opens at its first edit.
+    #[test]
+    fn a_world_opens_where_its_characters_start_before_its_first_edit() {
+        let start = Some(0x629A);
+        let edit = Some(0x018E);
+        assert_eq!(opening_landblock(None, start, edit, 0xA9B4), 0x629A);
+        assert_eq!(opening_landblock(Some(0x7697), start, edit, 0xA9B4), 0x7697);
+        assert_eq!(opening_landblock(None, None, edit, 0xA9B4), 0x018E);
+        assert_eq!(opening_landblock(None, None, None, 0xA9B4), 0xA9B4);
     }
 
     /// A spawn a world repository's rows bring, one whose setup is learned or changed, and one

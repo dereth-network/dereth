@@ -12,6 +12,9 @@ refuses a release with nothing here ([`RELEASING.md`](RELEASING.md)).
 
 ## Unreleased
 
+- New Dereth worlds open at a starting town, not over open sea.
+- New Dereth worlds can have loot tables of their own.
+
 ## 0.3.10 (2026-12-30)
 
 - Published world maps are sharper, and show the buildings.

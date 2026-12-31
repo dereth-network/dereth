@@ -1247,7 +1247,9 @@ impl Session {
     /// A new table of `kind` in the pack being edited, named `name` (else `loot-1`, `loot-2`,
     /// the first no table of the pack has): a copy of `from` (a table of the world of the same
     /// kind), else a plain start (a wielded treasure's, one set of `first` alone). Answers the
-    /// change and the new table's symbol, in full, which the build numbers.
+    /// change and the new table's symbol, in full, which the build numbers; in a world repository,
+    /// whose rows know a table by its number alone, the number it takes
+    /// ([`Self::loot_id_of_new`] reads either).
     ///
     /// # Errors
     /// No such table to copy, a wielded treasure with nothing to start from, or a name that is
@@ -1305,6 +1307,16 @@ impl Session {
                 }
             },
         };
+        if self.mirror().is_some() {
+            let id = self.free_loot_id().to_string();
+            return Ok((
+                Op::WriteSql {
+                    file: self.loot_file_named(kind, &id),
+                    text: Some(self.loot_text(&id, &rows)),
+                },
+                id,
+            ));
+        }
         let symbol = format!("{pack}:{name}");
         Ok((
             Op::WriteSql {
@@ -1313,6 +1325,20 @@ impl Session {
             },
             symbol,
         ))
+    }
+
+    /// The first id from [`NEW_ID`] up that no table of the world has and nothing names: a world
+    /// repository's next table's.
+    fn free_loot_id(&self) -> u32 {
+        let used: std::collections::BTreeSet<u32> =
+            self.world_loot().iter().map(|t| t.id).collect();
+        (NEW_ID..).find(|id| !used.contains(id)).unwrap_or(NEW_ID)
+    }
+
+    /// The id of a table just made, by the name [`Self::loot_new`] answered.
+    #[must_use]
+    pub fn loot_id_of_new(&self, named: &str) -> Option<u32> {
+        named.parse().ok().or_else(|| self.treasure_id(named))
     }
 
     /// The pack being edited's file of table `id` of `kind`, its text there, and the table's type
