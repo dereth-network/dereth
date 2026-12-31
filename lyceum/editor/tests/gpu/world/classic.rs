@@ -149,10 +149,11 @@ fn each_tool_builds_an_infiltration_world_in_the_layout_of_its_files() {
     let mut ed = editor(&world, &[]);
     let o = pick::block_origin(HOLTBURG);
 
-    // A static placed on Holtburg's open west side is drawn there.
+    // A static placed on Holtburg's open west side is drawn there. It stands against a hut's wall,
+    // which hides it from the other side.
     let (x, y) = (40.0, 60.0);
     let z = ed.session.ground(HOLTBURG, x, y).unwrap();
-    ed.look_at(HOLTBURG, Vec3::new(x, y, z + 1.0), 14.0, -30.0, -20.0);
+    ed.look_at(HOLTBURG, Vec3::new(x, y, z + 1.0), 14.0, 180.0, -20.0);
     for _ in 0..3 {
         ed.frame();
     }
