@@ -1,6 +1,6 @@
 [package]
 name = "dereth-console"
-description = "The desktop's native console attachment, error box, read-only display queries, window class icon, the game window's thread's inert windows, and what Quit does in a Mac's menu."
+description = "The desktop's native console attachment, error box, read-only display queries, window class icon, the game window's thread's inert windows, what Quit does in a Mac's menu, and how the program's heaps give memory back."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

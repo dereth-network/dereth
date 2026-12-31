@@ -37,6 +37,7 @@ fn lower_background_thread() {
 }
 
 fn main() -> std::process::ExitCode {
+    dereth_console::share_heaps();
     // Before *everything*, including the crash log's own `START` record and the stderr line below:
     // `std` resolves the standard handles when it writes, so the console has to exist by the first
     // write or that write is lost. `--no-console` is read straight out of `argv` here rather than

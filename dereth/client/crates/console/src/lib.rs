@@ -1,5 +1,6 @@
 //! The desktop's native console attachment, error box, read-only display queries, window class
-//! icon, the game window's thread's inert windows, and what Quit does in a Mac's menu.
+//! icon, the game window's thread's inert windows, what Quit does in a Mac's menu, and how the
+//! program's heaps give memory back.
 //!
 //! **Depends on** no other crate. **Used by** the client
 //! (`dereth-client`) and the desktop host (`dereth-desktop`).
@@ -7,7 +8,8 @@
 //! **Must never** own or close a native handle, retain a caller's buffer or reach the client
 //! runtime. Unsafe calls are confined to console attachment, the modal error box, the
 //! read-only caret/monitor queries, the executable's shared icon on a window's class, hiding
-//! and showing again the inert windows of the game window's thread, and one item of a Mac's menu.
+//! and showing again the inert windows of the game window's thread, one item of a Mac's menu, and
+//! what the program's heaps hold unused.
 //! Each call returns plain values and keeps its buffers local.
 //!
 //! Under the windows subsystem Windows creates no console, and this crate never makes one: a player
@@ -53,6 +55,10 @@ mod thread_windows;
 #[allow(unsafe_code)]
 mod memory;
 
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[allow(unsafe_code)]
+mod glibc;
+
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 mod quit;
@@ -80,11 +86,21 @@ pub fn heap_use() -> (usize, usize) {
     }
 }
 
-/// Have the program's heaps hand back to the system what they hold unused. Off Windows nothing is
-/// done.
+/// Have the program's heaps hand back to the system what they hold unused, on Windows and on
+/// Linux with glibc.
 pub fn give_back_unused_memory() {
     #[cfg(windows)]
     memory::give_back_unused_memory();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    glibc::give_back_unused_memory();
+}
+
+/// Have the program's threads share four heaps on Linux. glibc makes up to eight for each
+/// processor, each of which keeps what is freed in it, so a game whose window is opened and closed
+/// again would hold more each time. Asked before the first thread is started.
+pub fn share_heaps() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    glibc::share_heaps(4);
 }
 
 /// The system's caret interval in milliseconds; 530 on hosts without the native query.
