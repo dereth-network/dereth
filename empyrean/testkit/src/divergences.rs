@@ -5907,7 +5907,7 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-testkit::all::emotes::server_quests::an_operator_starts_and_clears_a_remembered_event_from_the_console`, \
                 `empyrean-store::all::persistence::shard_migrations::a_shard_of_any_version_keeps_the_servers_quests_claims_and_events`, \
                 `empyrean-content::all::content::server_marks::marks_ride_beside_rows_that_are_packed_as_before`, \
-                `empyrean-world-db::tests::the_check_refuses_a_mark_that_cannot_work_and_a_remembered_event_that_never_ends`",
+                `empyrean-world-db::lib::tests::the_check_refuses_a_mark_that_cannot_work_and_a_remembered_event_that_never_ends`",
     },
     Divergence {
         id: "V-rewards-to-the-last-point",
@@ -5952,7 +5952,7 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-testkit::all::emotes::server_quests::an_operator_sets_what_everyone_does_together_and_nothing_else`, \
                 `empyrean-testkit::all::emotes::server_quests::erasing_a_claim_takes_the_stamp_off_a_character_who_is_away`, \
                 `empyrean-store::all::persistence::shard_migrations::a_shard_of_any_version_keeps_the_servers_quests_claims_and_events`, \
-                `empyrean-world-db::tests::a_quest_counted_for_the_server_and_a_remembered_event_are_marked_on_their_rows`",
+                `empyrean-world-db::lib::tests::a_quest_counted_for_the_server_and_a_remembered_event_are_marked_on_their_rows`",
     },
     Divergence {
         id: "V-shots-lead-along-the-ground",
