@@ -22,6 +22,7 @@ pre-release leaves it for the final release, and its notes show it as it is);
 - Detach: close the window and your character plays on; open it again from the launcher.
 - Mac: Command+Q now logs your character off and saves your settings.
 - Linux: fixed sound cutting out for good after a stutter.
+- Fixed sound staying off after your sound device disconnects and comes back.
 
 ## 0.5.11 (2026-12-30)
 

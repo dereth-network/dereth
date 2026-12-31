@@ -8,7 +8,28 @@
 //! **Must never** reach a client runtime or an application half: it is a device and nothing else,
 //! so any executable can open sound with it (`cargo xtask seams`).
 
-/// How often a stream has reported each kind of error.
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+mod keep;
+
+/// Between two tries for a device once the stream is lost.
+const PAUSE: Duration = Duration::from_secs(2);
+
+/// What `it` guards. Only one stream is open at a time, so nothing waits here for long.
+fn held<T: ?Sized>(it: &Mutex<T>) -> MutexGuard<'_, T> {
+    it.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether a stream that reports this has to be opened again. It goes on by itself after an
+/// underrun, after it has followed the system to another device, and without the priority it asked
+/// for.
+fn ends_the_stream(error: cpal::ErrorKind) -> bool {
+    use cpal::ErrorKind::{DeviceChanged, RealtimeDenied, Xrun};
+    !matches!(error, DeviceChanged | RealtimeDenied | Xrun)
+}
+
+/// How often the output has reported each kind of error.
 #[derive(Default)]
 struct Heard(Vec<(cpal::ErrorKind, u64)>);
 
@@ -35,7 +56,7 @@ fn worth_saying(times: u64) -> bool {
 
 /// The default output endpoint through `cpal`: the executable's
 /// [`AudioOutput`](dereth_audio::output::AudioOutput) implementation. It owns the device probe and
-/// the output stream.
+/// the output stream, and opens another stream when the one it has is lost.
 #[derive(Default)]
 pub struct CpalOutput {
     endpoint: Option<(cpal::Device, cpal::SupportedStreamConfig)>,
@@ -68,29 +89,52 @@ impl dereth_audio::output::AudioOutput for CpalOutput {
 
     fn start(
         &mut self,
-        mut fill: Box<dyn FnMut(&mut [f32]) + Send>,
+        fill: Box<dyn FnMut(&mut [f32]) + Send>,
     ) -> Result<Box<dyn std::any::Any>, String> {
-        use cpal::traits::{DeviceTrait, StreamTrait};
+        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         let Some((device, cfg)) = self.endpoint.as_ref() else {
             return Err("no endpoint was probed".to_owned());
         };
         let stream_cfg: cpal::StreamConfig = cfg.config();
-        let mut heard = Heard::default();
-        let stream = device
-            .build_output_stream(
-                stream_cfg,
-                move |out: &mut [f32], _: &cpal::OutputCallbackInfo| fill(out),
-                move |e| {
-                    let times = heard.again(e.kind());
-                    if worth_saying(times) {
-                        tracing::warn!("audio stream error, {times} so far: {e}");
-                    }
-                },
-                None,
-            )
-            .map_err(|e| e.to_string())?;
-        stream.play().map_err(|e| e.to_string())?;
-        Ok(Box::new(stream))
+        let hundredth = stream_cfg.sample_rate as usize / 100 * usize::from(stream_cfg.channels);
+        let fill = Arc::new(Mutex::new(fill));
+        let heard = Arc::new(Mutex::new(Heard::default()));
+        let mut probed = Some(device.clone());
+        let unheard = Arc::clone(&fill);
+        let open = move |mut lost: keep::Lost| {
+            let device = probed
+                .take()
+                .or_else(|| cpal::default_host().default_output_device())
+                .ok_or_else(|| "no default output device".to_owned())?;
+            let (fill, heard) = (Arc::clone(&fill), Arc::clone(&heard));
+            let stream = device
+                .build_output_stream(
+                    stream_cfg,
+                    move |out: &mut [f32], _: &cpal::OutputCallbackInfo| held(&fill)(out),
+                    move |e| {
+                        let times = held(&heard).again(e.kind());
+                        if worth_saying(times) {
+                            tracing::warn!("audio stream error, {times} so far: {e}");
+                        }
+                        if ends_the_stream(e.kind()) {
+                            lost.tell();
+                        }
+                    },
+                    None,
+                )
+                .map_err(|e| e.to_string())?;
+            stream.play().map_err(|e| e.to_string())?;
+            Ok(stream)
+        };
+        // The mixer goes on while there is no device, so what started meanwhile is over, and not
+        // heard all at once, when sound is back.
+        let mut block = vec![0.0; hundredth];
+        let kept = keep::keep(PAUSE, open, move |pause| {
+            for _ in 0..pause.as_millis() / 10 {
+                held(&unheard)(&mut block);
+            }
+        })?;
+        Ok(Box::new(kept))
     }
 }
 
