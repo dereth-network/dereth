@@ -512,6 +512,9 @@ pub struct Presence {
     pub position_from_create: bool,
     /// The last movement buffer the server sent that the renderer has not applied yet.
     pub pending_movement: Option<MovementBuffer>,
+    /// The last movement the renderer applied, without its one-time actions: what the object is
+    /// doing, for a world built again ([`ObjectStream::create_again`]). The player's is not kept.
+    pub applied_movement: Option<MovementBuffer>,
     /// Whether the latest movement the object accepted has it moving over the ground
     /// ([`moves_over_ground`]); `None` until one arrives. Unlike [`Self::pending_movement`] it is
     /// kept once applied, so a reader learns of a stop when the movement arrives rather than from
@@ -616,6 +619,7 @@ impl Default for Presence {
             contact: false,
             position_from_create: false,
             pending_movement: None,
+            applied_movement: None,
             moving: None,
             objdesc: dereth_protocol::types::ObjDesc::default(),
         }
@@ -1472,6 +1476,17 @@ impl ObjectStream {
         std::mem::take(&mut self.created)
     }
 
+    /// Hand every known object out as created once more, for a world built again that holds none
+    /// of them. Each takes up what it was doing, unless a newer movement is waiting.
+    pub fn create_again(&mut self) {
+        self.created = self.presences.keys().copied().collect();
+        for p in self.presences.values_mut() {
+            if p.pending_movement.is_none() {
+                p.pending_movement = p.applied_movement.take();
+            }
+        }
+    }
+
     /// Take the objects given a new appearance since the last call, each once: the body that stands
     /// there is dressed again as [`Presence::objdesc`] says, and goes on as it was.
     pub fn take_redressed(&mut self) -> Vec<ObjectId> {
@@ -1859,8 +1874,17 @@ impl ObjectStream {
 
     /// Take the movement buffer the server sent for `id`, if one is waiting.
     pub fn take_movement(&mut self, id: ObjectId) -> Option<MovementBuffer> {
-        let pending = self.presences.get_mut(&id)?.pending_movement.take();
-        if self.world.player == Some(id) && pending.is_some() {
+        let e = self.presences.get_mut(&id)?;
+        let pending = e.pending_movement.take();
+        if self.world.player != Some(id) {
+            if let Some(movement) = &pending {
+                let mut kept = movement.clone();
+                if let Some(state) = kept.body.interpreted.as_mut() {
+                    state.actions.clear();
+                }
+                e.applied_movement = Some(kept);
+            }
+        } else if pending.is_some() {
             // The existing component/viewer API consumes the latest snapshot; do not replay
             // those same commands if its caller subsequently hands the stream back to App.
             self.player_motion_dispatches
@@ -4414,6 +4438,38 @@ mod tests {
             movement: MovementSetObjectMovement::encode_movement(&buf).expect("encode"),
         })
         .expect("encode")
+    }
+
+    /// Handed out again for a world built again, an object brings the last movement it was given,
+    /// or a newer one still waiting.
+    /// Behaviour: net.dat-patch.known-objects-stand-in-the-world-built-again
+    #[test]
+    fn an_object_created_again_takes_up_its_last_movement_unless_a_newer_one_waits() {
+        let id = ObjectId(0x5000_0001);
+        let mut s = ObjectStream::new();
+        let mut arrived = Vec::new();
+        let mut hear = |s: &mut ObjectStream, opcode, body| {
+            s.apply(&ev(opcode, body), LocalTime(0.0), &mut arrived);
+        };
+        let create = create_blob(id.0, 9, 0x0200_0001, Some(0x00A9_B401));
+        hear(&mut s, Opcode::ITEM_CREATE_OBJECT, create);
+        assert_eq!(s.take_created(), vec![id]);
+        let forward = |s: &mut ObjectStream| {
+            let state = s.take_movement(id)?.body.interpreted?;
+            state.forward_command
+        };
+        let moved = Opcode::MOVEMENT_SET_OBJECT_MOVEMENT;
+        hear(&mut s, moved, movement_blob(id.0, 1, Some(0x0007), None));
+        assert_eq!(forward(&mut s), Some(0x0007));
+        assert_eq!(forward(&mut s), None, "given once");
+
+        s.create_again();
+        assert_eq!(s.take_created(), vec![id]);
+        assert_eq!(forward(&mut s), Some(0x0007));
+
+        hear(&mut s, moved, movement_blob(id.0, 2, Some(0x0003), None));
+        s.create_again();
+        assert_eq!(forward(&mut s), Some(0x0003), "the newer one");
     }
 
     /// Behaviour: plugins.nav.a-follow-steers-while-running-and-keeps-pace

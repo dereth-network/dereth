@@ -100,6 +100,10 @@ impl<S: Shell> App<S> {
         if let Some(mut world) = self.present.scene_mut(self.world.as_mut()) {
             if let Some(c) = world.world_mut().character.as_mut() {
                 c.teleport(pos);
+                if let Some(stance) = self.stance_kept.take() {
+                    c.apply_movement_style(stance);
+                    c.driver_mut().enter_world();
+                }
             }
             world.world_mut().follow_character_now();
         }
@@ -517,6 +521,7 @@ impl<S: Shell> App<S> {
         // `0xF745` arrives. `load_pending_scene`'s own guards hold it until then, and it is that
         // function that stands the body where the server says, so it must run again.
         self.pending_scene = self.scene_config;
+        self.stance_kept = None;
         self.last_viewer_block = None;
         self.last_viewer_cell = None;
         self.last_object_report = None;

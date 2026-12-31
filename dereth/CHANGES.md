@@ -14,6 +14,8 @@ pre-release leaves it for the final release, and its notes show it as it is);
 
 ## Unreleased
 
+- Fixed everyone and everything around you disappearing if a data patch finished while you played.
+
 ## 0.5.11 (2026-12-30)
 
 - New interface, Fixed: the fixed panels the game had from 2005 to 2013.

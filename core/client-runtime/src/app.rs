@@ -953,6 +953,8 @@ pub struct App<S: Shell> {
     /// the player arrives. The retail client is the same shape: the landscape has no landblocks until
     /// the object stream supplies it with the player's position.
     pub pending_scene: Option<crate::scene::SceneConfig>,
+    /// The stance the player's body had in a world let go for a patch, for the one built after it.
+    stance_kept: Option<dereth_animation::MotionCommand>,
     /// The switches [`App::pending_scene`] was *armed* from, kept so it can be armed again.
     ///
     /// `pending_scene` is consumed by [`App::load_pending_scene`], and `App::defer_static_scene`

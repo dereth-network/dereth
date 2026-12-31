@@ -1498,7 +1498,8 @@ impl<S: Shell> App<S> {
     /// statics from the files as they were then, and keeps what it read for as long as it stands:
     /// so after a patch it is built again from the patched files. In the world, it is torn down
     /// and built again around the player where the server last placed them, as at world entry
-    /// ([`Self::reset_world_view`], [`Self::load_pending_scene`]); the character screen's view of
+    /// ([`Self::reset_world_view`], [`Self::load_pending_scene`]), with every object the client
+    /// knows in it doing what it did; the character screen's view of
     /// the world is let go, and drawn again from the patched files on its next frame. With no
     /// world built there is nothing read to drop.
     pub(super) fn rebuild_world_after_patch(&mut self) {
@@ -1508,7 +1509,20 @@ impl<S: Shell> App<S> {
                 "the character screen's view of the world is drawn again from the patched files"
             );
         } else if self.world.is_some() {
+            let stance = self
+                .world
+                .as_ref()
+                .and_then(|w| w.character.as_ref())
+                .map(|c| {
+                    c.driver_mut()
+                        .movement
+                        .interp
+                        .interpreted_state
+                        .current_style
+                });
             self.reset_world_view();
+            self.stance_kept = stance;
+            self.objects.create_again();
             tracing::info!("the world is built again from the patched files");
         }
     }

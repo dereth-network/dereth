@@ -355,6 +355,7 @@ impl<S: Shell> App<S> {
             record_ended: None,
             objects,
             pending_scene: None,
+            stance_kept: None,
             blocking_for_cells: false,
             world_watch: crate::world_watch::WorldWatch::default(),
             scene_config: None,

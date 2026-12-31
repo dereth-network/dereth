@@ -658,6 +658,7 @@ mod found_as_drawn;
 mod land_sounds;
 mod login_tunnel;
 mod other_worlds;
+mod patch_objects;
 mod patch_rebuild;
 mod places_learned;
 mod plugin_notice;

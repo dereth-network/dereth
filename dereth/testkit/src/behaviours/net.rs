@@ -758,6 +758,17 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "net.dat-patch.known-objects-stand-in-the-world-built-again",
+        says: "A data patch that ends while the player is in the world takes nothing out of it: \
+               where the world is built again from the patched files, every object the client \
+               knows stands in it as the server last said, an open door still open, and the \
+               player keeps their stance.",
+        since: RETAIL,
+        evidence: Evidence::Private("AC-EVID-PATCH-KNOWN-OBJECTS"),
+        station: "dereth-client-runtime::lib::app::tests::patch_objects::every_known_object_stands_in_the_world_built_again_after_a_patch",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "net.dat-patch.records-that-come-one-at-a-time-are-applied-a-frame-share-at-a-time",
         says: "Records that come as update messages wait for the frame's share of the patch: a \
                frame applies them only for its share, by the clock it is given, and at least one, \
