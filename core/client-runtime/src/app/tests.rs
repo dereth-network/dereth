@@ -2384,3 +2384,79 @@ fn a_lost_device_ends_the_run_with_the_box_and_the_reason() {
     assert_eq!(lost, None);
     assert!(popups.is_empty(), "{popups:?}");
 }
+
+/// Two clients on one profile: one changes an option and closes, the other, which read the
+/// profile before that, changes another and closes after it. The profile has both changes, the
+/// interface each chose for its world, and still the resolution neither could show.
+///
+/// Behaviour: options.preferences-file.a-client-saves-only-what-changed-in-it
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads the retail dats: --features retail-dats"
+)]
+fn a_setting_changed_in_one_client_is_kept_when_another_closes_later() {
+    use dereth_client_contract::options::interface::{kept_for_world, Interface};
+    use dereth_client_contract::options::store;
+    use dereth_client_contract::persist::preferences::UserPreferences;
+    use dereth_client_contract::PrefValue;
+    let data = std::sync::Arc::new(dereth_dat::testing::open_store().expect("the retail dats"));
+    let folder = std::env::temp_dir().join(format!("two-clients-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let profile = folder.join("UserPreferences.ini");
+    std::fs::write(
+        &profile,
+        "[Sound]\nSoundVolume=0.90\n[Camera]\nStiffness=0.45\n[Display]\nResolution=3441x1441\n",
+    )
+    .unwrap();
+    // Each client has a thread, and with it an option store, of its own: `run` starts one, says
+    // so, waits for its turn to close, and closes after its change.
+    let run = |world: &'static str, name: &'static str, value: f32| {
+        let (data, profile) = (std::sync::Arc::clone(&data), profile.clone());
+        let (started, has_started) = std::sync::mpsc::channel();
+        let (close, may_close) = std::sync::mpsc::channel::<()>();
+        let client = std::thread::spawn(move || {
+            let cfg = Config {
+                headless: true,
+                frames: None,
+                connect: false,
+                sound: false,
+                dat_dir: std::path::PathBuf::from("a directory that does not exist"),
+                preferences_file: profile,
+                interface: Some(Interface::Horizon),
+                world_slug: Some(world.to_owned()),
+                ..Config::default()
+            };
+            let mut app = App::<NullShell>::bring_up_with_store(
+                cfg,
+                Some(data),
+                |_| Ok(Platform::headless(64, 64)),
+                |_, _, _, _| Ok(Box::new(crate::present::NullPresentation::new(64, 64))),
+            )
+            .expect("bring-up");
+            store::init();
+            app.start_preferences();
+            started.send(()).unwrap();
+            may_close.recv().unwrap();
+            app.note_interface_shown(Interface::Modern);
+            assert!(store::set_value(name, PrefValue::Float(value)));
+            app.shutdown(&mut NullShell);
+        });
+        has_started.recv().expect("started");
+        (client, close)
+    };
+    let (first, close_first) = run("eor", "Sound.SoundVolume", 0.3);
+    let (second, close_second) = run("ac1999", "Camera.Stiffness", 0.8);
+    close_first.send(()).unwrap();
+    first.join().unwrap();
+    close_second.send(()).unwrap();
+    second.join().unwrap();
+    let kept = UserPreferences::parse(&std::fs::read_to_string(&profile).unwrap()).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(kept.get("Sound.SoundVolume"), Some("0.30"));
+    assert_eq!(kept.get("Camera.Stiffness"), Some("0.80"));
+    assert_eq!(kept.get("Display.Resolution"), Some("3441x1441"));
+    for world in ["eor", "ac1999"] {
+        assert_eq!(kept_for_world(&kept, world), Some(Interface::Modern));
+    }
+}

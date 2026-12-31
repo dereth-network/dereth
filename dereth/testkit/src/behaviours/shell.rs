@@ -2136,6 +2136,21 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
+        id: "options.preferences-file.a-client-saves-only-what-changed-in-it",
+        says: "A client that closes writes into the preferences file what the player changed in it \
+               and what the file does not name yet, and leaves the rest as the file has it by \
+               then. With several clients open, a setting, a window's size, a key or one of \
+               Horizon's options changed in one is not put back when another closes; where two \
+               change the same one, the last to be saved is kept, and a key map is kept whole. A \
+               value the client cannot show, such as a resolution the screen does not offer, \
+               stays in the file.",
+        since: THIS_CLIENT,
+        divergence: "CD-settings-saved-by-change",
+        evidence: Evidence::Private("AC-EVID-SETTINGS-SAVED-BY-CHANGE"),
+        station: "dereth-client-contract::lib::options::store::tests::a_save_writes_what_changed_since_the_read_and_leaves_what_another_client_changed",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
         id: "options.preferences-file.a-retail-shaped-file-applies-every-key-the-options-page-attaches",
         says: "A preferences file written the way the original client writes it, each key under \
                its section heading, applies every one of the 34 settings the option pages carry a \

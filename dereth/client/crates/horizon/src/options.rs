@@ -426,12 +426,49 @@ smooth-movement={}
             .unwrap_or_default()
     }
 
-    /// Write the settings to `path`.
+    /// Write to `path` the settings that differ from `before`, into the file as it is now: another
+    /// client may have changed others since this one read it. A new file gets them all.
     ///
     /// # Errors
     /// When the file cannot be written.
-    pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
-        std::fs::write(path, self.to_text())
+    pub fn save_changes(&self, before: &Self, path: &std::path::Path) -> std::io::Result<()> {
+        dereth_client_runtime::platform::files::update(path, |now| {
+            Ok(now
+                .and_then(|now| std::str::from_utf8(now).ok())
+                .map_or_else(|| self.to_text(), |now| self.changed_in(before, now)))
+        })
+    }
+
+    /// `text`, a settings file's, with the settings of this that differ from `before`: each on the
+    /// line that had it, a new one at the end, one that is no more taken out. The other lines stay
+    /// as they are.
+    fn changed_in(&self, before: &Self, text: &str) -> String {
+        fn split(text: &str) -> impl Iterator<Item = (&str, &str)> {
+            text.lines().filter_map(|l| l.split_once('='))
+        }
+        let (was, is) = (before.to_text(), self.to_text());
+        let value = |text: &str, key: &str| {
+            split(text)
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| v.to_owned())
+        };
+        let mut keys: Vec<&str> = split(&is).chain(split(&was)).map(|(k, _)| k).collect();
+        let mut seen = std::collections::BTreeSet::new();
+        keys.retain(|k| seen.insert(*k) && value(&was, k) != value(&is, k));
+        let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+        for key in keys {
+            let names = |l: &String| {
+                l.split_once('=')
+                    .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(key))
+            };
+            let at = lines.iter().position(names).unwrap_or(lines.len());
+            lines.retain(|l| !names(l));
+            if let Some(value) = value(&is, key) {
+                lines.insert(at, format!("{key}={value}"));
+            }
+        }
+        lines.push(String::new());
+        lines.join("\n")
     }
 }
 
@@ -763,5 +800,31 @@ noise
         let odd = HorizonOptions::parse("gamepad-dead-zone=0.9\ngamepad-camera-speed=fast");
         assert!((odd.pad.dead_zone - crate::pad::DEAD_ZONE_RANGE.1).abs() < 1e-6);
         assert!((odd.pad.camera_speed - d.camera_speed).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_change_is_written_into_the_settings_file_as_another_client_left_it() {
+        let read = HorizonOptions::default();
+        // This client turns the camera, pops a chat tab out and puts another back.
+        let mut before = read.clone();
+        before.chat_popped[2] = Some((5.0, 6.0));
+        let mut after = read.clone();
+        after.orbit.reverse_x = !after.orbit.reverse_x;
+        after.chat_popped[1] = Some((30.0, 40.0));
+        // Another one changed the scale, and its file has a line this one does not know.
+        let mut other = before.clone();
+        other.scale = Some(1.5);
+        let text = after.changed_in(&before, &format!("{}later=1\n", other.to_text()));
+        let kept = HorizonOptions::parse(&text);
+        assert_eq!(kept.scale, Some(1.5));
+        assert_eq!(kept.orbit.reverse_x, after.orbit.reverse_x);
+        assert_eq!(kept.chat_popped[1], Some((30.0, 40.0)));
+        assert_eq!(kept.chat_popped[2], None);
+        assert!(text.lines().any(|l| l == "later=1"), "{text}");
+        assert_eq!(
+            before.changed_in(&before, &other.to_text()),
+            other.to_text(),
+            "nothing changed, nothing written"
+        );
     }
 }

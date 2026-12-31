@@ -176,6 +176,8 @@ pub struct InputShell {
     /// `None` here is the client's keymap-file path being empty, in which
     /// case cleanup skips the save — the only state in which a rebind does not persist.
     keymap_path: Option<PathBuf>,
+    /// What each key map file held when this client last read or wrote it, as key map text.
+    kept_keys: std::cell::RefCell<std::collections::BTreeMap<PathBuf, String>>,
     /// The classic interface's key map, once it is wanted.
     classic: Option<ClassicKeymap>,
     modern: dereth_input::MasterInputMap,
@@ -356,6 +358,10 @@ impl InputShell {
         let mode_callback = manager.new_callback();
         let target_callback = manager.new_callback();
         let modern = manager.keymap.clone();
+        let kept_keys = user_keymap
+            .map(|path| (path.clone(), modern.to_keymap_text()))
+            .into_iter()
+            .collect();
         Ok(Self {
             plugin_capture: false,
             plugin_capture_held: Vec::new(),
@@ -377,6 +383,7 @@ impl InputShell {
             mouse_frame: dereth_input::mouse::MouseFrameAction::None,
             mouse_left_window: false,
             keymap_path: user_keymap.cloned(),
+            kept_keys: std::cell::RefCell::new(kept_keys),
             classic: None,
             modern,
             classic_active: false,
@@ -1250,6 +1257,57 @@ mod tests {
         assert!(!shell.is_action_in_progress(action::MOVE_FORWARD));
     }
 
+    /// Two clients on one folder: the keys changed in one are still in the files when the other,
+    /// which changed none, closes later, in the game's key map and in Horizon's. A client writes
+    /// its key maps when there are no files, and when a key was changed in it.
+    ///
+    /// Behaviour: options.preferences-file.a-client-saves-only-what-changed-in-it
+    #[test]
+    #[cfg_attr(
+        not(feature = "retail-dats"),
+        ignore = "reads the retail dats: --features retail-dats"
+    )]
+    fn a_client_that_changed_no_key_leaves_the_key_maps_another_wrote() {
+        let dir = std::env::temp_dir().join(format!("dereth-two-key-maps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("disposable directory");
+        let path = dir.join("shared-modern.keymap");
+        let horizon = dir.join(super::horizon_scheme::HORIZON_KEYMAP_FILE);
+        let start = || {
+            let mut shell = InputShell::new(&store(), Some(&path)).expect("input tables");
+            let _ = shell.horizon_keymap();
+            shell
+        };
+        let mut first = start();
+        assert!(first.save_keymap().expect("written"), "no file yet");
+        assert!(first.save_horizon_keymap().expect("written"), "no file yet");
+        assert!(
+            !first.save_horizon_keymap().expect("read"),
+            "as it was written"
+        );
+
+        let (mut changed, mut other) = (start(), start());
+        let clear = |map: &mut dereth_input::MasterInputMap| {
+            let key = dereth_input::scheme::keyboard_key(map, 0x11, 0).expect("W control");
+            dereth_input::scheme::clear(map, InputMapId(4), key, action::MOVE_FORWARD);
+        };
+        clear(changed.modern_map_mut());
+        assert!(changed.save_keymap().expect("written"));
+        let kept = std::fs::read_to_string(&path).expect("the key map");
+        assert!(!other.save_keymap().expect("left"));
+        assert!(!other.save_horizon_keymap().expect("left"));
+        assert_eq!(std::fs::read_to_string(&path).expect("the key map"), kept);
+
+        // Its own change is written, whole.
+        std::fs::write(&horizon, "").expect("another client's");
+        let other_map = other.modern_map().to_keymap_text();
+        assert_ne!(other_map, kept);
+        clear(other.modern_map_mut());
+        assert!(other.save_keymap().expect("written"));
+        assert!(!other.save_horizon_keymap().expect("left"));
+        assert_eq!(std::fs::read_to_string(&horizon).expect("left"), "");
+        std::fs::remove_dir_all(&dir).expect("cleared");
+    }
+
     /// Behaviour: keymap.storage.saved-maps-remain-specific-to-their-interface
     #[test]
     #[cfg_attr(
@@ -1299,9 +1357,17 @@ mod tests {
             (0, "User Defined Keymap", [0; 16]),
             "a named load creates a fresh document"
         );
+        let key =
+            dereth_input::scheme::keyboard_key(shell.modern_map(), 0x2d, 0).expect("X control");
+        dereth_input::scheme::clear(
+            shell.modern_map_mut(),
+            InputMapId(4),
+            key,
+            action::MOVE_BACKWARD,
+        );
         let modern = shell.modern_map().to_keymap_text();
         assert_ne!(modern, classic);
-        shell.save_keymap().expect("shutdown save addresses Modern");
+        assert!(shell.save_keymap().expect("shutdown save addresses Modern"));
         assert_eq!(std::fs::read_to_string(&file).expect("saved map"), modern);
         assert_eq!(
             shell.save_keymap_as("copy", false).expect("save as"),

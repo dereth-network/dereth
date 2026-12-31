@@ -1490,16 +1490,17 @@ impl HorizonFrontEnd {
         if options == self.ui.options {
             return;
         }
-        self.ui.options = options.clone();
+        let mut before = std::mem::replace(&mut self.ui.options, options.clone());
         // Gamepad mode switched off for this run only (no pad at the start) is saved as it was
         // set, unless the player has set it since.
         if settings.iter().any(|(n, _)| n == "gamepad") {
             self.pad_mode.off_for_session = false;
         } else if self.pad_mode.off_for_session {
             options.pad.enabled = true;
+            before.pad.enabled = true;
         }
         if let Some(path) = &self.settings_path {
-            if let Err(e) = options.save(path) {
+            if let Err(e) = options.save_changes(&before, path) {
                 self.errors.push(format!("{}: {e}", path.display()));
             }
         }

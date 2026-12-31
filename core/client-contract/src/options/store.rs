@@ -128,6 +128,9 @@ impl DataType {
 pub struct Variable {
     pub data_type: DataType,
     pub value: PrefValue,
+    /// The value the option had when the profile was read: a save writes the option once it holds
+    /// another. See [`note_read`].
+    read: PrefValue,
 }
 
 thread_local! {
@@ -185,6 +188,7 @@ pub fn register_preference(name: &str, default: PrefValue, data_type: DataType) 
             name.to_string(),
             Variable {
                 data_type,
+                read: default.clone(),
                 value: default,
             },
         );
@@ -517,8 +521,28 @@ pub fn convert_to_string(name: &str, v: &PrefValue) -> String {
     }
 }
 
-/// Write every registered preference into `ini`.
+/// Every option now holds what the profile left it at: from here on [`save_into`] writes an option
+/// only once it holds another value.
+///
+/// The host calls this when it has read the profile and settled what the run starts with. It is
+/// not part of [`load`], which also reads a line of text that is no profile's.
+pub fn note_read() {
+    REGISTRY.with(|r| {
+        for var in r.borrow_mut().values_mut() {
+            var.read = var.value.clone();
+        }
+    });
+}
+
+/// Write into `ini` every registered preference that changed since [`note_read`], and every one
+/// `ini` does not name.
 /// Without it, a setting the player changed would be lost at quit.
+///
+/// Retail writes them all, which was right for one client at a time. With several on one profile
+/// (client divergence CD-settings-saved-by-change) the last to close would put back what was
+/// changed in another, so `ini` is the profile as it is now, not as this client read it, and what
+/// did not change here stays as `ini` has it. That also leaves a value this client could not read
+/// as the player wrote it.
 ///
 /// The choice lookup, with registry traversal and reference-count bookkeeping omitted:
 ///
@@ -558,6 +582,11 @@ pub fn save_into(ini: &mut UserPreferences) -> usize {
         let chosen = all.iter().filter(|(name, var)| {
             !super::renderer::left_out_of_save(name, &var.value)
                 && !super::render_scale::left_out_of_save(name)
+                && (convert_to_string(name, &var.value) != convert_to_string(name, &var.read)
+                    || !ini
+                        .entries
+                        .iter()
+                        .any(|(k, _)| k.trim().eq_ignore_ascii_case(name)))
         });
         #[cfg(feature = "fidelity")]
         let kept =
@@ -1370,6 +1399,55 @@ mod tests {
             saved.contains("[Plugins]\r\nExperimental=False\r\n"),
             "{saved}"
         );
+        clear();
+    }
+
+    /// A client closing writes what changed in it since it read the profile into the profile as it
+    /// is by then: what another client changed meanwhile stays, an option set back to its default
+    /// here is written, and one the profile does not name is written too.
+    ///
+    /// Behaviour: options.preferences-file.a-client-saves-only-what-changed-in-it
+    #[test]
+    fn a_save_writes_what_changed_since_the_read_and_leaves_what_another_client_changed() {
+        init();
+        let read = "[Sound]\nSoundVolume=0.90\n[Camera]\nStiffness=0.80\n[UI]\nChatFontSize=3\n";
+        load(&UserPreferences::parse(read).expect("the ini parses"));
+        note_read();
+        // Changed here, and set back to its default here.
+        assert!(set_value("Sound.SoundVolume", PrefValue::Float(0.3)));
+        assert!(set_value("Camera.Stiffness", PrefValue::Float(0.45)));
+        // Another client changed the volume too, and the font size, which did not change here.
+        let mut now = UserPreferences::parse(
+            "[Sound]\nSoundVolume=0.10\n[Camera]\nStiffness=0.80\n[UI]\nChatFontSize=4\n",
+        )
+        .expect("the ini parses");
+        save_into(&mut now);
+        assert_eq!(now.get("Sound.SoundVolume"), Some("0.30"));
+        assert_eq!(now.get("Camera.Stiffness"), Some("0.45"));
+        assert_eq!(now.get("UI.ChatFontSize"), Some("4"));
+        assert_eq!(now.get("Camera.AlignToSlope"), Some("True"), "not named");
+        clear();
+    }
+
+    /// A saved resolution the screen does not offer, as when the client runs without a window and
+    /// offers the standard list, is held all the same, and the save leaves its words as they are.
+    ///
+    /// Behaviour: options.preferences-file.a-client-saves-only-what-changed-in-it
+    #[test]
+    fn a_saved_resolution_the_list_does_not_offer_is_still_there_after_a_save() {
+        init();
+        initialize_display_preferences(&[DisplayMode {
+            width: 1024,
+            height: 768,
+            refresh_rate: 0,
+            bits_per_pixel: 32,
+        }]);
+        let mut ini =
+            UserPreferences::parse("[Display]\nResolution=3440x1440\n").expect("the ini parses");
+        assert_eq!(load(&ini), (1, 0));
+        note_read();
+        save_into(&mut ini);
+        assert_eq!(ini.get("Display.Resolution"), Some("3440x1440"));
         clear();
     }
 }

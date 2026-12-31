@@ -175,22 +175,26 @@ pub fn save_keymap_preference(
     preferences_file: &std::path::Path,
     keymap_file: &str,
 ) -> Result<(), std::io::Error> {
+    use dereth_client_contract::persist::preferences::UserPreferences;
     if preferences_file.as_os_str().is_empty() {
         return Ok(());
     }
-    let mut ini = match dereth_client_runtime::platform::files::read_to_string(preferences_file) {
-        Ok(text) => dereth_client_contract::persist::preferences::UserPreferences::parse(&text)
-            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            dereth_client_contract::persist::preferences::UserPreferences {
+    dereth_client_runtime::platform::files::update(preferences_file, |now| {
+        let mut ini = match now {
+            Some(bytes) => {
+                let invalid = std::io::ErrorKind::InvalidData;
+                let text = std::str::from_utf8(bytes)
+                    .map_err(|error| std::io::Error::new(invalid, error))?;
+                UserPreferences::parse(text).map_err(|error| std::io::Error::new(invalid, error))?
+            }
+            None => UserPreferences {
                 crlf: true,
                 ..Default::default()
-            }
-        }
-        Err(error) => return Err(error),
-    };
-    ini.write_profile_string("Input", "KeymapFile", keymap_file);
-    dereth_client_runtime::platform::files::write(preferences_file, ini.to_text())
+            },
+        };
+        ini.write_profile_string("Input", "KeymapFile", keymap_file);
+        Ok(ini.to_text())
+    })
 }
 
 impl InputShell {
@@ -297,8 +301,25 @@ impl InputShell {
         );
         *self.modern_map_mut() = merged;
         self.manager.shipped_maps = Some(maps);
+        self.note_keys_kept(&path, self.modern_map().to_keymap_text());
         self.keymap_path = Some(path);
         Ok(true)
+    }
+
+    /// The key map file `path` holds `text` as far as this client knows: it was read as that, or
+    /// written so. At the close it is written again only for another ([`Self::save_keymap`]).
+    pub(super) fn note_keys_kept(&self, path: &std::path::Path, text: String) {
+        self.kept_keys.borrow_mut().insert(path.to_path_buf(), text);
+    }
+
+    /// Whether the key map file `path` is to be written at the close: no key was changed since it
+    /// was read or written, so another client's changes to it stay, unless there is no file.
+    pub(super) fn keys_to_write(&self, path: &std::path::Path, text: &str) -> bool {
+        self.kept_keys
+            .borrow()
+            .get(path)
+            .is_none_or(|kept| kept != text)
+            || !dereth_client_runtime::platform::files::exists(path)
     }
 
     /// The two shipped key maps, the game's and the engine's, in the order they are read.
@@ -633,6 +654,7 @@ impl InputShell {
         }
         let saved = write_keymap_or_say_read_only(self.modern_map(), &path)?;
         if saved == SaveKeymapAs::Saved {
+            self.note_keys_kept(&path, self.modern_map().to_keymap_text());
             self.keymap_path = Some(path);
         }
         Ok(Some(saved))
@@ -645,10 +667,14 @@ impl InputShell {
     /// [`dereth_input::InputError::Io`] if the file cannot be written for any reason but its being
     /// read-only, which is an answer.
     pub fn save_keymap_in_use(&self) -> Result<Option<SaveKeymapAs>, dereth_input::InputError> {
-        self.keymap_path
-            .as_ref()
-            .map(|path| write_keymap_or_say_read_only(self.modern_map(), path))
-            .transpose()
+        let Some(path) = self.keymap_path.clone() else {
+            return Ok(None);
+        };
+        let saved = write_keymap_or_say_read_only(self.modern_map(), &path)?;
+        if saved == SaveKeymapAs::Saved {
+            self.note_keys_kept(&path, self.modern_map().to_keymap_text());
+        }
+        Ok(Some(saved))
     }
 
     /// Write the key map of the interface shown to its file, after a key of it was changed. When the
@@ -668,6 +694,10 @@ impl InputShell {
         };
         if let Some(path) = path {
             let saved = write_keymap_or_say_read_only(map, &path);
+            if matches!(saved, Ok(SaveKeymapAs::Saved)) {
+                let text = map.to_keymap_text();
+                self.note_keys_kept(&path, text);
+            }
             self.unsaved_keys.note(path, saved);
         }
     }
@@ -699,7 +729,9 @@ impl InputShell {
     /// What is written is the **full merged map**, defaults included, not just the overrides
     /// — [`dereth_input::InputManager::save_keymap`] is the writer and this is its caller.
     ///
-    /// Returns `Ok(false)` when there is no path, which is the client's own skip.
+    /// Returns `Ok(false)` when there is no path, which is the client's own skip, and when no key
+    /// was changed here since the file was read or written: another client may have changed one
+    /// since (client divergence CD-settings-saved-by-change).
     ///
     /// # Errors
     /// [`dereth_input::InputError::Io`] if the file cannot be written.
@@ -707,6 +739,9 @@ impl InputShell {
         let Some(path) = self.keymap_path.as_ref() else {
             return Ok(false);
         };
+        if !self.keys_to_write(path, &self.modern_map().to_keymap_text()) {
+            return Ok(false);
+        }
         write_keymap(self.modern_map(), path)?;
         Ok(true)
     }

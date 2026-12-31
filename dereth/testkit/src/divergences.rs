@@ -905,6 +905,16 @@ pub static DIVERGENCES: &[Divergence] = &[
         why: "A Mac window is expected to resize.",
     },
     Divergence {
+        id: "CD-settings-saved-by-change",
+        title: "A client saves only the settings changed in it",
+        change: "A client that closes writes the settings that were changed in it, and leaves the \
+                 others as the preferences file has them by then; its key map is written when a \
+                 key was changed. The final client wrote every setting and the whole key map each \
+                 time it closed.",
+        why: "With several clients open, the last to close would put back what was changed in \
+              another.",
+    },
+    Divergence {
         id: "CD-ultrawide-view",
         title: "Ultrawide screens show more to the sides",
         change: "A window wider than 16:9 shows the world as tall as a 16:9 window does and more of \

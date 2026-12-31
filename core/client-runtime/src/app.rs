@@ -1157,6 +1157,9 @@ pub struct App<S: Shell> {
     /// The window's last windowed size with the login size not forced, saved at exit as
     /// [`crate::config::DISPLAY_WINDOW_SIZE`]. `None` until the window has reported one.
     pub windowed_size: Option<(u32, u32)>,
+    /// The windowed size the run started from. A window still at it at exit was not resized here,
+    /// and the profile's size is left to a client that was.
+    pub started_window_size: (u32, u32),
     /// The UI button-press sound (`0x72`) proof, played once. See `App::start_shell`.
     pub startup_sound_played: bool,
     /// UI sound-table id, resolved and cached once per session.

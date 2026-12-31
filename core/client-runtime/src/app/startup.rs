@@ -423,6 +423,7 @@ impl<S: Shell> App<S> {
             window_rect,
             windowed_rect_before_full_screen: None,
             windowed_size: None,
+            started_window_size: unforced_resolution,
             startup_sound_played: false,
             ui_sound_table: None,
             hud: S::Hud::default(),
@@ -692,6 +693,9 @@ impl<S: Shell> App<S> {
                 );
             }
         }
+        // What the options hold now is where the run starts, a world's own interface included; the
+        // save writes what changes from here.
+        store::note_read();
         let started = interface::Interface::chosen();
         if start.classic_missing {
             let notice = interface::classic_missing_notice(started);

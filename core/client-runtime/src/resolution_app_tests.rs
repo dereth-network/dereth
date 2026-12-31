@@ -145,6 +145,37 @@ fn a_full_screen_the_window_system_made_is_not_the_size_it_reopens_at() {
     );
 }
 
+/// A window still at the size it opened at says nothing of the size another client's window closed
+/// at, which stays; a window sized here is the one to keep.
+///
+/// Behaviour: options.preferences-file.a-client-saves-only-what-changed-in-it
+#[test]
+#[cfg_attr(
+    not(feature = "retail-dats"),
+    ignore = "reads retail data: --features retail-dats"
+)]
+fn a_window_not_resized_here_leaves_the_size_another_client_saved() {
+    let mut a = app();
+    a.window = Box::new(Window {
+        granted: Rc::new(Cell::new((1000, 700))),
+        requests: Rc::default(),
+        player_sizes: true,
+        full_screen_of_its_own: Rc::default(),
+    });
+    a.started_window_size = (1000, 700);
+    let mut ini = dereth_client_contract::persist::preferences::UserPreferences::parse(
+        "[Display]\nWindowSize=1300x900\n",
+    )
+    .unwrap();
+    resized(&mut a, 1000, 700);
+    a.save_window_size(&mut ini);
+    let size = crate::config::DISPLAY_WINDOW_SIZE;
+    assert_eq!(ini.get(size), Some("1300x900"));
+    resized(&mut a, 1100, 750);
+    a.save_window_size(&mut ini);
+    assert_eq!(ini.get(size), Some("1100x750"));
+}
+
 /// A window that goes by points and a picture that goes by pixels: the size it reopens at is the
 /// window's own, not the picture's.
 ///

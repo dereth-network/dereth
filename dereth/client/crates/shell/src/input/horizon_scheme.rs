@@ -450,6 +450,9 @@ impl InputShell {
                 drop_inherited(&mut map, &shipped, &defaults);
                 drop_needless_frees(&mut map, &defaults);
             }
+            if let Some(path) = &path {
+                self.note_keys_kept(path, map.to_keymap_text());
+            }
             self.horizon = Some(HorizonKeymap {
                 map,
                 defaults,
@@ -502,8 +505,8 @@ impl InputShell {
         Some(self.horizon_keymap())
     }
 
-    /// Write the Horizon interface's key map to its file, when it has been read and the client keeps
-    /// files.
+    /// Write the Horizon interface's key map to its file, when it has been read, a key of it was
+    /// changed here since the file was read or written, and the client keeps files.
     ///
     /// # Errors
     /// [`dereth_input::InputError::Io`] if the file cannot be written.
@@ -511,10 +514,14 @@ impl InputShell {
         let Some(horizon) = self.horizon_keymap_to_save() else {
             return Ok(false);
         };
-        let Some(path) = &horizon.path else {
+        let Some(path) = horizon.path.clone() else {
             return Ok(false);
         };
-        dereth_client_runtime::platform::files::write(path, horizon.map.to_keymap_text())?;
+        let text = horizon.map.to_keymap_text();
+        if !self.keys_to_write(&path, &text) {
+            return Ok(false);
+        }
+        dereth_client_runtime::platform::files::write(&path, text)?;
         Ok(true)
     }
 

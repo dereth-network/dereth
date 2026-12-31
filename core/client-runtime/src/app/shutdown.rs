@@ -125,7 +125,8 @@ impl<S: Shell> App<S> {
         //    `store::save_into` is a **merge**, because the save's one write call is
         //    a Win32 profile write: the file is read first and every key this build does not
         //    register — `Net.*`, `Input.KeymapFile`, anything a later client added — survives
-        //    untouched.
+        //    untouched. So does every option that did not change here: another client on the same
+        //    file may have changed it since.
         log.push(Step::CleanupPreferences, {
             let path = self.cfg.preferences_file.clone();
             if path.as_os_str().is_empty() || dereth_client_contract::options::store::len() == 0 {
@@ -133,28 +134,28 @@ impl<S: Shell> App<S> {
                 // which is every test that does not ask for a profile. The client's own skip.
                 Outcome::Nothing
             } else {
-                let mut ini = crate::platform::files::read_to_string(&path)
-                    .ok()
-                    .and_then(|t| {
-                        dereth_client_contract::persist::preferences::UserPreferences::parse(&t)
-                            .ok()
-                    })
-                    .unwrap_or(
-                        dereth_client_contract::persist::preferences::UserPreferences {
+                use dereth_client_contract::persist::preferences::UserPreferences;
+                let mut n = 0;
+                let saved = crate::platform::files::update(&path, |now| {
+                    let mut ini = now
+                        .and_then(|t| std::str::from_utf8(t).ok())
+                        .and_then(|t| UserPreferences::parse(t).ok())
+                        .unwrap_or(UserPreferences {
                             // `fopen(path, "w")` is text mode on Windows: a file the client wrote has
                             // CRLF, and a first run has to start that way too.
                             crlf: true,
                             ..Default::default()
-                        },
-                    );
-                let n = dereth_client_contract::options::store::save_into(&mut ini);
-                self.save_window_size(&mut ini);
-                // The interface the player chose in game on the world the launcher named is that
-                // world's from now on.
-                if let Some(world) = &self.interface_world {
-                    world.keep(&mut ini);
-                }
-                match crate::platform::files::write(&path, ini.to_text()) {
+                        });
+                    n = dereth_client_contract::options::store::save_into(&mut ini);
+                    self.save_window_size(&mut ini);
+                    // The interface the player chose in game on the world the launcher named is that
+                    // world's from now on.
+                    if let Some(world) = &self.interface_world {
+                        world.keep(&mut ini);
+                    }
+                    Ok(ini.to_text())
+                });
+                match saved {
                     Ok(()) => {
                         tracing::info!("saved {n} preferences to {}", path.display());
                         Outcome::Ran
@@ -201,7 +202,8 @@ impl<S: Shell> App<S> {
     }
 
     /// Write [`crate::config::DISPLAY_WINDOW_SIZE`] into the profile being saved: the window's last
-    /// windowed size, once it differs from the resolution or the key is there already.
+    /// windowed size, when it was resized in this run and differs from the resolution or the key is
+    /// there already.
     pub(super) fn save_window_size(
         &self,
         ini: &mut dereth_client_contract::persist::preferences::UserPreferences,
@@ -209,6 +211,9 @@ impl<S: Shell> App<S> {
         let Some((w, h)) = self.windowed_size else {
             return;
         };
+        if (w, h) == self.started_window_size {
+            return;
+        }
         let resolution = self.cfg.display.resolution;
         let key = crate::config::DISPLAY_WINDOW_SIZE;
         if (w, h) != (resolution >> 16, resolution & 0xFFFF) || ini.get(key).is_some() {

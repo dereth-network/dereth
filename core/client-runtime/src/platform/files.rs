@@ -148,6 +148,86 @@ pub fn replace(path: &Path, bytes: impl AsRef<[u8]>) -> io::Result<()> {
     }
 }
 
+/// Change a file several clients may write: `change` is given what it holds now (`None` where
+/// there is no file) and returns the whole new text, which replaces it in one step as
+/// [`replace`] does.
+///
+/// On the disk one client at a time does this to a file, so of two that close in the same moment
+/// the second starts from what the first wrote. A client that waits long for its turn goes ahead
+/// without it. A link stays a link, and a read-only file is refused.
+///
+/// # Errors
+/// The store's own, `change`'s, or [`io::ErrorKind::PermissionDenied`] for a read-only file.
+pub fn update(
+    path: &Path,
+    change: impl FnOnce(Option<&[u8]>) -> io::Result<String>,
+) -> io::Result<()> {
+    update_within(path, Turn::TRIES, change)
+}
+
+/// [`update`], asking for its turn `tries` times.
+fn update_within(
+    path: &Path,
+    tries: u32,
+    change: impl FnOnce(Option<&[u8]>) -> io::Result<String>,
+) -> io::Result<()> {
+    let on_disk = HOST.with(Cell::get).is_none();
+    let target = if on_disk {
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    };
+    let _turn = on_disk.then(|| Turn::take(&target, tries));
+    let old = match read(&target) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    if exists(&target) && read_only(&target)? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the file is read-only",
+        ));
+    }
+    replace(&target, change(old.as_deref())?)
+}
+
+/// One client's turn at a file on the disk: a lock on the file `<name>.lock` beside it, which the
+/// system lets go of when this is dropped or the client ends, however it ends. The lock's file
+/// stays, since one taken away under a client that waits for it would let two in.
+struct Turn {
+    _lock: Option<std::fs::File>,
+}
+
+impl Turn {
+    /// How often a turn is asked for, and how long between: two seconds in all.
+    const TRIES: u32 = 200;
+    const BETWEEN: std::time::Duration = std::time::Duration::from_millis(10);
+
+    fn take(path: &Path, tries: u32) -> Self {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".lock");
+        let Ok(file) = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(PathBuf::from(name))
+        else {
+            return Self { _lock: None };
+        };
+        for _ in 0..tries {
+            match file.try_lock() {
+                Ok(()) => return Self { _lock: Some(file) },
+                Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(Self::BETWEEN),
+                // A disk that keeps no locks.
+                Err(std::fs::TryLockError::Error(_)) => break,
+            }
+        }
+        tracing::debug!("{}: written without a turn", path.display());
+        Self { _lock: None }
+    }
+}
+
 /// Replace `path` on the disk with what `fill` writes, by a new file beside it renamed over it.
 /// The old file is never opened for writing.
 fn replace_on_disk(
@@ -437,5 +517,106 @@ mod tests {
             (DISK.remove_empty_dir)(&dir).unwrap_err().kind(),
             io::ErrorKind::NotFound
         );
+    }
+
+    /// Clients that change one file at once take turns: each starts from what the one before it
+    /// wrote, so none of their changes is lost, and nobody else gets a turn while one is at it.
+    #[test]
+    fn clients_that_change_a_file_at_once_each_start_from_the_last_one_s_text() {
+        let dir = scratch("turns");
+        let path = dir.join("UserPreferences.ini");
+        std::thread::scope(|s| {
+            for client in 0..4 {
+                let path = &path;
+                s.spawn(move || {
+                    for n in 0..5 {
+                        update_within(path, u32::MAX, |now| {
+                            let other = std::fs::File::open(dir_lock(path)).expect("the lock");
+                            assert!(
+                                matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
+                                "one at a time"
+                            );
+                            Ok(format!("{}{client}-{n}\n", text(now)))
+                        })
+                        .expect("changed");
+                    }
+                });
+            }
+        });
+        let text = std::fs::read_to_string(&path).expect("written");
+        for client in 0..4 {
+            for n in 0..5 {
+                assert!(text.lines().any(|l| l == format!("{client}-{n}")), "{text}");
+            }
+        }
+        assert_eq!(text.lines().count(), 20);
+        let mut left: Vec<_> = list(&dir).expect("listed");
+        left.sort();
+        assert_eq!(
+            left,
+            [path.clone(), dir_lock(&path)],
+            "no half-written file"
+        );
+        std::fs::remove_dir_all(&dir).expect("cleared");
+    }
+
+    /// An empty folder of this test's own.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("dereth-files-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        dir
+    }
+
+    fn text(now: Option<&[u8]>) -> &str {
+        std::str::from_utf8(now.unwrap_or_default()).expect("text")
+    }
+
+    fn dir_lock(path: &Path) -> PathBuf {
+        PathBuf::from(format!("{}.lock", path.display()))
+    }
+
+    /// A read-only file is left as it is, a change that fails leaves the file whole, and a link
+    /// goes on naming the file it named.
+    #[test]
+    fn a_change_keeps_a_read_only_file_a_link_and_the_text_a_failed_one_would_replace() {
+        let dir = scratch("kept");
+        let path = dir.join("UserPreferences.ini");
+        std::fs::write(&path, "old").expect("written");
+        let failed = update(&path, |_| Err(io::ErrorKind::InvalidData.into()));
+        assert_eq!(
+            failed.map_err(|e| e.kind()),
+            Err(io::ErrorKind::InvalidData)
+        );
+        assert_eq!(read_to_string(&path).expect("read"), "old");
+        #[cfg(unix)]
+        {
+            let link = dir.join("link.ini");
+            std::os::unix::fs::symlink(&path, &link).expect("linked");
+            update(&link, |now| Ok(format!("{} new", text(now)))).expect("changed");
+            assert_eq!(read_to_string(&path).expect("read"), "old new");
+            assert!(link.is_symlink());
+            std::fs::write(&path, "old").expect("written");
+        }
+        let mut access = std::fs::metadata(&path).expect("there").permissions();
+        access.set_readonly(true);
+        std::fs::set_permissions(&path, access.clone()).expect("read-only");
+        let refused = update(&path, |_| Ok("new".to_owned()));
+        assert_eq!(
+            refused.map_err(|e| e.kind()),
+            Err(io::ErrorKind::PermissionDenied)
+        );
+        assert_eq!(read_to_string(&path).expect("read"), "old");
+        // Windows takes no read-only file away with its folder.
+        #[cfg(windows)]
+        {
+            #[expect(
+                clippy::permissions_set_readonly_false,
+                reason = "Windows has no modes"
+            )]
+            access.set_readonly(false);
+            std::fs::set_permissions(&path, access).expect("writable");
+        }
+        std::fs::remove_dir_all(&dir).expect("cleared");
     }
 }
