@@ -536,6 +536,7 @@ mod imp {
                 self.lower_preview(*id, *rect, &mut items);
             }
             let fb = self.device.gpu.size();
+            let enlarged = self.device.interface_scale() > 1;
             for (index, cmd) in cmds.iter().enumerate() {
                 self.settle_lifts(&mut items, &mut lifted, &mut holding, index);
                 note(marks, index, items.len());
@@ -549,7 +550,7 @@ mod imp {
                         .copied()
                     {
                         Some(Some((texture, physical))) => {
-                            match crate::ui_draw::quad(cmd, fb, physical) {
+                            match crate::ui_draw::quad_at(cmd, fb, physical, enlarged) {
                                 Some(crate::ui_draw::UiQuad { vertices, wrap }) => {
                                     // The client's sampler choice is not constant: the element's
                                     // transform update picks POINT at natural size and LINEAR when
@@ -1045,6 +1046,18 @@ mod imp {
 
         fn set_presentation_sync(&mut self, full_screen: bool, sync_to_refresh: bool) {
             SceneRenderer::set_presentation_sync(self, full_screen, sync_to_refresh);
+        }
+
+        fn set_interface_scale(&mut self, step: u32) -> bool {
+            SceneRenderer::set_interface_scale(self, step)
+        }
+
+        fn interface_scale(&self) -> u32 {
+            SceneRenderer::interface_scale(self)
+        }
+
+        fn window_extent(&self) -> (u32, u32) {
+            SceneRenderer::window_extent(self)
         }
 
         fn set_inset(&mut self, region: Option<dereth_primitives::Inset>) {

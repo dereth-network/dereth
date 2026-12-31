@@ -417,6 +417,7 @@ impl<S: Shell> App<S> {
             // True before a single preference has been read.
             use_forced_resolution: true,
             forced_resolution,
+            login_step: 1,
             unforced_resolution,
             frame_metrics,
             window_rect,
@@ -640,6 +641,11 @@ impl<S: Shell> App<S> {
         use dereth_client_contract::options::{interface, store};
         self.duties.preferences_started = true;
         self.register_display_modes();
+        // A window that goes by its screen's own pixels offers the interface scale, which the
+        // profile keeps.
+        if self.window.scales_interface() {
+            dereth_client_contract::options::interface_scale::register();
+        }
         // A window that draws full screen at a share of its screen's pixels offers the render
         // scale, at the share it starts at. Where the profile keeps it, it is registered before
         // the profile is read, and otherwise after, so the file cannot change it.

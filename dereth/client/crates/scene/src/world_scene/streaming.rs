@@ -801,7 +801,7 @@ impl SceneDraw {
     #[cfg(feature = "remaster")]
     fn hand_remaster_unseen(&self, ws: &WorldState, gpu: &mut Gpu) {
         let size = gpu.size();
-        remaster_bridge::publish(self, &mut self.remaster.borrow_mut(), ws, size);
+        remaster_bridge::publish(self, &mut self.remaster.borrow_mut(), ws, size, gpu.inset());
         if super::remaster_view::remaster(gpu).is_some() {
             super::remaster_view::deliver(self, gpu);
         }

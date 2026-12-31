@@ -2887,6 +2887,100 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Cpu,
     },
     behaviour! {
+        id: "window.interface-scale.a-choice-applies-at-once-and-the-world-keeps-its-pixels",
+        says: "Choosing a larger interface scale draws the interface larger at once, in the same window; \
+               the world keeps the screen's own pixels, and none of them changes.",
+        since: THIS_CLIENT,
+        divergence: "CD-interface-scale",
+        evidence: Evidence::Private("AC-EVID-INTERFACE-SCALE-WORLD"),
+        station: "dereth-client::gpu::ui::interface_scale::at_100_percent_every_frame_is_as_it_was_and_at_200_the_world_keeps_its_own_pixels",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "window.interface-scale.a-window-offers-the-steps-it-has-room-for",
+        says: "The options page offers 100%, and 200% and 300% while the window has room for the \
+               interface at them: 200% on a 2560 by 1440 screen, and 300% as well on a 3840 by 2160 one, \
+               maximized or full screen.",
+        since: THIS_CLIENT,
+        divergence: "CD-interface-scale",
+        evidence: Evidence::Private("AC-EVID-INTERFACE-SCALE-ROOM"),
+        station: "dereth-client-contract::lib::options::interface_scale::tests::a_window_offers_the_steps_that_leave_the_interface_its_room",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "window.interface-scale.a-window-too-small-for-the-choice-keeps-it",
+        says: "A window made too small for the player's interface scale draws the largest that fits, \
+               and the player's own again once it has the room; the choice is kept all along.",
+        since: THIS_CLIENT,
+        divergence: "CD-interface-scale",
+        evidence: Evidence::Private("AC-EVID-INTERFACE-SCALE-FALLBACK"),
+        station: "dereth-client-runtime::lib::app::tests::interface_scale::a_window_made_smaller_draws_what_fits_and_the_choice_is_back_when_it_grows",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "window.interface-scale.at-its-own-size-every-interface-is-drawn-as-it-was",
+        says: "At 100% the Classic, Fixed and Modern interfaces and the world are drawn exactly as a \
+               client that has never been at another scale draws them.",
+        since: THIS_CLIENT,
+        divergence: "CD-interface-scale",
+        evidence: Evidence::Private("AC-EVID-INTERFACE-SCALE-OWN-SIZE"),
+        station: "dereth-client::gpu::ui::interface_scale::at_100_percent_every_frame_is_as_it_was_and_at_200_the_world_keeps_its_own_pixels",
+        tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "window.interface-scale.saved-windows-stay-on-the-screen",
+        says: "The Modern interface's windows are on the screen at every interface scale, wherever the \
+               player left them at another; each scale keeps the places the player gives them there, and \
+               at 100% they are where the player had them, in the character's own record too.",
+        since: THIS_CLIENT,
+        divergence: "CD-interface-scale",
+        evidence: Evidence::Private("AC-EVID-INTERFACE-SCALE-PLACES"),
+        station: "dereth-client-shell::lib::front_end::interface_scale_tests::windows_placed_at_one_scale_are_on_the_screen_at_the_others_and_back_exactly",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "window.interface-scale.the-option-is-on-every-interface-of-a-fixed-size",
+        says: "The Classic, Fixed and Modern options pages have Interface Scale, at 100% until the player \
+               chooses, and the choice is there the next time the client starts. Horizon, which has a \
+               scale of its own, has no such row and is not changed by it.",
+        since: THIS_CLIENT,
+        divergence: "CD-interface-scale",
+        evidence: Evidence::Private("AC-EVID-INTERFACE-SCALE-OPTION"),
+        station: "dereth-client-contract::lib::options::interface_scale::tests::a_host_that_offers_the_scale_has_its_row_on_every_page_but_horizon_s",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "window.interface-scale.the-pointer-grows-with-the-interface",
+        says: "The game's own pointer pictures are as much larger as the interface is, and point at the \
+               same place.",
+        since: THIS_CLIENT,
+        divergence: "CD-interface-scale",
+        evidence: Evidence::Private("AC-EVID-INTERFACE-SCALE-CURSOR"),
+        station: "dereth-render::lib::cursor::tests::an_enlarged_cursor_is_the_same_picture_in_larger_pixels_with_its_hotspot",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "window.interface-scale.the-pointer-lands-where-it-points",
+        says: "At every interface scale a click lands on what the window shows under the pointer, a drag \
+               starts after the same movement across the interface, and the same movement of the mouse \
+               turns the camera as far.",
+        since: THIS_CLIENT,
+        divergence: "CD-interface-scale",
+        evidence: Evidence::Private("AC-EVID-INTERFACE-SCALE-POINTER"),
+        station: "dereth-client-shell::lib::front_end::interface_scale_tests::a_click_lands_on_what_the_window_shows_under_the_pointer_at_every_step",
+        tier: Tier::Dat,
+    },
+    behaviour! {
+        id: "window.interface-scale.the-screens-before-the-world-grow-with-their-window",
+        says: "The window of the character list and the other screens before the world is 800 by 600 \
+               times the interface scale, as far as the monitor has room for it, about the middle it had.",
+        since: THIS_CLIENT,
+        divergence: "CD-interface-scale",
+        evidence: Evidence::Private("AC-EVID-INTERFACE-SCALE-LOGIN"),
+        station: "dereth-client-runtime::lib::app::tests::interface_scale::the_login_window_grows_with_the_step_as_far_as_the_screen_has_room",
+        tier: Tier::Dat,
+    },
+    behaviour! {
         id: "window.layout.a-change-made-before-the-character-is-described-survives-it",
         says: "A window moved before the shard has described the character is not quietly taken \
                as the shard's own answer; once the description arrives, a move made after it wins \

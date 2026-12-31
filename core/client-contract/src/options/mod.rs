@@ -10,6 +10,7 @@ pub mod drawn_map;
 pub mod fidelity;
 pub mod frame_rate;
 pub mod interface;
+pub mod interface_scale;
 pub mod landscape;
 pub mod names;
 pub mod other_worlds;

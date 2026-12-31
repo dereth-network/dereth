@@ -1324,7 +1324,23 @@ impl PlayerOptionPage {
                 self.refresh(ui, i);
             }
         }
+        self.offer_interface_scales(ui);
         Vec::new()
+    }
+
+    /// Offer the interface scales the window has room for now: the one list on the page that
+    /// changes while it stands.
+    fn offer_interface_scales(&mut self, ui: &mut UiSystem) {
+        let name = dereth_client_contract::options::names::DISPLAY_INTERFACE_SCALE;
+        let Some(i) = self.options.iter().position(|o| o.preference == name) else {
+            return;
+        };
+        let rows = super::store::choice_rows(name).unwrap_or_default();
+        let listed = self.options[i].entries.iter().map(|(_, value)| value);
+        if !listed.eq(rows.iter().map(|c| &c.value)) {
+            self.set_user_preference_entries(ui, i);
+            self.refresh(ui, i);
+        }
     }
 
     /// **Read the preference back out of the store.** Slider, checkbox, and menu controls

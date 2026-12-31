@@ -591,6 +591,10 @@ pub struct UiShell {
     /// The pointer events this frame dispatched, drained by the host.
     mouse_events: Vec<UiMouseEvent>,
     target_mode_active: bool,
+    /// At an interface scale over 100%, the windows whose place or size was written since the
+    /// front end last asked, by their numbers in the character's record: that record holds the
+    /// places of the interface at its own size, and is not written. `None` at 100%.
+    pub(crate) place_writes: Option<std::collections::BTreeSet<u32>>,
     /// Text mode as this shell last set it, so
     /// text mode is set on the **edge** and its ignore-next-character latch is not
     /// re-armed every frame.
@@ -713,6 +717,7 @@ impl UiShell {
             },
             mouse_events: Vec::new(),
             target_mode_active: false,
+            place_writes: None,
             text_mode: false,
             focused_maps: Vec::new(),
             active_maps: Vec::new(),
@@ -2148,6 +2153,26 @@ impl UiShell {
         std::mem::take(&mut self.chargen_actions)
     }
 
+    /// The queued writes of the windows' places and the chat windows' options, for the
+    /// character's record: every one of them, or those that are not [`Self::place_writes`]'.
+    pub(crate) fn take_placement_updates(&mut self) -> Vec<UiRequest> {
+        let mut writes = self.ui.requests.take_placement_updates();
+        writes.retain(|r| !self.keeps_place_write(r));
+        writes
+    }
+
+    /// Whether `r` writes a window's place and it is kept apart from the character's record.
+    fn keeps_place_write(&mut self, r: &UiRequest) -> bool {
+        let window = dereth_client_contract::requests::window_place(r);
+        match (window, self.place_writes.as_mut()) {
+            (Some(window), Some(writes)) => {
+                writes.insert(window);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Drain `dereth_ui_screens::requests`, acting on the ones this shell owns.
     pub(crate) fn drain_requests(&mut self) -> Vec<UiRequest> {
         let requests = self.ui.requests.take();
@@ -2177,6 +2202,10 @@ impl UiShell {
     /// One shell-owned call, in sequence with the host's owners, not an extraction which can
     /// overtake an earlier item request in the same delivery.
     pub(crate) fn handle_request(&mut self, r: UiRequest) -> Option<UiRequest> {
+        if self.keeps_place_write(&r) {
+            self.stats.requests_handled += 1;
+            return None;
+        }
         match r {
             UiRequest::QueueMode(m) => {
                 self.stats.requests_handled += 1;

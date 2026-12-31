@@ -909,7 +909,18 @@ impl Gpu {
     /// (at most [`MAX_DEPTH_PROBES`]; a pixel outside the back buffer reads its nearest edge
     /// pixel). The answer comes back through [`Self::take_depth_probes`] a frame or two later,
     /// carrying `tag`; nothing waits for it. A later request in the same frame replaces this one.
-    pub fn request_depth_probes(&mut self, tag: u64, pixels: Vec<(u32, u32)>) {
+    pub fn request_depth_probes(&mut self, tag: u64, mut pixels: Vec<(u32, u32)>) {
+        if let Some(region) = self.inset() {
+            for p in &mut pixels {
+                let placed = region.place(crate::camera::Viewport {
+                    x: p.0,
+                    y: p.1,
+                    width: 1,
+                    height: 1,
+                });
+                *p = (placed.x, placed.y);
+            }
+        }
         dispatch!(self, g => g.request_depth_probes(tag, pixels));
     }
 
@@ -1392,6 +1403,9 @@ impl Gpu {
     /// The frame's world, drawn in `viewport`, has ended: what follows is the interface. With a
     /// hook installed it draws the world now; with none, nothing happens.
     pub fn world_end(&mut self, viewport: crate::camera::Viewport) {
+        let viewport = self
+            .inset()
+            .map_or(viewport, |region| region.place(viewport));
         #[allow(unreachable_patterns)]
         match self {
             Gpu::Vulkan(g) => g.world_end(viewport),

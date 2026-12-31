@@ -172,6 +172,15 @@ impl Presentation for SimPresentation {
     fn resize(&mut self, width: u32, height: u32) -> Result<(), PresentError> {
         self.device.resize(width, height)
     }
+    fn set_interface_scale(&mut self, step: u32) -> bool {
+        self.device.set_interface_scale(step)
+    }
+    fn interface_scale(&self) -> u32 {
+        self.device.interface_scale()
+    }
+    fn window_extent(&self) -> (u32, u32) {
+        self.device.window_extent()
+    }
     fn set_presentation_sync(&mut self, full_screen: bool, sync_to_refresh: bool) {
         self.device
             .set_presentation_sync(full_screen, sync_to_refresh);

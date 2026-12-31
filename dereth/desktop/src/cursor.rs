@@ -63,6 +63,8 @@ impl CursorImages for WindowCursors {
     fn build(&mut self, key: CursorKey, bits: &dereth_render::cursor::IconBits) -> bool {
         match cursor_picture(bits) {
             Ok(picture) => {
+                // Built again (at another size), it takes the place of the one made before.
+                self.made.remove(&key);
                 self.pictures.insert(key, picture);
                 true
             }

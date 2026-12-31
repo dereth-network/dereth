@@ -1,6 +1,7 @@
 //! Host events, display changes, and resolution transactions.
 
 use super::*;
+use dereth_client_contract::options::interface_scale;
 
 impl<S: Shell> App<S> {
     /// Drain the window queue completely, then process the Alt+Enter latch and return the done
@@ -9,6 +10,7 @@ impl<S: Shell> App<S> {
     /// "the pump drains the queue completely each frame — it is not the classic `PeekMessage`-or-
     /// render alternation", which is what a zero timeout on `pump_events` gives.
     pub(super) fn do_event_loop(&mut self, shell: &mut S) -> bool {
+        self.follow_interface_scale(shell);
         let time_ms = self.clock.tick_ms();
         // The full-screen-allowed flag. `finish_event_loop` reads it --
         // `s.full_screen = s.allow_full_screen_mode && !s.full_screen` is the event loop's own
@@ -55,6 +57,132 @@ impl<S: Shell> App<S> {
         // to be able to answer for.
         self.apply_changed_display_presentation(shell);
         done
+    }
+
+    /// Draw the interface at the player's scale, as far as the window has room for it, and lay
+    /// it out again when that changes: when the player chooses another, and when the window or the
+    /// interface shown does.
+    ///
+    /// A window held at the login size grows with the step instead of the interface running out
+    /// of room: it is asked for here when the step changes there, and keeps its middle.
+    fn follow_interface_scale(&mut self, shell: &mut S) {
+        let step = self.login_step_wanted(shell);
+        if self.held_at_login_size() && step != self.login_step {
+            let before = self.window.window_rect();
+            let (w, h) = self.forced_resolution;
+            self.force_display_resolution(shell, true, w, h);
+            self.keep_the_middle(before);
+        }
+        self.apply_interface_scale(shell);
+    }
+
+    /// Give the presentation the step the window has now, and the interface the display that
+    /// leaves, when the step is another than before.
+    pub(super) fn apply_interface_scale(&mut self, shell: &mut S) {
+        if self.scale_presentation(shell) {
+            self.tell_display(shell);
+        }
+    }
+
+    /// Give the presentation the step the window has now, and tell the front end of a change.
+    /// Whether the size frames are laid out at changed.
+    fn scale_presentation(&mut self, shell: &mut S) -> bool {
+        let window = if self.held_at_login_size() {
+            // The world's own window is the one the options are for.
+            self.unforced_resolution
+        } else {
+            self.present.window_extent()
+        };
+        interface_scale::set_window(window);
+        let step = self.interface_step(shell);
+        if step == self.present.interface_scale() {
+            return false;
+        }
+        let resized = self.present.set_interface_scale(step);
+        // The pointer has not moved, but its place on the interface has.
+        self.last_cursor = None;
+        shell.set_interface_scale(step);
+        resized
+    }
+
+    /// The step the interface is drawn at in the window as it is now.
+    fn interface_step(&self, shell: &S) -> u32 {
+        if !shell.takes_interface_scale() {
+            return 1;
+        }
+        let window = self.present.window_extent();
+        if self.held_at_login_size() {
+            let login = crate::config::FORCED_LOGIN_SIZE;
+            let room = (window.0 / login.0).min(window.1 / login.1);
+            return self.login_step.min(room).max(1);
+        }
+        interface_scale::in_effect(interface_scale::chosen(), window)
+    }
+
+    /// Whether the window is held at the login size, times the step it is drawn at.
+    fn held_at_login_size(&self) -> bool {
+        self.use_forced_resolution && self.forced_resolution == crate::config::FORCED_LOGIN_SIZE
+    }
+
+    /// The step the login window is wanted at: the largest up to the player's whose window fits
+    /// the screen. With no window there is no screen to fit; a window that cannot say what its
+    /// screen holds stays at the login size.
+    fn login_step_wanted(&self, shell: &S) -> u32 {
+        let chosen = interface_scale::chosen();
+        if chosen <= 1 || !shell.takes_interface_scale() {
+            return 1;
+        }
+        let largest = match self.window.largest_client_size() {
+            Some(size) => size,
+            None if self.window.has_window() => return 1,
+            None => return chosen,
+        };
+        let (w, h) = crate::config::FORCED_LOGIN_SIZE;
+        interface_scale::STEPS
+            .into_iter()
+            .filter(|s| *s <= chosen && w * s <= largest.0 && h * s <= largest.1)
+            .max()
+            .unwrap_or(1)
+    }
+
+    /// The forced size as the window is asked for it: the login size grows with its step, and any
+    /// other size is the size it says.
+    fn forced_window(&self, size: (u32, u32)) -> (u32, u32) {
+        if size == crate::config::FORCED_LOGIN_SIZE {
+            (size.0 * self.login_step, size.1 * self.login_step)
+        } else {
+            size
+        }
+    }
+
+    /// Move a window that changed size about its corner back so that it did so about the middle
+    /// of `before`, its rectangle then, with its caption on the screen.
+    fn keep_the_middle(&mut self, before: Option<dereth_client_contract::window_proc::Rect>) {
+        let (Some(before), Some(now)) = (before, self.window.window_rect()) else {
+            return;
+        };
+        let grown = |was: (i32, i32), is: (i32, i32)| (is.1 - is.0) - (was.1 - was.0);
+        let (w, h) = (
+            grown((before.left, before.right), (now.left, now.right)),
+            grown((before.top, before.bottom), (now.top, now.bottom)),
+        );
+        if w == 0 && h == 0 {
+            return;
+        }
+        let edge = self.window.screen_metrics(self.frame_metrics).work_area;
+        let (left, top) = (before.left - w / 2, before.top - h / 2);
+        let (left, top) = edge.map_or((left, top), |e| (left.max(e.left), top.max(e.top)));
+        self.window.set_outer_position(left, top);
+        self.window_rect = self.window.window_rect();
+    }
+
+    /// Lay the interface out at the presentation's size.
+    fn tell_display(&self, shell: &mut S) {
+        let (w, h) = self.present.size();
+        shell.set_display((
+            i32::try_from(w).unwrap_or(i32::MAX),
+            i32::try_from(h).unwrap_or(i32::MAX),
+        ));
     }
 
     /// Apply the event loop's display-shadow transition.
@@ -310,7 +438,7 @@ impl<S: Shell> App<S> {
     /// the requested one: `ResizeBuffers` is allowed to answer with a different extent, and a
     /// failed resize must leave the UI on the size the device still has.
     fn restart_rendering_system(&mut self, shell: &mut S, width: u32, height: u32) {
-        if (width, height) != self.present.size() && width > 0 && height > 0 {
+        if (width, height) != self.present.window_extent() && width > 0 && height > 0 {
             if let Err(e) = self.present.resize(width, height) {
                 tracing::warn!("presentation change: {e}");
                 self.resolution_host_result(true, (width, height));
@@ -318,13 +446,11 @@ impl<S: Shell> App<S> {
             }
         }
         self.resolution_host_result(false, (width, height));
-        let (w, h) = self.present.size();
+        // The step the new size has room for, before anything is laid out in it.
+        self.scale_presentation(shell);
         // Broadcast the global refresh message, which re-lays the UI out at the new extent and
         // pushes UI global message `0x0E` at every registered listener.
-        shell.set_display((
-            i32::try_from(w).unwrap_or(i32::MAX),
-            i32::try_from(h).unwrap_or(i32::MAX),
-        ));
+        self.tell_display(shell);
     }
 
     pub(super) fn apply_resolution_effect(&mut self, effect: crate::resolution::ResolutionEffect) {
@@ -356,7 +482,7 @@ impl<S: Shell> App<S> {
     /// The window's size as a resolution names it: the picture's, in what the window is counted
     /// in, which on a Mac is points while Horizon draws at pixels.
     fn window_size(&self) -> (u32, u32) {
-        self.window.window_size_of(self.present.size())
+        self.window.window_size_of(self.present.window_extent())
     }
 
     pub(super) fn resolution_host_result(&mut self, failed: bool, attempted: (u32, u32)) {
@@ -521,7 +647,8 @@ impl<S: Shell> App<S> {
     /// display-size override — the mechanism by which retail runs the login and character-select
     /// screens at a fixed size.
     fn forced_pair(&self) -> Option<(u32, u32)> {
-        self.use_forced_resolution.then_some(self.forced_resolution)
+        self.use_forced_resolution
+            .then(|| self.forced_window(self.forced_resolution))
     }
 
     /// Whether the display-size override is enabled.
@@ -571,13 +698,17 @@ impl<S: Shell> App<S> {
         if !self.device_is_initialized() {
             return;
         }
+        if force {
+            self.login_step = self.login_step_wanted(shell);
+        }
         let live = self.window_size();
         let want = if force {
             // /`Height` against the forced pair.
-            if live == (width, height) {
+            let forced = self.forced_window((width, height));
+            if live == forced {
                 return;
             }
-            (width, height)
+            forced
         } else {
             // un-forcing something that was never forced does nothing at all.
             if !was_forced {
@@ -678,5 +809,7 @@ impl<S: Shell> App<S> {
         // preference the two are the same number, which is the only case the force acts in.
         let (w, h) = self.forced_resolution;
         self.force_display_resolution(shell, !gameplay && keeps, w, h);
+        // Between two screens of one size the window did not change, and the step may have.
+        self.apply_interface_scale(shell);
     }
 }

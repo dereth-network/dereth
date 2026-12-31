@@ -452,7 +452,8 @@ impl SceneDraw {
         // draws the world. With none hooked, nothing happens.
         #[cfg(feature = "remaster")]
         if r.is_ok() {
-            remaster_bridge::publish(self, &mut self.remaster.borrow_mut(), ws, (w, h));
+            let region = gpu.inset();
+            remaster_bridge::publish(self, &mut self.remaster.borrow_mut(), ws, (w, h), region);
             super::remaster_view::deliver(self, gpu);
             gpu.world_end(viewport);
         }

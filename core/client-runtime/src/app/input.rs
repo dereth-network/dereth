@@ -91,14 +91,21 @@ impl<S: Shell> App<S> {
     }
 
     /// The `CursorMoved` arm, split out with [`Self::mouse_look_button`] and for the same reason.
+    ///
+    /// `(x, y)` is on the screen the interface is laid out for; the camera turns by the pixels the
+    /// pointer crossed in the window, so an interface drawn larger does not slow it.
     pub fn cursor_moved(&mut self, x: f64, y: f64) {
         let now = (x, y);
         if self.mouse_look {
             if let Some(prev) = self.last_cursor {
+                let larger = self.present.pointer_scale();
                 #[allow(clippy::cast_possible_truncation)]
                 // LINT-OK: a cursor delta in pixels for a debug flycam, narrowed for its
                 // own f32 arithmetic. Not engine arithmetic.
-                let (dx, dy) = ((now.0 - prev.0) as f32, (now.1 - prev.1) as f32);
+                let (dx, dy) = (
+                    ((now.0 - prev.0) * larger.0) as f32,
+                    ((now.1 - prev.1) * larger.1) as f32,
+                );
                 if dx != 0.0 || dy != 0.0 {
                     self.last_mouse_move = self.timer.cur_time;
                 }

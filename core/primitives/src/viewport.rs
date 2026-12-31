@@ -27,6 +27,34 @@ pub struct Inset {
 }
 
 impl Inset {
+    /// The region that draws everything `step` times larger than its own size: over `outer` where
+    /// a region is set already, else over the whole of a back buffer of `target` pixels, standing
+    /// for a screen `step` times smaller each way. At a step of 1 it is `outer` itself, and `None`
+    /// over the whole back buffer.
+    ///
+    /// A size that is not a whole number of steps loses the remainder from the screen it stands
+    /// for and still covers all of its pixels.
+    #[must_use]
+    pub fn enlarged(outer: Option<Self>, target: (u32, u32), step: u32) -> Option<Self> {
+        if step <= 1 {
+            return outer;
+        }
+        let whole = Self {
+            rect: Viewport {
+                x: 0,
+                y: 0,
+                width: target.0,
+                height: target.1,
+            },
+            extent: target,
+        };
+        let Self { rect, extent } = outer.unwrap_or(whole);
+        Some(Self {
+            rect,
+            extent: ((extent.0 / step).max(1), (extent.1 / step).max(1)),
+        })
+    }
+
     /// `v`, a rectangle of the screen this region stands for (cut to that screen first), as a
     /// rectangle of the back buffer.
     #[must_use]
@@ -128,5 +156,36 @@ mod tests {
         assert_eq!(r.point_inside(300.0, 200.0), Some((400.0, 300.0)));
         assert_eq!(r.point_inside(99.0, 200.0), None);
         assert_eq!(r.point_inside(500.0, 200.0), None);
+    }
+
+    #[test]
+    fn a_screen_drawn_larger_stands_for_a_smaller_one_over_the_same_pixels() {
+        let whole = Inset::enlarged(None, (3840, 2160), 2).unwrap();
+        assert_eq!(whole.rect, vp(0, 0, 3840, 2160));
+        assert_eq!(whole.extent, (1920, 1080));
+        assert_eq!(whole.place(vp(10, 20, 30, 40)), vp(20, 40, 60, 80));
+        assert_eq!(whole.point_from(3839.0, 2159.0), (1919.5, 1079.5));
+        // Inside a region of its own the picture stays in the region.
+        let view = Inset {
+            rect: vp(300, 40, 2000, 1400),
+            extent: (2000, 1400),
+        };
+        let inside = Inset::enlarged(Some(view), (3840, 2160), 2).unwrap();
+        assert_eq!(inside.rect, view.rect);
+        assert_eq!(inside.extent, (1000, 700));
+        assert_eq!(inside.place(vp(10, 20, 30, 40)), vp(320, 80, 60, 80));
+        // At its own size nothing is placed that was not.
+        assert_eq!(Inset::enlarged(None, (3840, 2160), 1), None);
+        assert_eq!(Inset::enlarged(Some(view), (3840, 2160), 1), Some(view));
+    }
+
+    #[test]
+    fn a_size_that_is_no_whole_number_of_steps_is_still_covered_to_its_last_pixel() {
+        for (target, step) in [((2561, 1441), 2), ((3841, 2162), 3), ((1367, 769), 2)] {
+            let r = Inset::enlarged(None, target, step).unwrap();
+            assert_eq!(r.extent, (target.0 / step, target.1 / step));
+            let all = r.place(vp(0, 0, r.extent.0, r.extent.1));
+            assert_eq!(all, vp(0, 0, target.0, target.1));
+        }
     }
 }

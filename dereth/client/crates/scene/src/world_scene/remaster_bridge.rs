@@ -1149,7 +1149,13 @@ fn moving(
 /// frame whose world was just walked, at a back buffer of `size`. Nothing is built when no
 /// receiver is installed.
 #[allow(clippy::too_many_lines)]
-pub(super) fn publish(draw: &SceneDraw, bridge: &mut Bridge, ws: &WorldState, size: (u32, u32)) {
+pub(super) fn publish(
+    draw: &SceneDraw,
+    bridge: &mut Bridge,
+    ws: &WorldState,
+    size: (u32, u32),
+    region: Option<dereth_primitives::Inset>,
+) {
     let Some(receiver) = bridge.receiver.as_deref_mut() else {
         return;
     };
@@ -1185,6 +1191,8 @@ pub(super) fn publish(draw: &SceneDraw, bridge: &mut Bridge, ws: &WorldState, si
     // --- the camera -----------------------------------------------------------------------
     let (width, height) = size;
     let view = draw.view_params(ws, width, height);
+    // The pixels the view is drawn on, where the frame is laid out for a screen of another size.
+    let drawn_on = region.map_or(view.viewport, |r| r.place(view.viewport));
     let projection = dereth_render::camera::projection(&view);
     let to_eye = view.view * swap_zup_to_d3d();
     let view_projection = projection * to_eye;
@@ -1196,12 +1204,7 @@ pub(super) fn publish(draw: &SceneDraw, bridge: &mut Bridge, ws: &WorldState, si
             .previous_view_projection
             .map(|vp| vp * glam::Mat4::from_translation(moved)),
         eye: v3(draw.drawn_eye(ws).origin),
-        viewport: [
-            view.viewport.x,
-            view.viewport.y,
-            view.viewport.width,
-            view.viewport.height,
-        ],
+        viewport: [drawn_on.x, drawn_on.y, drawn_on.width, drawn_on.height],
         fov_y: view.fov_y_rad,
         aspect: view.aspect,
         near,

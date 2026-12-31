@@ -318,6 +318,33 @@ pub trait Presentation: std::fmt::Debug {
     fn inset(&self) -> Option<Inset> {
         None
     }
+    /// Lay the frames that follow out for a screen `step` times smaller each way and draw them
+    /// `step` times larger, over the same pixels: an interface with one size comes out larger, and
+    /// the world, drawn through viewports, keeps the back buffer's own pixels. [`Self::size`] is
+    /// then the smaller screen's, and [`Self::resize`] and [`Self::window_extent`] stay the
+    /// window's. It is drawn inside the region [`Self::set_inset`] sets, when there is one. A step
+    /// of 1 draws as if there were no such thing. Returns whether [`Self::size`] changed.
+    fn set_interface_scale(&mut self, _step: u32) -> bool {
+        false
+    }
+    /// The step last set ([`Self::set_interface_scale`]).
+    fn interface_scale(&self) -> u32 {
+        1
+    }
+    /// The size [`Self::resize`] last took: the window's, or the region's screen's, whatever the
+    /// interface's scale.
+    fn window_extent(&self) -> (u32, u32) {
+        self.size()
+    }
+    /// How far the pointer moves in the window for each pixel of the screen the frames are laid
+    /// out for, across and down: 1 at the interface's own size.
+    fn pointer_scale(&self) -> (f64, f64) {
+        let (window, screen) = (self.window_extent(), self.size());
+        (
+            f64::from(window.0) / f64::from(screen.0.max(1)),
+            f64::from(window.1) / f64::from(screen.1.max(1)),
+        )
+    }
     /// Save the current back buffer as a PNG.
     ///
     /// # Errors
@@ -678,6 +705,8 @@ pub struct NullPresentationCounts {
 #[derive(Debug, Clone, Default)]
 pub struct NullPresentation {
     size: (u32, u32),
+    /// How many times larger than its own size the interface is drawn, past the first.
+    enlarged: u32,
     texture_filtering: u32,
     counts: NullPresentationCounts,
     /// Whether the application last said the world is hidden.
@@ -708,6 +737,7 @@ impl NullPresentation {
     pub fn new(width: u32, height: u32) -> Self {
         Self {
             size: (width, height),
+            enlarged: 0,
             texture_filtering: 0,
             counts: NullPresentationCounts::default(),
             world_hidden: false,
@@ -800,6 +830,17 @@ impl Presentation for NullPresentation {
     }
 
     fn size(&self) -> (u32, u32) {
+        Inset::enlarged(None, self.size, self.interface_scale()).map_or(self.size, |r| r.extent)
+    }
+    fn set_interface_scale(&mut self, step: u32) -> bool {
+        let before = self.size();
+        self.enlarged = step.saturating_sub(1);
+        self.size() != before
+    }
+    fn interface_scale(&self) -> u32 {
+        self.enlarged + 1
+    }
+    fn window_extent(&self) -> (u32, u32) {
         self.size
     }
     fn resize(&mut self, width: u32, height: u32) -> Result<(), PresentError> {

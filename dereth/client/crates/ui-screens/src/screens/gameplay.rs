@@ -42,6 +42,7 @@ mod chat;
 mod drag;
 mod map_radar;
 mod option_pages;
+mod places;
 mod session_end;
 mod stack;
 

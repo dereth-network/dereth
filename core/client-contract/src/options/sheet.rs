@@ -916,6 +916,14 @@ const CLIENT_SHARED: [Heading; 5] = [
                 Value::Menu(crate::options::interface::INTERFACE),
                 Int(0),
             ),
+            hosted(only(
+                Shown::Not(Interface::Horizon),
+                pref(
+                    crate::options::interface_scale::CAPTION,
+                    Value::Menu(crate::options::interface_scale::INTERFACE_SCALE),
+                    Int(100),
+                ),
+            )),
             confirmed(pref(
                 "Resolution",
                 Value::Menu(crate::options::store::DISPLAY_RESOLUTION),

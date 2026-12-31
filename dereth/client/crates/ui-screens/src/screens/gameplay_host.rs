@@ -23,6 +23,7 @@ use dereth_ui::{ElemHandle, UiSystem};
 use crate::chat::interface::ChatMessage;
 use crate::chat::mainchat::{AutoTargetWorld, TalkFocusChange};
 use crate::chat::window::ReplyTargets;
+use crate::hud::places::WindowPlaces;
 use crate::panels::external_container;
 use crate::panels::remaining::RemainingPanels;
 use crate::panels::statmgmt::{self, child, Footer};
@@ -92,6 +93,8 @@ pub enum GameCall {
     },
     /// The screen's windows as a layout.
     SaveLayout(Option<ScreenLayout>),
+    /// The movable windows' places, read or set.
+    WindowPlaces(PlacesCall),
     /// The player's airborne state, which the log-off confirmation checks.
     PlayerAirborne(bool),
     /// The auto-target snapshot the chat entry's Tell-to-Selected reads.
@@ -141,6 +144,21 @@ pub enum GameCall {
     BarberPreview(Option<(Cg3dView, CharGenState, Option<Rc<CharGenTables>>)>),
     /// The key-bindings page. The input manager travels in [`GameCx::input`].
     KeyBindings(KeyBindingsCall),
+}
+
+/// [`GameCall::WindowPlaces`]'s operations.
+#[derive(Debug)]
+pub enum PlacesCall {
+    /// Where the windows are now.
+    Now(WindowPlaces),
+    /// Where they are on a new screen of the size the places name.
+    First(WindowPlaces),
+    /// Where the character's record has them, on a screen of the size the places name.
+    Recorded(crate::hud::floaty::WindowPlacements, WindowPlaces),
+    /// Put them there.
+    Put(WindowPlaces),
+    /// The window of the character's record with this number.
+    Numbered(u32, Option<dereth_ui::ElementId>),
 }
 
 /// [`GameCall::KeyBindings`]'s operations, one per call the host made on the page.
@@ -409,6 +427,18 @@ pub(crate) fn on_game(s: &mut GamePlayScreen, cx: &mut ScreenCx<'_>, g: &mut Gam
         }
         GameCall::SaveLayout(out) => {
             *out = Some(s.save_screen_layout(cx.ui));
+            true
+        }
+        GameCall::WindowPlaces(call) => {
+            match call {
+                PlacesCall::Now(out) => *out = s.window_places(cx.ui),
+                PlacesCall::First(out) => *out = s.first_window_places(cx.ui, out.screen),
+                PlacesCall::Recorded(rows, out) => {
+                    *out = s.recorded_window_places(cx.ui, rows, out.screen);
+                }
+                PlacesCall::Put(places) => s.put_window_places(cx.ui, places),
+                PlacesCall::Numbered(id, out) => *out = s.window_numbered(*id),
+            }
             true
         }
         GameCall::PlayerAirborne(a) => {

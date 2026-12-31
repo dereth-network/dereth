@@ -191,13 +191,16 @@ pub struct PointerHold {
     /// Where the window last reported the pointer, in client pixels.
     pointer: Option<(f64, f64)>,
     drag: Option<Drag>,
-    /// Where a drag that held the pointer showed it again, until the interface is told.
+    /// Where a drag that held the pointer showed it again, or where the pointer is once the
+    /// interface is drawn at another size, until the interface is told.
     returned: Option<(f64, f64)>,
     /// The left and right buttons' presses under way, in that order.
     presses: [Option<Press>; 2],
     /// A button came up with the last event: which, and whether its press was a drag, until the
     /// interface is told.
     released: Option<(MouseButton, bool)>,
+    /// How many client pixels one of the interface's own pixels is drawn over, each way.
+    enlarged: u32,
 }
 
 impl std::fmt::Debug for PointerHold {
@@ -217,10 +220,11 @@ impl Default for PointerHold {
     }
 }
 
-/// The client's drag threshold, as a squared distance in client pixels: a press and a release
-/// further apart than this are a drag.
-fn past_drag_threshold(from: (f64, f64), to: (f64, f64)) -> bool {
-    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+/// The client's drag threshold, as a squared distance in the interface's own pixels, each
+/// `enlarged` client pixels across: a press and a release further apart than this are a drag.
+fn past_drag_threshold(from: (f64, f64), to: (f64, f64), enlarged: u32) -> bool {
+    let k = f64::from(enlarged);
+    let (dx, dy) = ((to.0 - from.0) / k, (to.1 - from.1) / k);
     dx * dx + dy * dy > f64::from(dereth_client_contract::actions::ui::DRAG_THRESHOLD_SQUARED)
 }
 
@@ -235,6 +239,20 @@ impl PointerHold {
             returned: None,
             presses: [None; 2],
             released: None,
+            enlarged: 1,
+        }
+    }
+
+    /// The interface is drawn `scale` times larger from here on: a drag begins as far along it as
+    /// before, and the interface is told where on it the pointer, which has not moved in the
+    /// window, is now.
+    pub fn set_scale(&mut self, scale: u32) {
+        let scale = scale.max(1);
+        if scale != self.enlarged {
+            self.enlarged = scale;
+            if !self.held() {
+                self.returned = self.pointer;
+            }
         }
     }
 
@@ -309,10 +327,11 @@ impl PointerHold {
             (_, Gate::Camera(x, y)) => Some((x, y)),
             _ => None,
         };
+        let enlarged = self.enlarged;
         for press in self.presses.iter_mut().flatten() {
             if let Some(now) = now {
                 let at = *press.at.get_or_insert(now);
-                press.dragged |= past_drag_threshold(at, now);
+                press.dragged |= past_drag_threshold(at, now, enlarged);
             }
             press.dragged |= held;
         }
@@ -351,7 +370,7 @@ impl PointerHold {
         }
         let Some(at) = self
             .pointer
-            .filter(|at| past_drag_threshold(drag.start, *at))
+            .filter(|at| past_drag_threshold(drag.start, *at, self.enlarged))
         else {
             return;
         };
@@ -375,8 +394,8 @@ impl PointerHold {
         }
     }
 
-    /// Where a drag that held the pointer showed it again, once: the interface is to be told the
-    /// pointer is there.
+    /// Where a drag that held the pointer showed it again, or where it is on an interface now
+    /// drawn at another size, once: the interface is to be told the pointer is there.
     pub fn take_returned(&mut self) -> Option<(f64, f64)> {
         self.returned.take()
     }
@@ -747,5 +766,29 @@ mod tests {
             *asked.borrow(),
             [Asked::Capture((30.0, 10.0)), Asked::Release((10.0, 10.0))]
         );
+    }
+
+    /// Behaviour: window.interface-scale.the-pointer-lands-where-it-points
+    ///
+    /// Over an interface drawn twice as large a drag begins at the same distance along the
+    /// interface, twice as far in the window; and when the interface changes size under a pointer
+    /// that has not moved, the interface is told once where the pointer is.
+    #[test]
+    fn a_larger_interface_takes_a_drag_after_the_same_distance_along_it() {
+        let (mut h, _) = hold(false);
+        moved(&mut h, 100.0, 50.0);
+        h.set_scale(1);
+        assert_eq!(h.take_returned(), None, "the size it has is no change");
+        h.set_scale(2);
+        assert_eq!(h.take_returned(), Some((100.0, 50.0)));
+        assert_eq!(h.take_returned(), None, "told once");
+        // Four of the interface's pixels are past the threshold: eight of the window's.
+        assert_eq!(right(&mut h, true), None);
+        moved(&mut h, 107.0, 50.0);
+        assert_eq!(right(&mut h, false), Some(false));
+        moved(&mut h, 100.0, 50.0);
+        assert_eq!(right(&mut h, true), None);
+        moved(&mut h, 108.0, 50.0);
+        assert_eq!(right(&mut h, false), Some(true));
     }
 }

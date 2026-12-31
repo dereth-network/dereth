@@ -284,6 +284,25 @@ impl UiSystem {
         self.resize_to(h, final_box.width(), final_box.height());
     }
 
+    /// Where the layout puts a window of the screen's root on a new screen of `screen`: its
+    /// design place carried to that size by its edges, whatever its place is now. `None` for an
+    /// element that is gone.
+    #[must_use]
+    pub fn authored_box(&self, h: ElemHandle, screen: (i32, i32)) -> Option<Box2D> {
+        let n = self.node(h)?;
+        let old = n.region.parent.and_then(|p| self.node(p)).map_or(
+            n.layout_design,
+            crate::element::ElementNode::original_position,
+        );
+        let new = Box2D::new(0, 0, screen.0 - 1, screen.1 - 1);
+        Some(layout::update_size_and_position(
+            n.original_position(),
+            old,
+            new,
+            n.desc.edges,
+        ))
+    }
+
     /// Behavior: broadcast **global message 5**, then re-query
     /// the display size and resize the root, which cascades through the whole tree.
     ///

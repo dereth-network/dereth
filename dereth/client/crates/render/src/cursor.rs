@@ -34,18 +34,21 @@ pub const ALPHA_OPAQUE_MIN: u8 = 0x40;
 
 /// One cursor, in the two bitmaps `CreateIconIndirect` wants.
 ///
-/// Both are 32x32 and **top-down** (row 0 is the top row), which is the order `CreateBitmap` reads
-/// its bits in.
+/// Both are 32x32, or a whole number of times that ([`IconBits::enlarged`]), and **top-down**
+/// (row 0 is the top row), which is the order `CreateBitmap` reads its bits in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IconBits {
-    /// The AND mask, 1 bit per pixel, 4 bytes per row, MSB is the leftmost pixel: **1 means
+    /// How many pixels both bitmaps are across and down: [`CURSOR_EXTENT`] as [`build`] makes
+    /// them.
+    pub extent: u32,
+    /// The AND mask, 1 bit per pixel, `extent / 8` bytes per row, MSB is the leftmost pixel: **1 means
     /// transparent** (leave the screen alone), which is Windows' convention and the client's.
     ///
     /// The client's mask-bitmap builder fills the whole buffer with `0xFF` and only clears the bits it
     /// computes, so every pixel outside the source surface, and every bit of padding at the end of
     /// a row, stays transparent.
     pub and_mask: Vec<u8>,
-    /// The colour image, 32x32 BGRA, top-down, 4096 bytes.
+    /// The colour image, BGRA, top-down.
     ///
     /// The client's colour-bitmap builder writes `0` for any source pixel whose alpha is below
     /// [`ALPHA_OPAQUE_MIN`] and `PatBlt(..., BLACKNESS)` for everything outside the source, so a
@@ -58,7 +61,52 @@ pub struct IconBits {
 }
 
 impl IconBits {
-    /// The cursor as 32x32 straight (not premultiplied) RGBA, top-down: the form a window system
+    /// A wholly transparent cursor.
+    #[must_use]
+    pub fn hidden() -> Self {
+        let e = CURSOR_EXTENT as usize;
+        Self {
+            extent: CURSOR_EXTENT,
+            and_mask: vec![0xFF; e * e / 8],
+            color_bgra: vec![0; e * e * 4],
+            hot_x: 0,
+            hot_y: 0,
+        }
+    }
+
+    /// The cursor `times` as large, every pixel a square of its own color and the hotspot on the
+    /// first pixel of the one it was on: the pointer over an interface drawn that much larger.
+    #[must_use]
+    pub fn enlarged(&self, times: u32) -> Self {
+        let n = times.max(1) as usize;
+        if n == 1 {
+            return self.clone();
+        }
+        let from = self.extent as usize;
+        let e = from * n;
+        let mut and_mask = vec![0xFFu8; (e / 8) * e];
+        let mut color_bgra = vec![0u8; e * e * 4];
+        for y in 0..e {
+            for x in 0..e {
+                let (sx, sy) = (x / n, y / n);
+                if self.and_mask[sy * (from / 8) + sx / 8] & (0x80 >> (sx % 8)) != 0 {
+                    continue;
+                }
+                and_mask[y * (e / 8) + x / 8] &= !(0x80 >> (x % 8));
+                let (o, s) = ((y * e + x) * 4, (sy * from + sx) * 4);
+                color_bgra[o..o + 4].copy_from_slice(&self.color_bgra[s..s + 4]);
+            }
+        }
+        Self {
+            extent: self.extent * times,
+            and_mask,
+            color_bgra,
+            hot_x: self.hot_x * times,
+            hot_y: self.hot_y * times,
+        }
+    }
+
+    /// The cursor as straight (not premultiplied) RGBA, top-down: the form a window system
     /// that takes a cursor as one colour image reads.
     ///
     /// The AND mask becomes the alpha and nothing else does: a pixel the mask shows is opaque
@@ -67,7 +115,7 @@ impl IconBits {
     /// blended, whatever alpha the dat surface stored between [`ALPHA_OPAQUE_MIN`] and `0xFF`.
     #[must_use]
     pub fn rgba(&self) -> Vec<u8> {
-        let e = CURSOR_EXTENT as usize;
+        let e = self.extent as usize;
         let mut rgba = vec![0u8; e * e * 4];
         for y in 0..e {
             for x in 0..e {
@@ -155,6 +203,7 @@ pub fn build(
         }
     }
     Ok(IconBits {
+        extent: CURSOR_EXTENT,
         and_mask,
         color_bgra,
         hot_x,
@@ -281,5 +330,35 @@ mod tests {
     fn the_hotspot_is_carried_verbatim() {
         let b = build(32, 32, &checker(32, 32), 14, 14).expect("32x32 fits");
         assert_eq!((b.hot_x, b.hot_y), (14, 14));
+    }
+
+    /// A cursor drawn larger shows each of its pixels as a square of them, transparent where the
+    /// cursor is, and points with the square its hotspot was on.
+    ///
+    /// Behaviour: window.interface-scale.the-pointer-grows-with-the-interface
+    #[test]
+    fn an_enlarged_cursor_is_the_same_picture_in_larger_pixels_with_its_hotspot() {
+        let px = vec![
+            [0x11, 0x22, 0x33, 0xFF],
+            [0x44, 0x55, 0x66, 0x00],
+            [0x77, 0x88, 0x99, 0xFF],
+        ];
+        let small = build(3, 1, &px, 14, 9).expect("3x1 fits");
+        assert_eq!(small.enlarged(1), small);
+        for times in [2_u32, 3] {
+            let large = small.enlarged(times);
+            assert_eq!(large.extent, 32 * times);
+            assert_eq!((large.hot_x, large.hot_y), (14 * times, 9 * times));
+            let (from, to) = (small.rgba(), large.rgba());
+            let n = times as usize;
+            let e = 32 * n;
+            assert_eq!(to.len(), e * e * 4);
+            for y in 0..e {
+                for x in 0..e {
+                    let (at, was) = ((y * e + x) * 4, (y / n * 32 + x / n) * 4);
+                    assert_eq!(to[at..at + 4], from[was..was + 4], "({x}, {y}) at {times}");
+                }
+            }
+        }
     }
 }

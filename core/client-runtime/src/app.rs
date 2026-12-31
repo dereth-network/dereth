@@ -1119,6 +1119,8 @@ pub struct App<S: Shell> {
     pub use_forced_resolution: bool,
     /// The forced width and height.
     pub forced_resolution: (u32, u32),
+    /// How many times the login size the window is held at ([`App::follow_interface_scale`]).
+    login_step: u32,
     /// The presentation to return to when the force is lifted.
     ///
     /// In retail this is simply the display preferences' resolution, and the restore arm reads it

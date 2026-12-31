@@ -527,32 +527,32 @@ pub struct HostCursor(winit::window::CustomCursor);
 
 /// The picture of the cursor `bits` describes, with its hotspot.
 ///
-/// The picture is the 32x32 image the icon builder made, so a cursor keeps its size, its
-/// placement in the top-left corner and its transparent surround, and every pixel is either
-/// shown or transparent ([`dereth_render::cursor::IconBits::rgba`]). The window system refuses a
-/// hotspot outside the image, which a 32x32 cursor's bitmap pair would have accepted; one is held
-/// to the image's last row or column instead, the nearest place the window system will take.
+/// The picture is the image the icon builder made, 32x32 or as many times that as the interface is
+/// enlarged, so a cursor keeps its size, its placement in the top-left corner and its transparent
+/// surround, and every pixel is either shown or transparent
+/// ([`dereth_render::cursor::IconBits::rgba`]). The window system refuses a hotspot outside the
+/// image, which a cursor's bitmap pair would have accepted; one is held to the image's last row or
+/// column instead, the nearest place the window system will take.
 ///
 /// # Errors
 /// The window system's reason when it will not take the picture.
 pub fn cursor_picture(bits: &dereth_render::cursor::IconBits) -> Result<CursorPicture, String> {
-    let extent = u16::try_from(dereth_render::cursor::CURSOR_EXTENT).unwrap_or(u16::MAX);
+    let extent = u16::try_from(bits.extent).unwrap_or(u16::MAX);
     winit::window::CustomCursor::from_rgba(
         bits.rgba(),
         extent,
         extent,
-        picture_hotspot(bits.hot_x),
-        picture_hotspot(bits.hot_y),
+        picture_hotspot(bits.hot_x, bits.extent),
+        picture_hotspot(bits.hot_y, bits.extent),
     )
     .map(CursorPicture)
     .map_err(|e| e.to_string())
 }
 
-/// One coordinate of a cursor's hotspot inside its 32x32 picture: itself, or the last row or
-/// column when it is past the picture's edge.
-fn picture_hotspot(h: u32) -> u16 {
-    let last = dereth_render::cursor::CURSOR_EXTENT - 1;
-    u16::try_from(h.min(last)).unwrap_or(0)
+/// One coordinate of a cursor's hotspot inside its picture of `extent` pixels each way: itself,
+/// or the last row or column when it is past the picture's edge.
+fn picture_hotspot(h: u32, extent: u32) -> u16 {
+    u16::try_from(h.min(extent.saturating_sub(1))).unwrap_or(0)
 }
 
 impl DesktopWindow {
@@ -1706,6 +1706,11 @@ impl WindowHost for WinitWindow {
 
     fn profile_keeps_render_scale(&self) -> bool {
         true
+    }
+
+    /// A window that goes by points draws the interface at the screen's own scaling already.
+    fn scales_interface(&self) -> bool {
+        self.shared.units == ClientUnits::Pixels
     }
 
     fn window_size_of(&self, client: (u32, u32)) -> (u32, u32) {
@@ -3111,11 +3116,11 @@ mod tests {
     /// its last row or column.
     #[test]
     fn a_cursor_hotspot_is_carried_and_held_inside_the_picture() {
-        assert_eq!(picture_hotspot(0), 0);
-        assert_eq!(picture_hotspot(14), 14);
-        assert_eq!(picture_hotspot(31), 31);
-        assert_eq!(picture_hotspot(32), 31);
-        assert_eq!(picture_hotspot(u32::MAX), 31);
+        assert_eq!(picture_hotspot(0, 32), 0);
+        assert_eq!(picture_hotspot(14, 32), 14);
+        assert_eq!(picture_hotspot(31, 32), 31);
+        assert_eq!(picture_hotspot(32, 32), 31);
+        assert_eq!(picture_hotspot(u32::MAX, 32), 31);
     }
 
     /// While the window holds the pointer by putting it back, its reports of the pointer become

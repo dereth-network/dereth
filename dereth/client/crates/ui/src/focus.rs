@@ -707,6 +707,12 @@ impl UiSystem {
         self.mouse.pos
     }
 
+    /// Whether a press holds the mouse: a button is down on an element, or an element is dragged.
+    #[must_use]
+    pub fn mouse_is_captured(&self) -> bool {
+        self.mouse.capture.is_some()
+    }
+
     /// Take the mouse capture. Reference-counted.
     pub fn set_mouse_capture(&mut self, h: ElemHandle) {
         self.mouse.capture = Some(h);

@@ -289,7 +289,7 @@ impl GamePlayScreen {
     }
 
     /// The radar on the screen: the one the fixed panels are showing, or the only one.
-    fn live_radar(&self, ui: &UiSystem) -> Option<ElemHandle> {
+    pub(super) fn live_radar(&self, ui: &UiSystem) -> Option<ElemHandle> {
         if self.fixed.is_some() {
             return self.radar.element;
         }

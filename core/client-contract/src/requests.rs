@@ -76,6 +76,13 @@ impl Outbox {
         placements
     }
 
+    /// Drop the queued writes of where windows stand and how large they are, preserving every
+    /// other request in order: whether one is shown among them. What moved the windows was not the
+    /// player.
+    pub fn drop_window_places(&mut self) {
+        self.0.retain(|r| window_place(r).is_none());
+    }
+
     /// Extract only completed slumlord confirmation answers, preserving every other request in
     /// order. `TargetedDialogs` emits these before `Hud::drive`; the panel owns the current payment
     /// rows and must re-check them before it can turn a Yes into `HousePayment`.
@@ -123,6 +130,19 @@ pub fn is_numeric_placement_update(request: &UiRequest) -> bool {
             ..
         }
     )
+}
+
+/// The window a request writes the place or the size of, by its number in the character's record.
+#[must_use]
+pub fn window_place(request: &UiRequest) -> Option<u32> {
+    match request {
+        UiRequest::SetChatWindowOption {
+            window,
+            property: 0x1000_0086..=0x1000_0089,
+            ..
+        } => Some(*window),
+        _ => None,
+    }
 }
 
 /// Every request whose whole effect is a write into the retained `PlayerModule` — the placement

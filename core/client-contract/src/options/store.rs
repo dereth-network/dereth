@@ -400,6 +400,12 @@ const CUSTOM_ENUMS: &[CustomEnum] = &[
         choices: super::interface::choice_rows,
     },
     CustomEnum {
+        recognizes: |name| name.eq_ignore_ascii_case(super::interface_scale::INTERFACE_SCALE),
+        parse: super::interface_scale::parse_value,
+        format: super::interface_scale::convert_to_string,
+        choices: super::interface_scale::choice_rows,
+    },
+    CustomEnum {
         recognizes: |name| name.eq_ignore_ascii_case(super::renderer::RENDERER),
         parse: super::renderer::parse_value,
         format: super::renderer::convert_to_string,

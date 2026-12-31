@@ -18,6 +18,7 @@ mod frame;
 mod horizon;
 mod horizon_keys;
 mod key_bindings;
+mod places;
 mod plugin_bindings;
 mod plugin_drag;
 mod plugin_immediate;
@@ -223,6 +224,8 @@ pub(crate) struct ModernFrontEnd {
     /// How many times the gameplay screen has been constructed, so the HUD's
     /// player-module refresh runs again on a tree that was rebuilt by a mode switch.
     gameplay_serial: u64,
+    /// Where the player's windows stand at each interface scale.
+    places: places::ScaledPlaces,
 
     /// The [`Self::gameplay_serial`] was last run for.
     ///
@@ -355,6 +358,7 @@ impl<H: Host> ClientShell<H> {
                 targeted_dialogs: crate::target_confirmation::TargetedDialogs::default(),
                 resolution_dialog: dereth_ui::dialog::resolution::ResolutionDialog::default(),
                 gameplay_serial: 0,
+                places: places::ScaledPlaces::default(),
                 key_bindings_built: None,
                 key_binding_stats: KeyBindingStats::default(),
                 preview_last_time: 0.0,
@@ -679,8 +683,14 @@ impl<H: Host> FrontEnd<H> for ModernFrontEnd {
         world: &str,
         layout_commands: Vec<dereth_client_runtime::interaction::UiLayoutCommand>,
     ) {
-        if let Some(shell) = self.ui.as_mut() {
+        if self.ui.is_some() {
             for command in layout_commands {
+                if self.layout_command_at_scale(&command, prefs, character, world) {
+                    continue;
+                }
+                let Some(shell) = self.ui.as_mut() else {
+                    return;
+                };
                 let result = match command {
                     dereth_client_runtime::interaction::UiLayoutCommand::Save(name) => shell
                         .screen_layout_path(&name, prefs, character, world)
@@ -795,9 +805,7 @@ impl<H: Host> FrontEnd<H> for ModernFrontEnd {
         present.draw_ui(&services.ui_draw_list)
     }
     fn resize(&mut self, display: (i32, i32)) {
-        if let Some(ui) = &mut self.ui {
-            ui.set_display(display);
-        }
+        self.resize_interface(display);
     }
     fn suspend(&mut self, _cx: &mut Cx<'_, H>) {
         if let Some(ui) = &mut self.ui {
@@ -2058,6 +2066,19 @@ impl<H: Host> ClientShell<H> {
         event: &dereth_input::host::HostEvent,
         time_ms: u32,
     ) {
+        // The pointer's place on the screen the interface is laid out for.
+        let (sx, sy) = cx.present().pointer_scale();
+        let placed;
+        let event = match event {
+            dereth_input::host::HostEvent::CursorMoved { x, y } => {
+                placed = dereth_input::host::HostEvent::CursorMoved {
+                    x: x / sx,
+                    y: y / sy,
+                };
+                &placed
+            }
+            other => other,
+        };
         if let dereth_input::host::HostEvent::Focused(false) = event {
             self.let_go_of_keys(cx);
         }
@@ -2219,6 +2240,8 @@ impl<H: Host> ClientShell<H> {
     /// the camera turns as it does for the pointer's own movement, and the interface's pointer
     /// stays where it was held.
     fn camera_pointer(&mut self, cx: &mut Cx<'_, H>, x: f64, y: f64) {
+        let (sx, sy) = cx.present().pointer_scale();
+        let (x, y) = (x / sx, y / sy);
         match self.classic.active_mut() {
             Some(ui) => ui.camera_pointer(cx, x, y),
             None => cx.cursor_moved(x, y),
@@ -2373,6 +2396,11 @@ impl<H: Host> Shell for ClientShell<H> {
 
     /// The Horizon interface draws its screens before the world at the player's own size.
     fn keeps_login_size(&self) -> bool {
+        !self.horizon.active
+    }
+
+    /// The Horizon interface sizes itself; the others have one size.
+    fn takes_interface_scale(&self) -> bool {
         !self.horizon.active
     }
 
@@ -2859,16 +2887,31 @@ impl<H: Host> Shell for ClientShell<H> {
                 }
             }
         }
-        // The host's own controls go over its whole window, whatever part of it the game drew in.
-        let region = present.inset();
+        // The host's own controls go over its whole window at their own size, whatever part of it
+        // the game drew in and however large.
+        let (region, step) = (present.inset(), present.interface_scale());
         if region.is_some() {
             present.set_inset(None);
+        }
+        if step > 1 {
+            present.set_interface_scale(1);
         }
         let drawn = present.draw_overlay(&self.host_overlay);
         if region.is_some() {
             present.set_inset(region);
         }
+        if step > 1 {
+            present.set_interface_scale(step);
+        }
         drawn
+    }
+
+    /// The pointer grows with the interface and is told its new place on it, and the modern
+    /// interface keeps its windows' places apart for each step.
+    fn set_interface_scale(&mut self, step: u32) {
+        self.shared.pointer.set_scale(step);
+        self.shared.cursor.set_scale(step);
+        self.modern.set_interface_scale(step);
     }
 
     /// Broadcast the global refresh message — `UiSystem::refresh_event`, which re-lays the root
@@ -3492,6 +3535,10 @@ mod interface_switch_tests;
 #[cfg(test)]
 #[path = "../tests/fixed_switch_tests.rs"]
 mod fixed_switch_tests;
+
+#[cfg(test)]
+#[path = "../tests/interface_scale_tests.rs"]
+mod interface_scale_tests;
 
 #[cfg(test)]
 #[path = "../tests/patch_reread_tests.rs"]

@@ -58,6 +58,11 @@ mod imp {
         /// The device. Public so the renderer that holds this one can draw the UI on it while it
         /// reads the preview spaces.
         pub gpu: Gpu,
+        /// How many times larger than its own size the interface is drawn
+        /// ([`Self::set_interface_scale`]).
+        interface_scale: u32,
+        /// The part of the back buffer the host gives the frames ([`Self::set_inset`]).
+        region: Option<dereth_primitives::Inset>,
         scene: Option<FullScreenQuad>,
         /// The scene's drawing half. Its world state is the application's, and
         /// every method here that reads the world is handed it.
@@ -350,6 +355,8 @@ mod imp {
         fn from_device(gpu: Gpu) -> Result<Self, RenderError> {
             Ok(Self {
                 gpu,
+                interface_scale: 1,
+                region: None,
                 scene: None,
                 world: None,
                 world_hidden: false,
@@ -1488,7 +1495,7 @@ mod imp {
         pub fn resize(&mut self, width: u32, height: u32) -> Result<(), RenderError> {
             // Drawing into a region, a new size is the region's screen's: the back buffer is the
             // window's around it, and stays as it is.
-            if let Some(region) = self.gpu.inset() {
+            if let Some(region) = self.region {
                 if width == 0 || height == 0 {
                     return Err(RenderError::BadDimensions {
                         width,
@@ -1496,25 +1503,63 @@ mod imp {
                         reason: "a presentation must have a non-zero extent",
                     });
                 }
-                self.gpu.set_inset(Some(dereth_primitives::Inset {
+                self.set_inset(Some(dereth_primitives::Inset {
                     extent: (width, height),
                     ..region
                 }));
                 return Ok(());
             }
-            self.gpu.resize(width, height)
+            let resized = self.gpu.resize(width, height);
+            self.place_frames();
+            resized
         }
 
         /// Draw the frames that follow into part of the back buffer, as a screen of their own
         /// ([`dereth_render::device::Gpu::set_inset`]); `None` over the whole of it again.
         pub fn set_inset(&mut self, region: Option<dereth_primitives::Inset>) {
-            self.gpu.set_inset(region);
+            self.region = region;
+            self.place_frames();
         }
 
         /// The part of the back buffer the frames draw into, while one is set.
         #[must_use]
         pub fn inset(&self) -> Option<dereth_primitives::Inset> {
-            self.gpu.inset()
+            self.region
+        }
+
+        /// Lay the frames out for a screen `step` times smaller and draw them `step` times
+        /// larger, over the back buffer or the region set in it: an interface with one size comes
+        /// out larger, and what is drawn in three dimensions keeps the back buffer's own pixels.
+        /// Returns whether [`Self::size`] changed.
+        pub fn set_interface_scale(&mut self, step: u32) -> bool {
+            let before = self.size();
+            self.interface_scale = step.max(1);
+            self.place_frames();
+            self.size() != before
+        }
+
+        /// The step last set.
+        #[must_use]
+        pub fn interface_scale(&self) -> u32 {
+            self.interface_scale
+        }
+
+        /// The size [`Self::resize`] takes: the back buffer's, or the region's screen's, whatever
+        /// the interface's scale.
+        #[must_use]
+        pub fn window_extent(&self) -> (u32, u32) {
+            self.region
+                .map_or_else(|| self.gpu.target_size(), |r| r.extent)
+        }
+
+        /// Tell the device where the frames go: the host's region, enlarged by the interface's
+        /// step.
+        fn place_frames(&mut self) {
+            self.gpu.set_inset(dereth_primitives::Inset::enlarged(
+                self.region,
+                self.gpu.target_size(),
+                self.interface_scale,
+            ));
         }
 
         /// Wait for the GPU before dropping any device resource.

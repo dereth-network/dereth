@@ -826,3 +826,82 @@ fn the_frame_rate_limits_list_the_eight_and_a_press_chooses_one() {
     )));
     assert_eq!(frame_rate::foreground(), frame_rate::UNLIMITED);
 }
+
+/// Behaviour: window.interface-scale.the-option-is-on-every-interface-of-a-fixed-size
+/// Behaviour: window.interface-scale.a-window-offers-the-steps-it-has-room-for
+///
+/// Where the host offers it, the modern Client Options page has Interface Scale under the
+/// interface's own row, with the steps the window has room for; a press chooses one at once, and
+/// a window made smaller or larger while the page is up changes what the menu lists.
+#[test]
+fn the_interface_scale_lists_the_steps_the_window_has_room_for_and_a_press_chooses_one() {
+    use dereth_client_contract::options::{interface, interface_scale};
+    let (_, s) = screen();
+    assert!(
+        s.config_page
+            .options
+            .iter()
+            .all(|o| o.preference != interface_scale::INTERFACE_SCALE),
+        "no host offers it"
+    );
+
+    let mut ui = ui_system(true);
+    interface_scale::register();
+    interface_scale::set_window((3840, 2160));
+    let mut s = GamePlayScreen::default();
+    s.create(&mut dereth_ui::framework::ScreenCx::new(&mut ui))
+        .expect("the gameplay screen builds");
+    let i = index_of(&s.config_page, interface_scale::INTERFACE_SCALE);
+    assert_eq!(i, index_of(&s.config_page, interface::INTERFACE) + 1);
+    assert_eq!(
+        s.config_page.options[i].label.as_deref(),
+        Some(interface_scale::CAPTION)
+    );
+    assert_eq!(s.config_page.options[i].current, PrefValue::Int(100));
+    let menu = control(&s.config_page, interface_scale::INTERFACE_SCALE);
+    let steps = |percents: &[i32]| -> Vec<(String, Option<i32>)> {
+        let row = |p: &i32| (format!("{p}%"), Some(*p));
+        percents.iter().map(row).collect()
+    };
+    assert_eq!(rows(&mut ui, menu), steps(&[100, 200, 300]));
+
+    let row = s.config_page.options[i].row;
+    let list = s
+        .config_page
+        .option_box
+        .as_ref()
+        .expect("option box")
+        .handle;
+    reveal(&mut ui, menu);
+    dereth_ui::widgets::listbox::scroll_item_to_view(&mut ui, list, row);
+    pump(&mut ui, &mut s);
+    let press = |ui: &mut UiSystem, s: &mut GamePlayScreen, h: ElemHandle| {
+        let b = ui.screen_box(h);
+        let (cx, cy) = ((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+        assert_eq!(ui.hit_test_screen(cx, cy), Some(h), "the press lands");
+        ui.mouse_down(dereth_ui::focus::action::PRIMARY_CLICK, cx, cy);
+        ui.mouse_up(dereth_ui::focus::action::PRIMARY_CLICK, cx, cy, false);
+        pump(ui, s);
+    };
+    press(&mut ui, &mut s, menu);
+    let twice = dereth_ui::widgets::menu::get_item(&ui, menu, 1).expect("row 1");
+    assert_eq!(text_of(&mut ui, twice), "200%");
+    ui.requests.clear();
+    press(&mut ui, &mut s, twice);
+    assert_eq!(interface_scale::chosen(), 2, "the choice reached the store");
+    assert!(ui.requests.take().contains(&UiRequest::SetPreference(
+        interface_scale::INTERFACE_SCALE,
+        PrefValue::Int(200)
+    )));
+
+    for (window, listed) in [
+        ((2560, 1440), &[100, 200][..]),
+        ((1920, 1080), &[100, 200][..]),
+        ((3840, 2160), &[100, 200, 300][..]),
+    ] {
+        interface_scale::set_window(window);
+        let _ = s.config_page.confirmation_tick(&mut ui);
+        assert_eq!(rows(&mut ui, menu), steps(listed), "{window:?}");
+        assert_eq!(s.config_page.options[i].current, PrefValue::Int(200));
+    }
+}

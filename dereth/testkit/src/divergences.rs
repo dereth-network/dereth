@@ -701,6 +701,19 @@ pub static DIVERGENCES: &[Divergence] = &[
               under the final client's screens, which would have gaps.",
     },
     Divergence {
+        id: "CD-interface-scale",
+        title: "The interface can be drawn two or three times larger",
+        change: "The Classic, Fixed and Modern interfaces have an Interface Scale option of 100%, \
+                 200% and 300%, as far as the window has room for them. At 200% every pixel of the \
+                 interface and of the game's pointer is two by two, the window of the screens \
+                 before the world is twice as large, and the world keeps the screen's own pixels. \
+                 A larger scale keeps window places of its own, apart from the character's. At \
+                 100%, where it starts, nothing is different from the final client, which has one \
+                 size.",
+        why: "Pictures and letters made for 800 by 600 pixels are too small to read on a screen of \
+              3840 by 2160.",
+    },
+    Divergence {
         id: "CD-land-reaches-its-draw-distance",
         title: "Land is drawn out to the draw distance",
         change: "The far plane is moved out to the farthest land the landscape draws, so at a long \

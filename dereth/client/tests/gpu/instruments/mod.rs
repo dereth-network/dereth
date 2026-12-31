@@ -12,6 +12,7 @@ pub(crate) mod far_shadow_frames;
 mod fixed_panel_shots;
 mod horizon_frames;
 mod impostor_cut_frames;
+mod interface_scale_frames;
 pub(crate) mod lamp_level_frames;
 mod map_page_shots;
 pub(crate) mod nameplate_frames;

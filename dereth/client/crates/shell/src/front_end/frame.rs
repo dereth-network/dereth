@@ -12,7 +12,9 @@ impl<H: Host> Ui<'_, '_, H> {
         notices: UiNotices,
     ) -> bool {
         let (screen_changed, requests) = self.advance_ui(now);
-        self.restore_screen_layout(now, screen_changed);
+        if !self.place_windows_at_scale(screen_changed) {
+            self.restore_screen_layout(now, screen_changed);
+        }
         let shell = self.front.ui.as_mut().expect("checked above");
         // What the character-management screen asked the player system for. This is the whole of
         // the character screen's outbound half — log on, delete and restore a character — and it
@@ -41,11 +43,12 @@ impl<H: Host> Ui<'_, '_, H> {
                 .front
                 .ui
                 .as_mut()
-                .map(|s| s.ui.requests.take_placement_updates())
+                .map(crate::ui::UiShell::take_placement_updates)
                 .unwrap_or_default(),
             dereth_primitives::ServerTime(now.0),
         );
         self.dispatch_hud_requests(now, &mut ui_requests);
+        self.keep_moved_windows();
         self.finish_ui_media(screen_changed, character_actions, chargen_actions, log_off);
         // The 3D character preview's update, then the preview pass's own device work -- both
         // **outside** the frame bracket, for the same reason `prepare_ui` is: adding preview objects uploads
@@ -256,7 +259,7 @@ impl<H: Host> Ui<'_, '_, H> {
                 );
             }
         }
-        requests.extend(shell.ui.requests.take_placement_updates());
+        requests.extend(shell.take_placement_updates());
 
         // The frame-rate command has raised its ordered notice edge(s). Native notice handlers
         // have no replay history: drain them even when this is not a gameplay screen, and never
@@ -385,7 +388,7 @@ impl<H: Host> Ui<'_, '_, H> {
         // Local layout loading also invokes TBAR's real resize/move tails. Commit their
         // achieved values before PM readback; leave other queued UI actions in place.
         self.cx.consume_placement_requests(
-            &mut shell.ui.requests.take_placement_updates(),
+            &mut shell.take_placement_updates(),
             dereth_primitives::ServerTime(now.0),
         );
     }

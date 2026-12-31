@@ -404,7 +404,7 @@ impl SettingsHost {
         let effective = quantize(&settings, &self.snapshot());
         // A rejected native resize can leave the requested configuration ahead of
         // the live surface; rollback and retry must start from what is displayed.
-        let previous = cx.present().size();
+        let previous = cx.present().window_extent();
         let target = effective
             .resolutions
             .get(effective.resolution)

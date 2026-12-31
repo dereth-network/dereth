@@ -74,6 +74,19 @@ pub struct UiQuad {
 
 #[must_use]
 pub fn quad(cmd: &UiDrawCmd, fb: (u32, u32), image: (u32, u32)) -> Option<UiQuad> {
+    quad_at(cmd, fb, image, false)
+}
+
+/// [`quad`], to the element's exact edges when `enlarged`: the frame is drawn larger than it is
+/// laid out, where the quarter of a pixel the ordinary quad stops short by is wide enough to leave
+/// a gap before the next element.
+#[must_use]
+pub fn quad_at(
+    cmd: &UiDrawCmd,
+    fb: (u32, u32),
+    image: (u32, u32),
+    enlarged: bool,
+) -> Option<UiQuad> {
     let x0 = cmd.screen.x0.max(cmd.clip.x0);
     let y0 = cmd.screen.y0.max(cmd.clip.y0);
     let x1 = cmd.screen.x1.min(cmd.clip.x1);
@@ -103,7 +116,14 @@ pub fn quad(cmd: &UiDrawCmd, fb: (u32, u32), image: (u32, u32)) -> Option<UiQuad
     );
 
     // The renderer's four rules, then its D3D12 pixel-centre compensation, once.
-    let rect = ui::update_transform(px, py, w, h, fb, fb);
+    let mut rect = ui::update_transform(px, py, w, h, fb, fb);
+    if enlarged {
+        #[allow(clippy::cast_precision_loss)]
+        // LINT-OK: a screen's extent, at most a few thousand, exact in f32.
+        let quarter = (0.5 / fb.0 as f32, 0.5 / fb.1 as f32);
+        rect.sx += quarter.0;
+        rect.sy += quarter.1;
+    }
     let rect = ui::compensate_for_d3d12(rect, fb);
 
     // The source rectangle inside the element's own picture, so a clipped element shows the part

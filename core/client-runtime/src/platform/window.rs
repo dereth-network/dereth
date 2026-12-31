@@ -155,6 +155,15 @@ pub trait WindowHost {
         false
     }
 
+    /// Whether an interface with one size can be drawn larger here, which the options pages then
+    /// offer ([`interface_scale`]): where the window goes by its screen's own pixels, so the
+    /// interface at its own size is small on a screen of many of them. The default offers nothing.
+    ///
+    /// [`interface_scale`]: dereth_client_contract::options::interface_scale
+    fn scales_interface(&self) -> bool {
+        false
+    }
+
     /// The window's own size, as it is asked for and kept, for a `client` size as
     /// [`Self::client_size`] says it. They differ where the window goes by one unit and the picture
     /// by another.
@@ -228,6 +237,11 @@ impl WindowHost for NullWindow {
     /// The virtual desktop a headless run is placed on. See [`headless_screen_metrics`].
     fn screen_metrics(&self, _frame_metrics: (i32, i32, i32)) -> ScreenMetrics {
         headless_screen_metrics()
+    }
+
+    /// Its pixels are its picture's own.
+    fn scales_interface(&self) -> bool {
+        true
     }
 }
 

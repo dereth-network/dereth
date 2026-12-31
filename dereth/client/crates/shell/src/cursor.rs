@@ -356,8 +356,8 @@ const INTERFACE_PICTURE: u32 = 0x8000_0000;
 /// window's pointer; a host that cannot set the pointer's image builds nothing and installs
 /// nothing, and [`PortableCursors`] is that host.
 pub trait CursorImages {
-    /// Build the cursor for `key` from its icon bits, keeping it for [`Self::install`]; `false`
-    /// when the host could not.
+    /// Build the cursor for `key` from its icon bits, keeping it for [`Self::install`] in place
+    /// of one built for the key before; `false` when the host could not.
     fn build(&mut self, key: CursorKey, bits: &dereth_render::cursor::IconBits) -> bool;
     /// Put the cursor built for `key` on the window. `None` where the host installs no cursors.
     fn install(&mut self, key: CursorKey) -> Option<CursorInstall>;
@@ -397,6 +397,8 @@ pub struct CursorSystem {
     images: Box<dyn CursorImages>,
     /// The interface picture last put on the window ([`Self::show_picture`]).
     picture: Option<CursorKey>,
+    /// How many times its own size every cursor is built at ([`Self::set_scale`]).
+    scale: u32,
     pub stats: CursorStats,
 }
 
@@ -433,7 +435,21 @@ impl CursorSystem {
             built: HashMap::new(),
             images,
             picture: None,
+            scale: 1,
             stats: CursorStats::default(),
+        }
+    }
+
+    /// Build the cursors `scale` times as large from here on, for an interface drawn that much
+    /// larger. The one on the window is replaced when the interface next chooses or shows its
+    /// cursor, which it does on the next frame.
+    pub fn set_scale(&mut self, scale: u32) {
+        let scale = scale.max(1);
+        if scale != self.scale {
+            self.scale = scale;
+            self.built.clear();
+            self.current = None;
+            self.picture = None;
         }
     }
 
@@ -464,12 +480,7 @@ impl CursorSystem {
             return;
         }
         self.current = Some(HIDDEN.0);
-        let bits = dereth_render::cursor::IconBits {
-            and_mask: vec![0xFF; 32 * 4],
-            color_bgra: vec![0; 32 * 32 * 4],
-            hot_x: 0,
-            hot_y: 0,
-        };
+        let bits = dereth_render::cursor::IconBits::hidden();
         if *self
             .built
             .entry(HIDDEN)
@@ -511,7 +522,7 @@ impl CursorSystem {
             if bits.is_none() {
                 self.stats.failures += 1;
             }
-            let ok = bits.is_some_and(|b| self.images.build(key, &b));
+            let ok = bits.is_some_and(|b| self.images.build(key, &b.enlarged(self.scale)));
             if ok {
                 self.stats.icons_built += 1;
             }
@@ -608,7 +619,7 @@ impl CursorSystem {
             if bits.is_none() {
                 self.stats.failures += 1;
             }
-            let ok = bits.is_some_and(|b| self.images.build(key, &b));
+            let ok = bits.is_some_and(|b| self.images.build(key, &b.enlarged(self.scale)));
             if ok {
                 self.stats.icons_built += 1;
             }

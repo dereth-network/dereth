@@ -111,6 +111,12 @@ pub trait Shell: Sized {
     fn keeps_login_size(&self) -> bool {
         true
     }
+    /// Whether the interface shown has one size, and is drawn larger at the player's interface
+    /// scale ([`dereth_client_contract::options::interface_scale`]). One that sizes itself, or
+    /// is not a player's, is left as it is.
+    fn takes_interface_scale(&self) -> bool {
+        false
+    }
     /// Whether the current screen hides the world (the credits, which draw on a cleared frame).
     fn hides_world(&self) -> bool {
         false
@@ -292,6 +298,9 @@ pub trait Shell: Sized {
     fn draw_ui(&mut self, present: &mut Self::Present) -> Result<(), PresentError> {
         Ok(())
     }
+    /// The interface is drawn `step` times larger than its own size from here on, told before
+    /// [`Self::set_display`] with the smaller display that leaves it.
+    fn set_interface_scale(&mut self, step: u32) {}
     /// The display's new extent, after a presentation change.
     fn set_display(&mut self, display: (i32, i32)) {}
 

@@ -932,6 +932,70 @@ fn the_client_page_s_render_scale_is_there_where_the_host_offers_it_and_apply_ke
     store::clear();
 }
 
+/// The classic Client Options page has Interface Scale where the host offers it, with the steps
+/// the window has room for, and Apply keeps the choice.
+///
+/// Behaviour: window.interface-scale.the-option-is-on-every-interface-of-a-fixed-size
+#[test]
+fn the_client_page_s_interface_scale_lists_the_steps_with_room_and_apply_keeps_a_choice() {
+    use dereth_client_contract::options::{interface_scale, store};
+    use dereth_client_contract::PrefValue;
+    let v = View::default();
+    let id = format!("row:{}", interface_scale::INTERFACE_SCALE);
+    let page = || {
+        let mut p = make("sound-graphics").unwrap();
+        let (words, controls) = with_context(&v, |c| {
+            p.event(ControlEvent::Tick, c);
+            whole_client_page(&mut *p, c)
+        });
+        (p, words, controls)
+    };
+    store::init();
+    let (_, words, controls) = page();
+    assert!(!words.iter().any(|w| w == interface_scale::CAPTION));
+    assert!(controls.iter().all(|k| k.id != id), "no host offers it");
+
+    interface_scale::register();
+    let menu = |controls: &[Control]| match &controls
+        .iter()
+        .find(|k| k.id == id)
+        .expect("the drop-down")
+        .kind
+    {
+        ControlKind::Choice { options, selected } => (options.clone(), *selected),
+        other => panic!("the row is {other:?}"),
+    };
+    interface_scale::set_window((2560, 1440));
+    let (_, _, controls) = page();
+    let two = ["100%", "200%"].map(String::from).to_vec();
+    assert_eq!(menu(&controls), (two, 0));
+
+    interface_scale::set_window((3840, 2160));
+    let (mut p, words, controls) = page();
+    assert!(words.iter().any(|w| w == interface_scale::CAPTION));
+    let three = ["100%", "200%", "300%"].map(String::from).to_vec();
+    assert_eq!(menu(&controls), (three, 0));
+    event(
+        &mut *p,
+        ControlEvent::Select {
+            id: id.clone(),
+            index: 2,
+        },
+        &v,
+    );
+    assert_eq!(interface_scale::chosen(), 1, "nothing is kept before Apply");
+    let applied = activate(&mut *p, "apply", &v);
+    assert!(
+        applied.contains(&PanelAction::Game(UiRequest::SetPreference(
+            interface_scale::INTERFACE_SCALE,
+            PrefValue::Int(300)
+        ))),
+        "{applied:?}"
+    );
+    assert_eq!(interface_scale::chosen(), 3);
+    store::clear();
+}
+
 /// The classic Client Options page ends with the remaster's heading, its box and its own boxes,
 /// captioned as the other interfaces caption them; the art pack's box is there only while a pack
 /// is open, and NVIDIA's DLSS is named under them only where the client carries its library. A

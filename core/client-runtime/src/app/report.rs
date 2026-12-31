@@ -58,9 +58,17 @@ impl<S: Shell> App<S> {
             Some(_) => "chase",
         }
         .to_owned();
-        let (width, height) = self.present.size();
+        // The window's own pixels, whatever size the interface is drawn at in it.
+        let (width, height) = self.present.window_extent();
         r.window = (width, height);
-        let viewport = shell.game_viewport();
+        let screen = dereth_primitives::Inset::enlarged(
+            None,
+            (width, height),
+            self.present.interface_scale(),
+        );
+        let viewport = shell
+            .game_viewport()
+            .map(|v| screen.map_or(v, |s| s.place(v)));
         r.viewport =
             Some(viewport.map_or((0, 0, width, height), |v| (v.x, v.y, v.width, v.height)));
         if let Some(scene) = self.present.scene(ws) {

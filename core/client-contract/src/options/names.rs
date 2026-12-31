@@ -10,6 +10,8 @@ pub const CAMERA_STIFFNESS: &str = "Camera.Stiffness";
 pub const PERFORMANCE_PANEL: &str = "Debug.PerformancePanel";
 /// `Display.FullScreen`.
 pub const DISPLAY_FULL_SCREEN: &str = "Display.FullScreen";
+/// `Display.InterfaceScale`.
+pub const DISPLAY_INTERFACE_SCALE: &str = "Display.InterfaceScale";
 /// `Display.LargeStatusBarNumbers`.
 pub const DISPLAY_LARGE_STATUS_BAR_NUMBERS: &str = "Display.LargeStatusBarNumbers";
 /// `Display.MaxBackgroundFrameRate`.

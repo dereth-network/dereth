@@ -878,9 +878,12 @@ impl EditorApp {
         }
         play.game
             .set_host_overlay(items, !play.in_world || self.character_work.is_some());
-        let screen = play.game.present.size();
+        let screen = play.game.present.window_extent();
+        // How large the game draws its interface, which is the game's and not the editor's.
+        let step = play.game.present.interface_scale();
         renderer(self.core.present.as_mut()).swap_world(&mut play.scene);
         std::mem::swap(&mut self.core.present, &mut play.game.present);
+        play.game.present.set_interface_scale(step);
         let region = Inset {
             rect: view,
             extent: screen,
@@ -901,12 +904,15 @@ impl EditorApp {
             }
         }
         let drawn = play.game.present.inset().unwrap_or(region);
+        let step = play.game.present.interface_scale();
         play.game.present.set_inset(None);
+        play.game.present.set_interface_scale(1);
         std::mem::swap(&mut self.core.present, &mut play.game.present);
         renderer(self.core.present.as_mut()).swap_world(&mut play.scene);
-        if play.game.present.size() != drawn.extent {
+        if play.game.present.window_extent() != drawn.extent {
             let _ = play.game.present.resize(drawn.extent.0, drawn.extent.1);
         }
+        play.game.present.set_interface_scale(step);
         play.region = Some(drawn);
         SHARED.with(|s| s.borrow_mut().region = Some(drawn));
         self.playing = Some(play);
@@ -1097,6 +1103,9 @@ impl WindowHost for HostedWindow {
         frame: (i32, i32, i32),
     ) -> dereth_client_contract::window::ScreenMetrics {
         self.window.screen_metrics(frame)
+    }
+    fn scales_interface(&self) -> bool {
+        true
     }
 }
 
