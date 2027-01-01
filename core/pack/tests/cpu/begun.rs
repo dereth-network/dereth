@@ -5,8 +5,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use dereth_pack::begun::{from_of, plain};
+use dereth_pack::begun::{from_of, plain, start};
 use dereth_pack::lineage::Lineage;
+use dereth_pack::origins::Origins;
 use dereth_pack::store::{MemoryStore, SourceStore};
 use dereth_pack::Error;
 
@@ -168,6 +169,158 @@ fn a_world_on_another_computer_is_not_looked_at() {
         put(&s, "own/world.toml", &packs);
         assert!(wrong(&s).contains("on another computer"), "{there}");
     }
+}
+
+/// The files of [`store`], of a user who has their worlds' origins in a file.
+struct Theirs(MemoryStore, Origins);
+
+impl SourceStore for Theirs {
+    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        self.0.read(path)
+    }
+    fn is_file(&self, path: &Path) -> bool {
+        self.0.is_file(path)
+    }
+    fn create_new(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        self.0.create_new(path, bytes)
+    }
+    fn replace(&self, path: &Path, temp: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        self.0.replace(path, temp, bytes)
+    }
+    fn write(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        self.0.write(path, bytes)
+    }
+    fn remove(&self, path: &Path) -> std::io::Result<()> {
+        self.0.remove(path)
+    }
+    fn origin(&self, world: &Path, key: &str, of: &str) -> Option<PathBuf> {
+        self.1.find(world, key, of)
+    }
+}
+
+/// A file for a test's origins, gone when the test is.
+struct File(PathBuf);
+
+impl File {
+    fn new(tag: &str) -> Self {
+        let name = format!("dereth-origins-{tag}-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        Self(dir)
+    }
+    fn origins(&self) -> Origins {
+        Origins::at(self.0.join("not there yet/origins.toml"))
+    }
+}
+
+impl Drop for File {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_world_that_doesnt_say_where_the_other_is_finds_it_by_what_the_user_keeps() {
+    let file = File::new("found");
+    let (s, origins) = (Theirs(store(), file.origins()), file.origins());
+    let read = || Lineage::read_world_file::<Toy>(&s, &at("own/world.toml"));
+    let silent = FROM.replace("world = \"../other/world.toml\"\n", "");
+    let good = format!("key = \"own\"\ngame = \"toy\"\nlineage = [\"2000-03-mine\"]\n{silent}");
+    put(&s.0, "own/world.toml", &good);
+    let why = read().unwrap_err().to_string();
+    assert!(why.contains("nothing says where that is"), "{why}");
+
+    let whole = |rel: &str| std::path::absolute(at(rel)).unwrap();
+    for name in ["world.toml", ".dereth-fetched.json"] {
+        let from = at("other").join(name);
+        let bytes = s.read(&from).unwrap();
+        s.write(&whole("other").join(name), &bytes).unwrap();
+    }
+    for id in ["2000-01-one", "2000-02-two", "2000-03-three"] {
+        let rel = at("other/patches").join(id).join("patch.toml");
+        let bytes = s.read(&rel).unwrap();
+        s.write(&std::path::absolute(&rel).unwrap(), &bytes)
+            .unwrap();
+    }
+    let (own, other) = (at("own/world.toml"), whole("other/world.toml"));
+    origins.keep(&own, "own", "other", &other).unwrap();
+    assert_eq!(read().unwrap().begun.unwrap().world, other);
+
+    // What the world says itself comes first, when it is there.
+    put(
+        &s.0,
+        "own/world.toml",
+        &good.replace("[from]\n", "[from]\nworld = \"../other/world.toml\"\n"),
+    );
+    assert_eq!(read().unwrap().begun.unwrap().world, at("other/world.toml"));
+    let gone = good.replace(
+        "[from]\n",
+        "[from]\nworld = \"/home/somebody/world.toml\"\n",
+    );
+    put(&s.0, "own/world.toml", &gone);
+    assert_eq!(read().unwrap().begun.unwrap().world, other);
+    // When neither is there, the one the world says is named.
+    s.0.remove(&other).unwrap();
+    let why = read().unwrap_err().to_string();
+    assert!(why.contains("somebody"), "{why}");
+    // One on another computer is refused, whatever is kept.
+    let far = gone.replace("/home/", "//home/");
+    put(&s.0, "own/world.toml", &far);
+    let why = read().unwrap_err().to_string();
+    assert!(why.contains("on another computer"), "{why}");
+    assert_eq!(start(&s, &own, &far), None);
+}
+
+#[test]
+fn a_world_is_known_by_where_it_is_then_by_its_key() {
+    let file = File::new("kept");
+    let o = file.origins();
+    let here = |rel: &str| file.0.join(at(rel));
+    let keep = |own: &str, key: &str, from: &str| o.keep(&here(own), key, "other", &here(from));
+    let find = |own: &str, key: &str| o.find(&here(own), key, "other");
+    std::fs::create_dir_all(here("a")).unwrap();
+    std::fs::write(here("a/world.toml"), "").unwrap();
+    keep("a/world.toml", "mine", "one/world.toml").unwrap();
+    keep("b/world.toml", "mine", "two/world.toml").unwrap();
+    assert_eq!(
+        find("a/x/../world.toml", "mine"),
+        Some(here("one/world.toml"))
+    );
+    assert_eq!(find("b/world.toml", "mine"), Some(here("two/world.toml")));
+    // Its folder was renamed: the last one of its key. Another world, and another origin, have none.
+    assert_eq!(find("c/world.toml", "mine"), Some(here("two/world.toml")));
+    assert_eq!(find("c/world.toml", "yours"), None);
+    assert_eq!(o.find(&here("a/world.toml"), "mine", "another"), None);
+    // Written again where it is now, the place it isn't at any more is let go.
+    keep("c/world.toml", "mine", "three/world.toml").unwrap();
+    let text = std::fs::read_to_string(here("not there yet/origins.toml")).unwrap();
+    assert_eq!(text.matches("[[world]]").count(), 2, "{text}");
+    assert_eq!(find("a/world.toml", "mine"), Some(here("one/world.toml")));
+}
+
+#[test]
+fn a_kept_place_on_another_computer_is_neither_taken_nor_given() {
+    let file = File::new("far");
+    let o = file.origins();
+    let far = Path::new("//far/share/world.toml");
+    let why = o.keep(Path::new("own/world.toml"), "own", "other", far);
+    assert!(why.unwrap_err().contains("on another computer"));
+    let text = "[[world]]\nworld = \"own/world.toml\"\nkey = \"own\"\nof = \"other\"\nfrom = \"//far/share/world.toml\"\n";
+    std::fs::create_dir_all(file.0.join("not there yet")).unwrap();
+    std::fs::write(file.0.join("not there yet/origins.toml"), text).unwrap();
+    assert_eq!(o.find(Path::new("own/world.toml"), "own", "other"), None);
+}
+
+#[test]
+fn the_users_file_is_in_their_own_folder_of_this_computer() {
+    let home = std::env::temp_dir();
+    let of = |names: &[&str]| {
+        Origins::of(&|name| names.contains(&name).then(|| home.clone().into_os_string()))
+    };
+    let all = ["LOCALAPPDATA", "HOME", "XDG_DATA_HOME"];
+    assert!(of(&all).is_some());
+    assert_eq!(of(&["APPDATA"]), None);
+    assert_eq!(Origins::of(&|_| Some("a/relative/one".into())), None);
 }
 
 #[test]

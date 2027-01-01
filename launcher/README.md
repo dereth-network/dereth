@@ -148,7 +148,9 @@ looks again every 10 seconds. The Library's **Show what I'm playing on Discord**
 | both, in one folder of your choosing | `DERETH_STATE_DIR` |
 | passwords | Windows Credential Manager, the macOS login Keychain, or the Linux desktop's keyring (Secret Service), one entry per account per world: `dereth:world/<slug>/<account>`. With no keyring, the passwords earlier launchers made up for Asheron's Call 2 accounts are in the data folder's `auberean/secrets.json`, readable by you alone, and still play those accounts; no launcher makes one now |
 
-The launcher writes nothing outside its own `launcher` folders.
+The launcher writes nothing outside its own `launcher` folders, but for one file beside the data folder,
+`world-origins.toml`, which Lyceum and Empyrean's import tool use too: where on this computer the world is
+that each of your worlds started from.
 
 **The world list** is the Dereth Network hub's (`https://hub.dereth.network/v1/servers`). The hub
 imports the community list (`Servers.xml` from
@@ -463,7 +465,9 @@ statics, buildings, dungeons, rooms, spawns, weenies, textures and models). Then
 
 A world that somebody else made is its folder: put it with your own, or open it with **Open World**, and
 it can be hosted as yours are. One that starts from a month reads that month from the Dereth in your
-Library, so download Dereth first.
+Library, so download Dereth first. To give somebody such a world of yours, give them its folder: it
+doesn't say where Dereth is on your computer. An older one has a `world` line under `[from]` in its
+`world.toml`, which does. You can delete that line: the launcher then uses the Dereth in your Library.
 
 **Official Worlds** lists Dereth and New Dereth. **Download** on Dereth puts its newest release in the
 Library, where **Edit Content** opens it; **Make Your Own** copies all of its months into a world of

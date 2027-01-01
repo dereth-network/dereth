@@ -73,7 +73,7 @@ impl Owned {
         if let Some(path) = copy.into_iter().next() {
             self.says = path.parent().and_then(MadeFrom::of);
             let here = self.says.as_ref().filter(|m| m.is_here());
-            self.release = here.map(|m| m.world.clone());
+            self.release = here.and_then(|m| m.world.clone());
             self.copy = Some(path);
         }
         let which = |m: &MadeFrom| match m.version.as_str() {
@@ -86,8 +86,14 @@ impl Owned {
             }
             says if self.copy.is_some() => {
                 if let Some(from) = says {
-                    let (which, place) = (which(from), folder(Some(&from.world)));
-                    let words = format!("Based on {which}, which is no longer in {place}.");
+                    let which = which(from);
+                    let words = match from.world.as_ref() {
+                        Some(at) => {
+                            let place = folder(Some(at));
+                            format!("Based on {which}, which is no longer in {place}.")
+                        }
+                        None => format!("Based on {which}."),
+                    };
                     let words = RichText::new(words).font(theme::text()).color(look.ask.ink);
                     ui.add(Label::new(words).wrap().selectable(false));
                 }

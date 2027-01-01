@@ -37,6 +37,8 @@ dereth-restore = { path = "../core/restore" }
 dereth-world-release = { path = "../core/world-release" }
 # A built land's land.toml, and the land digest a release names for it.
 dereth-pack = { path = "../core/pack" }
+# What a world borrows from other months, and the files that holds: what hosting it downloads.
+dereth-artwork = { path = "../core/artwork" }
 # A new plugin repository, made from the Plugins page: the template the author's tool writes, from
 # the same library.
 dereth-plugin-template = { path = "../core/plugin-template" }

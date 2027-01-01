@@ -10,6 +10,8 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use crate::origins::Origins;
+
 /// A world's sources, by path.
 pub trait SourceStore {
     /// The file at `path`, as bytes.
@@ -54,6 +56,13 @@ pub trait SourceStore {
     /// # Errors
     /// [`io::ErrorKind::NotFound`] when there is none, and the storage's own errors.
     fn remove(&self, path: &Path) -> io::Result<()>;
+
+    /// Where the file is of the world whose key is `of`, which the world whose file is `world` and
+    /// whose key is `key` started from, when that is kept apart from it ([`crate::origins`]).
+    fn origin(&self, world: &Path, key: &str, of: &str) -> Option<PathBuf> {
+        let _ = (world, key, of);
+        None
+    }
 }
 
 /// Files on disk.
@@ -110,6 +119,10 @@ impl SourceStore for DiskStore {
 
     fn remove(&self, path: &Path) -> io::Result<()> {
         std::fs::remove_file(path)
+    }
+
+    fn origin(&self, world: &Path, key: &str, of: &str) -> Option<PathBuf> {
+        Origins::here()?.find(world, key, of)
     }
 }
 

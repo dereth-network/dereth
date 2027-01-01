@@ -857,7 +857,7 @@ struct Started {
 /// Those of `worlds` that begin at a month of another one.
 fn started<'a>(worlds: impl Iterator<Item = &'a Path>) -> Vec<Started> {
     let one = |world: &Path| {
-        let from = crate::lyceum_world::begun(world)?.world;
+        let from = crate::lyceum_world::begun(world)?.world?;
         let folder = || Some(world.parent()?.file_name()?.to_string_lossy().into_owned());
         Some(Started {
             called: crate::lyceum_world::header(world).title.or_else(folder)?,
@@ -3782,7 +3782,7 @@ mod tests {
             (&*from.title, &*from.month),
             ("Dereth", "2003-06-heart-of-woe")
         );
-        assert!(from.world.ends_with("x/world.toml"));
+        assert!(from.world.unwrap().ends_with("x/world.toml"));
         assert_eq!(crate::lyceum_world::begun(&months), None);
     }
 

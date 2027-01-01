@@ -5,10 +5,16 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use lyceum_annals::repository::lineage;
-use lyceum_foundry::begin::begin_at;
+use lyceum_foundry::begin::{begin_at, Origins};
 
 /// A folder of a test's own, gone when the test is.
 struct Scratch(PathBuf);
+
+/// Where this program's tests keep what each world started from.
+fn origins() -> Origins {
+    let name = format!("lyceum-begin-origins-{}.toml", std::process::id());
+    Origins::stand_in(std::env::temp_dir().join(name))
+}
 
 impl Scratch {
     /// A world of three months, the last of them unfinished, in `other`.
@@ -48,7 +54,14 @@ impl Scratch {
     fn begin(&self, folder: &str, month: &str) -> Result<PathBuf, String> {
         let from = self.0.join("other/world.toml");
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_798_761_600);
-        begin_at(&self.0.join(folder), &from, month, "My Realm", now)
+        begin_at(
+            &self.0.join(folder),
+            &from,
+            month,
+            "My Realm",
+            &origins(),
+            now,
+        )
     }
 
     /// The first update of the world in `folder`: its date, and the layer it is over.
@@ -79,8 +92,7 @@ fn a_new_world_names_the_month_it_begins_at_and_has_an_update_of_its_own() {
     assert_eq!(t["key"].as_str(), Some("mine"));
     assert_eq!(t["title"].as_str(), Some("My Realm"));
     let from = &t["from"];
-    let other = s.0.join("other/world.toml");
-    assert_eq!(from["world"].as_str().map(Path::new), Some(&*other));
+    assert_eq!(from["key"].as_str(), Some("other"));
     assert_eq!(from["month"].as_str(), Some("2003-06-heart"));
     assert_eq!(from["release"].as_str(), Some("v0.3.0"));
     let day = ("2003-07-01".to_owned(), "2003-06-heart".to_owned());
@@ -92,6 +104,31 @@ fn a_new_world_names_the_month_it_begins_at_and_has_an_update_of_its_own() {
     let read = lineage(&world).unwrap();
     let ids: Vec<&str> = read.layers.iter().map(|l| l.id.as_str()).collect();
     assert_eq!(ids, ["base", "2003-06-heart", "2003-07-first-update"]);
+}
+
+/// Every file in the folder `dir` and in those in it.
+fn files(dir: &Path) -> Vec<PathBuf> {
+    let all = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+    let of = |p: PathBuf| if p.is_dir() { files(&p) } else { vec![p] };
+    all.flat_map(of).collect()
+}
+
+#[test]
+fn its_folder_names_no_folder_of_this_computer_and_opens_wherever_it_is_moved() {
+    let s = Scratch::new("given");
+    let world = s.begin("realm-to-give", "2003-06").unwrap();
+    let here = s.0.file_name().unwrap().to_str().unwrap();
+    for file in files(&s.0.join("realm-to-give")) {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let named = text.contains(here) || text.contains("other/") || text.contains("world =");
+        assert!(!named, "{}: {text}", file.display());
+    }
+    let other = s.0.join("other/world.toml");
+    let of = |world: &Path| lineage(world).unwrap().begun.unwrap().world;
+    assert_eq!(of(&world), other);
+    let moved = s.0.join("elsewhere");
+    std::fs::rename(world.parent().unwrap(), &moved).unwrap();
+    assert_eq!(of(&moved.join("world.toml")), other);
 }
 
 #[test]
@@ -107,7 +144,7 @@ fn it_begins_at_a_month_by_its_id_at_the_first_one_and_across_a_year() {
     let from = s.0.join("snow/world.toml");
     let to = s.0.join("over");
     let at = SystemTime::UNIX_EPOCH;
-    let over = begin_at(&to, &from, "2004-01", "Over", at).unwrap();
+    let over = begin_at(&to, &from, "2004-01", "Over", &origins(), at).unwrap();
     let first = table(&over)["ids"]["classes"][0].as_integer();
     assert_eq!(first, Some(4_000_000));
 }

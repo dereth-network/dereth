@@ -756,7 +756,7 @@ impl Lineage {
                 "too many worlds, each started from the next",
             ));
         };
-        let begun = Begun::of(store, path, from.into_inner())?;
+        let begun = Begun::of(store, path, &text, from.into_inner())?;
         let mut out = Self::read_within::<D>(store, &begun.world, within)?;
         let Some(last) = out.position(&begun.month) else {
             return Err(Error::source(

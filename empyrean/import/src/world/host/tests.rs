@@ -15,6 +15,7 @@ use dereth_dat::overlay::OverlayDir;
 use dereth_dat::{DatFile, ModernDat};
 use dereth_datfetch::files::Answer;
 use dereth_datfetch::testing::{host as kept_by_the_archive, Hosted as Archived};
+use dereth_pack::origins::Origins;
 use dereth_primitives::era::EraFeatureBits;
 use dereth_primitives::DataId;
 use empyrean_common::era::EraId;
@@ -1988,9 +1989,16 @@ fn a_world_s_folder_is_all_that_somebody_else_needs_to_host_it_with_its_artwork(
     );
     let why = f.host("2000-01").unwrap_err();
     assert!(why.contains("this world starts from other"), "{why}");
+    // As one is made: where the other world is isn't in it, but kept on each computer.
     let text = fs::read_to_string(&f.options.world).unwrap();
-    let text = text.replace("../../world/", "../../../../world/");
+    let text = text.replace("world = \"../../world/world.toml\"\n", "");
     fs::write(&f.options.world, text).unwrap();
+    let origins = Origins::stand_in(f.dir.0.join("user/origins.toml"));
+    let why = f.host("2000-01").unwrap_err();
+    assert!(why.contains("nothing says where that is"), "{why}");
+    origins
+        .keep(&f.options.world, "own", "other", &other)
+        .unwrap();
     f.host("2000-01").unwrap();
     assert_eq!(all.map(|id| f.sent(id).unwrap().0), was);
 }

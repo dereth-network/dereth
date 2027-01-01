@@ -22,6 +22,7 @@
 //!   from, and with the changes they haven't written into it yet. Lyceum's `lyceum month rows` says
 //!   what the month has ([`Means::rows`]). No release changes such a world.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::io::{BufRead as _, BufReader, Read as _};
 use std::path::{Path, PathBuf};
@@ -29,9 +30,12 @@ use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use dereth_artwork::own::{Months as Updates, Own};
 use dereth_datfetch::{CaptureSource, Catalogue, Progress, SetSource};
 use dereth_launch::world::Game;
-use dereth_pack::store::{DiskStore, SourceStore as _};
+use dereth_pack::borrowed::Source;
+use dereth_pack::lineage::Lineage;
+use dereth_pack::store::DiskStore;
 use dereth_restore::recipe::Recipe;
 use dereth_world_release::{Layer, Manifest, Restore, Served};
 use serde::{Deserialize, Serialize};
@@ -232,17 +236,20 @@ impl Newest {
         within: usize,
     ) -> Result<Arc<Release>, String> {
         if let Some((world, begun)) = own.and_then(|w| Some((w, lyceum_world::begun(w)?))) {
-            if !begun.world.is_file() {
-                let folder = begun.world.parent().unwrap_or(Path::new("."));
+            let Some(from) = begun.world.as_deref().filter(|w| w.is_file()) else {
+                let folder = begun.world.as_deref().and_then(Path::parent);
+                let place = folder.map_or_else(
+                    || "on this computer".to_owned(),
+                    |f| format!("in {}", f.display()),
+                );
                 return Err(format!(
-                    "This world starts from {}, which isn't in {}.",
-                    begun.title,
-                    folder.display()
+                    "This world starts from {}, which isn't {place}.",
+                    begun.title
                 ));
-            }
+            };
             let within = within.checked_sub(1);
             let within = within.ok_or("Too many worlds, each started from the next.")?;
-            let other = self.within(net, Some(&begun.world), within)?;
+            let other = self.within(net, Some(from), within)?;
             return Ok(Arc::new(begun_in(&other, &begun, world)?));
         }
         let Some(tag) = own.and_then(release_of) else {
@@ -415,18 +422,20 @@ impl Months {
 impl Months {
     /// These, of the host's own world whose file is `world`, which Lyceum was last at the month `open`
     /// of. One that begins at a month of another world is at its own updates: the last, unless it
-    /// was at another of them.
+    /// was at another of them, and at that month while none of them is written.
     fn opened(self, open: Option<String>, world: &Path) -> Self {
         let begun = lyceum_world::begun(world);
         let from = begun.and_then(|b| self.months.iter().position(|m| m.id == b.month));
         let open = match from {
             None => open,
             Some(from) => {
-                let mut own = self.months[from + 1..].iter().filter(|m| m.written);
+                let (below, own) = self.months.split_at(from + 1);
+                let mut own = own.iter().filter(|m| m.written);
                 let is = |m: &&Month| Some(&m.id) == open.as_ref();
                 own.clone()
                     .find(is)
                     .or(own.next_back())
+                    .or(below.last())
                     .map(|m| m.id.clone())
             }
         };
@@ -642,12 +651,25 @@ fn era_lines() -> impl Iterator<Item = &'static Line> {
 
 /// What a month is made from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum From {
+pub enum From<'a> {
     /// For a new world: the release's own pack, for a month that has one, else the repository.
     Release,
     Repository,
-    /// The host's own world, which is here.
-    Own,
+    /// The host's own world, which is here in this file.
+    Own(&'a Path),
+}
+
+/// The files that the month `month` of the host's own world `world` needs for what it borrows from
+/// other months, as its lockfile says. A world that doesn't read has none: making it says why.
+fn lent(world: &Path, month: &str) -> BTreeSet<Source> {
+    let Ok(lineage) = Lineage::read_world_file::<Updates>(&DiskStore, world) else {
+        return BTreeSet::new();
+    };
+    let (own, _) = Own::of_world(&lineage, world);
+    let all = own.borrows(month).filter_map(|(_, at)| at);
+    all.flat_map(|at| &at.files)
+        .map(|f| f.source.clone())
+        .collect()
 }
 
 /// What hosting the month `month` of `manifest`, made `from` that, needs that isn't `here`. `dats`
@@ -660,7 +682,7 @@ pub fn needs(
     catalogue: &Catalogue,
     manifest: &Manifest,
     month: &str,
-    from: From,
+    from: From<'_>,
     dats: Option<&Path>,
 ) -> Result<Needs, String> {
     let layer = written(manifest, month)?;
@@ -678,11 +700,25 @@ pub fn needs(
     };
     let set = base_set(catalogue, layer, recipe.as_ref())?;
     let dats = here.data_set(set, dats);
-    if dats.is_none() {
-        let what = format!("{} data files", set.label);
+    let lent = match from {
+        From::Own(world) => lent(world, &layer.id),
+        From::Release | From::Repository => BTreeSet::new(),
+    };
+    let (mut sets, mut captures) = (Vec::new(), BTreeSet::new());
+    sets.extend(dats.is_none().then_some(set));
+    for source in &lent {
+        match source {
+            Source::Capture(id) => drop(captures.insert(id.as_str())),
+            Source::Set(id) => {
+                let other = catalogue.set(id).filter(|s| s.id != set.id);
+                sets.extend(other.filter(|s| here.data_set(s, None).is_none()));
+            }
+        }
+    }
+    for set in sets {
         need(
             "data-files",
-            what,
+            format!("{} data files", set.label),
             data_files(set),
             Some(set.download_bytes()),
             set.set_bytes(),
@@ -693,7 +729,7 @@ pub fn needs(
         let what = format!("{}'s world", line.name);
         need("world", what.clone(), what, Some(pack.size), pack.size);
     } else {
-        if from != From::Own && !here.has_repository(&manifest.release) {
+        if !matches!(from, From::Own(_)) && !here.has_repository(&manifest.release) {
             let (bytes, unpacked) = REPOSITORY_BYTES;
             let what = MONTH_BY_MONTH.to_owned();
             need("months", what.clone(), what, Some(bytes), unpacked);
@@ -710,21 +746,22 @@ pub fn needs(
             }
         }
     }
-    if let Some(recipe) = &recipe {
-        for id in recipe.captures() {
-            let source = catalogue
-                .capture(id)
-                .ok_or_else(|| format!("{id} is not a capture the archive offers."))?;
-            if !crate::downloads::capture_held(&here.library, source) {
-                need(
-                    "capture",
-                    source.label.clone(),
-                    capture_file(id),
-                    Some(source.download_bytes()),
-                    file_bytes(source),
-                );
-            }
+    captures.extend(recipe.iter().flat_map(Recipe::captures));
+    for id in captures {
+        let source = catalogue
+            .capture(id)
+            .ok_or_else(|| format!("{id} is not a capture the archive offers."))?;
+        if !crate::downloads::capture_held(&here.library, source) {
+            need(
+                "capture",
+                source.label.clone(),
+                capture_file(id),
+                Some(source.download_bytes()),
+                file_bytes(source),
+            );
         }
+    }
+    if let Some(recipe) = &recipe {
         let captures = here.library.join(dereth_datfetch::files::CAPTURES);
         for image in recipe.images() {
             if dereth_datfetch::files::image_held(&captures, &image.sha256).is_none() {
@@ -1298,7 +1335,9 @@ pub fn host(dir: &Path, month: &str, by: &Means<'_>) -> Result<String, String> {
         may_move(dir, manifest, from, month)?;
     }
     let dats = Settings::from_config(&text)?.dats;
-    let made = own.as_ref().map_or(From::Repository, |_| From::Own);
+    let made = own
+        .as_ref()
+        .map_or(From::Repository, |o| From::Own(&o.world));
     let need = needs(&by.here, by.catalogue, manifest, month, made, Some(&dats))?;
     if !need.fits {
         return Err(no_room(&need));
@@ -1679,7 +1718,7 @@ impl Ask {
             find_start(own, &self.library())?;
         }
         let from = match (&own, id) {
-            (Some(_), _) => From::Own,
+            (Some(own), _) => From::Own(own),
             (None, Some(_)) => From::Repository,
             (None, None) => From::Release,
         };
@@ -1739,7 +1778,7 @@ impl Ask {
             let release = ask
                 .newest
                 .of(&*releases(), own.as_ref().map(|o| o.world.as_path()))?;
-            let from = own.as_ref().map_or(From::Release, |_| From::Own);
+            let from = own.as_ref().map_or(From::Release, |o| From::Own(&o.world));
             let named = Some(settings.dats.as_path()).filter(|d| d.is_absolute());
             let need = needs(&here, catalogue, &release.manifest, &month, from, named)?;
             if !need.fits {
@@ -1950,18 +1989,20 @@ pub(crate) fn releases_in(library: &Path) -> PathBuf {
     library.join(WORLDS).join(world_repos::RELEASES)
 }
 
-/// Finds the Dereth that the world whose file is `world` starts from, when it isn't where that file
-/// says: a world made on another computer names a folder there. The one in the Library's folder
-/// `library` is written into the file in its place, the release the world was started from before
-/// any other. Nothing is done to a world whose other world is there, or isn't Dereth.
+/// Finds the Dereth that the world whose file is `world` starts from, when nothing says where that
+/// is here: the world was made on another computer, or its Dereth is gone. The one in the Library's
+/// folder `library` is kept as its own ([`lyceum_world::origins`]), the release the world was
+/// started from before any other. The world itself isn't written, and nothing is done for one whose
+/// other world is there, or isn't Dereth.
 ///
 /// # Errors
-/// There is no Dereth here, it hasn't the month, or the file can't be written.
+/// There is no Dereth here, it hasn't the month, or that can't be kept.
 pub(crate) fn find_start(world: &Path, library: &Path) -> Result<(), String> {
     let Some(begun) = lyceum_world::begun(world) else {
         return Ok(());
     };
-    if begun.world.is_file() || begun.key != REPOSITORY.repo {
+    let there = begun.world.as_ref().is_some_and(|w| w.is_file());
+    if there || begun.key != REPOSITORY.repo {
         return Ok(());
     }
     let home = releases_in(library);
@@ -1985,14 +2026,8 @@ pub(crate) fn find_start(world: &Path, library: &Path) -> Result<(), String> {
             here.version
         ));
     }
-    let at = |e: &dyn std::fmt::Display| format!("{}: {e}", world.display());
-    let text = std::fs::read_to_string(world).map_err(|e| at(&e))?;
-    let mut file: toml_edit::DocumentMut = text.parse().map_err(|e| at(&e))?;
-    let there = std::path::absolute(&here.world).map_err(|e| at(&e))?;
-    file["from"]["world"] = toml_edit::value(there.to_string_lossy().as_ref());
-    DiskStore
-        .write(world, file.to_string().as_bytes())
-        .map_err(|e| at(&e))
+    let key = lyceum_world::header(world).key.unwrap_or_default();
+    lyceum_world::origins()?.keep(world, &key, &begun.key, &here.world)
 }
 
 /// The newest Dereth kept in the Library's folder `library`.

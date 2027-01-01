@@ -1,12 +1,14 @@
 //! A new world that begins at a month of another ([`dereth_pack::begun`]): its world file, which
 //! names the other world and the month, and a first update of its own to work in. The other world
-//! is only read.
+//! is only read. Where it is on this computer is kept outside the new world
+//! ([`dereth_pack::origins`]), whose folder can be given to others as it is.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use dereth_pack::begun::{plain, release_of};
 use dereth_pack::lineage::{LayerDef, Lineage, PATCHES};
+pub use dereth_pack::origins::Origins;
 use dereth_pack::store::DiskStore;
 use lyceum_annals::repository::{self, home, own_classes};
 
@@ -20,13 +22,20 @@ const FIRST: (&str, &str) = ("First Update", "first-update");
 const CLASSES: (i64, i64) = (3_000_000, 1_000_000);
 
 /// Makes the world called `title` in the new folder `dir`, beginning at `month` of the world whose
-/// file is `from`: a layer's id, or a year and a month (`2003-06`). Its world file.
+/// file is `from`: a layer's id, or a year and a month (`2003-06`). Its world file. `origins` keeps
+/// where the other one is.
 ///
 /// # Errors
 /// A folder whose name isn't one a world can have, or that has something in it; a world that
 /// doesn't read, or hasn't the month finished; and files that can't be written.
-pub fn begin(dir: &Path, from: &Path, month: &str, title: &str) -> Result<PathBuf, String> {
-    begin_at(dir, from, month, title, SystemTime::now())
+pub fn begin(
+    dir: &Path,
+    from: &Path,
+    month: &str,
+    title: &str,
+    origins: &Origins,
+) -> Result<PathBuf, String> {
+    begin_at(dir, from, month, title, origins, SystemTime::now())
 }
 
 /// [`begin`], made at `now`.
@@ -38,6 +47,7 @@ pub fn begin_at(
     from: &Path,
     month: &str,
     title: &str,
+    origins: &Origins,
     now: SystemTime,
 ) -> Result<PathBuf, String> {
     let title = title.trim();
@@ -112,7 +122,6 @@ pub fn begin_at(
     ids.insert("classes".into(), span.to_vec().into());
     put("ids", ids.into());
     let mut link = toml::Table::new();
-    link.insert("world".into(), from.to_string_lossy().as_ref().into());
     link.insert("key".into(), its.key.as_str().into());
     link.insert("title".into(), called.as_str().into());
     let folder = from.parent().unwrap_or(Path::new("."));
@@ -141,6 +150,8 @@ pub fn begin_at(
         std::fs::create_dir_all(within).map_err(|e| at(within, e))?;
         std::fs::write(&path, text).map_err(|e| at(&path, e))
     };
+    let world_toml = dir.join("world.toml");
+    origins.keep(&world_toml, key, &its.key, &from)?;
     // What is made over the other world is under its terms.
     let terms = folder.join("LICENSE");
     if terms.is_file() {
@@ -156,7 +167,7 @@ pub fn begin_at(
     let head = "# A world that starts from a month of another one. Everything up to that month is read from\n\
                 # the world named under [from]; this folder has only what is its own.\n";
     write(Path::new("world.toml"), &format!("{head}{}", text(&world)?))?;
-    Ok(dir.join("world.toml"))
+    Ok(world_toml)
 }
 
 /// The day layer `l` began, `YYYY-MM-DD`; of a base, what its world file says; empty when it

@@ -666,6 +666,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "crossbeam-deque"
+version = "0.8.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "622f3fc73690be383c7214310406f28a90e6edeadc3cea882f9d71e495b9711a"
+dependencies = [
+ "crossbeam-epoch",
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-epoch"
+version = "0.9.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
 name = "crossbeam-utils"
 version = "0.8.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -869,11 +888,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "dereth-animation"
+version = "0.0.0"
+dependencies = [
+ "dereth-primitives",
+ "dereth-rules",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "dereth-art-catalog"
 version = "0.0.0"
 dependencies = [
  "dereth-assets",
  "serde_json",
+]
+
+[[package]]
+name = "dereth-artwork"
+version = "0.0.0"
+dependencies = [
+ "dereth-assets",
+ "dereth-builder",
+ "dereth-dat",
+ "dereth-gltf",
+ "dereth-pack",
+ "dereth-primitives",
+ "dereth-render-cpu",
+ "dereth-world-data",
+ "glam",
+ "png 0.17.16",
+ "serde",
+ "sha2",
+ "toml 1.1.6+spec-1.1.0",
 ]
 
 [[package]]
@@ -885,6 +932,15 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "thiserror 2.0.21",
  "toml 1.1.6+spec-1.1.0",
+]
+
+[[package]]
+name = "dereth-builder"
+version = "0.0.0"
+dependencies = [
+ "dereth-assets",
+ "dereth-primitives",
+ "rayon",
 ]
 
 [[package]]
@@ -921,6 +977,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dereth-gltf"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "dereth-primitives",
+ "glam",
+ "gltf",
+ "png 0.17.16",
+]
+
+[[package]]
 name = "dereth-input"
 version = "0.0.0"
 dependencies = [
@@ -928,6 +995,13 @@ dependencies = [
  "dereth-client-contract",
  "dereth-primitives",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "dereth-landscape"
+version = "0.0.0"
+dependencies = [
+ "dereth-primitives",
 ]
 
 [[package]]
@@ -962,6 +1036,7 @@ version = "0.5.24"
 dependencies = [
  "auberean-friends",
  "ctrlc",
+ "dereth-artwork",
  "dereth-dat",
  "dereth-datfetch",
  "dereth-launch",
@@ -1007,6 +1082,14 @@ dependencies = [
  "serde_json",
  "toml 1.1.6+spec-1.1.0",
  "toml_edit 0.25.15+spec-1.1.0",
+]
+
+[[package]]
+name = "dereth-physics"
+version = "0.0.0"
+dependencies = [
+ "dereth-primitives",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1096,6 +1179,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "dereth-rules"
+version = "0.0.0"
+dependencies = [
+ "dereth-assets",
+ "dereth-primitives",
+]
+
+[[package]]
+name = "dereth-scenery"
+version = "0.0.0"
+dependencies = [
+ "dereth-primitives",
+]
+
+[[package]]
+name = "dereth-terrain"
+version = "0.0.0"
+dependencies = [
+ "dereth-assets",
+ "dereth-landscape",
+ "dereth-primitives",
+ "dereth-scenery",
+]
+
+[[package]]
 name = "dereth-transport"
 version = "0.0.0"
 dependencies = [
@@ -1108,6 +1216,20 @@ name = "dereth-ui-overlay"
 version = "0.0.0"
 dependencies = [
  "dereth-primitives",
+]
+
+[[package]]
+name = "dereth-world-data"
+version = "0.0.0"
+dependencies = [
+ "dereth-animation",
+ "dereth-assets",
+ "dereth-dat",
+ "dereth-physics",
+ "dereth-primitives",
+ "dereth-terrain",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -1327,6 +1449,12 @@ dependencies = [
  "subtle",
  "zeroize",
 ]
+
+[[package]]
+name = "either"
+version = "1.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "embed-resource"
@@ -1898,6 +2026,42 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
+name = "gltf"
+version = "1.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3ce1918195723ce6ac74e80542c5a96a40c2b26162c1957a5cd70799b8cacf7"
+dependencies = [
+ "byteorder",
+ "gltf-json",
+ "lazy_static",
+ "serde_json",
+]
+
+[[package]]
+name = "gltf-derive"
+version = "1.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14070e711538afba5d6c807edb74bcb84e5dbb9211a3bf5dea0dfab5b24f4c51"
+dependencies = [
+ "inflections",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "gltf-json"
+version = "1.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e6176f9d60a7eab0a877e8e96548605dedbde9190a7ae1e80bbcc1c9af03ab14"
+dependencies = [
+ "gltf-derive",
+ "serde",
+ "serde_derive",
+ "serde_json",
+]
+
+[[package]]
 name = "gobject-sys"
 version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2314,6 +2478,12 @@ checksum = "f4200d433cbd5178df7797c9c2e75b348b728e39631cf14520d1e2fc424201f4"
 dependencies = [
  "cfb 0.14.0",
 ]
+
+[[package]]
+name = "inflections"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a257582fdcde896fd96463bf2d40eefea0580021c0712a0e2b028b60b47a837a"
 
 [[package]]
 name = "inotify"
@@ -3640,6 +3810,26 @@ name = "raw-window-handle"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
+
+[[package]]
+name = "rayon"
+version = "1.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d"
+dependencies = [
+ "either",
+ "rayon-core",
+]
+
+[[package]]
+name = "rayon-core"
+version = "1.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
+dependencies = [
+ "crossbeam-deque",
+ "crossbeam-utils",
+]
 
 [[package]]
 name = "redox_syscall"

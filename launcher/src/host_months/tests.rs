@@ -1234,10 +1234,13 @@ fn begun_at(stage: &Stage, from: &str, month: &str) -> PathBuf {
     };
     let fetched = serde_json::to_string(&fetched).unwrap();
     put(&dereth.join(world_repos::MARKER), fetched);
+    // The tests share what the launcher keeps of its worlds, by where each is and by its key.
+    let name = stage.temp.path().file_name().unwrap().to_string_lossy();
+    let of_its_own = name.trim_start_matches('.').to_lowercase();
     put(
         &world,
         format!(
-            "key = \"winter-event\"\ntitle = \"Winter Event\"\nlineage = [\"{FIRST}\", \"{SECOND}\", \"2001-09-third\"]\n[from]\nworld = \"../dereth/world.toml\"\nkey = \"empyrean-world\"\ntitle = \"Dereth\"\nmonth = \"{month}\"\n"
+            "key = \"winter-event-{of_its_own}\"\ntitle = \"Winter Event\"\nlineage = [\"{FIRST}\", \"{SECOND}\", \"2001-09-third\"]\n[from]\nworld = \"../dereth/world.toml\"\nkey = \"empyrean-world\"\ntitle = \"Dereth\"\nmonth = \"{month}\"\n"
         ),
     );
     for (id, title, status) in [
@@ -1290,6 +1293,13 @@ fn a_world_that_begins_at_a_month_is_hosted_at_its_own_update() {
         let opened = months().opened(left.map(str::to_owned), &world);
         assert_eq!(opened.open.as_deref(), Some(at), "{left:?}");
     }
+    // While none of its updates is written it is at the month it begins at.
+    let mut none = months();
+    none.months
+        .iter_mut()
+        .skip(2)
+        .for_each(|m| m.written = false);
+    assert_eq!(none.opened(None, &world).open.as_deref(), Some(JUNE));
 
     let record = host_world::Record {
         made_of: Some(made_of(world.clone()).unwrap()),
@@ -1307,7 +1317,15 @@ fn a_world_that_begins_at_a_month_is_hosted_at_its_own_update() {
     let release = stage.newest.of(&stage.published, Some(&world)).unwrap();
     let need = |month| {
         let (here, all) = (stage.here(), backend::catalogue());
-        needs(&here, all, &release.manifest, month, From::Own, None).unwrap()
+        needs(
+            &here,
+            all,
+            &release.manifest,
+            month,
+            From::Own(&world),
+            None,
+        )
+        .unwrap()
     };
     let what = |n: Needs| (n.data_files, n.downloads);
     assert_eq!(what(need(FIRST)), what(need(JUNE)));
@@ -1375,13 +1393,12 @@ fn a_world_from_another_computer_starts_from_the_dereth_in_the_library() {
     let here = read();
     kept_in(&stage, "v0.5.0");
     find_start(&world, &library).unwrap();
-    assert_eq!(read(), here, "the one it names is there");
+    let at = |world: &Path| lyceum_world::begun(world).unwrap().world.unwrap();
+    let dereth = stage.temp.path().join("dereth");
+    assert_eq!(at(&world), dereth.join("world.toml"), "the one it names");
 
-    std::fs::remove_dir_all(stage.temp.path().join("dereth")).unwrap();
-    let theirs = here.replace(
-        "world = \"../dereth/world.toml\"",
-        "# Mine.\nworld = 'C:\\Users\\Somebody\\worlds\\world.toml'\nrelease = \"v0.3.0\"",
-    );
+    std::fs::remove_dir_all(dereth).unwrap();
+    let theirs = here.replace("world = \"../dereth/world.toml\"", "release = \"v0.3.0\"");
     assert_ne!(theirs, here);
     std::fs::write(&world, &theirs).unwrap();
     let record = host_world::Record {
@@ -1393,18 +1410,26 @@ fn a_world_from_another_computer_starts_from_the_dereth_in_the_library() {
         stage.host(FIRST).unwrap(),
         "This world plays First Update (July 2001) of Winter Event."
     );
-    let at = |world: &Path| lyceum_world::begun(world).unwrap().world;
     let same =
         |a: &Path, b: &Path| assert_eq!(a.canonicalize().unwrap(), b.canonicalize().unwrap());
     let newest = kept_in(&stage, "v0.5.0");
     same(&at(&world), &newest);
-    assert!(read().contains("# Mine.\n"), "the rest is as it was");
+    assert_eq!(read(), theirs, "the world isn't written");
 
-    // The release it was started from comes before a newer one.
+    // So is one that names a folder of its author's. When that Dereth is gone, the release it was
+    // started from comes before a newer one.
+    let named = theirs.replace(
+        "[from]\n",
+        "[from]\nworld = 'C:\\Users\\Somebody\\worlds\\world.toml'\n",
+    );
+    std::fs::write(&world, &named).unwrap();
+    same(&at(&world), &newest);
+    std::fs::remove_dir_all(newest.parent().unwrap()).unwrap();
+    kept_in(&stage, "v0.5.1");
     let first = kept_in(&stage, "v0.3.0");
-    std::fs::write(&world, &theirs).unwrap();
     find_start(&world, &library).unwrap();
     same(&at(&world), &first);
+    assert_eq!(read(), named);
 }
 
 /// Without a Dereth here that has the month it says what to do, and a world that starts from
@@ -1460,18 +1485,123 @@ fn a_month_of_ones_own_world_is_not_made_without_the_changes_or_the_world() {
 #[test]
 fn a_month_of_ones_own_world_needs_only_its_data_files() {
     let stage = Stage::new();
+    let world = stage.own("v0.3.0");
     for month in ["base", JUNE] {
         let need = needs(
             &stage.here(),
             backend::catalogue(),
             &parsed(),
             month,
-            From::Own,
+            From::Own(&world),
             None,
         );
         let kinds: Vec<_> = need.unwrap().downloads.iter().map(|d| d.kind).collect();
         assert_eq!(kinds, ["capture"], "{month}");
     }
+}
+
+/// What an update of one's own world borrows from other months is in files of theirs, which are
+/// downloaded with the month's: a file by itself, and a whole set of data files. The months before
+/// that update don't need them.
+#[test]
+fn a_month_of_ones_own_world_needs_the_files_that_hold_what_it_borrows() {
+    let stage = Stage::new();
+    let world = begun_at(&stage, "v0.3.0", JUNE);
+    let (root, dereth) = (world.parent().unwrap(), stage.temp.path().join("dereth"));
+    let write = |path: PathBuf, text: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    // What the world it begins in has to say for its months to be read.
+    let june = format!(
+        "id = \"{JUNE}\"\ntitle = \"June\"\ndate = \"2001-06-01\"\nafter = \"\"\npacks = []\n"
+    );
+    write(dereth.join("patches").join(JUNE).join("patch.toml"), &june);
+    write(
+        dereth.join("world.toml"),
+        &format!("key = \"empyrean-world\"\nlineage = [\"{JUNE}\"]\n"),
+    );
+    let mut after = JUNE;
+    for (id, packs) in [(FIRST, ""), (SECOND, "\"looks\""), ("2001-09-third", "")] {
+        let text = format!("id = \"{id}\"\ntitle = \"{id}\"\ndate = \"{}-01\"\nafter = \"{after}\"\nstatus = \"written\"\npacks = [{packs}]\n", &id[..7]);
+        write(root.join("patches").join(id).join("patch.toml"), &text);
+        after = id;
+    }
+    let pack = root.join("patches").join(SECOND).join("packs/looks");
+    write(pack.join("pack.toml"), "name = \"looks\"\n");
+    let all = backend::catalogue();
+    let capture = "portal-2010-06-09";
+    let row = |name: &str| {
+        format!(
+            "[[borrowed]]\nname = \"{name}\"\nfrom = \"end-of-retail\"\nrecords = [0x04000010]\n"
+        )
+    };
+    write(
+        pack.join("records/looks.toml"),
+        &format!("{}{}", row("one"), row("two")),
+    );
+    let lock = |name: &str, file: &str| {
+        format!(
+            "[borrowed.\"looks:{name}\"]\nfrom = \"end-of-retail\"\nnamed = [0x04000010]\n\n[[borrowed.\"looks:{name}\".file]]\n{file}\nsha256 = \"{}\"\nrecords = [0x04000010]\n\n",
+            "0".repeat(64)
+        )
+    };
+    let file = format!("capture = \"{capture}\"");
+    let both = lock("one", &file) + &lock("two", "set = \"end-of-retail\"");
+    write(root.join("world.lock"), &both);
+
+    let release = stage.newest.of(&stage.published, Some(&world)).unwrap();
+    let here = stage.here();
+    let need = |month| {
+        needs(
+            &here,
+            all,
+            &release.manifest,
+            month,
+            From::Own(&world),
+            None,
+        )
+        .unwrap()
+    };
+    let (before, with) = (need(FIRST), need(SECOND));
+    let more: Vec<_> = with
+        .downloads
+        .iter()
+        .filter(|d| !before.downloads.contains(d))
+        .collect();
+    let (set, capture) = (
+        all.set("end-of-retail").unwrap(),
+        all.capture(capture).unwrap(),
+    );
+    let told: Vec<_> = more
+        .iter()
+        .map(|d| (d.kind, d.what.clone(), d.bytes))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (
+                "data-files",
+                format!("{} data files", set.label),
+                Some(set.download_bytes())
+            ),
+            (
+                "capture",
+                capture.label.clone(),
+                Some(capture.download_bytes())
+            ),
+        ]
+    );
+    assert_eq!(
+        with.bytes,
+        before.bytes + set.download_bytes() + capture.download_bytes()
+    );
+    assert!(with.disk > before.disk);
+    assert_eq!(
+        need("2001-09-third").downloads,
+        with.downloads,
+        "every later month has it too"
+    );
 }
 
 /// From February 2005 on a month is made from ACE's world database too, the host's own as well.
@@ -1483,7 +1613,7 @@ fn a_late_month_of_ones_own_world_needs_aces_database() {
         backend::catalogue(),
         &parsed(),
         APRIL_2005,
-        From::Own,
+        From::Own(&stage.own("v0.3.0")),
         None,
     );
     let need = need.unwrap();

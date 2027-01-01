@@ -12,6 +12,7 @@ use dereth_datfetch::files::land_folders;
 use dereth_datfetch::Catalogue;
 use dereth_pack::begun;
 use dereth_pack::land::{self, BuiltLand, WorldLand};
+use dereth_pack::store::DiskStore;
 
 use crate::pair::Pair;
 use crate::recipe::Makes;
@@ -42,10 +43,10 @@ pub(crate) fn base(world: &Path) -> Option<PathBuf> {
     let mut world = world.to_owned();
     for _ in 0..MOST {
         let text = std::fs::read_to_string(&world).ok()?;
-        let Some(from) = begun::from_of(&text) else {
+        let Some(from) = begun::start(&DiskStore, &world, &text) else {
             break;
         };
-        world = begun::plain(&world.parent()?.join(from.world));
+        world = from.world?;
     }
     Some(world)
 }

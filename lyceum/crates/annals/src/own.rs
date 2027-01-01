@@ -16,10 +16,11 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use dereth_pack::begun;
+use dereth_pack::store::{DiskStore, SourceStore as _};
 use rayon::prelude::*;
 
 use crate::change::{About, Change};
-use crate::repository::home;
+use crate::repository::{home, key};
 use crate::run::Read;
 use crate::store::{Annals, ItemId};
 use crate::tell::number;
@@ -428,29 +429,36 @@ pub const MADE_FROM: &str = "made-from.toml";
 pub struct MadeFrom {
     /// Which one it is, as whoever made it calls it; empty when the copy doesn't say.
     pub version: String,
-    /// The file of the release as it was, in the folder it was kept in: whether it is still there
-    /// is another matter.
-    pub world: PathBuf,
+    /// The file of the release as it was, in the folder it was kept in; `None` when nothing says
+    /// where that is. Whether it is still there is another matter.
+    pub world: Option<PathBuf>,
 }
 
 impl MadeFrom {
-    /// What the copy in the folder `copy` says of it, if anything.
+    /// What the copy in the folder `copy` says of it, if anything. Where the release is isn't in
+    /// the copy but in the user's own folder ([`dereth_pack::origins`]); one from before that says it
+    /// itself.
     #[must_use]
     pub fn of(copy: &Path) -> Option<Self> {
         let text = std::fs::read_to_string(copy.join(MADE_FROM)).ok()?;
         let says: toml::Table = text.parse().ok()?;
         let of = |key: &str| says.get(key).and_then(toml::Value::as_str);
+        let said = of("folder").and_then(|f| begun::local(Path::new(""), f).ok());
+        let said = said.map(|f| f.join("world.toml"));
+        let kept = || {
+            let world = copy.join("world.toml");
+            DiskStore.origin(&world, &key(&world).unwrap_or_default(), of("world")?)
+        };
+        let world = said.clone().filter(|w| w.is_file());
         Some(Self {
             version: of("version").unwrap_or_default().to_owned(),
-            world: begun::local(Path::new(""), of("folder")?)
-                .ok()?
-                .join("world.toml"),
+            world: world.or_else(kept).or(said),
         })
     }
 
     #[must_use]
     pub fn is_here(&self) -> bool {
-        self.world.is_file()
+        self.world.as_ref().is_some_and(|w| w.is_file())
     }
 }
 

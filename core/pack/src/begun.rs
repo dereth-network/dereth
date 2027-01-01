@@ -6,15 +6,20 @@
 //! format_version = 1
 //! key = "my-dereth"
 //! title = "My Dereth"
-//! lineage = ["2003-07-first-update"]   # its own patches, over that month
+//! lineage = ["2003-07-first-update"]  # its own patches, over that month
 //!
 //! [from]
-//! world = "/worlds/dereth/world.toml"  # the other world's file; a relative path is from this one
-//! key = "empyrean-world"               # its key
-//! title = "Dereth"                     # what it is called, when it says
-//! release = "v0.3.0"                   # its release, when it was fetched as one
-//! month = "2003-06-heart-of-woe"       # the last of its layers that is part of this world
+//! key = "empyrean-world"           # the other world's key
+//! title = "Dereth"                 # what it is called, when it says
+//! release = "v0.3.0"               # its release, when it was fetched as one
+//! month = "2003-06-heart-of-woe"   # the last of its layers that is part of this world
+//! world = "../dereth/world.toml"   # its file, for two worlds kept side by side; a relative path is
+//!                                  # from this one
 //! ```
+//!
+//! Most worlds don't say `world`: a world's folder is given to others as it is, and where the other
+//! world is on one computer is nothing to them. That is kept outside it ([`crate::origins`]), and
+//! looked up there when `world` isn't said, or isn't there ([`start`]).
 //!
 //! Every layer up to that month is read where it is, in the other world's folder, and never
 //! written ([`crate::lineage::LayerDef::world`] says whose each is). The era, the base's date and
@@ -55,8 +60,8 @@ pub struct Begun {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FromRow {
-    /// The other world's file, absolute or from the folder of this one's.
-    pub world: PathBuf,
+    /// The other world's file, absolute or from the folder of this one's, when it says.
+    pub world: Option<PathBuf>,
     /// Its key.
     pub key: String,
     /// What it is called, when it says.
@@ -77,7 +82,46 @@ pub fn from_of(text: &str) -> Option<FromRow> {
         from: Option<FromRow>,
     }
     let from = toml::from_str::<Head>(text).ok()?.from;
-    from.filter(|f| local(Path::new(""), &f.world).is_ok())
+    let on_this = |p: &PathBuf| local(Path::new(""), p).is_ok();
+    from.filter(|f| f.world.as_ref().is_none_or(on_this))
+}
+
+/// What a world file says of the world it begins in ([`from_of`]), and where that one's file is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Start {
+    pub row: FromRow,
+    /// `None` when nothing says where; whether it is there is another matter.
+    pub world: Option<PathBuf>,
+}
+
+/// What the text `text` of the world file at `path` says of the world it begins in, and where that
+/// one is; `None` as [`from_of`].
+#[must_use]
+pub fn start(store: &dyn SourceStore, path: &Path, text: &str) -> Option<Start> {
+    let row = from_of(text)?;
+    let world = find(store, path, text, &row).ok()?;
+    Some(Start { row, world })
+}
+
+/// The file of the world that `row`, of the world file at `path` whose text is `text`, names: where
+/// that says, when there is one; else where the user's computer has it ([`crate::origins`]), when it
+/// is there. Of two that aren't, the one that is said.
+fn find(
+    store: &dyn SourceStore,
+    path: &Path,
+    text: &str,
+    row: &FromRow,
+) -> Result<Option<PathBuf>, String> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let said = row.world.as_ref().map(|w| local(dir, w)).transpose()?;
+    let said = said.map(|w| plain(&w));
+    if said.as_ref().is_some_and(|w| store.is_file(w)) {
+        return Ok(said);
+    }
+    let own = toml::from_str::<Named>(text).ok().and_then(|n| n.key);
+    let kept = store.origin(path, own.as_deref().unwrap_or_default(), &row.key);
+    let there = kept.as_ref().is_some_and(|w| store.is_file(w));
+    Ok(if there { kept } else { said.or(kept) })
 }
 
 /// The path a world file writes as `written`, from the folder `dir`. One that names another computer
@@ -134,13 +178,22 @@ pub fn plain(path: &Path) -> PathBuf {
 
 impl Begun {
     /// What the `[from]` of the world file at `path` says, and which release is there now.
-    pub(crate) fn of(store: &dyn SourceStore, path: &Path, row: FromRow) -> Result<Self, Error> {
-        let dir = path.parent().unwrap_or(Path::new("."));
+    pub(crate) fn of(
+        store: &dyn SourceStore,
+        path: &Path,
+        text: &str,
+        row: FromRow,
+    ) -> Result<Self, Error> {
         let at = Loc::new(path, 0);
-        let world = local(dir, &row.world).map_err(|why| Error::source(&at, why))?;
-        let world = plain(&world);
+        let world = find(store, path, text, &row).map_err(|why| Error::source(&at, why))?;
         let title = row.title.unwrap_or_else(|| row.key.clone());
         let whose = format!("this world starts from {title}, {}", row.month);
+        let Some(world) = world else {
+            let what =
+                "and nothing says where that is on this computer. Open it from Dereth Network, \
+                        or add world = \"<path of its world.toml>\" under [from]";
+            return Err(Error::source(&at, format!("{whose}, {what}")));
+        };
         let folder = world.parent().unwrap_or(Path::new("."));
         let Ok(text) = store.read_to_string(&world) else {
             return Err(Error::source(

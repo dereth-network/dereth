@@ -1130,7 +1130,8 @@ fn new_key(dir: &Path) -> Result<String, String> {
 }
 
 /// The file beside a player's own copy of a world ([`own_copy`]) that says which release it was
-/// made from, and where that is kept.
+/// made from. Where that is kept is said outside the copy ([`crate::lyceum_world::origins`]), which
+/// can be given to others as it is.
 pub const MADE_FROM: &str = "made-from.toml";
 
 /// What [`MADE_FROM`] says.
@@ -1140,8 +1141,6 @@ pub struct MadeFrom {
     pub world: String,
     /// The release, by its tag (`v0.3.0`); its branch's commit before the first.
     pub version: String,
-    /// The folder that holds the release as it was published ([`keep_release`]).
-    pub folder: PathBuf,
     /// The address it was fetched from, and its commit there, to fetch it again by.
     pub source: String,
     pub commit: String,
@@ -1385,7 +1384,6 @@ pub fn own_copy(
         let from = MadeFrom {
             world: official,
             version: f.version(),
-            folder: std::path::absolute(&release).map_err(|e| e.to_string())?,
             source: f.source.clone(),
             commit: f.commit.clone(),
         };
@@ -1393,6 +1391,8 @@ pub fn own_copy(
         let head = "# The release this world was copied from, which its changes are told by. Keep this file.\n";
         let written = DiskStore.write(&staging.join(MADE_FROM), format!("{head}{says}").as_bytes());
         written.map_err(|e| e.to_string())?;
+        let its = release.join("world.toml");
+        crate::lyceum_world::origins()?.keep(&dir.join("world.toml"), &key, &from.world, &its)?;
         std::fs::rename(&staging, dir).map_err(|e| format!("{}: {e}", dir.display()))
     })();
     let _ = clear();
@@ -2885,8 +2885,17 @@ pub(crate) mod tests {
         assert_eq!((&*from.world, &*from.version), ("official", "v0.3.0"));
         assert_eq!(from.source, remote.source());
         assert_eq!(from.commit, remote.head("main").unwrap());
-        assert!(from.folder.is_absolute() && from.folder.starts_with(&kept));
-        let release = all_files(&from.folder);
+        // Where that release is is known here, and isn't in the copy.
+        let at = |name: &str| {
+            let origins = crate::lyceum_world::origins().unwrap();
+            let world = origins.find(&worlds.join(name).join("world.toml"), name, "official");
+            world.unwrap().parent().unwrap().to_owned()
+        };
+        let first = at("my-dereth");
+        assert!(first.is_absolute() && first.starts_with(&kept));
+        let said = std::fs::read_to_string(dir.join(MADE_FROM)).unwrap();
+        assert!(!said.contains("library"), "{said}");
+        let release = all_files(&first);
         assert_eq!(release["world.toml"], MONTHS.as_bytes());
         let mut mine = all_files(&dir);
         assert!(mine.remove(MADE_FROM).is_some());
@@ -2902,7 +2911,7 @@ pub(crate) mod tests {
 
         // Changed in place, as a text editor does.
         std::fs::write(dir.join("base/weenie/1.toml"), "class = 1\nname = \"Me\"\n").unwrap();
-        assert_eq!(all_files(&from.folder), release);
+        assert_eq!(all_files(&first), release);
 
         // A second copy of the same release downloads nothing.
         let mut steps = Vec::new();
@@ -2919,11 +2928,12 @@ pub(crate) mod tests {
         copy("newer", &mut Vec::new()).unwrap();
         let newer = made_from(&worlds.join("newer")).unwrap();
         assert_eq!(newer.version, "v0.4.0");
-        assert_ne!(newer.folder, from.folder);
-        assert_eq!(all_files(&from.folder), release);
+        let second = at("newer");
+        assert_ne!(second, first);
+        assert_eq!(all_files(&first), release);
 
         // One whose files somebody changed is fetched again before it is copied.
-        std::fs::write(newer.folder.join("base/weenie/1.toml"), "class = 9\n").unwrap();
+        std::fs::write(second.join("base/weenie/1.toml"), "class = 9\n").unwrap();
         let mut steps = Vec::new();
         copy("mended", &mut steps).unwrap();
         assert!(downloaded(&steps));

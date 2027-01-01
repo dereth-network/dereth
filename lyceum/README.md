@@ -320,8 +320,12 @@ the server.
 
 **A world that starts from a month of another.** `lyceum new <folder> --from <world.toml> --month
 2003-06 --title "My Realm"` makes a world that begins where that month of the other world ends, and
-prints its `world.toml`. The other world isn't copied: the new one's `[from]` says where it is, which
-release it was and which month, and everything up to that month is read from there. The folder holds
+prints its `world.toml`. The other world isn't copied: the new one's `[from]` says which world it is,
+which release it was and which month, and everything up to that month is read from there. Where it is on
+your computer isn't in the new world, whose folder you can give to others as it is, but in a file of yours,
+`world-origins.toml` in `%LOCALAPPDATA%\Dereth` (`~/Library/Application Support/Dereth` on macOS,
+`~/.local/share/dereth` on Linux). Someone who gets the world opens it from Dereth Network, which uses the
+Dereth in their Library, or adds `world = "<path of the other world.toml>"` under `[from]`. The folder holds
 only the new world's own updates, a first one to work in among them. The content editor
 (`lyceum-editor --months`) shows every month and changes only the new world's own;
 `empyrean-import world host` runs any of them. The other world has to stay where it is. Another

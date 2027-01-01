@@ -26,7 +26,8 @@
 //! world at any layer is the layers up to it folded, field by field, each field with its
 //! provenance ([`fold`]), and the fold lists what is wrong or worth knowing in each layer. A game
 //! whose rows are records of fields reads them from TOML tables as [`records`] says.
-//! A world can begin at a month of another, whose layers it reads where they are ([`begun`]).
+//! A world can begin at a month of another, whose layers it reads where they are ([`begun`]), and
+//! where that is on this computer is kept outside the world ([`origins`]).
 //! Programs that write into one world's folder take turns ([`turns`]).
 //! [`error`] is what any of that could not do.
 
@@ -40,6 +41,7 @@ pub mod format;
 pub mod land;
 pub mod lineage;
 pub mod lock;
+pub mod origins;
 pub mod pack;
 pub mod provenance;
 pub mod records;

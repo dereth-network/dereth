@@ -1727,7 +1727,11 @@ fn new_from_month(args: &Args) -> ExitCode {
     if args.known(&["from", "month", "title"]).is_err() || !args.switches.is_empty() {
         return usage("new --from takes only --month and --title");
     }
-    match lyceum_foundry::begin::begin(Path::new(folder), &from, month, title) {
+    let Some(origins) = lyceum_foundry::begin::Origins::here() else {
+        eprintln!("lyceum: you have no folder for a program's files on this computer");
+        return ExitCode::from(2);
+    };
+    match lyceum_foundry::begin::begin(Path::new(folder), &from, month, title, &origins) {
         Ok(world) => {
             println!("{}", world.display());
             ExitCode::SUCCESS

@@ -3,7 +3,9 @@
 //! files last changed tells whether the world was saved since; a digest of their contents tells
 //! whether a publication was made from the sources as they are.
 
-use dereth_pack::begun::{from_of, plain};
+use dereth_pack::begun::start;
+use dereth_pack::origins::Origins;
+use dereth_pack::store::DiskStore;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -84,15 +86,31 @@ pub fn has_months(world: &Path) -> bool {
 /// read up to it.
 #[must_use]
 pub fn begun(world: &Path) -> Option<Begun> {
-    let from = from_of(&std::fs::read_to_string(world).ok()?)?;
-    let dir = world.parent().unwrap_or(Path::new("."));
+    let _ = origins();
+    let from = start(&DiskStore, world, &std::fs::read_to_string(world).ok()?)?;
     Some(Begun {
-        title: from.title.unwrap_or_else(|| from.key.clone()),
-        key: from.key,
-        release: from.release,
-        world: plain(&dir.join(from.world)),
-        month: from.month,
+        title: from.row.title.unwrap_or_else(|| from.row.key.clone()),
+        key: from.row.key,
+        release: from.row.release,
+        world: from.world,
+        month: from.row.month,
     })
+}
+
+/// Where the world that each world here started from is, kept outside the worlds for the launcher,
+/// Lyceum and the import tool alike. The launcher's own tests have a file of their own.
+///
+/// # Errors
+/// The person has no folder for it.
+pub fn origins() -> Result<Origins, String> {
+    #[cfg(test)]
+    let here = {
+        let name = format!("dereth-launcher-origins-{}.toml", std::process::id());
+        Some(Origins::stand_in(std::env::temp_dir().join(name)))
+    };
+    #[cfg(not(test))]
+    let here = Origins::here();
+    here.ok_or_else(|| "This computer has no folder for the launcher's files.".to_owned())
 }
 
 /// What a world of one's own begins at.
@@ -103,8 +121,8 @@ pub struct Begun {
     /// Its key, and its release when it was one.
     pub key: String,
     pub release: Option<String>,
-    /// Its world file.
-    pub world: PathBuf,
+    /// Its world file, when something says where that is.
+    pub world: Option<PathBuf>,
     /// The month's id: `2003-06-heart-of-woe`, or `base` for the first.
     pub month: String,
 }

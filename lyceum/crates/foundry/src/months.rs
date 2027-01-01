@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
+use dereth_pack::store::DiskStore;
 use dereth_pack::{begun, turns};
 use lyceum_annals::{repository, Annals, Far, Lacks, Schema};
 use serde::Deserialize;
@@ -81,7 +82,7 @@ pub fn changes(settings: &Path, key: &str, world: &Path) -> PathBuf {
 pub fn open(world: &Path, ways: &Ways<'_>, far: &Far) -> Result<Annals, String> {
     // So is the world it starts from, if it does.
     let text = std::fs::read_to_string(world).unwrap_or_default();
-    let other = begun::from_of(&text).map(|f| world.with_file_name("").join(f.world));
+    let other = begun::start(&DiskStore, world, &text).and_then(|f| f.world);
     let folders = [Some(world), other.as_deref()];
     let mut folders = folders.into_iter().flatten().filter_map(Path::parent);
     if folders.any(turns::is_partly_updated) {

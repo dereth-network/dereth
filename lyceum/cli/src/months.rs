@@ -1017,7 +1017,7 @@ fn of_a_copy(args: &Args) -> Done {
         folder.parent()
     };
     let says = folder.and_then(MadeFrom::of);
-    let from = || Some(says?.world);
+    let from = || says?.world;
     let release = args.path("release").or_else(from);
     let (Some(release), Some(out)) = (release, args.path("out")) else {
         return Err(No::Line(needs.to_owned()));

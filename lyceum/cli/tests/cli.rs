@@ -552,9 +552,15 @@ fn new_from_a_month_prints_the_new_worlds_file_and_says_in_one_line_why_it_cant(
     let new = |month: &str| {
         let (to, from) = (dir.join("mine"), other.to_str().unwrap());
         let to = to.to_str().unwrap();
-        lyceum(&[
-            "new", to, "--from", from, "--month", month, "--title", "Mine",
-        ])
+        Command::new(env!("CARGO_BIN_EXE_lyceum"))
+            .args([
+                "new", to, "--from", from, "--month", month, "--title", "Mine",
+            ])
+            .env("LOCALAPPDATA", dir.join("user"))
+            .env("XDG_DATA_HOME", dir.join("user"))
+            .env("HOME", dir.join("user"))
+            .output()
+            .expect("the lyceum command runs")
     };
     let out = new("2003-06");
     assert_eq!(out.status.code(), Some(2));
@@ -566,6 +572,9 @@ fn new_from_a_month_prints_the_new_worlds_file_and_says_in_one_line_why_it_cant(
     let said = String::from_utf8_lossy(&out.stdout);
     let world = dir.join("mine/world.toml");
     assert_eq!(std::path::Path::new(said.trim_end()), world);
-    assert!(world.is_file());
+    // Where the other world is is kept in the user's folder, and not in the new one.
+    let text = std::fs::read_to_string(&world).unwrap();
+    assert!(!text.contains("world ="), "{text}");
+    assert!(dir.join("user").is_dir());
     std::fs::remove_dir_all(&dir).unwrap();
 }

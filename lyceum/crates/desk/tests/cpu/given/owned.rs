@@ -3,6 +3,7 @@
 
 use lyceum_annals::own::MADE_FROM;
 use lyceum_desk::Page;
+use lyceum_foundry::begin::Origins;
 
 use crate::small::{acts, at, damage, open, press, put, reads, write, Scratch, Window, FORGED};
 
@@ -98,6 +99,31 @@ fn what_the_new_release_changed_too_is_asked_about() {
     );
     at(&mut w, FORGED, &Page::Send);
     assert!(!w.has("Reply to the author"), "{:?}", w.names());
+}
+
+#[test]
+fn where_a_copys_release_is_is_known_from_outside_the_copy() {
+    let ((release, copy), new) = (copied(), Scratch::new());
+    let says = "version = \"v0.3.0\"\nworld = \"official\"\n";
+    copy.put(&format!("small/{MADE_FROM}"), says);
+    write(&new);
+    let mut w = open(&new);
+    names(&mut w, &copy);
+    assert!(w.has("Based on release v0.3.0."), "{:?}", w.names());
+    assert!(w.has("Original release"), "nothing says where it is");
+
+    let origins = std::env::temp_dir().join(format!("desk-origins-{}", std::process::id()));
+    let file = |s: &Scratch| std::path::Path::new(&folder(s)).join("world.toml");
+    let origins = Origins::stand_in(origins);
+    let key = lyceum_annals::repository::key(&file(&copy)).unwrap_or_default();
+    origins
+        .keep(&file(&copy), &key, "official", &file(&release))
+        .unwrap();
+    let mut w = open(&new);
+    names(&mut w, &copy);
+    assert!(!w.has("Original release"), "{:?}", w.names());
+    press(&mut w, "Import Changes");
+    assert_eq!(acts(&w), 2, "{:?}", w.names());
 }
 
 #[test]
