@@ -83,18 +83,18 @@ pub(super) fn textures(given: &Given, put: &ObjectEffect) -> Vec<(u32, u32)> {
 }
 
 /// `change` with the texture `new` laid in the place of `old`.
-pub(super) fn relaid(change: PartChange, old: u32, new: &Named) -> PartChange {
+pub(super) fn relaid(change: PartChange, old: &Named, new: &Named) -> PartChange {
     let PartChange::Wears(model, mut laid) = change else {
         return change;
     };
-    let is = |t: &(Named, Named)| t.0 == Named::Id(old);
+    let is = |t: &(Named, Named)| t.0 == *old;
     let at = laid.iter().position(is);
-    match (at, *new == Named::Id(old)) {
+    match (at, new == old) {
         // Its own one is what it has without anything said.
         (Some(i), true) => drop(laid.remove(i)),
         (None, true) => {}
         (Some(i), false) => laid[i].1 = new.clone(),
-        (None, false) => laid.push((Named::Id(old), new.clone())),
+        (None, false) => laid.push((old.clone(), new.clone())),
     }
     PartChange::Wears(model, laid)
 }
@@ -110,7 +110,7 @@ pub(super) fn put(given: &Given, table: u32, setup: u32, part: u32) -> Option<Ob
 pub(super) fn wears(names: &Names, e: &ObjectEffect) -> PartChange {
     let of = |id: DataId| names.called(TEXTURE, id.0);
     let laid = e.texture_effects.iter();
-    let laid = laid.map(|t| (Named::Id(t.old_texture.0), of(t.new_texture)));
+    let laid = laid.map(|t| (of(t.old_texture), of(t.new_texture)));
     PartChange::Wears(names.called(MESH, e.object_id.0), laid.collect())
 }
 
@@ -118,16 +118,9 @@ impl Offers {
     /// Those other looks have for `spot`, in the month at `at`.
     fn of(picture: &Picture, given: &Given, spot: &Spot, at: usize) -> Self {
         let view = picture.view();
-        let Some(kind) = view
-            .annals
-            .schema
-            .kinds
-            .iter()
-            .position(|k| k.name == spot_kind(&view))
-        else {
+        let Some(kind) = kind(&view) else {
             return Self::default();
         };
-        let kind = u8::try_from(kind).unwrap_or(0);
         let fits = given.wardrobe.dressing(spot.colors.setup);
         let looks = All::of(picture, fits, (kind, None), CLOTHING, at);
         let mut out = Self::default();
@@ -213,11 +206,10 @@ impl Offers {
 }
 
 /// The kind of the things that have a look.
-fn spot_kind(view: &lyceum_annals::View<'_>) -> String {
+pub(crate) fn kind(view: &lyceum_annals::View<'_>) -> Option<u8> {
     let schema = &view.annals.schema;
-    let of = |k: usize| u8::try_from(k).is_ok_and(|k| schema.can_have(k, CLOTHING));
-    let first = (0..schema.kinds.len()).find(|k| of(*k));
-    first.map_or_else(String::new, |k| schema.kinds[k].name.clone())
+    let kinds = (0..schema.kinds.len()).filter_map(|k| u8::try_from(k).ok());
+    kinds.into_iter().find(|k| schema.can_have(*k, CLOTHING))
 }
 
 impl Choose {
@@ -320,7 +312,7 @@ impl Choose {
             });
             let mut all = vec![(of.colors.setup, Some(wears(&names, e)))];
             all.extend(others);
-            let text = changed(&own.text, &own.name, of.part, &all);
+            let text = changed(&names, (&own.text, &own.name), of.part, &all);
             writes(now, own, text);
         }
         self.state.is_open()
@@ -330,14 +322,15 @@ impl Choose {
 /// `text` with each of `all`, a body and what goes on its part `part`; nothing leaves it as the
 /// look it is a copy of has it.
 pub(super) fn changed(
-    text: &str,
-    name: &str,
+    names: &Names,
+    (text, name): (&str, &str),
     part: u32,
     all: &[(u32, Option<PartChange>)],
 ) -> Result<Option<String>, String> {
     let mut out = Some(text.to_owned());
     for (setup, change) in all {
-        out = edit::set_part(out.as_deref(), name, *setup, part, change.as_ref())?;
+        let body = names.called(super::BODY, *setup);
+        out = edit::set_part(out.as_deref(), name, &body, part, change.as_ref())?;
     }
     Ok(out)
 }

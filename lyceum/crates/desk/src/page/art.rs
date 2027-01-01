@@ -60,6 +60,7 @@ impl Sort {
             Self::Look => "Looks",
             Self::Texture => "Textures",
             Self::Model => "Models",
+            Self::Icon => "Icons",
             Self::Borrowed => "Borrowed Looks",
         }
     }
@@ -70,6 +71,7 @@ impl Sort {
             Self::Look => "Look",
             Self::Texture => "Texture",
             Self::Model => "Model",
+            Self::Icon => "Icon",
             Self::Borrowed => "Borrowed Look",
         }
     }
@@ -105,6 +107,7 @@ impl Artworks {
             }
             Sort::Texture => Some(("Import Texture…", Page::Texture(None, None))),
             Sort::Model => Some(("Import Model…", Page::Model(None, None))),
+            Sort::Icon => Some(("Import Icon…", Page::Icon(None, None))),
         };
         if let Some((words, to)) = brings {
             if ui.add(Button::new(words)).clicked() {
@@ -400,7 +403,7 @@ fn used_by(ui: &mut Ui, now: &Now<'_>, own: &Own, users: &Users) {
 /// How `own` looks.
 fn image(now: &Now<'_>, own: &Own) -> Option<Image> {
     let id = own.id?;
-    if own.sort == Sort::Texture {
+    if matches!(own.sort, Sort::Texture | Sort::Icon) {
         return now.icon(Looks::Picture(id));
     }
     let mut shapes = now.shapes.borrow_mut();

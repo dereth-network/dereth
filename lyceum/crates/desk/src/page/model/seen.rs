@@ -15,7 +15,7 @@ use lyceum_looks::start::{self, Colors};
 use lyceum_looks::{Body, ObjDesc};
 
 use super::{worn_by, Wear};
-use crate::art::symbol;
+use crate::art::{symbol, Names};
 use crate::page::tried::{Seen, Trial};
 
 /// What it is called for the picture.
@@ -99,10 +99,14 @@ impl Asked {
     /// What is seen of `model`.
     fn seen(&self, model: &Model) -> Result<Seen, String> {
         let spread = match &self.worn {
-            Some(worn) => Some((worn.wear.setup, self.spread(worn).ok_or_else(String::new)?)),
+            Some(worn) => {
+                let names = Names::of(&self.trial.picture.view(), worn.wear.place.pack);
+                let setup = names.called(super::look::BODY, worn.wear.setup);
+                Some((setup, self.spread(worn).ok_or_else(String::new)?))
+            }
             None => None,
         };
-        let body = spread.as_ref().map(|(setup, parts)| (*setup, parts));
+        let body = spread.as_ref().map(|(setup, parts)| (setup, parts));
         let (file, dye) = (format!("art/{NAME}.glb"), format!("art/{NAME}-dye.png"));
         let named = (NAME, NAME, &*file, self.dyes.as_ref().map(|_| &*dye));
         let row = model.row(named, self.collision, body);
@@ -119,7 +123,11 @@ impl Asked {
             return self.alone(&month, DataId(setup.ok_or("nothing is made of it")?));
         };
         // Those no part was said for aren't on the look.
-        let text = worn_by(&worn.text, &worn.wear, (NAME, model), &worn.parts)?;
+        let names = Names::of(&self.trial.picture.view(), worn.wear.place.pack);
+        let mut text = worn_by(&worn.text, &worn.wear, (NAME, model), &worn.parts, &names)?;
+        if let Some(takes) = worn.wear.takes.as_ref().filter(|_| self.dyes.is_some()) {
+            text = takes.with(&text, &worn.wear.name)?;
+        }
         let path = worn.wear.place.path.clone();
         files.insert(path, Arc::from(text.into_bytes()));
         let given = self.trial.given(&self.trial.with(files)?.0)?;

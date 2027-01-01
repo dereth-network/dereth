@@ -218,7 +218,11 @@ impl Importing {
             note(ui, &words);
         }
         let dyes = match &self.lay {
-            Some(lay) if lay.colors.scheme.is_none() => {
+            Some(lay) if !lay.dyed => {
+                line(ui, "Dye Areas", dye::NO_DYES);
+                None
+            }
+            Some(lay) if lay.colors.scheme.is_none() && lay.takes.is_none() => {
                 line(ui, "Dye Areas", dye::NO_COLORS);
                 None
             }
@@ -285,7 +289,10 @@ impl Importing {
         );
         if self.asked.as_ref().is_none_or(|a| a.0 != key) {
             let asked = look::laid(now, lay, &Named::Symbol(seen::NAME.to_owned()));
-            let asked = asked.and_then(|text| {
+            let asked = asked.and_then(|mut text| {
+                if let Some(takes) = lay.takes.as_ref().filter(|_| dyes.is_some()) {
+                    text = takes.with(&text, &lay.name)?;
+                }
                 let own = now.picture.art().named(&lay.place, &lay.name);
                 let id = own
                     .and_then(|o| o.id)
@@ -390,6 +397,7 @@ fn act(
         None => None,
     };
     let dye = dyes.as_ref().map(|d| d.0.as_str());
+    let is_dyed = dye.is_some();
     let rows = picture.rows(&new.name, called.trim(), (&file, dye));
     let brings = |path: String, says: Says| What::File {
         path,
@@ -404,7 +412,11 @@ fn act(
     ];
     all.extend(dyes.map(|(file, sha256)| brings(file, Says::Bytes(sha256))));
     if let Some(lay) = lay {
-        let text = look::laid(now, lay, &Named::Symbol(new.name))?;
+        let mut text = look::laid(now, lay, &Named::Symbol(new.name))?;
+        if let Some(takes) = lay.takes.as_ref().filter(|_| is_dyed) {
+            text = takes.with(&text, &lay.name)?;
+            all.extend(takes.sets(now, at));
+        }
         all.push(brings(lay.place.path.clone(), Says::Text(text)));
     }
     Ok(Act {

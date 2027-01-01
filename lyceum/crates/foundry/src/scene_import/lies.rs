@@ -7,8 +7,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use dereth_gltf::{vector, Part, Scene};
-use dereth_primitives::frame::{globaltolocal, globaltolocalvec, l2g, V3 as _};
-use dereth_primitives::{Frame, Vec3};
+use dereth_primitives::frame::{globaltolocal, globaltolocalvec, l2g, localtoglobalvec, V3 as _};
+use dereth_primitives::{Frame, Quat, Vec3};
 use serde_json::{json, Value};
 
 use super::{faces, file_of, is_drawn, list, long, opened, Mesh, Model, Only, Packed, FLAT, ONLY};
@@ -25,6 +25,8 @@ const MOST: usize = i16::MAX as usize;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rests {
     pub frame: Frame,
+    /// How it turns the part where the item is only shown, as in a list: there it stands.
+    pub shown: Quat,
     /// How large it is drawn: what the setup says of the part, times what the item says.
     pub scale: f32,
 }
@@ -75,6 +77,36 @@ fn laid(v: Vec3, way: Way, side: Option<usize>) -> Vec3 {
     }
 }
 
+/// `v` turned `n` quarters about the upright.
+fn quarters(v: Vec3, n: usize) -> Vec3 {
+    (0..n).fold(v, |v, _| Vec3::new(-v.y, v.x, v.z))
+}
+
+/// How many quarters what lies `way` is turned on the ground. It lies there as well in any of them,
+/// but where the item is shown it is to stand with its upper end up, and what is seen of it on the
+/// ground to who looks at it.
+fn turns(way: Way, of: Option<usize>, rests: &Rests) -> usize {
+    let (rest, shown) = (l2g(rests.frame.rotation), l2g(rests.shown));
+    let stands = |v: Vec3, n: usize| {
+        let lies = quarters(laid(v, way, of), n);
+        localtoglobalvec(shown, globaltolocalvec(rest, lies))
+    };
+    let face = match (way, of) {
+        (Way::Side, Some(0)) => Vec3::new(-1.0, 0.0, 0.0),
+        (Way::Side, Some(_)) => Vec3::new(1.0, 0.0, 0.0),
+        _ => Vec3::new(0.0, 1.0, 0.0),
+    };
+    let score = |n: usize| {
+        let up = stands(Vec3::new(0.0, 0.0, 1.0), n).z;
+        // One looks along y at it.
+        2.0 * up - stands(face, n).y
+    };
+    (1..4).fold(0, |best, n| match score(n) > score(best) + 0.01 {
+        true => n,
+        false => best,
+    })
+}
+
 /// The meshes of `parts` as they stand, one for each material.
 fn standing(parts: &[&Part]) -> BTreeMap<usize, Mesh> {
     let mut out: BTreeMap<usize, Mesh> = BTreeMap::new();
@@ -116,8 +148,8 @@ fn moved(mesh: &mut Mesh, by: [f32; 3]) {
 }
 
 /// What `scene` has on `parts` of a body, each by its node, as it lies on the ground, its middle
-/// where the item is.
-fn lying(scene: &Scene, parts: &BTreeMap<String, u32>) -> Vec<(usize, Mesh)> {
+/// where the item is that `rests` so.
+fn lying(scene: &Scene, parts: &BTreeMap<String, u32>, rests: &Rests) -> Vec<(usize, Mesh)> {
     let drawn = || scene.parts.iter().filter(|p| is_drawn(&p.name));
     let worn = || drawn().filter_map(|p| Some((p, *parts.get(&p.name)?)));
     let numbers: Vec<u32> = worn().map(|w| w.1).collect();
@@ -155,6 +187,12 @@ fn lying(scene: &Scene, parts: &BTreeMap<String, u32>) -> Vec<(usize, Mesh)> {
     let middle = (next - APART) / 2.0;
     out.iter_mut()
         .for_each(|m| moved(&mut m.1, [-middle, 0.0, 0.0]));
+    let first = numbers.first().and_then(|p| side(*p)).filter(|_| paired);
+    let n = turns(way, first, rests);
+    for v in (out.iter_mut()).flat_map(|m| m.1.places.iter_mut().chain(&mut m.1.normals)) {
+        let to = quarters(Vec3::new(v[0], v[1], v[2]), n);
+        *v = [to.x, to.y, to.z];
+    }
     out
 }
 
@@ -178,7 +216,7 @@ impl Model {
         let turned = l2g(rests.frame.rotation);
         let (mut corners, mut triangles) = (0, 0);
         let mut all = Vec::new();
-        for (material, mut mesh) in lying(&scene, parts) {
+        for (material, mut mesh) in lying(&scene, parts, &rests) {
             for v in &mut mesh.places {
                 let there = Vec3::new(v[0], v[1], v[2]).mul(1.0 / rests.scale);
                 let own = globaltolocal(&rests.frame, there);
@@ -317,6 +355,12 @@ mod tests {
                 z: 0.5,
             },
         },
+        shown: Quat {
+            w: 0.5,
+            x: 0.5,
+            y: 0.5,
+            z: 0.5,
+        },
         scale: 1.25,
     };
 
@@ -420,6 +464,42 @@ mod tests {
     }
 
     #[test]
+    fn what_lies_on_the_ground_stands_upright_with_its_front_to_one_where_it_is_shown() {
+        // A plate with a crest on its top, before it.
+        let model = boxes(&[
+            ("plate", [0.0, 0.0, 1.3], [0.5, 0.2, 0.6]),
+            ("crest", [0.0, 0.2, 1.7], [0.1, 0.1, 0.1]),
+        ]);
+        let on = parts(&[("plate", 9), ("crest", 16)]);
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        // The part is shown as it is made, and rests on its back: with its top one way or the other.
+        for back in [
+            Quat::new(half, -half, 0.0, 0.0),
+            Quat::new(0.0, 0.0, -half, half),
+        ] {
+            let frame = Frame::new(Vec3::ZERO, back);
+            let rests = Rests {
+                frame,
+                shown: Quat::IDENTITY,
+                scale: 1.0,
+            };
+            let model = model.on_ground(&on, rests).unwrap();
+            let at = Path::new(ONLY);
+            let scene = dereth_gltf::scene_in(&Only(&model.glb), at.parent().unwrap(), at).unwrap();
+            let part = scene.parts.iter().find(|p| p.name == "ground").unwrap();
+            let all = part.primitives.iter().flat_map(|p| &p.positions);
+            let all: Vec<Vec3> = all.map(|v| vector(*v)).collect();
+            let most = |of: fn(&Vec3) -> f32| all.iter().map(of).fold(f32::MIN, f32::max);
+            let top = most(|v| v.z);
+            let crest = all.iter().filter(|v| v.z > top - 0.05);
+            let crest: Vec<&Vec3> = crest.collect();
+            assert!(crest.iter().all(|v| v.x.abs() < 0.06), "{crest:?}");
+            let front = -most(|v| -v.y);
+            assert!(crest.iter().any(|v| v.y < front + 1e-4), "{crest:?}");
+        }
+    }
+
+    #[test]
     fn its_mesh_is_named_in_the_row_and_by_no_name_that_is_there() {
         let model = boxes(&[("ground", [0.0, 0.0, 1.7], [0.2, 0.2, 0.2])]);
         let on = parts(&[("ground", 16)]);
@@ -429,7 +509,7 @@ mod tests {
         let row = model.row(
             names,
             super::super::Collision::None,
-            Some((0x0200_0001, &on)),
+            Some((&super::super::Named::Id(0x0200_0001), &on)),
         );
         assert!(
             row.ends_with("parts = { \"ground\" = 16 }\nground = \"ground-2\"\n"),

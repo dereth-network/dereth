@@ -2,23 +2,29 @@
 //!
 //! First come those that things of the same type have in the month, the ones most have first, then
 //! those of all other things, and last what the files have besides. A few letters find the pictures
-//! of the things with such a name, and digits those with such a number.
+//! of the things with such a name, and digits those with such a number. A person's own icons come
+//! before all others, and below them is a way to bring in one more.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use dereth_artwork::symbol::Kind;
 use egui::Context;
 use lyceum_annals::tell::number;
 use lyceum_annals::{ItemId, NameId, Read, State, ValueId, What};
+use lyceum_foundry::clothing_edit as edit;
 use lyceum_widgets::find::Words;
 use lyceum_widgets::sheet::{Group, Pictured, Sheet, SheetState};
 
 use super::source::Source;
 use super::{Looks, Parts, ICON, OVER, UNDER};
+use crate::art::{Names, Sort};
 use crate::doer::Picture;
 use crate::job::Slot;
-use crate::panel::Now;
+use crate::page::look::{self, part};
+use crate::page::{Colored, IconFor, Page};
+use crate::panel::{Now, Wish};
 use crate::thing::value;
 
 /// How a number is begun when it is typed, and with how many digits it is one.
@@ -52,10 +58,18 @@ pub(crate) struct Found {
 /// have a number.
 type Of = (u64, usize, u32);
 
-/// Someone chooses a picture for a field of a thing.
-pub(crate) struct Choose {
-    item: ItemId,
-    field: String,
+/// What a picture is chosen for.
+#[derive(Clone, Debug)]
+enum Gets {
+    /// This field of a thing.
+    Thing(ItemId, String),
+    /// Items in these colors of a look, which have this one.
+    Look(Colored, u32),
+}
+
+/// Someone chooses a picture for a field of a thing, or for colors of a look.
+pub struct Choose {
+    gets: Gets,
     state: SheetState,
     all: Slot<Of, Arc<All>>,
     found: Slot<(Of, String), Found>,
@@ -64,45 +78,72 @@ pub(crate) struct Choose {
 impl std::fmt::Debug for Choose {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Choose")
-            .field("item", &self.item)
-            .field("field", &self.field)
+            .field("gets", &self.gets)
             .finish_non_exhaustive()
     }
 }
 
 impl Choose {
     /// One for the field `field` of `item`.
-    pub fn new(item: ItemId, field: String) -> Self {
+    pub(crate) fn new(item: ItemId, field: String) -> Self {
+        Self::of(Gets::Thing(item, field))
+    }
+
+    /// One for the icon of what has the colors `of` a look, which is `now`.
+    pub(crate) fn of_look(of: Colored, now: u32) -> Self {
+        Self::of(Gets::Look(of, now))
+    }
+
+    fn of(gets: Gets) -> Self {
         let mut state = SheetState::default();
         state.open();
         Self {
-            item,
-            field,
+            gets,
             state,
             all: Slot::default(),
             found: Slot::default(),
         }
     }
 
-    /// Shows them, and gives the thing the one that is chosen. Whether the sheet stays open.
-    pub fn show(&mut self, ctx: &Context, now: &Now<'_>) -> bool {
-        let Some(thing) = now.look(self.item).filter(|t| t.can_edit()) else {
+    /// Shows them, and gives the one that is chosen to what it is for. Whether the sheet stays open.
+    pub(crate) fn show(&mut self, ctx: &Context, now: &Now<'_>) -> bool {
+        let gets = self.gets.clone();
+        let (thing, own) = match &gets {
+            Gets::Thing(item, _) => (now.look(*item).filter(|t| t.can_edit()), None),
+            Gets::Look(of, _) => (None, now.picture.art().named(&of.place, &of.name)),
+        };
+        if thing.is_none() && own.is_none() {
             return false;
+        }
+        let field = match &gets {
+            Gets::Thing(_, field) => field.clone(),
+            Gets::Look(..) => ICON.to_owned(),
         };
         let (source, of) = {
             let icons = now.icons.borrow();
             (icons.source(), icons.of)
         };
         let of = (now.picture.revision, now.at, of);
-        let picture = Arc::clone(now.picture);
-        let (kind, field, at) = (thing.kind, self.field.clone(), now.at);
-        let own = now.view().name_id("type").and_then(|n| thing.state.get(n));
-        let own = own.map(|h| h.value);
+        let (picture, at) = (Arc::clone(now.picture), now.at);
+        // What it is for, among its like.
+        let like = thing.as_ref().map(|thing| {
+            let sort = now.view().name_id("type").and_then(|n| thing.state.get(n));
+            (thing.kind, sort.map(|h| h.value))
+        });
+        let asked = field.clone();
         self.all.want(now.jobs, &of, move || {
             // A face's parts have no size that tells them from any other picture.
-            let icons = source.as_deref().filter(|_| super::is_icon(&field));
+            let is_icon = super::is_icon(&asked);
+            let icons = source.as_deref().filter(|_| is_icon);
             let rest = icons.map_or(&[][..], Source::icons);
-            Arc::new(All::of(&picture, rest, (kind, own), &field, at))
+            let mut all = match like {
+                Some(like) => All::of(&picture, rest, like, &asked, at),
+                None => All::for_look(&picture, rest, at),
+            };
+            if is_icon {
+                all.own_first(picture.art().offers(Sort::Icon, Kind::RenderSurface));
+            }
+            Arc::new(all)
         });
         let typed = self.state.typed().to_owned();
         let key = (of, typed);
@@ -112,8 +153,15 @@ impl Choose {
                 .want(now.jobs, &key, move || Found::of(&all, &typed));
         }
         let view = now.view();
-        let v = value(&view, &thing.state, &self.field);
-        let is = super::whole(v);
+        let (is, title) = match (&gets, &thing) {
+            (Gets::Look(_, is), _) => (*is, "Icon".into()),
+            (_, Some(thing)) => {
+                let is = super::whole(value(&view, &thing.state, &field));
+                let words = &now.picture.words;
+                (is, words.field(&view, thing.kind, &field, now.at))
+            }
+            _ => return false,
+        };
         let nothing = Found::default();
         let found = self.found.get().unwrap_or(&nothing);
         let all = self.all.get().map_or(&[][..], |a| &a.ones);
@@ -122,35 +170,52 @@ impl Choose {
             .map(|(g, n)| Group::new(titles.map_or("", |t| t[g].as_str()), *n))
             .collect();
         let of = |i: usize| all.get(found.ones.get(i)?.0);
-        let parts = Parts::of(&view, &thing.state);
-        let title = now
-            .picture
-            .words
-            .field(&view, thing.kind, &self.field, now.at);
+        let parts = thing.as_ref().map(|t| Parts::of(&view, &t.state));
         let asks = format!("{title}: search by content name or icon ID");
+        let brings = super::is_icon(&field) && look::why_not(now).is_none();
         let sheet = Sheet::new(&groups)
             .asks(&asks)
             .empty("No icons found")
             .now((0..found.ones.len()).find(|i| of(*i).is_some_and(|o| o.id == is)))
-            .busy(!self.found.has(&key));
+            .busy(!self.found.has(&key))
+            .more(brings.then_some("Import Icon…"));
         let chosen = sheet.show(ctx, &mut self.state, |i| {
             let Some(one) = of(i) else {
                 return Pictured::default();
             };
+            let seen = match parts {
+                Some(parts) => with(parts, &field, one.id),
+                None => Looks::Picture(one.id),
+            };
             Pictured {
-                image: now
-                    .icon(with(parts, &self.field, one.id))
-                    .unwrap_or_default(),
+                image: now.icon(seen).unwrap_or_default(),
                 name: one.says(found.ones[i].1),
                 note: format!("0x{:08X}", one.id).into(),
             }
         });
-        if let Some(one) = chosen.and_then(of) {
-            let v = Some(toml::Value::Integer(one.id.into()));
-            if let Some(turn) = now.picture.turn(&thing, &self.field, v) {
-                let (item, fields) = (thing.own.clone(), vec![turn]);
-                now.act(What::Set { item, fields }, false);
+        if self.state.takes_more() {
+            let what = match &gets {
+                Gets::Thing(item, field) => IconFor::Thing(*item, field.clone()),
+                Gets::Look(of, _) => IconFor::Look(of.clone()),
+            };
+            now.wish(Wish::Open(Page::Icon(None, Some(what))));
+        }
+        match (chosen.and_then(of), &gets, &thing, own) {
+            (Some(one), Gets::Thing(..), Some(thing), _) => {
+                let v = Some(toml::Value::Integer(one.id.into()));
+                if let Some(turn) = now.picture.turn(thing, &field, v) {
+                    let (item, fields) = (thing.own.clone(), vec![turn]);
+                    now.act(What::Set { item, fields }, false);
+                }
             }
+            (Some(one), Gets::Look(of, _), _, Some(own)) => {
+                let names = Names::of(&view, of.place.pack);
+                let icon = names.called(Kind::RenderSurface.name(), one.id);
+                let text = Some(&*own.text);
+                let new = edit::set_icon(text, &own.name, &of.schemes, Some(&icon));
+                look::writes(now, own, new);
+            }
+            _ => {}
         }
         self.state.is_open()
     }
@@ -254,6 +319,22 @@ impl All {
             String::new(),
         ];
         Self { ones, groups }
+    }
+
+    /// The icons for the colors of a look, in the month at `at`: those that things there have, and
+    /// those of `rest` that none has.
+    fn for_look(picture: &Picture, rest: &[u32], at: usize) -> Self {
+        let Some(kind) = part::kind(&picture.view()) else {
+            return Self::default();
+        };
+        let mut out = Self::of(picture, rest, (kind, None), ICON, at);
+        for one in &mut out.ones {
+            one.group = one.group.max(1);
+        }
+        "Used by content".clone_into(&mut out.groups[1]);
+        out.ones
+            .sort_by_key(|o| (o.group, std::cmp::Reverse(o.users.len()), o.id));
+        out
     }
 
     /// Puts those of a person's own before all others, each by what they call it.

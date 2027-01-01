@@ -7,6 +7,7 @@
 //! after the table and the scheme, and go when it is dyed again or left as it was.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
 
@@ -40,6 +41,13 @@ pub enum Named {
     Symbol(String),
 }
 
+/// As a row says it.
+impl fmt::Display for Named {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", value(self).decorated("", ""))
+    }
+}
+
 /// What a row does to a part of a body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PartChange {
@@ -54,11 +62,15 @@ pub enum PartChange {
 pub struct Said {
     /// The table it is a copy of.
     pub like: Option<u32>,
+    /// The table whose color schemes it has, when it is a copy of none.
+    pub dyes: Option<u32>,
     /// Its schemes the pack changes: how each is dyed (`None` for one changed by hand), and
     /// whether it is taken out. One that only has another icon isn't among them.
     pub schemes: BTreeMap<u32, (Option<Dye>, bool)>,
-    /// The parts it changes, each a body named by its id and the part's number.
-    pub parts: BTreeSet<(u32, u32)>,
+    /// The icons it gives its schemes; id 0 for none of their own.
+    pub icons: BTreeMap<u32, Named>,
+    /// The parts it changes, each a body and the part's number.
+    pub parts: BTreeSet<(Named, u32)>,
 }
 
 fn parse(text: Option<&str>) -> Result<DocumentMut, String> {
@@ -79,6 +91,12 @@ fn value(n: &Named) -> Value {
         Named::Id(id) => hex(*id),
         Named::Symbol(s) => s.as_str().into(),
     }
+}
+
+/// The record that `i` names.
+fn name_in(i: &Item) -> Option<Named> {
+    let id = || u32::try_from(i.as_integer()?).ok().map(Named::Id);
+    i.as_str().map(|s| Named::Symbol(s.to_owned())).or_else(id)
 }
 
 fn list(values: impl IntoIterator<Item = Value>) -> Value {
@@ -105,6 +123,11 @@ fn numbered(want: u32) -> impl Fn(&Item) -> bool {
 }
 
 /// The row of the pack's table `name`.
+/// The body `want`, by its name or its number as the row says it.
+fn is_body(want: &Named) -> impl Fn(&Item) -> bool + '_ {
+    move |i| name_in(i).as_ref() == Some(want)
+}
+
 fn table<'a>(doc: &'a mut DocumentMut, name: &str) -> Result<&'a mut Table, String> {
     let all = rows(doc, CLOTHING)?;
     let at = position(all, "name", &named(name));
@@ -149,8 +172,8 @@ pub fn copy(text: Option<&str>, name: &str, like: u32) -> Result<Option<String>,
 pub fn start(
     text: Option<&str>,
     name: &str,
-    setup: u32,
-    parts: &[(u32, u32)],
+    setup: &Named,
+    parts: &[(u32, Named)],
 ) -> Result<Option<String>, String> {
     let mut doc = parse(text)?;
     let all = rows(&mut doc, CLOTHING)?;
@@ -162,10 +185,26 @@ pub fn start(
     all.push(t);
     let mut out = finish(&doc);
     for (part, model) in parts {
-        let own = PartChange::Wears(Named::Id(*model), Vec::new());
+        let own = PartChange::Wears(model.clone(), Vec::new());
         out = set_part(out.as_deref(), name, setup, *part, Some(&own))?;
     }
     Ok(out)
+}
+
+/// `text` with the color schemes of the table `from` for table `name`, which is a copy of none and
+/// has none yet.
+///
+/// # Errors
+/// No table of that name, one that has color schemes, or a file that isn't TOML.
+pub fn take_colors(text: Option<&str>, name: &str, from: u32) -> Result<Option<String>, String> {
+    let mut doc = parse(text)?;
+    let t = table(&mut doc, name)?;
+    let has = ["like", "replace", "dyes_like", "scheme"];
+    if has.iter().any(|key| t.contains_key(key)) {
+        return Err(format!("{name} has colors already"));
+    }
+    t.insert("dyes_like", Item::Value(hex(from)));
+    Ok(finish(&doc))
 }
 
 /// `text` without table `name`, nor what its schemes were dyed with.
@@ -327,8 +366,18 @@ pub fn dye(
     Ok(finish(&doc))
 }
 
-/// `text` with the colors of scheme `scheme` of table `name` as the table it is a copy of has them,
-/// or, `out`, with the scheme taken out. An icon said for one that table has too stays.
+/// What becomes of a scheme whose colors are to be left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Left {
+    /// It has those of the table it is a copy of, and keeps an icon it was given.
+    AsItWas,
+    /// It is taken out, though that table has it.
+    Out,
+    /// Nothing is said of it any more: that table has none of its number.
+    Gone,
+}
+
+/// `text` with nothing said of the colors of scheme `scheme` of table `name`, which is `left` so.
 ///
 /// # Errors
 /// No table of that name, or a file that isn't TOML.
@@ -336,20 +385,62 @@ pub fn leave_scheme(
     text: Option<&str>,
     name: &str,
     scheme: u32,
-    out: bool,
+    left: Left,
 ) -> Result<Option<String>, String> {
     let mut doc = parse(text)?;
     let mut was = undye(&mut doc, name, scheme)?;
-    let icon = was.remove("icon").filter(|_| !was.contains_key("like"));
-    if out || icon.is_some() {
+    let says = match left {
+        Left::AsItWas => was.remove("icon").map(|icon| ("icon", icon)),
+        Left::Out => Some(("remove", true.into())),
+        Left::Gone => None,
+    };
+    if let Some((key, is)) = says {
         let mut s = Table::new();
         s.insert("scheme", i64::from(scheme).into());
-        match icon.filter(|_| !out) {
-            Some(icon) => s.insert("icon", icon),
-            None => s.insert("remove", true.into()),
-        };
+        s.insert(key, is);
         rows(table(&mut doc, name)?, "scheme")?.push(s);
     }
+    Ok(finish(&doc))
+}
+
+/// `text` with the icon that items in the colors `all` have: the picture `icon`, for [`Named::Id`] 0
+/// the item's own, and for `None` what the table it is a copy of has. A scheme that is taken out
+/// gets none.
+///
+/// # Errors
+/// No table of that name, or a file that isn't TOML.
+pub fn set_icon(
+    text: Option<&str>,
+    name: &str,
+    all: &[u32],
+    icon: Option<&Named>,
+) -> Result<Option<String>, String> {
+    let mut doc = parse(text)?;
+    let t = table(&mut doc, name)?;
+    let schemes = rows(t, "scheme")?;
+    for n in all {
+        let at = position(schemes, "scheme", &numbered(*n));
+        let Some(icon) = icon else {
+            let Some(at) = at else { continue };
+            let row = schemes.get_mut(at).ok_or("no scheme")?;
+            row.remove("icon");
+            if row.iter().all(|(key, _)| key == "scheme") {
+                schemes.remove(at);
+            }
+            continue;
+        };
+        let at = at.unwrap_or_else(|| {
+            let mut row = Table::new();
+            row.insert("scheme", i64::from(*n).into());
+            schemes.push(row);
+            schemes.len() - 1
+        });
+        let row = schemes.get_mut(at).ok_or("no scheme")?;
+        if row.get("remove").and_then(Item::as_bool) != Some(true) {
+            row.insert("icon", Item::Value(value(icon)));
+        }
+    }
+    drop_empty(t, "scheme");
     Ok(finish(&doc))
 }
 
@@ -362,16 +453,16 @@ pub fn leave_scheme(
 pub fn set_part(
     text: Option<&str>,
     name: &str,
-    setup: u32,
+    setup: &Named,
     part: u32,
     change: Option<&PartChange>,
 ) -> Result<Option<String>, String> {
     let mut doc = parse(text)?;
     let t = table(&mut doc, name)?;
     let bodies = rows(t, "body")?;
-    let at = position(bodies, "setup", &numbered(setup)).unwrap_or_else(|| {
+    let at = position(bodies, "setup", &is_body(setup)).unwrap_or_else(|| {
         let mut b = Table::new();
-        b.insert("setup", Item::Value(hex(setup)));
+        b.insert("setup", Item::Value(value(setup)));
         bodies.push(b);
         bodies.len() - 1
     });
@@ -460,11 +551,11 @@ pub fn starts_as(text: Option<&str>, name: &str, scheme: u32) -> Option<u32> {
 /// What the file says table `name` does to part `part` of body `setup`; `None` when it leaves it as
 /// the table it is a copy of has it.
 #[must_use]
-pub fn part(text: Option<&str>, name: &str, setup: u32, part: u32) -> Option<PartChange> {
+pub fn part(text: Option<&str>, name: &str, setup: &Named, part: u32) -> Option<PartChange> {
     let mut doc = parse(text).ok()?;
     let all = table(&mut doc, name).ok()?;
     let all = all.get("body")?.as_array_of_tables()?;
-    let body = all.get(position(all, "setup", &numbered(setup))?)?;
+    let body = all.get(position(all, "setup", &is_body(setup))?)?;
     let mut all = body.get("parts")?.as_array()?.iter();
     let is = |p: &&InlineTable| p.get("part").and_then(Value::as_integer) == Some(part.into());
     let own = all.by_ref().filter_map(Value::as_inline_table).find(is)?;
@@ -511,6 +602,7 @@ pub fn said(text: Option<&str>, name: &str) -> Option<Said> {
     let id = |i: &Item| u32::try_from(i.as_integer()?).ok();
     let mut out = Said {
         like: t.get("like").and_then(id),
+        dyes: t.get("dyes_like").and_then(id),
         ..Said::default()
     };
     let rows = |kind: &str| t.get(kind).and_then(Item::as_array_of_tables);
@@ -518,6 +610,9 @@ pub fn said(text: Option<&str>, name: &str) -> Option<Said> {
         let Some(n) = s.get("scheme").and_then(id) else {
             continue;
         };
+        if let Some(icon) = s.get("icon").and_then(name_in) {
+            out.icons.insert(n, icon);
+        }
         if s.iter().all(|(key, _)| matches!(key, "scheme" | "icon")) {
             continue;
         }
@@ -530,7 +625,7 @@ pub fn said(text: Option<&str>, name: &str) -> Option<Said> {
         out.schemes.insert(n, (dye, gone));
     }
     for b in rows("body").into_iter().flatten() {
-        let Some(setup) = b.get("setup").and_then(id) else {
+        let Some(setup) = b.get("setup").and_then(name_in) else {
             continue;
         };
         let parts = b.get("parts").and_then(Item::as_array);
@@ -539,7 +634,7 @@ pub fn said(text: Option<&str>, name: &str) -> Option<Said> {
                 .as_inline_table()
                 .and_then(|p| p.get("part")?.as_integer());
             if let Some(n) = part.and_then(|n| u32::try_from(n).ok()) {
-                out.parts.insert((setup, n));
+                out.parts.insert((setup.clone(), n));
             }
         }
     }
@@ -553,16 +648,19 @@ mod tests {
 
     #[test]
     fn a_table_that_is_a_copy_of_none_says_what_every_part_has() {
-        let parts = [(0, 0x0100_0010), (1, 0x0100_0011)];
-        let text = start(None, "drudge", 0x0200_0007, &parts).unwrap();
+        let parts = [(0, Named::Id(0x0100_0010)), (1, Named::Id(0x0100_0011))];
+        let text = start(None, "drudge", &Named::Id(0x0200_0007), &parts).unwrap();
         let text = text.as_deref();
         let said = said(text, "drudge").unwrap();
         assert_eq!(said.like, None);
-        assert!(said.parts.iter().eq(&[(0x0200_0007, 0), (0x0200_0007, 1)]));
-        let first = part(text, "drudge", 0x0200_0007, 1);
+        assert!(said
+            .parts
+            .iter()
+            .eq(&[(Named::Id(0x0200_0007), 0), (Named::Id(0x0200_0007), 1)]));
+        let first = part(text, "drudge", &Named::Id(0x0200_0007), 1);
         let own = PartChange::Wears(Named::Id(0x0100_0011), Vec::new());
         assert_eq!(first, Some(own));
-        assert!(start(text, "drudge", 0x0200_0007, &parts).is_err());
+        assert!(start(text, "drudge", &Named::Id(0x0200_0007), &parts).is_err());
     }
 
     const HAND: &str = "# The guard's things.\n\n[[palette-set]]\nname = \"mail-1-mine\" # by hand\nlike = 0x0F000001\n\n[[clothing]]\nname = \"other\"\nlike = 0x10000009\n";
@@ -611,6 +709,26 @@ mod tests {
 
     /// Dyed again, the rows are written again and no more; left as it was, they go.
     #[test]
+    fn a_table_that_is_a_copy_of_none_takes_the_colors_of_another_once() {
+        let own = start(
+            None,
+            "crate",
+            &Named::Id(0x0200_0001),
+            &[(0, Named::Id(0x0100_0001))],
+        )
+        .expect("a table");
+        let text = take_colors(own.as_deref(), "crate", 0x1000_0055).expect("its colors");
+        let text = text.expect("rows");
+        assert!(text.contains("dyes_like = 0x10000055"), "{text}");
+        let of = said(Some(&text), "crate").expect("it is there");
+        assert_eq!((of.like, of.dyes), (None, Some(0x1000_0055)));
+        assert_eq!(of.parts, BTreeSet::from([(Named::Id(0x0200_0001), 0)]));
+        assert!(take_colors(Some(&text), "crate", 0x1000_0055).is_err());
+        let copy = copy(None, "mail", 0x1000_0001).expect("a copy");
+        assert!(take_colors(copy.as_deref(), "mail", 0x1000_0055).is_err());
+    }
+
+    #[test]
     fn a_dyed_scheme_is_a_palette_set_for_each_of_its_own_and_goes_whole() {
         let start = copy(Some(HAND), "mail", 0x1000_0010).unwrap();
         let one = dye(start.as_deref(), "mail", 1, &from(), blue()).unwrap();
@@ -634,7 +752,10 @@ mod tests {
         let again = dye(one.as_deref(), "mail", 1, &from(), blue()).unwrap();
         let again = again.unwrap();
         assert_eq!(again.matches("[[palette-set]]").count(), 3, "{again}");
-        assert_eq!(leave_scheme(Some(&again), "mail", 1, false).unwrap(), start);
+        assert_eq!(
+            leave_scheme(Some(&again), "mail", 1, Left::AsItWas).unwrap(),
+            start
+        );
         assert_eq!(delete(Some(&again), "mail").unwrap().as_deref(), Some(HAND));
     }
 
@@ -648,14 +769,39 @@ mod tests {
         assert!(text.contains("icon = \"mail-icon\""), "{text}");
         let again = dye(dyed.as_deref(), "mail", 4, &from(), blue()).unwrap();
         assert_eq!(again, dyed);
-        let reset = leave_scheme(dyed.as_deref(), "mail", 4, false).unwrap();
+        let reset = leave_scheme(dyed.as_deref(), "mail", 4, Left::AsItWas).unwrap();
         assert_eq!(reset.as_deref(), Some(row));
-        let out = leave_scheme(dyed.as_deref(), "mail", 4, true).unwrap();
+        let out = leave_scheme(dyed.as_deref(), "mail", 4, Left::Out).unwrap();
         assert!(!out.unwrap().contains("icon"));
+        // One that was made from another scheme keeps it too.
+        let other = row.replace("icon =", "like = 1\nicon =");
+        let reset = leave_scheme(Some(&other), "mail", 4, Left::AsItWas).unwrap();
+        assert_eq!(reset.as_deref(), Some(row));
         // One that the other table hasn't goes whole.
-        let added = row.replace("icon =", "like = 1\nicon =");
-        let gone = leave_scheme(Some(&added), "mail", 4, false).unwrap();
+        let gone = leave_scheme(Some(&other), "mail", 4, Left::Gone).unwrap();
         assert!(!gone.unwrap().contains("scheme"));
+    }
+
+    #[test]
+    fn colors_get_an_icon_of_their_own_or_none_and_what_else_is_said_of_them_stays() {
+        let start = copy(Some(HAND), "mail", 0x1000_0010).unwrap();
+        let dyed = dye(start.as_deref(), "mail", 1, &from(), blue()).unwrap();
+        let dyed = leave_scheme(dyed.as_deref(), "mail", 3, Left::Out).unwrap();
+        let crest = Named::Symbol("crest".to_owned());
+        let one = set_icon(dyed.as_deref(), "mail", &[1, 2, 3], Some(&crest)).unwrap();
+        let of = said(one.as_deref(), "mail").unwrap();
+        assert_eq!(of.icons, [(1, crest.clone()), (2, crest)].into());
+        // Color 2 is changed in nothing but that, and 3 is still taken out.
+        let all = [(1, (Some(blue()), false)), (3, (None, true))];
+        assert_eq!(of.schemes, all.into());
+        let none = set_icon(one.as_deref(), "mail", &[2], Some(&Named::Id(0))).unwrap();
+        let of = said(none.as_deref(), "mail").unwrap();
+        assert_eq!(of.icons.get(&2), Some(&Named::Id(0)));
+        let back = set_icon(none.as_deref(), "mail", &[1, 2, 3], None).unwrap();
+        assert_eq!(back, dyed);
+        let bare = set_icon(start.as_deref(), "mail", &[7], Some(&Named::Id(5))).unwrap();
+        let bare = set_icon(bare.as_deref(), "mail", &[7, 8], None).unwrap();
+        assert_eq!(bare, start);
     }
 
     /// Scheme 1 of `mail` and scheme 2 of `mail-1` are named alike up to a number.
@@ -665,7 +811,7 @@ mod tests {
         let t = copy(t.as_deref(), "mail-1", 0x1000_0010).unwrap();
         let t = dye(t.as_deref(), "mail-1", 2, &from(), blue()).unwrap();
         let t = dye(t.as_deref(), "mail", 1, &from(), blue()).unwrap();
-        let left = leave_scheme(t.as_deref(), "mail", 1, false).unwrap();
+        let left = leave_scheme(t.as_deref(), "mail", 1, Left::AsItWas).unwrap();
         let own = said(left.as_deref(), "mail-1").unwrap();
         assert_eq!(own.schemes, [(2, (Some(blue()), false))].into());
         let left = left.unwrap();
@@ -676,7 +822,7 @@ mod tests {
     fn a_scheme_taken_out_says_so_and_nothing_else() {
         let t = copy(None, "mail", 0x1000_0010).unwrap();
         let dyed = dye(t.as_deref(), "mail", 1, &from(), blue()).unwrap();
-        let out = leave_scheme(dyed.as_deref(), "mail", 1, true).unwrap();
+        let out = leave_scheme(dyed.as_deref(), "mail", 1, Left::Out).unwrap();
         assert!(!out.as_deref().unwrap().contains("palette"), "{out:?}");
         let own = said(out.as_deref(), "mail").unwrap();
         assert_eq!(own.schemes, [(1, (None, true))].into());
@@ -684,14 +830,14 @@ mod tests {
 
     #[test]
     fn a_parts_row_is_changed_in_place_and_a_body_with_none_left_goes() {
-        let body = 0x0200_0001;
+        let body = Named::Id(0x0200_0001);
         let start = copy(None, "mail", 0x1000_0010).unwrap();
         let wears = PartChange::Wears(
             Named::Id(0x0100_0ABC),
             vec![(Named::Id(0x0500_0001), Named::Symbol("stripes".into()))],
         );
-        let one = set_part(start.as_deref(), "mail", body, 9, Some(&wears)).unwrap();
-        let two = set_part(one.as_deref(), "mail", body, 0, Some(&PartChange::Bare)).unwrap();
+        let one = set_part(start.as_deref(), "mail", &body, 9, Some(&wears)).unwrap();
+        let two = set_part(one.as_deref(), "mail", &body, 0, Some(&PartChange::Bare)).unwrap();
         let text = two.clone().unwrap();
         assert!(
             text.contains(
@@ -700,14 +846,14 @@ mod tests {
             "{text}"
         );
         let own = said(two.as_deref(), "mail").unwrap();
-        assert_eq!(own.parts, [(body, 9), (body, 0)].into());
-        let is = |n| part(two.as_deref(), "mail", body, n);
+        assert_eq!(own.parts, [(body.clone(), 9), (body.clone(), 0)].into());
+        let is = |n| part(two.as_deref(), "mail", &body, n);
         let all = [is(9), is(0), is(1)];
         assert_eq!(all, [Some(wears), Some(PartChange::Bare), None]);
-        let back = set_part(two.as_deref(), "mail", body, 0, None).unwrap();
+        let back = set_part(two.as_deref(), "mail", &body, 0, None).unwrap();
         assert_eq!(said(back.as_deref(), "mail").unwrap().parts.len(), 1);
         assert_eq!(
-            set_part(back.as_deref(), "mail", body, 9, None).unwrap(),
+            set_part(back.as_deref(), "mail", &body, 9, None).unwrap(),
             start
         );
     }

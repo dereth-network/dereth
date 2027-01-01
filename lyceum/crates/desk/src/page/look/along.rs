@@ -8,7 +8,7 @@ use dereth_assets::motion::ObjectEffect;
 use lyceum_foundry::clothing_edit as edit;
 use lyceum_looks::start;
 
-use super::{part, put_by, Facts, Key, Looking, GROUND};
+use super::{part, put_by, Facts, Key, Looking, BODY, GROUND};
 use crate::art::{Names, Own};
 use crate::panel::Now;
 use crate::shape::Given;
@@ -38,7 +38,8 @@ impl Worn<'_> {
     /// What it puts on part `part` of the body `setup`; nothing where that is bare, or what is there
     /// isn't in the game's files.
     pub fn puts(self, given: &Given, setup: u32, part: u32) -> Option<ObjectEffect> {
-        match edit::part(Some(self.text), self.name, setup, part) {
+        let body = self.names.called(BODY, setup);
+        match edit::part(Some(self.text), self.name, &body, part) {
             Some(change) => put_by(self.names, part, &change),
             None => self.stock(given, setup, part),
         }

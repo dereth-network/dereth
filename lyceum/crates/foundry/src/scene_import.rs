@@ -12,6 +12,7 @@ use dereth_artwork::model_import::{worn, Collision};
 use dereth_gltf::{DiskResources, Resources, MOST_BYTES, MOST_CORNERS};
 use serde_json::{json, Value};
 
+use crate::clothing_edit::Named;
 use crate::picture_import::Picture;
 
 mod lies;
@@ -123,7 +124,7 @@ impl Model {
         &self,
         (name, title, path, dye): (&str, &str, &str, Option<&str>),
         collision: Collision,
-        body: Option<(u32, &BTreeMap<String, u32>)>,
+        body: Option<(&Named, &BTreeMap<String, u32>)>,
     ) -> String {
         let said = |text: &str| toml_edit::Value::from(text).to_string();
         let collision = match collision {
@@ -142,7 +143,7 @@ impl Model {
             let _ = writeln!(out, "dye = {}", said(dye));
         }
         if let Some((setup, parts)) = body {
-            let _ = writeln!(out, "body = 0x{setup:08X}");
+            let _ = writeln!(out, "body = {setup}");
             // What a mesh says by its name needs no more words.
             let parts = parts.iter().filter(|(n, p)| worn::part_of(n) != Some(**p));
             let parts: Vec<String> = parts.map(|(n, p)| format!("{} = {p}", said(n))).collect();
@@ -806,7 +807,11 @@ mod tests {
         };
         let names = ("plate", "My \"Plate\"", "art/plate.glb", None);
         let parts = BTreeMap::from([("part_09".to_owned(), 9), ("Left Boot".to_owned(), 3)]);
-        let row = model.row(names, Collision::None, Some((0x0200_0001, &parts)));
+        let row = model.row(
+            names,
+            Collision::None,
+            Some((&Named::Id(0x0200_0001), &parts)),
+        );
         assert_eq!(
             row.parse::<toml::Table>().unwrap(),
             "[[model]]\nname = 'plate'\ntitle = 'My \"Plate\"'\nfile = 'art/plate.glb'\n\

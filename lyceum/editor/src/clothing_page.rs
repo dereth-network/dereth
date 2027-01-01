@@ -20,7 +20,7 @@ use dereth_client_contract::overlay::PreviewSpace;
 use dereth_primitives::DataId;
 use dereth_rules::appearance::{self as rules, LookFiles};
 use lyceum_foundry::clothing::recolored;
-use lyceum_foundry::clothing_edit::{self as edit, Dye, Named, PartChange, Said, Undyed};
+use lyceum_foundry::clothing_edit::{self as edit, Dye, Left, Named, PartChange, Said, Undyed};
 use lyceum_foundry::content::PropertyKind;
 use lyceum_foundry::edit::{Op, Weenie};
 use lyceum_foundry::source::{NewRecord, Target};
@@ -82,7 +82,7 @@ enum Change {
     Delete,
     Dye(u32, Undyed, Dye),
     /// A scheme as the look it is a copy of has it, or taken out.
-    Leave(u32, bool),
+    Leave(u32, Left),
     Part(u32, u32, Option<PartChange>),
 }
 
@@ -603,7 +603,7 @@ impl EditorApp {
                 if let Some(from) = from.clone() {
                     if dye != written.unwrap_or(plain) {
                         *change = Some(if dye == plain && from.like == n {
-                            Change::Leave(n, false)
+                            Change::Leave(n, Left::AsItWas)
                         } else {
                             Change::Dye(n, from, dye)
                         });
@@ -618,13 +618,16 @@ impl EditorApp {
                 let r = ui.button(t.get("clothing.as_it_was"));
                 self.drew("scheme as it was", r.rect);
                 if r.clicked() {
-                    *change = Some(Change::Leave(n, false));
+                    *change = Some(Change::Leave(n, Left::AsItWas));
                 }
             }
             let r = ui.button(t.get("tables.take_out"));
             self.drew("scheme out", r.rect);
             if r.clicked() {
-                *change = Some(Change::Leave(n, brought));
+                *change = Some(Change::Leave(
+                    n,
+                    if brought { Left::Out } else { Left::Gone },
+                ));
             }
         });
         let Some(from) = from else { return };
@@ -722,7 +725,8 @@ impl EditorApp {
                     let r = ui.small_button(t.get("clothing.put_back"));
                     self.drew(&format!("put back {k}"), r.rect);
                     if r.clicked() {
-                        if let Err(why) = self.clothing_change(own, Change::Leave(k, false)) {
+                        if let Err(why) = self.clothing_change(own, Change::Leave(k, Left::AsItWas))
+                        {
                             self.panels.message = why;
                         }
                     }
@@ -749,7 +753,7 @@ impl EditorApp {
         parts.extend(
             said.parts
                 .iter()
-                .filter(|(b, _)| *b == body)
+                .filter(|(b, _)| *b == Named::Id(body))
                 .map(|(_, p)| p),
         );
         let now = self.tables.clothing.part;
@@ -766,7 +770,7 @@ impl EditorApp {
                 if e.is_none() {
                     ui.weak(t.get("clothing.bare"));
                 }
-                if said.parts.contains(&(body, *n)) {
+                if said.parts.contains(&(Named::Id(body), *n)) {
                     ui.weak(t.get("clothing.changed"));
                 }
             });
@@ -792,7 +796,7 @@ impl EditorApp {
                             *change = Some(Change::Part(body, *n, bare));
                         }
                     }
-                    if said.parts.contains(&(body, *n)) {
+                    if said.parts.contains(&(Named::Id(body), *n)) {
                         let r = ui.button(t.get("clothing.as_it_was"));
                         self.drew("part as it was", r.rect);
                         if r.clicked() {
@@ -1023,8 +1027,10 @@ impl EditorApp {
         let now = match &change {
             Change::Delete => edit::delete(text, name)?,
             Change::Dye(n, from, dye) => edit::dye(text, name, *n, from, *dye)?,
-            Change::Leave(n, out) => edit::leave_scheme(text, name, *n, *out)?,
-            Change::Part(body, n, c) => edit::set_part(text, name, *body, *n, c.as_ref())?,
+            Change::Leave(n, left) => edit::leave_scheme(text, name, *n, *left)?,
+            Change::Part(body, n, c) => {
+                edit::set_part(text, name, &Named::Id(*body), *n, c.as_ref())?
+            }
         };
         if now != was {
             let file = own.file.clone();

@@ -18,7 +18,7 @@ use lyceum_annals::meaning::Enum;
 use lyceum_annals::tell::count;
 use lyceum_annals::{Act, ItemId, Read, Turn, What};
 use lyceum_foundry::clothing::recolored;
-use lyceum_foundry::clothing_edit::{self as edit, Dye, Named, PartChange, Undyed};
+use lyceum_foundry::clothing_edit::{self as edit, Dye, Left, Named, PartChange, Undyed};
 use lyceum_looks::scheme_colors;
 use lyceum_looks::start::{self, Colors};
 use lyceum_widgets::field::{Field, FormState};
@@ -42,10 +42,13 @@ use crate::shape::{worn, Given, CLOTHING, COLOR, MODEL, SHADE};
 use crate::thing::{value, Thing};
 
 mod along;
+mod colors;
+mod icon;
 pub(crate) mod part;
 
 pub(super) use along::not_on;
 use along::{Along, Goes, Worn};
+pub use colors::Takes;
 
 /// How wide the colors are, and how wide the picture at least and at most.
 const COLORS: f32 = 250.0;
@@ -67,9 +70,11 @@ const NAMES: f32 = 90.0;
 const UNDER: &str = "did.PaletteBase";
 /// The field with how large a thing is drawn.
 const SCALE: &str = "float.DefaultScale";
-/// What the lockfile calls the models parts are of, and the textures on them.
+/// What the lockfile calls the models parts are of, bodies, the textures on them, and icons.
 const MESH: &str = "gfxobj";
+pub(super) const BODY: &str = "setup";
 const TEXTURE: &str = "surface-texture";
+const ICON: &str = "render-surface";
 /// How many lines there is room for, of the textures of a part.
 const TEXTURES: usize = 4;
 /// How a scheme looks that nobody dyed.
@@ -111,6 +116,8 @@ pub(crate) struct Looking {
     every: bool,
     /// Whether a texture is laid on every part that has the same.
     same: bool,
+    /// Whether another icon is for every color.
+    icons: bool,
 }
 
 /// Where a person is on the page: what is chosen on it, and how the look is shown.
@@ -125,6 +132,8 @@ pub(crate) struct Stand {
     texture: usize,
     every: bool,
     same: bool,
+    #[serde(default)]
+    icons: bool,
 }
 
 /// What the facts are of: the files, what the look says, on which body, whether that was asked for,
@@ -141,6 +150,10 @@ struct Facts {
     parts: Vec<Part>,
     /// The parts of that body it puts nothing on.
     free: Vec<(u32, String)>,
+    /// The look of the game's it has its colors from, when it is a copy of none.
+    dyes: Option<u32>,
+    /// The one it can have them from, when it has no colors.
+    takes: Option<u32>,
     /// The look of the game's it is a copy of, and the bodies and parts that one has something on.
     like: Option<u32>,
     brought: BTreeSet<(u32, u32)>,
@@ -160,6 +173,9 @@ struct Scheme {
     out: bool,
     /// The look it is a copy of has one of this number.
     brought: bool,
+    /// The icon of what has these colors, 0 when that has its own; and whether this look says so.
+    icon: u32,
+    icon_said: bool,
 }
 
 /// A texture of a part of a look, in whose place another is to be laid.
@@ -180,8 +196,11 @@ pub struct Lay {
     pub others: Vec<(u32, u32)>,
     /// Those that are to get it and can't, by what a person calls them.
     pub but: Vec<String>,
-    /// The colors it is seen in.
+    /// The colors it is seen in, and those the look gets with the first thing that is dyed.
     pub colors: Colors,
+    pub takes: Option<Takes>,
+    /// Dyes can color what is laid there.
+    pub dyed: bool,
 }
 
 /// What it puts on a part of the body.
@@ -193,6 +212,8 @@ struct Part {
     /// Nothing, when it is taken out; or something that isn't in the game's files.
     put: Option<ObjectEffect>,
     bare: bool,
+    /// Color schemes change its model.
+    dyed: bool,
     /// The textures of its model, each with the one that is laid in its place, and whether that is
     /// another than the game lays there.
     textures: Vec<(u32, u32, bool)>,
@@ -246,17 +267,35 @@ impl Facts {
         shade: f64,
     ) -> Self {
         let said = edit::said(Some(text), name).unwrap_or_default();
+        // The parts it says something of, each with the number of its body.
+        let says: BTreeSet<(u32, u32)> = said
+            .parts
+            .iter()
+            .filter_map(|(body, n)| Some((names.id(BODY, body)?, *n)))
+            .collect();
         given.wardrobe.read(|files| {
             use dereth_rules::appearance::LookFiles as _;
             let like = said.like;
             let table = like.and_then(|id| files.clothing(id));
-            let has = table.as_ref().map(|t| &t.palette_templates);
+            let colored = like.or(said.dyes);
+            let has = colored.and_then(|id| files.clothing(id)).map(|t| {
+                let mut has = t.palette_templates.clone();
+                if like.is_none() {
+                    // It has neither that one's icons nor what that calls its own colors.
+                    has.remove(&0);
+                    has.values_mut().for_each(|s| s.icon = DataId(0));
+                }
+                has
+            });
+            let has = has.as_ref();
             let mut numbers: BTreeSet<u32> = said.schemes.keys().copied().collect();
             numbers.extend(has.into_iter().flat_map(|t| t.keys().copied()));
             let scheme = |number: u32| {
                 let written = said.schemes.get(&number);
                 let starts = edit::starts_as(Some(text), name, number).unwrap_or(number);
-                let of = like.zip(Some(starts));
+                let of = colored.zip(Some(starts));
+                let icon = said.icons.get(&number);
+                let own = has.and_then(|t| t.get(&starts)).map_or(0, |t| t.icon.0);
                 Scheme {
                     number,
                     from: of.and_then(|(t, s)| start::undyed(files, t, s)),
@@ -265,9 +304,11 @@ impl Facts {
                     changed: written.is_some(),
                     out: written.is_some_and(|w| w.1),
                     brought: has.is_some_and(|t| t.contains_key(&number)),
+                    icon: icon.map_or(Some(own), |i| names.id(ICON, i)).unwrap_or(0),
+                    icon_said: icon.is_some(),
                 }
             };
-            let schemes = numbers.into_iter().map(scheme).collect();
+            let schemes: Vec<Scheme> = numbers.into_iter().map(scheme).collect();
             // One that is a copy of none changes what the model of each body has by itself.
             let plain = |s: u32| -> Vec<ObjectEffect> {
                 let all = (0..).zip(files.setup_parts(s));
@@ -281,7 +322,7 @@ impl Facts {
             let made: BTreeMap<DataId, Vec<ObjectEffect>> = match like {
                 Some(_) => BTreeMap::new(),
                 None => {
-                    let all: BTreeSet<u32> = said.parts.iter().map(|p| p.0).collect();
+                    let all: BTreeSet<u32> = says.iter().map(|p| p.0).collect();
                     all.into_iter().map(|s| (DataId(s), plain(s))).collect()
                 }
             };
@@ -291,7 +332,7 @@ impl Facts {
             };
             let all = bases.into_iter().flat_map(|b| b.keys().map(|s| s.0));
             // And those it has something on that the look it is a copy of doesn't dress.
-            let more = said.parts.iter().map(|p| p.0);
+            let more = says.iter().map(|p| p.0);
             let all: BTreeSet<u32> = all.chain(more).collect();
             let all: Vec<u32> = all.into_iter().collect();
             // What people wear lies there by itself as well, when it is dropped.
@@ -325,11 +366,11 @@ impl Facts {
                 for e in bases.into_iter().flat_map(|b| b.1) {
                     parts.insert(e.part_num, Some(e));
                 }
-                for (_, n) in said.parts.iter().filter(|(b, _)| *b == s) {
+                for (_, n) in says.iter().filter(|(b, _)| *b == s) {
                     parts.entry(*n).or_default();
                 }
                 let part = |(number, base): (u32, Option<&ObjectEffect>)| {
-                    let change = edit::part(Some(text), name, s, number);
+                    let change = edit::part(Some(text), name, &names.called(BODY, s), number);
                     let put = match &change {
                         Some(change) => put_by(names, number, change),
                         None => base.cloned(),
@@ -344,8 +385,11 @@ impl Facts {
                         });
                         all.collect()
                     });
+                    let store = given.wardrobe.store();
+                    let model = put.as_ref().map(|e| e.object_id.0);
                     Part {
                         number,
+                        dyed: model.is_some_and(|id| start::is_dyed(store, id)),
                         name: part_name(start::part(files, s, number), number),
                         changed: match like {
                             Some(_) => change.is_some(),
@@ -362,10 +406,15 @@ impl Facts {
             let had: BTreeSet<u32> = parts.iter().map(|p| p.number).collect();
             let free = setup.map_or_else(Vec::new, |s| part::free(files, s, &had));
             let free = free.into_iter().map(|(n, name)| (n, part_name(name, n)));
+            let worn: Vec<(u32, u32)> = says.iter().copied().collect();
+            let has_none = colored.is_none() && schemes.is_empty();
+            let takes = has_none.then(|| start::colors_for(files, &worn)).flatten();
             let brought = bases.into_iter().flatten();
             let brought = brought.flat_map(|(s, all)| all.iter().map(|e| (s.0, e.part_num)));
             Self {
                 schemes,
+                dyes: said.dyes,
+                takes,
                 free: free.collect(),
                 brought: brought.collect(),
                 like,
@@ -461,6 +510,7 @@ impl Looking {
             part: None,
             every: true,
             same: false,
+            icons: false,
         }
     }
 
@@ -476,6 +526,7 @@ impl Looking {
             texture: self.texture,
             every: self.every,
             same: self.same,
+            icons: self.icons,
         })
     }
 
@@ -485,7 +536,7 @@ impl Looking {
         (self.setup, self.asked) = (at.setup, at.asked);
         (self.under, self.scheme, self.shade) = (at.under, at.scheme, at.shade);
         (self.part, self.texture) = (at.part, at.texture);
-        (self.every, self.same) = (at.every, at.same);
+        (self.every, self.same, self.icons) = (at.every, at.same, at.icons);
     }
 
     pub fn title(&self, now: &Now<'_>) -> String {
@@ -858,6 +909,10 @@ impl Looking {
         if !self.same {
             parts.clear();
         }
+        let gets = |o: &&Part| o.number == p.number || parts.contains(&o.number);
+        let dyed = facts.parts.iter().filter(gets).all(|o| o.dyed);
+        let own = now.picture.art().named(&spot.place, &spot.name);
+        let takes = own.and_then(|own| self.takes_of(now, own, facts));
         let lay = || {
             let art = now.picture.art();
             let look = art.named(&spot.place, &spot.name);
@@ -877,6 +932,8 @@ impl Looking {
                 others: along.others.clone(),
                 but: along.but.clone(),
                 colors: spot.colors,
+                takes: takes.clone(),
+                dyed,
             }
         };
         links(ui, |ui| {
@@ -932,7 +989,7 @@ impl Looking {
         if self.scheme.and_then(|n| facts.scheme(n)).is_none() {
             self.scheme = facts.schemes.iter().find(|s| !s.out).map(|s| s.number);
         }
-        let below = 5.0 * (ROW + 6.0);
+        let below = 8.0 * (ROW + 6.0) + icon::SIDE;
         let high = (ui.available_height() - below).max(4.0 * ROW);
         ScrollArea::vertical()
             .id_salt("look colors")
@@ -953,14 +1010,14 @@ impl Looking {
                 }
             });
         if facts.schemes.is_empty() {
-            note(ui, "This look has no colors to choose from.");
-            return;
+            return self.no_colors(ui, now, own, facts);
         }
         let Some(s) = self.scheme.and_then(|n| facts.scheme(n)).cloned() else {
             return;
         };
         ui.add_space(8.0);
         self.dye(ui, now, own, &s);
+        self.icon(ui, now, (own, facts), (&s, &word(s.number)));
         self.adds(ui, now, own, facts, &s);
     }
 
@@ -1007,7 +1064,7 @@ impl Looking {
                 let plain = dye == PLAIN && from.like == s.number;
                 let text = Some(&*own.text);
                 let new = match plain {
-                    true => edit::leave_scheme(text, &own.name, s.number, false),
+                    true => edit::leave_scheme(text, &own.name, s.number, Left::AsItWas),
                     false => edit::dye(text, &own.name, s.number, from, dye),
                 };
                 writes(now, own, new);
@@ -1016,18 +1073,22 @@ impl Looking {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             ui.add_space(LINE);
-            let leave = |out: bool| {
+            let leave = |left: Left| {
                 let text = Some(&*own.text);
-                writes(now, own, edit::leave_scheme(text, &own.name, s.number, out));
+                writes(
+                    now,
+                    own,
+                    edit::leave_scheme(text, &own.name, s.number, left),
+                );
             };
             if now.is_busy() {
                 return;
             }
             if s.changed && s.brought && draw::link(ui, "Reset Color").clicked() {
-                leave(false);
+                leave(Left::AsItWas);
             }
             if !s.out && draw::link(ui, "Remove Color").clicked() {
-                leave(s.brought);
+                leave(if s.brought { Left::Out } else { Left::Gone });
             }
         });
     }
@@ -1076,7 +1137,7 @@ impl Looking {
         let setup = facts.setup.unwrap_or(0);
         let colors = Colors {
             setup,
-            table: facts.like,
+            table: facts.like.or(facts.dyes),
             scheme: self.scheme,
             shade: self.shade,
             under: self.under,
@@ -1131,10 +1192,11 @@ impl Looking {
             let all = || std::iter::once(setup).chain(others.iter().copied());
             let changes = |to: &dyn Fn(u32) -> Option<PartChange>| {
                 let all: Vec<_> = all().map(|s| (s, to(s))).collect();
+                let names = Names::of(&now.view(), own.place.pack);
                 writes(
                     now,
                     own,
-                    part::changed(&own.text, &own.name, p.number, &all),
+                    part::changed(&names, (&own.text, &own.name), p.number, &all),
                 );
             };
             links(ui, |ui| {
@@ -1150,8 +1212,12 @@ impl Looking {
                         others: others.clone(),
                         colors,
                         lies: self.lies(now, own, facts, given),
+                        takes: self.takes_of(now, own, facts),
                     };
-                    now.wish(Wish::Open(Page::Model(None, Some(For::Look(wear)))));
+                    now.wish(Wish::Open(Page::Model(
+                        None,
+                        Some(For::Look(Box::new(wear))),
+                    )));
                 }
                 // A part of the model itself is there as long as the model is.
                 let own = facts.like.is_none() && facts.brought.contains(&(setup, p.number));
@@ -1321,11 +1387,14 @@ pub(crate) fn laid(now: &Now<'_>, lay: &Lay, new: &Named) -> Result<String, Stri
             };
             if part::textures(&given, &put).iter().any(|t| t.0 == old) {
                 let wears = part::wears(&names, &put);
-                all.push((setup, Some(part::relaid(wears, old, new))));
+                all.push((
+                    setup,
+                    Some(part::relaid(wears, &names.called(TEXTURE, old), new)),
+                ));
             }
         }
         any |= !all.is_empty();
-        let new = part::changed(&text, &own.name, part, &all)?;
+        let new = part::changed(&names, (&text, &own.name), part, &all)?;
         text = new.ok_or("nothing would be left of it")?;
     }
     match any {
@@ -1335,7 +1404,7 @@ pub(crate) fn laid(now: &Now<'_>, lay: &Lay, new: &Named) -> Result<String, Stri
 }
 
 /// Has the file of `own` say `new`; whether there was something to say.
-fn writes(now: &Now<'_>, own: &Own, new: Result<Option<String>, String>) -> bool {
+pub(crate) fn writes(now: &Now<'_>, own: &Own, new: Result<Option<String>, String>) -> bool {
     match new {
         Ok(new) if new.as_deref() == Some(&*own.text) => false,
         Ok(new) => {
@@ -1374,8 +1443,11 @@ fn copy(now: &Now<'_>, called: &str, from: From<'_>, who: &[ItemId]) -> Result<A
     let text = match from {
         From::Table(table) => edit::copy(None, &new.name, table)?,
         From::Body(setup, parts) => {
-            let parts: Vec<(u32, u32)> = (0..).zip(parts.iter().copied()).collect();
-            edit::start(None, &new.name, setup, &parts)?
+            // One of a person's own goes by its name.
+            let names = Names::at_home(&view, at);
+            let parts = parts.iter().map(|id| names.called(MESH, *id));
+            let parts: Vec<(u32, Named)> = (0..).zip(parts).collect();
+            edit::start(None, &new.name, &names.called(BODY, setup), &parts)?
         }
     };
     let text = edit::call(text.as_deref(), "clothing", &new.name, called)?;
@@ -1393,7 +1465,11 @@ fn copy(now: &Now<'_>, called: &str, from: From<'_>, who: &[ItemId]) -> Result<A
         let turn = now
             .picture
             .turn(&thing, CLOTHING, Some(i64::from(id).into()));
-        let fields: Vec<Turn> = turn.into_iter().collect();
+        let mut fields: Vec<Turn> = turn.into_iter().collect();
+        if let From::Body(..) = from {
+            // Without it no color it gets later is seen on the thing.
+            fields.extend(colors::under(now, &thing));
+        }
         if !fields.is_empty() {
             let item = thing.own.clone();
             all.push(What::Set { item, fields });

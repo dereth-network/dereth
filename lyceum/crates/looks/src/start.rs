@@ -270,7 +270,13 @@ pub fn rests(store: &RetailDatStore, setup: u32, scale: f32) -> Option<Rests> {
     }
     let o = &mut frame.origin;
     (o.x, o.y, o.z) = (o.x / own, o.y / own, o.z / own);
-    Some(Rests { frame, scale: all })
+    let shown = setup.placement_frames.get(&0);
+    let shown = shown.and_then(|p| p.frames.first()).map(|f| f.rotation);
+    Some(Rests {
+        frame,
+        shown: shown.unwrap_or_default(),
+        scale: all,
+    })
 }
 
 /// The setup `setup` by itself.
@@ -330,6 +336,55 @@ pub fn undyed(files: &DatFiles, table: u32, scheme: u32) -> Option<Undyed> {
         like: scheme,
         sets: sets.collect(),
     })
+}
+
+/// The palette what people wear is drawn with, which the color schemes change.
+pub const WORN: u32 = 0x0400_007E;
+
+/// The tables with the dyes of the armor of each part of a person: the parts, by number, and the
+/// table. So a piece is dyed without what is worn beside it.
+const DYES: [(&[u32], u32); 8] = [
+    (&[0], 0x1000_0043),
+    (&[1, 2, 5, 6], 0x1000_0057),
+    (&[3, 4, 7, 8], 0x1000_001F),
+    (&[9], 0x1000_0055),
+    (&[10, 13], 0x1000_004F),
+    (&[11, 14], 0x1000_000F),
+    (&[12, 15], 0x1000_0008),
+    (&[16, 22], 0x1000_000A),
+];
+/// Those of a whole suit, and of its chest, which the first files have as well.
+const SUIT: [u32; 2] = [0x1000_02C3, 0x1000_0055];
+
+/// The table whose color schemes go with what is on the parts `worn`, each of a body: that of the
+/// part of a person they all belong to, or else that of a whole suit. `None` when the files have
+/// none of those.
+#[must_use]
+pub fn colors_for(files: &DatFiles, worn: &[(u32, u32)]) -> Option<u32> {
+    let of = |part: u32| DYES.iter().find(|d| d.0.contains(&part)).map(|d| d.1);
+    let all: BTreeSet<Option<u32>> = worn
+        .iter()
+        .filter(|(setup, _)| !people(files, *setup).is_empty())
+        .map(|(_, part)| of(*part))
+        .collect();
+    let one = all.first().copied().flatten().filter(|_| all.len() == 1);
+    let has = |id: &u32| {
+        let table = files.clothing(*id);
+        table.is_some_and(|t| t.palette_templates.keys().any(|n| *n != 0))
+    };
+    one.into_iter().chain(SUIT).find(has)
+}
+
+/// Whether the model `id` is drawn with that palette, so that a color scheme changes it.
+#[must_use]
+pub fn is_dyed(store: &RetailDatStore, id: u32) -> bool {
+    let bytes = store.read_typed(DbType::GfxObj, DataId(id));
+    let era = store.era_of(DataId(id));
+    let model = bytes.ok();
+    let model = model.and_then(|b| GfxObj::decode_payload_in(era, DataId(id), &b).ok());
+    let lookup = TextureLookup::new(store, 0);
+    let mut all = model.iter().flat_map(|m| &m.surfaces);
+    all.find_map(|s| lookup.surface_palette(*s)) == Some(DataId(WORN))
 }
 
 /// Every texture there is, by its number.

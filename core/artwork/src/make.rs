@@ -14,6 +14,8 @@ use dereth_primitives::{DataId, EraId};
 use crate::clothing::Files;
 use crate::dyes::Dyes;
 use crate::era::files_of;
+use crate::model_import::worn::Bodies;
+use crate::model_import::Record;
 use crate::pictures;
 use crate::records::{Located, NewRecord, PixelFormat, RecordRef, Target};
 use crate::symbol::Kind;
@@ -216,6 +218,17 @@ pub fn make<'r>(
     // Those textures, made once every picture is: each with its source, its first image and its
     // version.
     let mut holding: Vec<(DataId, Loc, DataId, u16)> = Vec::new();
+    let rows: Vec<&Located<NewRecord>> = rows.into_iter().collect();
+    // The models made here that others can be made for, by their names.
+    let bodies: BTreeMap<String, &Record> = (rows.iter())
+        .filter_map(|r| match &r.item {
+            NewRecord::Geometry {
+                target: Target::New(sym),
+                record,
+            } if record.kind() == Kind::Setup => Some((sym.clone(), &**record)),
+            _ => None,
+        })
+        .collect();
     for r in rows {
         let at = &r.at;
         let kind = r.item.kind();
@@ -267,7 +280,18 @@ pub fn make<'r>(
                 if let Some(picture) = record.picture() {
                     pictures.insert(id.raw(), picture);
                 }
-                let fitted = record.fitted(at, era, over.record)?;
+                let fitted = record.fitted(
+                    at,
+                    &Bodies {
+                        era,
+                        record: over.record,
+                        id: &|body| over.resolve(at, Kind::Setup, body),
+                        beside: &|body| match body {
+                            RecordRef::Symbol(sym) => bodies.get(sym).copied(),
+                            RecordRef::Id(_) => None,
+                        },
+                    },
+                )?;
                 let record = fitted.as_ref().unwrap_or(record);
                 record.encode(era, id, |kind, reference| over.resolve(at, kind, reference))?
             }

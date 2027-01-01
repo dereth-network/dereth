@@ -245,8 +245,8 @@ pub struct ModelRow {
     collision: crate::model_import::Collision,
     #[serde(default)]
     distances: Vec<f32>,
-    /// The body it is made for, a setup of the files.
-    body: Option<i64>,
+    /// The body it is made for: a setup of the files, or another model.
+    body: Option<toml::Value>,
     /// The part of the body a node is for, by the node's name.
     #[serde(default)]
     parts: BTreeMap<String, u32>,
@@ -449,18 +449,17 @@ pub fn read(
         rows.note(&at, row.get_ref().prov.as_ref());
         let r = row.get_ref();
         let name = symbol::qualify(pack, &r.name).map_err(|s| Error::source(&at, s))?;
-        let body = match r.body {
-            Some(n) => match id_of(&at, n, "the body")? {
-                setup if setup.raw() >> 24 == 0x02 => Some(Body {
-                    setup,
-                    parts: &r.parts,
-                    ground: r.ground.as_deref(),
-                }),
-                other => {
-                    let why = format!("the body {:#010X} is not a setup, 0x02xxxxxx", other.raw());
-                    return Err(Error::source(&at, why));
-                }
-            },
+        let setup = (r.body.as_ref().map(|b| record_ref(&at, pack, b))).transpose()?;
+        let body = match &setup {
+            Some(RecordRef::Id(other)) if other.raw() >> 24 != 0x02 => {
+                let why = format!("the body {:#010X} is not a setup, 0x02xxxxxx", other.raw());
+                return Err(Error::source(&at, why));
+            }
+            Some(setup) => Some(Body {
+                setup,
+                parts: &r.parts,
+                ground: r.ground.as_deref(),
+            }),
             None if !r.parts.is_empty() => {
                 return Err(Error::source(&at, "parts are a body's: give it with body"))
             }

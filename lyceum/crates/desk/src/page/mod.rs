@@ -22,6 +22,7 @@ mod dye;
 pub(crate) mod finish;
 pub(crate) mod game;
 pub(crate) mod groups;
+pub(crate) mod icon;
 pub(crate) mod inside;
 pub(crate) mod life;
 pub(crate) mod line;
@@ -48,6 +49,7 @@ mod tried;
 pub(crate) mod wrong;
 
 pub use game::Which as Rules;
+pub use icon::{Colored, IconFor};
 pub use look::Lay;
 pub(crate) use look::Stand;
 pub use make::Making;
@@ -110,6 +112,8 @@ pub enum Page {
     Texture(Option<PathBuf>, Option<Box<Lay>>),
     /// This model, to be one of the world's own, for this.
     Model(Option<PathBuf>, Option<For>),
+    /// This picture, to be an icon of the world's own, for this.
+    Icon(Option<PathBuf>, Option<IconFor>),
     /// The world's own artwork of this sort.
     Art(Sort),
     /// What may be wrong in the month being worked in.
@@ -230,6 +234,7 @@ pub(crate) enum Leaf {
     Borrow(Box<borrow::Borrowing>),
     Texture(Box<texture::Importing>),
     Model(Box<model::Importing>),
+    Icon(Box<icon::Importing>),
     Art(Box<art::Artworks>),
     Wrong(Box<wrong::Wrongs>),
 }
@@ -267,6 +272,9 @@ impl Leaf {
             Page::Model(file, what) => {
                 Self::Model(Box::new(model::Importing::new(file.clone(), what.clone())))
             }
+            Page::Icon(file, what) => {
+                Self::Icon(Box::new(icon::Importing::new(file.clone(), what.clone())))
+            }
             Page::Art(sort) => Self::Art(Box::new(art::Artworks::new(*sort))),
             Page::Wrong => Self::Wrong(Box::default()),
         }
@@ -300,6 +308,7 @@ impl Leaf {
             Self::Borrow(b) => Page::Borrow(b.of),
             Self::Texture(t) => Page::Texture(t.file.clone(), t.lay.clone()),
             Self::Model(m) => Page::Model(m.file.clone(), m.what.clone()),
+            Self::Icon(i) => Page::Icon(i.file.clone(), i.what.clone()),
             Self::Art(a) => Page::Art(a.sort),
             Self::Wrong(_) => Page::Wrong,
         }
@@ -335,6 +344,7 @@ impl Leaf {
             Self::Borrow(b) => b.title(now),
             Self::Texture(_) => "Import Texture".to_owned(),
             Self::Model(_) => "Import Model".to_owned(),
+            Self::Icon(_) => "Import Icon".to_owned(),
             Self::Art(a) => a.sort.words().to_owned(),
             Self::Wrong(_) => "Possible Problems".to_owned(),
         }
@@ -367,6 +377,7 @@ impl Leaf {
             Self::Borrow(p) => p.show(ui, now),
             Self::Texture(p) => p.show(ui, now),
             Self::Model(p) => p.show(ui, now),
+            Self::Icon(p) => p.show(ui, now),
             Self::Art(p) => p.show(ui, now),
             Self::Wrong(p) => p.show(ui, now),
         }

@@ -109,7 +109,7 @@ impl BorrowedRow {
     /// A name that is none, and records a row can't name.
     pub fn read(&self, at: &Loc, pack: &str) -> Result<Borrow, Error> {
         let wrong = |why: String| Error::source(at, why);
-        let symbol = qualify(pack, &self.name).map_err(&wrong)?;
+        let symbol = qualify(pack, &self.name).map_err(wrong)?;
         let word = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
         if self.from.is_empty() || !self.from.chars().all(word) {
             return Err(wrong(format!("{:?} is no month", self.from)));

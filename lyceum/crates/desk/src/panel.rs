@@ -20,7 +20,7 @@ use crate::doer::{Order, Picture, Saved, Wrote};
 use crate::draw;
 use crate::files::Files;
 use crate::hands::Hands;
-use crate::icons::Icons;
+use crate::icons::{choose, Icons};
 use crate::job::Jobs;
 use crate::judged::Judged;
 use crate::map::sight::Sight;
@@ -129,6 +129,8 @@ pub enum Wish {
     Pictures(String),
     /// Let the person choose what a look of the world's own puts on a part of a body.
     Part(Box<part::Choose>),
+    /// Let the person choose the icon of colors of a look of the world's own.
+    Icon(Box<choose::Choose>),
     /// Have the body at the top of the form do this.
     Moves(lyceum_looks::Ask),
     /// Have the lists of this sort of thing show these fields, or what they show by themselves.

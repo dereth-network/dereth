@@ -787,6 +787,7 @@ impl Room {
                     self.shaping = self.thing().map(choose);
                 }
                 Wish::Part(choose) => self.parts = Some(choose),
+                Wish::Icon(choose) => self.pictures = Some(*choose),
                 Wish::Moves(ask) => self.shapes.get_mut().moves(ask),
                 Wish::Pictures(field) => {
                     self.pictures = self.thing().map(|item| Choose::new(item, field));
@@ -1064,11 +1065,11 @@ impl Room {
             [] => {}
             [one] if texture::is_one(one) => {
                 // It is for what the page is for that is open.
-                let lay = match self.center.leaf().page() {
-                    Page::Texture(_, lay) => lay,
-                    _ => None,
+                let page = match self.center.leaf().page() {
+                    Page::Icon(_, what) => Page::Icon(Some(one.clone()), what),
+                    Page::Texture(_, lay) => Page::Texture(Some(one.clone()), lay),
+                    _ => Page::Texture(Some(one.clone()), None),
                 };
-                let page = Page::Texture(Some(one.clone()), lay);
                 self.grant(ctx, vec![Wish::Open(page)]);
             }
             [one] if model::is_one(one) => {
@@ -1632,6 +1633,12 @@ impl Room {
                 artwork.unwrap_or_default(),
             ),
             when(
+                Command::new("import icon", "Import Icon…")
+                    .also("add load own picture image png artwork"),
+                artwork.is_none(),
+                artwork.unwrap_or_default(),
+            ),
+            when(
                 Command::new("art looks", "Looks").also("your own artwork clothing armor"),
                 artwork.is_none(),
                 artwork.unwrap_or_default(),
@@ -1643,6 +1650,11 @@ impl Room {
             ),
             when(
                 Command::new("art models", "Models").also("your own artwork 3d meshes"),
+                artwork.is_none(),
+                artwork.unwrap_or_default(),
+            ),
+            when(
+                Command::new("art icons", "Icons").also("your own artwork pictures images"),
                 artwork.is_none(),
                 artwork.unwrap_or_default(),
             ),
@@ -1915,9 +1927,11 @@ impl Room {
             "take" => wishes.push(Wish::Open(Page::Take(Vec::new()))),
             "texture" => wishes.push(Wish::Open(Page::Texture(None, None))),
             "model" => wishes.push(Wish::Open(Page::Model(None, None))),
+            "import icon" => wishes.push(Wish::Open(Page::Icon(None, None))),
             "art looks" => wishes.push(Wish::Open(Page::Art(Sort::Look))),
             "art textures" => wishes.push(Wish::Open(Page::Art(Sort::Texture))),
             "art models" => wishes.push(Wish::Open(Page::Art(Sort::Model))),
+            "art icons" => wishes.push(Wish::Open(Page::Art(Sort::Icon))),
             "review" => wishes.push(Wish::Open(Page::Review)),
             "answer" => wishes.push(Wish::Open(Page::Answer)),
             "new work" => wishes.push(Wish::Work(Which::New)),

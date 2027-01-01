@@ -167,6 +167,8 @@ Without one, or with 0, the piece has its own colors.
   weenie's own Setup (data id 1), which is how it lies on the ground. Name one part there, part 0,
   with the model it is worn as: `setup = 0x020000D2` for a breastplate, 0x020000DA a helm, 0x020000D7
   a girth, 0x020000D1 sleeves and legs, 0x020000D8 gloves and 0x020000DE boots.
+- **An icon** is a PNG of 32 × 32. White pixels take the color of a magic item's outline. In data
+  files from before Throne of Destiny black is clear, so use a very dark gray for black.
 - **The files from before July 2005** have an eighth of the shades and colors: 6 to 24 shades
   where the later files have 24 to 192, and about 10 to 60 other colors for each part of the body.
   Boots and gloves with dyes of their own have four other colors each, and those are colors of a
@@ -229,7 +231,7 @@ file = "art/arch.glb"        # .gltf with local buffers works too
 collision = "mesh"           # mesh (default), cylinder, sphere, or none
 # replace = 0x0200040B       # optionally replace an existing Setup
 # distances = [40.0, 80.0]   # optional: one cutoff per detail level, in meters
-# body = 0x02000001          # optional: a body it is made to be worn on
+# body = 0x02000001          # optional: a body it is made to be worn on, or another model's name
 ```
 
 Place it with `model = "arch"` in a landblock's `[[static]]`, or `"pack:arch"` from another pack.
@@ -251,8 +253,8 @@ part. Missing normals are generated.
   Base-color factors tint pictures in linear color. Solid colors, opaque and blended alpha, the
   first UV set and double-sided materials work, and textures repeat. Other PBR channels are
   ignored.
-- **For a body:** with `body`, a setup of the game's, each mesh node is for one part of that body,
-  such as a chest or a hand: a node named `part_09` is for part 9, and `parts = { "Chest Plate" = 9 }`
+- **For a body:** with `body`, a setup of the game's or another model of a pack's, each mesh node is
+  for one part of that body, such as a chest or a hand: a node named `part_09` is for part 9, and `parts = { "Chest Plate" = 9 }`
   says it for other names. Model the parts where the body has them when it stands at rest, Y up and
   its front toward -Z: the importer turns each into its part's own space. Clothing then names a part
   by its node:

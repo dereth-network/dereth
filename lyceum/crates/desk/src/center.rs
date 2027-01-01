@@ -303,6 +303,7 @@ impl Center {
             Leaf::Wrong(p) => p.ask_again(),
             Leaf::Texture(p) => p.ask_again(),
             Leaf::Model(p) => p.ask_again(),
+            Leaf::Icon(p) => p.ask_again(),
             Leaf::Shelf(p) => **p = <_>::default(),
             Leaf::Written(p) => **p = <_>::default(),
             Leaf::Game(_)

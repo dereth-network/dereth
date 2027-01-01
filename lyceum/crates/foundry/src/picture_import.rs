@@ -5,6 +5,11 @@ use std::fmt::Write as _;
 
 /// The longest side a texture can have.
 pub const LONGEST: u32 = 2048;
+/// The side of an item's icon.
+pub const ICON: u32 = 32;
+/// How solid a point of an icon is that is still seen: the files from before Throne of Destiny know
+/// only clear and solid ones.
+const SEEN: u8 = 32;
 /// The longest side a picture can come with, which is more than anyone draws.
 const MOST: u32 = 16_384;
 /// How a JPEG begins.
@@ -125,6 +130,60 @@ impl Picture {
         let rgba = decoder.decode().map_err(bad)?;
         let info = decoder.info().ok_or("it can't be read")?;
         Ok(Self::sized(rgba, (info.width.into(), info.height.into())))
+    }
+
+    /// Reads the PNG `bytes` as the icon of an item: all of it in the size that has, clear beside one
+    /// that isn't square.
+    ///
+    /// # Errors
+    /// As [`Self::read`], and one with nothing in it.
+    #[allow(clippy::cast_possible_truncation)] // LINT-OK: a side is no longer than an icon's
+    pub fn icon(bytes: &[u8]) -> Result<Self, String> {
+        let (from, was) = points(bytes)?;
+        let longest = u64::from(was.0.max(was.1)).max(1);
+        let side = |n: u32| {
+            let n = (u64::from(n) * u64::from(ICON) * 2 / longest).div_ceil(2);
+            (n as u32).clamp(1, ICON)
+        };
+        let (w, h) = (side(was.0), side(was.1));
+        let drawn = sized(&from, was, (w, h));
+        let mut rgba = vec![0; (ICON * ICON * 4) as usize];
+        let (x0, y0) = ((ICON - w) / 2, (ICON - h) / 2);
+        let mut is_empty = true;
+        for (i, p) in (0..).zip(drawn.as_chunks::<4>().0) {
+            if p[3] < SEEN {
+                continue;
+            }
+            is_empty = false;
+            // The older files say by black where nothing is, so what is drawn black isn't quite.
+            let p = match p {
+                [0, 0, 0, a] => [1, 1, 1, *a],
+                p => *p,
+            };
+            let at = ((y0 + i / w) * ICON + x0 + i % w) as usize * 4;
+            rgba[at..at + 4].copy_from_slice(&p);
+        }
+        match is_empty {
+            true => Err("nothing is in it".to_owned()),
+            false => Ok(Self {
+                rgba,
+                size: (ICON, ICON),
+                was,
+            }),
+        }
+    }
+
+    /// The row that brings it as the icon `name`, which a person calls `title`; its file in the pack
+    /// is `path`.
+    #[must_use]
+    pub fn icon_row(name: &str, title: &str, path: &str) -> String {
+        let said = |text: &str| toml_edit::Value::from(text).to_string();
+        format!(
+            "[[render-surface]]\nname = {}\ntitle = {}\npicture = {}\n",
+            said(name),
+            said(title),
+            said(path)
+        )
     }
 
     /// The picture `rgba` of the size `was`, in the nearest size a texture can have.
@@ -339,6 +398,38 @@ mod tests {
             .0
             .iter()
             .all(|p| *p == [10, 20, 30, 255]));
+    }
+
+    #[test]
+    fn an_icon_is_all_of_a_picture_in_its_size_and_clear_beside_it() {
+        let wide = picture((128, 64), |x, _| match x < 64 {
+            true => [255, 0, 0, 255],
+            false => [0, 0, 0, 255],
+        });
+        let made = Picture::icon(&wide.png().unwrap()).unwrap();
+        assert_eq!((made.was, made.size), ((128, 64), (32, 32)));
+        let at = |x: usize, y: usize| made.rgba.as_chunks::<4>().0[y * 32 + x];
+        assert_eq!([at(0, 7), at(0, 24)], [[0; 4]; 2]);
+        assert_eq!([at(0, 8), at(0, 23)], [[255, 0, 0, 255]; 2]);
+        // Black stays seen where the older files have it for what is clear.
+        assert_eq!([at(31, 8), at(31, 23)], [[1, 1, 1, 255]; 2]);
+        // One of its size stays as it is.
+        let own = picture((32, 32), |x, y| match (x, y) {
+            (3, 4) => [255; 4],
+            (5, _) => [200, 10, 10, 8],
+            _ => [9, 8, 7, 255],
+        });
+        let made = Picture::icon(&own.png().unwrap()).unwrap();
+        let at = |x: usize, y: usize| made.rgba.as_chunks::<4>().0[y * 32 + x];
+        assert_eq!(
+            [at(3, 4), at(5, 0), at(0, 0)],
+            [[255; 4], [0; 4], [9, 8, 7, 255]]
+        );
+        // A line of points is one still, and nothing at all is no icon.
+        let line = picture((1, 300), |_, _| [9, 8, 7, 255]).png().unwrap();
+        assert!(Picture::icon(&line).is_ok());
+        let none = picture((32, 32), |_, _| [0; 4]).png().unwrap();
+        assert_eq!(Picture::icon(&none), Err("nothing is in it".to_owned()));
     }
 
     #[test]

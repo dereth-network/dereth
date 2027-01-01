@@ -509,6 +509,8 @@ impl NewClothing {
         for c in self.schemes.iter().flat_map(|s| s.colors.iter().flatten()) {
             out.push((Kind::PaletteSet, &c.set));
         }
+        let icons = self.schemes.iter().filter_map(|s| s.icon.as_ref());
+        out.extend(icons.map(|icon| (Kind::RenderSurface, icon)));
         out
     }
 }

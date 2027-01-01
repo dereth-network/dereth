@@ -7,6 +7,8 @@ mod icons;
 mod looks;
 mod map;
 mod own;
+mod own_colors;
+mod own_icons;
 mod own_lists;
 mod own_looks;
 pub mod own_models;

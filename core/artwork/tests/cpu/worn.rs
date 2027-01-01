@@ -110,6 +110,41 @@ fn made_body(bytes: &[u8]) -> Made {
 }
 
 #[test]
+fn a_model_is_made_for_another_one_of_the_same_or_an_earlier_row() {
+    let body = body();
+    let node = ("part_00", "[0.3,1.25,-0.1]", "[0,0,0,1]");
+    // `post` stands for part 1 of the body, as its own part 0, and `cover` is for that.
+    let rows = "body = \"post\"\n\
+                [[model]]\nname = \"post\"\nfile = \"art/suit.gltf\"\n\
+                body = 0x02000009\nparts = { part_00 = 1 }\n";
+    let (made, lock) = made_of(model(rows, &[node]), &body).unwrap();
+    let setup = |name: &str| {
+        let id = lock.get(Kind::Setup, name).unwrap();
+        read::<Setup>(&made[&id]).placement_frames[&0]
+            .frames
+            .clone()
+    };
+    let rest = read::<Setup>(&made_body(&body)).placement_frames[&0].frames[1];
+    assert_eq!(setup("looks:suit"), [rest]);
+    assert_eq!(setup("looks:post"), [rest]);
+    let corners = |name: &str| {
+        let id = lock.get(Kind::GfxObj, name).unwrap();
+        read::<GfxObj>(&made[&id]).vertex_array.vertices
+    };
+    assert_eq!(
+        corners("looks:suit-part-00-lod-0"),
+        corners("looks:post-part-00-lod-0")
+    );
+    for (rows, why) in [
+        ("body = \"suit\"\n", "looks:suit is made for itself"),
+        ("body = \"other\"\n", "no pack defines"),
+    ] {
+        let said = made_of(model(rows, &[node]), &body).unwrap_err();
+        assert!(said.to_string().contains(why), "{said}");
+    }
+}
+
+#[test]
 fn a_node_that_stands_where_the_body_rests_the_part_keeps_its_mesh_as_it_is() {
     let body = body();
     // In numbers that were rounded.

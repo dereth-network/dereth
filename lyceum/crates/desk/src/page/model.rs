@@ -20,12 +20,12 @@ use lyceum_widgets::theme::{self, Look, PAD};
 use lyceum_window::Browse;
 
 use super::dye::{self, Areas};
-use super::look::{self, says};
+use super::look::{self, says, Takes};
 use super::send::note;
 use super::take::path;
 use super::texture::{line, name_of};
 use super::tried::Trial;
-use crate::art::{New, Own, Sort};
+use crate::art::{Names, New, Own, Sort};
 use crate::doer::Order;
 use crate::draw;
 use crate::job::Slot;
@@ -77,7 +77,7 @@ pub enum For {
     /// A thing that is to look like it.
     Thing(ItemId),
     /// Parts of a body that wears a look.
-    Look(Wear),
+    Look(Box<Wear>),
 }
 
 /// A look of the world's own, on a body, that gets a model on some of its parts.
@@ -95,6 +95,8 @@ pub struct Wear {
     /// How it lies when it is dropped, or why no mesh can be made for that; nothing when the body is
     /// no person's.
     pub lies: Option<Result<Lies, &'static str>>,
+    /// The colors the look gets with the first thing that is dyed.
+    pub takes: Option<Takes>,
 }
 
 /// How what a look puts on a person lies on the ground.
@@ -355,7 +357,7 @@ impl Importing {
         // What a thing looks like by itself has no color schemes.
         let dyes = match (&what, model.dyed) {
             (Some(For::Thing(_)), _) => None,
-            (Some(For::Look(wear)), _) if wear.colors.scheme.is_none() => {
+            (Some(For::Look(wear)), _) if wear.colors.scheme.is_none() && wear.takes.is_none() => {
                 line(ui, "Dye Areas", dye::NO_COLORS);
                 None
             }
@@ -412,7 +414,7 @@ impl Importing {
                 collision: self.collides(),
                 worn: wear.zip(look).and_then(|(wear, look)| {
                     Some(Worn {
-                        wear: wear.clone(),
+                        wear: Wear::clone(wear),
                         text: Arc::from(&*look.text),
                         table: look.id?,
                         parts: parts.clone(),
@@ -523,6 +525,7 @@ fn worn_by(
     wear: &Wear,
     (name, model): (&str, &Model),
     parts: &BTreeMap<String, u32>,
+    names: &Names,
 ) -> Result<String, String> {
     let lies = wear.lies.as_ref().and_then(|l| l.as_ref().ok());
     let mut text = Some(text.to_owned());
@@ -531,12 +534,24 @@ fn worn_by(
         let wears = PartChange::Wears(model, Vec::new());
         for setup in std::iter::once(wear.setup).chain(wear.others.iter().copied()) {
             let put = Some(&wears);
-            text = edit::set_part(text.as_deref(), &wear.name, setup, *part, put)?;
+            text = edit::set_part(
+                text.as_deref(),
+                &wear.name,
+                &names.called(look::BODY, setup),
+                *part,
+                put,
+            )?;
         }
     }
     if let Some((lies, node)) = lies.zip(model.ground.as_deref()) {
         let put = PartChange::Wears(Named::Symbol(node_model(name, node)?), Vec::new());
-        text = edit::set_part(text.as_deref(), &wear.name, lies.setup, 0, Some(&put))?;
+        text = edit::set_part(
+            text.as_deref(),
+            &wear.name,
+            &names.called(look::BODY, lies.setup),
+            0,
+            Some(&put),
+        )?;
     }
     text.ok_or_else(|| "nothing would be left of it".to_owned())
 }
@@ -568,7 +583,12 @@ fn act(
         Some(areas) => Some((new.dyes(), store.keep(&areas.png()?)?)),
         None => None,
     };
-    let body = wear.map(|w| (w.setup, parts));
+    // One of a person's own goes by its name.
+    let body = wear.map(|w| {
+        let names = Names::of(&view, w.place.pack);
+        names.called(look::BODY, w.setup)
+    });
+    let body = body.as_ref().map(|b| (b, parts));
     let dye = dyes.as_ref().map(|d| d.0.as_str());
     let row = model.row((&new.name, called.trim(), &file, dye), collision, body);
     let brings = |path: String, says: Says, numbers: Numbers| What::File {
@@ -591,7 +611,17 @@ fn act(
         }
         Some(For::Look(wear)) => {
             let own = look_of(now, wear).ok_or("The look isn't there any more.")?;
-            let text = worn_by(&own.text, wear, (&new.name, model), parts)?;
+            let mut text = worn_by(
+                &own.text,
+                wear,
+                (&new.name, model),
+                parts,
+                &Names::of(&view, wear.place.pack),
+            )?;
+            if let Some(takes) = wear.takes.as_ref().filter(|_| dyes.is_some()) {
+                text = takes.with(&text, &wear.name)?;
+                more.extend(takes.sets(now, at));
+            }
             let path = wear.place.path.clone();
             more.push(brings(path, Says::Text(text), Numbers::new()));
         }

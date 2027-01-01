@@ -10,6 +10,7 @@ use dereth_primitives::{DataId, EraId, Frame};
 use glam::{Mat4, Quat, Vec3};
 
 use super::Record;
+use crate::records::RecordRef;
 use dereth_pack::error::{Error, Loc};
 
 /// The body a model is made for, and which part of it a node is for, by the node's name, where
@@ -17,15 +18,15 @@ use dereth_pack::error::{Error, Loc};
 /// worn as it lies on the ground, and its vertices stay as they are written.
 #[derive(Clone, Copy, Debug)]
 pub struct Body<'a> {
-    pub setup: DataId,
+    pub setup: &'a RecordRef,
     pub parts: &'a BTreeMap<String, u32>,
     pub ground: Option<&'a str>,
 }
 
 /// Where a mesh was modeled, and the part of a body it is for.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Worn {
-    pub setup: DataId,
+    pub setup: RecordRef,
     pub part: u32,
     /// The frame its vertices are in.
     pub at: Frame,
@@ -79,19 +80,63 @@ fn rigid(f: Frame) -> Mat4 {
     Mat4::from_rotation_translation(r, Vec3::new(f.origin.x, f.origin.y, f.origin.z))
 }
 
-/// Where the setup `id` rests each of its parts, `record` being a record of the files of `era`.
-fn rests(
-    at: &Loc,
-    era: EraId,
-    record: &dyn Fn(DataId) -> Option<(Vec<u8>, u16)>,
-    id: DataId,
-) -> Result<Vec<Frame>, Error> {
-    let no = |why: String| Error::source(at, format!("the body {:#010X} {why}", id.raw()));
-    let (bytes, _) = record(id).ok_or_else(|| no("is not in the files".into()))?;
-    let setup = Setup::decode_payload_for(era, id, &bytes).map_err(|e| no(e.to_string()))?;
-    let rest = setup.placement_frames.get(&0);
-    let rest = rest.ok_or_else(|| no("rests its parts nowhere".into()))?;
-    Ok(rest.frames.clone())
+/// How many models may be made for a body that is itself one made for another.
+const DEEPEST: usize = 8;
+
+/// Where the bodies of models are found.
+pub(crate) struct Bodies<'a> {
+    pub era: EraId,
+    /// A record of the files.
+    pub record: &'a dyn Fn(DataId) -> Option<(Vec<u8>, u16)>,
+    /// The id a name was given.
+    pub id: &'a dyn Fn(&RecordRef) -> Result<DataId, Error>,
+    /// What is made with the model, and so is in no file yet.
+    pub beside: &'a dyn Fn(&RecordRef) -> Option<&'a Record>,
+}
+
+impl Bodies<'_> {
+    /// Where the setup `body` rests each of its parts, having come from `deep` others.
+    fn rests(&self, at: &Loc, body: &RecordRef, deep: usize) -> Result<Vec<Frame>, Error> {
+        let no = |why: String| Error::source(at, format!("the body {} {why}", said(body)));
+        let none = || no("rests its parts nowhere".into());
+        if let Some(Record::Setup { setup, worn, .. }) = (self.beside)(body) {
+            let Some((of, parts)) = worn else {
+                let rest = setup.placement_frames.get(&0).ok_or_else(none)?;
+                return Ok(rest.frames.clone());
+            };
+            if deep == DEEPEST {
+                return Err(no("is made for itself, by way of the one it is for".into()));
+            }
+            let all = self.rests(at, of, deep + 1)?;
+            return parts.iter().map(|p| part(at, of, &all, *p)).collect();
+        }
+        let id = (self.id)(body)?;
+        let (bytes, _) = (self.record)(id).ok_or_else(|| no("is not in the files".into()))?;
+        let setup = Setup::decode_payload_for(self.era, id, &bytes);
+        let setup = setup.map_err(|e| no(e.to_string()))?;
+        let rest = setup.placement_frames.get(&0).ok_or_else(none)?;
+        Ok(rest.frames.clone())
+    }
+}
+
+/// `body` as a row names it.
+fn said(body: &RecordRef) -> String {
+    match body {
+        RecordRef::Id(id) => format!("{:#010X}", id.raw()),
+        RecordRef::Symbol(sym) => sym.clone(),
+    }
+}
+
+/// Where part `part` of `body` rests, of `all` its parts.
+fn part(at: &Loc, body: &RecordRef, all: &[Frame], part: u32) -> Result<Frame, Error> {
+    all.get(part as usize).copied().ok_or_else(|| {
+        let why = format!(
+            "the body {} has parts 0 to {}, and no part {part}",
+            said(body),
+            all.len().saturating_sub(1)
+        );
+        Error::source(at, why)
+    })
 }
 
 impl Record {
@@ -99,23 +144,7 @@ impl Record {
     ///
     /// # Errors
     /// A body the files don't have, and a part the body doesn't have.
-    pub fn fitted(
-        &self,
-        at: &Loc,
-        era: EraId,
-        record: &dyn Fn(DataId) -> Option<(Vec<u8>, u16)>,
-    ) -> Result<Option<Self>, Error> {
-        let rest_of = |setup: DataId, part: u32| {
-            let all = rests(at, era, record, setup)?;
-            all.get(part as usize).copied().ok_or_else(|| {
-                let why = format!(
-                    "the body {:#010X} has parts 0 to {}, and no part {part}",
-                    setup.raw(),
-                    all.len().saturating_sub(1)
-                );
-                Error::source(at, why)
-            })
-        };
+    pub(crate) fn fitted(&self, at: &Loc, bodies: &Bodies<'_>) -> Result<Option<Self>, Error> {
         let mut out = self.clone();
         match &mut out {
             Self::Mesh {
@@ -123,7 +152,8 @@ impl Record {
                 worn: Some(worn),
                 ..
             } => {
-                let rest = rest_of(worn.setup, worn.part)?;
+                let all = bodies.rests(at, &worn.setup, 0)?;
+                let rest = part(at, &worn.setup, &all, worn.part)?;
                 let by = rigid(rest).inverse() * rigid(worn.at);
                 if !is_still(by) {
                     moved(model, by);
@@ -134,7 +164,8 @@ impl Record {
                 worn: Some((body, parts)),
                 ..
             } => {
-                let frames = parts.iter().map(|p| rest_of(*body, *p));
+                let all = bodies.rests(at, body, 0)?;
+                let frames = parts.iter().map(|p| part(at, body, &all, *p));
                 let frames = frames.collect::<Result<Vec<_>, _>>()?;
                 for placement in setup.placement_frames.values_mut() {
                     placement.frames.clone_from(&frames);

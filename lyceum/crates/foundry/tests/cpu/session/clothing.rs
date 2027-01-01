@@ -122,7 +122,14 @@ fn clothing_is_made_dyed_and_changed_and_what_is_drawn_follows() {
         vec![(Named::Id(TEXTURE), Named::Id(TEXTURE))],
     );
     let now = text(&mut s, &f);
-    let parts = clothing_edit::set_part(now.as_deref(), "mail", SETUP, 5, Some(&wears)).unwrap();
+    let parts = clothing_edit::set_part(
+        now.as_deref(),
+        "mail",
+        &clothing_edit::Named::Id(SETUP),
+        5,
+        Some(&wears),
+    )
+    .unwrap();
     let touched = write(&mut s, &f, parts);
     follow(&s, &touched);
     let t: ClothingTable = read(&s, TABLE + 1);

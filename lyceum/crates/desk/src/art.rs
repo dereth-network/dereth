@@ -29,13 +29,15 @@ pub enum Sort {
     Look,
     Texture,
     Model,
+    /// A picture items are seen as in a pack.
+    Icon,
     /// A look borrowed from another month: it has no list of its own, and is among the looks.
     Borrowed,
 }
 
 impl Sort {
     /// Those a person makes.
-    pub const ALL: [Self; 3] = [Self::Look, Self::Texture, Self::Model];
+    pub const ALL: [Self; 4] = [Self::Look, Self::Texture, Self::Model, Self::Icon];
 
     /// The list its rows are in, and what the lockfile calls the records they make.
     const fn row(self) -> (&'static str, &'static str) {
@@ -43,6 +45,7 @@ impl Sort {
             Self::Look => ("clothing", "clothing"),
             Self::Texture => ("surface-texture", "surface-texture"),
             Self::Model => ("model", "setup"),
+            Self::Icon => ("render-surface", "render-surface"),
             // Which of its records it goes by follows from what it has.
             Self::Borrowed => ("borrowed", ""),
         }
@@ -123,6 +126,11 @@ impl Art {
                 continue;
             };
             let text: Arc<str> = text.into();
+            // A picture a texture is made of is no icon.
+            let textures = rows.get("surface-texture").and_then(toml::Value::as_array);
+            let levels = textures.into_iter().flatten();
+            let levels = levels.filter_map(|t| t.get("levels")?.as_array());
+            let levels: BTreeSet<&str> = levels.flatten().filter_map(toml::Value::as_str).collect();
             for sort in Sort::ALL.into_iter().chain([Sort::Borrowed]) {
                 let (row, kind) = sort.row();
                 let rows = rows.get(row).and_then(toml::Value::as_array);
@@ -131,6 +139,9 @@ impl Art {
                     let Some(name) = text_of("name") else {
                         continue;
                     };
+                    if sort == Sort::Icon && levels.contains(name) {
+                        continue;
+                    }
                     let pack = &view.pack(place.pack).name;
                     let called = symbol(pack, name);
                     let id = numbers.get(kind).and_then(|n| n.get(&called)).copied();
@@ -294,6 +305,15 @@ impl Names {
         }
     }
 
+    /// As the pack names them where a new file of the month at `at` goes.
+    pub fn at_home(view: &View<'_>, at: usize) -> Self {
+        let pack = home(view, (at, None)).0;
+        Self {
+            numbers: view.numbers(),
+            pack: pack.unwrap_or_else(|| view.next_pack(at)),
+        }
+    }
+
     /// The number of the record of the kind `kind` that is called `name`.
     pub fn id(&self, kind: &str, name: &Named) -> Option<u32> {
         let symbol = match name {
@@ -401,6 +421,7 @@ impl Own {
             Sort::Look => "look",
             Sort::Texture => "texture",
             Sort::Model => "model",
+            Sort::Icon => "icon",
             Sort::Borrowed => "borrowed look",
         };
         Ok(Act {

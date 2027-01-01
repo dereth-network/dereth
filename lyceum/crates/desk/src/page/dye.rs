@@ -22,6 +22,9 @@ type Key = (PathBuf, u32, (u32, u32));
 /// What stands there when nobody can choose a color.
 pub(super) const NO_COLORS: &str = "This look has no colors to take the dyes from.";
 
+/// What stands there when no dye colors the model under the texture.
+pub(super) const NO_DYES: &str = "This model can't be dyed. Import a model with dye areas instead.";
+
 /// The file that says it, when there is one.
 #[derive(Debug, Default)]
 pub(super) struct Areas {

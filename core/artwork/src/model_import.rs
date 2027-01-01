@@ -52,7 +52,7 @@ pub enum Record {
         setup: Box<Setup>,
         parts: Vec<RecordRef>,
         /// The body it is made for, and which part of it each of its own is for.
-        worn: Option<(DataId, Vec<u32>)>,
+        worn: Option<(RecordRef, Vec<u32>)>,
     },
     Degrade {
         levels: Vec<RecordRef>,
@@ -84,15 +84,22 @@ impl Record {
                 surfaces.iter().map(|r| (Kind::Surface, r)).collect()
             }
             Self::Mesh {
-                surfaces, degrade, ..
+                surfaces,
+                degrade,
+                worn,
+                ..
             } => surfaces
                 .iter()
                 .map(|r| (Kind::Surface, r))
                 .chain(degrade.iter().map(|r| (Kind::Degrade, r)))
+                .chain(worn.iter().map(|w| (Kind::Setup, &w.setup)))
                 .collect(),
-            Self::Setup { parts, .. } | Self::Degrade { levels: parts, .. } => {
-                parts.iter().map(|r| (Kind::GfxObj, r)).collect()
+            Self::Setup { parts, worn, .. } => {
+                let parts = parts.iter().map(|r| (Kind::GfxObj, r));
+                let worn = worn.iter().map(|(body, _)| (Kind::Setup, body));
+                parts.chain(worn).collect()
             }
+            Self::Degrade { levels, .. } => levels.iter().map(|r| (Kind::GfxObj, r)).collect(),
             Self::Image { .. } => Vec::new(),
         }
     }
@@ -337,7 +344,7 @@ pub fn records(
                     let part = body.part(base).map_err(bad)?;
                     fits.push(part);
                     worn = Some(Box::new(worn::Worn {
-                        setup: body.setup,
+                        setup: body.setup.clone(),
                         part,
                         at: first.frame,
                     }));
@@ -510,7 +517,7 @@ pub fn records(
             record: Box::new(Record::Setup {
                 setup: Box::new(setup),
                 parts,
-                worn: body.map(|b| (b.setup, fits)),
+                worn: body.map(|b| (b.setup.clone(), fits)),
             }),
         },
     });
