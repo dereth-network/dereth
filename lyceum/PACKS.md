@@ -123,17 +123,17 @@ where a dye colors it, black where it keeps its own colors. It goes with a model
 
 ```toml
 [[model]]
-name = "ember-plate"
-file = "art/ember-plate.glb"
-dye = "art/ember-plate-dye.png"
+name = "my-plate"
+file = "art/my-plate.glb"
+dye = "art/my-plate-dye.png"
 
 [[clothing]]
-name = "ember-plate"
+name = "my-plate"
 dyes_like = 0x100002C3       # its color schemes, without its icons, bodies and parts
 
 [[clothing.body]]
 setup = 0x02000001
-parts = [{ part = 9, model = "ember-plate-part-0-lod-0" }]
+parts = [{ part = 9, model = "my-plate-part-0-lod-0" }]
 ```
 
 A weenie picks a scheme with its PaletteTemplate as ever (84 to 93 are the dyes of that table).
@@ -256,9 +256,13 @@ part. Missing normals are generated.
   says it for other names. Model the parts where the body has them when it stands at rest, Y up and
   its front toward -Z: the importer turns each into its part's own space. Clothing then names a part
   by its node:
-  `{ part = 9, model = "ember-plate", node = "part_09" }`. Without `body` a part is
-  `ember-plate-part-<n>-lod-0`, `<n>` its place from 0 among the nodes' names in order, and its
+  `{ part = 9, model = "my-plate", node = "part_09" }`. Without `body` a part is
+  `my-plate-part-<n>-lod-0`, `<n>` its place from 0 among the nodes' names in order, and its
   vertices must be in the part's space already.
+- **On the ground:** `ground = "lies"`, with `body`, names a node that is for no part: the piece as it
+  lies there, with its vertices as the item's own setup has them. Clothing puts it on that setup:
+  `{ part = 0, model = "my-plate", node = "lies" }`. It shares the picture and the dyes of the
+  others.
 - **Refused:** animations, skins, morphs, alpha cutoff, sparse accessors, required extensions, and
   resources outside the pack. Split meshes over 32,767 vertices or triangles per part and level.
 

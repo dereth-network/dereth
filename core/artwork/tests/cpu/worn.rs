@@ -175,6 +175,35 @@ fn a_node_of_another_name_is_for_the_part_the_row_lists() {
 }
 
 #[test]
+fn the_node_on_the_ground_is_no_part_of_the_model_and_stays_as_it_is_written() {
+    let body = body();
+    let worn = ("part_01", "[0.3,1.25,-0.1]", "[0,0,0,1]");
+    let lies = ("lies", "[0,0,0]", "[0,0,0,1]");
+    let put = "[[clothing]]\nname = \"suit\"\n[[clothing.body]]\nsetup = 0x02000009\n\
+               parts = [{ part = 0, model = \"suit\", node = \"lies\" }]\n";
+    let rows = format!("{FOR_BODY}ground = \"lies\"\n{put}");
+    let out = made_of(model(&rows, &[lies, worn]), &body).unwrap();
+    let corners = mesh(&out, "looks:suit-lies-lod-0").vertex_array.vertices;
+    let wrote = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    for (v, [x, y, z]) in corners.iter().zip(wrote) {
+        assert!(near(v.position, Vec3::new(x, y, z)), "{:?}", v.position);
+    }
+    let (made, lock) = &out;
+    let table: ClothingTable = read(&made[&lock.get(Kind::Clothing, "looks:suit").unwrap()]);
+    let puts = &table.clothing_bases.values().next().unwrap()[0];
+    let its = lock.get(Kind::GfxObj, "looks:suit-lies-lod-0");
+    assert_eq!(Some(puts.object_id.raw()), its);
+    // By itself it is as it is without.
+    let setup = |out: &(BTreeMap<u32, Made>, WorldLock)| {
+        let id = out.1.get(Kind::Setup, "looks:suit").unwrap();
+        let s: Setup = read(&out.0[&id]);
+        (s.parts.len(), s.placement_frames, s.sorting_sphere)
+    };
+    let alone = made_of(model(FOR_BODY, &[worn]), &body).unwrap();
+    assert_eq!(setup(&out), setup(&alone));
+}
+
+#[test]
 fn what_a_body_can_not_wear_is_refused_with_the_reason() {
     let body = body();
     let at = |n| (n, "[0,0,0]", "[0,0,0,1]");
@@ -195,6 +224,22 @@ fn what_a_body_can_not_wear_is_refused_with_the_reason() {
             "part_01",
             "no mesh node \"cape\"",
         ),
+        (
+            "body = 0x02000009\nground = \"cape\"\n",
+            "part_01",
+            "no mesh node \"cape\"",
+        ),
+        (
+            "body = 0x02000009\nground = \"part_01\"\n",
+            "part_01",
+            "no mesh that is worn",
+        ),
+        (
+            "body = 0x02000009\nground = \"part_01\"\nparts = { part_01 = 1 }\n",
+            "part_01",
+            "it is for no part",
+        ),
+        ("ground = \"part_01\"\n", "part_01", "give it with body"),
     ] {
         let said = said(rows, &[at(node)]);
         assert!(said.contains(why), "{said}");

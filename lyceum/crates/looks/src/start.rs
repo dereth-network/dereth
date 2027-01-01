@@ -1,7 +1,7 @@
 //! What a look of one's own is made from: the colors a scheme of another table has, the textures of
 //! a model, the parts of a body by name, and that body in the look.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use dereth_animation::parts::{ObjDesc, TextureMapChange};
 use dereth_assets::material::{PFID_INDEX16, PFID_P8, RETAIL_PALETTE_ENTRIES};
@@ -15,6 +15,7 @@ use dereth_rules::appearance::LookFiles as _;
 use dereth_scene::preview::chargen_objdesc;
 use lyceum_foundry::clothing_edit::Undyed;
 use lyceum_foundry::looks::{dress, DatFiles};
+use lyceum_foundry::scene_import::Rests;
 
 use crate::dress::Body;
 
@@ -193,6 +194,31 @@ pub fn worn(files: &DatFiles, table: u32) -> Option<Body> {
     Some(on(files, setup, table, scheme, Some(0.5), None))
 }
 
+/// How an item with the setup `setup`, drawn `scale` times as large, lies where it is dropped. `None`
+/// for one that isn't of just one part.
+#[must_use]
+pub fn rests(store: &RetailDatStore, setup: u32, scale: f32) -> Option<Rests> {
+    let id = DataId(setup);
+    let bytes = store.read_typed(DbType::Setup, id).ok()?;
+    let setup = Setup::decode_payload_in(store.era_of(id), id, &bytes).ok()?;
+    let [_] = setup.parts[..] else { return None };
+    // One that doesn't say how it rests stands as it always does.
+    let at = [0x65, 0].iter().find_map(|k| setup.placement_frames.get(k));
+    let mut frame = at
+        .and_then(|p| p.frames.first().copied())
+        .unwrap_or_default();
+    // What the part is scaled by leaves it where it is.
+    let own = setup.default_scale.as_ref().and_then(|all| all.first());
+    let own = own.map_or(1.0, |s| s.x);
+    let all = own * scale;
+    if !all.is_normal() || all < 0.0 {
+        return None;
+    }
+    let o = &mut frame.origin;
+    (o.x, o.y, o.z) = (o.x / own, o.y / own, o.z / own);
+    Some(Rests { frame, scale: all })
+}
+
 /// The setup `setup` by itself.
 #[must_use]
 pub fn alone(setup: u32) -> Body {
@@ -305,11 +331,18 @@ pub fn borrows(store: &RetailDatStore, looks: &ObjDesc, textures: &[u32]) -> boo
     })
 }
 
-/// The textures the surfaces of the model `id` lay, each once.
+/// The textures that are seen on the model `id`, each once. It may have others, for its palette.
 #[must_use]
 pub fn textures(store: &RetailDatStore, id: u32) -> Vec<u32> {
     let mut out: Vec<u32> = Vec::new();
-    for tex in model(store, id).1.into_iter().flatten() {
+    let (model, surfaces) = model(store, id);
+    let sides = model.iter().flat_map(|m| &m.polygons);
+    let seen: BTreeSet<usize> = sides
+        .flat_map(|p| [p.pos_surface, p.neg_surface])
+        .map(usize::from)
+        .collect();
+    let all = surfaces.into_iter().enumerate();
+    for tex in all.filter(|(i, _)| seen.contains(i)).filter_map(|s| s.1) {
         if !out.contains(&tex) {
             out.push(tex);
         }

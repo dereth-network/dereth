@@ -250,6 +250,8 @@ pub struct ModelRow {
     /// The part of the body a node is for, by the node's name.
     #[serde(default)]
     parts: BTreeMap<String, u32>,
+    /// The node of a model made for a body that is all of it as it lies on the ground.
+    ground: Option<String>,
     /// What people call it: nothing that is made has it.
     pub title: Option<String>,
     /// Where the row came from; left out, a person wrote it.
@@ -452,14 +454,21 @@ pub fn read(
                 setup if setup.raw() >> 24 == 0x02 => Some(Body {
                     setup,
                     parts: &r.parts,
+                    ground: r.ground.as_deref(),
                 }),
                 other => {
                     let why = format!("the body {:#010X} is not a setup, 0x02xxxxxx", other.raw());
                     return Err(Error::source(&at, why));
                 }
             },
-            None if r.parts.is_empty() => None,
-            None => return Err(Error::source(&at, "parts are a body's: give it with body")),
+            None if !r.parts.is_empty() => {
+                return Err(Error::source(&at, "parts are a body's: give it with body"))
+            }
+            None if r.ground.is_some() => {
+                let why = "ground is for a model made for a body: give it with body";
+                return Err(Error::source(&at, why));
+            }
+            None => None,
         };
         let mut records = crate::model_import::records(
             files,

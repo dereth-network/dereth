@@ -13,11 +13,13 @@ use super::Record;
 use dereth_pack::error::{Error, Loc};
 
 /// The body a model is made for, and which part of it a node is for, by the node's name, where
-/// that isn't said by the name itself ([`part_of`]).
+/// that isn't said by the name itself ([`part_of`]). The node `ground` is for none: it is what is
+/// worn as it lies on the ground, and its vertices stay as they are written.
 #[derive(Clone, Copy, Debug)]
 pub struct Body<'a> {
     pub setup: DataId,
     pub parts: &'a BTreeMap<String, u32>,
+    pub ground: Option<&'a str>,
 }
 
 /// Where a mesh was modeled, and the part of a body it is for.

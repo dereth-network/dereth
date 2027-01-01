@@ -242,7 +242,7 @@ fn add(out: &mut Vec<Located<NewRecord>>, at: &Loc, name: String, record: Record
 
 /// Import a model source, read from `files`. Named `*_lod1`, `*_lod2` nodes supply lower detail for their base node;
 /// `*_collision` supplies collision for that node instead of its drawn triangles. The parts of a model made for a
-/// `body` are named by their nodes, and of any other by their place among them.
+/// `body` are named by their nodes, and of any other by their place among them. What lies on the ground is no part of it.
 ///
 /// # Errors
 /// Invalid or unsupported glTF, missing pictures or levels, or geometry beyond record limits.
@@ -300,6 +300,18 @@ pub fn records(
         if let Some(stray) = body.parts.keys().find(|n| !groups.contains_key(*n)) {
             return Err(bad(format!("the scene has no mesh node {stray:?}")));
         }
+        if let Some(ground) = body.ground {
+            if !groups.contains_key(ground) {
+                return Err(bad(format!("the scene has no mesh node {ground:?}")));
+            }
+            if body.parts.contains_key(ground) {
+                let why = format!("{ground:?} lies on the ground, so it is for no part");
+                return Err(bad(why));
+            }
+            if groups.len() == 1 {
+                return Err(bad("the scene has no mesh that is worn".into()));
+            }
+        }
     }
     let mut frames = Vec::new();
     let mut parts = Vec::new();
@@ -317,16 +329,19 @@ pub fn records(
             )));
         }
         let mut worn = None;
+        let lies = body.is_some_and(|b| b.ground == Some(base));
         let part_name = match &body {
             None => format!("{name}-part-{ordinal}"),
             Some(body) => {
-                let part = body.part(base).map_err(bad)?;
-                fits.push(part);
-                worn = Some(Box::new(worn::Worn {
-                    setup: body.setup,
-                    part,
-                    at: first.frame,
-                }));
+                if !lies {
+                    let part = body.part(base).map_err(bad)?;
+                    fits.push(part);
+                    worn = Some(Box::new(worn::Worn {
+                        setup: body.setup,
+                        part,
+                        at: first.frame,
+                    }));
+                }
                 let node = worn::node_symbol(base).map_err(bad)?;
                 if let Some(other) = named_by.insert(node.clone(), base) {
                     let why = format!("the nodes {other:?} and {base:?} would both be {node}");
@@ -369,7 +384,7 @@ pub fn records(
                 ));
                 model.flags |= 1;
             }
-            if *level == 0 {
+            if *level == 0 && !lies {
                 corners.extend(part.world_vertices());
             }
             let degrade = (levels.len() > 1 && *level == 0).then(|| named(&part_name));
@@ -421,8 +436,10 @@ pub fn records(
                 },
             );
         }
-        parts.push(refs[0].clone());
-        frames.push(first.frame);
+        if !lies {
+            parts.push(refs[0].clone());
+            frames.push(first.frame);
+        }
     }
     let (lo, hi) = bounds(&corners);
     let center = lo.add(hi).mul(0.5);

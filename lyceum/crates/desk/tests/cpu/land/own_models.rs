@@ -1,12 +1,18 @@
 //! Models of a person's own, brought in for a thing and for the parts of a body that wears a look.
 
+use std::collections::BTreeMap;
+
+use dereth_assets::tables::{CharGen, HeritageGroup, ObjDesc, SexCg};
+use dereth_assets::{Decode as _, Setup};
+use dereth_primitives::DataId;
 use egui::{Key, Modifiers};
 use lyceum_annals::brought::{Place, Says};
 use lyceum_desk::Page;
 use lyceum_foundry::picture_import::Picture;
 use serde_json::{json, Value};
 
-use super::dressed::{choose, open, world};
+use super::dressed::{choose, open, toy, world, DUMMY, SPARE};
+use super::files::of;
 use super::own_textures::{half, plain};
 use crate::small::{acts, at, nothing, press, put, reads, rest, Scratch, Window, FORGED};
 
@@ -186,6 +192,9 @@ fn a_model_for_a_look_is_brought_in_with_its_dye_areas() {
     press(&mut w, "Import");
     let row = text(&w, "records/plate.toml").expect("the model");
     assert!(row.contains("dye = \"art/plate-dye.png\""), "{row}");
+    // What the dyes need beside it is none of its textures.
+    press(&mut w, "Part 1");
+    assert!(w.has("Texture") && !w.has("Texture 2"), "{:?}", w.names());
     let has = |w: &Window, path: &str| brought(w).iter().any(|b| b.0.path == path);
     assert!(has(&w, "art/plate-dye.png") && has(&w, "art/plate.glb"));
     w.key_with(Modifiers::COMMAND, Key::Z);
@@ -254,4 +263,165 @@ fn a_model_the_game_cant_have_is_told_of_and_read_again_when_it_is_asked_for() {
     w.key(Key::F5);
     rest(&mut w);
     assert!(w.has("Import"), "{:?}", w.names());
+}
+
+/// Character creation where a person has the body of the dummy.
+fn people() -> CharGen {
+    const TABLE: DataId = DataId(0x0E00_0002);
+    let none = DataId(0);
+    let sex = SexCg {
+        naming_help: None,
+        name: "Male".to_owned(),
+        scale: 100,
+        setup: DUMMY,
+        sound_table: none,
+        icon: 0,
+        base_palette: DataId(0x0400_007E),
+        skin_palset: none,
+        physics_table: none,
+        motion_table: none,
+        combat_table: none,
+        base_objdesc: ObjDesc {
+            version: 0x11,
+            palette: None,
+            subpalettes: Vec::new(),
+            texture_changes: Vec::new(),
+            anim_part_changes: Vec::new(),
+        },
+        hair_colors: Vec::new(),
+        hair_styles: Vec::new(),
+        eye_colors: Vec::new(),
+        eye_strips: Vec::new(),
+        nose_strips: Vec::new(),
+        mouth_strips: Vec::new(),
+        headgear: Vec::new(),
+        shirts: Vec::new(),
+        pants: Vec::new(),
+        footwear: Vec::new(),
+        clothing_colors: Vec::new(),
+    };
+    let group = HeritageGroup {
+        description: None,
+        name: "Aluvian".to_owned(),
+        icon: 0,
+        setup: DUMMY,
+        environment_setup: none,
+        attribute_credits: 0,
+        skill_credits: 0,
+        primary_start_areas: Vec::new(),
+        secondary_start_areas: Vec::new(),
+        skills: Vec::new(),
+        templates: Vec::new(),
+        sex_order: vec![1],
+        template_presentations: BTreeMap::new(),
+        sex_table_marker: 1,
+        sexes: BTreeMap::from([(1, sex)]),
+    };
+    CharGen {
+        help_strings: Vec::new(),
+        id: TABLE,
+        second_data_id: none,
+        starter_areas: Vec::new(),
+        hg_table_marker: 1,
+        heritage_order: vec![1],
+        heritage_groups: BTreeMap::from([(1, group)]),
+    }
+}
+
+/// A copy of the look of the cloak, which people wear; dropped it is a model of `parts` parts.
+fn cloak(parts: usize) -> (Scratch, Window) {
+    let s = Scratch::new();
+    let _ = world(&s);
+    let base = "small/base/rows.toml";
+    let rows = std::fs::read_to_string(s.path().join(base)).expect("the rows");
+    let was = format!("string.Name = \"Cloak\"\ndid.Setup = {}\n", DUMMY.0);
+    let now = format!("string.Name = \"Cloak\"\ndid.Setup = {}\n", SPARE.0);
+    assert!(rows.contains(&was));
+    s.put(base, &rows.replace(&was, &now));
+    let mut toy = toy();
+    let table = people();
+    toy.put_portal(table.id, table.encode());
+    let mut one = Setup::decode_payload(SPARE, &toy.records()[0][&SPARE.0]).expect("a setup");
+    one.parts.truncate(parts);
+    for of in one.parent_index.iter_mut() {
+        of.truncate(parts);
+    }
+    for of in one.default_scale.iter_mut() {
+        of.truncate(parts);
+    }
+    for at in one.placement_frames.values_mut() {
+        at.frames.truncate(parts);
+    }
+    toy.put_portal(SPARE, one.encode());
+    plain(&s, "iron.png", (8, 8), [90, 90, 110]);
+    let mut w = open(&nothing(), &s, Some(of(&s, &toy)));
+    choose(&mut w, "thing 6");
+    press(&mut w, "Edit Look");
+    press(&mut w, "Make a Copy");
+    (s, w)
+}
+
+fn imports(s: &Scratch, w: &mut Window, name: &str, nodes: &[(&str, f32)]) {
+    let file = blocks(s, name, nodes, "iron.png");
+    press(w, "Import Model…");
+    put(w, "File", &file);
+}
+
+#[test]
+fn a_model_that_people_wear_gets_a_mesh_for_the_ground_where_the_item_lies() {
+    let (s, mut w) = cloak(1);
+    let before = brought(&w);
+    let both = [("part_00", 0.5), ("part_01", 1.5)];
+    imports(&s, &mut w, "plate", &both);
+    assert!(w.has("Made from this model."), "{:?}", w.names());
+    press(&mut w, "Import");
+    let row = text(&w, "records/plate.toml").expect("the model");
+    assert!(row.contains("ground = \"ground\""), "{row}");
+    let look = text(&w, "records/cloak.toml").expect("the look");
+    let look: toml::Table = look.parse().expect("a file of records");
+    let bodies = look["clothing"][0]["body"].as_array().expect("bodies");
+    let lies = bodies
+        .iter()
+        .find(|b| b["setup"].as_integer() == Some(i64::from(SPARE.0)));
+    let parts = lies.expect("the item")["parts"].as_array().expect("parts");
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0]["part"].as_integer(), Some(0));
+    assert_eq!(parts[0]["model"].as_str(), Some("plate-ground-lod-0"));
+    assert!(id(&w, "gfxobj", "plate-ground-lod-0").is_some());
+    // It is one of the bodies of the look then.
+    press(&mut w, "Aluvian Male");
+    assert!(w.has("On the ground"), "{:?}", w.names());
+    w.key(Key::Escape);
+    rest(&mut w);
+    // What is only for a part of it doesn't lie there in the place of all of it.
+    let whole = text(&w, "records/cloak.toml");
+    imports(&s, &mut w, "belt", &both[..1]);
+    let why = "Not changed. This model covers only some parts of the look.";
+    assert!(w.has(why), "{:?}", w.names());
+    press(&mut w, "Import");
+    assert!(!text(&w, "records/belt.toml")
+        .expect("it")
+        .contains("ground"));
+    let look = text(&w, "records/cloak.toml").expect("the look");
+    assert!(look.contains("plate-ground-lod-0") && look.contains("belt-part-00-lod-0"));
+    w.key_with(Modifiers::COMMAND, Key::Z);
+    rest(&mut w);
+    assert_eq!(text(&w, "records/cloak.toml"), whole);
+    w.key_with(Modifiers::COMMAND, Key::Z);
+    rest(&mut w);
+    assert_eq!(brought(&w), before);
+}
+
+#[test]
+fn an_item_of_more_than_one_part_gets_no_mesh_for_the_ground_and_that_is_said() {
+    let (s, mut w) = cloak(2);
+    imports(&s, &mut w, "plate", &[("part_00", 0.5), ("part_01", 1.5)]);
+    let why = "Can't be made: the item's model isn't just one part.";
+    assert!(w.has(why), "{:?}", w.names());
+    press(&mut w, "Import");
+    assert!(!text(&w, "records/plate.toml")
+        .expect("it")
+        .contains("ground"));
+    let look = text(&w, "records/cloak.toml").expect("the look");
+    assert!(!look.contains("0x02000007"), "{look}");
 }

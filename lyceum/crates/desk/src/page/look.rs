@@ -27,7 +27,7 @@ use lyceum_widgets::tick::tick;
 use lyceum_widgets::Image;
 use serde::{Deserialize, Serialize};
 
-use super::model::{For, Wear};
+use super::model::{For, Lies, Wear};
 use super::send::note;
 use super::{Among, Looked, Page};
 use crate::art::{Names, New, Own, Sort};
@@ -64,6 +64,8 @@ const GROUND: &str = "On the ground";
 const NAMES: f32 = 90.0;
 /// The field with the palette under the colors of a look.
 const UNDER: &str = "did.PaletteBase";
+/// The field with how large a thing is drawn.
+const SCALE: &str = "float.DefaultScale";
 /// What the lockfile calls the models parts are of, and the textures on them.
 const MESH: &str = "gfxobj";
 const TEXTURE: &str = "surface-texture";
@@ -287,7 +289,10 @@ impl Facts {
                 None => Some(&made),
             };
             let all = bases.into_iter().flat_map(|b| b.keys().map(|s| s.0));
-            let all: Vec<u32> = all.collect();
+            // And those it has something on that the look it is a copy of doesn't dress.
+            let more = said.parts.iter().map(|p| p.0);
+            let all: BTreeSet<u32> = all.chain(more).collect();
+            let all: Vec<u32> = all.into_iter().collect();
             // What people wear lies there by itself as well, when it is dropped.
             let others = all.iter().filter(|s| start::people(files, **s).is_empty());
             let is_worn = others.count() == 1 && all.len() > 1;
@@ -528,6 +533,51 @@ impl Looking {
     /// The things that wear the look `table` in the month that is worked in, once they are counted.
     fn wear(&mut self, now: &Now<'_>, table: u32) -> Option<Arc<Vec<ItemId>>> {
         self.alike(now, CLOTHING, table)
+    }
+
+    /// How what `own` puts on the person that is seen lies on the ground: as the look has it there,
+    /// or else what wears it.
+    fn lies(
+        &mut self,
+        now: &Now<'_>,
+        own: &Own,
+        facts: &Facts,
+        given: Option<&Arc<Given>>,
+    ) -> Option<Result<Lies, &'static str>> {
+        let (given, body) = (given?, facts.setup?);
+        let people = |files: &_| start::people(files, body);
+        if given.wardrobe.read(people).is_empty() {
+            return None;
+        }
+        let wear = own.id.and_then(|id| self.wear(now, id));
+        let all = wear.iter().flat_map(|all| all.iter());
+        let all = all.filter_map(|item| {
+            let thing = now.look(*item)?;
+            let scale = value(&now.view(), &thing.state, SCALE).and_then(|v| v.number());
+            Some((id_in(now, &thing, MODEL)?, scale.unwrap_or(1.0)))
+        });
+        let there = facts.bodies.iter().find(|b| b.1 == GROUND).map(|b| b.0);
+        // Who has the body isn't dropped.
+        let on = |s: u32| facts.bodies.iter().any(|b| b.0 == s);
+        let fits = |(s, _): &(u32, f64)| there.map_or_else(|| !on(*s), |there| there == *s);
+        let first = all.into_iter().find(fits);
+        let Some((setup, scale)) = first.or(there.map(|s| (s, 1.0))) else {
+            return Some(Err("Can't be made: no item uses this look yet."));
+        };
+        // LINT-OK: a scale.
+        #[allow(clippy::cast_possible_truncation)]
+        let rests = start::rests(given.wardrobe.store(), setup, scale as f32);
+        let Some(rests) = rests else {
+            return Some(Err("Can't be made: the item's model isn't just one part."));
+        };
+        // One that is a copy of none has the parts of the body itself as well.
+        let worn = |p: &&Part| !p.bare && (facts.like.is_some() || p.changed);
+        Some(Ok(Lies {
+            setup,
+            rests,
+            had: there.is_some(),
+            worn: facts.parts.iter().filter(worn).map(|p| p.number).collect(),
+        }))
     }
 
     /// The things with `id` in the field `field`, which is their look or their model; of those with a
@@ -1089,6 +1139,7 @@ impl Looking {
                         setup,
                         others: others.clone(),
                         colors,
+                        lies: self.lies(now, own, facts, given),
                     };
                     now.wish(Wish::Open(Page::Model(None, Some(For::Look(wear)))));
                 }

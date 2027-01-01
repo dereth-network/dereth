@@ -14,6 +14,10 @@ use serde_json::{json, Value};
 
 use crate::picture_import::Picture;
 
+mod lies;
+
+pub use lies::Rests;
+
 /// How a `.glb` begins, and what its two parts are marked with.
 const MAGIC: [u8; 4] = *b"glTF";
 const JSON: [u8; 4] = *b"JSON";
@@ -37,6 +41,8 @@ pub struct Model {
     /// The size of its texture, when it has one that dyes can color; or why it hasn't, as a
     /// sentence.
     pub dyed: Result<(u32, u32), &'static str>,
+    /// The mesh that is all of it as it lies on the ground ([`Model::on_ground`]).
+    pub ground: Option<String>,
 }
 
 /// The one file there is.
@@ -105,6 +111,7 @@ impl Model {
             pictures,
             nodes,
             dyed: dyed(&scene),
+            ground: None,
         })
     }
 
@@ -141,6 +148,9 @@ impl Model {
             let parts: Vec<String> = parts.map(|(n, p)| format!("{} = {p}", said(n))).collect();
             if !parts.is_empty() {
                 let _ = writeln!(out, "parts = {{ {} }}", parts.join(", "));
+            }
+            if let Some(ground) = &self.ground {
+                let _ = writeln!(out, "ground = {}", said(ground));
             }
         }
         out
@@ -792,6 +802,7 @@ mod tests {
             pictures: (0, 0),
             nodes: Vec::new(),
             dyed: Err(""),
+            ground: None,
         };
         let names = ("plate", "My \"Plate\"", "art/plate.glb", None);
         let parts = BTreeMap::from([("part_09".to_owned(), 9), ("Left Boot".to_owned(), 3)]);

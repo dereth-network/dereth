@@ -13,7 +13,7 @@ use lyceum_annals::tell::{count, number};
 use lyceum_annals::{Act, ItemId, What};
 use lyceum_foundry::clothing_edit::{self as edit, Named, PartChange};
 use lyceum_foundry::picture_import::{Picture, LONGEST};
-use lyceum_foundry::scene_import::Model;
+use lyceum_foundry::scene_import::{Model, Rests};
 use lyceum_looks::start::Colors;
 use lyceum_widgets::field::{Field, FormState};
 use lyceum_widgets::theme::{self, Look, PAD};
@@ -24,7 +24,7 @@ use super::look::{self, says};
 use super::send::note;
 use super::take::path;
 use super::texture::{line, name_of};
-use super::tried::{Seen, Trial};
+use super::tried::Trial;
 use crate::art::{New, Own, Sort};
 use crate::doer::Order;
 use crate::draw;
@@ -36,7 +36,7 @@ use crate::thing::Thing;
 
 mod seen;
 
-use seen::{Asked, Worn};
+use seen::{Asked, Made, Worn};
 
 /// How wide the names of the fields are, and the column they are in beside the picture.
 const NAMES: f32 = 100.0;
@@ -92,6 +92,21 @@ pub struct Wear {
     pub others: Vec<u32>,
     /// The colors it is seen in.
     pub colors: Colors,
+    /// How it lies when it is dropped, or why no mesh can be made for that; nothing when the body is
+    /// no person's.
+    pub lies: Option<Result<Lies, &'static str>>,
+}
+
+/// How what a look puts on a person lies on the ground.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lies {
+    /// The setup of the item, and how that puts down its part.
+    pub setup: u32,
+    pub rests: Rests,
+    /// The look has something there.
+    pub had: bool,
+    /// The parts of the person it has something on.
+    pub worn: Vec<u32>,
 }
 
 /// What a picture of it is of: the file, how often it was read, the picture of the world, the files,
@@ -120,7 +135,7 @@ pub(crate) struct Importing {
     /// The part each mesh is for that the person said it of.
     parts: BTreeMap<String, u32>,
     dyes: Areas,
-    seen: Slot<Key, Result<Arc<Seen>, String>>,
+    seen: Slot<Key, Result<Arc<Made>, String>>,
     form: FormState,
 }
 
@@ -239,7 +254,7 @@ impl Importing {
         let seen = match self.seen.get() {
             // There is nothing to wait for.
             Some(Err(_)) => return,
-            Some(Ok(seen)) => Some(seen),
+            Some(Ok(made)) => Some(&made.seen),
             None => None,
         };
         let given = seen.map(|s| Arc::clone(&s.given));
@@ -407,24 +422,28 @@ impl Importing {
             let make = move || asked.make().map(Arc::new);
             self.seen.want(now.jobs, &key, make);
         }
-        let ready = match self.seen.get().filter(|_| self.seen.has(&key)) {
-            None => false,
-            Some(Ok(_)) => !now.is_busy(),
-            Some(Err(why)) if why.is_empty() => false,
+        let made = match self.seen.get().filter(|_| self.seen.has(&key)) {
+            None => None,
+            Some(Ok(made)) => Some(Arc::clone(made)),
+            Some(Err(why)) if why.is_empty() => None,
             Some(Err(why)) => return cant(ui, why),
         };
         if let Some(open) = open {
             return note(ui, &open);
         }
+        if let Some(said) = made.as_ref().and_then(|m| m.ground.as_deref()) {
+            line(ui, "On the Ground", said);
+        }
+        let ready = made.is_some() && !now.is_busy();
         ui.add_space(4.0);
         let button = ui.horizontal(|ui| {
             ui.add_space(look::LINE);
             draw::main_button(ui, "Import", ready).clicked()
         });
-        if !button.inner || !ready {
+        let Some(made) = made.filter(|_| button.inner && ready) else {
             return;
-        }
-        let made = (&*model, dyes.as_deref());
+        };
+        let made = (&*made.model, dyes.as_deref());
         match act(now, made, (&name, self.collides()), (&what, &parts)) {
             Ok(act) => {
                 now.order(Order::Do(act), what.is_none());
@@ -497,14 +516,15 @@ impl Importing {
     }
 }
 
-/// What the file of the look `wear` is of says, which says `text`, with the meshes of the model
-/// `name` on `parts` of each of its bodies.
+/// What the file of the look `wear` is of says, which says `text`, with the meshes of `model`, which
+/// is called `name`, on `parts` of each of its bodies, and the one for the ground there.
 fn worn_by(
     text: &str,
     wear: &Wear,
-    name: &str,
+    (name, model): (&str, &Model),
     parts: &BTreeMap<String, u32>,
 ) -> Result<String, String> {
+    let lies = wear.lies.as_ref().and_then(|l| l.as_ref().ok());
     let mut text = Some(text.to_owned());
     for (node, part) in parts {
         let model = Named::Symbol(node_model(name, node)?);
@@ -513,6 +533,10 @@ fn worn_by(
             let put = Some(&wears);
             text = edit::set_part(text.as_deref(), &wear.name, setup, *part, put)?;
         }
+    }
+    if let Some((lies, node)) = lies.zip(model.ground.as_deref()) {
+        let put = PartChange::Wears(Named::Symbol(node_model(name, node)?), Vec::new());
+        text = edit::set_part(text.as_deref(), &wear.name, lies.setup, 0, Some(&put))?;
     }
     text.ok_or_else(|| "nothing would be left of it".to_owned())
 }
@@ -566,7 +590,7 @@ fn act(
         }
         Some(For::Look(wear)) => {
             let own = look_of(now, wear).ok_or("The look isn't there any more.")?;
-            let text = worn_by(&own.text, wear, &new.name, parts)?;
+            let text = worn_by(&own.text, wear, (&new.name, model), parts)?;
             let path = wear.place.path.clone();
             more.push(brings(path, Says::Text(text), Numbers::new()));
         }

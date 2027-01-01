@@ -31,6 +31,15 @@ pub(super) struct Worn {
     pub parts: BTreeMap<String, u32>,
 }
 
+/// What is made of it.
+#[derive(Debug)]
+pub(super) struct Made {
+    pub seen: Seen,
+    /// With its mesh for the ground, when it gets one; and what is said of that.
+    pub model: Arc<Model>,
+    pub ground: Option<String>,
+}
+
 /// What is asked for.
 pub(super) struct Asked {
     /// In the pack the look is in, when it is for one.
@@ -48,7 +57,47 @@ impl Asked {
     /// # Errors
     /// Why the game can't have it, as a part of a sentence; nothing when that isn't known before
     /// each mesh has a part.
-    pub fn make(&self) -> Result<Seen, String> {
+    pub fn make(&self) -> Result<Made, String> {
+        let (model, ground) = self.on_ground();
+        let seen = self.seen(&model)?;
+        Ok(Made {
+            seen,
+            model,
+            ground,
+        })
+    }
+
+    /// The model with a mesh of all of it for the ground when what it is for is to have one, and what
+    /// a person is told of that.
+    fn on_ground(&self) -> (Arc<Model>, Option<String>) {
+        let plain = || Arc::clone(&self.model);
+        let lies = self
+            .worn
+            .as_ref()
+            .and_then(|w| Some((w, w.wear.lies.as_ref()?)));
+        let Some((worn, lies)) = lies.filter(|l| !l.0.parts.is_empty()) else {
+            return (plain(), None);
+        };
+        let lies = match lies {
+            Ok(lies) => lies,
+            Err(why) => return (plain(), Some((*why).to_owned())),
+        };
+        let all = lies
+            .worn
+            .iter()
+            .all(|n| worn.parts.values().any(|p| p == n));
+        if lies.had && !all {
+            let why = "Not changed. This model covers only some parts of the look.";
+            return (plain(), Some(why.to_owned()));
+        }
+        match self.model.on_ground(&worn.parts, lies.rests) {
+            Ok(model) => (Arc::new(model), Some("Made from this model.".to_owned())),
+            Err(why) => (plain(), Some(format!("Can't be made: {why}."))),
+        }
+    }
+
+    /// What is seen of `model`.
+    fn seen(&self, model: &Model) -> Result<Seen, String> {
         let spread = match &self.worn {
             Some(worn) => Some((worn.wear.setup, self.spread(worn).ok_or_else(String::new)?)),
             None => None,
@@ -56,10 +105,10 @@ impl Asked {
         let body = spread.as_ref().map(|(setup, parts)| (*setup, parts));
         let (file, dye) = (format!("art/{NAME}.glb"), format!("art/{NAME}-dye.png"));
         let named = (NAME, NAME, &*file, self.dyes.as_ref().map(|_| &*dye));
-        let row = self.model.row(named, self.collision, body);
+        let row = model.row(named, self.collision, body);
         let mut files: BTreeMap<String, Arc<[u8]>> = BTreeMap::from([
             (format!("records/{NAME}.toml"), Arc::from(row.into_bytes())),
-            (file, Arc::clone(&self.model.glb)),
+            (file, Arc::clone(&model.glb)),
         ]);
         if let Some(areas) = &self.dyes {
             files.insert(dye, Arc::from(areas.png()?));
@@ -70,7 +119,7 @@ impl Asked {
             return self.alone(&month, DataId(setup.ok_or("nothing is made of it")?));
         };
         // Those no part was said for aren't on the look.
-        let text = worn_by(&worn.text, &worn.wear, NAME, &worn.parts)?;
+        let text = worn_by(&worn.text, &worn.wear, (NAME, model), &worn.parts)?;
         let path = worn.wear.place.path.clone();
         files.insert(path, Arc::from(text.into_bytes()));
         let given = self.trial.given(&self.trial.with(files)?.0)?;
