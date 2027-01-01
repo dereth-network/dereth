@@ -1,12 +1,13 @@
 //! The checks a legitimate character passes: its numbers are ones play could have produced.
 //!
-//! They are ACE's own invariants, the arithmetic of its `verify-*` console commands, for one
-//! character and with nothing skipped:
+//! The costs, curves, credits and points are the data files'; the limits that no file holds are the
+//! game's rules. For one character, with nothing skipped:
 //! - the experience spent on attributes, vitals, skills and purchased augmentations is the
 //!   experience earned less what is unspent, and the earned experience is the level's; the
 //!   experience held beyond that is creation's free ranks (526 for each skill it trained). Where
 //!   the character's creation is known (a build's), that must be exactly its free ranks; where it
-//!   is not (a character as stored), a whole number of them, as `verify-xp` takes it;
+//!   is not (a character as stored), a whole number of them, which is how ACE's `verify-xp` takes
+//!   it;
 //! - the credits are the heritage's and the levels' (and the quests', when they were done), the
 //!   spent ones are what the trained and specialized skills cost the heritage, at most 70 of them
 //!   on specializations, and the rest are unspent;
@@ -144,7 +145,7 @@ pub fn check(t: &Tables<'_>, s: &Sheet) -> Vec<Finding> {
             .map_or(0, |x| i64::from(*x));
     let reconciles = match s.creation_xp {
         Some(created) => spent == earned + created,
-        // As `verify-xp` takes a character: what it holds beyond what it earned is a whole
+        // As ACE's `verify-xp` takes a character: what it holds beyond what it earned is a whole
         // number of creation's free ranks.
         None => free_ranks_xp > 0 && (spent - earned) % free_ranks_xp == 0,
     };
