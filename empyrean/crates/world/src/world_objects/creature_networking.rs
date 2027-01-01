@@ -96,6 +96,9 @@ impl EquippedView {
     }
 }
 
+/// The Umbraen woman's void body. ACE's `SetupConst.UmbraenFemaleVoid` has a digit too many.
+const UMBRAEN_FEMALE_VOID: SetupConst = SetupConst(0x0200_1A6E);
+
 /// The clothing-table setup a player's alternate setup uses: the alternate setups have no
 /// entries of their own.
 fn clothing_setup_of(setup_table_id: u32) -> u32 {
@@ -106,7 +109,8 @@ fn clothing_setup_of(setup_table_id: u32) -> u32 {
     {
         //case (uint)SetupConst.UmbraenMaleCrown:
         SetupConst::UmbraenMaleCrown.0
-    } else if s == SetupConst::UmbraenFemaleNoCrown || s == SetupConst::UmbraenFemaleVoid {
+    } else if s == SetupConst::UmbraenFemaleNoCrown || s == UMBRAEN_FEMALE_VOID {
+        // V-umbraen-void-clothing
         //case (uint)SetupConst.UmbraenFemaleCrown:
         //case (uint)SetupConst.UmbraenFemaleCrownGen:
         SetupConst::UmbraenFemaleCrown.0

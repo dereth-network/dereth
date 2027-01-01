@@ -6027,6 +6027,13 @@ pub static DIVERGENCES: &[Divergence] = &[
                 `empyrean-testkit::all::inventory::trade::an_accept_that_crosses_a_change_is_refused`",
     },
     Divergence {
+        id: "V-umbraen-void-clothing",
+        kind: "fix",
+        headline: "An Umbraen woman's void body wears what her usual body does, as in retail. ACE \
+                   has a typing error in that body's number. Nothing in the game has it today.",
+        tests: "`empyrean-world::all::players::void_body::an_umbraen_womans_void_body_wears_the_armor_her_usual_one_does`",
+    },
+    Divergence {
         id: "V-weapon-attack-skills",
         kind: "retail",
         headline: "Eighteen weapons attack with the skill retail's did, seven with Heavy, two with \

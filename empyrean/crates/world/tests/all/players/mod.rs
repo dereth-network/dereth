@@ -10,3 +10,5 @@ pub(crate) mod login;
 pub(crate) mod skill_proficiency;
 pub(crate) mod stats;
 pub(crate) mod stats_in_the_world;
+#[cfg(feature = "real-content")]
+pub(crate) mod void_body;

@@ -129,14 +129,13 @@ mod covers {
 }
 
 /// The bodies whose clothing is looked up on another body of their heritage and sex: the
-/// alternate setups the clothing tables do not list. One of the eighteen is written in the
-/// server's own table as `0x2001A6EE`, which no setup is, so that body keeps its own.
+/// alternate setups the clothing tables do not list.
 const CLOTHED_AS: [(u32, u32); 18] = [
     (0x0200_1972, 0x0200_196F),
     (0x0200_1A5F, 0x0200_196F),
     (0x0200_1A6F, 0x0200_196F),
     (0x0200_1A5E, 0x0200_1970),
-    (0x2001_A6EE, 0x0200_1970),
+    (0x0200_1A6E, 0x0200_1970),
     (0x0200_1971, 0x0200_196E),
     (0x0200_1A5D, 0x0200_196E),
     (0x0200_1A70, 0x0200_196E),
@@ -1269,6 +1268,7 @@ mod tests {
     #[test]
     fn an_alternate_body_wears_its_heritages_clothing() {
         assert_eq!(clothed_as(0x0200_1972), 0x0200_196F);
+        assert_eq!(clothed_as(0x0200_1A6E), 0x0200_1970);
         assert_eq!(clothed_as(0x0200_1AA3), HUMAN_MALE);
         assert_eq!(clothed_as(BODY), BODY);
     }
