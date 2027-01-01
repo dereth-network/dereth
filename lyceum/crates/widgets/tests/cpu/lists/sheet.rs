@@ -21,6 +21,8 @@ struct Window {
     large: bool,
     /// What is typed isn't looked for yet.
     busy: bool,
+    /// There is a link to others.
+    more: bool,
     log: Vec<String>,
     asked: Cell<usize>,
 }
@@ -53,7 +55,8 @@ impl Window {
             .asks("Select an icon")
             .empty("There is none")
             .now(self.now)
-            .busy(self.busy);
+            .busy(self.busy)
+            .more(self.more.then_some("From elsewhere…"));
         let ctx = ui.ctx().clone();
         let chosen = sheet.show(&ctx, &mut self.state, |i| {
             self.asked.set(self.asked.get() + 1);
@@ -64,6 +67,9 @@ impl Window {
             }
         });
         self.log.extend(chosen.map(|i| format!("chosen {i}")));
+        if self.state.takes_more() {
+            self.log.push("more".to_owned());
+        }
     }
 }
 
@@ -80,6 +86,7 @@ fn someone_with(others: usize, now: Option<usize>, large: bool) -> Person<Window
         now,
         large,
         busy: false,
+        more: false,
         log: Vec::new(),
         asked: Cell::new(0),
     };
@@ -104,6 +111,17 @@ fn only_the_pictures_in_view_are_asked_for() {
     p.key_with(CTRL, Key::End);
     assert_eq!(p.chosen(), Some("Picture 100019"));
     assert!(p.it.asked.get() <= 155, "{}", p.it.asked.get());
+}
+
+#[test]
+fn a_link_to_others_closes_the_sheet_and_says_so_once() {
+    let mut p = someone(3, None);
+    p.it.more = true;
+    p.frame(Vec::new());
+    p.click("From elsewhere…");
+    p.settle();
+    assert!(!p.it.state.is_open());
+    assert_eq!(p.it.log, ["more"]);
 }
 
 #[test]

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use dereth_artwork::model_import::{node_model, worn::part_of, Collision};
 use egui::{vec2, Rect, ScrollArea, Ui};
-use lyceum_annals::brought::{Numbers, Place, Says};
+use lyceum_annals::brought::{Borrows, Numbers, Place, Says};
 use lyceum_annals::tell::{count, number};
 use lyceum_annals::{Act, ItemId, What};
 use lyceum_foundry::clothing_edit::{self as edit, Named, PartChange};
@@ -576,6 +576,7 @@ fn act(
         was: None,
         now: Some(says),
         numbers,
+        borrowed: Borrows::new(),
     };
     let mut numbers = Numbers::new();
     let mut more = Vec::new();

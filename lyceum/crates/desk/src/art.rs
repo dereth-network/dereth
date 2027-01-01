@@ -8,7 +8,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use lyceum_annals::brought::{Numbers, Place, Says, RECORDS};
+use dereth_artwork::borrow::NAMED;
+use dereth_artwork::symbol::Kind;
+use lyceum_annals::brought::{Borrows, Numbers, Place, Says, RECORDS};
 use lyceum_annals::tell::untitled;
 use lyceum_annals::{Act, Record, View, What};
 use lyceum_foundry::clothing_edit::{self as edit, Named};
@@ -27,9 +29,12 @@ pub enum Sort {
     Look,
     Texture,
     Model,
+    /// A look borrowed from another month: it has no list of its own, and is among the looks.
+    Borrowed,
 }
 
 impl Sort {
+    /// Those a person makes.
     pub const ALL: [Self; 3] = [Self::Look, Self::Texture, Self::Model];
 
     /// The list its rows are in, and what the lockfile calls the records they make.
@@ -38,6 +43,8 @@ impl Sort {
             Self::Look => ("clothing", "clothing"),
             Self::Texture => ("surface-texture", "surface-texture"),
             Self::Model => ("model", "setup"),
+            // Which of its records it goes by follows from what it has.
+            Self::Borrowed => ("borrowed", ""),
         }
     }
 }
@@ -53,6 +60,39 @@ pub(crate) struct Own {
     /// The number of its record: nothing for one put there by hand that hasn't one yet.
     pub id: Option<u32>,
     pub text: Arc<str>,
+    /// Where it is from, when it is borrowed.
+    pub lent: Option<Lent>,
+}
+
+/// Where a borrowed look is from, and what it is for the game.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Lent {
+    /// The month, by its id.
+    pub from: String,
+    /// The numbers its records have there.
+    pub named: Vec<u32>,
+    /// The numbers they have here, by their kinds.
+    pub ids: BTreeMap<Kind, u32>,
+}
+
+impl Lent {
+    /// What the row `row` says, whose records have the `numbers` under the name `symbol`.
+    fn of(row: &toml::Value, numbers: &Numbers, symbol: &str) -> Option<Self> {
+        let named = row.get("records")?.as_array()?.iter();
+        let named = named.filter_map(|id| u32::try_from(id.as_integer()?).ok());
+        let id = |kind: &Kind| Some((*kind, *numbers.get(kind.name())?.get(symbol)?));
+        Some(Self {
+            from: row.get("from")?.as_str()?.to_owned(),
+            named: named.collect(),
+            ids: NAMED.iter().filter_map(id).collect(),
+        })
+    }
+
+    /// The record it goes by where one is asked for: its clothing, else its model.
+    fn first(&self) -> Option<u32> {
+        let of = |kind| self.ids.get(&kind).copied();
+        of(Kind::Clothing).or_else(|| of(Kind::Setup))
+    }
 }
 
 /// All there are.
@@ -83,7 +123,7 @@ impl Art {
                 continue;
             };
             let text: Arc<str> = text.into();
-            for sort in Sort::ALL {
+            for sort in Sort::ALL.into_iter().chain([Sort::Borrowed]) {
                 let (row, kind) = sort.row();
                 let rows = rows.get(row).and_then(toml::Value::as_array);
                 for r in rows.into_iter().flatten() {
@@ -92,14 +132,20 @@ impl Art {
                         continue;
                     };
                     let pack = &view.pack(place.pack).name;
-                    let id = numbers.get(kind).and_then(|n| n.get(&symbol(pack, name)));
+                    let called = symbol(pack, name);
+                    let id = numbers.get(kind).and_then(|n| n.get(&called)).copied();
+                    let lent = match sort {
+                        Sort::Borrowed => Lent::of(r, &numbers, &called),
+                        _ => None,
+                    };
                     all.push(Own {
                         sort,
                         place: place.clone(),
                         name: name.to_owned(),
                         title: text_of("title").map_or_else(|| untitled(name), str::to_owned),
-                        id: id.copied(),
+                        id: id.or_else(|| lent.as_ref()?.first()),
                         text: Arc::clone(&text),
+                        lent,
                     });
                 }
             }
@@ -119,13 +165,43 @@ impl Art {
         let Record::Portal(id) = record else {
             return None;
         };
-        let of = self.all.iter().filter(|o| o.id == Some(id));
+        let is = |o: &&Own| match &o.lent {
+            Some(lent) => lent.ids.values().any(|n| *n == id),
+            None => o.id == Some(id),
+        };
+        let of = self.all.iter().filter(is);
         of.map(|o| o.place.layer).min()
     }
 
     /// Those of `sort`, by what they are called.
     pub fn sorted(&self, sort: Sort) -> impl Iterator<Item = &Own> {
         self.all.iter().filter(move |o| o.sort == sort)
+    }
+
+    /// What can be chosen where a record of the kind `kind` is asked for, which those of `sort` have,
+    /// each with what it is called: those, and what is borrowed with such a record.
+    pub fn offers(&self, sort: Sort, kind: Kind) -> impl Iterator<Item = (u32, &str)> {
+        self.all.iter().filter_map(move |o| {
+            let id = match &o.lent {
+                Some(lent) => lent.ids.get(&kind).copied(),
+                None => o.id.filter(|_| o.sort == sort),
+            };
+            Some((id?, o.title.as_str()))
+        })
+    }
+
+    /// What the record `id` came with, when it is borrowed.
+    pub fn borrowed(&self, id: u32) -> Option<&Lent> {
+        let mut all = self.all.iter().filter_map(|o| o.lent.as_ref());
+        all.find(|l| l.ids.values().any(|n| *n == id))
+    }
+
+    /// Those in the list of `sort`, by what they are called: what is borrowed is among the looks.
+    pub fn listed(&self, sort: Sort) -> Vec<&Own> {
+        let with = |o: &&Own| o.sort == sort || (sort == Sort::Look && o.lent.is_some());
+        let mut all: Vec<&Own> = self.all.iter().filter(with).collect();
+        all.sort_by_cached_key(|o| o.title.to_lowercase());
+        all
     }
 
     /// The one in the file at `place` with the name `name`.
@@ -317,6 +393,7 @@ impl Own {
                     was: None,
                     now: None,
                     numbers: Numbers::new(),
+                    borrowed: Borrows::new(),
                 });
             }
         }
@@ -324,6 +401,7 @@ impl Own {
             Sort::Look => "look",
             Sort::Texture => "texture",
             Sort::Model => "model",
+            Sort::Borrowed => "borrowed look",
         };
         Ok(Act {
             title: format!("Remove {sort}: {}", self.title),
@@ -343,6 +421,7 @@ impl Own {
                 was: None,
                 now: text.map(Says::Text),
                 numbers: Numbers::new(),
+                borrowed: Borrows::new(),
             },
             ..Act::default()
         }

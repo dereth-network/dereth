@@ -11,6 +11,7 @@ pub(crate) mod pane;
 mod rows;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use egui::{Color32, ColorImage, Context, TextureHandle, TextureOptions};
@@ -23,7 +24,7 @@ use lyceum_widgets::Image;
 
 use self::pane::Pane;
 pub(crate) use self::rows::worn;
-use self::rows::Rows;
+pub(crate) use self::rows::Rows;
 use crate::files::{here, lack, Act, Files, Here, Said};
 use crate::job::{Jobs, Slot};
 use crate::panel::Now;
@@ -70,7 +71,12 @@ pub(crate) struct Given {
     /// Their number among those that were read.
     pub n: u32,
     pub wardrobe: Wardrobe,
+    /// They are of a month that something is borrowed from, and of none of the world's.
+    pub lent: bool,
 }
+
+/// The numbers of files that are no month's as they are begin here.
+static APART: AtomicU32 = AtomicU32::new(1 << 31);
 
 impl std::fmt::Debug for Given {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -79,11 +85,18 @@ impl std::fmt::Debug for Given {
 }
 
 impl Given {
+    /// Those that `wardrobe` reads, which are no month of the world's as it is; `lent`, when
+    /// something is borrowed from them.
+    pub fn apart(wardrobe: Wardrobe, lent: bool) -> Self {
+        let n = APART.fetch_add(1, Ordering::Relaxed);
+        Self { n, wardrobe, lent }
+    }
+
     fn drawn(&self) -> Drawn {
         (self.n, Arc::clone(self.wardrobe.store()))
     }
 
-    fn body(&self, r: &Rows) -> Option<Body> {
+    pub fn body(&self, r: &Rows) -> Option<Body> {
         self.wardrobe.body(&r.of, r.scale, r.motions)
     }
 }
@@ -191,12 +204,20 @@ impl Shapes {
             self.asked = None;
             self.pane.is_away();
         }
-        let wanted = std::mem::take(&mut self.wanted);
+        let mut wanted = std::mem::take(&mut self.wanted);
         let page = self.paged.as_ref().filter(|p| p.0 == self.frame);
         let given = page.and_then(|p| p.1.as_ref());
-        let given = given.or_else(|| self.shape.get().map(|s| &s.given));
+        let own = self.shape.get().map(|s| &s.given);
         // Pages have small pictures also while nothing is selected.
-        let given = given.or_else(|| self.given.get()?.as_ref().ok());
+        let own = own.or_else(|| self.given.get()?.as_ref().ok());
+        if given.is_some_and(|g| g.lent) {
+            // What else is seen beside what another month lends is of the world's own.
+            let files = own.map(|g| g.drawn());
+            for small in &mut wanted {
+                small.files = small.files.take().or_else(|| files.clone());
+            }
+        }
+        let given = given.or(own);
         if let Some(files) = given.map(|g| g.drawn()) {
             let view = self.pane.wants().filter(|_| self.draws);
             if self.artist.is_some() || view.is_some() || !wanted.is_empty() {
@@ -314,7 +335,11 @@ impl Shapes {
         let new = self.given.want(jobs, &key, move || {
             let month = months.own(at)?.ok_or("they are gone")?;
             let wardrobe = Wardrobe::new(Arc::new(month.store()?), dresser);
-            Ok(Arc::new(Given { n, wardrobe }))
+            Ok(Arc::new(Given {
+                n,
+                wardrobe,
+                lent: false,
+            }))
         });
         self.read += u32::from(new);
     }
@@ -350,7 +375,17 @@ impl Shapes {
     /// while it is drawn.
     pub fn small(
         &mut self,
+        key: (u64, u32),
+        of: impl Fn() -> Option<Body> + Send + Sync + 'static,
+    ) -> Option<Image> {
+        self.small_of(key, None, of)
+    }
+
+    /// The same, drawn from the files `given` when it says some.
+    pub fn small_of(
+        &mut self,
         (key, side): (u64, u32),
+        given: Option<&Given>,
         of: impl Fn() -> Option<Body> + Send + Sync + 'static,
     ) -> Option<Image> {
         if let Some(held) = self.held.get_mut(&key) {
@@ -359,7 +394,13 @@ impl Shapes {
         }
         if self.draws && !self.wanted.iter().any(|s| s.key == key) {
             let of = Arc::new(of);
-            self.wanted.push(Small { key, side, of });
+            let files = given.map(Given::drawn);
+            self.wanted.push(Small {
+                key,
+                side,
+                of,
+                files,
+            });
         }
         Some(Image::default())
     }

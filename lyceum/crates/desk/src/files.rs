@@ -21,8 +21,10 @@ use lyceum_widgets::theme::{self, Look, PAD};
 
 use crate::art::Art;
 use crate::bring::{self, Flaw};
+use crate::desk::Others;
 use crate::doer::Picture;
 use crate::job::Slot;
+use crate::lend::Lending;
 use crate::panel::Now;
 
 /// The files of the months of an open world. Nobody looks for them until something asks.
@@ -37,6 +39,8 @@ pub(crate) struct Files {
     laid: RefCell<Slot<u64, u64>>,
     /// What is wrong with it: by the month, the picture, and whether the month's files are here.
     wrong: RefCell<Slot<(usize, u64, bool), Flaws>>,
+    /// The months something can be borrowed from.
+    pub lends: RefCell<Lending>,
 }
 
 /// What is wrong with the world's own artwork in a month.
@@ -46,9 +50,10 @@ pub(crate) type Flaws = Arc<Vec<Flaw>>;
 pub(crate) type There = Arc<OnceLock<Arc<Months>>>;
 
 impl Files {
-    /// Those that are had from `places`; none at all without.
-    pub fn new(places: Option<Places>) -> Self {
+    /// Those that are had from `places`; none at all without. Another world is read by `others`.
+    pub fn new(places: Option<Places>, others: Others) -> Self {
         Self {
+            lends: RefCell::new(Lending::new(places.clone(), others)),
             places,
             months: RefCell::default(),
             there: There::default(),
@@ -144,7 +149,7 @@ impl Files {
 
     /// Whether any are being made, or got.
     pub fn is_busy(&self) -> bool {
-        self.there().is_some_and(|m| m.is_busy())
+        self.there().is_some_and(|m| m.is_busy()) || self.lends.borrow().is_busy()
     }
 
     /// What the months changed in the files, as far as that is known.
@@ -478,12 +483,16 @@ impl Act {
     }
 
     pub fn does(self, now: &Now<'_>, at: usize) {
-        let Some(months) = now.files.there() else {
-            return;
-        };
-        match self {
+        if let Some(months) = now.files.there() {
             // With the month before, it is known what this one did to them.
-            Self::Make => months.want(&with_last(now.at)),
+            self.on(&months, at, &with_last(now.at));
+        }
+    }
+
+    /// Does it for the month of `months` at `at`; those at `makes` are made.
+    pub fn on(self, months: &Months, at: usize, makes: &[usize]) {
+        match self {
+            Self::Make => months.want(makes),
             Self::Get | Self::Again => months.get(at),
             Self::Stop => months.stop(),
             Self::Look => months.look_again(),

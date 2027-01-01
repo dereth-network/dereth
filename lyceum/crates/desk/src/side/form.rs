@@ -32,7 +32,7 @@ use crate::job::Slot;
 use crate::lists::{is_list, is_nested, is_told, page, Lines};
 use crate::offers::of_value;
 use crate::page::life::changes;
-use crate::page::{look, model, roll, For, Life, Looked, Page};
+use crate::page::{borrow, look, model, roll, For, Life, Looked, Page};
 use crate::panel::{Now, Wish};
 use crate::pick::Pick;
 use crate::shape::pane;
@@ -433,6 +433,9 @@ impl Form {
             verb(ui, "Duplicate", verbs::Verb::Another);
             if look::can(now, thing) && draw::link(ui, "Edit Look").clicked() {
                 now.wish(Wish::Open(Page::Look(Looked::Of(thing.item))));
+            }
+            if borrow::can(now, thing) && draw::link(ui, "Borrow Look").clicked() {
+                now.wish(Wish::Open(Page::Borrow(thing.item)));
             }
             if model::can(now, thing) && draw::link(ui, "Import Model").clicked() {
                 now.wish(Wish::Open(Page::Model(None, Some(For::Thing(thing.item)))));

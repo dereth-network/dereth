@@ -321,6 +321,7 @@ impl Center {
             | Leaf::Talk(_)
             | Leaf::Roll(_)
             | Leaf::Look(_)
+            | Leaf::Borrow(_)
             | Leaf::Art(_)
             | Leaf::Life(_) => {}
         }

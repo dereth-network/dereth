@@ -592,8 +592,10 @@ pub fn month(layer: &Layer) -> String {
     layer.called.clone()
 }
 
-/// The month of the day `date`, `YYYY-MM-DD`: nothing without one.
-pub(crate) fn dated(date: &str) -> Option<String> {
+/// The month of the day `date`, `YYYY-MM-DD`, or of what begins so, as the id of a month: nothing
+/// without one.
+#[must_use]
+pub fn dated(date: &str) -> Option<String> {
     let mut parts = date.split('-');
     let year = parts.next()?;
     let month: usize = parts.next()?.parse().ok()?;

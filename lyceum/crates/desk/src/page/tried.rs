@@ -4,20 +4,17 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use dereth_artwork::own::Own;
 use dereth_pack::error::Error;
+use lyceum_annals::brought::Borrows;
 use lyceum_dats::{Month, Months};
 use lyceum_looks::Body;
 
 use crate::bring::Fault;
 use crate::doer::Picture;
 use crate::shape::Given;
-
-/// The numbers of the files such pictures are of, which are no month's.
-static NEXT: AtomicU32 = AtomicU32::new(1 << 31);
 
 /// It, drawn: the files with it, and what is seen of them.
 #[derive(Debug)]
@@ -45,6 +42,15 @@ impl Trial {
     /// Why the game can't have them, as a part of a sentence. What was wrong before is no reason:
     /// it is told elsewhere.
     pub fn with(&self, files: BTreeMap<String, Arc<[u8]>>) -> Result<(Month, Own), String> {
+        self.with_lent(files, &Borrows::new())
+    }
+
+    /// The same, where what the files borrow is as `borrows` says.
+    pub fn with_lent(
+        &self,
+        files: BTreeMap<String, Arc<[u8]>>,
+        borrows: &Borrows,
+    ) -> Result<(Month, Own), String> {
         let month = self.months.own(self.at)?.ok_or("the DAT files are gone")?;
         let update = &self.picture.world.annals.layers[self.at].id;
         let (pack, dir) = &self.pack;
@@ -59,6 +65,9 @@ impl Trial {
         let bad = wrong(&own.put_over(update, (pack, dir), files));
         if let Some(why) = bad.into_iter().next() {
             return Err(why);
+        }
+        for (name, at) in borrows {
+            own.lock.borrow_from(name, at.clone());
         }
         own.number_plain().map_err(|e| e.to_string())?;
         let lender = self.months.lender(&own, update);
@@ -76,8 +85,7 @@ impl Trial {
 
     /// The files of `month`, for a picture.
     pub fn given(&self, month: &Month) -> Result<Arc<Given>, String> {
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let wardrobe = self.given.wardrobe.over(Arc::new(month.store()?));
-        Ok(Arc::new(Given { n, wardrobe }))
+        Ok(Arc::new(Given::apart(wardrobe, false)))
     }
 }

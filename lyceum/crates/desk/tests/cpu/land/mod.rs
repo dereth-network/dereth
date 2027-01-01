@@ -1,5 +1,6 @@
 //! The map, and the data files it stands on.
 
+mod borrows;
 pub mod dressed;
 pub mod files;
 mod icons;

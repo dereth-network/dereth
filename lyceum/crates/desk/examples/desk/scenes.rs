@@ -16,7 +16,7 @@ pub type Window = Offscreen<Desk>;
 /// Something a person does before the picture is taken.
 pub type Scene = (&'static str, fn(&mut Window));
 
-const SCENES: [Scene; 149] = [
+const SCENES: [Scene; 159] = [
     ("month", |w| to(w, "2012-02", &Page::Month)),
     ("wrong", |w| to(w, "2003-06", &Page::Wrong)),
     ("wrong-one", |w| {
@@ -93,6 +93,71 @@ const SCENES: [Scene; 149] = [
     ("icons-early", |w| {
         to(w, "2000-05", &Page::list("kind:weenie Sword"));
         w.click("Name, row 4");
+    }),
+    // In a world of one's own that begins in a month of another: the look of a later one.
+    ("borrow-month", |w| {
+        to(w, "2026-12", &Page::list("weenie 192"));
+        w.click("Name, row 1");
+        rest(w);
+        w.click("Borrow Look");
+    }),
+    ("borrow-pictures", |w| {
+        w.click(At::nth("Month", 1))
+            .type_text("June 2010")
+            .key(Key::Enter);
+        rest(w);
+    }),
+    ("borrow-chosen", |w| {
+        w.click("Search").type_text("guruk").key(Key::Enter);
+        rest(w);
+        let is = |n: &String| n.starts_with("Guruk Brute");
+        let one = w.names().into_iter().rfind(is);
+        if let Some(one) = one {
+            w.click(one.as_str());
+        }
+    }),
+    ("borrow-used", |w| {
+        w.click("Use This Look");
+    }),
+    ("borrow-copy", |w| {
+        rest(w);
+        w.click("Edit Look");
+    }),
+    ("borrow-copied", |w| {
+        w.click("Make a Copy");
+    }),
+    ("borrow-picker", |w| {
+        to(w, "2026-12", &Page::list("weenie 51"));
+        w.click("Name, row 1");
+        rest(w);
+        w.key_with(Modifiers::COMMAND, Key::K)
+            .type_text("Change Model")
+            .key(Key::Enter);
+    }),
+    ("borrow-listed", |w| {
+        to(w, "2026-12", &Page::list("weenie 192"));
+        w.click("Looks");
+    }),
+    ("borrow-armor", |w| {
+        to(w, "2026-12", &Page::list("weenie 51"));
+        w.click("Name, row 1");
+        rest(w);
+        w.click("Borrow Look");
+        rest(w);
+        w.click("Search").type_text("olthoi").key(Key::Enter);
+        rest(w);
+        let is = |n: &String| n.starts_with("Olthoi Cuirass");
+        if let Some(one) = w.names().into_iter().find(is) {
+            w.click(one.as_str());
+        }
+    }),
+    ("borrow-worn", |w| {
+        w.click("Use This Look");
+        rest(w);
+        to(w, "2026-12", &Page::list("weenie 51"));
+        w.click("Name, row 1");
+        rest(w);
+        w.click("Edit Look");
     }),
     ("icon-choose", |w| {
         chosen(w, "weenie 350");

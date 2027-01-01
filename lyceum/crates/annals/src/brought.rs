@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
+use dereth_pack::borrowed::Borrowed;
 use sha2::{Digest as _, Sha256};
 
 use crate::draft::{Draft, Hand, Refused, View};
@@ -48,12 +49,16 @@ pub enum Says {
 /// The numbers records have, by what kind of record they are and what they are called.
 pub type Numbers = BTreeMap<String, BTreeMap<String, u32>>;
 
-/// What a draft makes of a file: what it says, or that there is none, and the numbers of what is in
-/// it.
+/// Where what the world borrows from another month is, by what it is called.
+pub type Borrows = BTreeMap<String, Borrowed>;
+
+/// What a draft makes of a file: what it says, or that there is none, the numbers of what is in
+/// it, and where what it borrows is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Brought {
     pub says: Option<Says>,
     pub numbers: Numbers,
+    pub borrowed: Borrows,
 }
 
 /// The SHA-256 of `bytes`, in hexadecimal.
@@ -234,6 +239,14 @@ impl View<'_> {
         out
     }
 
+    /// Where what the draft borrows from other months is. What the world's lockfile says of others
+    /// isn't among it.
+    #[must_use]
+    pub fn borrowed(&self) -> Borrows {
+        let all = self.draft.brought.values().flat_map(|b| &b.borrowed);
+        all.map(|(name, at)| (name.clone(), at.clone())).collect()
+    }
+
     /// The packs of which the draft changes files, by their layers and numbers: each with all its
     /// files as they are then, by their paths. Bytes that aren't in the world yet are in `store`;
     /// those that aren't there either are left out.
@@ -311,7 +324,12 @@ impl Draft {
                 });
             }
             // What was given a number keeps it, however often its file is changed.
-            for (kind, all) in d.brought.get(&place).into_iter().flat_map(|b| &b.numbers) {
+            let had = d.brought.get(&place);
+            for (name, at) in had.into_iter().flat_map(|b| &b.borrowed) {
+                let of = now.borrowed.entry(name.clone());
+                of.or_insert_with(|| at.clone());
+            }
+            for (kind, all) in had.into_iter().flat_map(|b| &b.numbers) {
                 let of = now.numbers.entry(kind.clone()).or_default();
                 for (name, n) in all {
                     of.entry(name.clone()).or_insert(*n);

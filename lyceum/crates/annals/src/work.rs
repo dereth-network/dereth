@@ -26,11 +26,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use dereth_pack::borrowed::{Borrowed, BORROWED};
 use dereth_pack::lineage::Take;
 use rayon::prelude::*;
 
 use crate::already;
-use crate::brought::{is_digest, Brought, Numbers, Place, Says};
+use crate::brought::{is_digest, Borrows, Brought, Numbers, Place, Says};
 use crate::change::Came;
 use crate::compile::kind_of;
 use crate::draft::{Draft, Hand, How, Question, Reason, Refused, View, Why};
@@ -134,6 +135,8 @@ pub enum What {
         was: Option<Says>,
         now: Option<Says>,
         numbers: Numbers,
+        /// Where what it borrows from other months is.
+        borrowed: Borrows,
     },
     Rule(Rule),
     /// Several things done as one.
@@ -306,6 +309,14 @@ impl What {
         }
     }
 
+    fn borrows(&self) -> bool {
+        match self {
+            Self::File { borrowed, .. } => !borrowed.is_empty(),
+            Self::Several(all) => all.iter().any(Self::borrows),
+            _ => false,
+        }
+    }
+
     /// It with the file that `next` changes as that leaves it, when it changes that itself;
     /// `Some(None)` when nothing is left of it.
     #[allow(clippy::option_option)] // not one with it, nothing any more, or this
@@ -316,15 +327,19 @@ impl What {
                     path,
                     was,
                     numbers: had,
+                    borrowed: lent,
                     ..
                 },
                 Self::File {
                     path: p,
                     now,
                     numbers,
+                    borrowed,
                     ..
                 },
             ) if path == p => {
+                let mut lent = lent.clone();
+                lent.extend(borrowed.clone());
                 let mut all = had.clone();
                 for (kind, more) in numbers {
                     all.entry(kind.clone()).or_default().extend(more.clone());
@@ -334,6 +349,7 @@ impl What {
                     was: was.clone(),
                     now: now.clone(),
                     numbers: all,
+                    borrowed: lent,
                 }))
             }
             (Self::Several(all), Self::File { .. }) => {
@@ -461,15 +477,20 @@ impl Act {
                 ) => (item, like) == (i, l) && turns(fields, f),
                 (
                     What::File {
-                        path, now, numbers, ..
+                        path,
+                        now,
+                        numbers,
+                        borrowed,
+                        ..
                     },
                     What::File {
                         path: p,
                         now: n,
                         numbers: m,
+                        borrowed: b,
                         ..
                     },
-                ) => (path, now, numbers) == (p, n, m),
+                ) => (path, now, numbers, borrowed) == (p, n, m, b),
                 (What::Several(all), What::Several(a)) => {
                     all.len() == a.len() && all.iter().zip(a).all(|(a, b)| alike(a, b))
                 }
@@ -1465,6 +1486,11 @@ impl Work {
         self.acts().any(|a| a.what.files(None))
     }
 
+    /// Whether it borrows something from another month that the world doesn't yet.
+    fn borrows(&self) -> bool {
+        self.acts().any(|a| a.what.borrows())
+    }
+
     /// The work as text, to be read again ([`Work::read`]).
     #[must_use]
     pub fn text(&self) -> String {
@@ -1478,7 +1504,12 @@ impl Work {
         // What an older program can read stays as it writes it itself.
         out.insert(
             "format".into(),
-            if self.has_files() { FORMAT } else { 1 }.into(),
+            match self.has_files() {
+                true if self.borrows() => FORMAT,
+                true => FILES,
+                false => 1,
+            }
+            .into(),
         );
         if !self.draft.by.is_empty() {
             out.insert("by".into(), self.draft.by.as_str().into());
@@ -1847,10 +1878,12 @@ fn perform(d: &mut Draft, doing: &Doing<'_>, what: &What) -> Result<(), Refused>
             was,
             now,
             numbers,
+            borrowed,
         } => {
             let now = Brought {
                 says: now.clone(),
                 numbers: numbers.clone(),
+                borrowed: borrowed.clone(),
             };
             d.set_file(annals, at, (path, was.as_ref()), now, hand)
         }
@@ -2023,8 +2056,10 @@ const DOES: [&str; 10] = [
     "set", "make", "take_out", "put_back", "bring", "hold", "yield", "file", "rule", "several",
 ];
 
-/// The newest format there is of a piece of work: the first that says files packs bring.
-pub(crate) const FORMAT: i64 = 2;
+/// The first format of a piece of work that says files packs bring.
+const FILES: i64 = 2;
+/// The newest there is: the first that says where what is borrowed from another month is.
+pub(crate) const FORMAT: i64 = 3;
 
 /// How many entries a list an act sets may have: many times those of the longest there is.
 const ENTRIES: usize = 20_000;
@@ -2125,6 +2160,7 @@ fn what_to(what: &What) -> toml::Table {
             was,
             now,
             numbers,
+            borrowed,
         } => {
             let mut t = toml::Table::new();
             t.insert("path".into(), path.as_str().into());
@@ -2136,6 +2172,15 @@ fn what_to(what: &What) -> toml::Table {
             if !numbers.is_empty() {
                 let numbers = toml::Table::try_from(numbers).unwrap_or_default();
                 t.insert("numbers".into(), numbers.into());
+            }
+            let part = |(name, at): (&String, &Borrowed)| {
+                let mut part = at.part(name).parse::<toml::Table>().ok()?;
+                let all = part.get_mut(BORROWED)?.as_table_mut()?;
+                Some((name.clone(), all.remove(name)?))
+            };
+            let borrowed: toml::Table = borrowed.iter().filter_map(part).collect();
+            if !borrowed.is_empty() {
+                t.insert(BORROWED.into(), borrowed.into());
             }
             ("file", t.into())
         }
@@ -2158,7 +2203,7 @@ fn read_what(t: &toml::Table) -> Result<What, String> {
         ("make", &["item", "like", "fields"]),
         ("hold", &["item", "field"]),
         ("yield", &["item", "field"]),
-        ("file", &["path", "was", "now", "numbers"]),
+        ("file", &["path", "was", "now", "numbers", BORROWED]),
     ] {
         if let Some(v) = t.get(what).and_then(toml::Value::as_table) {
             only(v, &format!("`{what}`"), known)?;
@@ -2207,6 +2252,11 @@ fn read_what(t: &toml::Table) -> Result<What, String> {
         let numbers = v.get("numbers").cloned();
         let path = text(v, "path").ok_or("no file is given")?;
         crate::brought::path_of(&path)?;
+        let borrowed = match v.get(BORROWED) {
+            None => toml::Table::new(),
+            Some(all) => all.as_table().ok_or("`borrowed` isn't a table")?.clone(),
+        };
+        let of = |(name, v): (String, _)| Ok((name.clone(), Borrowed::of_value(&name, v)?));
         return Ok(What::File {
             was: says("was")?,
             now: says("now")?,
@@ -2214,6 +2264,10 @@ fn read_what(t: &toml::Table) -> Result<What, String> {
                 None => Numbers::new(),
                 Some(n) => n.try_into().map_err(|_| "`numbers` must be numbers")?,
             },
+            borrowed: borrowed
+                .into_iter()
+                .map(of)
+                .collect::<Result<_, String>>()?,
             path,
         });
     }

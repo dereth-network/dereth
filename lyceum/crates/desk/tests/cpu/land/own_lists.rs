@@ -111,7 +111,7 @@ fn a_look_is_renamed_where_it_is_listed_and_says_which_thing_has_it() {
     stays(
         &mut w,
         "Remove Short Axe",
-        "Used by Short Axe. Change that first.",
+        "In use. Give Short Axe another look first.",
     );
     // One types at once, and one who doesn't want to after all leaves it as it was.
     press(&mut w, "Rename Short Axe");

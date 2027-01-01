@@ -462,6 +462,7 @@ fn a_part_by_itself_is_whole_and_in_the_middle_of_its_picture() {
         key: 1,
         side: 64,
         of: Arc::new(of),
+        files: None,
     };
     artist.pictures(&(1, Arc::new(store)), vec![small]);
     let drawn = loop {
@@ -478,4 +479,49 @@ fn a_part_by_itself_is_whole_and_in_the_middle_of_its_picture() {
     let (low, high) = (across.iter().min(), across.iter().max());
     let (low, high) = (low.expect("it is seen"), high.expect("it is seen"));
     assert!((low + high).abs_diff(64) < 12, "from {low} to {high}");
+}
+
+#[test]
+fn a_cuirass_by_itself_fills_its_picture_as_it_cannot_on_a_whole_person() {
+    require_dats();
+    let store = Arc::new(RetailDatStore::open_dir(&dat_dir()).expect("the retail files"));
+    let files = DatFiles::new(Arc::clone(&store));
+    let (cuirass, silver) = (0x1000_00A0, Some(20));
+    let worn = start::worn_in(&files, cuirass, silver, Some(0.5)).expect("it dresses people");
+    let piece = start::piece(&files, cuirass, silver, Some(0.5)).expect("it dresses people");
+    let (rings, bell) = channel();
+    let mut artist = Artist::new(Arc::new(move || {
+        let _ = rings.send(());
+    }));
+    let small = [(1, worn), (2, piece)].map(|(key, body)| Small {
+        key,
+        side: 64,
+        of: Arc::new(move || Some(body.clone())),
+        files: None,
+    });
+    artist.pictures(&(1, store), small.to_vec());
+    let mut drawn = Vec::new();
+    while drawn.len() < 2 {
+        // Only one that hangs takes this long.
+        bell.recv_timeout(Duration::from_secs(120)).expect("drawn");
+        drawn.extend(artist.take().1);
+    }
+    drawn.sort_by_key(|d| d.key);
+    // From the highest point of each that is seen to the lowest.
+    let size = drawn.iter().map(|d| {
+        let picture = d.picture.as_ref().expect("the files have it");
+        let points = picture.rgba.as_chunks::<4>().0.iter().enumerate();
+        let on: Vec<usize> = points
+            .filter(|(_, p)| p[..3] != GROUND)
+            .map(|p| p.0)
+            .collect();
+        (on.len(), on.last().expect("it is seen") / 64 - on[0] / 64)
+    });
+    let size: Vec<_> = size.collect();
+    assert!(
+        size.iter().all(|s| s.1 > 32),
+        "both are as high as they can be: {size:?}"
+    );
+    // Framed as the person is, it would have a part of their points.
+    assert!(size[1].0 > size[0].0, "{size:?}");
 }

@@ -264,3 +264,19 @@ fn what_is_borrowed_after_a_month_was_got_waits_until_a_person_asks_for_it() {
     months.wait();
     assert_eq!(months.borrowed(2), None);
 }
+
+#[test]
+fn a_month_that_is_here_says_in_which_capture_a_thing_of_it_is() {
+    let world = World::new("dats-borrowed-found");
+    let months = world.months(world.places());
+    months.want(&[0, 2]);
+    months.wait();
+    let own = borrows("portal-new");
+    let (row, _) = own.borrows("c").next().unwrap();
+    let expected = own.lock.borrowed("looks:gray").unwrap();
+    assert_eq!(months.find(2, &row.item).as_ref(), Ok(expected));
+    let none = months.find(0, &row.item).unwrap_err();
+    assert!(none.contains("0x04000010"), "{none}");
+    let none = months.find(3, &row.item).unwrap_err();
+    assert_eq!(none, "its DAT files aren't on this computer");
+}

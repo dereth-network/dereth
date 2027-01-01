@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use egui::{vec2, ColorImage, Rect, ScrollArea, TextureHandle, TextureOptions, Ui};
-use lyceum_annals::brought::{Numbers, Says};
+use lyceum_annals::brought::{Borrows, Numbers, Says};
 use lyceum_annals::tell::untitled;
 use lyceum_annals::{Act, What};
 use lyceum_foundry::clothing_edit::Named;
@@ -396,6 +396,7 @@ fn act(
         was: None,
         now: Some(says),
         numbers: Numbers::new(),
+        borrowed: Borrows::new(),
     };
     let mut all = vec![
         brings(new.path, Says::Text(rows)),

@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use dereth_artwork::symbol::Kind;
 use egui::Context;
 use lyceum_annals::{ItemId, ValueId, What};
 use lyceum_looks::Body;
@@ -16,7 +17,8 @@ use crate::art::Sort;
 use crate::doer::Picture;
 use crate::icons::choose::{All, Found, One};
 use crate::job::Slot;
-use crate::panel::Now;
+use crate::page::{borrow, Page};
+use crate::panel::{Now, Wish};
 use crate::thing::value;
 
 /// The side of a picture, in pixels.
@@ -127,12 +129,14 @@ impl Choose {
             _ => ("value", "No shades found"),
         };
         let asks = format!("{title}: search by {by}");
+        let lends = matches!(self.field.as_str(), MODEL | CLOTHING) && borrow::can(now, &thing);
         let sheet = Sheet::new(&groups)
             .large()
             .asks(&asks)
             .empty(empty)
             .now((0..found.ones.len()).find(|i| one(*i).is_some_and(is)))
-            .busy(!self.found.has(&key));
+            .busy(!self.found.has(&key))
+            .more(lends.then_some("From Another Month…"));
         let chosen = sheet.show(ctx, &mut self.state, |i| {
             let (Some(one), Some(shape)) = (one(i), &shape) else {
                 return Pictured::default();
@@ -155,6 +159,9 @@ impl Choose {
                 },
             }
         });
+        if self.state.takes_more() {
+            now.wish(Wish::Open(Page::Borrow(self.item)));
+        }
         if let Some(one) = chosen.and_then(one) {
             let v = match self.field.as_str() {
                 SHADE => offers.shades.get(one.id as usize).map(|s| s.0.into()),
@@ -195,7 +202,7 @@ impl Offers {
             MODEL => {
                 let mut all = All::of(picture, &wardrobe.setups(), (kind, own), field, at);
                 all.ones.retain(|o| wardrobe.has(o.id));
-                all.own_first(picture.art().sorted(Sort::Model));
+                all.own_first(picture.art().offers(Sort::Model, Kind::Setup));
                 Self {
                     all,
                     ..Self::default()
@@ -205,7 +212,7 @@ impl Offers {
                 let fits = wardrobe.dressing(look.setup.unwrap_or(0));
                 let mut all = All::of(picture, fits, (kind, own), field, at);
                 all.ones.retain(|o| fits.contains(&o.id));
-                all.own_first(picture.art().sorted(Sort::Look));
+                all.own_first(picture.art().offers(Sort::Look, Kind::Clothing));
                 Self {
                     all,
                     ..Self::default()

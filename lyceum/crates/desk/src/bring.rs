@@ -77,7 +77,7 @@ impl World {
             let more = own.put_what_reads(update, &pack.name, files);
             wrong.extend(more.iter().map(Fault::of));
         }
-        own.lock = lock(&view.numbers(), &own.lock);
+        own.lock = lock(view, &own.lock);
         Laid { own, wrong }
     }
 }
@@ -156,14 +156,17 @@ fn row_at(text: &str, line: usize) -> Option<String> {
     named.next()
 }
 
-/// The lockfile `saved` with these numbers in place of its own: where what is borrowed is stays as
-/// it says.
-fn lock(numbers: &Numbers, saved: &WorldLock) -> WorldLock {
+/// The lockfile `saved` with the numbers `view` has in place of its own, and where what the changes
+/// borrow is beside what it says of that.
+fn lock(view: &View<'_>, saved: &WorldLock) -> WorldLock {
     let mut out = WorldLock::default();
     for (name, at) in saved.all_borrowed() {
         out.borrow_from(name, at.clone());
     }
-    for (kind, all) in numbers {
+    for (name, at) in view.borrowed() {
+        out.borrow_from(&name, at);
+    }
+    for (kind, all) in &view.numbers() {
         let Some(kind) = Kind::parse(kind) else {
             continue;
         };
@@ -180,7 +183,7 @@ fn lock(numbers: &Numbers, saved: &WorldLock) -> WorldLock {
 /// There are no more to be had.
 pub(crate) fn number(view: &View<'_>, kind: &str, symbol: &str) -> Result<u32, String> {
     let kind = Kind::parse(kind).ok_or("no such record")?;
-    let mut lock = lock(&view.numbers(), &WorldLock::default());
+    let mut lock = lock(view, &WorldLock::default());
     own::number(&mut lock, [(kind, symbol)]).map_err(|e| e.to_string())?;
     lock.get(kind, symbol).ok_or_else(|| "no number".to_owned())
 }

@@ -147,6 +147,25 @@ impl Borrowed {
         Ok(out)
     }
 
+    /// What a lockfile says of `name`, which this is, as TOML.
+    #[must_use]
+    pub fn part(&self, name: &str) -> String {
+        let mut out = String::new();
+        self.write(name, &mut out);
+        out
+    }
+
+    /// Reads what [`Self::part`] says of `name`, from anywhere but a lockfile.
+    ///
+    /// # Errors
+    /// What no lockfile may say.
+    pub fn of_value(name: &str, value: toml::Value) -> Result<Self, String> {
+        Self::read(Path::new("world.lock"), name, value).map_err(|e| match e {
+            Error::Source { why, .. } => why,
+            other => other.to_string(),
+        })
+    }
+
     pub(crate) fn write(&self, name: &str, out: &mut String) {
         let _ = write!(
             out,

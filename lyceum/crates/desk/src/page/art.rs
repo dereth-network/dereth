@@ -4,13 +4,15 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use dereth_artwork::symbol::Kind;
+use dereth_rules::appearance::LookFiles as _;
 use egui::{
     pos2, vec2, Align, Button, CornerRadius, Id, Key, Label, Layout, Rect, Response, RichText,
     ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, WidgetType,
 };
 use lyceum_annals::tell::count;
 use lyceum_annals::Act;
-use lyceum_looks::start;
+use lyceum_looks::{start, Body, DatFiles};
 use lyceum_widgets::field::{Field, FormState};
 use lyceum_widgets::theme::{self, Look, PAD};
 use lyceum_widgets::Image;
@@ -58,6 +60,7 @@ impl Sort {
             Self::Look => "Looks",
             Self::Texture => "Textures",
             Self::Model => "Models",
+            Self::Borrowed => "Borrowed Looks",
         }
     }
 
@@ -67,6 +70,7 @@ impl Sort {
             Self::Look => "Look",
             Self::Texture => "Texture",
             Self::Model => "Model",
+            Self::Borrowed => "Borrowed Look",
         }
     }
 }
@@ -91,10 +95,11 @@ impl Artworks {
             return note(ui, why);
         }
         let brings = match self.sort {
-            Sort::Look => {
+            Sort::Look | Sort::Borrowed => {
                 note(
                     ui,
-                    "To add one, select a creature, armor or clothing and press Edit Look.",
+                    "To add one, select a creature, armor or clothing and press Edit Look or \
+                     Borrow Look.",
                 );
                 None
             }
@@ -114,8 +119,7 @@ impl Artworks {
         let used = self.used.get().cloned();
         let is_known = self.used.has(&now.picture.revision);
         let art = now.picture.art();
-        let all = art.sorted(self.sort);
-        let all: Vec<&Own> = all
+        let all: Vec<&Own> = (art.listed(self.sort).into_iter())
             .filter(|o| usize::from(o.place.layer) <= now.at)
             .collect();
         if all.is_empty() {
@@ -207,6 +211,12 @@ impl Artworks {
                 Some(users) if users.is_empty() => drop(draw::weak(ui, "Not used")),
                 Some(users) => used_by(ui, now, own, users),
             }
+            if let Some(lent) = &own.lent {
+                draw::weak(
+                    ui,
+                    format!("· From {}", super::borrow::from_month(&lent.from)),
+                );
+            }
             let month = usize::from(own.place.layer);
             if month != now.at {
                 draw::weak(ui, format!("· Added in {}", now.month(month)));
@@ -232,10 +242,12 @@ impl Artworks {
             }
         }
         if let Some(users) = users.filter(|u| !u.is_empty()) {
-            remove.on_disabled_hover_text(format!(
-                "Used by {}. Change that first.",
-                named(now, users)
-            ));
+            let its = named(now, users);
+            let is_look = matches!(own.sort, Sort::Look | Sort::Borrowed);
+            remove.on_disabled_hover_text(match is_look && users.art.is_empty() {
+                true => format!("In use. Give {its} another look first."),
+                false => format!("Used by {its}. Change that first."),
+            });
         }
         if button(ui, !busy, "Rename", own).clicked() {
             self.naming = Some((which(own), None));
@@ -273,7 +285,7 @@ pub(crate) fn of<'a>(now: &'a Now<'_>, acts: &[&Act]) -> Vec<&'a Own> {
         .collect();
     let all = Sort::ALL
         .into_iter()
-        .flat_map(|s| now.picture.art().sorted(s));
+        .flat_map(|s| now.picture.art().listed(s));
     let is = |o: &&Own| {
         let month = layers[usize::from(o.place.layer)].id.as_str();
         written.contains(&(month, o.place.path.as_str()))
@@ -297,6 +309,7 @@ pub(crate) fn show(ui: &mut Ui, now: &Now<'_>, all: &[&Own]) {
                     if draw::link(ui, &own.title).clicked() {
                         now.wish(Wish::Open(match own.sort {
                             Sort::Look => look_of(own),
+                            Sort::Borrowed => Page::Art(Sort::Look),
                             sort => Page::Art(sort),
                         }));
                     }
@@ -393,11 +406,35 @@ fn image(now: &Now<'_>, own: &Own) -> Option<Image> {
     let mut shapes = now.shapes.borrow_mut();
     let given = shapes.given(now).ok().flatten()?;
     let key = hash(&("artwork", given.n, id, hash(&own.text)));
-    let sort = own.sort;
+    let (sort, lent) = (own.sort, own.lent.clone());
     shapes.small((key, POINTS), move || {
-        given.wardrobe.read(|files| match sort {
-            Sort::Look => start::worn(files, id),
+        given.wardrobe.read(|files| match (sort, &lent) {
+            (_, Some(lent)) => {
+                let of = |kind| lent.ids.get(&kind).copied();
+                let (setup, table) = (of(Kind::Setup), of(Kind::Clothing));
+                // A creature stands in its own look; of what people wear only that is
+                // seen.
+                match (of(Kind::MotionTable).and(setup), table) {
+                    (Some(setup), Some(table)) => {
+                        let under = of(Kind::Palette);
+                        let scheme = files.clothing(table);
+                        let scheme =
+                            scheme.and_then(|t| t.palette_templates.keys().next().copied());
+                        Some(start::on(files, setup, table, scheme, Some(0.5), under))
+                    }
+                    (Some(setup), None) => Some(start::alone(setup)),
+                    (None, Some(table)) => piece(files, table),
+                    (None, None) => setup.map(start::alone),
+                }
+            }
+            (Sort::Look, None) => piece(files, id),
             _ => Some(start::alone(id)),
         })
     })
+}
+
+/// What the clothing table `table` puts on a body, for a picture of it in a list.
+fn piece(files: &DatFiles, table: u32) -> Option<Body> {
+    let body = start::worn(files, table)?;
+    Some(start::only_covered(files, table, body))
 }

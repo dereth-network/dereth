@@ -1147,7 +1147,7 @@ fn work_reads_as_it_was_written() {
     assert_eq!(again.reason(), w.reason());
     assert_eq!(again.text(), text);
     assert_eq!(all(&again.over(&a)), all(&w.over(&a)));
-    assert!(Work::read(&a, "format = 3").is_err_and(|e| e.contains("newer")));
+    assert!(Work::read(&a, "format = 4").is_err_and(|e| e.contains("newer")));
     assert!(Work::read(&a, "x = 2").is_err());
     // Nothing a person mistyped goes by unheard.
     let act = "format = 1\n[[act]]\nmonth = '2001-02-b'\n";
@@ -1331,7 +1331,7 @@ fn a_change_says_what_came_of_it_and_is_done_again_elsewhere() {
 
     for (bytes, says) in [
         (&b"PK but no zip"[..], "zip"),
-        (b"format = 3", "newer"),
+        (b"format = 4", "newer"),
         (b"what = 1", "isn't a change"),
         (b"\xFF\xFE", "text"),
     ] {

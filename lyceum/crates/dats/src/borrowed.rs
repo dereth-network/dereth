@@ -2,16 +2,17 @@
 //! or whose records the store keeps, or the portal file of a base pair.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use dereth_artwork::borrow::Opened;
+use dereth_artwork::borrow::{self, Borrow, Found, Opened};
 use dereth_artwork::own::Own;
-use dereth_pack::borrowed::{PinnedFile, Source};
+use dereth_pack::borrowed::{Borrowed, PinnedFile, Source};
 use dereth_primitives::asset::ContainerEra;
 use dereth_primitives::DataId;
 
 use crate::capture::Had;
+use crate::month::Month;
 use crate::pair::{File, Pair};
 use crate::store::Records;
 
@@ -104,4 +105,52 @@ impl Lender {
         let bytes = had.read_one(id, pair.file(File::Portal)?, records);
         Ok((had.era, bytes.map_err(|e| format!("{name}: {e}"))?))
     }
+}
+
+/// Where `b` is in `month`, whose portal file is made from the captures `from` over its pair, which
+/// is the set of files `set`: what the world's lockfile says of it. The captures are read from the
+/// folder `store`.
+///
+/// # Errors
+/// As [`borrow::pin`], a capture that isn't kept, and a record that is in none of them.
+pub(crate) fn find(
+    store: &Path,
+    month: &Month,
+    (from, set): (&[&str], Option<&str>),
+    b: &Borrow,
+) -> Result<Borrowed, String> {
+    let words = |e: std::io::Error| e.to_string();
+    let pair = month.pair();
+    let base = pair.file(File::Portal)?;
+    let records = match from {
+        [] => None,
+        _ => Some(Records::open(store).map_err(words)?),
+    };
+    let mut captures = Vec::new();
+    for id in from {
+        let kept = records.as_ref();
+        let had = kept.and_then(|r| Had::kept(store, id, pair.iterations.portal, r));
+        let had = had.ok_or_else(|| format!("what was kept of {id} is damaged"))?;
+        captures.push((*id, had));
+    }
+    let found = |id: DataId| {
+        let Some(bytes) = month.read(File::Portal, id) else {
+            return Ok(None);
+        };
+        let is = |read: Option<Vec<u8>>| read.as_ref() == Some(&bytes);
+        let has = |had: &Had| is(had.read_one(id, base, records.as_ref()?).ok()).then_some(had.era);
+        let held = captures.iter();
+        let mut held =
+            held.filter_map(|(name, had)| Some((has(had)?, Source::Capture((*name).into()))));
+        let whole = || {
+            let has = is(base.base().read(id).ok());
+            Some((base.era(), Source::Set(set.filter(|_| has)?.to_owned())))
+        };
+        let (era, source) = held.next().or_else(whole).ok_or_else(|| {
+            let id = id.raw();
+            format!("{id:#010X} of that month is in none of the files it is put together from")
+        })?;
+        Ok(Some(Found { bytes, era, source }))
+    };
+    borrow::pin(b, &found)
 }

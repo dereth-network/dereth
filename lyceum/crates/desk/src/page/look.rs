@@ -13,7 +13,7 @@ use dereth_assets::motion::{ObjectEffect, TextureEffect};
 use dereth_primitives::DataId;
 use egui::{pos2, vec2, Color32, CornerRadius, Rect, ScrollArea, Sense, Slider, Ui};
 use egui::{WidgetInfo, WidgetType};
-use lyceum_annals::brought::{Place, Says};
+use lyceum_annals::brought::{Borrows, Place, Says};
 use lyceum_annals::meaning::Enum;
 use lyceum_annals::tell::count;
 use lyceum_annals::{Act, ItemId, Read, Turn, What};
@@ -27,6 +27,7 @@ use lyceum_widgets::tick::tick;
 use lyceum_widgets::Image;
 use serde::{Deserialize, Serialize};
 
+use super::borrow;
 use super::model::{For, Lies, Wear};
 use super::send::note;
 use super::{Among, Looked, Page};
@@ -411,7 +412,7 @@ fn color_names<'a>(now: &Now<'a>) -> Option<&'a Enum> {
 }
 
 /// The number in the field `field` of `thing`.
-fn id_in(now: &Now<'_>, thing: &Thing, field: &str) -> Option<u32> {
+pub(super) fn id_in(now: &Now<'_>, thing: &Thing, field: &str) -> Option<u32> {
     let view = now.view();
     let id = value(&view, &thing.state, field)?.int()?;
     u32::try_from(id).ok().filter(|id| *id != 0)
@@ -609,9 +610,11 @@ impl Looking {
     /// `thing` has a look of the game's: the person says what a copy of it is called, and who gets
     /// it.
     fn copies(&mut self, ui: &mut Ui, now: &Now<'_>, thing: &Thing, table: u32) {
+        let lent = now.picture.art().borrowed(table);
         let words = format!(
-            "{} has a look from the game. Make a copy of it for this world, then change the copy.",
-            thing.title
+            "{} has a look from {}. Make a copy of it for this world, then change the copy.",
+            thing.title,
+            lent.map_or_else(|| "the game".to_owned(), |l| borrow::from_month(&l.from))
         );
         let wear = self.wear(now, table);
         let asks = (&*words, "with this look", "Make a Copy");
@@ -727,7 +730,14 @@ impl Looking {
         let ready = given.is_some() && wear.is_some() && !now.is_busy();
         let pressed = ui.horizontal(|ui| {
             ui.add_space(LINE);
-            draw::main_button(ui, button, ready).clicked()
+            let pressed = draw::main_button(ui, button, ready).clicked();
+            if borrow::can(now, thing) {
+                ui.add_space(10.0);
+                if draw::link(ui, "Borrow Look").clicked() {
+                    now.wish(Wish::Open(Page::Borrow(thing.item)));
+                }
+            }
+            pressed
         });
         let (given, wear) = given.zip(wear).filter(|_| pressed.inner && ready)?;
         let who = match self.all {
@@ -1374,6 +1384,7 @@ fn copy(now: &Now<'_>, called: &str, from: From<'_>, who: &[ItemId]) -> Result<A
         was: None,
         now: text.map(Says::Text),
         numbers,
+        borrowed: Borrows::new(),
     }];
     for item in who {
         let Some(thing) = now.look(*item) else {

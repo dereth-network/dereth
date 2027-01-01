@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dereth_animation::parts::{ObjDesc, TextureMapChange};
+use dereth_animation::parts::{AnimPartChange, ObjDesc, TextureMapChange};
 use dereth_assets::material::{PFID_INDEX16, PFID_P8, RETAIL_PALETTE_ENTRIES};
 use dereth_assets::motion::ObjectEffect;
 use dereth_assets::texture_lookup::TextureLookup;
@@ -187,11 +187,65 @@ pub fn on(
 #[must_use]
 pub fn worn(files: &DatFiles, table: u32) -> Option<Body> {
     let clothes = files.clothing(table)?;
+    let scheme = clothes.palette_templates.keys().next().copied();
+    worn_in(files, table, scheme, Some(0.5))
+}
+
+/// The same in its color scheme `scheme` at `shade`, as a thing says that has the table.
+#[must_use]
+pub fn worn_in(
+    files: &DatFiles,
+    table: u32,
+    scheme: Option<u32>,
+    shade: Option<f64>,
+) -> Option<Body> {
+    let clothes = files.clothing(table)?;
     let bodies = || clothes.clothing_bases.keys().map(|s| s.0);
     let person = bodies().find(|s| !people(files, *s).is_empty());
     let setup = person.or_else(|| bodies().next())?;
-    let scheme = clothes.palette_templates.keys().next().copied();
-    Some(on(files, setup, table, scheme, Some(0.5), None))
+    Some(on(files, setup, table, scheme, shade, None))
+}
+
+/// The model of nothing, which clothing gives a part that isn't to be seen.
+const NOTHING: u32 = 0x0100_01EC;
+
+/// The same with nothing seen of the person but the parts it covers, for a picture of the piece.
+#[must_use]
+pub fn piece(
+    files: &DatFiles,
+    table: u32,
+    scheme: Option<u32>,
+    shade: Option<f64>,
+) -> Option<Body> {
+    let body = worn_in(files, table, scheme, shade)?;
+    Some(only_covered(files, table, body))
+}
+
+/// `body`, which wears the clothing table `table`: of a person only the parts it covers, and what is
+/// no person whole.
+#[must_use]
+pub fn only_covered(files: &DatFiles, table: u32, mut body: Body) -> Body {
+    let clothes = files.clothing(table);
+    let covers = clothes
+        .as_ref()
+        .and_then(|t| t.clothing_bases.get(&body.setup));
+    let is_person = !people(files, body.setup.raw()).is_empty();
+    let hides = is_person && files.store().portal_file().contains(DataId(NOTHING));
+    let Some(covers) = covers.filter(|_| hides) else {
+        return body;
+    };
+    for part_index in (0_u32..).take(PARTS.len()) {
+        if covers.iter().any(|c| c.part_num == part_index) {
+            continue;
+        }
+        let changes = &mut body.objdesc.part_changes;
+        changes.retain(|c| c.part_index != part_index);
+        changes.push(AnimPartChange {
+            part_index,
+            part_id: DataId(NOTHING),
+        });
+    }
+    body
 }
 
 /// How an item with the setup `setup`, drawn `scale` times as large, lies where it is dropped. `None`

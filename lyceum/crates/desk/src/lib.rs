@@ -46,6 +46,7 @@ mod icons;
 pub mod job;
 mod judged;
 mod left;
+mod lend;
 mod lists;
 mod made;
 mod map;

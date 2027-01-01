@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use dereth_artwork::own::Own;
+use dereth_artwork::own::{Own, Without};
 use dereth_assets::creation_rows::CREATION_TABLE;
 use dereth_assets::tables::{CharGen, StarterArea};
 use dereth_assets::{Decode as _, LandblockInfo};
@@ -156,6 +156,12 @@ impl Month {
         let mut brought = Brought::of(own, update, &self.with(Arc::default()), lent);
         let wrong = std::mem::take(&mut brought.wrong);
         (self.with(Arc::new(brought)), wrong)
+    }
+
+    /// What the month can't have of what the world borrows from others.
+    #[must_use]
+    pub fn without(&self) -> &[Without] {
+        &self.brought.without
     }
 
     /// The month with `bytes` as the record `id` of its portal file.

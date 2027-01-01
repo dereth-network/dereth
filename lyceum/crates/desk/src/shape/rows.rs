@@ -51,7 +51,7 @@ const TREASURE: u32 = 8;
 
 /// How a thing looks, as its rows say it.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Rows {
+pub(crate) struct Rows {
     /// The look, and what is always wielded with it.
     pub of: Question,
     pub scale: f32,

@@ -16,7 +16,6 @@ use lyceum_widgets::sheet::{Group, Pictured, Sheet, SheetState};
 
 use super::source::Source;
 use super::{Looks, Parts, ICON, OVER, UNDER};
-use crate::art::Own;
 use crate::doer::Picture;
 use crate::job::Slot;
 use crate::panel::Now;
@@ -258,10 +257,8 @@ impl All {
     }
 
     /// Puts those of a person's own before all others, each by what they call it.
-    pub fn own_first<'a>(&mut self, own: impl Iterator<Item = &'a Own>) {
-        let own: BTreeMap<u32, &str> = own
-            .filter_map(|o| Some((o.id?, o.title.as_str())))
-            .collect();
+    pub fn own_first<'a>(&mut self, own: impl Iterator<Item = (u32, &'a str)>) {
+        let own: BTreeMap<u32, &str> = own.collect();
         if own.is_empty() {
             return;
         }

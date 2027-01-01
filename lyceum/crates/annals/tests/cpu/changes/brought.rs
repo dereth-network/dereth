@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
-use lyceum_annals::brought::{digest, path_of, Numbers, Place, Says, Store};
+use dereth_pack::borrowed::{Borrowed, PinnedFile, Source};
+use lyceum_annals::brought::{digest, path_of, Borrows, Numbers, Place, Says, Store};
 use lyceum_annals::change::{About, Change};
 use lyceum_annals::tell::Told;
 use lyceum_annals::writing::{forget, resume, Ended};
@@ -29,6 +30,7 @@ fn file(path: &str, now: Option<Says>) -> What {
         was: None,
         now,
         numbers: Numbers::new(),
+        borrowed: Borrows::new(),
     }
 }
 
@@ -39,6 +41,7 @@ fn numbered(path: &str, now: &str, name: &str, n: u32) -> What {
         was: None,
         now: text(now),
         numbers: BTreeMap::from([("clothing".to_owned(), of)]),
+        borrowed: Borrows::new(),
     }
 }
 
@@ -149,9 +152,91 @@ fn only_a_change_set_with_files_is_of_the_newer_format_and_it_reads_back() {
     assert!(moved.is_empty());
     assert_eq!(brought(&a, &again), brought(&a, &w));
     assert_eq!(again.text(), w.text());
-    let next = w.text().replace("format = 2", "format = 3");
+    let next = w.text().replace("format = 2", "format = 4");
     let why = Work::read(&a, &next).map(|_| ()).unwrap_err();
     assert!(why.contains("newer version of Lyceum"), "{why}");
+}
+
+/// Where a borrowed look is, whose records have the SHA-256 `sum` there.
+fn lent(from: &str, sum: char) -> Borrowed {
+    Borrowed {
+        from: from.into(),
+        named: vec![0x0200_0009, 0x1000_0009],
+        commands: None,
+        effects: None,
+        files: vec![PinnedFile {
+            source: Source::Set("last".into()),
+            sha256: sum.to_string().repeat(64),
+            records: vec![0x0200_0009, 0x1000_0009],
+        }],
+    }
+}
+
+/// The row of a look that is borrowed, with the number of its clothing and where it is.
+fn borrows(path: &str, name: &str, n: u32, its: Borrowed) -> What {
+    let What::File { now, numbers, .. } = numbered(path, &its.from, name, n) else {
+        unreachable!("it is a file");
+    };
+    What::File {
+        path: path.into(),
+        was: None,
+        now,
+        numbers,
+        borrowed: Borrows::from([(name.to_owned(), its)]),
+    }
+}
+
+/// The world's lockfile, and what it says of what is borrowed.
+fn locked(dir: &Path) -> (String, Vec<(String, Borrowed)>) {
+    let text = std::fs::read_to_string(dir.join("world.lock")).expect("a lockfile");
+    let all: toml::Table = text.parse().expect("it is TOML");
+    let all = all.get("borrowed").and_then(toml::Value::as_table).cloned();
+    let read = |(name, v): (String, toml::Value)| {
+        let its = Borrowed::of_value(&name, v).expect("it reads");
+        (name, its)
+    };
+    (text, all.into_iter().flatten().map(read).collect())
+}
+
+#[test]
+fn where_a_borrowed_look_is_goes_into_the_lockfile_and_reads_back_in_the_newest_format() {
+    let (s, a) = small();
+    let (note, store) = kept(&s);
+    let one = lent("2010-06-later", 'a');
+    let mut w = does(&a, [borrows(LOOK, "base:guard", 0x1000_0001, one.clone())]);
+    assert_eq!(w.table()["format"].as_integer(), Some(3));
+    let (again, moved) = Work::read(&a, &w.text()).expect("a change set");
+    assert!(moved.is_empty());
+    assert_eq!(again.text(), w.text());
+    let in_view = |w: &Work| w.over(&a).borrowed().into_iter().collect::<Vec<_>>();
+    let named = vec![("base:guard".to_owned(), one.clone())];
+    assert_eq!(in_view(&again), named);
+    // Undone it is nowhere, and done again it is there.
+    assert!(w.undo(&a).is_some());
+    assert_eq!(in_view(&w), []);
+    assert!(w.redo(&a).is_some());
+    w.over(&a).write_with(&note, Some(&store)).expect("saved");
+    let (text, all) = locked(s.path());
+    assert_eq!(all, named);
+    assert!(text.contains("[borrowed.\"base:guard\"]"), "{text}");
+    // Another comes beside it, and the same from elsewhere in its place.
+    forget(&note);
+    let b = open(&s);
+    let two = lent("2005-01-other", 'b');
+    let path = "records/second.toml";
+    let next = does(
+        &b,
+        [
+            borrows(path, "base:second", 0x1000_0002, two.clone()),
+            borrows(LOOK, "base:guard", 0x1000_0001, two.clone()),
+        ],
+    );
+    next.over(&b)
+        .write_with(&note, Some(&store))
+        .expect("saved");
+    let want = [("base:guard", &two), ("base:second", &two)];
+    let want = want.map(|(n, b)| (n.to_owned(), b.clone()));
+    assert_eq!(locked(s.path()).1, want);
 }
 
 #[test]
@@ -405,6 +490,7 @@ fn a_month_is_played_with_the_artwork_that_saving_would_leave() {
         was: Some(Says::Bytes(png)),
         now: None,
         numbers: Numbers::new(),
+        borrowed: Borrows::new(),
     };
     let w = does(&a, [numbered(LOOK, "one", "red_guard", 0x1000_0001), gone]);
     let view = w.over(&a);
@@ -524,6 +610,7 @@ fn artwork_that_was_added_and_removed_again_is_no_part_of_what_the_world_has_of_
         was: Some(Says::Bytes(digest(PNG))),
         now: None,
         numbers: Numbers::new(),
+        borrowed: Borrows::new(),
     };
     let mut w = does(&a, [file("records/scales.toml", text("x"))]);
     for what in [file(PICTURE, Some(Says::Bytes(digest(PNG)))), gone] {

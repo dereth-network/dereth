@@ -104,12 +104,25 @@ pub(crate) fn of(picture: &Picture) -> Used {
             ids,
         }
     };
-    let made: Vec<Option<Made>> = first.iter().map(|f| f.map(made)).collect();
+    // What is borrowed is made of no rows here: it is the records its row names.
+    let lent = |o: &Own| {
+        let (lent, pack) = (o.lent.as_ref()?, &view.pack(o.place.pack).name);
+        let name = |kind: &Kind| (*kind, symbol(pack, &o.name));
+        Some(Made {
+            records: BTreeSet::new(),
+            symbols: lent.ids.keys().map(name).collect(),
+            ids: lent.ids.values().copied().collect(),
+        })
+    };
+    let made: Vec<Option<Made>> = (first.iter().zip(all))
+        .map(|(f, o)| f.map(made).or_else(|| lent(o)))
+        .collect();
     let mut out: Vec<Users> = all.iter().map(|_| Users::default()).collect();
     for (n, m) in made.iter().enumerate() {
         let Some(m) = m else { continue };
         let names = |r: &NewRecord| {
-            r.references().into_iter().any(|(kind, name)| match name {
+            let like = r.like().is_some_and(|id| m.ids.contains(&id.raw()));
+            like || r.references().into_iter().any(|(kind, name)| match name {
                 RecordRef::Symbol(name) => m.symbols.contains(&(kind, name.clone())),
                 RecordRef::Id(id) => m.ids.contains(&id.raw()),
             })

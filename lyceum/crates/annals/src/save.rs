@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 
+use dereth_pack::borrowed::BORROWED;
 use dereth_pack::lineage::{Ack, Take};
 use rayon::prelude::*;
 
@@ -325,7 +326,7 @@ impl View<'_> {
         let new = self
             .draft
             .brought()
-            .any(|(_, b)| b.says.is_some() && !b.numbers.is_empty());
+            .any(|(_, b)| b.says.is_some() && !(b.numbers.is_empty() && b.borrowed.is_empty()));
         if new {
             let path = self.annals.root().join(LOCK);
             let text = self.lockfile(now(&path)?)?;
@@ -372,7 +373,15 @@ impl View<'_> {
                 of.insert(&name, toml_edit::value(n));
             }
         }
-        Ok(doc.to_string())
+        let mut parts = String::new();
+        let brought = self.draft.brought().filter(|(_, b)| b.says.is_some());
+        for (name, its) in brought.flat_map(|(_, b)| &b.borrowed) {
+            if let Some(all) = doc.get_mut(BORROWED).and_then(|b| b.as_table_like_mut()) {
+                all.remove(name);
+            }
+            parts += &its.part(name);
+        }
+        Ok(doc.to_string() + &parts)
     }
 
     /// The pictures and models packs bring that the draft changes, each by where it is in the

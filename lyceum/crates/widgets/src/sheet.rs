@@ -11,6 +11,8 @@
 //! | Enter, a click | this one it is |
 //! | Escape | what was typed is let go of; then the sheet is closed |
 //!
+//! Below them there can be a link to where others are to be had ([`Sheet::more`]).
+//!
 //! ```
 //! # let ctx = egui::Context::default();
 //! # lyceum_widgets::theme::put_on(&ctx);
@@ -38,8 +40,8 @@ use std::borrow::Cow;
 use egui::accesskit::Role;
 use egui::emath::GuiRounding as _;
 use egui::{
-    pos2, vec2, Align2, Area, Context, CornerRadius, Event, Frame, Id, Key, Modifiers, Order,
-    Painter, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2,
+    pos2, vec2, Align2, Area, Context, CornerRadius, Event, Frame, Id, Key, Link, Modifiers, Order,
+    Painter, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 
 use crate::image::Image;
@@ -93,6 +95,7 @@ pub struct Pictured<'a> {
 #[derive(Clone, Debug, Default)]
 pub struct SheetState {
     open: Option<Open>,
+    more: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -108,6 +111,8 @@ struct Open {
     top: Place,
     /// Enter was pressed before it was known what what is typed finds.
     enter: bool,
+    /// The link to others was pressed.
+    more: bool,
 }
 
 impl SheetState {
@@ -120,6 +125,11 @@ impl SheetState {
     #[must_use]
     pub fn is_open(&self) -> bool {
         self.open.is_some()
+    }
+
+    /// Whether the sheet was closed by the link to others since this was last asked.
+    pub fn takes_more(&mut self) -> bool {
+        std::mem::take(&mut self.more)
     }
 
     /// What is typed to find some of the pictures; nothing while none is looked for.
@@ -139,6 +149,7 @@ pub struct Sheet<'a> {
     now: Option<usize>,
     busy: bool,
     large: bool,
+    more: Option<&'a str>,
 }
 
 /// Where the pictures are, when so many stand side by side.
@@ -277,6 +288,7 @@ impl<'a> Sheet<'a> {
             now: None,
             busy: false,
             large: false,
+            more: None,
         }
     }
 
@@ -303,6 +315,13 @@ impl<'a> Sheet<'a> {
     /// What it says when there is no picture.
     pub fn empty(mut self, words: &'a str) -> Self {
         self.empty = words;
+        self
+    }
+
+    /// A link below the pictures to where there are others. The sheet closes with it, and
+    /// [`SheetState::takes_more`] says so.
+    pub fn more(mut self, words: Option<&'a str>) -> Self {
+        self.more = words;
         self
     }
 
@@ -360,8 +379,10 @@ impl<'a> Sheet<'a> {
             |i: &egui::InputState| i.pointer.any_pressed().then(|| i.pointer.interact_pos());
         let pressed = ctx.input(pressed).flatten();
         away |= !first && pressed.is_some_and(|p| !shown.response.rect.contains(p));
+        away |= open.more;
         if away || chosen.is_some() {
             let had = open.had;
+            state.more = open.more;
             state.open = None;
             if let Some(id) = ctx.memory(|m| m.focused()) {
                 ctx.memory_mut(|m| m.surrender_focus(id));
@@ -411,6 +432,10 @@ impl<'a> Sheet<'a> {
             .1
             .or((open.cursor < laid.count()).then_some(open.cursor));
         self.foot(ui, told.map(picture));
+        if let Some(words) = self.more {
+            let words = RichText::new(words).font(theme::text());
+            open.more = ui.add(Link::new(words)).clicked();
+        }
         chosen.0
     }
 

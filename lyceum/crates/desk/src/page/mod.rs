@@ -14,6 +14,7 @@ use crate::panel::Now;
 pub(crate) mod answer;
 pub(crate) mod arrive;
 pub(crate) mod art;
+pub(crate) mod borrow;
 pub(crate) mod cast;
 pub(crate) mod change;
 pub(crate) mod changes;
@@ -103,6 +104,8 @@ pub enum Page {
     Roll(ItemId),
     /// The look of this thing, to be changed, or a look of the world's own.
     Look(Looked),
+    /// This thing, to get a look from another month.
+    Borrow(ItemId),
     /// This picture, to be a texture of the world's own, laid here.
     Texture(Option<PathBuf>, Option<Box<Lay>>),
     /// This model, to be one of the world's own, for this.
@@ -224,6 +227,7 @@ pub(crate) enum Leaf {
     Talk(Box<talk::Talking>),
     Roll(Box<roll::Rolling>),
     Look(Box<look::Looking>),
+    Borrow(Box<borrow::Borrowing>),
     Texture(Box<texture::Importing>),
     Model(Box<model::Importing>),
     Art(Box<art::Artworks>),
@@ -256,6 +260,7 @@ impl Leaf {
             Page::Talk(of) => Self::Talk(Box::new(talk::Talking::new(*of))),
             Page::Roll(of) => Self::Roll(Box::new(roll::Rolling::new(*of))),
             Page::Look(of) => Self::Look(Box::new(look::Looking::new(of.clone()))),
+            Page::Borrow(of) => Self::Borrow(Box::new(borrow::Borrowing::new(*of))),
             Page::Texture(file, lay) => {
                 Self::Texture(Box::new(texture::Importing::new(file.clone(), lay.clone())))
             }
@@ -292,6 +297,7 @@ impl Leaf {
             Self::Talk(t) => Page::Talk(t.of),
             Self::Roll(r) => Page::Roll(r.of),
             Self::Look(l) => Page::Look(l.of.clone()),
+            Self::Borrow(b) => Page::Borrow(b.of),
             Self::Texture(t) => Page::Texture(t.file.clone(), t.lay.clone()),
             Self::Model(m) => Page::Model(m.file.clone(), m.what.clone()),
             Self::Art(a) => Page::Art(a.sort),
@@ -326,6 +332,7 @@ impl Leaf {
             Self::Talk(t) => t.title(now),
             Self::Roll(r) => r.title(now),
             Self::Look(l) => l.title(now),
+            Self::Borrow(b) => b.title(now),
             Self::Texture(_) => "Import Texture".to_owned(),
             Self::Model(_) => "Import Model".to_owned(),
             Self::Art(a) => a.sort.words().to_owned(),
@@ -357,6 +364,7 @@ impl Leaf {
             Self::Talk(p) => p.show(ui, now),
             Self::Roll(p) => p.show(ui, now),
             Self::Look(p) => p.show(ui, now),
+            Self::Borrow(p) => p.show(ui, now),
             Self::Texture(p) => p.show(ui, now),
             Self::Model(p) => p.show(ui, now),
             Self::Art(p) => p.show(ui, now),

@@ -45,7 +45,9 @@ use crate::page::list::Listing;
 use crate::page::look::part;
 use crate::page::roll::rolls;
 use crate::page::talk::script;
-use crate::page::{look, model, play, texture, Among, Asked, Leaf, Making, Page, Recipe, Rules};
+use crate::page::{
+    borrow, look, model, play, texture, Among, Asked, Leaf, Making, Page, Recipe, Rules,
+};
 use crate::panel::{Now, Sent, Things, Wish};
 use crate::pick;
 use crate::playing::{Ask, Glance, Player};
@@ -274,7 +276,7 @@ impl Room {
             false => Choice::default(),
         };
         let others = std::mem::take(&mut yours.others);
-        let files = Files::new(opening.files.clone());
+        let files = Files::new(opening.files.clone(), Arc::clone(&opening.others));
         let (doer, picture) =
             Doer::start(world, yours, files.shared(), opening.tries, waker.clone())?;
         let mut center = Center::new(&left.pages(&picture, &piece));
@@ -1858,6 +1860,12 @@ impl Room {
                     "The selection has no such look, or the DAT files are missing",
                 ));
             }
+            all.push(when(
+                Command::new("borrow", "Borrow Look…")
+                    .also("another month model clothing appearance picture"),
+                thing.is_some_and(|t| borrow::can(&now, t)),
+                "The selection can't borrow a look, or the DAT files are missing",
+            ));
             all.extend([when(
                 Command::new("leads", "Show Destination on Map").also("portal leads to place exit"),
                 thing.is_some_and(|t| Whereabouts::of_thing(&now, t).is_some()),
@@ -1970,6 +1978,7 @@ impl Room {
                 wishes.push(Wish::Open(Page::Recipe(of)));
             }
             "icon" => wishes.push(Wish::Pictures(ICON.to_owned())),
+            "borrow" => wishes.extend(self.thing().map(|of| Wish::Open(Page::Borrow(of)))),
             look if look.starts_with("look ") => {
                 wishes.push(Wish::Pictures(look["look ".len()..].to_owned()));
             }

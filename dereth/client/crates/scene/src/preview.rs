@@ -159,8 +159,24 @@ pub fn parts_bounding_box(
     store: &dereth_dat::RetailDatStore,
 ) -> dereth_physics::geom::BBox {
     let mut out = dereth_physics::geom::BBox::default();
-    grow_by_parts(parts, store, &mut out);
+    grow_by_parts(parts, store, &mut out, false);
     out
+}
+
+/// Whether nothing of a model is ever seen: it has no points, or only surfaces one sees right
+/// through, as the model that takes the place of a part which clothing hides.
+fn is_of_nothing(store: &dereth_dat::RetailDatStore, g: &dereth_assets::GfxObj) -> bool {
+    use dereth_assets::Decode;
+    /// The flag of a surface that one can see through.
+    const TRANSLUCENT: u32 = 0x10;
+    let clear = |id: &dereth_primitives::DataId| {
+        let bytes = store.read_typed(dereth_dat::DbType::Surface, *id).ok();
+        let surface = bytes.and_then(|b| {
+            dereth_assets::Surface::decode_payload_in(store.era_of(*id), *id, &b).ok()
+        });
+        surface.is_some_and(|s| s.surface_type & TRANSLUCENT != 0 && s.translucency >= 1.0)
+    };
+    g.vertex_array.vertices.is_empty() || !g.surfaces.is_empty() && g.surfaces.iter().all(clear)
 }
 
 /// Grows `out` by the boxes of `parts`, as [`parts_bounding_box`] reads them.
@@ -168,6 +184,7 @@ fn grow_by_parts(
     parts: &PartArray,
     store: &dereth_dat::RetailDatStore,
     out: &mut dereth_physics::geom::BBox,
+    only_seen: bool,
 ) {
     use dereth_assets::Decode;
     use dereth_physics::BBoxExt;
@@ -184,6 +201,9 @@ fn grow_by_parts(
         let Ok(g) = dereth_assets::GfxObj::decode_payload_in(store.era_of(id), id, &bytes) else {
             continue;
         };
+        if only_seen && is_of_nothing(store, &g) {
+            continue;
+        }
         let b = dereth_world_data::setup::gfx_bound_box(&g);
         let s = part.gfxobj_scale;
         let local = dereth_physics::geom::BBox::new(
@@ -930,8 +950,8 @@ mod imp {
         }
 
         /// The box of what there is to see of it, wherever that is: unlike [`Self::bounding_box`]
-        /// it has the object's origin in it only when something is there. `None` for an object
-        /// without a mesh.
+        /// it has the object's origin in it only when something is there, and a part whose model is
+        /// of nothing has no place in it. `None` for an object without a mesh.
         #[must_use]
         pub fn seen_box(&self, store: &RetailDatStore) -> Option<dereth_physics::geom::BBox> {
             let far = |v: f32| dereth_primitives::Vec3::new(v, v, v);
@@ -939,7 +959,7 @@ mod imp {
                 min: far(f32::INFINITY),
                 max: far(f32::NEG_INFINITY),
             };
-            super::grow_by_parts(&self.body.part_array, store, &mut out);
+            super::grow_by_parts(&self.body.part_array, store, &mut out, true);
             (out.min.x <= out.max.x).then_some(out)
         }
 

@@ -86,6 +86,8 @@ pub struct Small {
     pub side: u32,
     /// What it is of, which is asked beside the window; nothing for a look that has no model.
     pub of: Arc<dyn Fn() -> Option<Body> + Send + Sync>,
+    /// The files it is drawn from, when they are others than it is asked for with.
+    pub files: Option<Files>,
 }
 
 impl std::fmt::Debug for Small {
@@ -194,14 +196,12 @@ impl Artist {
     pub fn pictures(&mut self, files: &Files, small: Vec<Small>) {
         let any = !small.is_empty();
         let mut desk = hold(&self.shared);
-        let is = |key: u64| {
-            let there = desk
-                .drawn
-                .iter()
-                .any(|d| (d.files, d.key) == (files.0, key));
-            there || desk.on == Some(key)
+        let is = |s: &Small| {
+            let of = s.files.as_ref().map_or(files.0, |f| f.0);
+            let there = desk.drawn.iter().any(|d| (d.files, d.key) == (of, s.key));
+            there || desk.on == Some(s.key)
         };
-        desk.small = small.into_iter().filter(|s| !is(s.key)).collect();
+        desk.small = small.into_iter().filter(|s| !is(s)).collect();
         desk.files = Some(files.clone());
         drop(desk);
         if any {
@@ -301,7 +301,11 @@ fn works(
                 Some(v) => Some(Job::View(v)),
                 None => desk.small.pop_front().map(Job::Small),
             };
-            if let (Some(files), Some(job)) = (desk.files.clone(), job) {
+            let own = match &job {
+                Some(Job::Small(small)) => small.files.clone(),
+                _ => None,
+            };
+            if let (Some(files), Some(job)) = (own.or_else(|| desk.files.clone()), job) {
                 break (files, job);
             }
             desk = shared.1.wait(desk).unwrap_or_else(PoisonError::into_inner);
@@ -425,7 +429,12 @@ mod tests {
 
     fn small(key: u64) -> Small {
         let of = Arc::new(|| None);
-        Small { key, side: 8, of }
+        Small {
+            key,
+            side: 8,
+            of,
+            files: None,
+        }
     }
 
     fn asked(view: Option<View>, small: Vec<Small>) -> Shared {

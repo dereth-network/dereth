@@ -312,7 +312,7 @@ impl Nav {
             out.push(Line::head("Artwork"));
             let art = now.picture.art();
             for sort in Sort::ALL {
-                let all = art.sorted(sort);
+                let all = art.listed(sort).into_iter();
                 let n = all.filter(|o| usize::from(o.place.layer) <= now.at);
                 let n = u32::try_from(n.count()).unwrap_or(u32::MAX);
                 out.push(Line::page(sort.words(), n, Page::Art(sort)));

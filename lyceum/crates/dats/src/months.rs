@@ -10,11 +10,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
+use dereth_artwork::borrow::Borrow;
 use dereth_artwork::own::Own as Brings;
 use dereth_dat::{holds_classic_dats, holds_modern_dats, PairIterations};
 use dereth_datfetch::files::{capture_file, data_folders, image_held, End, Net, Place, Run, DEPTH};
 use dereth_datfetch::{CaptureSource, Catalogue, Fetch, Stage};
-use dereth_pack::borrowed::Source;
+use dereth_pack::borrowed::{Borrowed, Source};
 use dereth_pack::land::WorldLand;
 use dereth_primitives::asset::ContainerEra;
 use dereth_restore::recipe::Recipe;
@@ -171,6 +172,19 @@ struct Now {
     gets: bool,
 }
 
+impl Now {
+    /// Takes in what is kept in the folder `store`.
+    fn look_in(&mut self, store: &Path) {
+        self.kept.extend(names(&store.join(crate::store::MONTHS)));
+        for name in names(&store.join(CAPTURES)) {
+            if let Some((id, base)) = name.rsplit_once('.') {
+                let base = base.parse().map(|base| (id.to_owned(), base));
+                self.read.extend(base);
+            }
+        }
+    }
+}
+
 /// A month's files with what the world brings to it over them.
 #[derive(Clone)]
 struct Over {
@@ -239,15 +253,7 @@ impl Months {
         let captures = catalogue.captures.into_iter();
         let captures: HashMap<_, _> = captures.map(|c| (c.id.clone(), c)).collect();
         let mut now = Now::default();
-        for name in names(&places.store.join(crate::store::MONTHS)) {
-            now.kept.insert(name);
-        }
-        for name in names(&places.store.join(CAPTURES)) {
-            if let Some((id, base)) = name.rsplit_once('.') {
-                now.read
-                    .extend(base.parse().map(|base| (id.to_owned(), base)));
-            }
-        }
+        now.look_in(&places.store);
         let folders = places.captures.iter().cloned().chain([places.got()]);
         let recipes = || makes.iter().flatten().filter_map(|m| m.recipe.as_ref());
         let mut images = HashMap::new();
@@ -425,6 +431,29 @@ impl Months {
         self.0.lender(own, update).0
     }
 
+    /// Where `b` is in the month at `at`, whose own files are here: what the lockfile of a world
+    /// says that borrows it. What this world brings of its own isn't looked at.
+    ///
+    /// # Errors
+    /// Files that aren't here or don't open, and as [`dereth_artwork::borrow::pin`].
+    pub fn find(&self, at: usize, b: &Borrow) -> Result<Borrowed, String> {
+        let shared = &self.0;
+        let own = shared.is_own(&shared.hold(), at);
+        let month = if own { shared.open(at)? } else { None };
+        let month = month.ok_or("its DAT files aren't on this computer")?;
+        let laid = shared.laid(at).into_iter();
+        let from: Vec<&str> = laid
+            .filter(|(_, file, _)| *file == File::Portal)
+            .map(|(id, ..)| id)
+            .collect();
+        let base = month.pair().iterations.portal;
+        let mut sets = shared.sets.iter();
+        let set = sets
+            .find(|(_, portal)| **portal == base)
+            .map(|(id, _)| &**id);
+        borrowed::find(&shared.places.store, &month, (&from, set), b)
+    }
+
     /// How it is with the files that what the month at `at` borrows from another is read from;
     /// nothing when they are all here, or it borrows nothing. [`Self::get`] gets them too.
     #[must_use]
@@ -570,6 +599,18 @@ impl Places {
         }
     }
 
+    /// The same for the months of the world whose file is `world`, which something is borrowed from.
+    #[must_use]
+    pub fn of(&self, world: &Path) -> Self {
+        Self {
+            base: world.to_owned(),
+            index: Some(world.with_file_name(INDEX)),
+            learned: None,
+            land: None,
+            ..self.clone()
+        }
+    }
+
     /// The folder what is got is unpacked in, each capture in a folder of its own, until it is
     /// read.
     fn got(&self) -> PathBuf {
@@ -643,13 +684,15 @@ impl Shared {
             }
         }
         let mut now = self.hold();
-        let before = now.hand.len();
+        let before = now.hand.len() + now.read.len() + now.kept.len();
+        // Another that reads them for other months keeps them in the same place.
+        now.look_in(&self.places.store);
         for (id, file) in found {
             if !now.broken.contains(&file) {
                 now.hand.entry(id).or_insert(file);
             }
         }
-        now.hand.len() > before
+        now.hand.len() + now.read.len() + now.kept.len() > before
     }
 
     fn look_again(self: &Arc<Self>) {
