@@ -1205,7 +1205,7 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
     };
     if super::own::over_months(&world, None)?.last().is_some() {
         return Err(
-            "the world has textures, models or looks of its own, and a release can't carry them yet"
+            "the world has textures, models or looks of its own, which a release can't carry: publish the world's folder as it is, and others host it from that"
                 .into(),
         );
     }

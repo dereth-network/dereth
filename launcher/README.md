@@ -461,6 +461,10 @@ statics, buildings, dungeons, rooms, spawns, weenies, textures and models). Then
 
 **Open World** opens any world by its folder.
 
+A world that somebody else made is its folder: put it with your own, or open it with **Open World**, and
+it can be hosted as yours are. One that starts from a month reads that month from the Dereth in your
+Library, so download Dereth first.
+
 **Official Worlds** lists Dereth and New Dereth. **Download** on Dereth puts its newest release in the
 Library, where **Edit Content** opens it; **Make Your Own** copies all of its months into a world of
 yours. **Download** on New Dereth fetches that world's newest version from its public repository into your Lyceum folder and opens it, with no

@@ -87,7 +87,9 @@ pub fn begun(world: &Path) -> Option<Begun> {
     let from = from_of(&std::fs::read_to_string(world).ok()?)?;
     let dir = world.parent().unwrap_or(Path::new("."));
     Some(Begun {
-        title: from.title.unwrap_or(from.key),
+        title: from.title.unwrap_or_else(|| from.key.clone()),
+        key: from.key,
+        release: from.release,
         world: plain(&dir.join(from.world)),
         month: from.month,
     })
@@ -98,6 +100,9 @@ pub fn begun(world: &Path) -> Option<Begun> {
 pub struct Begun {
     /// What the other world is called.
     pub title: String,
+    /// Its key, and its release when it was one.
+    pub key: String,
+    pub release: Option<String>,
     /// Its world file.
     pub world: PathBuf,
     /// The month's id: `2003-06-heart-of-woe`, or `base` for the first.

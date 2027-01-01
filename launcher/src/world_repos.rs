@@ -1210,6 +1210,16 @@ pub struct Kept {
 /// is too much to read each time it is asked.
 #[must_use]
 pub fn kept(offered: &Offered, home: &Path) -> Option<Kept> {
+    newest_kept(offered, home, None)
+}
+
+/// The release `version` of `offered` kept in `home`, as [`kept`] finds the newest.
+#[must_use]
+pub fn kept_release(offered: &Offered, home: &Path, version: &str) -> Option<Kept> {
+    newest_kept(offered, home, Some(version))
+}
+
+fn newest_kept(offered: &Offered, home: &Path, only: Option<&str>) -> Option<Kept> {
     let named = |name: &str| -> Option<String> {
         let (version, commit) = name
             .strip_prefix(offered.folder)?
@@ -1223,6 +1233,9 @@ pub fn kept(offered: &Offered, home: &Path) -> Option<Kept> {
         .flatten()
         .filter_map(|e| {
             let version = named(e.file_name().to_str()?)?;
+            if only.is_some_and(|only| only != version) {
+                return None;
+            }
             let world = e.path().join("world.toml");
             let written = std::fs::metadata(&world).ok()?.modified().ok();
             let order = (dereth_world_release::version(&version), written);

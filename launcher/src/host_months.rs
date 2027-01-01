@@ -31,6 +31,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use dereth_datfetch::{CaptureSource, Catalogue, Progress, SetSource};
 use dereth_launch::world::Game;
+use dereth_pack::store::{DiskStore, SourceStore as _};
 use dereth_restore::recipe::Recipe;
 use dereth_world_release::{Layer, Manifest, Restore, Served};
 use serde::{Deserialize, Serialize};
@@ -1279,7 +1280,10 @@ pub fn host(dir: &Path, month: &str, by: &Means<'_>) -> Result<String, String> {
                 own.world.display()
             ));
         }
-        Some(own) => by.newest.of(by.releases, Some(&own.world))?,
+        Some(own) => {
+            find_start(&own.world, &by.here.library)?;
+            by.newest.of(by.releases, Some(&own.world))?
+        }
         None => by.newest.read(by.releases)?,
     };
     let manifest = &release.manifest;
@@ -1641,6 +1645,7 @@ impl Ask {
     pub fn months(&self, own: Option<&Path>) -> Result<Months, String> {
         match own {
             Some(world) => {
+                find_start(world, &self.library())?;
                 let settings = components::lyceum_settings();
                 let open = settings.and_then(|s| lyceum_world::month_open(&s, world));
                 let months = Months::of(&self.newest.of(&*releases(), own)?.manifest);
@@ -1648,6 +1653,10 @@ impl Ask {
             }
             None => self.newest.months(&*releases()),
         }
+    }
+
+    fn library(&self) -> PathBuf {
+        backend::lock(&self.backend).library_folder()
     }
 
     /// What `month` needs for a new world, made from the host's own world `own` when that is
@@ -1666,6 +1675,9 @@ impl Ask {
         let dats = dir.as_ref().and_then(settings).map(|s| s.dats);
         let made_of = dir.and_then(|dir| host_world::record(&dir).made_of);
         let own = own.map(Path::to_path_buf).or(made_of.map(|m| m.world));
+        if let Some(own) = &own {
+            find_start(own, &self.library())?;
+        }
         let from = match (&own, id) {
             (Some(_), _) => From::Own,
             (None, Some(_)) => From::Repository,
@@ -1688,6 +1700,9 @@ impl Ask {
     pub fn moves(&self, id: &str) -> Result<Moves, String> {
         let dir = hosts::dir_of(&self.hosts, id)?;
         let own = host_world::record(&dir).made_of.map(|m| m.world);
+        if let Some(own) = &own {
+            find_start(own, &self.library())?;
+        }
         moves(
             &dir,
             &self.newest.of(&*releases(), own.as_deref())?.manifest,
@@ -1718,6 +1733,9 @@ impl Ask {
         let (settings, kept, own) = tauri::async_runtime::spawn_blocking(move || {
             let here = Here::of(&ask.backend);
             let catalogue = backend::catalogue();
+            if let Some(own) = &own {
+                find_start(&own.world, &here.library)?;
+            }
             let release = ask
                 .newest
                 .of(&*releases(), own.as_ref().map(|o| o.world.as_path()))?;
@@ -1930,6 +1948,51 @@ pub(crate) const NO_DERETH: &str = "Download Dereth first.";
 /// The folder in the Library's folder `library` that Dereth's releases are kept in.
 pub(crate) fn releases_in(library: &Path) -> PathBuf {
     library.join(WORLDS).join(world_repos::RELEASES)
+}
+
+/// Finds the Dereth that the world whose file is `world` starts from, when it isn't where that file
+/// says: a world made on another computer names a folder there. The one in the Library's folder
+/// `library` is written into the file in its place, the release the world was started from before
+/// any other. Nothing is done to a world whose other world is there, or isn't Dereth.
+///
+/// # Errors
+/// There is no Dereth here, it hasn't the month, or the file can't be written.
+pub(crate) fn find_start(world: &Path, library: &Path) -> Result<(), String> {
+    let Some(begun) = lyceum_world::begun(world) else {
+        return Ok(());
+    };
+    if begun.world.is_file() || begun.key != REPOSITORY.repo {
+        return Ok(());
+    }
+    let home = releases_in(library);
+    let same = begun
+        .release
+        .and_then(|r| world_repos::kept_release(&REPOSITORY, &home, &r));
+    let here = same
+        .or_else(|| world_repos::kept(&REPOSITORY, &home))
+        .ok_or_else(|| {
+            format!(
+                "This world starts from {}, which isn't on this computer. {NO_DERETH}",
+                begun.title
+            )
+        })?;
+    let patch = Path::new("patches").join(&begun.month).join("patch.toml");
+    if begun.month != "base" && !here.world.with_file_name(patch).is_file() {
+        return Err(format!(
+            "This world starts from {}, which the {} in your Library ({}) doesn't have. Update it first.",
+            called(&begun.month),
+            begun.title,
+            here.version
+        ));
+    }
+    let at = |e: &dyn std::fmt::Display| format!("{}: {e}", world.display());
+    let text = std::fs::read_to_string(world).map_err(|e| at(&e))?;
+    let mut file: toml_edit::DocumentMut = text.parse().map_err(|e| at(&e))?;
+    let there = std::path::absolute(&here.world).map_err(|e| at(&e))?;
+    file["from"]["world"] = toml_edit::value(there.to_string_lossy().as_ref());
+    DiskStore
+        .write(world, file.to_string().as_bytes())
+        .map_err(|e| at(&e))
 }
 
 /// The newest Dereth kept in the Library's folder `library`.

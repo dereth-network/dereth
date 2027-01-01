@@ -2492,6 +2492,7 @@ fn open_editor(
         }
         let edit = edit.unwrap_or_else(|| Edit::usual(&world));
         edit.may(&world)?;
+        crate::host_months::find_start(&world, library)?;
         let months = edit == Edit::Content;
         let opens_content = opens_months(lyceum_version(&store).as_deref());
         if months && !opens_content {

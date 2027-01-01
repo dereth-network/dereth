@@ -935,6 +935,28 @@ fn a_months_record_says_which_systems_it_has() {
     assert_eq!(f.record().systems, systems);
 }
 
+/// A world in the folder `own` that begins at the first month of the world whose file is `from`, with
+/// an update of its own.
+fn begun(own: &Path, from: &str) {
+    let patch = own.join("patches/2000-01-mine");
+    fs::create_dir_all(patch.join("packs/fixes")).unwrap();
+    fs::write(
+        own.join("world.toml"),
+        format!("format_version = 1\nkey = \"own\"\ntitle = \"My Realm\"\ngame = \"ac1\"\nlineage = [\"2000-01-mine\"]\n[ids]\nclasses = [3000000, 3999999]\n[from]\nworld = \"{from}\"\nkey = \"other\"\nmonth = \"{FIRST}\"\n"),
+    )
+    .unwrap();
+    fs::write(
+        patch.join("patch.toml"),
+        format!("id = \"2000-01-mine\"\ntitle = \"Mine\"\ndate = \"2000-01-01\"\nafter = \"{FIRST}\"\nstatus = \"written\"\npacks = [\"fixes\"]\n"),
+    )
+    .unwrap();
+    let pack = "name = \"fixes\"\nversion = \"1\"\n";
+    fs::write(patch.join("packs/fixes/pack.toml"), pack).unwrap();
+    // A class of its own, and one of the other world's changed.
+    let rows = "[[weenie]]\nclass = 11\nint = { Value = 77 }\n";
+    fs::write(patch.join("packs/fixes/rows.toml"), rows).unwrap();
+}
+
 /// A world that begins at a month of another is hosted as that month is: over its files, with its
 /// pictures and its systems, one that the other world only turns on later still off.
 #[test]
@@ -952,24 +974,7 @@ fn a_world_that_begins_at_a_month_of_another_is_hosted_under_its_own_name() {
     let (systems, served) = (f.record().systems, f.served("pair"));
 
     let own = f.dir.0.join("own");
-    let patch = own.join("patches/2000-01-mine");
-    fs::create_dir_all(patch.join("packs/fixes")).unwrap();
-    fs::write(
-        own.join("world.toml"),
-        format!("format_version = 1\nkey = \"own\"\ntitle = \"My Realm\"\ngame = \"ac1\"\nlineage = [\"2000-01-mine\"]\n[ids]\nclasses = [3000000, 3999999]\n[from]\nworld = \"../world/world.toml\"\nkey = \"other\"\nmonth = \"{FIRST}\"\n"),
-    )
-    .unwrap();
-    fs::write(
-        patch.join("patch.toml"),
-        format!("id = \"2000-01-mine\"\ntitle = \"Mine\"\ndate = \"2000-01-01\"\nafter = \"{FIRST}\"\nstatus = \"written\"\npacks = [\"fixes\"]\n"),
-    )
-    .unwrap();
-    let pack = "name = \"fixes\"\nversion = \"1\"\n";
-    fs::write(patch.join("packs/fixes/pack.toml"), pack).unwrap();
-    // A class of its own, and one of the other world's changed.
-    let rows = "[[weenie]]\nclass = 11\nint = { Value = 77 }\n";
-    fs::write(patch.join("packs/fixes/rows.toml"), rows).unwrap();
-
+    begun(&own, "../world/world.toml");
     f.options.world = own.join("world.toml");
     f.options.out = f.dir.0.join("hosted-own");
     f.host("2000-01").unwrap();
@@ -1892,6 +1897,84 @@ fn numbering_a_world_gives_ids_to_what_has_none_and_keeps_the_rest() {
 }
 
 #[test]
+fn a_world_s_folder_is_all_that_somebody_else_needs_to_host_it_with_its_artwork() {
+    let mut f = Fixture::new("own-published");
+    let (_, gray) = lends(&f);
+    let other = f.dir.0.join("world/world.toml");
+    let text = fs::read_to_string(&other).unwrap();
+    fs::write(&other, format!("key = \"other\"\n{text}")).unwrap();
+    let author = f.dir.0.join("author/my-realm");
+    begun(&author, "../../world/world.toml");
+    let pack = author.join("patches/2000-01-mine/packs/fixes");
+    for folder in ["records", "art"] {
+        fs::create_dir_all(pack.join(folder)).unwrap();
+    }
+    let rows = format!("{PLAIN_SURFACE}{NEW_ICON}{LENT}");
+    fs::write(pack.join("records/looks.toml"), rows).unwrap();
+    fs::write(pack.join("art/icon.png"), PIXEL).unwrap();
+    fs::write(author.join("world.lock"), OWN_LOCK).unwrap();
+    f.options.world = author.join("world.toml");
+    let text = |p: &Path| p.to_str().unwrap().to_owned();
+    let args = [
+        "--world".to_owned(),
+        text(&f.options.world),
+        "--dats".to_owned(),
+        text(&f.places.dats[0]),
+        "--captures".to_owned(),
+        text(&f.places.captures[0]),
+    ];
+    crate::world::own::run_number(&args).unwrap();
+    let lock = fs::read_to_string(author.join("world.lock")).unwrap();
+    let id = lock.split("\"fixes:gray\" = 0x").nth(1).unwrap();
+    let borrowed = u32::from_str_radix(&id[..8], 16).unwrap();
+    let all = [OWN_SURFACE, ICON, borrowed];
+    f.host("2000-01").unwrap();
+    let was = all.map(|id| f.sent(id).unwrap().0);
+    assert_eq!(was[2][4..], gray[4..]);
+
+    // It goes to another computer, where the world it starts from is somewhere else.
+    let theirs = f.dir.0.join("theirs/a/b/my-realm");
+    copy_all(&author, &theirs);
+    fs::remove_dir_all(&author).unwrap();
+    f.options.world = theirs.join("world.toml");
+    f.options.out = f.dir.0.join("hosted-there");
+    let holds = |file: &Path| fs::read(file).unwrap().windows(12).any(|w| w == &gray[4..]);
+    assert!(holds(
+        &f.dir.0.join("captures/portal-1999-10-09/portal.dat")
+    ));
+    assert!(
+        !files_in(&theirs).iter().any(|f| holds(f)),
+        "a borrowed look stays a row"
+    );
+    let why = f.host("2000-01").unwrap_err();
+    assert!(why.contains("this world starts from other"), "{why}");
+    let text = fs::read_to_string(&f.options.world).unwrap();
+    let text = text.replace("../../world/", "../../../../world/");
+    fs::write(&f.options.world, text).unwrap();
+    f.host("2000-01").unwrap();
+    assert_eq!(all.map(|id| f.sent(id).unwrap().0), was);
+}
+
+/// Every file in the folder `dir`, and in those in it.
+fn files_in(dir: &Path) -> Vec<PathBuf> {
+    let all = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+    all.flat_map(|p| match p.is_dir() {
+        true => files_in(&p),
+        false => vec![p],
+    })
+    .collect()
+}
+
+/// Copies every file of the folder `from` into the new folder `to`.
+fn copy_all(from: &Path, to: &Path) {
+    for file in files_in(from) {
+        let into = to.join(file.strip_prefix(from).unwrap());
+        fs::create_dir_all(into.parent().unwrap()).unwrap();
+        fs::copy(file, into).unwrap();
+    }
+}
+
+#[test]
 fn a_release_that_would_lose_what_the_world_brings_is_refused() {
     let f = Fixture::new("own-release");
     f.brings(None, PLAIN_SURFACE, OWN_LOCK);
@@ -1905,6 +1988,7 @@ fn a_release_that_would_lose_what_the_world_brings_is_refused() {
         said.contains("textures, models or looks of its own"),
         "{said}"
     );
+    assert!(said.contains("publish the world's folder"), "{said}");
     assert!(!out.exists());
 }
 

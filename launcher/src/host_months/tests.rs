@@ -1348,6 +1348,94 @@ fn a_world_that_begins_at_a_month_needs_the_world_it_begins_in() {
     assert_eq!(of(&world), "Too many worlds, each started from the next.");
 }
 
+/// A Dereth kept in the Library of `stage`, of release `version`, which has [`JUNE`]; its world file.
+fn kept_in(stage: &Stage, version: &str) -> PathBuf {
+    let home = releases_in(&stage.here().library);
+    let dir = home.join(format!("{}-{version}-0123456789", REPOSITORY.folder));
+    let month = dir.join("patches").join(JUNE);
+    std::fs::create_dir_all(&month).unwrap();
+    std::fs::write(month.join("patch.toml"), "status = \"written\"\n").unwrap();
+    std::fs::write(dir.join("world.toml"), "key = \"empyrean-world\"\n").unwrap();
+    let fetched = world_repos::Fetched {
+        release: Some(version.into()),
+        ..Default::default()
+    };
+    host_runtime::write_json(&dir.join(world_repos::MARKER), &fetched).unwrap();
+    dir.join("world.toml")
+}
+
+/// A world that somebody made on another computer names a Dereth that isn't there. It is hosted from
+/// the one in the Library.
+#[test]
+fn a_world_from_another_computer_starts_from_the_dereth_in_the_library() {
+    let stage = Stage::new();
+    let world = begun_at(&stage, "v0.3.0", JUNE);
+    let library = stage.here().library;
+    let read = || std::fs::read_to_string(&world).unwrap();
+    let here = read();
+    kept_in(&stage, "v0.5.0");
+    find_start(&world, &library).unwrap();
+    assert_eq!(read(), here, "the one it names is there");
+
+    std::fs::remove_dir_all(stage.temp.path().join("dereth")).unwrap();
+    let theirs = here.replace(
+        "world = \"../dereth/world.toml\"",
+        "# Mine.\nworld = 'C:\\Users\\Somebody\\worlds\\world.toml'\nrelease = \"v0.3.0\"",
+    );
+    assert_ne!(theirs, here);
+    std::fs::write(&world, &theirs).unwrap();
+    let record = host_world::Record {
+        made_of: Some(made_of(world.clone()).unwrap()),
+        ..Default::default()
+    };
+    host_runtime::write_json(&stage.dir().join(host_world::RECORD), &record).unwrap();
+    assert_eq!(
+        stage.host(FIRST).unwrap(),
+        "This world plays First Update (July 2001) of Winter Event."
+    );
+    let at = |world: &Path| lyceum_world::begun(world).unwrap().world;
+    let same =
+        |a: &Path, b: &Path| assert_eq!(a.canonicalize().unwrap(), b.canonicalize().unwrap());
+    let newest = kept_in(&stage, "v0.5.0");
+    same(&at(&world), &newest);
+    assert!(read().contains("# Mine.\n"), "the rest is as it was");
+
+    // The release it was started from comes before a newer one.
+    let first = kept_in(&stage, "v0.3.0");
+    std::fs::write(&world, &theirs).unwrap();
+    find_start(&world, &library).unwrap();
+    same(&at(&world), &first);
+}
+
+/// Without a Dereth here that has the month it says what to do, and a world that starts from
+/// another world than Dereth isn't given Dereth in its place.
+#[test]
+fn a_world_from_another_computer_asks_for_dereth_when_there_is_none() {
+    let stage = Stage::new();
+    let world = begun_at(&stage, "v0.3.0", JUNE);
+    std::fs::remove_dir_all(stage.temp.path().join("dereth")).unwrap();
+    let library = stage.here().library;
+    assert_eq!(
+        find_start(&world, &library).unwrap_err(),
+        "This world starts from Dereth, which isn't on this computer. Download Dereth first."
+    );
+    // One from before the month was in it won't do.
+    let kept = kept_in(&stage, "v0.2.0");
+    std::fs::remove_dir_all(kept.with_file_name("patches")).unwrap();
+    let text = std::fs::read_to_string(&world).unwrap();
+    assert_eq!(
+        find_start(&world, &library).unwrap_err(),
+        "This world starts from June 2001, which the Dereth in your Library (v0.2.0) doesn't have. Update it first."
+    );
+    assert_eq!(std::fs::read_to_string(&world).unwrap(), text);
+
+    kept_in(&stage, "v0.3.0");
+    let text = text.replace("key = \"empyrean-world\"", "key = \"their-realm\"");
+    std::fs::write(&world, &text).unwrap();
+    find_start(&world, &library).unwrap();
+    assert_eq!(std::fs::read_to_string(&world).unwrap(), text);
+}
+
 /// Changes that can't be done over the world stop the making: it isn't hosted without them. So does
 /// a world that is no longer there.
 #[test]
