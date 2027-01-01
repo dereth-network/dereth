@@ -72,6 +72,22 @@ pub fn art(folder: &Path) -> Store {
     Store::at(folder.join("art"))
 }
 
+/// The same for the piece of work in `file`: one of a person's folder, or one that lies anywhere, of
+/// which they are in a folder beside it that is called as it is.
+#[must_use]
+pub fn art_of(file: &Path) -> Store {
+    match file.parent().filter(|p| p.ends_with("work")) {
+        Some(work) => art(work.parent().unwrap_or(Path::new("."))),
+        None => art_beside(file),
+    }
+}
+
+/// The folder beside `file` for what it alone names.
+#[must_use]
+pub fn art_beside(file: &Path) -> Store {
+    Store::at(file.with_extension("art"))
+}
+
 /// The note of the piece of work `name` in `folder` that is being written into the world's files.
 #[must_use]
 pub fn note(folder: &Path, name: &str) -> PathBuf {

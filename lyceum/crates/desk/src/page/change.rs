@@ -13,6 +13,7 @@ use lyceum_widgets::field::{Field, FormState};
 use lyceum_widgets::list::ListState;
 use lyceum_widgets::theme::{self, Look, PAD, ROW};
 
+use super::art;
 use super::changes::{when, Of, Worked};
 use super::game::news;
 use super::groups::{type_of, Groups, Than};
@@ -332,6 +333,11 @@ impl One {
             }
         }
         let mut below = draw::area(ui, rest);
+        let artwork = worked.picture.work.act(n).map(|a| art::of(now, &[a]));
+        let artwork = artwork.filter(|all| !all.is_empty() && did.groups.told().next().is_none());
+        if let Some(all) = artwork {
+            return art::show(&mut below, now, &all);
+        }
         let empty = "No effect on the world";
         (did.groups).show(&mut below, "what it did", &mut self.list, now, empty);
     }

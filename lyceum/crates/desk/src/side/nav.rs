@@ -9,10 +9,11 @@ use lyceum_annals::tell::{many, number};
 use lyceum_widgets::list::{Entry, List, ListState};
 use lyceum_widgets::{Icon, Mark};
 
+use crate::art::Sort;
 use crate::census::Census;
 use crate::draw;
 use crate::hands::Part;
-use crate::page::{Asked, Page, Rules};
+use crate::page::{look, Asked, Page, Rules};
 use crate::panel::{Now, Wish};
 use crate::shelf::{Piece, Which};
 
@@ -307,6 +308,16 @@ impl Nav {
             });
         }
         works(now, &mut out);
+        if look::why_not(now).is_none() {
+            out.push(Line::head("Your artwork"));
+            let art = now.picture.art();
+            for sort in Sort::ALL {
+                let all = art.sorted(sort);
+                let n = all.filter(|o| usize::from(o.place.layer) <= now.at);
+                let n = u32::try_from(n.count()).unwrap_or(u32::MAX);
+                out.push(Line::page(sort.words(), n, Page::Art(sort)));
+            }
+        }
         out.push(Line::head("All content"));
         let Some(census) = census else { return out };
         let mut kinds: Vec<(u8, u32)> = (0_u8..)

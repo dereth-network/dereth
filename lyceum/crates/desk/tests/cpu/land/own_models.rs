@@ -110,7 +110,7 @@ fn a_thing_gets_a_model_from_a_file_in_one_step() {
     let before = brought(&w);
     let file = blocks(&s, "war_anvil", &[("base", 0.5), ("horn", 1.5)], "iron.png");
     press(&mut w, "Import Model");
-    assert!(w.has("Applied to") && w.has("Short Axe"), "{:?}", w.names());
+    assert!(w.has("Apply To") && w.has("Short Axe"), "{:?}", w.names());
     put(&mut w, "File", &file);
     assert!(w.has("1.00 × 1.00 × 2.00 m"), "{:?}", w.names());
     assert!(w.has("24") && w.has("Collision"), "{:?}", w.names());
@@ -176,7 +176,7 @@ fn a_model_that_is_let_go_of_over_the_window_is_brought_in_and_can_be_chosen() {
     let file = blocks(&s, "anvil", &[("anvil", 0.5)], "iron.png");
     w.drop_file(&file);
     rest(&mut w);
-    assert!(!w.has("Applied to") && w.has("Import"), "{:?}", w.names());
+    assert!(!w.has("Apply To") && w.has("Import"), "{:?}", w.names());
     put(&mut w, "Name", "Forge");
     press(&mut w, "Import");
     assert!(text(&w, "records/forge.toml").is_some());

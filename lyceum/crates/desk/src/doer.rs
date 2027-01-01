@@ -811,13 +811,11 @@ impl Worker {
                     .to_owned(),
             );
         }
-        if self.work.has_files() {
-            return Err("your own looks and pictures can't be sent for review yet.".to_owned());
-        }
         let held = self.held.as_ref();
         let held = held.ok_or("there's no folder to save it in")?;
         let about = self.last.about.sent(&self.world.home);
-        let mut made = Change::of(&self.world.annals, &self.work, about.clone());
+        let made = Change::of(&self.world.annals, &self.work, about.clone());
+        let mut made = made.with_art(&held.art())?;
         if !finished {
             made.about.terms = None;
         }

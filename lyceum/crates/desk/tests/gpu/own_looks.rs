@@ -103,6 +103,55 @@ fn a_model_of_ones_own_is_seen_before_it_is_imported_and_on_the_thing_after() {
 }
 
 #[test]
+fn all_that_is_ones_own_has_a_picture_in_its_list_wherever_a_model_stands() {
+    let s = Scratch::new();
+    let places = world(&s);
+    let moss = plain(&s, "moss.png", (8, 8), MOSS);
+    let file = blocks(&s, "block", &[("base", 30.5)], "moss.png");
+    let mut w = open(&card(), &s, Some(places));
+    choose(&mut w, "thing 1");
+    press(&mut w, "Edit Look");
+    press(&mut w, "Make a Copy");
+    w.drop_file(&file);
+    rest(&mut w);
+    press(&mut w, "Import");
+    w.drop_file(&moss);
+    rest(&mut w);
+    press(&mut w, "Import");
+    let of = |w: &mut Window, list: &str, own: &str| {
+        press(w, list);
+        picture(w, own)
+    };
+    for (list, own) in [("Textures", "Moss"), ("Models", "Block")] {
+        let seen = of(&mut w, list, own);
+        let moss = of_hue(&seen, MOSS);
+        assert!(moss > seen.len() / 8, "{own}: {moss} of {}", seen.len());
+    }
+    press(&mut w, "Looks");
+    press(&mut w, "Rename Short Axe");
+    put(&mut w, "Name", "Red Axe");
+    // In its first color, whatever the thing has.
+    assert!(of_hue(&of(&mut w, "Looks", "Red Axe"), PLAIN) > 20);
+}
+
+#[test]
+fn artwork_has_its_picture_also_while_nothing_is_selected() {
+    let s = Scratch::new();
+    let places = world(&s);
+    plain(&s, "moss.png", (8, 8), MOSS);
+    let file = blocks(&s, "block", &[("base", 0.5)], "moss.png");
+    let mut w = open(&card(), &s, Some(places));
+    press(&mut w, "Models");
+    w.drop_file(&file);
+    rest(&mut w);
+    press(&mut w, "Import");
+    press(&mut w, "Models");
+    let seen = picture(&w, "Block");
+    let moss = of_hue(&seen, MOSS);
+    assert!(moss > seen.len() / 8, "{moss} of {}", seen.len());
+}
+
+#[test]
 fn the_parts_of_a_model_are_seen_on_the_body_as_each_is_said() {
     let s = Scratch::new();
     let places = world(&s);

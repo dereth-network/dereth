@@ -181,6 +181,29 @@ pub fn on(
     }
 }
 
+/// What the clothing table `table` puts on a body, worn: on a person's when it dresses one, in its
+/// first color. `None` for one that dresses nothing.
+#[must_use]
+pub fn worn(files: &DatFiles, table: u32) -> Option<Body> {
+    let clothes = files.clothing(table)?;
+    let bodies = || clothes.clothing_bases.keys().map(|s| s.0);
+    let person = bodies().find(|s| !people(files, *s).is_empty());
+    let setup = person.or_else(|| bodies().next())?;
+    let scheme = clothes.palette_templates.keys().next().copied();
+    Some(on(files, setup, table, scheme, Some(0.5), None))
+}
+
+/// The setup `setup` by itself.
+#[must_use]
+pub fn alone(setup: u32) -> Body {
+    Body {
+        setup: DataId(setup),
+        objdesc: ObjDesc::default(),
+        scale: 1.0,
+        motions: None,
+    }
+}
+
 /// What a part of a body looks like by itself: which one, and the clothing table whose colors it is
 /// in, its color scheme, the shade, and the palette under them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

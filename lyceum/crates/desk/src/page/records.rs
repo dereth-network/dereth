@@ -232,7 +232,7 @@ fn named(all: impl Iterator<Item = String>, n: usize) -> String {
 
 /// The things of the month at `at` that name a record of the file of models that `is` one of
 /// those looked for, by that record, each with the field that does.
-fn users(
+pub(crate) fn users(
     picture: &Picture,
     at: usize,
     is: &(dyn Fn(u32) -> bool + Sync),

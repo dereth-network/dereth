@@ -7,11 +7,13 @@ use egui::Ui;
 use lyceum_annals::brought::Place;
 use lyceum_annals::ItemId;
 
+use crate::art::Sort;
 use crate::map::Map;
 use crate::panel::Now;
 
 pub(crate) mod answer;
 pub(crate) mod arrive;
+pub(crate) mod art;
 pub(crate) mod cast;
 pub(crate) mod change;
 pub(crate) mod changes;
@@ -103,6 +105,8 @@ pub enum Page {
     Texture(Option<PathBuf>, Option<Lay>),
     /// This model, to be one of the world's own, for this.
     Model(Option<PathBuf>, Option<For>),
+    /// The world's own artwork of this sort.
+    Art(Sort),
     /// What may be wrong in the month being worked in.
     Wrong,
 }
@@ -220,6 +224,7 @@ pub(crate) enum Leaf {
     Look(Box<look::Looking>),
     Texture(Box<texture::Importing>),
     Model(Box<model::Importing>),
+    Art(Box<art::Artworks>),
     Wrong(Box<wrong::Wrongs>),
 }
 
@@ -255,6 +260,7 @@ impl Leaf {
             Page::Model(file, what) => {
                 Self::Model(Box::new(model::Importing::new(file.clone(), what.clone())))
             }
+            Page::Art(sort) => Self::Art(Box::new(art::Artworks::new(*sort))),
             Page::Wrong => Self::Wrong(Box::default()),
         }
     }
@@ -286,6 +292,7 @@ impl Leaf {
             Self::Look(l) => Page::Look(l.of.clone()),
             Self::Texture(t) => Page::Texture(t.file.clone(), t.lay.clone()),
             Self::Model(m) => Page::Model(m.file.clone(), m.what.clone()),
+            Self::Art(a) => Page::Art(a.sort),
             Self::Wrong(_) => Page::Wrong,
         }
     }
@@ -319,6 +326,7 @@ impl Leaf {
             Self::Look(l) => l.title(now),
             Self::Texture(_) => "Import Texture".to_owned(),
             Self::Model(_) => "Import Model".to_owned(),
+            Self::Art(a) => a.sort.words().to_owned(),
             Self::Wrong(_) => "Possible Problems".to_owned(),
         }
     }
@@ -349,6 +357,7 @@ impl Leaf {
             Self::Look(p) => p.show(ui, now),
             Self::Texture(p) => p.show(ui, now),
             Self::Model(p) => p.show(ui, now),
+            Self::Art(p) => p.show(ui, now),
             Self::Wrong(p) => p.show(ui, now),
         }
     }

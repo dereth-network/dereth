@@ -269,6 +269,7 @@ pub(crate) fn brought(folder: &Path, root: &Path, change: &Change) -> Result<Arr
 
 /// `change`, whose file is `bytes`, as the new piece of work `name` in the person's `folder`.
 fn received(folder: &Path, name: String, change: Change, bytes: &[u8]) -> Result<String, String> {
+    change.carried.keep(&pieces::art(folder))?;
     replace(&came(folder, &name), bytes)?;
     replace(&file(folder, &name), change.received().text().as_bytes())?;
     Ok(name)

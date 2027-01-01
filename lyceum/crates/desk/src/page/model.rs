@@ -238,9 +238,8 @@ impl Importing {
             ui,
             match wear {
                 Some(_) => {
-                    "Drop a .glb or .gltf file on this window, or browse for it. Each part must be \
-                     where the body has it when standing still, in meters, with Y up and the front \
-                     toward -Z."
+                    "Drop a .glb or .gltf file on this window, or browse for it. Model each part \
+                     in its place on a standing body, in meters, with Y up and the front toward -Z."
                 }
                 None => {
                     "Drop a .glb or .gltf file on this window, or browse for it. It is measured in \
@@ -255,10 +254,10 @@ impl Importing {
                 let Some(thing) = thing else {
                     return note(ui, "What this model was for can't be edited in this month.");
                 };
-                line(ui, "Applied to", &thing.title);
+                line(ui, "Apply To", &thing.title);
             }
             Some(For::Look(_)) => match look {
-                Some(own) => line(ui, "Applied to", &own.title),
+                Some(own) => line(ui, "Apply To", &own.title),
                 None => return note(ui, "The look isn't there any more."),
             },
             None => {}

@@ -37,6 +37,7 @@ use crate::draft::{Draft, Hand, How, Question, Reason, Refused, View, Why};
 use crate::intern::small;
 use crate::lists::{carry, Entry};
 use crate::outcome::Outcome;
+use crate::renumbered::Moves;
 use crate::rule::{Deed, Fate, Rule};
 use crate::run::{Read, State};
 use crate::scores::settle;
@@ -282,6 +283,16 @@ impl What {
             | Self::Hold { item, .. }
             | Self::Yield { item, .. } => Some(item),
             Self::File { .. } | Self::Rule(_) | Self::Several(_) => None,
+        }
+    }
+
+    /// The files that a pack brings besides its rows and that it changes, by their paths there.
+    #[must_use]
+    pub fn paths(&self) -> Vec<&str> {
+        match self {
+            Self::File { path, .. } => vec![path],
+            Self::Several(all) => all.iter().flat_map(Self::paths).collect(),
+            _ => Vec::new(),
         }
     }
 
@@ -1551,12 +1562,20 @@ impl Work {
         (out.came, out.sent) = (Arc::clone(came), sent);
         let mut moved = Vec::new();
         let mut things = 0;
+        let moves = Moves::of(annals, t);
         let acts = t.get("act").and_then(toml::Value::as_array);
         for (n, a) in acts.into_iter().flatten().enumerate() {
             let act = a
                 .as_table()
                 .ok_or_else(|| "it isn't a table".to_owned())
-                .and_then(read_act)
+                .and_then(|a| {
+                    if moves.is_empty() {
+                        return read_act(a);
+                    }
+                    let mut a = a.clone();
+                    moves.put(&mut a);
+                    read_act(&a)
+                })
                 .map_err(|e| format!("change {}: {e}", n + 1))?;
             let act = Act {
                 id: Id::new(),

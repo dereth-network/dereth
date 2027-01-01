@@ -11,6 +11,7 @@ use crate::changes::works::{about, at, rule, set, small, table};
 /// The change `about` and `work` say.
 fn change(about: About, work: &str) -> Change {
     Change {
+        carried: <_>::default(),
         about,
         work: table(work),
         came: Vec::new(),

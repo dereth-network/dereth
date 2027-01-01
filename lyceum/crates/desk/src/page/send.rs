@@ -657,10 +657,16 @@ fn read(ui: &mut Ui, now: &Now<'_>, ready: &Ready, laid: &mut Option<Laid>) {
             now.wish(Wish::Say("Copied".to_owned()));
         }
     });
+    let more = match now.picture.work.has_files() {
+        true => "the text below, every changed value, and your looks, textures and models",
+        false => "the text below and every changed value",
+    };
     note(
         &mut top,
-        "Everything in this file becomes public: the text below and every changed value. It \
-         contains nothing else about you or your computer.",
+        &format!(
+            "Everything in this file becomes public: {more}. It contains nothing else about you or \
+             your computer."
+        ),
     );
     let (_, rest) = draw::cut(inner, top.min_rect().height() + 8.0);
     let mut below = draw::area(ui, rest);

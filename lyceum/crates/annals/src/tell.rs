@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 
 use crate::answer::Answer;
 use crate::ask::Ask;
+use crate::brought::{Says, RECORDS};
 use crate::change::{About, Otherwise};
 use crate::draft::{How, Reason, View};
 use crate::faults::Fault;
@@ -317,63 +318,126 @@ fn several(
     }
 }
 
+/// What a file of a pack that says `says` brings, as a person calls it: *Leather Coat (look)*.
+/// `None` for what isn't the rows of a record.
+fn record(says: &Says) -> Option<String> {
+    let Says::Text(text) = says else { return None };
+    let all: toml::Table = text.parse().ok()?;
+    // What is one thing for a person may take rows of several kinds, and one of them has its title.
+    let called = |key: &str| {
+        let mut rows = all.iter().filter_map(|(kind, v)| Some((kind, v.get(0)?)));
+        rows.find_map(|(kind, row)| Some((kind, row.get(key)?.as_str()?)))
+    };
+    let (kind, called) = called("title").or_else(|| called("name"))?;
+    let kind = match kind.as_str() {
+        "clothing" => "look",
+        "model" => "model",
+        "surface-texture" | "render-surface" => "texture",
+        _ => "record",
+    };
+    Some(format!("{called} ({kind})"))
+}
+
+/// The files of packs that `what` changes.
+fn files(what: &What) -> Vec<&What> {
+    match what {
+        What::File { .. } => vec![what],
+        What::Several(all) => all.iter().flat_map(files).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// What `what` does with the artwork of a world's own: *Leather Coat (look) changed*. The picture or
+/// the model of a record is named only where that isn't.
+#[must_use]
+pub fn artwork(what: &What) -> Vec<String> {
+    let all: Vec<(bool, String)> = (files(what).into_iter())
+        .filter_map(|f| match f {
+            What::File { path, was, now, .. } => {
+                let record = path.starts_with(RECORDS);
+                Some((record, turned(path, was.as_ref(), now.as_ref())))
+            }
+            _ => None,
+        })
+        .collect();
+    let any = all.iter().any(|f| f.0);
+    let all = all.into_iter().filter(|f| f.0 || !any);
+    all.map(|f| f.1).collect()
+}
+
+/// What becomes of the file at `path`, which said `was` and says `now`.
+fn turned(path: &str, was: Option<&Says>, now: Option<&Says>) -> String {
+    let done = match (was, now) {
+        (None, _) => "added",
+        (_, None) => "removed",
+        _ => "changed",
+    };
+    let called = now.or(was).and_then(record);
+    format!("{} {done}", called.unwrap_or_else(|| path.to_owned()))
+}
+
+/// How many entries and files there are: *1 entry and 2 files*.
+#[must_use]
+pub fn and_files(entries: usize, files: usize) -> String {
+    match (entries, files) {
+        (_, 0) => count(entries, "entry"),
+        (0, _) => count(files, "file"),
+        _ => format!("{} and {}", count(entries, "entry"), count(files, "file")),
+    }
+}
+
 /// What `act` is called: its title, or in one that has none what it does.
 #[must_use]
 pub fn said(view: &View<'_>, words: &Words, act: &Act) -> String {
-    fn does(view: &View<'_>, words: &Words, at: usize, what: &What) -> String {
-        let name = |item: &str| {
-            let known = view.item(item);
-            known.map_or_else(|| item.to_owned(), |i| called(view, words, i, at))
-        };
-        let field = |item: &str, f: &str| {
-            let kind = view.item(item).map(|i| view.kind_of(i));
-            let said = kind.map_or_else(|| f.to_owned(), |k| words.field(view, k, f, at));
-            format!("`{said}`")
-        };
-        let of = |item: &str, f: &Option<String>| {
-            let field = f.as_ref().map(|f| format!(": {}", field(item, f)));
-            field.unwrap_or_default()
-        };
-        match what {
-            What::Set { item, fields } => {
-                let all: Vec<String> = fields.iter().map(|f| field(item, &f.field)).collect();
-                format!("{}: {}", name(item), some(&all, FEW))
-            }
-            What::Make { item, .. } => format!("{} added", name(item)),
-            What::TakeOut { item } => format!("{} removed", name(item)),
-            What::PutBack { item } => {
-                format!("{} {}", name(item), put_back(view, item, at))
-            }
-            What::Bring { item } => format!("{} moved from a later month", name(item)),
-            What::Hold { item, field } => {
-                let of = of(item, field);
-                format!("{} kept despite the reference world{of}", name(item))
-            }
-            What::Yield { item, field } => {
-                let of = of(item, field);
-                format!("{} set to the reference world's value{of}", name(item))
-            }
-            What::File { path, was, now, .. } => {
-                let done = match (was, now) {
-                    (None, _) => "added",
-                    (_, None) => "removed",
-                    _ => "changed",
-                };
-                format!("{path} {done}")
-            }
-            What::Rule(r) => cut(&deeds(view, words, r, at).join(". "), LETTERS),
-            What::Several(all) => match &all[..] {
-                [] => "No changes".to_owned(),
-                [one] => does(view, words, at, one),
-                all => several(view, words, at, all, &|w| does(view, words, at, w)),
-            },
-        }
-    }
     if act.title.is_empty() {
         let at = view.annals.layer(&act.month).unwrap_or(0);
         does(view, words, at, &act.what)
     } else {
         act.title.clone()
+    }
+}
+
+/// What `what` does, done in month `at`.
+fn does(view: &View<'_>, words: &Words, at: usize, what: &What) -> String {
+    let name = |item: &str| {
+        let known = view.item(item);
+        known.map_or_else(|| item.to_owned(), |i| called(view, words, i, at))
+    };
+    let field = |item: &str, f: &str| {
+        let kind = view.item(item).map(|i| view.kind_of(i));
+        let said = kind.map_or_else(|| f.to_owned(), |k| words.field(view, k, f, at));
+        format!("`{said}`")
+    };
+    let of = |item: &str, f: &Option<String>| {
+        let field = f.as_ref().map(|f| format!(": {}", field(item, f)));
+        field.unwrap_or_default()
+    };
+    match what {
+        What::Set { item, fields } => {
+            let all: Vec<String> = fields.iter().map(|f| field(item, &f.field)).collect();
+            format!("{}: {}", name(item), some(&all, FEW))
+        }
+        What::Make { item, .. } => format!("{} added", name(item)),
+        What::TakeOut { item } => format!("{} removed", name(item)),
+        What::PutBack { item } => {
+            format!("{} {}", name(item), put_back(view, item, at))
+        }
+        What::Bring { item } => format!("{} moved from a later month", name(item)),
+        What::Hold { item, field } => {
+            let of = of(item, field);
+            format!("{} kept despite the reference world{of}", name(item))
+        }
+        What::Yield { item, field } => {
+            let of = of(item, field);
+            format!("{} set to the reference world's value{of}", name(item))
+        }
+        What::File { path, was, now, .. } => turned(path, was.as_ref(), now.as_ref()),
+        What::Rule(r) => cut(&deeds(view, words, r, at).join(". "), LETTERS),
+        What::Several(all) => match &all[..] {
+            [] => "No changes".to_owned(),
+            [one] => does(view, words, at, one),
+            all => several(view, words, at, all, &|w| does(view, words, at, w)),
+        },
     }
 }
 
@@ -551,11 +615,14 @@ impl<'a> Told<'a> {
         if !by.is_empty() {
             let _ = writeln!(out, "{}\n", by.join("; "));
         }
+        let files: BTreeSet<(&str, &str)> = (self.work.acts())
+            .flat_map(|a| a.what.paths().into_iter().map(|p| (a.month.as_str(), p)))
+            .collect();
         let _ = writeln!(
             out,
-            "{1} to {0}.",
-            count(self.sum.things().len(), "entry"),
-            count(self.work.acts().len(), "change")
+            "{} to {}.",
+            count(self.work.acts().len(), "change"),
+            and_files(self.sum.things().len(), files.len())
         );
         let why = because(&self.work.reason());
         if !why.is_empty() {
@@ -675,7 +742,8 @@ impl<'a> Told<'a> {
         let at = self.view.annals.layer(&act.month);
         let month = at.map_or_else(|| act.month.clone(), |m| self.month(m));
         let things: BTreeSet<ItemId> = mine.iter().map(|c| c.item).collect();
-        let _ = writeln!(out, "{}: {}.", month, count(things.len(), "entry"));
+        let files = files(&act.what);
+        let _ = writeln!(out, "{month}: {}.", and_files(things.len(), files.len()));
         let why = because(&act.why);
         if !why.is_empty() {
             let _ = writeln!(out, "{why}");
@@ -686,8 +754,15 @@ impl<'a> Told<'a> {
             self.rule(r, at, out);
         }
         let all = alike(&self.view, &mine);
-        if !all.is_empty() {
+        if !all.is_empty() || !files.is_empty() {
             out.push('\n');
+        }
+        for f in files.iter().take(LINES) {
+            let told = does(&self.view, &self.words, at.unwrap_or(0), f);
+            let _ = writeln!(out, "- {told}");
+        }
+        if files.len() > LINES {
+            let _ = writeln!(out, "- {} more", count(files.len() - LINES, "file"));
         }
         // What was made is told by what it is like; that it is new is in the heading.
         let made = at.map_or_else(Vec::new, |at| made(&self.view, &self.refs, &act.what, at));
@@ -871,6 +946,24 @@ impl Told<'_> {
                         names.push(name);
                     }
                 }
+            }
+        }
+        // One of artwork alone is called by that.
+        let done = self.work.acts().filter(|a| !a.verdicts.leaves_all());
+        for f in done
+            .filter(|_| items.is_empty())
+            .flat_map(|a| files(&a.what))
+        {
+            let What::File { was, now, .. } = f else {
+                continue;
+            };
+            let Some(name) = now.as_ref().or(was.as_ref()).and_then(record) else {
+                continue;
+            };
+            new &= was.is_none() || names.contains(&name);
+            gone &= now.is_none();
+            if !names.contains(&name) {
+                names.push(name);
             }
         }
         let becomes = match (new, gone) {

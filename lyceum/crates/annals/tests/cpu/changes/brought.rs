@@ -2,11 +2,14 @@
 //! and written into the world whole or not at all.
 
 use std::collections::BTreeMap;
+use std::io::{Cursor, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use lyceum_annals::brought::{digest, path_of, Numbers, Place, Says, Store};
+use lyceum_annals::change::{About, Change};
+use lyceum_annals::tell::Told;
 use lyceum_annals::writing::{forget, resume, Ended};
-use lyceum_annals::{merges, pieces, whole as month, Annals, Unwritten, What, Work};
+use lyceum_annals::{merges, pieces, whole as month, Act, Annals, Unwritten, What, Work};
 
 use crate::changes::works::{at, reads, set, small};
 use crate::scratch::Scratch;
@@ -440,4 +443,181 @@ fn a_month_is_played_with_the_artwork_that_saving_would_leave() {
     std::fs::create_dir_all(&first).expect("a folder");
     month::write_artwork(&view, 0, &first, Some(&store)).expect("written");
     assert!(!first.join(MONTH).exists());
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nand what it shows";
+
+/// The change `w` makes of the world of `a`, as its file is read by whoever gets it.
+fn sent(a: &Annals, w: &Work, store: &Store) -> Result<Change, String> {
+    let made = Change::of(a, w, About::default()).with_art(store)?;
+    Change::read(&made.file()?)
+}
+
+/// The file `bytes` with what is called `name` in it `now`, or without it.
+fn repacked(bytes: &[u8], name: &str, now: Option<&[u8]>) -> Vec<u8> {
+    let mut was = zip::ZipArchive::new(Cursor::new(bytes)).expect("a zip");
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..was.len() {
+        let mut f = was.by_index(i).expect("a file");
+        let mut has = Vec::new();
+        f.read_to_end(&mut has).expect("it");
+        let has = match f.name() == name {
+            true => now.map(<[u8]>::to_vec),
+            false => Some(has),
+        };
+        if let Some(has) = has {
+            out.start_file(f.name(), zip::write::SimpleFileOptions::default())
+                .expect("room");
+            out.write_all(&has).expect("room");
+        }
+    }
+    out.finish().expect("a zip").into_inner()
+}
+
+#[test]
+fn a_change_carries_its_pictures_and_what_isnt_what_it_names_is_refused() {
+    let (s, a) = small();
+    let (note, store) = kept(&s);
+    let png = store.keep(PNG).expect("kept");
+    let w = does(
+        &a,
+        [
+            numbered(LOOK, "one", "red_guard", 0x1000_0001),
+            file(PICTURE, Some(Says::Bytes(png.clone()))),
+        ],
+    );
+    let got = sent(&a, &w, &store).expect("it is read");
+    assert_eq!(got.landed(&a), (0, 2));
+    // Whoever gets it has none of the pictures of whoever sent it.
+    let theirs = Store::at(s.path().join("kept/theirs"));
+    got.carried.keep(&theirs).expect("kept");
+    let over = got.over(&a).expect("it is done").work;
+    assert_eq!(brought(&a, &over), brought(&a, &w));
+    let bytes = got.file().expect("a file");
+    let name = format!("art/{png}.png");
+    let refused = |now: Option<&[u8]>| {
+        let why = Change::read(&repacked(&bytes, &name, now)).unwrap_err();
+        assert!(why.contains(&name), "{why}");
+        why
+    };
+    assert!(refused(None).contains("is missing"));
+    assert!(refused(Some(b"\x89PNG\r\n\x1a\nanother")).contains("is damaged"));
+    // What nobody names is left where it is.
+    let more = repacked(&bytes, "change.toml", Some(got.text().as_bytes()));
+    assert_eq!(Change::read(&more).as_ref(), Ok(&got));
+    let why = Change::of(&a, &w, About::default()).file().unwrap_err();
+    assert!(why.contains(&name), "{why}");
+    over.over(&a)
+        .write_with(&note, Some(&theirs))
+        .expect("saved");
+    let b = open(&s);
+    assert_eq!(got.landed(&b), (2, 2));
+    got.carried.forget(&theirs);
+    assert!(!s.path().join("kept/theirs").exists());
+}
+
+#[test]
+fn artwork_that_was_added_and_removed_again_is_no_part_of_what_the_world_has_of_a_change() {
+    let (_s, a) = small();
+    let gone = What::File {
+        path: PICTURE.into(),
+        was: Some(Says::Bytes(digest(PNG))),
+        now: None,
+        numbers: Numbers::new(),
+    };
+    let mut w = does(&a, [file("records/scales.toml", text("x"))]);
+    for what in [file(PICTURE, Some(Says::Bytes(digest(PNG)))), gone] {
+        let act = Act {
+            title: "said".into(),
+            ..at(MONTH, what)
+        };
+        assert_eq!(w.act_on(&a, act), Ok(true));
+    }
+    let change = Change::of(&a, &w, About::default());
+    assert_eq!(change.landed(&a), (0, 1));
+}
+
+#[test]
+fn what_is_sent_as_a_picture_is_one() {
+    let (s, a) = small();
+    let (_, store) = kept(&s);
+    let other = store.keep(b"#!/bin/sh").expect("kept");
+    let w = does(&a, [file(PICTURE, Some(Says::Bytes(other)))]);
+    let why = sent(&a, &w, &store).unwrap_err();
+    assert!(why.contains("is damaged"), "{why}");
+    // Nor is more of them read than anybody has room for, however small it is packed.
+    let all = (0_u8..3).map(|n| {
+        let mut large = vec![n; 30 << 20];
+        large[..8].copy_from_slice(&PNG[..8]);
+        let sha256 = store.keep(&large).expect("kept");
+        file(&format!("art/{n}.png"), Some(Says::Bytes(sha256)))
+    });
+    let why = sent(&a, &does(&a, all), &store).unwrap_err();
+    assert!(why.contains("too large"), "{why}");
+}
+
+/// Two people made a record each over the same release, and both got the same number.
+#[test]
+fn a_record_gets_another_number_where_somebody_elses_has_its_own() {
+    let (s, a) = small();
+    let (note, _) = kept(&s);
+    let n = 0x1000_0001_u32;
+    let turn = set("thing 1", &[("int.Damage", Some(&n.to_string()))]);
+    let mine = does(&a, [numbered(LOOK, "mine", "x:red_guard", n), turn]);
+    let mine = Change::of(&a, &mine, About::default());
+    let other = numbered("records/other.toml", "theirs", "x:other", n);
+    does(&a, [other]).over(&a).write(&note).expect("saved");
+    forget(&note);
+    let b = open(&s);
+    let over = mine.over(&b).expect("it is done");
+    assert!(over.otherwise.is_empty(), "{:?}", over.otherwise);
+    let is = |w: &Work, b: &Annals, to: u32| {
+        let numbers = w.over(b).numbers();
+        assert_eq!(numbers["clothing"]["x:red_guard"], to);
+        assert_eq!(numbers["clothing"]["x:other"], n);
+        let month = b.layer(MONTH).expect("it");
+        let damage = reads(&w.over(b), "thing 1", "int.Damage", month);
+        assert_eq!(damage, Some(to.to_string()));
+    };
+    is(&over.work, &b, n + 1);
+    // A piece of work that is opened again is the same.
+    is(&Work::of(&b, &mine.work).expect("it reads").0, &b, n + 1);
+    over.work.over(&b).write(&note).expect("saved");
+    forget(&note);
+    // And whoever sent it finds it there.
+    let c = open(&s);
+    let (landed, of) = mine.landed(&c);
+    assert!(landed == of && of > 0, "{landed} of {of}");
+    is(&Work::of(&c, &mine.work).expect("it reads").0, &c, n + 1);
+}
+
+#[test]
+fn artwork_is_told_by_what_it_is_called_and_not_by_its_files_alone() {
+    let (_s, a) = small();
+    let look = "[[clothing]]\nname = \"cape\"\ntitle = \"Red Cape\"\n";
+    let look = file("records/cape.toml", text(look));
+    let texture = "[[render-surface]]\nname = \"scales\"\npicture = \"art/scales.png\"\n\
+                   [[surface-texture]]\nname = \"scales\"\ntitle = \"Scales\"\n";
+    let both = What::Several(vec![
+        file("records/scales.toml", text(texture)),
+        file("art/scales.png", Some(Says::Bytes(digest(PNG)))),
+    ]);
+    let w = does(&a, [look, both]);
+    let told = Told::of(&a, &w, &[], &[]);
+    let about = About::default();
+    let says = told.markdown(&about);
+    for line in [
+        "2 changes to 3 files.",
+        "## 1. Red Cape (look) added",
+        "- Scales (texture) added",
+        "- art/scales.png added",
+    ] {
+        assert!(says.lines().any(|l| l == line), "{line} in {says}");
+    }
+    assert!(says.contains(": 2 files."), "{says}");
+    let message = told.message(&about, None);
+    assert!(
+        message.ends_with(": Red Cape (look) and Scales (texture) added"),
+        "{message}"
+    );
 }

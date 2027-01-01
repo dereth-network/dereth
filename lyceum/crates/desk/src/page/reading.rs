@@ -12,7 +12,7 @@ use lyceum_annals::made::made;
 use lyceum_annals::patterns::{Alike, Changed, Common, Odd, Shape};
 use lyceum_annals::related::{related, Related};
 use lyceum_annals::shapes::Sayer;
-use lyceum_annals::tell::{count, count_of, ended, number, said, who};
+use lyceum_annals::tell::{and_files, artwork, count, count_of, ended, number, said, who};
 use lyceum_annals::{
     wrongs, Act, Fault, ItemId, NameId, Open, Read, Reason, Say, State, Sum, Turn, ValueId,
     Verdict, View, What,
@@ -1174,7 +1174,11 @@ impl Writer<'_> {
         };
         match &told[..] {
             [] => {
-                line.more = "No effect on the world".to_owned();
+                let art = act.map(|a| artwork(&a.what)).unwrap_or_default();
+                line.more = match art.is_empty() {
+                    true => "No effect on the world".to_owned(),
+                    false => art.join(", "),
+                };
                 lines.push(line);
             }
             [one] => {
@@ -1207,12 +1211,19 @@ impl Writer<'_> {
             None if whole.text.trim().is_empty() => "No reason given".to_owned(),
             None => "Same reason as the change set".to_owned(),
         };
+        let acts = told
+            .iter()
+            .filter_map(|t| Some((t.0, self.base.work.act(t.0)?)));
+        let art: Vec<(usize, Vec<String>)> = acts.map(|(n, a)| (n, artwork(&a.what))).collect();
+        let files: BTreeSet<&str> = (art.iter().flat_map(|a| &a.1))
+            .map(String::as_str)
+            .collect();
         lines.push(Line {
             words,
             more: format!(
-                "{1} to {0}",
-                count(things, "entry"),
-                count(told.len(), "change")
+                "{} to {}",
+                count(told.len(), "change"),
+                and_files(things, files.len())
             ),
             mark: Some(Mark::Changed),
             parts: told.iter().map(|t| Part::all(t.0)).collect(),
@@ -1221,6 +1232,15 @@ impl Writer<'_> {
         for (n, g) in told {
             let all: Vec<Told<'_>> = g.told().collect();
             self.ways(*n, &all, lines);
+            for words in art.iter().filter(|a| a.0 == *n).flat_map(|a| &a.1) {
+                lines.push(Line {
+                    words: words.clone(),
+                    mark: Some(Mark::Changed),
+                    deep: 1,
+                    parts: vec![Part::all(*n)],
+                    ..Line::default()
+                });
+            }
         }
     }
 

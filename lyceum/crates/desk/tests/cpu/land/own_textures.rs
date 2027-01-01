@@ -110,7 +110,7 @@ fn a_picture_that_is_let_go_of_over_the_window_is_brought_in_by_itself() {
     w.drop_file(&file);
     rest(&mut w);
     assert!(
-        w.has("4 × 4 pixels") && !w.has("Applied to"),
+        w.has("4 × 4 pixels") && !w.has("Apply To"),
         "{:?}",
         w.names()
     );

@@ -444,7 +444,7 @@ impl Answer {
     /// # Errors
     /// One too large to be read.
     pub fn file(&self) -> Result<Vec<u8>, String> {
-        parcel::pack(&[(TEXT, &self.text()), (TOLD, &self.markdown())])
+        parcel::pack(&[(TEXT, &self.text()), (TOLD, &self.markdown())], [])
     }
 
     /// What the file is called.

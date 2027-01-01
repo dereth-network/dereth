@@ -376,6 +376,19 @@ pub fn set_part(
     Ok(finish(&doc))
 }
 
+/// `text` without the row `name` of the list `kind`.
+///
+/// # Errors
+/// No row of that name, or a file that isn't TOML.
+pub fn remove(text: Option<&str>, kind: &str, name: &str) -> Result<Option<String>, String> {
+    let mut doc = parse(text)?;
+    let all = rows(&mut doc, kind)?;
+    let at = position(all, "name", &named(name));
+    all.remove(at.ok_or_else(|| format!("the pack has no {kind} named {name}"))?);
+    drop_empty(&mut doc, kind);
+    Ok(finish(&doc))
+}
+
 /// `text` with the row `name` of the list `kind` called `title`; with no title it goes by its name.
 ///
 /// # Errors

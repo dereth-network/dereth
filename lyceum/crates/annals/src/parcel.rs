@@ -1,8 +1,8 @@
-//! A file people send each other: texts in a zip, with nothing in it of the machine it was made on.
+//! A file people send each other: texts and pictures in a zip, with nothing in it of the machine it was made on.
 //!
 //! It comes from strangers, so it is read as data and at limits: how large it is, packed and
 //! unpacked, how much there is in it, and what its texts may hold ([`line()`], [`prose`]). Nothing of
-//! it names a file here, and nothing is unpacked but the one text that is asked for, into memory.
+//! it names a file here, and nothing is unpacked but what is asked for by its name, into memory.
 
 use std::io::{Cursor, Read as _, Write as _};
 
@@ -43,13 +43,21 @@ fn largest(bytes: &[u8]) -> usize {
     }
 }
 
-/// The file that holds `texts`, each by its name.
+/// The file that holds `texts` and `files`, each by its name.
 ///
 /// # Errors
-/// Texts so large that [`unpack`] wouldn't read them.
-pub(crate) fn pack(texts: &[(&str, &str)]) -> Result<Vec<u8>, String> {
+/// So much that [`unpack`] and [`unpack_files`] wouldn't read it.
+pub(crate) fn pack<'a>(
+    texts: &[(&str, &str)],
+    files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
+) -> Result<Vec<u8>, String> {
     let said = |e: zip::result::ZipError| e.to_string();
-    let large = || "it's too large for one file. Send fewer changes at a time.".to_owned();
+    let large = || {
+        let most = PACKED >> 20;
+        format!(
+            "it's too large for one file, which can have {most} MB. Send fewer changes at a time."
+        )
+    };
     if texts.iter().any(|(_, t)| is_large(t.as_bytes())) {
         return Err(large());
     }
@@ -61,6 +69,12 @@ pub(crate) fn pack(texts: &[(&str, &str)]) -> Result<Vec<u8>, String> {
     for (name, text) in texts {
         z.start_file(*name, plain).map_err(said)?;
         z.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    let mut room = WHOLE;
+    for (name, bytes) in files {
+        room = room.checked_sub(bytes.len()).ok_or_else(large)?;
+        z.start_file(name, plain).map_err(said)?;
+        z.write_all(bytes).map_err(|e| e.to_string())?;
     }
     let file = z.finish().map_err(said)?.into_inner();
     if file.len() > PACKED {
@@ -115,6 +129,37 @@ pub(crate) fn unpack(bytes: &[u8], name: &str) -> Result<String, String> {
         return Err(LARGE.to_owned());
     }
     String::from_utf8(text).map_err(|_| "it isn't a text file".to_owned())
+}
+
+/// The files called `names` in the file `bytes`, in their order.
+///
+/// # Errors
+/// A file that hasn't one of them, is damaged, or is past the limits, all of them together.
+pub(crate) fn unpack_files(bytes: &[u8], names: &[&str]) -> Result<Vec<Vec<u8>>, String> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    if bytes.len() > PACKED {
+        return Err(LARGE.to_owned());
+    }
+    let said = |e: zip::result::ZipError| format!("it isn't a valid zip file: {e}");
+    let mut z = zip::ZipArchive::new(Cursor::new(bytes)).map_err(said)?;
+    let mut room = WHOLE;
+    let mut out = Vec::new();
+    for name in names {
+        let f = z
+            .by_name(name)
+            .map_err(|_| format!("{name} is missing from it"))?;
+        let mut file = Vec::new();
+        f.take(room as u64 + 1)
+            .read_to_end(&mut file)
+            .map_err(|e| format!("it's damaged: {e}"))?;
+        room = room
+            .checked_sub(file.len())
+            .ok_or_else(|| LARGE.to_owned())?;
+        out.push(file);
+    }
+    Ok(out)
 }
 
 /// The table `text` is.
@@ -202,9 +247,11 @@ mod tests {
     fn a_file_is_read_no_further_than_its_limits() {
         // It says it is small, and unpacks to gigabytes: a megabyte of nothing, a thousand times.
         let many = "a".repeat(WHOLE + 1);
-        assert!(pack(&[("a", &many)]).unwrap_err().contains("too large"));
+        assert!(pack(&[("a", &many)], []).unwrap_err().contains("too large"));
         let marks = ",".repeat(MARKS + 1);
-        assert!(pack(&[("a", &marks)]).unwrap_err().contains("too large"));
+        assert!(pack(&[("a", &marks)], [])
+            .unwrap_err()
+            .contains("too large"));
         for text in [many, marks] {
             let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
             z.start_file("a", zip::write::SimpleFileOptions::default())
@@ -215,12 +262,12 @@ mod tests {
             assert!(unpack(&file, "a").unwrap_err().contains("too large"));
         }
         // A name is one to look up, never a place to write to.
-        let file = pack(&[("../../a", "x"), ("a", "y")]).unwrap();
+        let file = pack(&[("../../a", "x"), ("a", "y")], []).unwrap();
         assert_eq!(unpack(&file, "a").as_deref(), Ok("y"));
         assert!(unpack(&file, "b").unwrap_err().contains("b is missing"));
         // Cut short, and with a letter of it another one.
         assert!(unpack(&file[..file.len() / 2], "a").is_err());
-        let mut torn = pack(&[("a", &"some words ".repeat(50))]).unwrap();
+        let mut torn = pack(&[("a", &"some words ".repeat(50))], []).unwrap();
         torn[40] ^= 0x55;
         assert!(unpack(&torn, "a").is_err());
     }

@@ -10,14 +10,18 @@ use std::sync::Arc;
 
 use lyceum_annals::brought::{Numbers, Place, Says, RECORDS};
 use lyceum_annals::{Act, Record, View, What};
-use lyceum_foundry::clothing_edit::Named;
+use lyceum_foundry::clothing_edit::{self as edit, Named};
 use lyceum_looks::start::name_of;
+use serde::{Deserialize, Serialize};
+
+pub(crate) mod users;
 
 use crate::bring::number;
 use crate::doer::Picture;
 
 /// What a person can have of their own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Sort {
     Look,
     Texture,
@@ -225,7 +229,99 @@ impl Names {
     }
 }
 
+/// How often a text in `v` is just `what`, but for what rows are called.
+fn says(v: &toml::Value, what: &str) -> usize {
+    match v {
+        toml::Value::String(s) => usize::from(s == what),
+        toml::Value::Array(all) => all.iter().map(|v| says(v, what)).sum(),
+        toml::Value::Table(all) => {
+            let all = all.iter().filter(|(k, _)| *k != "name" && *k != "title");
+            all.map(|(_, v)| says(v, what)).sum()
+        }
+        _ => 0,
+    }
+}
+
 impl Own {
+    /// Calls it `title`.
+    ///
+    /// # Errors
+    /// Its file isn't TOML.
+    pub fn called(&self, view: &View<'_>, title: &str) -> Result<Act, String> {
+        let (row, _) = self.sort.row();
+        let text = edit::call(Some(&self.text), row, &self.name, title)?;
+        Ok(self.change(view, text))
+    }
+
+    /// Takes it out of the world, with the files of its pack that only it is made of.
+    ///
+    /// # Errors
+    /// A file of its pack isn't TOML.
+    pub fn gone(&self, view: &View<'_>) -> Result<Act, String> {
+        const PICTURES: &str = "render-surface";
+        let parse = |text: &str| text.parse::<toml::Table>().map_err(|e| e.to_string());
+        let rows = parse(&self.text)?;
+        let named = |list: &str, name: &str| {
+            let all = rows.get(list).and_then(toml::Value::as_array);
+            let mut all = all.into_iter().flatten();
+            let is = |r: &&toml::Value| r.get("name").and_then(toml::Value::as_str) == Some(name);
+            all.find(is).cloned()
+        };
+        let (list, _) = self.sort.row();
+        let mut text = match self.sort {
+            Sort::Look => edit::delete(Some(&self.text), &self.name)?,
+            _ => edit::remove(Some(&self.text), list, &self.name)?,
+        };
+        let mut gone = vec![named(list, &self.name).ok_or("It isn't there any more.")?];
+        // What the rest of its pack says.
+        let mut rest = Vec::new();
+        for p in view.places(usize::MAX) {
+            let other = p.pack == self.place.pack && p != self.place;
+            if other && p.path.starts_with(RECORDS) {
+                if let Ok(Some(Says::Text(text))) = view.brought(&p) {
+                    rest.push(toml::Value::Table(parse(&text)?));
+                }
+            }
+        }
+        let is_free = |text: &Option<String>, what: &str| -> Result<bool, String> {
+            let own = toml::Value::Table(parse(text.as_deref().unwrap_or(""))?);
+            Ok(says(&own, what) == 0 && rest.iter().all(|r| says(r, what) == 0))
+        };
+        let levels = gone[0]
+            .get("levels")
+            .and_then(toml::Value::as_array)
+            .cloned();
+        for level in levels.iter().flatten().filter_map(toml::Value::as_str) {
+            if let Some(row) = named(PICTURES, level) {
+                if is_free(&text, level)? {
+                    text = edit::remove(text.as_deref(), PICTURES, level)?;
+                    gone.push(row);
+                }
+            }
+        }
+        let mut all = vec![self.change(view, text.clone()).what];
+        for file in gone.iter().flat_map(files) {
+            if is_free(&text, file)? {
+                all.push(What::File {
+                    path: file.to_owned(),
+                    was: None,
+                    now: None,
+                    numbers: Numbers::new(),
+                });
+            }
+        }
+        let sort = match self.sort {
+            Sort::Look => "look",
+            Sort::Texture => "texture",
+            Sort::Model => "model",
+        };
+        Ok(Act {
+            title: format!("Remove {sort}: {}", self.title),
+            what: What::Several(all),
+            ..self.change(view, None)
+        })
+    }
+
     /// What makes its file say `text`; without one it is gone.
     pub fn change(&self, view: &View<'_>, text: Option<String>) -> Act {
         let layer = &view.annals.layers[usize::from(self.place.layer)];
@@ -241,6 +337,13 @@ impl Own {
             ..Act::default()
         }
     }
+}
+
+/// The files of its pack that the row `row` names.
+fn files(row: &toml::Value) -> impl Iterator<Item = &str> {
+    let all = row.as_table().into_iter().flat_map(toml::Table::values);
+    let all = all.filter_map(toml::Value::as_str);
+    all.filter(|s| s.starts_with("art/"))
 }
 
 impl Picture {

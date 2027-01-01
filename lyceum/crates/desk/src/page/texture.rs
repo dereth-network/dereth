@@ -17,7 +17,8 @@ use lyceum_window::Browse;
 use super::look::{self, Lay, LINE};
 use super::send::note;
 use super::take::path;
-use crate::art::New;
+use super::Page;
+use crate::art::{New, Sort};
 use crate::doer::Order;
 use crate::draw;
 use crate::job::Slot;
@@ -116,7 +117,7 @@ impl Importing {
              imported texture.",
         );
         if let Some(lay) = &self.lay {
-            line(ui, "Applied to", &lay.called);
+            line(ui, "Apply To", &lay.called);
             if !lay.but.is_empty() {
                 line(ui, "", &look::not_on(&lay.but));
             }
@@ -179,7 +180,10 @@ impl Importing {
                     now.order(Order::Do(act), self.lay.is_none());
                     match self.lay {
                         Some(_) => now.wish(Wish::Back),
-                        None => (self.file, self.called) = (None, None),
+                        None => {
+                            (self.file, self.called) = (None, None);
+                            now.wish(Wish::Open(Page::Art(Sort::Texture)));
+                        }
                     }
                 }
                 Err(why) => now.wish(Wish::Warn(why)),

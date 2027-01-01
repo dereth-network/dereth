@@ -9,6 +9,7 @@ use lyceum_annals::{ItemId, Read, What};
 use lyceum_widgets::split::Panes;
 use serde::{Deserialize, Serialize};
 
+use crate::art::Sort;
 use crate::doer::Picture;
 use crate::map::eye::Stood;
 use crate::page::{Asked, Inside, Life, Looked, Making, Many, Page, Recipe, Rules, Stand};
@@ -193,6 +194,7 @@ pub(crate) enum Other {
     Changes {},
     Play {},
     Wrong {},
+    Artwork(Sort),
     /// A thing's look, or one of the world's own by its month, its pack, its file there and its
     /// name.
     Look {
@@ -245,6 +247,7 @@ impl Tab {
             Page::Changes => Other::Changes {},
             Page::Play => Other::Play {},
             Page::Wrong => Other::Wrong {},
+            Page::Art(sort) => Other::Artwork(sort),
             Page::Look(Looked::Of(item)) => Other::Look {
                 thing: Some(name(item)),
                 own: None,
@@ -318,6 +321,7 @@ impl Tab {
             Other::Changes {} => Page::Changes,
             Other::Play {} => Page::Play,
             Other::Wrong {} => Page::Wrong,
+            Other::Artwork(sort) => Page::Art(sort),
             Other::Look { thing, own, .. } => Page::Look(match (thing, own) {
                 (Some(thing), _) => Looked::Of(view.item(&thing)?),
                 (None, Some([month, pack, path, called])) => {

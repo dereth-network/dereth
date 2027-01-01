@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use lyceum_annals::answer::Sent;
+use lyceum_annals::carried::Carried;
 use lyceum_annals::change::{About, Change, Otherwise};
 use lyceum_annals::own::{MadeFrom, Own};
 use lyceum_annals::pieces::{self, Whose};
@@ -820,6 +821,12 @@ fn write(args: &Args) -> Done {
         if let Some(Ended::Written(others)) = resume(&note, &root)? {
             forget(&note);
             forget(&pieces::place(path));
+            if let Ok(c) = read(file) {
+                sweep(
+                    path,
+                    c.came.as_ref().map_or(&c.change.carried, |c| &c.carried),
+                );
+            }
             println!("{file}: merging it was interrupted earlier. It's now in the world's files.");
             for other in others {
                 eprintln!(
@@ -837,7 +844,10 @@ fn write(args: &Args) -> Done {
         return Ok(true);
     }
     let (work, moved, otherwise) = c.over(&a)?;
+    // What a person has decided of a change is text alone, and lies beside that as it came.
+    let came = c.came.map(|c| c.carried).filter(|art| !art.is_empty());
     let c = c.change;
+    let (art, own) = (came.as_ref().unwrap_or(&c.carried), pieces::art_of(path));
     let told = Told::of(&a, &work, &moved, &otherwise);
     if !told.answered() && !args.switch("keep-mine") {
         print!("{}", told.markdown(&c.about));
@@ -870,7 +880,7 @@ fn write(args: &Args) -> Done {
     } else {
         // A piece of work says what came of it from here on, by which it is known to be in.
         let was = std::fs::read(path).map_err(|e| format!("{file}: {e}"))?;
-        if c.came.is_empty() {
+        if c.came.is_empty() && c.carried.is_empty() {
             let made = Change::of(&a, &work, c.about.clone());
             replace(path, made.text().as_bytes())?;
         }
@@ -882,9 +892,13 @@ fn write(args: &Args) -> Done {
             }
         };
         pieces::is_of(path, &root)?;
-        match view.write(&note) {
+        art.keep(&own)?;
+        // The file has them still, for whoever needs them again.
+        let clear = || sweep(path, art);
+        match view.write_with(&note, Some(&own)) {
             Ok(files) => {
                 forget(&note);
+                clear();
                 done();
                 files
             }
@@ -894,6 +908,7 @@ fn write(args: &Args) -> Done {
             }
             Err(why) => {
                 done();
+                clear();
                 replace(path, &was)?;
                 return Err(why.to_string().into());
             }
@@ -913,6 +928,15 @@ fn write(args: &Args) -> Done {
     }
     println!("\n{}", told.message(&c.about, None));
     Ok(true)
+}
+
+/// Takes the pictures and models `art` away again that were put beside `file` while it was written
+/// into a world: it, or the file it came in, has them.
+fn sweep(file: &Path, art: &Carried) {
+    let beside = pieces::art_beside(file);
+    if pieces::art_of(file) == beside && !art.is_empty() {
+        art.forget(&beside);
+    }
 }
 
 /// `change make`: a piece of work made into a file to send.
@@ -944,19 +968,34 @@ fn make(args: &Args) -> Done {
         ..c.about.sent(&repository::home(Path::new(world)))
     };
     let made = Change::of(&a, &work, about);
-    if made.came.is_empty() {
+    let n = made.came.len();
+    if made.came.is_empty() && !work.has_files() {
         return Err(format!(
             "{file}: nothing in this change set differs from the world, so there's nothing to send"
         )
         .into());
     }
-    let bytes = if out.extension().is_some_and(|e| e == "toml") {
+    let made = if c.carried.is_empty() {
+        made.with_art(&pieces::art_of(Path::new(file)))?
+    } else {
+        Change {
+            carried: c.carried,
+            ..made
+        }
+    };
+    let bytes = if out.extension().is_none_or(|e| e != "toml") {
+        made.file()?
+    } else if made.carried.is_empty() {
         made.text().into_bytes()
     } else {
-        made.file()?
+        return Err(format!(
+            "{}: a change with textures or models can't be a .toml file. Save it as a .zip.",
+            out.display()
+        )
+        .into());
     };
     replace(&out, &bytes)?;
-    println!("{}: {} changed", out.display(), number(made.came.len()));
+    println!("{}: {} changed", out.display(), number(n));
     Ok(true)
 }
 

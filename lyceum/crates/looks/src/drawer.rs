@@ -184,11 +184,9 @@ impl Drawer {
         let Some(i) = added else {
             return Ok(None);
         };
-        let bb = self
-            .pictures
-            .object(i)
-            .map(|o| o.bounding_box(&self.store))
-            .ok_or("no object")?;
+        let object = self.pictures.object(i).ok_or("no object")?;
+        let bb = object.seen_box(&self.store);
+        let bb = bb.unwrap_or_else(|| object.bounding_box(&self.store));
         let mut center = Vec3::new(
             (bb.min.x + bb.max.x) * 0.5,
             (bb.min.y + bb.max.y) * 0.5,

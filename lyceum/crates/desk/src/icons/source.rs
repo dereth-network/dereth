@@ -72,8 +72,8 @@ impl Source {
             }
             Looks::Picture(id) => {
                 let picture = self.picture(DataId(id))?;
-                if picture.width > EXTENT || picture.height > EXTENT {
-                    return Some(small(&picture));
+                if [picture.width, picture.height] != [EXTENT; 2] {
+                    return Some(fitted(&picture));
                 }
                 // As the game has it before it lays it over a tile: white is where a contour is.
                 let alone = Parts {
@@ -169,9 +169,9 @@ fn rgba(bgra: &[u8]) -> Tile {
     points.flat_map(|&[b, g, r, a]| [r, g, b, a]).collect()
 }
 
-/// `picture` in the size of an icon: each point the average of those it stands for, in the middle
-/// where it is higher than wide or wider than high.
-fn small(picture: &TextureData) -> Tile {
+/// `picture` in the size of an icon, smaller or larger than it is: each point the average of those it
+/// stands for, in the middle where it is higher than wide or wider than high.
+fn fitted(picture: &TextureData) -> Tile {
     let (w, h) = (picture.width as usize, picture.height as usize);
     let most = w.max(h);
     let mut out = vec![0; SIDE * SIDE * 4];
@@ -246,12 +246,20 @@ mod tests {
             format: TextureFormat::Bgra8,
             levels: vec![(0..w * h).flat_map(point).collect()],
         };
-        let made = small(&picture);
+        let made = fitted(&picture);
         let at = |x: usize, y: usize| &made[(y * SIDE + x) * 4..][..4];
         assert_eq!(made.len(), SIDE * SIDE * 4);
         assert_eq!(at(0, 7), [0, 0, 0, 0], "nothing is above it");
         assert_eq!(at(0, 8), [200, 0, 0, 255]);
         assert_eq!(at(31, 23), [0, 0, 100, 128]);
         assert_eq!(at(31, 24), [0, 0, 0, 0], "nor below");
+        // And one of two points is made as large.
+        let tiny = TextureData {
+            width: 2,
+            height: 1,
+            format: TextureFormat::Bgra8,
+            levels: vec![[point(0), point(w - 1)].concat()],
+        };
+        assert!(fitted(&tiny) == made);
     }
 }

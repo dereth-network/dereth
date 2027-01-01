@@ -158,9 +158,19 @@ pub fn parts_bounding_box(
     parts: &PartArray,
     store: &dereth_dat::RetailDatStore,
 ) -> dereth_physics::geom::BBox {
+    let mut out = dereth_physics::geom::BBox::default();
+    grow_by_parts(parts, store, &mut out);
+    out
+}
+
+/// Grows `out` by the boxes of `parts`, as [`parts_bounding_box`] reads them.
+fn grow_by_parts(
+    parts: &PartArray,
+    store: &dereth_dat::RetailDatStore,
+    out: &mut dereth_physics::geom::BBox,
+) {
     use dereth_assets::Decode;
     use dereth_physics::BBoxExt;
-    let mut out = dereth_physics::geom::BBox::default();
     for part in &parts.parts {
         // Use the graphics-object array base, `gfxobj[0]`, not `part.gfxobj_id`: on the player
         // body that is a different, smaller mesh for 16 of 34 parts, and the identify portrait's
@@ -180,11 +190,8 @@ pub fn parts_bounding_box(
             dereth_primitives::Vec3::new(b.min.x * s.x, b.min.y * s.y, b.min.z * s.z),
             dereth_primitives::Vec3::new(b.max.x * s.x, b.max.y * s.y, b.max.z * s.z),
         );
-        local
-            .convert_to_global(&part.pos)
-            .build_bounding_box(&mut out);
+        local.convert_to_global(&part.pos).build_bounding_box(out);
     }
-    out
 }
 
 // =================================================================================================
@@ -920,6 +927,20 @@ mod imp {
         #[must_use]
         pub fn bounding_box(&self, store: &RetailDatStore) -> dereth_physics::geom::BBox {
             super::parts_bounding_box(&self.body.part_array, store)
+        }
+
+        /// The box of what there is to see of it, wherever that is: unlike [`Self::bounding_box`]
+        /// it has the object's origin in it only when something is there. `None` for an object
+        /// without a mesh.
+        #[must_use]
+        pub fn seen_box(&self, store: &RetailDatStore) -> Option<dereth_physics::geom::BBox> {
+            let far = |v: f32| dereth_primitives::Vec3::new(v, v, v);
+            let mut out = dereth_physics::geom::BBox {
+                min: far(f32::INFINITY),
+                max: far(f32::NEG_INFINITY),
+            };
+            super::grow_by_parts(&self.body.part_array, store, &mut out);
+            (out.min.x <= out.max.x).then_some(out)
         }
 
         /// Total triangles, so a test can say the space drew *something* without a frame capture.

@@ -24,6 +24,7 @@ use lyceum_widgets::toast::Toasts;
 use lyceum_widgets::{Chip, Icon, Mark};
 use lyceum_window::{Frame, Waker};
 
+use crate::art::Sort;
 use crate::away::Away;
 use crate::census::Counted;
 use crate::center::Center;
@@ -1629,6 +1630,21 @@ impl Room {
                 artwork.unwrap_or_default(),
             ),
             when(
+                Command::new("art looks", "Looks").also("your own artwork clothing armor"),
+                artwork.is_none(),
+                artwork.unwrap_or_default(),
+            ),
+            when(
+                Command::new("art textures", "Textures").also("your own artwork pictures images"),
+                artwork.is_none(),
+                artwork.unwrap_or_default(),
+            ),
+            when(
+                Command::new("art models", "Models").also("your own artwork 3d meshes"),
+                artwork.is_none(),
+                artwork.unwrap_or_default(),
+            ),
+            when(
                 Command::new("new work", "New Change Set").tip(NEW),
                 self.picture.work.acts().len() > 0,
                 "The current change set is empty",
@@ -1891,6 +1907,9 @@ impl Room {
             "take" => wishes.push(Wish::Open(Page::Take(Vec::new()))),
             "texture" => wishes.push(Wish::Open(Page::Texture(None, None))),
             "model" => wishes.push(Wish::Open(Page::Model(None, None))),
+            "art looks" => wishes.push(Wish::Open(Page::Art(Sort::Look))),
+            "art textures" => wishes.push(Wish::Open(Page::Art(Sort::Texture))),
+            "art models" => wishes.push(Wish::Open(Page::Art(Sort::Model))),
             "review" => wishes.push(Wish::Open(Page::Review)),
             "answer" => wishes.push(Wish::Open(Page::Answer)),
             "new work" => wishes.push(Wish::Work(Which::New)),

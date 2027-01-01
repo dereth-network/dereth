@@ -194,6 +194,8 @@ impl Shapes {
         let page = self.paged.as_ref().filter(|p| p.0 == self.frame);
         let given = page.and_then(|p| p.1.as_ref());
         let given = given.or_else(|| self.shape.get().map(|s| &s.given));
+        // Pages have small pictures also while nothing is selected.
+        let given = given.or_else(|| self.given.get()?.as_ref().ok());
         if let Some(files) = given.map(|g| g.drawn()) {
             let view = self.pane.wants().filter(|_| self.draws);
             if self.artist.is_some() || view.is_some() || !wanted.is_empty() {

@@ -1,7 +1,8 @@
 //! A person's changes as one file to send: what they did and why, to which world, what came of it,
 //! who did it and on what terms.
 //!
-//! The file is a zip of one text, `change.toml`. Whoever gets it does its acts again over the
+//! The file is a zip of one text, `change.toml`, and of the pictures and models the change adds, each
+//! in `art/` under its SHA-256. Whoever gets it does its acts again over the
 //! world as it is by then ([`Change::over`]), so nothing in it has to fit a file or a line of the
 //! repository; what came of them for the sender is in it too ([`Came`]), so that a difference is
 //! seen and never taken for granted, and so that a program that knows none of this can read what
@@ -10,17 +11,21 @@
 //! It comes from strangers: it is data, never a program, and reading it stops at limits
 //! ([`crate::parcel`]), as doing it does ([`Change::over`]).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use rayon::prelude::*;
 
+use crate::brought::{Place, Says, Store};
+use crate::carried::Carried;
 use crate::draft::View;
 use crate::lists::{difference, entries};
 use crate::ops::{Outlook, Until};
 use crate::outcome::Outcome;
 use crate::parcel;
 use crate::patterns::Changed;
+use crate::renumbered::Moves;
 use crate::reply::Reply;
 use crate::repository::Home;
 use crate::rule::letters;
@@ -30,7 +35,7 @@ use crate::store::{layer_place, Annals, ItemId, NameId, ValueId};
 use crate::tell::number;
 use crate::value::{encode, Val};
 use crate::words::Words;
-use crate::work::{acts_of, Act, Moved, Work, FORMAT};
+use crate::work::{acts_of, Act, Moved, What, Work, FORMAT};
 
 /// The file's one text.
 const TEXT: &str = "change.toml";
@@ -342,6 +347,9 @@ pub struct Change {
     /// What one of its acts made of a thing where a later one made something else of that: whoever
     /// takes the one and leaves the other has it so. What was as before the change is no part of it.
     pub passed: Vec<Came>,
+    /// The pictures and models its acts add, when it is one that is sent: what is kept as text
+    /// alone ([`Change::text`]) has them beside it ([`crate::brought::Store`]).
+    pub carried: Carried,
 }
 
 /// Something that came out otherwise here than it did for the sender. What the world says by itself
@@ -382,7 +390,34 @@ impl Change {
             work: table,
             came,
             passed: stood.passed,
+            carried: Carried::default(),
         }
+    }
+
+    /// It with the pictures and models its acts add, whose bytes are in `store`.
+    ///
+    /// # Errors
+    /// One that isn't there.
+    pub fn with_art(mut self, store: &Store) -> Result<Self, String> {
+        self.carried = Carried::of(&self.each(), store)?;
+        Ok(self)
+    }
+
+    /// It with the numbers of the records it adds as they are, or can be, in the world of `annals`:
+    /// somebody may have added others there.
+    fn numbered<'a>(&'a self, annals: &Annals) -> Cow<'a, Self> {
+        let moves = Moves::of(annals, &self.work);
+        if moves.is_empty() {
+            return Cow::Borrowed(self);
+        }
+        let mut out = self.clone();
+        moves.put(&mut out.work);
+        for c in out.came.iter_mut().chain(&mut out.passed) {
+            [&mut c.was, &mut c.now, &mut c.put, &mut c.took]
+                .into_iter()
+                .for_each(|t| moves.put(t));
+        }
+        Cow::Owned(out)
     }
 
     /// It as someone sent it: whatever it says of who has looked at it already isn't theirs to say.
@@ -448,7 +483,8 @@ impl Change {
     /// What came of it, held against the world of `annals`.
     #[must_use]
     pub fn outcome(&self, annals: &Annals) -> Outcome {
-        Outcome::of(annals, self.came.clone(), self.passed.clone())
+        let own = self.numbered(annals).into_owned();
+        Outcome::of(annals, own.came, own.passed)
     }
 
     /// The change done over the world of `annals`, and what is otherwise there.
@@ -465,7 +501,8 @@ impl Change {
     /// As [`Change::over`].
     pub fn over_all(&self, annals: &Annals, outcome: &Arc<Outcome>) -> Result<Over, String> {
         let sent = (outcome, self.acts());
-        let (work, moved) = Work::within(annals, &self.work, sent, MOST)?;
+        let own = self.numbered(annals);
+        let (work, moved) = Work::within(annals, &own.work, sent, MOST)?;
         let key = |c: &Came| (c.item.clone(), c.month.clone());
         let mut here: BTreeMap<_, Came> = came(annals, &work)
             .into_iter()
@@ -473,7 +510,7 @@ impl Change {
             .collect();
         let view = work.over(annals);
         let mut otherwise = Vec::new();
-        for theirs in &self.came {
+        for theirs in &own.came {
             let mine = here.remove(&key(theirs));
             let same = mine.as_ref().is_some_and(|m| {
                 m.there.1 == theirs.there.1
@@ -503,12 +540,27 @@ impl Change {
         })
     }
 
-    /// How many of the things that came of the change the world of `annals` says by itself, and
-    /// how many there are: as many when it was taken in.
+    /// How many of the things that came of the change, and of the files it changes, the world of
+    /// `annals` says by itself, and how many there are: as many when it was taken in.
     #[must_use]
     pub fn landed(&self, annals: &Annals) -> (usize, usize) {
-        let landed = self.came.par_iter().filter(|c| c.landed(annals));
-        (landed.count(), self.came.len())
+        let own = self.numbered(annals);
+        let landed = own.came.par_iter().filter(|c| c.landed(annals)).count();
+        let none = Work::default();
+        let view = none.over(annals);
+        let files = files_after(&self.each());
+        let is = |((month, path), says): &((String, String), Option<Says>)| {
+            let place = annals.layer(month).and_then(|at| {
+                Some(Place {
+                    layer: layer_place(at),
+                    pack: view.last_home(at)?,
+                    path: path.clone(),
+                })
+            });
+            place.is_some_and(|p| view.brought(&p).is_ok_and(|has| has == *says))
+        };
+        let of = own.came.len() + files.len();
+        (landed + files.iter().filter(|f| is(f)).count(), of)
     }
 
     // ---- the file --------------------------------------------------------------------------------
@@ -625,6 +677,7 @@ impl Change {
             work: table("work").clone(),
             came: came("came"),
             passed: came("passed"),
+            carried: Carried::default(),
         })
     }
 
@@ -708,14 +761,17 @@ impl Change {
     /// The file to send.
     ///
     /// # Errors
-    /// One so large that nobody would read it ([`Change::read`]).
+    /// One so large that nobody would read it ([`Change::read`]), or without a picture or a model it
+    /// adds ([`Change::with_art`]).
     pub fn file(&self) -> Result<Vec<u8>, String> {
         self.bounded()?;
-        parcel::pack(&[(TEXT, &self.text())])
+        self.carried.has_all(&self.each())?;
+        parcel::pack(&[(TEXT, &self.text())], self.carried.files())
     }
 
-    /// The change the file `bytes` holds, whoever it is from: a zip of one, or its text alone. Its
-    /// titles and names are one line each, and nothing of its words is hidden.
+    /// The change the file `bytes` holds, whoever it is from: a zip of one, or its text alone, which
+    /// has no pictures with it. Its titles and names are one line each, and nothing of its words is
+    /// hidden.
     ///
     /// # Errors
     /// What isn't one, or is past the limits.
@@ -723,6 +779,9 @@ impl Change {
         let mut out = Self::of_text(&parcel::unpack(bytes, TEXT)?)?;
         out.clean();
         out.bounded()?;
+        if parcel::is_zip(bytes) {
+            out.carried = Carried::sent(&out.each(), bytes)?;
+        }
         Ok(out)
     }
 
@@ -821,6 +880,28 @@ fn alike(a: &toml::Table, b: &toml::Table) -> bool {
     };
     let (a, b) = (kept(a), kept(b));
     Val::read(&a).same(Val::read(&b))
+}
+
+/// What the files that `acts` change say after them all, by their months and paths; not those that
+/// say after all what they said before.
+fn files_after(acts: &[Act]) -> Vec<((String, String), Option<Says>)> {
+    type Turned = (Option<Says>, Option<Says>);
+    fn of(month: &str, what: &What, out: &mut BTreeMap<(String, String), Turned>) {
+        match what {
+            What::File { path, was, now, .. } => {
+                let turned = out.entry((month.to_owned(), path.clone()));
+                turned.or_insert((was.clone(), None)).1 = now.clone();
+            }
+            What::Several(all) => all.iter().for_each(|w| of(month, w, out)),
+            _ => {}
+        }
+    }
+    let mut out = BTreeMap::new();
+    for a in acts {
+        of(&a.month, &a.what, &mut out);
+    }
+    let turned = out.into_iter().filter(|(_, (was, now))| was != now);
+    turned.map(|(path, (_, now))| (path, now)).collect()
 }
 
 fn text_to(t: &mut toml::Table, k: &str, v: &str) {

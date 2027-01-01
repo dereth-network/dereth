@@ -683,6 +683,12 @@ impl Own {
         self.updates.iter().map(|u| u.id.as_str())
     }
 
+    /// The records of all its packs, as the files describe them, in the updates' order.
+    pub fn records(&self) -> impl Iterator<Item = &Located<NewRecord>> {
+        let packs = self.updates.iter().flat_map(|u| &u.packs);
+        packs.flat_map(|p| &p.parts).flat_map(|f| &f.records)
+    }
+
     /// The last update with records of its own.
     #[must_use]
     pub fn last(&self) -> Option<&str> {

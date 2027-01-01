@@ -10,12 +10,13 @@ use lyceum_annals::patterns::{shape, Alike, Changed};
 use lyceum_annals::shapes::Sayer;
 use lyceum_annals::tell::{called, count, number};
 use lyceum_annals::typing::tells_alike;
-use lyceum_annals::{How, ItemId, NameId, Read, Say, State, Val, ValueId};
+use lyceum_annals::{Act, How, ItemId, NameId, Read, Say, State, Val, ValueId};
 use lyceum_widgets::field::{Field, FormState};
 use lyceum_widgets::table::{Cell, Chosen, Column, Table, TableState};
 use lyceum_widgets::theme::{self, Look, PAD};
 use lyceum_widgets::{menu as menus, Chip, Mark};
 
+use super::art;
 use super::change::put;
 use super::changes::when;
 use super::reading::{place, word_of, Line, Part, Reading, Row, Shows};
@@ -475,6 +476,14 @@ impl Pane {
             .collect();
         let marks = |row: usize| laid.rows.get(row).and_then(|r| laid.mark(reading, r));
         let mut below = draw::area(ui, rest);
+        if laid.rows.is_empty() {
+            let parts = reading.lines[laid.line].parts.iter();
+            let acts: Vec<&Act> = parts.filter_map(|p| reading.base.work.act(p.act)).collect();
+            let artwork = art::of(now, &acts);
+            if !artwork.is_empty() {
+                return art::show(&mut below, now, &artwork);
+            }
+        }
         let answer = Table::new("the things of a line", &columns, laid.rows.len())
             .stuck(1)
             .marks(&marks)
