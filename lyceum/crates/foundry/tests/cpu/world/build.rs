@@ -197,6 +197,26 @@ fn a_picture_becomes_a_render_surface_and_its_texture_names_it() {
     assert_eq!(st.source_levels, [DataId(PICTURE + 1)]);
 }
 
+/// A world may be a stranger's, and what it builds is given to others.
+#[test]
+fn a_packs_pictures_and_models_are_its_own_files() {
+    let f = Fixture::new("pack-elsewhere");
+    let world = f.world();
+    let mine = f.path().join("mine.png");
+    std::fs::write(&mine, common::png(2, 2, &[0; 16])).unwrap();
+    for file in ["../mine.png", &mine.display().to_string()] {
+        for row in [
+            format!("[[render-surface]]\nname = \"p\"\npicture = '{file}'\n"),
+            format!("[[model]]\nname = \"p\"\nfile = '{file}'\n"),
+            format!("[[piece]]\nname = \"p\"\nfile = '{file}'\n"),
+        ] {
+            f.write("sample/records/art.toml", &row);
+            let e = build(&f, &world).unwrap_err().to_string();
+            assert!(e.contains("isn't in the pack"), "{row}: {e}");
+        }
+    }
+}
+
 #[test]
 fn a_picture_whose_sides_are_not_powers_of_two_is_refused() {
     let f = Fixture::new("pack-npot");

@@ -381,7 +381,7 @@ fn land_of(dir: &Path, file: &toml::Table) -> Result<Option<Land>, String> {
         )
         .filter_map(toml::Value::as_str);
     let named: BTreeMap<String, PathBuf> = words
-        .filter(|w| !w.starts_with('-') && !Path::new(w).is_absolute())
+        .filter(|w| !w.starts_with('-') && !dereth_pack::symbol::leads_out(w))
         .map(|w| dir.join(w))
         .filter(|p| p.is_file())
         .map(|p| Ok((rel_of(dir, &p)?, p)))

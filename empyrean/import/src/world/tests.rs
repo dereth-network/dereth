@@ -4198,6 +4198,28 @@ fn a_layers_digest_is_its_definitions_text_hashed_and_pinned() {
     );
 }
 
+/// What lies beside a world's folder is no part of it.
+#[test]
+fn a_lands_digest_takes_no_file_from_outside_the_world() {
+    let dir = Scratch::new("digest-outside");
+    let world = dir.0.join("world");
+    let path = golden_world(&world, &["2000-01-first"]);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let asks = text.replace("\"land/vaults.txt\"", "\"../vaults.txt\"");
+    assert_ne!(asks, text);
+    std::fs::write(&path, asks).unwrap();
+    let digest = || {
+        super::digest::inputs_of(&path)
+            .unwrap()
+            .land
+            .unwrap()
+            .digest
+    };
+    let without = digest();
+    std::fs::write(dir.0.join("vaults.txt"), "someone's own").unwrap();
+    assert_eq!(digest(), without);
+}
+
 const GOLDEN_BASE: &str = "0ee25f9ef53a441d6f7342dc4575ca7cb40b4600103b29ad3d29566c4e9191fe";
 const GOLDEN_FIRST: &str = "a87304a0d8e5aa7b1ff019910e8bdfe63e62d07dfb2f9757a79742dba56c2ad6";
 const GOLDEN_LAND: &str = "4789176a21eb0fe39873fefb0034f30ebd9c36b8c78d5dd3fe9d55f5ded3313b";

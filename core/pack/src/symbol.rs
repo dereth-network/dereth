@@ -63,6 +63,23 @@ pub trait SymbolKind:
     }
 }
 
+/// Whether `path` names a file in the folder it is read from, as a world's file says it: relative,
+/// `/` between its parts, and none of them empty, `.`, `..` or a drive.
+#[must_use]
+pub fn is_inside(path: &str) -> bool {
+    !path.contains('\\') && !leads_out(path) && path.split('/').all(|p| !p.is_empty() && p != ".")
+}
+
+/// Whether `path` can lead out of the folder it is read from, on any system: one that starts at a
+/// root, a drive or another computer, or goes up. It is told from the text alone, because looking
+/// at a path on another computer already calls there.
+#[must_use]
+pub fn leads_out(path: &str) -> bool {
+    // Windows reads a part without the spaces and dots it ends in.
+    let up = |p: &str| p != "." && !p.is_empty() && p.trim_end_matches([' ', '.']).is_empty();
+    path.starts_with(['/', '\\']) || path.contains(':') || path.split(['/', '\\']).any(up)
+}
+
 /// Whether `s` is a pack name or a symbol's name: lowercase letters, digits and hyphens, starting
 /// with a letter or a digit.
 #[must_use]

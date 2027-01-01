@@ -760,3 +760,31 @@ fn an_items_text_is_read_by_its_kinds_pattern_into_its_one_form() {
     }
     assert_eq!(item_in_form(encounter, "encounter A9A0 2"), None);
 }
+
+/// A world may be a stranger's, and is told on any system what would lead out on one.
+#[test]
+fn a_path_that_leads_out_of_its_folder_is_told_from_its_text() {
+    use dereth_pack::symbol::{is_inside, leads_out};
+    for out in [
+        "../a.png",
+        "art/../../a.png",
+        r"art\..\..\a.png",
+        "art/.. /../a.png",
+        "..",
+        "/a.png",
+        r"\a.png",
+        "//server/share/a.png",
+        r"\\server\share\a.png",
+        "C:/a.png",
+        "c:a.png",
+    ] {
+        assert!(leads_out(out) && !is_inside(out), "{out}");
+    }
+    for own in ["a.png", "art/a.b..png", "art/.hidden", "..a/b"] {
+        assert!(!leads_out(own) && is_inside(own), "{own}");
+    }
+    // These stay, and are no path as a world's file says it.
+    for own in ["./a.png", "art//a.png", r"art\a.png", ""] {
+        assert!(!leads_out(own) && !is_inside(own), "{own}");
+    }
+}

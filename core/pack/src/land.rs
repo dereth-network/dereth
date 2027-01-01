@@ -26,6 +26,8 @@ use std::path::{Path, PathBuf};
 use dereth_dat::{DatError, DatFile, DatFolder, DiskFolder, ModernDat};
 use dereth_primitives::DataId;
 
+use crate::symbol::is_inside;
+
 /// The options of a world's `converter_args` whose value is a file of the repository.
 pub const FILE_OPTIONS: [&str; 6] = [
     "--vaults",
@@ -120,6 +122,12 @@ pub fn of_text(text: &str, folder: &Path) -> Result<Option<WorldLand>, String> {
     })
 }
 
+/// `name`, a file that `[land]` names, when it is one of the repository's.
+fn inside(name: &str) -> Result<&str, String> {
+    let why = || format!("[land] names {name}, outside the repository");
+    is_inside(name).then_some(name).ok_or_else(why)
+}
+
 /// The land a `world.toml` reading `text` asks for, in the repository folder `folder`, each file
 /// its arguments name read by `read` (by its name there).
 ///
@@ -175,14 +183,14 @@ fn of_text_reading(
             .get("recipes")
             .and_then(toml::Value::as_str)
             .ok_or("[land] names no recipes ledger, which a world of format 2 must")?;
-        Some(folder.join(r))
+        Some(folder.join(inside(r)?))
     } else {
         None
     };
     // Only a world that names its land by recipe has one: before format 2 the files its arguments
     // name are read by the converter alone.
     let recipe = if by_format {
-        recipe_digest(&converter_args, read)?
+        recipe_digest(&converter_args, &|name| read(inside(name)?))?
     } else {
         [0; 32]
     };
@@ -212,17 +220,6 @@ pub struct Recipe {
     pub files: std::collections::BTreeMap<String, String>,
 }
 
-/// Whether `name` is a file's path inside a repository: relative, `/`-separated, with no part
-/// that leaves it.
-fn inside(name: &str) -> bool {
-    !name.is_empty()
-        && !name.contains('\\')
-        && !name.starts_with('/')
-        && name
-            .split('/')
-            .all(|part| !part.is_empty() && part != "." && part != ".." && !part.contains(':'))
-}
-
 impl Recipe {
     /// The recipe of the world whose world file is `world`, read from its folder: the world file,
     /// each file a [`FILE_OPTIONS`] option of `[land] converter_args` names, and the ledger
@@ -243,12 +240,7 @@ impl Recipe {
             .ok_or_else(|| format!("{}: no [land]", world.display()))?;
         let mut files = std::collections::BTreeMap::from([(WORLD_FILE.to_owned(), text.clone())]);
         let mut take = |name: &str, needed: bool| -> Result<(), String> {
-            if !inside(name) {
-                return Err(format!(
-                    "{}: [land] names {name}, outside the repository",
-                    world.display()
-                ));
-            }
+            inside(name).map_err(|e| format!("{}: {e}", world.display()))?;
             let path = folder.join(name);
             match std::fs::read(&path) {
                 Ok(bytes) => {
@@ -292,7 +284,7 @@ impl Recipe {
         if !recipe.files.contains_key(WORLD_FILE) {
             return Err(format!("{RECIPE} holds no {WORLD_FILE}"));
         }
-        if let Some(name) = recipe.files.keys().find(|n| !inside(n)) {
+        if let Some(name) = recipe.files.keys().find(|n| !is_inside(n)) {
             return Err(format!("{RECIPE} names {name}, outside the repository"));
         }
         Ok(recipe)
@@ -343,7 +335,7 @@ impl Recipe {
     /// A name that leaves the folder, or a file that won't be written.
     pub fn write_into(&self, dir: &Path) -> Result<PathBuf, String> {
         for (name, text) in &self.files {
-            if !inside(name) {
+            if !is_inside(name) {
                 return Err(format!("the recipe names {name}, outside its folder"));
             }
             let to = dir.join(name);
@@ -901,6 +893,23 @@ mod tests {
         )
         .unwrap();
         assert!(Recipe::of_world(&dir.0.join("world.toml")).is_err());
+    }
+
+    #[test]
+    fn a_lands_files_are_the_worlds_own_and_none_beside_its_folder() {
+        let dir = tempdir::Dir::new();
+        let world = dir.0.join("world");
+        std::fs::create_dir(&world).unwrap();
+        std::fs::write(dir.0.join("vaults.txt"), "not the world's").unwrap();
+        std::fs::write(world.join("vaults.txt"), "a vault").unwrap();
+        assert!(of_text(FORMAT_2, &world).unwrap().is_some());
+        for (own, other) in [
+            ("\"vaults.txt\"", "\"../vaults.txt\""),
+            ("\"recipes.tsv\"", "\"../recipes.tsv\""),
+        ] {
+            let why = of_text(&FORMAT_2.replace(own, other), &world).unwrap_err();
+            assert!(why.contains("outside the repository"), "{why}");
+        }
     }
 
     #[test]

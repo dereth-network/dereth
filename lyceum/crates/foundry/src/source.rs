@@ -1107,6 +1107,15 @@ fn record_ref(at: &Loc, pack: &str, v: &toml::Value) -> Result<RecordRef, Error>
     }
 }
 
+/// The file of `pack` that a row names.
+fn own_file(pack: &Pack, at: &Loc, name: &str) -> Result<PathBuf, Error> {
+    if dereth_pack::symbol::leads_out(name) {
+        let why = format!("{name} isn't in the pack: copy the file there, and name it from there");
+        return Err(Error::source(at, why));
+    }
+    Ok(pack.dir.join(name))
+}
+
 fn target(at: &Loc, pack: &str, name: Option<&str>, replace: Option<i64>) -> Result<Target, Error> {
     match (name, replace) {
         (Some(n), None) => symbol::qualify(pack, n)
@@ -1217,9 +1226,12 @@ fn read_records(
         rows.note(&at, row.get_ref().prov.as_ref());
         let r = row.get_ref();
         let name = symbol::qualify(&pack.name, &r.name).map_err(|s| Error::source(&at, s))?;
-        for record in
-            crate::model_import::piece::records(&pack.dir, &pack.dir.join(&r.file), &at, &name)?
-        {
+        for record in crate::model_import::piece::records(
+            &pack.dir,
+            &own_file(pack, &at, &r.file)?,
+            &at,
+            &name,
+        )? {
             out.push((row.span().start, record));
         }
     }
@@ -1230,7 +1242,7 @@ fn read_records(
         let name = symbol::qualify(&pack.name, &r.name).map_err(|s| Error::source(&at, s))?;
         for record in crate::model_import::records(
             &pack.dir,
-            &pack.dir.join(&r.file),
+            &own_file(pack, &at, &r.file)?,
             &at,
             &name,
             r.replace.map(DataId),
@@ -1256,7 +1268,7 @@ fn read_records(
         };
         let item = NewRecord::RenderSurface {
             target: target(&at, &pack.name, r.name.as_deref(), r.replace)?,
-            picture: pack.dir.join(&r.picture),
+            picture: own_file(pack, &at, &r.picture)?,
             format,
             category: r.category.unwrap_or(4),
         };
