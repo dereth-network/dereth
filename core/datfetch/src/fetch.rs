@@ -271,6 +271,8 @@ pub struct Fetch {
     /// How much of the current archive is kept.
     kept: Vec<u64>,
     attempts: u32,
+    /// The bytes that were kept of the archive when it was last tried again.
+    reached: u64,
     /// Whether the current archive was downloaded again after failing its MAC.
     redone: bool,
     seq: u64,
@@ -330,6 +332,7 @@ impl Fetch {
             file: None,
             kept,
             attempts: 0,
+            reached: 0,
             redone: false,
             seq: 1,
             state: State::Ask { after_ms: 0 },
@@ -404,6 +407,7 @@ impl Fetch {
     fn begin_archive(&mut self) {
         self.mirror = 0;
         self.attempts = 0;
+        self.reached = self.kept[self.archive];
         self.redone = false;
         self.file = None;
         if self.kept[self.archive] == self.size() {
@@ -429,25 +433,25 @@ impl Fetch {
         if self.mirror >= self.archives[self.archive].mirrors.len() {
             self.fail(
                 FailureKind::Gone,
-                format!(
-                    "{} cannot be downloaded from the archive any more: {why}",
-                    self.label
-                ),
+                format!("{} is no longer in the archive: {why}", self.label),
             );
         } else {
-            self.kept[self.archive] = 0;
+            (self.kept[self.archive], self.reached) = (0, 0);
             self.state = State::Ask { after_ms: 0 };
         }
     }
 
-    /// Try the same thing again after a pause, or give up.
+    /// Try the same thing again after a pause, or give up. A try that brought more of the archive
+    /// doesn't count: on a slow connection none brings all of it.
     fn retry(&mut self, kind: FailureKind, why: &str) {
+        let kept = self.kept[self.archive];
+        if kept > self.reached {
+            self.attempts = 0;
+        }
+        self.reached = kept;
         self.attempts += 1;
         if self.attempts >= ATTEMPTS {
-            self.fail(
-                kind,
-                format!("{} could not be downloaded: {why}", self.label),
-            );
+            self.fail(kind, why);
         } else {
             self.state = State::Ask {
                 after_ms: 1000 << self.attempts.min(5),
@@ -592,10 +596,7 @@ impl Fetch {
         let body = match reply {
             Ok(b) => b,
             Err(e) => {
-                self.retry(
-                    FailureKind::Network,
-                    &format!("the host did not answer ({e})"),
-                );
+                self.retry(FailureKind::Network, &unreached(e));
                 return;
             }
         };
@@ -611,9 +612,9 @@ impl Fetch {
             }
             Err(ApiError::OverQuota) => self.fail(
                 FailureKind::OverQuota,
-                "the archive's download limit for this connection is spent; try again in a few hours",
+                "the archive's download limit for this connection is used up. Try again in a few hours.",
             ),
-            Err(ApiError::TryAgain) => self.retry(FailureKind::Network, "the host is busy"),
+            Err(ApiError::TryAgain) => self.retry(FailureKind::Network, BUSY),
             Err(e @ (ApiError::Gone | ApiError::TakenDown | ApiError::Refused(_) | ApiError::Malformed(_))) => {
                 self.next_mirror(&e.to_string());
             }
@@ -728,15 +729,15 @@ impl Fetch {
             return;
         }
         match stop.unwrap_or(DownloadEnd::Ended) {
-            DownloadEnd::Ended => self.retry(FailureKind::Network, "the connection closed early"),
+            DownloadEnd::Ended => self.retry(FailureKind::Network, &unreached("")),
             DownloadEnd::Status(509) => self.fail(
                 FailureKind::OverQuota,
-                "the archive's download limit for this connection is spent; try again in a few hours",
+                "the archive's download limit for this connection is used up. Try again in a few hours.",
             ),
             DownloadEnd::Status(s) => {
-                self.retry(FailureKind::Network, &format!("the host answered HTTP {s}"));
+                self.retry(FailureKind::Network, &refused(s));
             }
-            DownloadEnd::Failed(e) => self.retry(FailureKind::Network, &e),
+            DownloadEnd::Failed(e) => self.retry(FailureKind::Network, &unreached(&e)),
         }
     }
 
@@ -810,7 +811,7 @@ impl Fetch {
         } else if !self.redone {
             // Damaged in transit, or kept from a try that went wrong: once more from the start.
             self.redone = true;
-            self.kept[self.archive] = 0;
+            (self.kept[self.archive], self.reached) = (0, 0);
             self.attempts = 0;
             self.state = State::Ask { after_ms: 0 };
         } else {
@@ -970,6 +971,28 @@ impl Fetch {
             total,
         }
     }
+}
+
+const BUSY: &str = "the archive is busy. Try again later.";
+
+/// What a person reads when the archive can't be reached, or no longer: `more` is what else is
+/// known of why, if that says more than that there is no connection.
+#[must_use]
+pub fn unreached(more: &str) -> String {
+    let more = if more.is_empty() {
+        String::new()
+    } else {
+        format!(" ({more})")
+    };
+    format!(
+        "there is no connection to the archive{more}. Check the internet connection, then try again."
+    )
+}
+
+/// What a person reads when the archive answers with the HTTP status `status`.
+#[must_use]
+pub fn refused(status: u16) -> String {
+    format!("the archive answered with error {status}. Try again later.")
 }
 
 fn archive_failure(e: &ArchiveError) -> FailureKind {

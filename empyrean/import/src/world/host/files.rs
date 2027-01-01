@@ -540,6 +540,17 @@ fn run(
     }
 }
 
+/// What went wrong with a request, if it is more than that there is no connection.
+fn words(e: &ureq::Error) -> String {
+    match e {
+        ureq::Error::HostNotFound
+        | ureq::Error::ConnectionFailed
+        | ureq::Error::Io(_)
+        | ureq::Error::Timeout(_) => String::new(),
+        other => other.to_string(),
+    }
+}
+
 /// Requests over HTTPS.
 pub(super) struct Https(ureq::Agent);
 
@@ -567,7 +578,7 @@ impl Net for Https {
         if let Some(h) = hashcash {
             request = request.header("X-Hashcash", h);
         }
-        let mut response = request.send(body).map_err(|e| e.to_string())?;
+        let mut response = request.send(body).map_err(|e| words(&e))?;
         let challenge = response
             .headers()
             .get("X-Hashcash")
@@ -577,7 +588,7 @@ impl Net for Https {
         }
         let status = response.status().as_u16();
         if status != 200 {
-            return Err(format!("HTTP {status}"));
+            return Err(format!("error {status}"));
         }
         response
             .body_mut()
@@ -585,11 +596,11 @@ impl Net for Https {
             .limit(1 << 20)
             .read_to_string()
             .map(Answer::Body)
-            .map_err(|e| e.to_string())
+            .map_err(|e| words(&e))
     }
 
     fn get(&self, url: &str, piece: &mut dyn FnMut(&mut [u8]) -> bool) -> Result<u16, String> {
-        let mut response = self.0.get(url).call().map_err(|e| e.to_string())?;
+        let mut response = self.0.get(url).call().map_err(|e| words(&e))?;
         let status = response.status().as_u16();
         if status != 200 {
             return Ok(status);
@@ -597,7 +608,8 @@ impl Net for Https {
         let mut body = response.body_mut().with_config().limit(u64::MAX).reader();
         let mut buf = vec![0u8; 1 << 20];
         loop {
-            let n = body.read(&mut buf).map_err(|e| e.to_string())?;
+            // The connection is gone: there is no other way for this to fail.
+            let n = body.read(&mut buf).map_err(|_| String::new())?;
             if n == 0 || !piece(&mut buf[..n]) {
                 return Ok(status);
             }

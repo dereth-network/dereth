@@ -1,6 +1,7 @@
 //! What months that were played leave on the disk, kept small: a month's world takes some ninety
 //! megabytes, and each change that is played makes the month anew.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -17,6 +18,64 @@ pub(crate) const ARTWORK: &str = "-artwork";
 
 /// After how long such a folder is one whose program was ended before it could take it away.
 const FORGOTTEN: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// What follows that number for the file which a program holds while it writes there. One that was
+/// ended holds nothing any more.
+const HELD: &str = ".lock";
+
+/// The folders this program writes the rows of a month and its artwork into, which go with this.
+pub(crate) struct Written {
+    pub rows: PathBuf,
+    pub artwork: PathBuf,
+    lock: PathBuf,
+    held: Option<File>,
+}
+
+impl Written {
+    /// Those of the program `of` in `folder`, where neither is now. What programs that were ended
+    /// left there is taken away first: it may be what fills the disk.
+    ///
+    /// # Errors
+    /// What was there before can't be taken away.
+    pub(crate) fn begin(folder: &Path, of: u32) -> Result<Self, String> {
+        let all = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        for lock in all.map(|e| e.path()) {
+            let name = lock.file_name().unwrap_or_default().to_string_lossy();
+            let Some(rows) = name.strip_suffix(HELD).filter(|n| is_rows(n)) else {
+                continue;
+            };
+            let free = File::open(&lock).is_ok_and(|f| f.try_lock().is_ok());
+            if free {
+                let _ = std::fs::remove_dir_all(folder.join(rows));
+                let _ = std::fs::remove_dir_all(folder.join(format!("{rows}{ARTWORK}")));
+                let _ = std::fs::remove_file(&lock);
+            }
+        }
+        let mut out = Self {
+            rows: folder.join(format!("{ROWS}{of}")),
+            artwork: folder.join(format!("{ROWS}{of}{ARTWORK}")),
+            lock: folder.join(format!("{ROWS}{of}{HELD}")),
+            held: None,
+        };
+        for old in [&out.rows, &out.artwork].into_iter().filter(|f| f.exists()) {
+            std::fs::remove_dir_all(old).map_err(|e| format!("{}: {e}", old.display()))?;
+        }
+        // Without it they are taken away once they are forgotten.
+        let held = File::create(&out.lock).ok();
+        out.held = held.filter(|f| f.try_lock().is_ok());
+        Ok(out)
+    }
+}
+
+impl Drop for Written {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.rows);
+        let _ = std::fs::remove_dir_all(&self.artwork);
+        // Let go of first: a file that is open can't be taken away everywhere.
+        drop(self.held.take());
+        let _ = std::fs::remove_file(&self.lock);
+    }
+}
 
 /// Takes away from `folder` what nobody plays any more, once the month `month` was made ready
 /// there and is served from `config`: what that month was before, the months that were played
@@ -168,6 +227,36 @@ mod tests {
 
     fn at(day: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(day * 24 * 60 * 60)
+    }
+
+    #[test]
+    fn what_an_ended_program_wrote_goes_when_the_next_begins() {
+        let all = Months::new("ended");
+        let folder = |name: &str| std::fs::create_dir_all(all.0.join(name)).unwrap();
+        // One that still writes, one that was ended, and one that says nothing of itself.
+        let writes = Written::begin(&all.0, 1);
+        assert!(writes.is_ok(), "nothing is there yet");
+        for name in [
+            "rows-1",
+            "rows-2",
+            "rows-2-artwork",
+            "rows-3",
+            "rows-of-corn",
+        ] {
+            folder(name);
+        }
+        for lock in ["rows-2.lock", "rows-of-corn.lock"] {
+            std::fs::write(all.0.join(lock), "").unwrap();
+        }
+        let next = Written::begin(&all.0, 4).unwrap();
+        assert_eq!(all.names(""), ["rows-1", "rows-3", "rows-of-corn"]);
+        assert!(!all.0.join("rows-2.lock").exists());
+        folder("rows-4");
+        drop(next);
+        assert_eq!(all.names(""), ["rows-1", "rows-3", "rows-of-corn"]);
+        drop(writes);
+        assert_eq!(all.names(""), ["rows-3", "rows-of-corn"]);
+        assert!(!all.0.join("rows-1.lock").exists() && !all.0.join("rows-4.lock").exists());
     }
 
     #[test]

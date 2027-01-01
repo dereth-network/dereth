@@ -74,6 +74,22 @@ impl DatIterations {
             highres: dats.high_res_dat().map(|d| d.iteration()),
         }
     }
+
+    /// Whether a server of these files that patches a client's (`patching`) has newer ones than the
+    /// last retail client, which would then write them into its own.
+    #[must_use]
+    pub fn updates_retail(&self, patching: bool) -> bool {
+        let (portal, cell, local) = (2072, 982, 994);
+        let newer = [
+            (self.portal, portal),
+            (self.cell, cell),
+            (self.local, local),
+        ];
+        patching
+            && newer
+                .iter()
+                .any(|(mine, last)| mine.is_some_and(|n| n > *last))
+    }
 }
 
 /// The month the world plays: its pack's own layer, the last its records name, when they say what

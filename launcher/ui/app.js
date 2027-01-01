@@ -2549,8 +2549,16 @@ function worldPage() {
     ? `<p class="note warn">${esc(w.view.refused_sets?.[0]?.why ?? world.dats.custom.license_note ?? "This world plays on custom data files.")}
          ${world.dats.custom.url ? `<button type="button" class="btn" data-url="${esc(world.dats.custom.url)}">Where to get them</button>` : ""}</p>`
     : "";
+  // A world that writes into the retail client's files plays from a copy of the install of its own,
+  // which PLAY makes first when there is none.
+  const retailData = (retail, copies, size) => w.view.copies_retail
+    ? `<label class="lab">DATA</label><div class="plain">The data files beside the retail client <span class="muted small">${esc(retail?.path ?? "")}</span></div>
+       <span></span><span class="muted small">PLAY first makes this world its own copy of the retail client (${size}).</span>`
+    : copies?.[world.slug]
+    ? `<label class="lab">DATA</label><div class="plain">This world's own copy of the retail client <span class="muted small">${esc(copies[world.slug])}</span></div>`
+    : `<label class="lab">DATA</label><div class="plain">The data files beside the retail client <span class="muted small">${esc(retail?.path ?? "")}</span></div>`;
   const dataRow = f.client === "retail"
-    ? `<label class="lab">DATA</label><div class="plain">The data files beside the retail client <span class="muted small">${esc(ui.snap.state.retail?.path ?? "")}</span></div>`
+    ? retailData(ui.snap.state.retail, ui.snap.state.retail_copies, "1.4 GB")
     : `<label class="lab" for="dats">MODERN DATA</label><select id="dats" class="field">${setOpts}</select>
        <label class="lab" for="classic">CLASSIC DATA</label><select id="classic" class="field">${classicOpts}</select>
        <p class="note ${missing ? "warn" : "muted"}">${esc(dataNote)}</p>${ownFiles}`;
@@ -2558,14 +2566,8 @@ function worldPage() {
   // Asheron's Call 2: the client, and the data files it plays (the retail client its own).
   const ac2Sets = librarySets("auberean");
   const moreOption = (s) => `<option value="${esc(s.id)}" ${s.id === f.dat_set_id ? "selected" : ""}>${esc(s.label)}</option>`;
-  // A world that writes into the retail client's files plays from a copy of the install of its own,
-  // which PLAY makes first when there is none.
-  const ac2Copy = ui.snap.state.auberean?.retail_copies?.[world.slug];
-  const ac2Data = f.client === "retail" && ac2Copy
-    ? `<label class="lab">DATA</label><div class="plain">This world's own copy of the retail client <span class="muted small">${esc(ac2Copy)}</span></div>`
-    : f.client === "retail"
-    ? `<label class="lab">DATA</label><div class="plain">The data files beside the retail client <span class="muted small">${esc(ui.snap.state.auberean?.retail?.path ?? "")}</span></div>
-       ${w.view.offers_private_copy ? `<span></span><span class="muted small">PLAY first makes this world its own copy of the retail client (3.7 GB).</span>` : ""}`
+  const ac2Data = f.client === "retail"
+    ? retailData(ui.snap.state.auberean?.retail, ui.snap.state.auberean?.retail_copies, "3.7 GB")
     : ac2Sets.length || more?.length
     ? `<label class="lab" for="dats">DATA</label><select id="dats" class="field">${ac2Sets.length ? "" : none(f.dat_set_id)}${ac2Sets.map((s) => option(s, f.dat_set_id)).join("")}${(more ?? []).map(moreOption).join("")}</select>`
     : `<label class="lab">DATA</label><div class="pair"><span class="warn small">You have no Asheron's Call 2 game files yet. Add them in the Library.</span><button class="btn" data-go="library">Library</button></div>`;

@@ -1194,6 +1194,10 @@ fn status_ping(config: &MasterConfiguration, world: &World) -> StatusPing {
             software_version: env!("CARGO_PKG_VERSION").to_owned(),
             world_name: config.server.world_name.clone(),
             month: empyrean_server::status_endpoint::month_of(world),
+            updates_files: Some(
+                empyrean_server::status_endpoint::DatIterations::of(&world.dats)
+                    .updates_retail(config.ddd.enable_dat_patching),
+            ),
         },
         Box::new(|| {
             let mut secret = [0u8; 32];

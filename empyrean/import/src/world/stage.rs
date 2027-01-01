@@ -61,11 +61,37 @@ impl Destination {
         self.scratch.0.join("ready")
     }
 
+    /// What is made takes its place. It is on the disk by then: what names it may outlast the power
+    /// going, and so must it.
     pub(super) fn publish(self) -> Result<PathBuf, String> {
+        sync(&self.ready())?;
         fs::rename(self.ready(), &self.destination)
             .map_err(|e| format!("{}: {e}", self.destination.display()))?;
         Ok(self.destination)
     }
+}
+
+/// Sees to it that every file in `folder` is on the disk.
+fn sync(folder: &Path) -> Result<(), String> {
+    let said = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    for e in fs::read_dir(folder).map_err(|e| said(folder, e))? {
+        let path = e.map_err(|e| said(folder, e))?.path();
+        if path.is_dir() {
+            sync(&path)?;
+        } else {
+            // Windows syncs only what is open to be written, which a copy of a file that is only
+            // to be read can't be: that one is left to the system.
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .write(cfg!(windows))
+                .open(&path);
+            match file.and_then(|f| f.sync_all()) {
+                Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied => {}
+                done => done.map_err(|e| said(&path, e))?,
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The folder `from` with all that is in it copied to `to`, which isn't there.
@@ -78,7 +104,7 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
         if from.is_dir() {
             copy(&from, &to)?;
         } else {
-            fs::copy(&from, &to).map_err(|e| said(&from, e))?;
+            fs::copy(&from, &to).map_err(|e| said(&to, e))?;
         }
     }
     Ok(())
@@ -281,5 +307,26 @@ impl Stage {
             }
         }
         Ok(self.folder.publish()?.join(PACK))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Behaviour: none (tooling: a month's folder made beside the others)
+    use super::*;
+
+    #[test]
+    fn a_copy_that_fails_names_the_file_that_could_not_be_written() {
+        let dir = std::env::temp_dir().join(format!("stage-copy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        fs::create_dir_all(&from).unwrap();
+        fs::write(from.join("a.dat"), "a").unwrap();
+        // A folder is where the copy goes.
+        fs::create_dir_all(to.join("a.dat")).unwrap();
+        let said = copy(&from, &to).unwrap_err();
+        let file = to.join("a.dat").display().to_string();
+        assert!(said.starts_with(&file), "{said}");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

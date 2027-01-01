@@ -57,7 +57,7 @@ use std::path::{Path, PathBuf};
 
 use dereth_dat::ModernDat;
 use dereth_datfetch::files::Net;
-use dereth_datfetch::Catalogue;
+use dereth_datfetch::{disk, Catalogue};
 use dereth_primitives::ContainerEra;
 use empyrean_common::backups;
 use empyrean_store::upgrade::{self, UpgradePolicy};
@@ -147,7 +147,7 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
                     }
                     return Err(said);
                 }
-                Err(Stop::Why(why)) => return Err(why),
+                Err(Stop::Why(why)) => return Err(disk::plainly(&why, &o.out)),
             }
         }
     }

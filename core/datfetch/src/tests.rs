@@ -430,11 +430,174 @@ fn a_cut_download_is_continued_after_a_pause() {
     let froms: Vec<u64> = fx.host.downloads.iter().map(|d| d.1).collect();
     assert_eq!(&froms[..3], [0, 40_000, 80_000]);
     assert!(
-        fx.host.waits[1] > 0 && fx.host.waits[2] > fx.host.waits[1],
+        fx.host.waits[1] > 0 && fx.host.waits[2] > 0,
         "{:?}",
         fx.host.waits
     );
     assert_eq!(disk.files, fx.plain);
+}
+
+/// On a slow connection no try brings all of an archive: as long as each brings more of it, it is
+/// gone on with.
+#[test]
+fn a_download_that_gets_on_is_never_given_up() {
+    let mut fx = fixture();
+    // Far more tries than a download that stands still gets.
+    fx.host.cut_after = Some((10_000, 20 * crate::fetch::ATTEMPTS));
+    let mut disk = Disk::default();
+    let mut fetch = fetch_of(fx.set.clone(), &[]);
+    let end = run(&mut fetch, &mut fx.host, &mut disk);
+    assert!(matches!(end, Step::Done { .. }), "{end:?}");
+    assert_eq!(disk.files, fx.plain);
+}
+
+/// Without a connection a download is tried again after longer and longer pauses, and ends with
+/// one sentence that says what to do.
+#[test]
+fn a_download_without_a_connection_says_what_to_do() {
+    let mut fetch = fetch_of(fixture().set, &[]);
+    let mut waits = Vec::new();
+    let said = loop {
+        match fetch.step() {
+            Step::Api { after_ms, .. } => {
+                waits.push(after_ms);
+                fetch.api_reply(Err(""));
+            }
+            Step::Failed(f) => break f.message,
+            other => panic!("{other:?}"),
+        }
+    };
+    let plain =
+        "there is no connection to the archive. Check the internet connection, then try again.";
+    assert_eq!(said, plain);
+    assert!(
+        waits.len() > 2 && waits.is_sorted_by(|a, b| a < b),
+        "{waits:?}"
+    );
+    assert!(crate::fetch::unreached("a bad certificate").contains("(a bad certificate)"));
+}
+
+/// The archive's host for a download that runs on the disk, which keeps the fixture's files but
+/// those of the handles in `gone`, and notes each that is downloaded.
+#[cfg(feature = "files")]
+struct Kept {
+    files: Vec<Hosted>,
+    gone: std::sync::Mutex<Vec<&'static str>>,
+    got: std::sync::Mutex<Vec<String>>,
+}
+
+#[cfg(feature = "files")]
+impl crate::files::Net for Kept {
+    fn post(&self, _: &str, body: &str, _: Option<&str>) -> Result<crate::files::Answer, String> {
+        let handle = handle_of(body);
+        let gone = self.gone.lock().unwrap().contains(&handle.as_str());
+        let file = self.files.iter().find(|f| f.handle == handle).unwrap();
+        Ok(crate::files::Answer::Body(if gone {
+            "[-9]".to_owned()
+        } else {
+            file.api_reply(&format!("https://a.example/{handle}"))
+        }))
+    }
+
+    fn get(&self, url: &str, piece: &mut dyn FnMut(&mut [u8]) -> bool) -> Result<u16, String> {
+        let mut parts = url.rsplit('/');
+        let (from, to) = parts.next().unwrap().split_once('-').unwrap();
+        let handle = parts.next().unwrap();
+        self.got.lock().unwrap().push(handle.to_owned());
+        let file = self.files.iter().find(|f| f.handle == handle).unwrap();
+        let (from, to): (usize, usize) = (from.parse().unwrap(), to.parse().unwrap());
+        piece(&mut file.cipher[from..=to].to_vec());
+        Ok(200)
+    }
+}
+
+/// Runs the download of `set` into `place`, whose folder `check` is asked about last.
+#[cfg(feature = "files")]
+fn get(
+    set: &SetSource,
+    place: &crate::files::Place,
+    net: &Kept,
+    check: &dyn Fn(&std::path::Path) -> Result<(), String>,
+) -> crate::files::End {
+    let run = crate::files::Run {
+        place,
+        net,
+        cancel: &false.into(),
+        report: &|_| {},
+        without: &|_| {},
+        check,
+    };
+    run.get(Fetch::new(set.clone(), &place.kept(&set.archive_names())))
+}
+
+/// A set of several archives of which a later one can't be had goes on from that one the next time:
+/// what was downloaded before it is kept, and nothing that isn't whole is.
+#[cfg(feature = "files")]
+#[test]
+fn a_set_that_failed_at_a_later_archive_downloads_no_earlier_one_again() {
+    use crate::files::{End, Place};
+    let root = std::env::temp_dir().join(format!("datfetch-later-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let fx = fixture();
+    let net = Kept {
+        files: fx.host.files,
+        gone: vec!["Seven003"].into(),
+        got: Vec::new().into(),
+    };
+    let place = Place::in_library(&root, "test-set");
+    let end = get(&fx.set, &place, &net, &|_| Ok(()));
+    assert!(matches!(end, End::Failed(_)), "{end:?}");
+    assert!(!place.set.exists());
+    assert_eq!(*net.got.lock().unwrap(), ["ZipOne01"]);
+
+    net.gone.lock().unwrap().clear();
+    assert_eq!(get(&fx.set, &place, &net, &|_| Ok(())), End::Done(None));
+    assert_eq!(*net.got.lock().unwrap(), ["ZipOne01", "Seven003"]);
+    for (name, bytes) in &fx.plain {
+        assert!(
+            std::fs::read(place.set.join(name)).unwrap() == *bytes,
+            "{name}"
+        );
+    }
+    assert!(!place.set.join(crate::INCOMPLETE).exists());
+    assert_eq!(std::fs::read_dir(&place.archives).unwrap().count(), 0);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// What a failed download can't take away again stays marked as not whole.
+#[cfg(all(unix, feature = "files"))]
+#[test]
+fn a_folder_that_cannot_be_emptied_is_never_taken_for_whole() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = std::env::temp_dir().join(format!("datfetch-stuck-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let fx = fixture();
+    let net = Kept {
+        files: fx.host.files,
+        gone: Vec::new().into(),
+        got: Vec::new().into(),
+    };
+    let place = crate::files::Place::in_library(&root, "test-set");
+    let stuck = place.set.join("stuck");
+    let lock = |mode| {
+        std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let end = get(&fx.set, &place, &net, &|_| {
+        std::fs::create_dir(&stuck).unwrap();
+        std::fs::write(stuck.join("half.dat"), "half").unwrap();
+        lock(0o555);
+        Err("it isn't the set".to_owned())
+    });
+    assert_eq!(
+        end,
+        crate::files::End::Failed("it isn't the set".to_owned())
+    );
+    // An administrator may empty it all the same.
+    assert!(!place.set.exists() || place.set.join(crate::INCOMPLETE).exists());
+    if stuck.exists() {
+        lock(0o755);
+    }
+    std::fs::remove_dir_all(&root).unwrap();
 }
 
 /// A dead link is passed over for the next mirror.

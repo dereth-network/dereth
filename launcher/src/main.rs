@@ -599,7 +599,10 @@ async fn launch(
     }
     let ac2 = world.is_some_and(|w| w.game == dereth_launch::world::Game::Auberean);
     if !ac2 {
-        return Ok(lock(&b).launch(choice));
+        let b = b.inner().clone();
+        return tauri::async_runtime::spawn_blocking(move || Backend::play(&b, choice))
+            .await
+            .map_err(|e| e.to_string());
     }
     let (a, c, b) = (a.inner().clone(), c.inner().clone(), b.inner().clone());
     tauri::async_runtime::spawn_blocking(move || auberean::launch(&a, &c, &b, choice))

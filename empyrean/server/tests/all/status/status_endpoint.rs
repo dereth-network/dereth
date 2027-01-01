@@ -421,3 +421,34 @@ fn a_shut_down_endpoint_frees_its_address() {
     };
     assert!(rebound.is_some(), "{addr} is free again");
 }
+
+/// The status ping tells a launcher that the world updates the last retail client's files only
+/// when the server patches a client's and has newer ones than that client comes with.
+/// Divergence: V442
+#[test]
+fn a_world_updates_the_last_retail_client_when_it_patches_and_has_newer_files() {
+    let last = DatIterations {
+        portal: Some(2072),
+        cell: Some(982),
+        local: Some(994),
+        highres: Some(497),
+    };
+    assert!(!last.updates_retail(true));
+    for newer in [
+        DatIterations {
+            portal: Some(2073),
+            ..last
+        },
+        DatIterations {
+            cell: Some(983),
+            ..last
+        },
+        DatIterations {
+            local: Some(995),
+            ..last
+        },
+    ] {
+        assert!(newer.updates_retail(true));
+        assert!(!newer.updates_retail(false), "it patches nobody");
+    }
+}

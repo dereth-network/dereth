@@ -699,6 +699,7 @@ mod tests {
                 title: "Infiltration".into(),
                 date: "2005-02-09".into(),
             }),
+            updates_files: None,
         });
         assert_eq!(read.live, over_udp);
         assert_eq!(read.expires_at, NOW + 180);

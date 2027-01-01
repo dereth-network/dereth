@@ -63,7 +63,10 @@ On a world's page you choose **Dereth** or **Retail**. The retail client plays w
 beside it. The Dereth client plays with a Modern set, which every world needs, and a Classic set:
 required for an era before Throne of Destiny (the world is drawn from it), optional otherwise (it
 adds the classic interface). A world that patches data files, or ships its own, gets a private copy
-that only the Dereth client can use.
+of the set that only the Dereth client can use. The retail client writes what a world sends into the
+data files beside it, so the first time it plays a world that patches them, **Play** makes the world
+its own copy of the install (1.4 GB), in `retail-copies` in the Library's folder. The world then plays
+from its copy with `-rodat off`, and the install itself is never written.
 
 The launcher starts the Dereth client with `--dat-dir` (the Modern set), `--classic-dat-dir`, and
 `--era` and `--era-features` for a world that names its era, and `--heritages` for one whose status

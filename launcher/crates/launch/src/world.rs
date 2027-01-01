@@ -516,9 +516,9 @@ impl World {
         self.patches() || self.dats.custom.is_some()
     }
 
-    /// Whether the world writes into an Asheron's Call 2 retail client's own data files: it patches
-    /// them, or serves the admin library, which the client stores in them. Such a world is played
-    /// from a private copy of the install.
+    /// Whether the world writes into a retail client's own data files: it patches them, or serves
+    /// Asheron's Call 2's admin library, which the client stores in them. Such a world is played
+    /// from a private copy of the install ([`crate::choices::writes_retail_files`]).
     pub fn writes_retail_install(&self) -> bool {
         self.patches() || self.dats.admin_library == Some(true)
     }

@@ -41,10 +41,7 @@ impl Net for Https {
             return Ok(Answer::Challenge(asks.to_owned()));
         }
         if answer.status() != 200 {
-            return Err(format!(
-                "the Internet Archive returned error {}",
-                answer.status().as_u16()
-            ));
+            return Err(format!("error {}", answer.status().as_u16()));
         }
         let body = answer.body_mut().with_config().limit(ANSWER);
         body.read_to_string()
@@ -63,7 +60,8 @@ impl Net for Https {
         let mut body = answer.body_mut().with_config().limit(u64::MAX).reader();
         let mut part = vec![0; 1 << 20];
         loop {
-            let n = body.read(&mut part).map_err(|e| e.to_string())?;
+            // The connection is gone: there is no other way for this to fail.
+            let n = body.read(&mut part).map_err(|_| String::new())?;
             if n == 0 || !piece(&mut part[..n]) {
                 return Ok(status);
             }
@@ -71,13 +69,13 @@ impl Net for Https {
     }
 }
 
-/// What went wrong, for a person to read.
+/// What went wrong, if it is more than that there is no connection.
 fn words(e: &ureq::Error) -> String {
     match e {
-        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed | ureq::Error::Io(_) => {
-            "can't connect to the Internet Archive".to_owned()
-        }
-        ureq::Error::Timeout(_) => "the Internet Archive isn't responding".to_owned(),
+        ureq::Error::HostNotFound
+        | ureq::Error::ConnectionFailed
+        | ureq::Error::Io(_)
+        | ureq::Error::Timeout(_) => String::new(),
         other => other.to_string(),
     }
 }

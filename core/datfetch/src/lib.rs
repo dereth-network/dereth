@@ -7,7 +7,9 @@
 //! `flate2` and `lzma-rust2` for unpacking zip and 7z archives. **Used by** the launcher's
 //! knowledge (`dereth-launch`), for the sets the Library offers and the last check of one, and
 //! the front ends that run the steps: the launcher's window, `empyrean-import world host`, and the
-//! web client's front page (`dereth-web-front`), which gets a set into the browser's own storage.
+//! web client's front page (`dereth-web-front`), which gets a set into the browser's own storage, and
+//! the editor's months (`lyceum-dats`), which are made of the captures; what plays them
+//! (`lyceum-play`) has the words for a full disk from it.
 //!
 //! **Must never** reach a network itself, nor a file but in its `files` module: the caller does
 //! every request and every read and write the steps ask for, so the same steps run in a browser and
@@ -19,9 +21,10 @@
 //! launcher can get, each an archive's folder taken whole; [`mega`] is the archive host's public
 //! links, its API's request and answer, and the file's decryption and MAC; [`archive`] reads zip
 //! and 7z archives from the ranges it asks for; [`fetch`] drives getting one set or install
-//! through all of it, step by step.
+//! through all of it, step by step; [`disk`] is what a person reads when a disk is full.
 
 pub mod archive;
+pub mod disk;
 pub mod fetch;
 #[cfg(feature = "files")]
 pub mod files;

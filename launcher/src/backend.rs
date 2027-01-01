@@ -569,9 +569,11 @@ pub struct WorldView {
     /// Whether the retail client can play the world ([`choices::retail_can_play`]): with one that
     /// can't, the page doesn't show it.
     pub retail_can_play: bool,
-    /// An Asheron's Call world's page offers a set of the world's own; an Asheron's Call 2
-    /// world's says playing it with the retail client first makes it a copy of the install.
+    /// An Asheron's Call world's page offers a set of the world's own.
     pub offers_private_copy: bool,
+    /// Playing the world with the retail client first makes it a copy of that client's install
+    /// ([`Backend::copies_retail_at_play`]), which the page says.
+    pub copies_retail: bool,
     pub accounts: Vec<Account>,
     pub prefs: WorldPrefs,
     pub live: Option<LiveStatus>,
@@ -888,16 +890,19 @@ impl Backend {
             let _ = state.save(&folders.config);
         }
         // A copy of the retail client a launcher stopped part way through is never played: it goes.
-        for gone in dereth_launch::copy::sweep_unfinished_copies(
-            &state
-                .library_dir(&folders.data)
-                .join(dereth_launch::copy::RETAIL_COPIES),
-            state.auberean.retail_copies.values(),
-        ) {
-            eprintln!(
-                "dereth-launcher: removed {}, a copy of the retail client never finished",
-                gone.display()
-            );
+        // So does that of a world the player removed.
+        for game in [Game::Dereth, Game::Auberean] {
+            for gone in dereth_launch::copy::sweep_unfinished_copies(
+                &state
+                    .library_dir(&folders.data)
+                    .join(dereth_launch::copy::retail_copies(game)),
+                state.retail_copies_of(game).values(),
+            ) {
+                eprintln!(
+                    "dereth-launcher: removed {}, a copy of the retail client no world plays from",
+                    gone.display()
+                );
+            }
         }
         // Files change outside the launcher (a patch, a copy, a deleted folder); each set's four
         // headers are re-read once at start, which costs a few small reads. Both realms' sets.
@@ -1133,8 +1138,8 @@ impl Backend {
 
     /// `w`, when it is a world this launcher hosts, as the launcher knows it: up or down as its
     /// supervisor says, whatever any ping answered; its players, when the world itself gave no
-    /// count; its rules, from its settings; and its era and month, from its settings and its
-    /// folder while the world says none itself.
+    /// count; its rules, from its settings; and its era and month, and that it updates a client's
+    /// files, from its settings and its folder while the world says none itself.
     fn as_hosted(&self, mut w: World) -> World {
         let Some(h) = self.hosted.get(&w.slug) else {
             return w;
@@ -1149,6 +1154,9 @@ impl Backend {
             w.players = None;
         } else if w.players.is_none() {
             w.players = h.players;
+        }
+        if w.dats.patches_over_wire.is_none() && h.patches {
+            w.dats.patches_over_wire = Some(true);
         }
         if h.ruleset.is_some() {
             w.ruleset.clone_from(&h.ruleset);
@@ -1769,10 +1777,8 @@ impl Backend {
                 requires: choices::required_set_for(&world),
                 launch_pair: false,
                 retail_can_play: choices::retail_can_play(&world),
-                offers_private_copy: choices::copies_retail_at_play(
-                    &self.state,
-                    &self.with_hosted_facts(world.clone()),
-                ),
+                offers_private_copy: false,
+                copies_retail: self.copies_retail_at_play(&self.with_hosted_facts(world.clone())),
                 accounts: self.state.accounts_for(slug).cloned().collect(),
                 prefs,
                 live: self.live.get(slug).cloned(),
@@ -1797,6 +1803,7 @@ impl Backend {
             launch_pair: choices::plays_1999_pair(&world),
             retail_can_play: choices::retail_can_play(&world),
             offers_private_copy: choices::offers_private_copy(&self.state, &world),
+            copies_retail: self.copies_retail_at_play(&world),
             accounts: self.state.accounts_for(slug).cloned().collect(),
             prefs,
             live: self.live.get(slug).cloned(),
@@ -1898,10 +1905,18 @@ impl Backend {
             Some(port) => dereth_launch::relayed::on_relay(world, port),
             None => world,
         };
-        let install = match self.client_for(choice.client) {
+        let mut install = match self.client_for(choice.client) {
             Ok(i) => i,
             Err(e) => return err(e),
         };
+        // A world that writes into the retail client's files has a copy of it to write into.
+        let copy = (choice.client == ClientKind::Retail && choices::writes_retail_files(&world))
+            .then(|| self.state.retail_copies_of(world.game).get(&world.slug))
+            .flatten();
+        if let Some(copy) = copy {
+            install.path.clone_from(copy);
+        }
+        let writable = copy.is_some();
         if !can_run(install.kind) {
             return err(
                 "The retail client needs Windows. Here, only the Dereth client can be started."
@@ -2005,6 +2020,7 @@ impl Backend {
         let req = LaunchRequest {
             world: &world,
             install: &install,
+            writable,
             account: &choice.account,
             dat_dir,
             classic_dat_dir,
@@ -2693,26 +2709,27 @@ impl Backend {
         world
     }
 
-    /// Copy the retail client's install into a copy of the Asheron's Call 2 world `slug`'s own, as
-    /// playing it with the retail client does first: the world then plays from it, and may write to
-    /// its data files. The page shows it as a job, which it may cancel. The copy's folder, or what
-    /// stopped it in words for a person; the player's own install is never written either way.
+    /// Copy the retail client's install into a copy of the world `slug`'s own, as playing it with
+    /// that client does first: the world then plays from it, and may write to its data files. The
+    /// page shows it as a job, which it may cancel. The copy's folder, or what stopped it in words
+    /// for a person; the player's own install is never written either way.
     ///
     /// # Errors
     /// No retail client, another job running, no room for the copy, the copy cancelled or failing.
     pub fn copy_retail_for_play(shared: &Shared, slug: &str) -> Result<PathBuf, String> {
-        let (from, to, name, cancel) = {
+        let (from, to, name, cancel, game) = {
             let mut b = lock(shared);
-            let retail = b
-                .state
-                .auberean
-                .retail
-                .clone()
-                .ok_or("There is no retail client in the Library. Play with Auberean.")?;
+            let game = b.world(slug).map(|w| w.game).unwrap_or_default();
+            let retail = b.state.retail_of(game).cloned().ok_or(match game {
+                Game::Dereth => "There is no retail client in the Library. Play with Dereth.",
+                Game::Auberean => "There is no retail client in the Library. Play with Auberean.",
+            })?;
             if b.job.is_some() {
                 return Err("Another copy is still running. Play again when it is done.".into());
             }
-            let copies = b.library_dir().join(dereth_launch::copy::RETAIL_COPIES);
+            let copies = b
+                .library_dir()
+                .join(dereth_launch::copy::retail_copies(game));
             let to = (1u32..)
                 .map(|n| copies.join(format!("copy-{n}")))
                 .find(|p| !p.exists())
@@ -2725,7 +2742,7 @@ impl Backend {
                 total: 0,
                 cancellable: true,
             });
-            (retail.path, to, name, b.job_cancel.clone())
+            (retail.path, to, name, b.job_cancel.clone(), game)
         };
         // Held until the copy is recorded: a launcher started meanwhile leaves it be.
         let held = match dereth_launch::copy::lock_copy(&to) {
@@ -2769,8 +2786,7 @@ impl Backend {
         b.job = None;
         if copied.is_ok() {
             b.state
-                .auberean
-                .retail_copies
+                .retail_copies_mut(game)
                 .insert(slug.to_owned(), to.clone());
             b.save();
         }
@@ -2779,10 +2795,39 @@ impl Backend {
         copied.map(|_| to)
     }
 
-    /// Whether playing the Asheron's Call 2 world `world` with the retail client first makes it a
-    /// copy of the retail client's install ([`choices::copies_retail_at_play`]).
+    /// Whether playing `world` with the retail client first makes it a copy of the retail client's
+    /// install ([`choices::copies_retail_at_play`]), one whose copy is gone from the disk among them.
     pub fn copies_retail_at_play(&self, world: &World) -> bool {
+        let copy = self.state.retail_copies_of(world.game).get(&world.slug);
+        let gone = copy.is_some_and(|c| !c.is_dir());
         choices::copies_retail_at_play(&self.state, world)
+            || (gone
+                && choices::writes_retail_files(world)
+                && self.state.retail_of(world.game).is_some())
+    }
+
+    /// [`Self::launch`], once a world that writes into the retail client's files has a copy of
+    /// that client to play from: made now when it has none ([`Self::copy_retail_for_play`]).
+    pub fn play(shared: &Shared, choice: Choice) -> LaunchOutcome {
+        let copies = {
+            let b = lock(shared);
+            let may_start = || {
+                let password = choice.password.as_deref();
+                b.password_for(&choice.world_slug, &choice.account, password)
+                    .is_some()
+            };
+            choice.client == ClientKind::Retail
+                && can_run(choice.client)
+                && b.world(&choice.world_slug)
+                    .is_some_and(|w| b.copies_retail_at_play(&w))
+                && may_start()
+        };
+        if copies {
+            if let Err(message) = Self::copy_retail_for_play(shared, &choice.world_slug) {
+                return LaunchOutcome::Error { message };
+            }
+        }
+        lock(shared).launch(choice)
     }
 
     /// Stop the job the page shows, when it may be cancelled.
@@ -6844,6 +6889,7 @@ mod tests {
                         software_version: "0.2.0".into(),
                         world_name: "Loopback".into(),
                         month: None,
+                        updates_files: None,
                     }
                     .encode(),
                     _ => return,
@@ -7157,6 +7203,116 @@ mod tests {
         b.live.get_mut("eulmore").unwrap().dats = Some(Iterations::END_OF_RETAIL);
         assert!(b.world_view("eulmore").unwrap().retail_can_play);
         assert!(!refused(&mut b));
+    }
+
+    /// A world that updates a client's files is played with the retail client from a copy of its
+    /// install, made once the launcher has a password to start with and again when it is gone.
+    /// Removing the world lets go of the copy, which the next launcher removes.
+    #[test]
+    fn a_world_that_updates_files_is_played_from_its_own_copy_of_the_retail_client() {
+        let (mut b, dir) = backend("retail-own-copy");
+        let slug = b
+            .add_custom_world(&NewServer {
+                name: "Plate".into(),
+                host: "127.0.0.1".into(),
+                port: "9400".into(),
+                ..NewServer::default()
+            })
+            .unwrap();
+        b.live.insert(
+            slug.clone(),
+            LiveStatus {
+                patching: Some(true),
+                ..LiveStatus::default()
+            },
+        );
+        let install = dir.join("retail");
+        std::fs::create_dir_all(&install).unwrap();
+        std::fs::write(install.join("acclient.exe"), b"no program").unwrap();
+        std::fs::write(install.join("data.bin"), b"portal").unwrap();
+        b.state.retail = Some(retail_in(&install));
+        let view = b.world_view(&slug).unwrap();
+        assert!(view.copies_retail && view.retail_can_play);
+        assert!(!b.world_view("eulmore").unwrap().copies_retail);
+        let library = b.library_dir();
+        let shared: Shared = Arc::new(Mutex::new(b));
+        let choice = |password| Choice {
+            world_slug: slug.clone(),
+            client: ClientKind::Retail,
+            dat_set_id: None,
+            ..choice(password)
+        };
+        let copies = library.join("retail-copies");
+        let _ = Backend::play(&shared, choice(None));
+        assert!(!copies.exists(), "no password to start with");
+
+        let copy = if RETAIL_HERE {
+            // The client in the copy is no program, so it is the copy's that doesn't start.
+            let out = Backend::play(&shared, choice(Some("pw")));
+            let first = copies.join("copy-1");
+            let at = first.join("acclient.exe").display().to_string();
+            assert!(
+                matches!(&out, LaunchOutcome::Error { message } if message.contains(&at)),
+                "{out:?}"
+            );
+            first
+        } else {
+            Backend::copy_retail_for_play(&shared, &slug).unwrap()
+        };
+        assert_eq!(std::fs::read(copy.join("data.bin")).unwrap(), b"portal");
+        assert!(!lock(&shared).world_view(&slug).unwrap().copies_retail);
+        std::fs::remove_dir_all(&copy).unwrap();
+        assert!(lock(&shared).world_view(&slug).unwrap().copies_retail);
+        let copy = Backend::copy_retail_for_play(&shared, &slug).unwrap();
+
+        lock(&shared).remove_custom_world(&slug);
+        assert!(lock(&shared).state.retail_copies.is_empty());
+        let again = Backend::new(
+            Folders::single(dir.join("state")),
+            Vec::new(),
+            None,
+            Box::new(MemoryVault::default()),
+            "memory",
+            None,
+        );
+        assert!(!copy.exists() && install.join("data.bin").exists());
+        drop(again);
+    }
+
+    /// The retail client in the folder `path`, as the Library keeps it.
+    fn retail_in(path: &Path) -> Installation {
+        Installation {
+            id: "r".into(),
+            path: path.to_owned(),
+            exe: "acclient.exe".into(),
+            kind: ClientKind::Retail,
+            client_id: "acclient-6096".into(),
+            version: None,
+            build_date: None,
+            net_version: Some("1802".into()),
+            identified_by: dereth_launch::install::IdentifiedBy::ExeSha256,
+            modifications: vec![],
+            multi_instance: true,
+            own_dats: Iterations::END_OF_RETAIL,
+            verified_at: None,
+            manifest_result: None,
+            downloaded: false,
+        }
+    }
+
+    /// A hosted world says that it updates files in its settings, before its server says so.
+    #[test]
+    fn a_hosted_world_that_updates_files_is_known_by_its_settings() {
+        let (mut b, _dir) = backend("hosted-patches");
+        let (host, slug) = hosted_empyrean(&mut b, "eor");
+        b.refresh_hosted();
+        assert!(!b.world(&slug).unwrap().patches());
+        let file = host.join("empyrean.toml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let text = format!("{text}\n[ddd]\nenable_dat_patching = true\n");
+        std::fs::write(&file, text).unwrap();
+        b.refresh_hosted();
+        assert!(b.world(&slug).unwrap().patches());
     }
 
     /// A Launch world is drawn from the February 2005 pair, its month laid over it: the 1999 pair

@@ -440,17 +440,16 @@ fn ownership_finding(w: &World, kind: ClientKind, set: &DatSet, f: &mut Vec<Find
     if !w.needs_private_dats() {
         return;
     }
+    // The Dereth client keeps a world's updates in that world's own overlay and never writes a
+    // set, and the retail client takes them into a copy of its install made for the world
+    // ([`crate::choices::copies_retail_at_play`]): either may play with any files.
+    if w.dats.custom.is_none() {
+        return;
+    }
     // A retail client plays with the dats beside it and nothing else, so it cannot be given a set
     // of the world's own. The Dereth client can.
     if kind == ClientKind::Retail {
-        let detail = if w.dats.custom.is_some() {
-            format!("{} ships its own data files, and the retail client only plays with the ones beside it. Play this world with the Dereth client.", w.name)
-        } else {
-            format!(
-                "{} updates data files over the network, and the retail client would take the update into the files beside it. Play this world with the Dereth client, which keeps the world's updates apart from your files.",
-                w.name
-            )
-        };
+        let detail = format!("{} ships its own data files, and the retail client only plays with the ones beside it. Play this world with the Dereth client.", w.name);
         f.push(Finding {
             id: CheckId::DatSetOwnership,
             verdict: Verdict::Block,
@@ -458,11 +457,6 @@ fn ownership_finding(w: &World, kind: ClientKind, set: &DatSet, f: &mut Vec<Find
             detail,
             fixes: vec![Fix::ChooseClient],
         });
-        return;
-    }
-    // The Dereth client keeps a world's updates in that world's own overlay and never writes a
-    // set, so a world that only updates its files over the network may use any of them.
-    if w.dats.custom.is_none() {
         return;
     }
     let ok = match &set.origin {
@@ -733,8 +727,18 @@ mod tests {
     #[test]
     fn a_retail_client_on_a_world_that_needs_its_own_dats_is_pointed_at_the_dereth_client() {
         let mut w = world();
-        w.dats.patches_over_wire = Some(true);
         let s = set(DatOrigin::Shared, Iterations::END_OF_RETAIL);
+        // One that updates files does so in a copy of that client made for it.
+        w.dats.patches_over_wire = Some(true);
+        let r = run(&w, &retail(), Some(&s));
+        assert_eq!(r.get(CheckId::DatSetOwnership), None);
+        w.dats.custom = Some(CustomDats {
+            url: "https://frostfell.example/dats".into(),
+            sha256: None,
+            size: None,
+            iterations: Iterations::END_OF_RETAIL,
+            license_note: None,
+        });
         let r = run(&w, &retail(), Some(&s));
         let o = r.get(CheckId::DatSetOwnership).unwrap();
         assert_eq!(o.verdict, Verdict::Block);

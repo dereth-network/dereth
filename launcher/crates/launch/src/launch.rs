@@ -79,6 +79,9 @@ pub struct LaunchPlan {
 pub struct LaunchRequest<'a> {
     pub world: &'a World,
     pub install: &'a Installation,
+    /// Whether the install is the world's own copy of a retail client, which the world may write
+    /// into ([`crate::choices::writes_retail_files`]).
+    pub writable: bool,
     pub account: &'a str,
     /// The dats the Dereth client should open. Ignored for a retail client, which reads the dats
     /// beside it.
@@ -223,6 +226,10 @@ pub fn plan(req: &LaunchRequest<'_>) -> Result<LaunchPlan, PlanError> {
     let mut args: Vec<Arg> = req.extra_args.iter().cloned().map(Arg::Plain).collect();
     let working_dir = req.install.path.clone();
     let exe = req.install.exe_path();
+    if req.writable && req.install.kind == ClientKind::Retail {
+        // That client only reads its data files unless it is told this.
+        args.extend([plain("-rodat"), plain("off")]);
+    }
 
     match req.install.kind {
         ClientKind::Dereth => {
@@ -402,6 +409,7 @@ mod tests {
 
     fn req<'a>(w: &'a World, i: &'a Installation) -> LaunchRequest<'a> {
         LaunchRequest {
+            writable: false,
             world: w,
             install: i,
             account: "player",
@@ -744,6 +752,19 @@ mod tests {
         r.interface = Some(Interface::Classic);
         let argv = plan(&r).unwrap().argv("pw");
         assert!(!argv.iter().any(|a| a.starts_with("--")), "{argv:?}");
+    }
+
+    /// The retail client may write into its data files only in a world's own copy of it.
+    #[test]
+    fn the_retail_client_opens_a_worlds_own_copy_to_write_into_it() {
+        let (w, i) = (world(Emulator::Empyrean), inst(ClientKind::Retail));
+        let mut r = req(&w, &i);
+        assert!(!plan(&r).unwrap().argv("pw").contains(&"-rodat".to_owned()));
+        r.writable = true;
+        assert_eq!(plan(&r).unwrap().argv("pw")[..2], ["-rodat", "off"]);
+        let dereth = inst(ClientKind::Dereth);
+        r.install = &dereth;
+        assert!(!plan(&r).unwrap().argv("pw").contains(&"-rodat".to_owned()));
     }
 
     /// A world's status document, read as the launcher reads it, reaches the Dereth client's era

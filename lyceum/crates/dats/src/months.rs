@@ -13,6 +13,7 @@ use std::time::Duration;
 use dereth_artwork::borrow::Borrow;
 use dereth_artwork::own::Own as Brings;
 use dereth_dat::{holds_classic_dats, holds_modern_dats, PairIterations};
+use dereth_datfetch::disk;
 use dereth_datfetch::files::{capture_file, data_folders, image_held, End, Net, Place, Run, DEPTH};
 use dereth_datfetch::{CaptureSource, Catalogue, Fetch, Stage};
 use dereth_pack::borrowed::{Borrowed, Source};
@@ -202,6 +203,26 @@ struct Over {
 struct Asked {
     at: usize,
     lacked: Vec<String>,
+}
+
+/// Why a job didn't work out.
+enum Fault {
+    /// The capture isn't the file it should be, or doesn't read.
+    File(String),
+    /// Something on this computer, as a disk that is full: the capture is as good as it was.
+    Here(String),
+}
+
+impl From<String> for Fault {
+    fn from(why: String) -> Self {
+        Self::Here(why)
+    }
+}
+
+impl From<&str> for Fault {
+    fn from(why: &str) -> Self {
+        Self::Here(why.to_owned())
+    }
 }
 
 /// The next thing there is to do.
@@ -1071,8 +1092,8 @@ impl Shared {
                     .install(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut done))),
                 Err(_) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut done)),
             };
-            let done = done.unwrap_or_else(|_| Err("unexpected error".to_owned()));
-            if let Err(why) = done.as_ref() {
+            let done = done.unwrap_or_else(|_| Err("unexpected error".to_owned().into()));
+            if let Err(why) = &done {
                 if !self.closes() {
                     self.fails(&job, why);
                     self.start_getting();
@@ -1084,10 +1105,15 @@ impl Shared {
     }
 
     /// What becomes of a job that didn't work out.
-    fn fails(&self, job: &Job, why: &str) {
+    fn fails(&self, job: &Job, why: &Fault) {
         let mut now = self.hold();
-        match job {
-            Job::Read(id, path, _, at) => {
+        match (job, why) {
+            (Job::Read(_, _, _, at) | Job::Make(at), Fault::Here(why)) => {
+                now.failed
+                    .insert(*at, disk::plainly(why, &self.places.store));
+                now.asked.retain(|a| a.at != *at);
+            }
+            (Job::Read(id, path, _, at), Fault::File(why)) => {
                 now.hand.remove(id);
                 now.broken.insert(path.clone());
                 if path.starts_with(self.places.got()) {
@@ -1105,16 +1131,16 @@ impl Shared {
                     }
                 }
             }
-            Job::Make(at) => {
-                now.failed.insert(*at, why.to_owned());
+            (Job::Make(at), Fault::File(why)) => {
+                now.failed.insert(*at, why.clone());
             }
-            Job::Learn(at) => {
+            (Job::Learn(at), _) => {
                 now.dumb.insert(*at);
             }
         }
     }
 
-    fn do_it(&self, job: &Job, known: &mut HashMap<(usize, File), Known>) -> Result<(), String> {
+    fn do_it(&self, job: &Job, known: &mut HashMap<(usize, File), Known>) -> Result<(), Fault> {
         let words = |e: std::io::Error| e.to_string();
         let stops = || self.closes();
         let store = &self.places.store;
@@ -1137,11 +1163,13 @@ impl Shared {
                 let source = self.captures.get(id);
                 let named = source.and_then(|s| s.archives.first()?.files.first());
                 let named = named.ok_or("it isn't in the list of captures")?;
-                if !capture::is_the_one(path, named, &stops)? {
-                    return Err("the downloaded file isn't the expected one".to_owned());
+                if !capture::is_the_one(path, named, &stops).map_err(Fault::File)? {
+                    let why = "the downloaded file isn't the expected one";
+                    return Err(Fault::File(why.to_owned()));
                 }
+                // It is the file it should be: what goes wrong from here on would with any other.
                 if capture::which(path)? != *file {
-                    return Err(format!("it isn't a {} file", file.name()));
+                    return Err(format!("it isn't a {} file", file.name()).into());
                 }
                 hashes(*at, *file)?;
                 let (pair, n) = pair(*at)?;
@@ -1164,7 +1192,7 @@ impl Shared {
             }
             Job::Make(at) => {
                 let Some(Ok(makes)) = self.makes.get(*at) else {
-                    return Err("this month doesn't exist".to_owned());
+                    return Err("this month doesn't exist".to_owned().into());
                 };
                 let recipe = makes.recipe.as_ref().ok_or(
                     "there are no instructions for building \

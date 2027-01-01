@@ -595,8 +595,9 @@ impl Packs {
         if let Some(p) = self.cache.as_ref().filter(|_| c.unread == 0) {
             // A cache that can't be written costs the next opening its time, nothing else.
             let part = p.with_extension("part");
-            if std::fs::write(&part, c.to_bytes(stamp)).is_ok() {
-                let _ = std::fs::rename(&part, p);
+            let written = std::fs::write(&part, c.to_bytes(stamp));
+            if written.and_then(|()| std::fs::rename(&part, p)).is_err() {
+                let _ = std::fs::remove_file(&part);
             }
         }
         c

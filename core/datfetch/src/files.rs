@@ -3,7 +3,7 @@
 //! brings no HTTP client.
 //!
 //! What is got goes in a folder of its own ([`Place`]), which holds [`INCOMPLETE`] until every file
-//! is in and checked. The archives are kept in another until each is unpacked, so a download
+//! is in and checked. The archives are kept in another until all are unpacked, so a download
 //! stopped part way goes on from where it stopped the next time.
 
 use std::fs::{File, OpenOptions};
@@ -13,6 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use crate::disk::why as io;
+use crate::fetch::{refused, unreached};
 use crate::{CaptureSource, DownloadEnd, Fetch, Next, Progress, Step, INCOMPLETE};
 
 /// The folder in a library its archives are kept in while they are got.
@@ -35,14 +37,14 @@ pub trait Net: Send + Sync {
     /// POST `body` to `url`, with the answer to a challenge when there is one.
     ///
     /// # Errors
-    /// The request failed, in words for the log.
+    /// The request failed: why, or nothing when it is only that there is no connection.
     fn post(&self, url: &str, body: &str, hashcash: Option<&str>) -> Result<Answer, String>;
 
     /// GET `url`, handing each piece of the body to `piece` until it answers false. Answers the
     /// HTTP status.
     ///
     /// # Errors
-    /// The connection failed, in words for the log.
+    /// The connection failed: why, or nothing when it is only that there is none any more.
     fn get(&self, url: &str, piece: &mut dyn FnMut(&mut [u8]) -> bool) -> Result<u16, String>;
 }
 
@@ -183,9 +185,10 @@ pub fn image(captures: &Path, url: &str, sha256: &str, net: &dyn Net) -> Result<
     let status = net.get(url, &mut |piece| {
         bytes.extend_from_slice(piece);
         bytes.len() <= LARGEST_IMAGE
-    })?;
+    });
+    let status = status.map_err(|e| unreached(&e))?;
     if status != 200 {
-        return Err(format!("HTTP {status}"));
+        return Err(refused(status));
     }
     if bytes.len() > LARGEST_IMAGE {
         return Err("it is too large".into());
@@ -198,9 +201,13 @@ pub fn image(captures: &Path, url: &str, sha256: &str, net: &dyn Net) -> Result<
     // Written aside first, so a write cut short never stands as the file.
     let part = dir.join("image.part");
     std::fs::create_dir_all(&dir)
-        .and_then(|()| std::fs::write(&part, &bytes))
+        .and_then(|()| File::create(&part))
+        .and_then(|mut f| f.write_all(&bytes).and_then(|()| f.sync_all()))
         .and_then(|()| std::fs::rename(&part, &path))
-        .map_err(|e| io("write", &path, &e))?;
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            io("write", &path, &e)
+        })?;
     Ok(path)
 }
 
@@ -234,10 +241,6 @@ impl std::fmt::Debug for Run<'_> {
             .field("place", &self.place)
             .finish_non_exhaustive()
     }
-}
-
-fn io(what: &str, path: &Path, e: &std::io::Error) -> String {
-    format!("could not {what} {}: {e}", path.display())
 }
 
 /// A download in progress, shared by its connections: each piece is decrypted and written while
@@ -336,13 +339,20 @@ impl Run<'_> {
         let mut begun = Vec::new();
         let end = self.steps(fetch, &mut begun);
         if !matches!(end, End::Done(_)) {
-            if theirs.is_empty() {
-                let _ = std::fs::remove_dir_all(set);
-            }
+            let marker = set.join(INCOMPLETE);
             let here = entries(set);
-            let made = here.iter().filter(|p| !theirs.contains(p));
+            let made = here.iter().filter(|p| !theirs.contains(p) && **p != marker);
             for made in made.chain(&begun) {
                 let _ = std::fs::remove_file(made).or_else(|_| std::fs::remove_dir_all(made));
+            }
+            // Last, and only when all of them are gone: what is still here isn't whole.
+            if entries(set)
+                .iter()
+                .all(|p| theirs.contains(p) || *p == marker)
+            {
+                let _ = std::fs::remove_file(&marker);
+                // Only when nothing is left in it.
+                let _ = std::fs::remove_dir(set);
             }
         }
         end
@@ -363,6 +373,9 @@ impl Run<'_> {
             }
         }
         let mut outputs: Vec<(String, File)> = Vec::new();
+        // The archives that are unpacked: they stay until the whole set is in, or one that fails
+        // would take with it what came of those before it.
+        let mut unpacked = Vec::new();
         let marker = place.set.join(INCOMPLETE);
         if let Err(e) = File::create(&marker) {
             return End::Failed(io("write", &marker, &e));
@@ -480,7 +493,7 @@ impl Run<'_> {
                     fetch.done();
                 }
                 Step::Remove { archive } => {
-                    let _ = std::fs::remove_file(place.archives.join(&archive));
+                    unpacked.push(place.archives.join(&archive));
                     fetch.done();
                 }
                 Step::Skip {
@@ -497,11 +510,19 @@ impl Run<'_> {
                     fetch.done();
                 }
                 Step::Done { note, .. } => {
-                    for (_, f) in &mut outputs {
-                        let _ = f.flush();
+                    // On the disk before they stand as whole, should the power go.
+                    for (name, f) in &outputs {
+                        if let Err(e) = f.sync_all() {
+                            return End::Failed(io("write", &place.set.join(name), &e));
+                        }
                     }
                     drop(outputs);
-                    if let Err(why) = check(&place.set) {
+                    let checked = check(&place.set);
+                    // Whether or not it is the set it should be: they would bring the same again.
+                    for archive in unpacked {
+                        let _ = std::fs::remove_file(archive);
+                    }
+                    if let Err(why) = checked {
                         return End::Failed(why);
                     }
                     if let Err(e) = std::fs::remove_file(&marker) {

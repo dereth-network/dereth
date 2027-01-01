@@ -132,6 +132,7 @@ impl Relay {
                 software_version: env!("CARGO_PKG_VERSION").to_owned(),
                 world_name: config.world.clone(),
                 month: None,
+                updates_files: None,
             },
             fresh_secret,
         ));

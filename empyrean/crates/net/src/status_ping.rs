@@ -78,6 +78,8 @@ pub struct StatusFacts {
     pub world_name: String,
     /// The month the world plays, when its pack names one.
     pub month: Option<Month>,
+    /// Whether the world sends the last retail client newer data files than its own.
+    pub updates_files: Option<bool>,
 }
 
 impl Default for StatusFacts {
@@ -91,6 +93,7 @@ impl Default for StatusFacts {
             software_version: String::new(),
             world_name: String::new(),
             month: None,
+            updates_files: None,
         }
     }
 }
@@ -214,6 +217,7 @@ impl StatusPing {
             software_version: self.facts.software_version.clone(),
             world_name: self.facts.world_name.clone(),
             month: self.facts.month.clone(),
+            updates_files: self.facts.updates_files,
         }
         .encode()
     }
@@ -363,6 +367,7 @@ mod tests {
                     title: "The Iron Coast".into(),
                     date: "2002-11-12".into(),
                 }),
+                updates_files: None,
             },
             counting_secrets(),
         )

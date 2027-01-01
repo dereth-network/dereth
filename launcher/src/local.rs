@@ -1943,6 +1943,7 @@ mod tests {
                     software_version: "9.9.9".into(),
                     world_name: "Stand-in".into(),
                     month: None,
+                    updates_files: None,
                 }
                 .encode(),
                 _ => continue,

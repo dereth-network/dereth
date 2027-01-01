@@ -179,6 +179,37 @@ fn a_world_is_read_again_when_rows_read_otherwise_and_not_when_words_do() {
 }
 
 #[test]
+fn rows_that_cannot_be_kept_leave_nothing_half_written() {
+    let s = Scratch::new("unkept");
+    drop(world(&s));
+    let cache = s.path().join("kept");
+    let opened = || {
+        let lineage = lineage(&s.path().join("world.toml")).unwrap();
+        let none = |_: &_| Err("not kept".into());
+        let schema = Schema::of_text(SCHEMA).unwrap();
+        let a = Annals::open(&lineage, schema, Some(&cache), &none).unwrap();
+        assert!(a.problems.is_empty(), "{:?}", a.problems);
+        a.opening.compiled
+    };
+    let names = || {
+        let all = std::fs::read_dir(&cache).unwrap();
+        let mut all: Vec<_> = all.map(|f| f.unwrap().path()).collect();
+        all.sort();
+        all
+    };
+    let read = opened();
+    let kept = names();
+    assert!(!kept.is_empty());
+    // Where each was, something else is now.
+    for file in &kept {
+        std::fs::remove_file(file).unwrap();
+        std::fs::create_dir(file).unwrap();
+    }
+    assert_eq!(opened(), read);
+    assert_eq!(names(), kept);
+}
+
+#[test]
 fn a_value_says_where_it_is_from() {
     let s = Scratch::new("from");
     let a = world(&s);

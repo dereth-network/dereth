@@ -2,7 +2,7 @@
 //!
 //! A world that patches dats over the network gets a set of its own, so that it can never change
 //! the files every other world uses. The Dereth client is pointed at that set. A retail client
-//! always plays with the dats beside it, so a private set is the Dereth client's alone.
+//! always plays with the dats beside it, so it gets a copy of its whole install.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,17 +11,25 @@ use std::path::{Path, PathBuf};
 pub use dereth_dat::install_copy::{copy_install, install_size};
 
 use crate::datset::DatRole;
+use crate::world::Game;
 
-/// The folder of the launcher's library that holds Asheron's Call 2 worlds' copies of the retail
-/// client's install, each `copy-<n>`.
-pub const RETAIL_COPIES: &str = "auberean-copies";
+/// The folder of the launcher's library that holds the copies of `game`'s retail client's install,
+/// each `copy-<n>`. A launcher removes those it doesn't know from Asheron's Call 2's
+/// ([`sweep_unfinished_copies`]), and older ones know of no other game's.
+#[must_use]
+pub const fn retail_copies(game: Game) -> &'static str {
+    match game {
+        Game::Dereth => "retail-copies",
+        Game::Auberean => "auberean-copies",
+    }
+}
 
 /// The lock a copy of the install holds while it is made, beside it: `copy-<n>.lock`.
 fn lock_file(copy: &Path) -> PathBuf {
     copy.with_extension("lock")
 }
 
-/// Hold the lock of `copy`, a folder in [`RETAIL_COPIES`], while it is made: a launcher started
+/// Hold the lock of `copy`, a folder in [`retail_copies`], while it is made: a launcher started
 /// meanwhile leaves it be ([`sweep_unfinished_copies`]). It is let go when the file is dropped.
 ///
 /// # Errors
@@ -52,7 +60,7 @@ pub fn unlock_copy(copy: &Path, lock: std::fs::File) {
     let _ = std::fs::remove_file(lock_file(copy));
 }
 
-/// Remove every copy of the install in `copies` (the library's [`RETAIL_COPIES`]) that was never
+/// Remove every copy of the install in `copies` (the library's [`retail_copies`]) that was never
 /// finished: a `copy-<n>` folder that isn't one of the copies recorded as made (`kept`) and that
 /// no launcher is making now, with its lock. A launcher that stopped part way through a copy
 /// leaves one. What was removed.
@@ -150,7 +158,7 @@ mod tests {
     #[test]
     fn copies_never_finished_are_swept_and_recorded_ones_kept() {
         let root = tmp("copy-sweep");
-        let copies = root.join(RETAIL_COPIES);
+        let copies = root.join(retail_copies(Game::Auberean));
         for n in 1..=3 {
             std::fs::create_dir_all(copies.join(format!("copy-{n}")).join("data")).unwrap();
             std::fs::write(

@@ -485,7 +485,9 @@ fn next(name: &str) -> String {
 pub(super) fn replace(out: &Path, name: &str, text: &str) -> Result<(), String> {
     let path = out.join(name);
     let next = out.join(next(name));
-    std::fs::write(&next, text)
+    // On the disk before it takes the other's place, or the file would be empty when the power goes.
+    File::create(&next)
+        .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.sync_all()))
         .and_then(|()| std::fs::rename(&next, &path))
         .map_err(|e| {
             let _ = std::fs::remove_file(&next);

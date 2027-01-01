@@ -28,6 +28,7 @@ fn with_ping(config: StatusPingConfig) -> ServerNet {
                 title: "Master of Design".into(),
                 date: "2014-05-20".into(),
             }),
+            updates_files: Some(true),
         },
         Box::new(|| [9; 32]),
     ));
@@ -70,6 +71,7 @@ fn a_hello_gets_a_token_and_the_ask_with_it_gets_the_status_without_a_session() 
         (month.id.as_str(), month.title.as_str(), month.date.as_str()),
         ("2014-05-master-of-design", "Master of Design", "2014-05-20")
     );
+    assert_eq!(s.updates_files, Some(true));
     let bits = EraFeatureBits {
         table_version: s.era_table_version,
         bytes: s.era_features,

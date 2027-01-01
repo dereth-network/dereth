@@ -1004,7 +1004,7 @@
       if (!w) throw "That world is no longer listed.";
       // An Asheron's Call 2 world is played with that game's clients, which the realm's view says.
       if (w.game === "auberean") {
-        return { world: w, clients: [], dat_sets: [], classic_sets: [], requires: "modern", default_client: state.world_prefs[slug]?.client ?? null, offers_private_copy: false,
+        return { world: w, clients: [], dat_sets: [], classic_sets: [], requires: "modern", default_client: state.world_prefs[slug]?.client ?? null, offers_private_copy: false, copies_retail: false,
           accounts: state.accounts.filter((a) => a.world_slug === slug), prefs: state.world_prefs[slug] ?? {}, live: null };
       }
       const retailCanPlay = !["launch", "newdereth"].includes(w.era) && !(w.month && w.month.date < "2014-05");
@@ -1016,6 +1016,7 @@
         requires: eras.find((e) => e.name === w.era)?.needs ?? "modern",
         default_client: (last && clients.some((c) => c.kind === last) ? last : (clients.find((c) => c.accepted) ?? clients[0])?.kind) ?? null,
         offers_private_copy: needsPrivate(w) && !w.dats.custom && !state.dat_sets.some((s) => s.origin.kind === "world" && s.origin.slug === slug),
+        copies_retail: needsPrivate(w) && !w.dats.custom && !state.retail_copies?.[slug],
         accounts: state.accounts.filter((a) => a.world_slug === slug), prefs: state.world_prefs[slug] ?? {},
         live: null,
       };

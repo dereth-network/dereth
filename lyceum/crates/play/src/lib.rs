@@ -1,7 +1,8 @@
 //! A month of a world played as it is being made: made ready by the server's import tool, served
 //! on this computer alone, and joined by the game with a character made for it.
 //!
-//! **Depends on** what a character's build is ordered with (`dereth-progression`). **Used by** the
+//! **Depends on** what a character's build is ordered with (`dereth-progression`) and the words for
+//! a full disk (`dereth-datfetch`). **Used by** the
 //! workspace a world's months are changed in (`lyceum-desk`), the command line (`lyceum-cli`) and
 //! the editor (`lyceum-editor`), whose own world's server is talked with the same way.
 //!

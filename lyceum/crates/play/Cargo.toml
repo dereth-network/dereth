@@ -9,6 +9,8 @@ publish = false
 autotests = false
 
 [dependencies]
+# What a person reads when a disk is full.
+dereth-datfetch.workspace = true
 dereth-progression.workspace = true
 serde.workspace = true
 serde_json.workspace = true

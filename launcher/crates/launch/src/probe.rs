@@ -254,6 +254,7 @@ mod tests {
             software_version: "0.2.0".into(),
             world_name: "Loopback".into(),
             month: None,
+            updates_files: None,
         };
         let live = status_reply(&reply.encode()).expect("the status");
         assert_eq!(live.players, Some(2));
@@ -296,6 +297,7 @@ mod tests {
                 title: "The Iron Coast".into(),
                 date: "2002-11-12".into(),
             }),
+            updates_files: Some(true),
         };
         let read = hub::Status::parse(&status.encode()).expect("the hub reads the status");
         assert_eq!((read.state, read.players), (1, 4));

@@ -4936,6 +4936,7 @@ dependencies = [
 name = "lyceum-play"
 version = "0.3.10"
 dependencies = [
+ "dereth-datfetch",
  "dereth-progression",
  "serde",
  "serde_json",

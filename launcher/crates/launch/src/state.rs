@@ -499,6 +499,10 @@ pub struct LauncherState {
     /// The player's retail client. It plays with the dats in its own folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retail: Option<Installation>,
+    /// The private copies of its install, by the world each is for, as Asheron's Call 2's are
+    /// ([`AubereanSettings::retail_copies`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub retail_copies: BTreeMap<String, PathBuf>,
     #[serde(default)]
     pub dat_sets: Vec<DatSet>,
     #[serde(default)]
@@ -599,6 +603,7 @@ impl Default for LauncherState {
         Self {
             schema: SCHEMA,
             retail: None,
+            retail_copies: BTreeMap::new(),
             dat_sets: Vec::new(),
             accounts: Vec::new(),
             favourites: Vec::new(),
@@ -944,6 +949,9 @@ impl LauncherState {
             if let Some(p) = self.world_prefs.remove(&from) {
                 self.world_prefs.insert(to.clone(), p);
             }
+            if let Some(copy) = self.retail_copies.remove(&from) {
+                self.retail_copies.insert(to.clone(), copy);
+            }
             renamed.push(Renamed { from, to });
         }
         renamed
@@ -1253,8 +1261,35 @@ impl LauncherState {
         }
     }
 
+    /// The player's retail client of `game`.
+    #[must_use]
+    pub fn retail_of(&self, game: Game) -> Option<&Installation> {
+        match game {
+            Game::Dereth => self.retail.as_ref(),
+            Game::Auberean => self.auberean.retail.as_ref(),
+        }
+    }
+
+    /// The private copies of `game`'s retail client, by the world each is for.
+    #[must_use]
+    pub fn retail_copies_of(&self, game: Game) -> &BTreeMap<String, PathBuf> {
+        match game {
+            Game::Dereth => &self.retail_copies,
+            Game::Auberean => &self.auberean.retail_copies,
+        }
+    }
+
+    /// [`Self::retail_copies_of`], to change.
+    pub fn retail_copies_mut(&mut self, game: Game) -> &mut BTreeMap<String, PathBuf> {
+        match game {
+            Game::Dereth => &mut self.retail_copies,
+            Game::Auberean => &mut self.auberean.retail_copies,
+        }
+    }
+
     /// Remove a server the player added, with its accounts, favourites and remembered choices. The
-    /// caller deletes the accounts' vault entries first.
+    /// caller deletes the accounts' vault entries first. Its copy of the retail client goes the next
+    /// time the launcher starts ([`crate::copy::sweep_unfinished_copies`]).
     pub fn remove_custom_world(&mut self, slug: &str) {
         self.custom_worlds.retain(|w| w.slug != slug);
         self.accounts.retain(|a| a.world_slug != slug);
@@ -1262,6 +1297,8 @@ impl LauncherState {
         self.favorite_worlds.retain(|s| s != slug);
         self.recent.retain(|r| r.world_slug != slug);
         self.world_prefs.remove(slug);
+        self.retail_copies.remove(slug);
+        self.auberean.retail_copies.remove(slug);
     }
 
     /// Forget the recent and favourite combinations whose world is no longer listed: not among

@@ -1401,6 +1401,8 @@ pub struct Hosted {
     /// `PvE` for an Empyrean world, whose settings never turn player killing on (only an admin
     /// can, in the world).
     pub ruleset: Option<String>,
+    /// An Empyrean world updates a retail client's data files (`[ddd] enable_dat_patching`).
+    pub patches: bool,
 }
 
 /// Each of the player's worlds that is one this launcher hosts, in the launcher's data folder
@@ -1448,10 +1450,22 @@ pub fn hosted_worlds(root: &Path) -> BTreeMap<String, Hosted> {
                 era,
                 month,
                 ruleset: ruleset.map(str::to_owned),
+                patches: game == Game::Dereth && patches(&dir),
             },
         );
     }
     hosted
+}
+
+/// Whether the settings of the Empyrean world in the folder `dir` have it update a retail client's
+/// data files.
+fn patches(dir: &Path) -> bool {
+    let text = std::fs::read_to_string(dir.join(host_runtime::config_file(Game::Dereth)));
+    let settings = text.ok().and_then(|t| t.parse::<toml::Table>().ok());
+    let says = settings
+        .as_ref()
+        .and_then(|s| s.get("ddd")?.get("enable_dat_patching"));
+    says.and_then(toml::Value::as_bool).unwrap_or(false)
 }
 
 pub fn play_inputs(root: &Path, slug: &str) -> Result<Option<PlayInputs>, String> {

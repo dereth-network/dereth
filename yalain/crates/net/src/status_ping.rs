@@ -171,6 +171,7 @@ impl StatusPing {
             software_version: self.facts.version.clone(),
             world_name: self.facts.world_name.clone(),
             month: None,
+            updates_files: None,
         }
         .encode()
     }

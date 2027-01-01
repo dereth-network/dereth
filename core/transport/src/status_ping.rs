@@ -30,11 +30,15 @@ pub const HEADER_LEN: usize = 20;
 pub const VERSION: u8 = 1;
 
 /// The version of the status reply's layout. A later version only appends fields: version 2 added
-/// the month the world plays ([`StatusReply::month`]).
-pub const REPLY_FORMAT_VERSION: u8 = 2;
+/// the month the world plays ([`StatusReply::month`]), and version 3 whether it updates a retail
+/// client's data files ([`StatusReply::updates_files`]).
+pub const REPLY_FORMAT_VERSION: u8 = 3;
 
 /// The first layout that carries the month.
 const MONTH_FROM: u8 = 2;
+
+/// The first layout that says whether the world updates a retail client's data files.
+const FILES_FROM: u8 = 3;
 
 /// A token: the window it was issued in, and the server's code for it.
 pub const TOKEN_LEN: usize = 4 + TOKEN_MAC_LEN;
@@ -252,6 +256,9 @@ pub struct StatusReply {
     pub world_name: String,
     /// The month the world plays; `None` when it names none, as a server of layout 1 never does.
     pub month: Option<Month>,
+    /// Whether the world sends the last retail client newer data files than its own, for it to
+    /// write into them; `None` when it doesn't say, as a server of layout 1 or 2 never does.
+    pub updates_files: Option<bool>,
 }
 
 fn put_str(out: &mut Vec<u8>, s: &str) {
@@ -320,6 +327,13 @@ impl StatusReply {
                 put_str(&mut out, &s);
             }
         }
+        if self.format_version >= FILES_FROM {
+            out.push(match self.updates_files {
+                None => 0,
+                Some(false) => 1,
+                Some(true) => 2,
+            });
+        }
         out
     }
 
@@ -349,6 +363,15 @@ impl StatusReply {
                 let (id, title, date) = (r.string()?, r.string()?, r.string()?);
                 (!id.is_empty()).then_some(Month { id, title, date })
             },
+            updates_files: if format_version < FILES_FROM {
+                None
+            } else {
+                match r.u8()? {
+                    1 => Some(false),
+                    2 => Some(true),
+                    _ => None,
+                }
+            },
         })
     }
 }
@@ -373,6 +396,7 @@ mod tests {
                 title: s.to_owned(),
                 date: "2002-11-12".into(),
             }),
+            updates_files: Some(true),
         }
     }
 
@@ -473,7 +497,7 @@ mod tests {
     #[test]
     fn a_reply_with_the_month_reads_in_an_older_reader_and_one_without_in_this() {
         let new = reply("Eulmore");
-        assert_eq!(new.format_version, 2);
+        assert_eq!(new.format_version, 3);
         assert_eq!(
             world_name_as_layout_1_reads_it(&new.encode()).as_deref(),
             Some("Eulmore")
@@ -487,10 +511,34 @@ mod tests {
         assert!(bytes.ends_with(b"\x07Eulmore"));
         let read = StatusReply::parse(&bytes).expect("reads");
         assert_eq!(read.month, None);
-        assert_eq!(read, StatusReply { month: None, ..old });
+        let says = |updates_files| StatusReply {
+            month: None,
+            updates_files,
+            ..old.clone()
+        };
+        assert_eq!(read, says(None));
         // A new server's whose world names no month.
         let none = StatusReply { month: None, ..new };
         assert_eq!(StatusReply::parse(&none.encode()), Some(none));
+    }
+
+    #[test]
+    fn a_reply_says_whether_the_world_updates_files_or_that_it_doesnt_say() {
+        for updates_files in [None, Some(false), Some(true)] {
+            let r = StatusReply {
+                updates_files,
+                ..reply("Eulmore")
+            };
+            assert_eq!(StatusReply::parse(&r.encode()), Some(r));
+        }
+        // A server of layout 2 ends at the month.
+        let two = StatusReply {
+            format_version: 2,
+            ..reply("Eulmore")
+        };
+        let read = StatusReply::parse(&two.encode()).expect("reads");
+        assert!(read.month.is_some());
+        assert_eq!(read.updates_files, None);
     }
 
     #[test]

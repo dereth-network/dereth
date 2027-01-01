@@ -123,6 +123,20 @@ fn a_fault_in_artwork_that_is_not_saved_is_told_by_its_update_and_line() {
     assert_eq!(seen.stage, At::Failed(why));
 }
 
+#[test]
+fn a_full_disk_is_said_by_the_folder_of_the_game_and_what_to_do() {
+    let room = Room::new();
+    let mut wanted = Room::wanted("one", with(&[]), None);
+    wanted.rows = Box::new(|to| {
+        let no_room = std::io::Error::from_raw_os_error(if cfg!(windows) { 112 } else { 28 });
+        Err(format!("{}: {no_room}", to.join("rows.toml").display()))
+    });
+    room.play.play(wanted);
+    let seen = room.until(|s| matches!(s.stage, At::Failed(_)));
+    let why = dereth_datfetch::disk::full(&room.folder.0.join("play"));
+    assert_eq!(seen.stage, At::Failed(why));
+}
+
 /// Behaviour: edit-content.play.one-press-serves-the-month-and-joins-it
 #[test]
 fn a_month_is_made_ready_served_and_joined_and_the_character_put_where_it_is_wanted() {

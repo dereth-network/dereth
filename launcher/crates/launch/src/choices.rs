@@ -355,15 +355,33 @@ pub fn dat_dirs(
     }
 }
 
-/// Whether playing an Asheron's Call 2 world with the retail client first makes the world a private
-/// copy of the retail client's install, which it then plays from: the world writes into the
-/// install ([`World::writes_retail_install`]), there is a retail client to copy, and the world has
-/// no copy yet. The player's own install is never written.
+/// Whether `world` writes into the data files of the retail client that plays it
+/// ([`World::writes_retail_install`]). A world of Asheron's Call says so of every client; one that
+/// serves just what the end of retail's files hold has nothing to write.
+#[must_use]
+pub fn writes_retail_files(world: &World) -> bool {
+    if world.game == Game::Auberean {
+        return world.writes_retail_install();
+    }
+    let has_more = |served| {
+        let c = Iterations::END_OF_RETAIL.compare(&served, compared_roles(world));
+        !c.older.is_empty()
+    };
+    world.patches()
+        && world.dats.custom.is_none()
+        && retail_can_play(world)
+        && world.dats.served.is_none_or(has_more)
+}
+
+/// Whether playing `world` with the retail client first makes the world a private copy of the
+/// retail client's install, which it then plays from: the world writes into the install
+/// ([`writes_retail_files`]), there is a retail client to copy, and the world has no copy yet. The
+/// player's own install is never written.
+#[must_use]
 pub fn copies_retail_at_play(state: &LauncherState, world: &World) -> bool {
-    world.game == crate::world::Game::Auberean
-        && world.writes_retail_install()
-        && state.auberean.retail.is_some()
-        && !state.auberean.retail_copies.contains_key(&world.slug)
+    writes_retail_files(world)
+        && state.retail_of(world.game).is_some()
+        && !state.retail_copies_of(world.game).contains_key(&world.slug)
 }
 
 /// Whether to offer "Create a private copy": the world needs a set of its own, has none, and is not
@@ -920,7 +938,7 @@ mod tests {
 
     /// Playing an Asheron's Call 2 world that patches or serves the admin library with the retail
     /// client makes it a private copy of the retail install, once there is a retail client and
-    /// until the world has a copy; a world that writes nothing, or one of Asheron's Call, doesn't.
+    /// until the world has a copy; a world that writes nothing doesn't.
     #[test]
     fn a_world_that_writes_into_the_retail_install_is_copied_at_play_until_it_has_a_copy() {
         let mut state = LauncherState::default();
@@ -950,7 +968,40 @@ mod tests {
         world.game = crate::world::Game::Dereth;
         assert!(
             !copies_retail_at_play(&state, &world),
-            "a world of the other game"
+            "the other game's client isn't there"
         );
+    }
+
+    /// So does one of Asheron's Call that updates a client's files, over the end of retail's; not
+    /// one that has no more than those, one the retail client can't play, or one whose files the
+    /// player downloads.
+    #[test]
+    fn a_world_that_adds_to_the_end_of_retail_is_played_from_a_copy_of_the_retail_client() {
+        let mut state = LauncherState {
+            retail: Some(install(ClientKind::Retail, "acclient-6096")),
+            ..LauncherState::default()
+        };
+        let mut world = World {
+            slug: "plate".into(),
+            ..World::default()
+        };
+        assert!(!copies_retail_at_play(&state, &world), "writes nothing");
+        world.dats.patches_over_wire = Some(true);
+        assert!(copies_retail_at_play(&state, &world));
+        let mut served = Iterations::END_OF_RETAIL;
+        world.dats.served = Some(served);
+        assert!(!copies_retail_at_play(&state, &world), "nothing to write");
+        served.portal = served.portal.map(|n| n + 1);
+        world.dats.served = Some(served);
+        assert!(copies_retail_at_play(&state, &world));
+        let launch = World {
+            era: Some("launch".into()),
+            ..world.clone()
+        };
+        assert!(!copies_retail_at_play(&state, &launch));
+        let copy = PathBuf::from("C:/copies/plate");
+        state.retail_copies.insert("plate".into(), copy);
+        assert!(!copies_retail_at_play(&state, &world), "it has one");
+        assert!(writes_retail_files(&world));
     }
 }

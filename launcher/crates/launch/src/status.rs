@@ -72,6 +72,7 @@ pub fn from_status_reply(r: &StatusReply) -> LiveStatus {
         version: some(&r.software_version),
         era: some(&r.era),
         month: (r.month.as_ref()).and_then(|m| Month::of(&m.id, &m.title, &m.date)),
+        patching: r.updates_files,
         era_features: systems_named(&bits),
         software: some(&r.software),
         world_name: some(&r.world_name),
@@ -316,8 +317,10 @@ mod tests {
                 title: "Infiltration".into(),
                 date: "2005-02-09".into(),
             }),
+            updates_files: Some(true),
         };
         let s = from_status_reply(&r);
+        assert_eq!(s.patching, Some(true));
         let m = s.month.expect("its month");
         assert_eq!(
             [m.id, m.title, m.date],

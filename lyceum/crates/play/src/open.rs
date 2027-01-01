@@ -3,11 +3,13 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+use dereth_datfetch::disk;
+
 use crate::console::{free_port, PATIENCE};
 use crate::play::{Rows, Stage};
 use crate::programs::{Programs, Serves};
 use crate::ready::{settle, Hosting, Joining, Unready};
-use crate::tidy::{tidy, ARTWORK, ROWS};
+use crate::tidy::{tidy, Written};
 
 /// Why something isn't done: something else is asked for by now, or what is said of it.
 pub(crate) enum Not {
@@ -44,21 +46,20 @@ pub(crate) fn make(
     at: &dyn Fn(Stage),
     got: &dyn Fn(u64),
 ) -> Result<(Joining, Option<PathBuf>), Not> {
-    let said = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    let said = |p: &Path, e: std::io::Error| disk::why("write", p, &e);
     std::fs::create_dir_all(folder).map_err(|e| said(folder, e))?;
     // Beside the month's folder, so that a disk has room for both or for neither.
-    let rows = folder.join(format!("{ROWS}{}", std::process::id()));
-    let artwork = folder.join(format!("{ROWS}{}{ARTWORK}", std::process::id()));
-    for old in [&rows, &artwork].into_iter().filter(|f| f.exists()) {
-        std::fs::remove_dir_all(old).map_err(|e| said(old, e))?;
-    }
+    let files = Written::begin(folder, std::process::id())?;
+    let (rows, artwork) = (&files.rows, &files.artwork);
     let within = format!("{}{}", artwork.display(), std::path::MAIN_SEPARATOR);
     let unsaved = month.artwork.is_some().then(|| artwork.clone());
-    let written = (month.rows)(&rows).map_err(Not::from);
+    // What writes them names a file in a folder that is gone by the time this is read.
+    let plain = |why: String| Not::from(disk::plainly(&why, folder));
+    let written = (month.rows)(rows).map_err(plain);
     let written = written.and_then(|()| match month.artwork {
         Some(write) => {
-            std::fs::create_dir_all(&artwork).map_err(|e| said(&artwork, e))?;
-            write(&artwork).map_err(Not::from)
+            std::fs::create_dir_all(artwork).map_err(|e| said(artwork, e))?;
+            write(artwork).map_err(plain)
         }
         None => Ok(()),
     });
@@ -85,8 +86,7 @@ pub(crate) fn make(
             })
         })
     });
-    let _ = std::fs::remove_dir_all(&rows);
-    let _ = std::fs::remove_dir_all(&artwork);
+    drop(files);
     let ready = ready?;
     let own = settle(&ready.config)?;
     tidy((folder, kept), &month.id, &ready.config, SystemTime::now());

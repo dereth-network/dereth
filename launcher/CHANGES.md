@@ -11,10 +11,12 @@ section, dated, and opens a new empty one in the same commit as the version.
 ## Unreleased
 
 - Retail is no longer offered for months the retail client can't join.
+- The retail client can now play worlds that add to the game's files, from its own copy of the client.
 - The Accounts page is now Sessions: see who is playing, watch or open their window, and send commands.
 - Make a world of your own from any month of Dereth on the Lyceum page, change it and host it.
 - Fixed New Dereth worlds not opening in Lyceum, and not publishing from it.
 - Fixed changed land not reaching returning players when a New Dereth world was published again.
+- Fixed game file downloads starting over, or giving up on a slow connection.
 
 ## 0.5.24 (2026-12-30)
 

@@ -105,6 +105,25 @@ fn what_couldnt_be_got_is_said_and_can_be_tried_again() {
 }
 
 #[test]
+fn a_disk_without_room_costs_no_download() {
+    let world = World::new("dats-room");
+    let (places, host) = away(&world);
+    let months = world.months(places);
+    // Where what is read of the captures goes can't be written.
+    let versions = world.at("store/records");
+    std::fs::create_dir_all(&versions).unwrap();
+    months.get(0);
+    months.wait();
+    assert!(matches!(months.state(0), State::Failed(_)));
+    std::fs::remove_dir(&versions).unwrap();
+    months.get(0);
+    months.wait();
+    assert_eq!(months.state(0), State::Own);
+    // Two archives, each asked about once and got once.
+    assert_eq!(host.asked(), 4);
+}
+
+#[test]
 fn what_is_stopped_is_got_no_further() {
     let world = World::new("dats-stop");
     let (places, host) = away(&world);
