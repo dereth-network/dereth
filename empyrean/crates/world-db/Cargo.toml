@@ -21,6 +21,9 @@ dereth-assets.workspace = true
 dereth-dat.workspace = true
 dereth-pack.workspace = true
 dereth-primitives.workspace = true
+# `looks`: what a look is made from, and the description a server sends of it.
+dereth-protocol.workspace = true
+dereth-rules.workspace = true
 empyrean-common.workspace = true
 empyrean-content.workspace = true
 empyrean-entity.workspace = true

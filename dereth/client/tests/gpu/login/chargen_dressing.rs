@@ -729,8 +729,20 @@ fn build_obj_desc_emits_the_part_texture_and_palette_changes() {
     assert!(plain.subpalettes.is_empty(), "no template key means no dye");
     assert_eq!(plain.part_changes.len(), 1);
 
-    // This table lacks the requested setup. The client retries per-race/sex defaults; that
-    // fallback is not implemented here, so this build reports failure without applying data.
+    // A setup the table has nothing for wears the clothing of the body it is another form of: an
+    // Anakshay man's is the human man's.
+    let mut other = ObjDesc::default();
+    assert!(dereth_scene::preview::build_obj_desc(
+        &table,
+        DataId(0x0200_1AA3),
+        7,
+        1.0,
+        &mut sets,
+        &mut other
+    ));
+    assert_eq!(other, od);
+
+    // One that is no body's other form wears nothing, and the build fails.
     let mut miss = ObjDesc::default();
     assert!(!dereth_scene::preview::build_obj_desc(
         &table,

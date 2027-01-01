@@ -17,6 +17,7 @@ use lyceum_editor::gizmo::{self, Handle};
 use lyceum_editor::look::DatFiles;
 use lyceum_foundry::brush::Brush;
 use lyceum_foundry::content::PropertyKind;
+use lyceum_foundry::dresser::Dresser;
 use lyceum_foundry::models::Category;
 use lyceum_foundry::pick;
 use lyceum_foundry::script::Action as Edit;
@@ -1953,6 +1954,8 @@ fn a_spawn_is_drawn_and_clicked_at_its_classs_size_in_its_clothing_and_a_change_
     )
     .unwrap();
     let mut ed = editor_with(&world, &["--weenies", sql.to_str().unwrap()]);
+    let wears_all = crate::weenies::appearance::wears_all;
+    ed.dress_with(Arc::new(Dresser::standing_in(wears_all)));
     ed.look_at(HOLTBURG, Vec3::new(60.0, 60.0, z + 1.2), 7.0, 180.0, -10.0);
     for _ in 0..3 {
         ed.frame();

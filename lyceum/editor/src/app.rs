@@ -395,6 +395,10 @@ const BOX_MIN: f32 = 6.0;
 /// How many pictures a frame draws at most; the rest wait for the frames after.
 const PICTURES_A_FRAME: u32 = 4;
 
+/// How long a world's opening waits for the looks of its spawns; those that come later are drawn
+/// as they come.
+const LOOKS_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Each model's picture, as the panels' texture (kept for as long as the browser may show it).
 #[derive(Default)]
 struct Pictures(std::collections::HashMap<u32, egui::TextureHandle>);
@@ -800,6 +804,8 @@ pub struct EditorApp {
     /// The files the pictures are drawn from: the player's with the world's import over them (a
     /// converted land's models and pictures), without the packs' changes.
     base_store: Arc<dereth_dat::RetailDatStore>,
+    /// What asks the server's tools what each weenie looks like.
+    dresser: Arc<lyceum_foundry::dresser::Dresser>,
     /// Each model's picture, as the panels' texture.
     pictures: Pictures,
     /// The icons the weenie editor's Icon picker shows, read off the frame.
@@ -1160,7 +1166,12 @@ impl EditorApp {
             dereth_client_runtime::assets::open_store(&base_cfg).map_err(|e| e.cause.clone())?,
         );
         let base_store = imported_store(&base, &session.world().imports);
-        session.draw_from(Arc::clone(&base_store));
+        let dresser = Arc::new(lyceum_foundry::dresser::Dresser::new(crate::live::program(
+            args.empyrean.as_deref(),
+            "empyrean-import",
+        )));
+        session.draw_from(Arc::clone(&base_store), Arc::clone(&dresser));
+        session.settle_looks(LOOKS_WAIT);
         let scratch_root = session.world().out.join(".editor");
         let _ = std::fs::remove_dir_all(&scratch_root);
         let (scratch, first) =
@@ -1337,6 +1348,7 @@ impl EditorApp {
             thumbs: None,
             thumbs_root,
             base_store,
+            dresser,
             pictures: Pictures::default(),
             icons: pickers::Icons::default(),
             appearance: Appearance::default(),
@@ -2390,6 +2402,12 @@ impl EditorApp {
         // The world built again from a write of the overlay finished since.
         if let Err(e) = self.finish_write(false) {
             self.panels.message = e;
+        }
+        // The spawns whose looks have come since they were drawn.
+        if self.session.looks_came() {
+            if let Err(e) = self.redraw_changed_spawns() {
+                self.panels.message = e;
+            }
         }
         // The creator's text, read again when they save it.
         self.text.refresh();

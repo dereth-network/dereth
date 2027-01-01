@@ -329,6 +329,51 @@ pub fn pal_set_palette_id(palettes: &[DataId], shade: f64) -> DataId {
     palettes.get(i).copied().unwrap_or(DataId(0))
 }
 
+/// The other forms of a body (with or without its crown, as a shadow, its bones or its rotting
+/// flesh, an Anakshay's), each after the body whose clothing it wears.
+const OTHER_FORMS: [(u32, &[u32]); 8] = [
+    // Umbraen, a man and a woman.
+    (0x0200_196F, &[0x0200_1972, 0x0200_1A5F, 0x0200_1A6F]),
+    (0x0200_1970, &[0x0200_1A5E, 0x0200_1A6E]),
+    // Penumbraen.
+    (0x0200_196E, &[0x0200_1971, 0x0200_1A5D, 0x0200_1A70]),
+    (0x0200_196D, &[0x0200_1A5C, 0x0200_1A71]),
+    // Undead.
+    (
+        0x0200_1A0E,
+        &[
+            0x0200_1A0F,
+            0x0200_1A9C,
+            0x0200_1A9E,
+            0x0200_1A9D,
+            0x0200_1A96,
+        ],
+    ),
+    (
+        0x0200_1A0C,
+        &[
+            0x0200_1A0D,
+            0x0200_1AA0,
+            0x0200_1A9F,
+            0x0200_1AA1,
+            0x0200_1AA2,
+        ],
+    ),
+    // Human.
+    (0x0200_0001, &[0x0200_1AA3]),
+    (0x0200_004E, &[0x0200_1AA4]),
+];
+
+/// The body whose clothing `setup` wears where a clothing table has none for `setup` itself;
+/// `None` for one that is no other body's form.
+#[must_use]
+pub fn clothed_as(setup: DataId) -> Option<DataId> {
+    OTHER_FORMS
+        .iter()
+        .find(|(_, forms)| forms.contains(&setup.0))
+        .map(|(body, _)| DataId(*body))
+}
+
 /// Build an object descriptor from `setup`, `template_key`, a shade package, and an output value.
 ///
 /// Apply one `AnimPartChange` per object effect before the `TextureMapChange`s nested beneath it.
@@ -339,16 +384,13 @@ pub fn pal_set_palette_id(palettes: &[DataId], shade: f64) -> DataId {
 /// reading a value clamps the index to 3, so **every** effect of one garment takes the same
 /// shade; the four-value form exists only for the server's dye packages. Hence the scalar.
 ///
-/// Returns false exactly where the client returns 0: no clothing base for this setup, no such
+/// Returns false exactly where the client returns 0: no clothing for this setup, no such
 /// palette template, or a `PalSet` that will not load. Whatever was applied before the failure
 /// stays applied, as it does in the client, whose preview update ignores the return.
 ///
-/// **The client's fallback chain is not reproduced.** When the clothing table's per-setup base
-/// map has no entry for the wearer's setup, the client retries with one of ~30 hard-coded per-race/sex defaults
-/// (the human-male default, the Umbraen-female default, …) chosen by a chain of
-/// setup-id comparisons against globals this build does not carry. Every char-gen garment is
-/// listed for the body that offers it, so the chain is unreachable from the wizard; the miss is
-/// **counted** rather than swallowed -- [`ChargenDressStats::clothing_base_missing`].
+/// A setup the table has no clothing for is dressed as the body it is another form of
+/// ([`clothed_as`]). Every garment of character creation is listed for the body that offers it, so
+/// a miss there is **counted** rather than swallowed ([`ChargenDressStats::clothing_base_missing`]).
 pub fn build_obj_desc(
     table: &ClothingTable,
     setup: DataId,
@@ -357,7 +399,8 @@ pub fn build_obj_desc(
     palettes: &mut dyn FnMut(DataId) -> Vec<DataId>,
     out: &mut ObjDesc,
 ) -> bool {
-    let Some(base) = table.clothing_bases.get(&setup) else {
+    let base = table.clothing_bases.get(&setup);
+    let Some(base) = base.or_else(|| table.clothing_bases.get(&clothed_as(setup)?)) else {
         return false;
     };
     for eff in base {
@@ -423,9 +466,8 @@ pub struct ChargenDressStats {
     pub clothing_calls: u32,
     /// How many of those returned true.
     pub clothing_ok: u32,
-    /// Calls that found no `ClothingBase` for the wearer's setup -- the arm whose hard-coded
-    /// fallback chain is not reproduced -- plus any whose `ClothingTable` was not in the closed
-    /// set the host loaded.
+    /// Calls that found no clothing for the wearer's setup or the body it is another form of, plus
+    /// any whose `ClothingTable` was not in the closed set the host loaded.
     pub clothing_base_missing: u32,
     /// How many of the **three** `Subpalette`s were added: skin (offset 0, `0xC0` colours), hair
     /// (`0xC0`, `0x40`) and the eye colour (`0x100`, `0x40`).

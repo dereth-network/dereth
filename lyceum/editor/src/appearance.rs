@@ -26,7 +26,9 @@ use dereth_client_shell::gpu::Renderer;
 use dereth_primitives::{DataId, Vec3};
 use dereth_rules::appearance::{self as rules, LookFiles, Properties};
 use lyceum_foundry::content::{PropertyKind, SqlDoc};
+use lyceum_foundry::dresser::{Answer, Missing, Question, Reply};
 use lyceum_foundry::edit::Weenie;
+use lyceum_foundry::looks::plain;
 
 use super::form::FormEdit;
 use super::{EditorApp, UiAction};
@@ -67,6 +69,14 @@ pub struct Drawn {
     pub setup: DataId,
     pub objdesc: ObjDesc,
     pub scale: f32,
+}
+
+/// What a look is: its description, the color scheme its clothing look is in, and the server's
+/// answer it is from, where one came.
+struct Described {
+    objdesc: ObjDesc,
+    scheme: Option<u32>,
+    answer: Option<Arc<Answer>>,
 }
 
 /// Which picker.
@@ -121,6 +131,10 @@ pub struct Appearance {
     /// How many times the preview's object was built.
     pub builds: u64,
     memo: Option<Memo>,
+    /// The look drawn last and whose it is, which stays until the server's tools have said what
+    /// it is now; and the names of what it wears, the same way.
+    last: Option<(Weenie, Option<Drawn>)>,
+    wears: Option<(String, Vec<String>)>,
     files: Option<(u64, DatFiles)>,
     index: Index,
     names: Option<(usize, BTreeMap<u32, Vec<String>>)>,
@@ -151,6 +165,8 @@ impl Default for Appearance {
             rect: None,
             builds: 0,
             memo: None,
+            last: None,
+            wears: None,
             files: None,
             index: Index::Unread,
             names: None,
@@ -317,9 +333,63 @@ impl EditorApp {
         &self.appearance.files.as_ref().expect("made above").1
     }
 
+    /// Have `dresser` say what each weenie looks like.
+    #[doc(hidden)]
+    pub fn dress_with(&mut self, dresser: Arc<lyceum_foundry::dresser::Dresser>) {
+        self.session
+            .draw_from(Arc::clone(&self.base_store), Arc::clone(&dresser));
+        self.dresser = dresser;
+        self.appearance.memo = None;
+    }
+
+    /// What `q` is with the world's files, asked of the server's tools for the place `slot`; what it
+    /// is without them where none answer. `None` until they have.
+    fn described(&mut self, slot: &str, q: &Question) -> Option<Described> {
+        let dresser = Arc::clone(&self.dresser);
+        let files = self.look_files();
+        match dresser.ask(slot, q, files.records()) {
+            Reply::Here(a) => Some(Described {
+                objdesc: a.description.clone(),
+                scheme: a.scheme,
+                answer: Some(a),
+            }),
+            Reply::NoServer => {
+                let table = q.look.clothing_base.and_then(|t| files.clothing(t));
+                let scheme = q.look.palette_template.and_then(|k| u32::try_from(k).ok());
+                Some(Described {
+                    objdesc: plain(&q.look, files),
+                    scheme: scheme
+                        .filter(|k| table.is_some_and(|t| t.palette_templates.contains_key(k))),
+                    answer: None,
+                })
+            }
+            Reply::Waiting => {
+                self.gui.ctx.request_repaint();
+                None
+            }
+        }
+    }
+
+    /// The color scheme something in clothing table `table` is in where it names `scheme`, asked
+    /// for the place `slot`; the one it names until the server's tools have said.
+    fn scheme_shown(&mut self, slot: &str, table: u32, scheme: Option<i32>) -> Option<u32> {
+        let look = rules::Look {
+            clothing_base: Some(table),
+            palette_template: scheme,
+            ..rules::Look::default()
+        };
+        let q = Question {
+            look,
+            wields: Vec::new(),
+        };
+        self.described(slot, &q)
+            .map_or_else(|| scheme.and_then(|k| u32::try_from(k).ok()), |d| d.scheme)
+    }
+
     /// Weenie `w`'s look as the preview draws it: its setup dressed as a server describes it, at
     /// its size; a shade being dragged (its own, or a create list row's) in place of the one
-    /// written. `None` while its SQL is read, or for one with no setup.
+    /// written. What it was until the server's tools have said what it is. `None` while its SQL is
+    /// read, or for one with no setup.
     pub fn weenie_look(&mut self, w: &Weenie) -> Option<Drawn> {
         let text = self.look_text(w)?;
         let held = self
@@ -369,19 +439,27 @@ impl EditorApp {
         } else {
             (Vec::new(), 0)
         };
-        let worn = rules::dress(&wields);
-        let drawn = l.setup.map(|setup| {
-            let wire = rules::object_description(&l, &worn, self.look_files());
-            #[allow(clippy::cast_possible_truncation)] // a size
-            let scale = SqlProps(&doc)
-                .float(rules::id::DEFAULT_SCALE)
-                .map_or(1.0, |s| s as f32);
-            Drawn {
-                setup: DataId(setup),
-                objdesc: dereth_client_runtime::movement::to_anim_objdesc(&wire),
-                scale,
+        let setup = l.setup;
+        let q = Question { look: l, wields };
+        let drawn = match setup {
+            None => None,
+            Some(setup) => {
+                let Some(is) = self.described("preview", &q) else {
+                    let last = self.appearance.last.as_ref();
+                    return last.filter(|(of, _)| of == w).and_then(|(_, d)| d.clone());
+                };
+                #[allow(clippy::cast_possible_truncation)] // a size
+                let scale = SqlProps(&doc)
+                    .float(rules::id::DEFAULT_SCALE)
+                    .map_or(1.0, |s| s as f32);
+                Some(Drawn {
+                    setup: DataId(setup),
+                    objdesc: is.objdesc,
+                    scale,
+                })
             }
-        });
+        };
+        self.appearance.last = Some((w.clone(), drawn.clone()));
         // A look still waiting on a wielded piece's rows is worked out again until it has them.
         if unknown == 0 {
             self.appearance.memo = Some((key, drawn.clone()));
@@ -639,18 +717,20 @@ impl EditorApp {
     }
 
     /// `doc`'s setup dressed in clothing table `table` (none for `None`), in its own color scheme
-    /// and shade, as an object of no other look: what a clothing look's picture shows.
+    /// and shade, as an object of no other look: what a clothing look's picture shows. `None` until
+    /// the server's tools have said how it is colored.
     fn dressed_in(&mut self, doc: &SqlDoc, table: Option<u32>) -> Option<(DataId, ObjDesc)> {
         let mut l = look::look_of(doc);
         let setup = l.setup?;
         l.weenie_type = 0;
         l.clothing_base = table;
         l.own = rules::OwnChanges::default();
-        let wire = rules::object_description(&l, &[], self.look_files());
-        Some((
-            DataId(setup),
-            dereth_client_runtime::movement::to_anim_objdesc(&wire),
-        ))
+        let q = Question {
+            look: l,
+            wields: Vec::new(),
+        };
+        let is = self.described(&format!("picture {:08X}", table.unwrap_or(0)), &q)?;
+        Some((DataId(setup), is.objdesc))
     }
 
     /// A picker's button: what it shows drawn by `face` beside `picture`, and the popout it opens
@@ -787,6 +867,7 @@ impl EditorApp {
         let w2 = w.clone();
         let mut chosen: Option<Option<u32>> = None;
         let worn = self.worn_names(doc);
+        let creature = look::look_of(doc).is_creature();
         ui.vertical(|ui| {
             self.look_button(
                 ui,
@@ -811,6 +892,14 @@ impl EditorApp {
                     )
                     .wrap(),
                 );
+            }
+            // Without the server's tools nothing says what it wears.
+            if let Some(why) = self.dresser.missing().filter(|_| creature) {
+                let why = match why {
+                    Missing::NotThere => "appearance.no_server",
+                    Missing::Stopped => "appearance.server_stopped",
+                };
+                ui.add(egui::Label::new(egui::RichText::new(t.get(why)).weak()).wrap());
             }
         });
         if let Some(c) = chosen {
@@ -844,11 +933,27 @@ impl EditorApp {
             );
             Some(d)
         });
-        rules::dress(&wields)
+        let q = Question {
+            look: look::look_of(doc),
+            wields,
+        };
+        // Whose they are: a weenie is known here by what it says.
+        let whose = format!("{:?}", (q.look.setup, SqlProps(doc).string(1)));
+        let Some(is) = self.described("wears", &q) else {
+            let last = self.appearance.wears.as_ref();
+            return last
+                .filter(|(of, _)| *of == whose)
+                .map(|(_, names)| names.clone())
+                .unwrap_or_default();
+        };
+        let worn: Vec<String> = is
+            .answer
             .iter()
-            .filter_map(|w| wields.iter().position(|x| *x == w.piece))
-            .filter_map(|i| names.get(i).cloned())
-            .collect()
+            .flat_map(|a| &a.worn)
+            .filter_map(|w| names.get(w.wield).cloned())
+            .collect();
+        self.appearance.wears = Some((whose, worn.clone()));
+        worn
     }
 
     /// The Clothing look picker's popout: its search, and the clothing tables that dress the
@@ -989,7 +1094,7 @@ impl EditorApp {
             .or(props.float(rules::id::SHADE))
             .unwrap_or(0.0);
         let now = props.int(rules::id::PALETTE_TEMPLATE);
-        let worn = rules::scheme_of(&table, table_id, now, self.look_files()).map(|(k, _)| k);
+        let worn = self.scheme_shown("scheme", table_id, now);
         let schema = self.schema.clone();
         let name_of = |k: u32| {
             schema
@@ -1200,8 +1305,8 @@ impl EditorApp {
         let (keys, worn, own_key) = match &table {
             Some((id, tb)) => (
                 tb.palette_templates.keys().copied().collect::<Vec<_>>(),
-                rules::scheme_of(tb, *id, asked, self.look_files()).map(|(k, _)| k),
-                rules::scheme_of(tb, *id, own, self.look_files()).map(|(k, _)| k),
+                self.scheme_shown(&format!("row {key}"), *id, asked),
+                self.scheme_shown(&format!("row {key} own"), *id, own),
             ),
             None => {
                 let positive =

@@ -3176,13 +3176,16 @@ dependencies = [
 name = "empyrean-import"
 version = "0.7.0"
 dependencies = [
+ "base64 0.23.1",
  "dereth-assets",
  "dereth-dat",
  "dereth-datfetch",
  "dereth-pack",
  "dereth-physics",
  "dereth-primitives",
+ "dereth-protocol",
  "dereth-restore",
+ "dereth-rules",
  "dereth-world-release",
  "empyrean-common",
  "empyrean-content",
@@ -3373,6 +3376,8 @@ dependencies = [
  "dereth-dat",
  "dereth-pack",
  "dereth-primitives",
+ "dereth-protocol",
+ "dereth-rules",
  "empyrean-common",
  "empyrean-content",
  "empyrean-entity",
@@ -4386,6 +4391,7 @@ dependencies = [
 name = "lyceum-foundry"
 version = "0.3.10"
 dependencies = [
+ "base64 0.23.1",
  "dereth-ac2-convert",
  "dereth-animation",
  "dereth-assets",

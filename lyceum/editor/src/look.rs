@@ -1,10 +1,10 @@
 //! A weenie's look, read from its SQL and the data files: what the weenie editor's preview draws
 //! and what its clothing, color and shade pickers offer.
 //!
-//! The look is worked out as a server works it out ([`dereth_rules::appearance`]): the weenie's
-//! setup, its clothing look in its color scheme at its shade, and for a creature, the clothing its
-//! create list always wields. The description that gives is the one the client draws, so the
-//! preview applies it exactly as the client applies a server's.
+//! The look is what the server's own tools make ([`lyceum_foundry::dresser`]) of what is read here:
+//! the weenie's setup, its clothing look with its color scheme and shade, and for a creature, the
+//! clothing its create list always wields. The description they give is the one the client draws,
+//! so the preview applies it exactly as the client applies a server's.
 
 use std::collections::BTreeMap;
 
@@ -255,6 +255,8 @@ impl ClothingIndex {
 #[cfg(test)]
 mod tests {
     //! Behaviour: none (tooling: the weenie editor's look)
+    use dereth_rules::appearance::Row;
+
     use super::*;
 
     const ROBED: &str = "INSERT INTO `weenie` (`class_Id`, `class_Name`, `type`, `last_Modified`)
@@ -317,14 +319,17 @@ VALUES ({class}, 3, 2) /* PaletteTemplate */;"
         assert_eq!(asked, ["127", "132", "{{wcid:holtburg:hat}}"]);
         assert_eq!(unknown, 1);
         assert_eq!(wields.len(), 2);
+        let rows: Vec<_> = wields.iter().map(|w| (w.palette_template, w.row)).collect();
+        let row = |palette, shade, treasure| {
+            Some(Row {
+                palette,
+                shade,
+                treasure,
+            })
+        };
         assert_eq!(
-            (wields[0].palette_template, wields[0].shade),
-            (Some(7), Some(f64::from(0.33f32)))
-        );
-        // The treasure row's shade is its chance, so the shoes keep their own.
-        assert_eq!(
-            (wields[1].palette_template, wields[1].shade),
-            (Some(2), None)
+            rows,
+            [(Some(2), row(7, 0.33, false)), (Some(2), row(0, 0.0, true))]
         );
     }
 }

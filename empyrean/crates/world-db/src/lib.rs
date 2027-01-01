@@ -6,7 +6,8 @@
 //! **Depends on** the content crate (`empyrean-content`) for the world's models and the pack, the
 //! shared pack format (`dereth-pack`) for reading rows and folding layers, the data-file container
 //! (`dereth-dat`) for the records a layer's data files hold, the asset decoders (`dereth-assets`)
-//! and shared shapes (`dereth-primitives`) for the rooms and environments in them, the
+//! and shared shapes (`dereth-primitives`) for the rooms and environments in them, what a look is
+//! made from (`dereth-rules`) and the description it gives (`dereth-protocol`), the
 //! entity crate (`empyrean-entity`) for ACE's names of property types, attributes, skills, body
 //! parts, positions and emotes, `empyrean-common` for times and eras, the server's world
 //! (`empyrean-world`) for ACE's loot tables and rolls that `loot-rows` writes out, `toml` to read
@@ -54,6 +55,7 @@ pub mod files;
 pub mod kinds;
 pub mod layers;
 pub mod library;
+pub mod looks;
 pub mod loot;
 pub mod meaning;
 pub mod month;

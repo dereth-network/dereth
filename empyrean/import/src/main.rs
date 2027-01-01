@@ -6,6 +6,7 @@
 //! `restore` on a month's restore writer (`dereth-restore`), for `world` restores on the archive's
 //! list of captures (`dereth-datfetch`), the
 //! spell table's records (`dereth-assets`) and the Launch spell fixes (`empyrean-dat`), for
+//! `looks` on what a weenie's look is made from (`dereth-rules`), for
 //! `spawns` on the entity enums (`empyrean-entity`), for `schema` on the treasure enums a
 //! world's own loot pools name (`empyrean-tables`), for `world` on a world's rows
 //! (`empyrean-world-db`), the fold's findings it reports (`dereth-pack`) and, for `world cutover`,
@@ -32,6 +33,7 @@
 //! empyrean-import dat-overlay --base <dir> --world <dir> --out <dir> --world-key <name> [--era <era>]
 //! empyrean-import spawns [--world <world>] [--sql <dump.sql>] [--out <spawns.tsv>]
 //! empyrean-import schema [--out <schema.json>]
+//! empyrean-import looks
 //! empyrean-import ac1999 --revision <sha> [--source <repository|bundle>] [--target launch|classic-1999-10-09|source]
 //!             --allow-incomplete --out <new-directory>
 //! empyrean-import ac1999 package --bundle <bundle> --out <new-directory>
@@ -107,6 +109,9 @@
 //! `schema` writes the names of the world's content (every property and the enums a weenie's
 //! form shows), which the world editor reads: see [`schema`].
 //!
+//! `looks` answers what a server makes of a weenie's look, a question a line, for the world builder
+//! that draws it: see [`looks`].
+//!
 //! `gdle` writes content for GDLE: the weenies, landblock spawns and quests SQL content reaches,
 //! as Lifestoned and GDLE JSON, and the quests it adds or changes as GDLE's `quests.json`, merged
 //! into a server's own when one is named, less the quests it takes away: see [`gdle`].
@@ -124,6 +129,7 @@ mod dat_overlay;
 mod fetch;
 mod fetch_repo;
 mod gdle;
+mod looks;
 mod restore;
 mod restore_check;
 mod schema;
@@ -171,6 +177,7 @@ fn usage() -> ExitCode {
          \x20      empyrean-import spawns [--world patches|16py] [--sql <dump.sql>] [--out <spawns.tsv>]\n\
          \x20                  (the setups the world's spawns are drawn with, how many and where, for the art survey)\n\
          \x20      empyrean-import schema [--out <schema.json>]\n\
+         \x20      empyrean-import looks\n\
          \x20                  (the names of the world's content, for the world editor's forms)\n\
          \x20      empyrean-import gdle --sql <dump.sql> --patches <dir|file>... [--quests <quests.json>] [--now <YYYY-MM-DD HH:MM:SS>] --out <dir>\n\
          \x20                  (the weenies, landblock spawns and quests the patches reach, as GDLE's JSON,\n\
@@ -264,6 +271,15 @@ fn main() -> ExitCode {
     }
     if argv.first().is_some_and(|a| a == "schema") {
         return run_schema(&argv[1..]);
+    }
+    if argv.first().is_some_and(|a| a == "looks") {
+        return match looks::run(&argv[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("empyrean-import {e}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if argv.first().is_some_and(|a| a == "world") {
         return world::run(&argv[1..]);

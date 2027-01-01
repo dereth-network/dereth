@@ -556,6 +556,8 @@ choose_scheme = "Choose its colors"
 schemes_at_shade = "Colors at its shade"
 shade = "Darker to the left, lighter to the right."
 wears = "Also wears what it wields: {pieces}."
+no_server = "Drawn without its clothes: Lyceum did not find Empyrean's tools."
+server_stopped = "Drawn without its clothes: Empyrean's tools stopped. Start Lyceum again."
 
 [kinds]
 creature = "Creature"

@@ -59,7 +59,7 @@ dereth-progression.workspace = true
 # The weenie editor's preview: a weenie's look as a server describes it, and the description the
 # client applies to its parts.
 dereth-animation.workspace = true
-dereth-rules = { workspace = true, features = ["proto"] }
+dereth-rules.workspace = true
 dereth-ui-screens.workspace = true
 dereth-world-render.workspace = true
 png.workspace = true

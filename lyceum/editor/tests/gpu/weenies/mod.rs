@@ -2,7 +2,7 @@
 //! fields, deleting one, its model and icon pickers, the Quests tab of the quests weenies ask after
 //! and stamp, and the Loot tab of the loot tables they drop, wield and make.
 
-mod appearance;
+pub(crate) mod appearance;
 mod appears;
 mod delete;
 mod fields;

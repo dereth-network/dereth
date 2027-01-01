@@ -23,6 +23,9 @@ dereth-primitives.workspace = true
 # `ac1999 dat-overlay`: the spell table's records as the fixes read them, and the fixes themselves.
 dereth-assets.workspace = true
 empyrean-dat.workspace = true
+# `looks`: what a look is made from, and the records a world builder sends for it.
+base64.workspace = true
+dereth-rules.workspace = true
 dereth-pack.workspace = true
 # `world host`: a month's base pair and captures, got from the archive when they aren't here.
 dereth-datfetch = { workspace = true, features = ["files"] }
@@ -56,6 +59,8 @@ dereth-datfetch = { workspace = true, features = ["files", "testing"] }
 # `world check --land`'s tests: the retail dats, with `real-content`.
 dereth-dat = { workspace = true, features = ["test-support"] }
 # The row schema's items, made as the shared pack format makes them.
+# `looks`: what the retail server sent, as the client reads it.
+dereth-protocol.workspace = true
 
 [build-dependencies]
 sha2.workspace = true

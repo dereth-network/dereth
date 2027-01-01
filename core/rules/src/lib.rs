@@ -12,14 +12,13 @@
 //!
 //! It holds the XP curves and attribute raise costs, the skill formula, burden and load, vendor
 //! prices, the fellowship split, the systems each request needs ([`gates`]), enchantment stacking ([`enchant`]), the name filter ([`taboo`]),
-//! chess, the slot tables, the character-creation credits, and a weenie's look as a server
-//! describes it ([`appearance`]).
+//! chess, the slot tables, the character-creation credits, and what a weenie's look is
+//! made from ([`appearance`]).
 
 #![doc(html_no_source)]
 
 pub mod advancement;
 pub mod allegiance;
-#[cfg(feature = "proto")]
 pub mod appearance;
 pub mod attributes;
 pub mod burden;

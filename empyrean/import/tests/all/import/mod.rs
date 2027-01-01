@@ -4,6 +4,8 @@ mod gdle_export;
 pub(crate) mod gdle_import;
 pub(crate) mod gdle_loaders;
 pub(crate) mod import_json;
+#[cfg(feature = "real-content")]
+mod looks;
 mod overlay_publish;
 pub(crate) mod pack_backups;
 mod pack_era;

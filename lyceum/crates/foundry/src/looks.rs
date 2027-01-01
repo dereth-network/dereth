@@ -8,9 +8,10 @@
 //! What a record can't hold, each part's texture swaps and palette, is kept beside it for the
 //! view to draw the parts with ([`Session::worn_by_models`]).
 //!
-//! A look is worked out as a server works it out ([`dereth_rules::appearance`]), from what the
-//! SQL says of the weenie ([`LookFacts`]) and of what its create list always wields. Stand-ins
-//! are the editor's own: they are written to its scratch overlay alone, never by a build.
+//! A look is what the server's own tools make ([`crate::dresser`]) of what the SQL says of the
+//! weenie ([`LookFacts`]) and of what its create list always wields. Until they have answered, a
+//! spawn is drawn as it was, or plain ([`plain`]), as it is where no tools answer. Stand-ins are
+//! the editor's own: they are written to its scratch overlay alone, never by a build.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -27,10 +28,14 @@ use dereth_assets::{Animation, Decode, Setup};
 use dereth_dat::{DbType, ModernDat, RetailDatStore};
 use dereth_primitives::shape::Sphere;
 use dereth_primitives::{DataId, Vec3};
-use dereth_rules::appearance::{self, id, Look, LookFiles, OwnChanges, Properties, Wield};
+use dereth_rules::appearance::{id, Look, LookFiles, OwnChanges, Properties, Wield};
+use dereth_scene::preview::{
+    add_anim_part_change, add_subpalette, add_texture_map_change, build_obj_desc,
+};
 use dereth_world_data::anim_assets::DatAnimAssets;
 
 use crate::compile::{Records, Staged, NEW_RECORD_VERSION};
+use crate::dresser::{self, Dresser, Question, Reply};
 use crate::edit::{token_symbol, Session, Weenie};
 use crate::sql_ids::{self, Row, WeenieFacts};
 
@@ -349,7 +354,7 @@ type Table = Option<(Arc<ClothingTable>, Option<u32>)>;
 /// The data files a look is read from: `store`'s clothing tables, palette sets, setups and
 /// character creation table, each read once.
 pub struct DatFiles {
-    store: Arc<RetailDatStore>,
+    records: dresser::Records,
     tables: RefCell<HashMap<u32, Table>>,
     sets: RefCell<HashMap<u32, Vec<u32>>>,
     setups: RefCell<HashMap<u32, Vec<u32>>>,
@@ -365,18 +370,17 @@ impl std::fmt::Debug for DatFiles {
     }
 }
 
-/// Record `id` of `store`, decoded in its files' layout.
-fn read<T: Decode>(store: &RetailDatStore, kind: DbType, id: u32) -> Option<(T, Vec<u8>)> {
-    let bytes = store.read_typed(kind, DataId(id)).ok()?;
-    let v = T::decode_payload_in(store.era_of(DataId(id)), DataId(id), &bytes).ok()?;
-    Some((v, bytes))
-}
-
 impl DatFiles {
     #[must_use]
     pub fn new(store: Arc<RetailDatStore>) -> Self {
+        Self::of(dresser::Records::new(store))
+    }
+
+    /// The files whose records are `records`.
+    #[must_use]
+    pub fn of(records: dresser::Records) -> Self {
         Self {
-            store,
+            records,
             tables: RefCell::default(),
             sets: RefCell::default(),
             setups: RefCell::default(),
@@ -388,18 +392,34 @@ impl DatFiles {
     /// The files read.
     #[must_use]
     pub fn store(&self) -> &Arc<RetailDatStore> {
-        &self.store
+        self.records.store()
+    }
+
+    /// The same records, as a look is asked with them.
+    #[must_use]
+    pub fn records(&self) -> &dresser::Records {
+        &self.records
+    }
+
+    /// Record `id`, decoded in its files' layout, and its bytes.
+    fn read<T: Decode>(&self, kind: DbType, id: u32) -> Option<(T, Vec<u8>)> {
+        let bytes = self.records.read(kind, id)?;
+        let era = self.store().era_of(DataId(id));
+        let v = T::decode_payload_in(era, DataId(id), &bytes).ok()?;
+        Some((v, bytes))
     }
 
     fn table(&self, id: u32) -> Table {
         if let Some(t) = self.tables.borrow().get(&id) {
             return t.clone();
         }
-        let t = read::<ClothingTable>(&self.store, DbType::Clothing, id).map(|(t, bytes)| {
-            let first =
-                ClothingTable::palette_template_order(&bytes).and_then(|o| o.first().copied());
-            (Arc::new(t), first)
-        });
+        let t = self
+            .read::<ClothingTable>(DbType::Clothing, id)
+            .map(|(t, bytes)| {
+                let first =
+                    ClothingTable::palette_template_order(&bytes).and_then(|o| o.first().copied());
+                (Arc::new(t), first)
+            });
         self.tables.borrow_mut().insert(id, t.clone());
         t
     }
@@ -410,7 +430,8 @@ impl DatFiles {
         if let Some(p) = self.palettes.borrow().get(&id) {
             return p.clone();
         }
-        let p = read::<dereth_assets::material::Palette>(&self.store, DbType::Palette, id)
+        let p = self
+            .read::<dereth_assets::material::Palette>(DbType::Palette, id)
             .map(|(p, _)| Arc::new(p.colors_argb));
         self.palettes.borrow_mut().insert(id, p.clone());
         p
@@ -430,10 +451,10 @@ impl LookFiles for DatFiles {
         if let Some(s) = self.sets.borrow().get(&id) {
             return s.clone();
         }
-        let s: Vec<u32> =
-            read::<dereth_assets::material::PaletteSet>(&self.store, DbType::PalSet, id)
-                .map(|(s, _)| s.palette_ids.iter().map(|p| p.0).collect())
-                .unwrap_or_default();
+        let s: Vec<u32> = self
+            .read::<dereth_assets::material::PaletteSet>(DbType::PalSet, id)
+            .map(|(s, _)| s.palette_ids.iter().map(|p| p.0).collect())
+            .unwrap_or_default();
         self.sets.borrow_mut().insert(id, s.clone());
         s
     }
@@ -442,7 +463,8 @@ impl LookFiles for DatFiles {
         if let Some(s) = self.setups.borrow().get(&id) {
             return s.clone();
         }
-        let s: Vec<u32> = read::<Setup>(&self.store, DbType::Setup, id)
+        let s: Vec<u32> = self
+            .read::<Setup>(DbType::Setup, id)
             .map(|(s, _)| s.parts.iter().map(|p| p.0).collect())
             .unwrap_or_default();
         self.setups.borrow_mut().insert(id, s.clone());
@@ -452,7 +474,8 @@ impl LookFiles for DatFiles {
     fn char_gen(&self) -> Option<&CharGen> {
         self.char_gen
             .get_or_init(|| {
-                read::<CharGen>(&self.store, DbType::CharGen, 0x0E00_0002).map(|(c, _)| c)
+                self.read::<CharGen>(DbType::CharGen, 0x0E00_0002)
+                    .map(|(c, _)| c)
             })
             .as_ref()
     }
@@ -504,6 +527,8 @@ struct Known {
     /// The setup's record, where a pack made it.
     made: Option<Arc<[u8]>>,
     drawn: DataId,
+    /// Whether the server's tools have yet to say what it looks like: `drawn` is what it was.
+    waits: bool,
 }
 
 /// The stand-ins made so far. An id is never given to another record while the session lasts: the
@@ -522,6 +547,10 @@ struct StandIns {
 #[derive(Debug, Default)]
 pub(crate) struct Drawing {
     files: Option<Files>,
+    /// What says what each wears.
+    dresser: Arc<Dresser>,
+    /// Whether any look drawn since it was last asked still waits.
+    waits: bool,
     round: u64,
     known: HashMap<Weenie, Known>,
     stand_ins: StandIns,
@@ -535,51 +564,100 @@ impl Drawing {
     }
 }
 
-/// `setup`'s parts dressed as the client dresses them in the description a server sends for look
-/// `l`, wielding `wields`: each part's model, and what it wears. `None` where the description
-/// changes nothing, or the setup's parts will not load.
+/// The description of palette `palette` with the palette ranges `(palette, offset, length)`, the
+/// texture changes `(part, old, new)` and the part changes `(part, model)`, as the client has it
+/// once it has read them: each is added to those before it, and takes the place of one it
+/// replaces.
+pub(crate) fn description(
+    palette: u32,
+    ranges: impl Iterator<Item = (u32, u32, u32)>,
+    textures: impl Iterator<Item = (u8, u32, u32)>,
+    parts: impl Iterator<Item = (u8, u32)>,
+) -> ObjDesc {
+    let mut od = ObjDesc {
+        palette_id: DataId(palette),
+        ..ObjDesc::default()
+    };
+    for (palette, offset, length) in ranges {
+        add_subpalette(
+            &mut od,
+            PaletteRange {
+                palette_set: DataId(palette),
+                offset,
+                // Sent in a byte, the whole palette's length is 0.
+                length: if length == 0 { 256 } else { length },
+            },
+        );
+    }
+    for (part, old, new) in textures {
+        add_texture_map_change(
+            &mut od,
+            TextureMapChange {
+                part_index: u32::from(part),
+                old_texture: DataId(old),
+                new_texture: DataId(new),
+            },
+        );
+    }
+    for (part, model) in parts {
+        add_anim_part_change(
+            &mut od,
+            AnimPartChange {
+                part_index: u32::from(part),
+                part_id: DataId(model),
+            },
+        );
+    }
+    od
+}
+
+/// Look `l` in the parts of its own, for where no server says what it wears: a creature in its
+/// setup's parts and its own changes, and anything else in its clothing look, as the client dresses
+/// a body in a clothing table.
+#[must_use]
+pub fn plain(l: &Look, files: &dyn LookFiles) -> ObjDesc {
+    let ranges = l.own.palettes.iter();
+    let mut od = description(
+        l.palette_base.unwrap_or(0),
+        ranges.map(|(p, offset, length)| (*p, u32::from(*offset), u32::from(*length))),
+        l.own.textures.iter().copied(),
+        l.own.parts.iter().copied(),
+    );
+    let clothing = l.clothing_base.filter(|_| !l.is_creature());
+    if let (Some(table), Some(setup)) = (clothing.and_then(|t| files.clothing(t)), l.setup) {
+        let scheme = l.palette_template.and_then(|t| u32::try_from(t).ok());
+        build_obj_desc(
+            &table,
+            DataId(setup),
+            scheme.unwrap_or(0),
+            l.shade.unwrap_or(0.0),
+            &mut |set| {
+                files
+                    .palette_set(set.raw())
+                    .into_iter()
+                    .map(DataId)
+                    .collect()
+            },
+            &mut od,
+        );
+    }
+    od
+}
+
+/// `setup`'s parts dressed as the client dresses them in the description `d`: each part's model,
+/// and what it wears. `None` where the description changes nothing, or the setup's parts will not
+/// load.
 fn dressed(
     files: &Files,
     setup: DataId,
-    l: &Look,
-    wields: &[Wield],
+    d: &ObjDesc,
 ) -> Option<Vec<(DataId, Option<SurfaceOverrides>)>> {
-    let sent = appearance::object_description(l, &appearance::dress(wields), &files.look);
-    let d = ObjDesc {
-        part_changes: sent
-            .anim_part_changes
-            .iter()
-            .map(|c| AnimPartChange {
-                part_index: u32::from(c.part_index),
-                part_id: DataId(c.part_id),
-            })
-            .collect(),
-        texture_changes: sent
-            .texture_changes
-            .iter()
-            .map(|c| TextureMapChange {
-                part_index: u32::from(c.part_index),
-                old_texture: DataId(c.old_tex_id),
-                new_texture: DataId(c.new_tex_id),
-            })
-            .collect(),
-        palette_id: DataId(sent.palette_id),
-        subpalettes: sent
-            .subpalettes
-            .iter()
-            .map(|r| PaletteRange {
-                palette_set: DataId(r.sub_id),
-                offset: u32::from(r.offset),
-                length: u32::from(r.num_colors),
-            })
-            .collect(),
-    };
     if d.part_changes.is_empty() && d.texture_changes.is_empty() && d.subpalettes.is_empty() {
         return None;
     }
     let record = files.parts.setup(setup)?;
     let mut array = PartArray::create_setup(record, true, &mut Sequence::new(), &files.parts)?;
-    array.do_obj_desc_changes_from_default_with(&d, &files.parts);
+    array.do_obj_desc_changes_from_default_with(d, &files.parts);
     Some(
         array
             .parts
@@ -728,15 +806,31 @@ impl StandIns {
 }
 
 impl Session {
-    /// Read the spawns' looks from `store`: the world's files with its imports. Without it a
-    /// spawn is drawn at its size, in its setup's own colors.
-    pub fn draw_from(&mut self, store: Arc<RetailDatStore>) {
+    /// Read the spawns' looks from `store`: the world's files with its imports, and have `dresser`
+    /// say what each wears. Without it a spawn is drawn at its size, in its setup's own colors.
+    pub fn draw_from(&mut self, store: Arc<RetailDatStore>, dresser: Arc<Dresser>) {
         let d = self.drawing.get_mut();
+        d.dresser = dresser;
         d.files = Some(Files {
             look: DatFiles::new(Arc::clone(&store)),
             parts: DatAnimAssets::new(store),
         });
         d.known.clear();
+    }
+
+    /// Whether every look the spawns waited for has come since this was last asked: some may be
+    /// drawn as something else now.
+    pub fn looks_came(&mut self) -> bool {
+        let d = self.drawing.get_mut();
+        let came = d.waits && d.dresser.idle();
+        d.waits &= !came;
+        came
+    }
+
+    /// Waits for the looks of every spawn there is, but no longer than `most`.
+    pub fn settle_looks(&mut self, most: std::time::Duration) {
+        drop(self.spawns());
+        self.drawing.get_mut().dresser.settle(most);
     }
 
     /// What weenie `w` is drawn as: its setup, or the stand-in for it at its size and in its
@@ -750,7 +844,7 @@ impl Session {
         let setup = DataId(facts.setup?);
         let mut d = self.drawing.borrow_mut();
         let round = d.round;
-        if let Some(k) = d.known.get(w).filter(|k| k.round == round) {
+        if let Some(k) = d.known.get(w).filter(|k| k.round == round && !k.waits) {
             return Some(k.drawn);
         }
         let item = |class: &str| match sql_ids::number(class) {
@@ -771,17 +865,44 @@ impl Session {
             .and_then(|r| r.get(&setup.raw()))
             .map(|s| Arc::clone(&s.bytes));
         if let Some(k) = d.known.get_mut(w) {
-            if k.from == from && k.wielded == wielded && k.made == made {
+            if k.from == from && k.wielded == wielded && k.made == made && !k.waits {
                 k.round = round;
                 return Some(k.drawn);
             }
         }
         let Drawing {
-            files, stand_ins, ..
+            files,
+            stand_ins,
+            dresser,
+            known,
+            ..
         } = &mut *d;
-        let drawn = self
-            .worked_out(facts, setup, &item, files.as_ref(), stand_ins)
-            .unwrap_or(setup);
+        let is = files.as_ref().map(|files| {
+            let look = look(facts);
+            let wields = if look.is_creature() {
+                wields(facts, &mut |c| item(c))
+            } else {
+                Vec::new()
+            };
+            let q = Question { look, wields };
+            match dresser.ask(&format!("spawn {w:?}"), &q, files.look.records()) {
+                Reply::Here(a) => (a.description.clone(), false),
+                Reply::NoServer => (plain(&q.look, &files.look), false),
+                Reply::Waiting => (plain(&q.look, &files.look), true),
+            }
+        });
+        let waits = is.as_ref().is_some_and(|(_, waits)| *waits);
+        // What it was stays until what it is now has come.
+        let was = known
+            .get(w)
+            .filter(|k| waits && k.from.setup == facts.setup && k.made == made)
+            .map(|k| k.drawn);
+        let drawn = was.unwrap_or_else(|| {
+            let is = files.as_ref().zip(is.as_ref().map(|(od, _)| od));
+            self.worked_out(facts, setup, is, stand_ins)
+                .unwrap_or(setup)
+        });
+        d.waits |= waits;
         d.known.insert(
             w.clone(),
             Known {
@@ -790,33 +911,26 @@ impl Session {
                 wielded,
                 made,
                 drawn,
+                waits,
             },
         );
         Some(drawn)
     }
 
-    /// The stand-in the weenie `f` is of is drawn as; `None` where its setup serves as it is.
-    fn worked_out<'a>(
-        &'a self,
+    /// The stand-in the weenie `f` is of is drawn as, dressed in the description `is` of its look;
+    /// `None` where its setup serves as it is.
+    fn worked_out(
+        &self,
         f: &WeenieFacts,
         setup: DataId,
-        item: &dyn Fn(&str) -> Option<&'a WeenieFacts>,
-        files: Option<&Files>,
+        is: Option<(&Files, &ObjDesc)>,
         stand_ins: &mut StandIns,
     ) -> Option<DataId> {
         if setup.raw() >> 24 != 0x02 {
             return None;
         }
         let by = size(f);
-        let l = look(f);
-        let parts = files.and_then(|files| {
-            let wields = if l.is_creature() {
-                wields(f, &mut |c| item(c))
-            } else {
-                Vec::new()
-            };
-            dressed(files, setup, &l, &wields)
-        });
+        let parts = is.and_then(|(files, od)| dressed(files, setup, od));
         if by == 1.0 && parts.is_none() {
             return None;
         }

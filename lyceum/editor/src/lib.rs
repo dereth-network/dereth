@@ -12,7 +12,7 @@
 //! the device input's events (`dereth-input`), ids, frames and textures (`dereth-primitives`),
 //! the client's physics the flying camera collides through (`dereth-physics`) and the ground's
 //! mesh its scenery stands on (`dereth-terrain`), a playtest character's build and checks
-//! (`dereth-progression`), a weenie's look as a server describes it (`dereth-rules`) and as the
+//! (`dereth-progression`), what a weenie's look is made from (`dereth-rules`) and as the
 //! client applies it to the parts (`dereth-animation`),
 //! its panels (`egui`, docked with `egui_dock`, with `egui_extras`' tables), and for the model
 //! browser's pictures the files a model is read from (`dereth-dat`), its parts

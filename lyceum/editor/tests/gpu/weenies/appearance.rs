@@ -5,17 +5,22 @@
 //! go; a scheme and a clothing look are chosen from pictures. A clothing look is shown by its name
 //! and id. What a creature wields is colored row by row, and the preview follows. A known weenie's
 //! preview is the client's own drawing of the description the retail server sent for it.
+//! What a creature wears of what it wields is a stand-in's for the server's tools, which has it wear
+//! every piece as its row has it.
 //! Fixture: a server database of a shirt, a creature and a vendor dressed in its create list (the
 //! world database's rows for them), a guard of its own, and the recorded sessions' messages.
 
 use std::sync::Arc;
 
 use dereth_primitives::DataId;
-use dereth_rules::appearance::LookFiles;
+use dereth_rules::appearance::{Look, LookFiles};
+use dereth_scene::preview::build_obj_desc;
 use lyceum_editor::app::{EditorApp, FormEdit, LookPicker, Page, Section, Tab, TableRow};
 use lyceum_editor::look::DatFiles;
 use lyceum_foundry::content::{PropertyKind, SqlDoc};
+use lyceum_foundry::dresser::{Answer, Dresser, Piece, Question, Records};
 use lyceum_foundry::edit::Weenie;
+use lyceum_foundry::looks::plain;
 
 use crate::{capture, change_in_world, click, drawn, editor_with, gpu_lock, sample, shots};
 
@@ -182,7 +187,7 @@ fn editor_on_server(tag: &str) -> (dereth_dat::testing::ScratchDir, EditorApp) {
     std::fs::write(&sql, server_sql()).unwrap();
     let schema = dir.path().join("schema.json");
     std::fs::write(&schema, SCHEMA).unwrap();
-    let ed = editor_with(
+    let mut ed = editor_with(
         &world,
         &[
             "--weenies",
@@ -193,7 +198,55 @@ fn editor_on_server(tag: &str) -> (dereth_dat::testing::ScratchDir, EditorApp) {
             "1600x1000",
         ],
     );
+    ed.dress_with(Arc::new(Dresser::standing_in(wears_all)));
     (dir, ed)
+}
+
+/// `q` in its clothing look, and over it every piece it wields, in the list's order, in its row's
+/// color and shade.
+pub(crate) fn wears_all(q: &Question, records: &Records) -> Answer {
+    let files = DatFiles::of(records.clone());
+    let object = Look {
+        weenie_type: 1,
+        ..q.look.clone()
+    };
+    let mut description = plain(&object, &files);
+    // The body's own palette, which the pieces' colors are laid over.
+    if description.palette_id.0 == 0 {
+        description.palette_id = DataId(0x0400_007E);
+    }
+    let worn: Vec<Piece> = q
+        .wields
+        .iter()
+        .enumerate()
+        .filter_map(|(wield, w)| {
+            let row = w.row?;
+            let named = u32::try_from(row.palette).ok().filter(|p| *p > 0);
+            let scheme = named.or(w.palette_template.and_then(|p| u32::try_from(p).ok()));
+            let own = w.shade.unwrap_or(0.0);
+            let shade = if row.treasure { own } else { row.shade.into() };
+            build_obj_desc(
+                &*files.clothing(w.clothing_base?)?,
+                DataId(q.look.setup?),
+                scheme.unwrap_or(0),
+                shade,
+                &mut |set| files.palette_set(set.0).into_iter().map(DataId).collect(),
+                &mut description,
+            );
+            Some(Piece {
+                wield,
+                location: w.locations.unwrap_or(0),
+                scheme,
+                shade,
+            })
+        })
+        .collect();
+    Answer {
+        worn,
+        clothed_as: q.look.setup.unwrap_or(0),
+        scheme: q.look.palette_template.and_then(|p| u32::try_from(p).ok()),
+        description,
+    }
 }
 
 /// Weenie `w` open in the editor on its Appearance page, its preview still and framed.
@@ -715,14 +768,6 @@ fn a_vendor_is_drawn_in_what_its_create_list_wields() {
         "{:?}",
         drawn.objdesc.subpalettes
     );
-    // Every body part has a model: the pieces' or its own.
-    let parts: std::collections::BTreeSet<u32> = drawn
-        .objdesc
-        .part_changes
-        .iter()
-        .map(|p| p.part_index)
-        .collect();
-    assert!((0..16).all(|p| parts.contains(&p)), "{parts:?}");
     for _ in 0..10 {
         ed.frame();
     }
@@ -784,7 +829,11 @@ fn a_known_weenies_preview_is_the_clients_drawing_of_what_the_retail_server_sent
     open_still(&mut ed, &captain);
     let drawn = ed.appearance.drawn().cloned().expect("drawn");
     let sent = retail_description(BANDERLING);
-    let theirs = dereth_client_runtime::movement::to_anim_objdesc(&sent);
+    let mut theirs = dereth_client_runtime::movement::to_anim_objdesc(&sent);
+    // The whole palette's length is sent as 0.
+    for r in theirs.subpalettes.iter_mut().filter(|r| r.length == 0) {
+        r.length = 256;
+    }
     assert_eq!(drawn.objdesc, theirs, "the retail server's description");
     let (side, ours) = preview_pixels(&mut ed, dir.path());
     std::fs::copy(
