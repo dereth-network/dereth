@@ -822,7 +822,10 @@ fn format_stamp(lyceum: &Path, world: &Path) -> Stamp {
         .and_then(|t| t.get("packs")?.as_array().cloned())
         .into_iter()
         .flatten()
-        .filter_map(|p| p.as_str().map(|p| folder.join(p).join("pack.toml")))
+        .filter_map(|p| p.as_str().map(str::to_owned))
+        // A world that is refused for naming one isn't looked up there either.
+        .filter(|p| !dereth_pack::symbol::is_elsewhere(p))
+        .map(|p| folder.join(p).join("pack.toml"))
         .collect();
     [lyceum, world]
         .into_iter()
@@ -3783,6 +3786,16 @@ mod tests {
         assert_eq!(ask, [(a, vec![then, later]), (c, vec![then, then])]);
         // No lyceum command: nothing to ask, and nothing to upgrade with.
         assert_eq!(sort_formats(&worlds, &said, |_| None), (vec![], vec![]));
+    }
+
+    /// Asking for a file on another computer already signs this one in there.
+    #[test]
+    fn a_worlds_pack_on_another_computer_is_not_looked_at() {
+        let dir = tempfile::tempdir().unwrap();
+        let world = dir.path().join("world.toml");
+        std::fs::write(&world, "packs = ['mine', '//server/share', '../shared']\n").unwrap();
+        let looked_at = super::format_stamp(Path::new("lyceum"), &world).len();
+        assert_eq!(looked_at, 4, "the command, the world and two packs");
     }
 
     /// What `lyceum upgrade <world> --check` prints, read: the files that need upgrading.

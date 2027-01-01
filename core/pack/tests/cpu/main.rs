@@ -788,3 +788,38 @@ fn a_path_that_leads_out_of_its_folder_is_told_from_its_text() {
         assert!(!leads_out(own) && !is_inside(own), "{own}");
     }
 }
+
+/// A world may be a stranger's. Folders elsewhere on this computer stay: some worlds have them.
+#[test]
+fn a_world_names_no_folder_on_another_computer() {
+    for row in ["packs = ['F']", "imports = ['F']", "out = 'F'"] {
+        let of = |folder: &str| {
+            format!(
+                "key = \"w\"\ngame = \"toy\"\n{}\n",
+                row.replace('F', folder)
+            )
+        };
+        for folder in [
+            "//server/share",
+            r"\\server\share",
+            r"/\server\share",
+            r"\\?\UNC\s\t",
+        ] {
+            let e = world(&of(folder)).unwrap_err().to_string();
+            assert!(e.contains("is on another computer"), "{row} {folder}: {e}");
+        }
+        for folder in ["../shared", "/home/a/shared", r"C:\shared", "a//b"] {
+            let w = world(&of(folder)).unwrap();
+            let at = Path::new("w").join(folder);
+            let named = w.packs.iter().chain(&w.imports).chain([&w.out]);
+            assert!(named.into_iter().any(|p| *p == at), "{row} {folder}");
+        }
+    }
+    let f = Folder::new("elsewhere");
+    let at = f.write(
+        "world.toml",
+        "key = \"w\"\ngame = \"toy\"\npacks = ['//server/share']\n",
+    );
+    let e = dereth_pack::lineage::Lineage::read_world_file::<Toy>(&DiskStore, &at).unwrap_err();
+    assert!(e.to_string().contains("is on another computer"), "{e}");
+}

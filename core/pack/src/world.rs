@@ -39,7 +39,7 @@ use crate::conflict::{Override, Scope};
 use crate::dialect::{check_game, Dialect};
 use crate::error::{Error, Loc};
 use crate::store::{DiskStore, SourceStore};
-use crate::symbol::{Numbering, SymbolKind};
+use crate::symbol::{is_elsewhere, Numbering, SymbolKind};
 
 /// A world, read.
 pub struct World<D: Dialect> {
@@ -231,6 +231,18 @@ fn settable<D: Dialect>() -> impl Iterator<Item = D::Kind> {
     })
 }
 
+/// That each of `folders`, which the world file at `path` names, is on this computer.
+pub(crate) fn here<'a>(
+    path: &Path,
+    folders: impl IntoIterator<Item = &'a String>,
+) -> Result<(), Error> {
+    let Some(f) = folders.into_iter().find(|f| is_elsewhere(f)) else {
+        return Ok(());
+    };
+    let why = format!("{f} is on another computer: a world names only folders on this one");
+    Err(Error::source(&Loc::new(path, 0), why))
+}
+
 impl<D: Dialect> World<D> {
     /// Read the world file at `path`.
     ///
@@ -336,6 +348,10 @@ impl<D: Dialect> World<D> {
                 Some(at.to_owned())
             }
         };
+        here(
+            path,
+            file.packs.iter().chain(&file.imports).chain(&file.out),
+        )?;
         let dir = path.parent().unwrap_or(Path::new("."));
         Ok(Self {
             path: path.to_path_buf(),

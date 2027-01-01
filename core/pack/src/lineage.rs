@@ -174,7 +174,7 @@ use crate::dialect::{check_game, Dialect};
 use crate::error::{Error, Loc};
 use crate::store::{DiskStore, SourceStore};
 use crate::symbol;
-use crate::world::{overrides as read_overrides, OverrideRow, World};
+use crate::world::{here, overrides as read_overrides, OverrideRow, World};
 
 /// The id the base layer goes by in reports.
 pub const BASE: &str = "base";
@@ -701,6 +701,7 @@ impl Lineage {
         check_game::<D>(file.game.as_deref(), "world")
             .map_err(|why| Error::source(&Loc::new(path, 0), why))?;
         let overrides = read_overrides::<D>(path, &text, &file.overrides)?;
+        here(path, &file.packs)?;
         let dir = path.parent().unwrap_or(Path::new("."));
         let packs = file.packs.iter().map(|p| dir.join(p)).collect();
         Self::read::<D>(store, dir, packs, overrides, &file.lineage)

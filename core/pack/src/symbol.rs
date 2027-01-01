@@ -70,6 +70,15 @@ pub fn is_inside(path: &str) -> bool {
     !path.contains('\\') && !leads_out(path) && path.split('/').all(|p| !p.is_empty() && p != ".")
 }
 
+/// Whether `path` names another computer (`//server/share`) or a device, as Windows reads it. It is
+/// told from the text alone, because looking at such a path already signs this computer in there.
+#[must_use]
+pub fn is_elsewhere(path: &str) -> bool {
+    let mut start = path.chars();
+    let slash = |c: Option<char>| matches!(c, Some('/' | '\\'));
+    slash(start.next()) && slash(start.next())
+}
+
 /// Whether `path` can lead out of the folder it is read from, on any system: one that starts at a
 /// root, a drive or another computer, or goes up. It is told from the text alone, because looking
 /// at a path on another computer already calls there.
