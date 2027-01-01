@@ -87,11 +87,11 @@ fn every_row_on_the_client_options_page_carries_its_retail_caption() {
     let rows: Vec<ElemHandle> = p.option_box.as_ref().expect("option box").items.clone();
     assert_eq!(
         rows.len(),
-        43 + remaster::box_rows(),
+        45 + remaster::box_rows(),
         "24 retail control rows (the chat font's two are the Chat Options page's), this \
          client's 3 rows from another era, its interface, two frame rate limits, players of \
-         other worlds, performance, original map and landscape detail rows, 5 headers and 4 separators, and the remaster's rows where \
-         the build has them"
+         other worlds, performance, original map, landscape detail and two smooth drawing rows, 5 \
+         headers and 4 separators, and the remaster's rows where the build has them"
     );
     let mut captioned = 0;
     let mut blank: Vec<usize> = Vec::new();
@@ -492,10 +492,11 @@ fn register_all_fills_the_registry() {
     );
     assert_eq!(
         dereth_ui_screens::options::store::len(),
-        53 + remaster::preferences(),
+        55 + remaster::preferences(),
         "…over 34 registered variables, this client's three options from another era, its \
          interface choice, its performance panel, its two frame rate limits, Horizon's two \
-         status-bar options, its players of other worlds, its original map, the classic interface's six, the landscape detail texture and the \
+         status-bar options, its players of other worlds, its original map, its two smooth \
+         drawing boxes, the classic interface's six, the landscape detail texture and the \
          renderer the next start comes up on, and the remaster's options where the build has \
          them"
     );

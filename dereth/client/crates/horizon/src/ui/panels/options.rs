@@ -8,8 +8,7 @@
 //!   window's message filter, which the server keeps: the same filter the tab's own menu sets.
 //! * **Client**: the profile's settings: display, graphics, sound, camera and the interface choice,
 //!   with this interface's scale beside the interface choice (Auto, or one of the steps the window
-//!   offers, with a note naming the window a larger one needs) and its smooth animation and smooth
-//!   movement last under the graphics quality; in a build with the experimental
+//!   offers, with a note naming the window a larger one needs); in a build with the experimental
 //!   rendering effects, their boxes last, under a heading of their own with a warning, the
 //!   status of the device they draw on, and a greyed box with its reason where what it needs is
 //!   off. Before them, wherever there are renderers to choose from (not in the browser), the
@@ -61,28 +60,6 @@ const SCALE_CAPTION: &str = "Interface Scale";
 /// The interface scale's first choice: the largest scale the window offers, up to 200%.
 pub const AUTOMATIC_SCALE: &str = "Auto";
 
-/// This interface's own boxes on the Client page, last under the graphics quality, in order: each
-/// one's caption, what it does, for its tooltip, and the setting it writes.
-const SMOOTH_BOXES: [(&str, &str, &str); 2] = [
-    (
-        "Smooth Animation",
-        "Draws every body between its animation's frames, at any frame rate, rather than \
-         stepping from one frame to the next. Only the drawing changes.",
-        "smooth-animation",
-    ),
-    (
-        "Smooth Movement",
-        "Draws characters, creatures and moving objects gliding between the game's thirty \
-         steps a second, at any frame rate, rather than stepping from one to the next; anything \
-         put somewhere, by a portal or a recall, is drawn there at once. Only the drawing \
-         changes.",
-        "smooth-movement",
-    ),
-];
-
-/// The heading the smooth boxes close.
-const SMOOTH_HEADING: &str = "Graphics Quality";
-
 /// A dropdown box's list, open over the window.
 #[derive(Debug, Clone)]
 pub struct OpenMenu {
@@ -115,10 +92,6 @@ pub struct OptionsState {
     pub pad: crate::pad::PadSettings,
     /// Whether the minimap turns with the character.
     pub minimap_rotates: bool,
-    /// Whether bodies are drawn between their animations' keyframes.
-    pub smooth_animation: bool,
-    /// Whether moving bodies are drawn between their physics ticks.
-    pub smooth_movement: bool,
     /// The log window's tab names as they stand.
     pub chat_tabs: crate::options::TabNames,
     /// The log window's opacities as they stand.
@@ -399,7 +372,6 @@ Press Escape to leave it as it is.",
                     }
                     Line::Scale
                     | Line::ScaleNote
-                    | Line::Smooth(_)
                     | Line::Renderer
                     | Line::RendererNotice
                     | Line::Attribution
@@ -539,21 +511,16 @@ Press Escape to leave it as it is.",
                         let control =
                             Rect::new(list.x + list.w * 0.55, y + 3.0 * k, list.w * 0.42, 28.0 * k);
                         self.mark(caption, control);
-                        #[cfg(feature = "fidelity")]
-                        {
-                            self.client_row(p, ctx, row, control, out);
-                            // A remaster box's note, over its caption where the list shows it, is
-                            // the windows' tooltip: drawn after them all, over every row of the page.
-                            let at = Rect::new(list.x + 16.0 * k, y, list.w * 0.5, row_h)
-                                .intersect(&list);
-                            if let Some(note) = row.note.filter(|_| remaster_row(row)) {
-                                if at.is_some_and(|at| ctx.over(&at)) {
-                                    self.tip = Some((caption.to_owned(), vec![note.to_owned()]));
-                                }
+                        self.client_row(p, ctx, row, control, out);
+                        // A box's note, over its caption where the list shows it, is the windows'
+                        // tooltip: drawn after them all, over every row of the page.
+                        let at =
+                            Rect::new(list.x + 16.0 * k, y, list.w * 0.5, row_h).intersect(&list);
+                        if let Some(note) = row.note.filter(|_| explained(row)) {
+                            if at.is_some_and(|at| ctx.over(&at)) {
+                                self.tip = Some((caption.to_owned(), vec![note.to_owned()]));
                             }
                         }
-                        #[cfg(not(feature = "fidelity"))]
-                        self.client_row(p, ctx, row, control, out);
                     }
                     Line::TabHeading(_) | Line::TabName(_) | Line::Opacity(..) => {}
                     Line::Renderer => {
@@ -593,22 +560,6 @@ Press Escape to leave it as it is.",
                         p.text_in(&dim, at, Align::Left, text);
                         // Marked by its words, so a run can read what the page says.
                         self.mark(text, at);
-                    }
-                    &Line::Smooth(n) => {
-                        let (caption, note, setting) = SMOOTH_BOXES[n];
-                        let at = Rect::new(list.x + 16.0 * k, y, list.w * 0.5, row_h);
-                        p.text_in(&label, at, Align::Left, caption);
-                        let control =
-                            Rect::new(list.x + list.w * 0.55, y + 3.0 * k, list.w * 0.42, 28.0 * k);
-                        self.mark(caption, control);
-                        let page = &self.options_page;
-                        let on = [page.smooth_animation, page.smooth_movement][n];
-                        if let Some(on) = kit::checkbox(p, ctx, control, on) {
-                            out.settings.push((setting.into(), on.to_string()));
-                        }
-                        if at.intersect(&list).is_some_and(|at| ctx.over(&at)) {
-                            self.tip = Some((caption.to_owned(), vec![note.to_owned()]));
-                        }
                     }
                     Line::Scale => {
                         p.text_in(
@@ -1222,10 +1173,6 @@ enum Line {
     /// Under the scale, which scales a larger window would offer, or why the one chosen is not
     /// the one drawn.
     ScaleNote,
-    /// One of this interface's own boxes last under the graphics quality, by its place in
-    /// [`SMOOTH_BOXES`]: whether bodies are drawn between their animations' keyframes, and whether
-    /// moving bodies are drawn between their physics ticks.
-    Smooth(usize),
     /// The renderer the next start comes up on.
     Renderer,
     /// The renderer in use now, and the one the next start takes when that is another.
@@ -1351,7 +1298,6 @@ fn sheet_lines(page: PageId, state: &GameState) -> Vec<Line> {
         if rows.is_empty() {
             continue;
         }
-        let smooth = page == PageId::Client && heading.title == SMOOTH_HEADING;
         out.push(Line::Heading(heading.title));
         for row in rows {
             out.push(Line::Row(row));
@@ -1362,9 +1308,6 @@ fn sheet_lines(page: PageId, state: &GameState) -> Vec<Line> {
             if let Some(text) = line_under(row, state) {
                 out.push(Line::Under(text));
             }
-        }
-        if smooth {
-            out.extend((0..SMOOTH_BOXES.len()).map(Line::Smooth));
         }
         if state.dlss_carried
             && page == PageId::Client
@@ -1406,11 +1349,12 @@ fn line_under(_row: &Row, _state: &GameState) -> Option<&'static str> {
     None
 }
 
-/// Whether `row` is one of the remaster's, whose note is its tooltip.
-#[cfg(feature = "fidelity")]
-fn remaster_row(row: &Row) -> bool {
-    row.preference()
-        .is_some_and(|name| dereth_client_contract::options::names::fidelity::NAMES.contains(&name))
+/// Whether `row`'s note is its tooltip: the remaster's rows' and the smooth drawing boxes'.
+fn explained(row: &Row) -> bool {
+    row.preference().is_some_and(|name| {
+        dereth_client_contract::options::smooth::is(name)
+            || dereth_client_contract::options::names::fidelity::NAMES.contains(&name)
+    })
 }
 
 /// Set a profile preference: shown at once, applied and kept by the game's own preference chain.

@@ -815,14 +815,15 @@ pub static ROWS: &[Behaviour] = &[
         tier: Tier::Dat,
     },
     behaviour! {
-        id: "presentation.smooth-animation.only-under-horizon-with-its-box-ticked",
-        says: "Bodies are drawn between keyframes only while the Horizon interface is shown with \
-               its Smooth Animation box ticked; the modern and classic interfaces draw them at the \
-               keyframes, as before.",
+        id: "presentation.smooth-drawing.as-the-options-in-force-say-in-every-interface",
+        says: "Bodies are drawn between keyframes and between physics ticks as the Smooth \
+               Animation and Smooth Movement options say, whichever interface is shown: until the \
+               player chooses, only while Horizon is, and once they choose, in every interface \
+               alike from the next frame.",
         since: THIS_CLIENT,
         divergence: "CD-039",
-        evidence: Evidence::Private("AC-EVID-ANIM-SMOOTH-HORIZON-ONLY"),
-        station: "dereth-client-shell::lib::front_end::horizon_switch_tests::bodies_are_drawn_between_keyframes_only_while_horizon_is_shown_with_its_box_ticked",
+        evidence: Evidence::Private("AC-EVID-SMOOTH-DRAWING-EVERYWHERE"),
+        station: "dereth-client-shell::lib::front_end::horizon_switch_tests::bodies_are_drawn_smoothly_in_horizon_until_a_choice_which_every_interface_follows",
         tier: Tier::Dat,
     },
     behaviour! {
@@ -891,17 +892,6 @@ pub static ROWS: &[Behaviour] = &[
         divergence: "CD-041",
         evidence: Evidence::Private("AC-EVID-MOVE-SMOOTH-DRAWING-ONLY"),
         station: "dereth-client-runtime::lib::world_step::tests::drawn_between_ticks_or_where_physics_has_them_the_movers_move_and_collide_alike",
-        tier: Tier::Dat,
-    },
-    behaviour! {
-        id: "presentation.smooth-movement.only-under-horizon-with-its-box-ticked",
-        says: "Moving bodies are drawn between their physics ticks only while the Horizon \
-               interface is shown with its Smooth Movement box ticked; the modern and classic \
-               interfaces draw them where physics has them, as before.",
-        since: THIS_CLIENT,
-        divergence: "CD-041",
-        evidence: Evidence::Private("AC-EVID-MOVE-SMOOTH-HORIZON-ONLY"),
-        station: "dereth-client-shell::lib::front_end::horizon_switch_tests::bodies_are_drawn_between_ticks_only_while_horizon_is_shown_with_its_box_ticked",
         tier: Tier::Dat,
     },
     behaviour! {

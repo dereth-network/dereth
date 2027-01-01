@@ -1664,7 +1664,7 @@ pub static ROWS: &[Behaviour] = &[
                from the shared settings, so a shared change still reaches the rest. Turned off, or \
                once the character leaves, the shared settings are in force again; turned on again, \
                the character's own come back. Defaults leaves the switch as it is, and the \
-               interface and the render scale stay everyone's.",
+               interface, the render scale, Smooth Animation and Smooth Movement stay everyone's.",
         since: THIS_CLIENT,
         divergence: "CD-character-settings",
         evidence: Evidence::Private("AC-EVID-CHARACTER-SETTINGS"),
@@ -2220,6 +2220,39 @@ pub static ROWS: &[Behaviour] = &[
         evidence: Evidence::Private("AC-EVID-P165-SIDE-BY-SIDE-VITALS"),
         station: "dereth-client::gpu::panels::character_options::side_by_side_vitals_shows_one_vitals_window_and_hides_the_other",
         tier: Tier::Gpu,
+    },
+    behaviour! {
+        id: "options.smooth-drawing.every-interface-has-both-boxes",
+        says: "Every interface's Client Options page has the Smooth Animation and Smooth Movement \
+               boxes, last under Graphics Quality, each with a note that says what it does. \
+               Defaults leaves both as they are.",
+        since: THIS_CLIENT,
+        divergence: "CD-039",
+        evidence: Evidence::Private("AC-EVID-SMOOTH-DRAWING-BOXES"),
+        station: "dereth-client-contract::lib::options::smooth::tests::every_interface_has_both_boxes_last_under_graphics_quality",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "options.smooth-drawing.on-in-horizon-alone-until-a-choice-that-holds-in-all",
+        says: "Until the player chooses, Smooth Animation and Smooth Movement are on in Horizon \
+               and off in the other interfaces, and the profile has neither. A choice made in any \
+               interface holds in all of them, leaves the other option as it was and is kept in \
+               the profile.",
+        since: THIS_CLIENT,
+        divergence: "CD-041",
+        evidence: Evidence::Private("AC-EVID-SMOOTH-DRAWING-CHOICE"),
+        station: "dereth-client-contract::lib::options::smooth::tests::each_is_as_its_interface_has_it_until_a_choice_which_holds_in_all_of_them",
+        tier: Tier::Cpu,
+    },
+    behaviour! {
+        id: "options.smooth-drawing.one-turned-off-in-horizon-before-stays-off",
+        says: "Smooth Animation or Smooth Movement turned off in Horizon while the option was \
+               Horizon's own stays off, in every interface, unless the player has chosen since.",
+        since: THIS_CLIENT,
+        divergence: "CD-041",
+        evidence: Evidence::Private("AC-EVID-SMOOTH-DRAWING-TAKEN-OVER"),
+        station: "dereth-client-contract::lib::options::smooth::tests::one_turned_off_before_stays_off_unless_the_player_has_chosen_since",
+        tier: Tier::Cpu,
     },
     behaviour! {
         id: "pointer.a-button-lights-under-the-pointer-and-sinks-under-the-press",

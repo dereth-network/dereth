@@ -1427,9 +1427,11 @@ impl PlayerOptionPage {
         let mut n = 0;
         for i in 0..self.options.len() {
             // The interface choice stays the interface being shown: Defaults does not leave it. And
-            // whose settings these are stays: Defaults is for the ones in force.
+            // whose settings these are stays: Defaults is for the ones in force. The smooth drawing
+            // boxes have no one default: until the player chooses, each interface has its own.
             if self.options[i].preference == dereth_client_contract::options::interface::INTERFACE
                 || self.options[i].preference == USE_CHARACTER_SETTINGS
+                || dereth_client_contract::options::smooth::is(self.options[i].preference)
                 || self.elsewhere.contains(&i)
             {
                 continue;

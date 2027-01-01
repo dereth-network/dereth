@@ -678,41 +678,37 @@ fn the_interface_follows_its_window_frame_by_frame_and_a_choice_waits_for_one_th
     }
 }
 
+/// The two boxes are on at first here, and unticking one is the shared options' choice, kept in
+/// the profile and not in this interface's own settings.
 #[test]
-fn smooth_movement_is_this_interface_s_own_box_under_smooth_animation_and_on_until_unticked() {
-    store::init();
-    let state = in_world();
-    let mut h = options_on("Client", &state);
-    scroll_to(&mut h, &state, "Smooth Movement");
-    let animation = control(&h, "Smooth Animation");
-    let r = control(&h, "Smooth Movement");
-    assert!(
-        r.y > animation.y,
-        "the box stands under Smooth Animation: {r:?} against {animation:?}"
-    );
-    let out = click_at(&mut h, &state, r.x + 10.0, r.y + r.h / 2.0);
-    assert_eq!(
-        out.settings,
-        [("smooth-movement".to_owned(), "false".to_owned())],
-        "unticked, it is this interface's own setting, not a preference"
-    );
-    assert!(out.requests.is_empty(), "{:?}", out.requests);
-}
-
-#[test]
-fn smooth_animation_is_this_interface_s_own_box_on_the_client_page_and_on_until_unticked() {
-    store::init();
-    let state = in_world();
-    let mut h = options_on("Client", &state);
-    scroll_to(&mut h, &state, "Smooth Animation");
-    let r = control(&h, "Smooth Animation");
-    let out = click_at(&mut h, &state, r.x + 10.0, r.y + r.h / 2.0);
-    assert_eq!(
-        out.settings,
-        [("smooth-animation".to_owned(), "false".to_owned())],
-        "unticked, it is this interface's own setting, not a preference"
-    );
-    assert!(out.requests.is_empty(), "{:?}", out.requests);
+fn the_smooth_drawing_boxes_are_on_until_unticked_and_are_every_interface_s() {
+    use dereth_client_contract::options::{interface::Interface, smooth};
+    for (caption, name) in [
+        ("Smooth Animation", smooth::SMOOTH_ANIMATION),
+        ("Smooth Movement", smooth::SMOOTH_MOVEMENT),
+    ] {
+        store::init();
+        smooth::show_in(Interface::Horizon);
+        let state = in_world();
+        let mut h = options_on("Client", &state);
+        scroll_to(&mut h, &state, caption);
+        let r = control(&h, caption);
+        let out = click_at(&mut h, &state, r.x + 10.0, r.y + r.h / 2.0);
+        assert!(out.settings.is_empty(), "{:?}", out.settings);
+        assert_eq!(
+            out.requests,
+            [UiRequest::SetPreference(name, PrefValue::Bool(false))]
+        );
+        smooth::show_in(Interface::Horizon);
+        assert_eq!(
+            [smooth::animation(), smooth::movement()],
+            [
+                name != smooth::SMOOTH_ANIMATION,
+                name != smooth::SMOOTH_MOVEMENT
+            ],
+            "{caption} is off, the other still on"
+        );
+    }
 }
 
 #[test]

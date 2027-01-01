@@ -114,10 +114,12 @@ fn lines(page: PageId, c: &Context<'_>) -> Vec<Line> {
     out
 }
 
-/// Whether `row` is one of the remaster's, whose note is its hint.
-fn remaster_row(row: &Row) -> bool {
-    row.preference()
-        .is_some_and(|name| dereth_client_contract::options::names::fidelity::NAMES.contains(&name))
+/// Whether `row`'s note is its hint: the remaster's rows' and the smooth drawing boxes'.
+fn explained(row: &Row) -> bool {
+    row.preference().is_some_and(|name| {
+        dereth_client_contract::options::smooth::is(name)
+            || dereth_client_contract::options::names::fidelity::NAMES.contains(&name)
+    })
 }
 
 /// How tall `page`'s list is.
@@ -753,13 +755,13 @@ impl Settings {
 }
 
 impl Panel for Settings {
-    /// A remaster box's note, on the hint line while the pointer rests on its control.
+    /// A remaster row's or a smooth drawing box's note, on the hint line while the pointer rests on its control.
     fn hover(&self, at: HoverPoint<'_>, _c: &Context<'_>) -> Option<Hover> {
         if self.tab != 2 {
             return None;
         }
         let row = at.id.strip_prefix("row:").and_then(client_row)?;
-        let note = row.note.filter(|_| remaster_row(row))?;
+        let note = row.note.filter(|_| explained(row))?;
         Hover::lines(row.caption_for(Interface::Classic), note)
     }
     fn id(&self) -> &'static str {

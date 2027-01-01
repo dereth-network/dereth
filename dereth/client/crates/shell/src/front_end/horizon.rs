@@ -40,6 +40,27 @@ impl HorizonFace {
     }
 }
 
+/// The file its settings are kept in, beside the preferences.
+fn settings_file(config: &dereth_client_runtime::config::Config) -> Option<std::path::PathBuf> {
+    config
+        .preferences_file
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(|d| d.join(dereth_horizon::options::FILE_NAME))
+}
+
+/// The smooth drawing boxes were this interface's own before every interface had them: one the
+/// player turned off then stays off, whichever interface the client starts in.
+pub(super) fn take_over_smooth_drawing(config: &dereth_client_runtime::config::Config) {
+    for name in settings_file(config)
+        .as_deref()
+        .map(dereth_horizon::options::smooth_drawing_turned_off)
+        .unwrap_or_default()
+    {
+        dereth_client_contract::options::smooth::was_turned_off(name);
+    }
+}
+
 /// Bring the Horizon interface up: its own art, as the host hands it over, and its settings from
 /// its settings file. Not yet while the art is loading, and refused, with the host's reason, when
 /// the host cannot get it.
@@ -49,11 +70,7 @@ pub(super) fn build_horizon<H: Host>(cx: &mut Cx<'_, H>) -> Result<HorizonFrontE
         HorizonArt::Loading => return Err(Refusal::HorizonArtLoading),
         HorizonArt::Unavailable(why) => return Err(Refusal::HorizonArt(why)),
     };
-    let preferences = cx.config().preferences_file.clone();
-    let settings = preferences
-        .parent()
-        .filter(|d| !d.as_os_str().is_empty())
-        .map(|d| d.join(dereth_horizon::options::FILE_NAME));
+    let settings = settings_file(cx.config());
     let mut options = settings
         .as_deref()
         .map(dereth_horizon::options::HorizonOptions::load)

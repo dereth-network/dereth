@@ -874,13 +874,13 @@ mod sound_defaults {
             .expect("the option box is in the shipped layout");
         assert_eq!(
             ui.children(box_h).len(),
-            43 + remaster::box_rows(),
+            45 + remaster::box_rows(),
             "24 retail option rows (the chat font's two are on the Chat Options page), this \
              client's 3 era rows and its interface, two frame rate limits, players of other \
-             worlds, performance, original map and landscape detail rows, 5 headings and 4 separators, and the remaster's rows where \
-             the build has them"
+             worlds, performance, original map, landscape detail and two smooth drawing rows, 5 \
+             headings and 4 separators, and the remaster's rows where the build has them"
         );
-        assert_eq!(screen.config_page.row_count(), 43 + remaster::box_rows());
+        assert_eq!(screen.config_page.row_count(), 45 + remaster::box_rows());
         assert_eq!(screen.config_page.headers, 5 + remaster::headings());
         assert_eq!(screen.config_page.separators, 4 + remaster::headings());
         assert_eq!(screen.config_page.failures, 0, "every row template built");
@@ -901,9 +901,10 @@ mod sound_defaults {
         let delta = |ty: u32| count(&ui, &all, ty) as i64 - count(&base_ui, &base_all, ty) as i64;
         assert_eq!(
             delta(0x1000_0035),
-            64 + remaster::checks() as i64,
+            66 + remaster::checks() as i64,
             "checkbox options: the client-options panel's 8 retail toggle rows + 3 paired \
-             boxes + the performance panel's, the original map's and the landscape detail's, and the \
+             boxes + the performance panel's, the original map's, the landscape detail's and the \
+             two smooth drawing boxes, and the \
              character-settings panel's 50, and the remaster's where the build has them"
         );
         assert_eq!(
@@ -1009,6 +1010,27 @@ fn the_client_starts_in_a_window_at_1024x768_and_defaults_restore_that() {
     );
     assert!(
         written.contains(&("Display.Resolution", PrefValue::Int(0x0400_0300))),
+        "{written:?}"
+    );
+}
+
+/// The Defaults button leaves Smooth Animation and Smooth Movement as they are, chosen or not.
+///
+/// Behaviour: options.smooth-drawing.every-interface-has-both-boxes
+#[test]
+fn defaults_leave_the_smooth_drawing_boxes_as_they_are() {
+    use dereth_client_contract::options::smooth;
+    let (mut ui, mut s) = screen();
+    let (i, _) = control(&s.config_page, smooth::SMOOTH_MOVEMENT);
+    s.config_page.options[i].current = PrefValue::Bool(true);
+    ui.requests.clear();
+    s.config_page.restore_default_values(&mut ui);
+    assert_eq!(s.config_page.options[i].current, PrefValue::Bool(true));
+    let written = ui.requests.take();
+    assert!(
+        !written
+            .iter()
+            .any(|r| matches!(r, UiRequest::SetPreference(n, _) if smooth::is(n))),
         "{written:?}"
     );
 }

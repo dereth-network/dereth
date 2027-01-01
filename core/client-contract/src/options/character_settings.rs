@@ -10,7 +10,8 @@
 //! The profile keeps a character's own under a section named for the world and the character
 //! ([`section`]), and only those that differ from the shared ones, so a change to a shared setting
 //! still reaches every character that has not set it. The interface is not among them, which is
-//! kept for each world ([`super::interface`]), nor is the render scale ([`super::render_scale`]).
+//! kept for each world ([`super::interface`]), nor are the render scale ([`super::render_scale`]) and
+//! the two smooth drawing boxes, whose first values are each interface's ([`super::smooth`]).
 //!
 //! The store changes under the interfaces when the switch is flipped or a character comes or goes,
 //! so the host hands each setting that moved to whatever follows it ([`take_moved`]).
@@ -74,12 +75,15 @@ pub fn section(world: &str, name: &str) -> String {
 }
 
 /// The setting `name`, if it is one a character can have of its own: every one the Client Options
-/// page shows in any interface, but the switch itself, the interface and the render scale.
+/// page shows in any interface, but the switch itself, the interface, the render scale and the
+/// smooth drawing boxes.
 fn covered(name: &str) -> Option<&'static str> {
     if [
         USE_CHARACTER_SETTINGS,
         super::interface::INTERFACE,
         super::render_scale::RENDER_SCALE,
+        super::smooth::SMOOTH_ANIMATION,
+        super::smooth::SMOOTH_MOVEMENT,
     ]
     .iter()
     .any(|n| n.eq_ignore_ascii_case(name))

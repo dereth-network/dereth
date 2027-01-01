@@ -167,7 +167,7 @@ pub fn shell_error_text(result: i32, url: &str) -> String {
 fn scripted_preference(setting: &str) -> Option<(&'static str, dereth_client_contract::PrefValue)> {
     use dereth_client_contract::options::{
         character_settings, classic, drawn_map, frame_rate, interface, landscape, other_worlds,
-        performance, preferences, status_bars, store,
+        performance, preferences, smooth, status_bars, store,
     };
     let (key, value) = setting.split_once('=')?;
     let key = key.trim();
@@ -219,6 +219,7 @@ fn scripted_preference(setting: &str) -> Option<(&'static str, dereth_client_con
             other_worlds::PLAYERS_OF_OTHER_WORLDS,
             drawn_map::USE_ORIGINAL_MAP,
         ])
+        .chain(smooth::NAMES)
         .chain(classic::NAMES)
         .find(|n| n.eq_ignore_ascii_case(key))?;
     if let Some(v) =
@@ -803,13 +804,13 @@ pub struct App<S: Shell> {
     art_pack_land: Option<(u64, dereth_assets::art_pack::Land)>,
     /// A look stick's push, each axis from -1 to 1, which turns the orbit camera every frame.
     pub orbit_look: (f32, f32),
-    /// Every animated body drawn between its animation's keyframes, as an interface asked
+    /// Every animated body drawn between its animation's keyframes, as the player's option says
     /// ([`crate::ui_context::UiContext::set_smooth_animation`]); the drawn world takes it each
     /// frame (`crate::world_state::WorldState::smooth_animation`).
     pub smooth_animation: bool,
-    /// Every object physics or the server moves drawn moving between its physics ticks, as an
-    /// interface asked ([`crate::ui_context::UiContext::set_smooth_movement`]); the drawn world
-    /// takes it each frame (`crate::world_state::WorldState::smooth_movement`).
+    /// Every object physics or the server moves drawn moving between its physics ticks, as the
+    /// player's option says ([`crate::ui_context::UiContext::set_smooth_movement`]); the drawn
+    /// world takes it each frame (`crate::world_state::WorldState::smooth_movement`).
     pub smooth_movement: bool,
     /// A press of an attack key or an attack height button is the whole attack, which repeats
     /// until it is interrupted, and the advanced combat interface is never used, as an interface

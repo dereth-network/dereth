@@ -568,7 +568,7 @@ fn the_terrain_mode_drop_down_lists_the_three_named_modes_and_a_press_chooses_on
     // The three are the Era Look heading, after Graphics Quality and before Camera and Mouse.
     let order: Vec<&str> = s.config_page.options.iter().map(|o| o.preference).collect();
     let at = |p: &str| order.iter().position(|o| *o == p).expect("on the page");
-    assert_eq!(at(landscape::GROUND), at("Render.MultiPassAlpha") + 1);
+    assert_eq!(at(landscape::GROUND), at("Display.SmoothMovement") + 1);
     assert_eq!(at(landscape::SKY), at(landscape::GROUND) + 1);
     assert_eq!(at(landscape::OBJECTS), at(landscape::SKY) + 1);
     assert_eq!(at("Camera.Stiffness"), at(landscape::OBJECTS) + 1);

@@ -518,9 +518,10 @@ fn the_store_holds_the_thirty_four_attached_preferences_and_no_others() {
     let _ui = env();
     // ...and this client's own three options from another era, its interface, its performance
     // panel, its two frame rate limits, Horizon's two status-bar options, its players of other
-    // worlds, its original map, the classic interface's six, the landscape detail texture and the renderer the next start comes up on beside them,
-    // and the remaster's options where the build has them.
-    assert_eq!(store::len(), 53 + remaster::preferences());
+    // worlds, its original map, its two smooth drawing boxes, the classic interface's six, the
+    // landscape detail texture and the renderer the next start comes up on beside them, and the
+    // remaster's options where the build has them.
+    assert_eq!(store::len(), 55 + remaster::preferences());
     assert!(store::is_registered("Render.LandscapeDetailTextures"));
     assert!(store::is_registered("Render.Renderer"));
     assert!(store::is_registered("Debug.PerformancePanel"));
@@ -582,7 +583,7 @@ fn the_config_page_is_where_the_other_tests_look_for_it() {
         !ui.node(page_el).expect("the page").region.flags.visible,
         "it starts hidden"
     );
-    assert_eq!(s.config_page.row_count(), 43 + remaster::box_rows());
+    assert_eq!(s.config_page.row_count(), 45 + remaster::box_rows());
 }
 
 /// Behaviour: presentation.settings.an-interface-shown-again-shows-the-store-as-it-is

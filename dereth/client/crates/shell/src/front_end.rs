@@ -1196,6 +1196,7 @@ impl<H: Host> Ui<'_, '_, H> {
             // are registered, so each registration receives its preloaded shadow value. This
             // build's registry is rebuilt by the shell, so both initialization steps follow it.
             self.cx.start_preferences();
+            horizon::take_over_smooth_drawing(self.cx.config());
             // `--object-visuals` wins over the profile's object mode, and the options page shows
             // what is drawn.
             if let Some(style) = self.cx.config().object_visuals {
@@ -1856,7 +1857,7 @@ impl<H: Host> ClientShell<H> {
     /// shown, and the chat says why. A choice of Horizon while its art is still loading waits:
     /// the one shown stays, the chat says so once, and the choice is followed once the art is in.
     fn follow_interface(&mut self, cx: &mut Cx<'_, H>) {
-        use dereth_client_contract::options::interface::Interface;
+        use dereth_client_contract::options::{interface::Interface, smooth};
         let shown = self.shown_interface();
         // The lines a chat window was handed since the last frame, each once: a line still
         // waiting to be delivered is recorded when it is, however many frames it waits.
@@ -1900,6 +1901,8 @@ impl<H: Host> ClientShell<H> {
             Interface::Classic => self.leave_classic(cx),
             Interface::Horizon => self.leave_horizon(cx),
         }
+        // Before its pages are read again: what the player hasn't chosen is as it has it.
+        smooth::show_in(want);
         match want {
             Interface::Modern | Interface::Fixed => self.enter_modern(cx, want),
             Interface::Classic => self.enter_classic(cx),
@@ -2133,10 +2136,8 @@ impl<H: Host> ClientShell<H> {
             input.set_text_mode(false);
             input.activate_horizon(false);
         }
-        // The game's camera again, where it was left, and the bodies drawn as the game draws them.
+        // The game's camera again, where it was left.
         cx.set_orbit_camera(None);
-        cx.set_smooth_animation(false);
-        cx.set_smooth_movement(false);
         // The game's attack controls again: held, they charge.
         cx.set_press_attacks(false);
         self.horizon.active = false;
@@ -2686,9 +2687,12 @@ impl<H: Host> Shell for ClientShell<H> {
         now: dereth_primitives::LocalTime,
         notices: UiNotices,
     ) {
+        use dereth_client_contract::options::smooth;
         service_journal(cx);
         self.reread_files_when_patched(cx);
         self.follow_interface(cx);
+        cx.set_smooth_animation(smooth::animation());
+        cx.set_smooth_movement(smooth::movement());
         cx.set_chat_interface(self.shown_interface());
         self.follow_plugins(cx);
         self.follow_drags(cx);

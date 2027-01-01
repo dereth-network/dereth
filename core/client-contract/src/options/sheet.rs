@@ -259,11 +259,13 @@ pub struct Row {
 }
 
 impl Row {
-    /// UI restore value for either preference owned by this row.
+    /// UI restore value for either preference owned by this row. None for the interface, whose
+    /// settings these are and the smooth drawing boxes, which the Defaults button leaves as they are.
     #[must_use]
     pub fn default_for(&self, preference: &str) -> Option<PrefValueConst> {
         if preference == super::interface::INTERFACE
             || preference == super::character_settings::USE_CHARACTER_SETTINGS
+            || super::smooth::is(preference)
         {
             return None;
         }
@@ -1136,6 +1138,22 @@ const CLIENT_SHARED: [Heading; 6] = [
                 "Multiple Pass Alpha",
                 Value::Check(crate::options::names::MULTI_PASS_ALPHA),
                 Bool(false),
+            ),
+            noted(
+                crate::options::smooth::ANIMATION_NOTE,
+                pref(
+                    crate::options::smooth::ANIMATION_CAPTION,
+                    Value::Check(crate::options::smooth::SMOOTH_ANIMATION),
+                    Bool(false),
+                ),
+            ),
+            noted(
+                crate::options::smooth::MOVEMENT_NOTE,
+                pref(
+                    crate::options::smooth::MOVEMENT_CAPTION,
+                    Value::Check(crate::options::smooth::SMOOTH_MOVEMENT),
+                    Bool(false),
+                ),
             ),
         ],
     },

@@ -106,30 +106,6 @@ impl Client {
         self.shell.horizon.ui = Some(ui);
     }
 
-    /// The Horizon interface brought up beside the others and not shown, in the world, with its
-    /// bodies drawn between keyframes (`smooth`) or at them.
-    fn install_horizon_drawing(&mut self, smooth: bool) {
-        self.install_horizon_with(dereth_horizon::options::HorizonOptions {
-            smooth_animation: smooth,
-            ..Default::default()
-        });
-    }
-
-    /// The Horizon interface brought up beside the others and not shown, in the world, with
-    /// `options`.
-    fn install_horizon_with(&mut self, options: dereth_horizon::options::HorizonOptions) {
-        let mut ui = dereth_horizon::runtime::HorizonFrontEnd::new(
-            std::sync::Arc::new(dereth_horizon::art::Art::empty()),
-            dereth_horizon::options::HorizonOptions {
-                screen: dereth_horizon::options::StartScreen::Game,
-                ..options
-            },
-            None,
-        );
-        ui.start(&mut self.app.ui_context());
-        self.shell.horizon.ui = Some(ui);
-    }
-
     /// The classic interface brought up beside the others and not shown.
     fn install_classic(&mut self, state: &std::path::Path) {
         struct Fonts;
@@ -947,78 +923,111 @@ fn key_does(c: &Client, scan: u16, name: &str) -> bool {
         .any(|k| k.is_exactly_equal(&key))
 }
 
+/// A player whose Horizon settings have Smooth Movement turned off, from a version that kept it
+/// there, has it off in every interface from the start, in the profile too; the option left on
+/// there is no choice. One chosen in the profile is not turned off again.
 #[test]
-#[cfg_attr(
-    not(feature = "retail-dats"),
-    ignore = "reads retail and classic interface data"
-)]
-fn bodies_are_drawn_between_ticks_only_while_horizon_is_shown_with_its_box_ticked() {
+#[cfg_attr(not(feature = "retail-dats"), ignore = "reads retail data")]
+fn smooth_movement_turned_off_in_horizon_s_old_settings_stays_off_in_every_interface() {
+    use dereth_client_contract::options::{smooth, store};
     let state = std::env::temp_dir().join(format!(
-        "dereth-switch-horizon-smooth-movement-{}",
+        "dereth-switch-smooth-before-{}",
         std::process::id()
     ));
-    for ticked in [true, false] {
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("horizon.txt"),
+        "smooth-animation=true\nsmooth-movement=false\n",
+    )
+    .unwrap();
+    for (profile, movement) in [
+        ("[UI]\nInterface=Modern\n", false),
+        (
+            "[UI]\nInterface=Modern\n[Display]\nSmoothMovement=True\n",
+            true,
+        ),
+    ] {
+        std::fs::write(state.join("prefs.ini"), profile).unwrap();
         let mut c = Client::new(&state);
-        c.install_classic(&state);
-        c.install_horizon_with(dereth_horizon::options::HorizonOptions {
-            smooth_movement: ticked,
-            smooth_animation: false,
-            ..Default::default()
-        });
-        assert!(
-            !c.app.smooth_movement,
-            "the modern interface draws as the game does"
-        );
-        for (to, smooth) in [
-            (Interface::Horizon, ticked),
-            (Interface::Classic, false),
-            (Interface::Horizon, ticked),
-            (Interface::Modern, false),
-        ] {
+        c.install_horizon(dereth_horizon::options::StartScreen::Game);
+        for to in [Interface::Modern, Interface::Horizon, Interface::Fixed] {
             c.choose(to);
             c.frame();
             assert_eq!(c.shown(), to);
-            assert_eq!(
-                c.app.smooth_movement, smooth,
-                "{to:?}, the box ticked {ticked}"
-            );
-            assert!(!c.app.smooth_animation, "{to:?}: the other box is its own");
+            assert_eq!(c.app.smooth_movement, movement, "{to:?}");
+            assert_eq!(c.app.smooth_animation, to == Interface::Horizon, "{to:?}");
         }
+        let saved = store::save().to_text();
+        let word = if movement { "True" } else { "False" };
+        assert!(
+            saved.contains(&format!("SmoothMovement={word}\r\n")),
+            "{saved}"
+        );
+        assert!(!saved.contains("SmoothAnimation"), "{saved}");
+        assert!(!smooth::animation());
         c.finish();
     }
     let _ = std::fs::remove_dir_all(&state);
 }
 
+/// Bodies are drawn smoothly as the options in force say, whichever interface is shown: until the
+/// player chooses, while Horizon is shown; once they choose, in every interface alike, from the
+/// next frame.
 #[test]
 #[cfg_attr(
     not(feature = "retail-dats"),
     ignore = "reads retail and classic interface data"
 )]
-fn bodies_are_drawn_between_keyframes_only_while_horizon_is_shown_with_its_box_ticked() {
+fn bodies_are_drawn_smoothly_in_horizon_until_a_choice_which_every_interface_follows() {
+    use dereth_client_contract::options::{smooth, store};
+    use dereth_client_contract::PrefValue;
     let state = std::env::temp_dir().join(format!(
-        "dereth-switch-horizon-smooth-{}",
+        "dereth-switch-smooth-drawing-{}",
         std::process::id()
     ));
-    for ticked in [true, false] {
+    let round = [
+        Interface::Horizon,
+        Interface::Classic,
+        Interface::Fixed,
+        Interface::Horizon,
+        Interface::Modern,
+    ];
+    for (name, made_in, choice) in [
+        (smooth::SMOOTH_MOVEMENT, Interface::Classic, true),
+        (smooth::SMOOTH_MOVEMENT, Interface::Horizon, false),
+        (smooth::SMOOTH_ANIMATION, Interface::Modern, true),
+        (smooth::SMOOTH_ANIMATION, Interface::Fixed, true),
+    ] {
         let mut c = Client::new(&state);
         c.install_classic(&state);
-        c.install_horizon_drawing(ticked);
-        assert!(
-            !c.app.smooth_animation,
-            "the modern interface draws as the game does"
-        );
-        for (to, smooth) in [
-            (Interface::Horizon, ticked),
-            (Interface::Classic, false),
-            (Interface::Horizon, ticked),
-            (Interface::Modern, false),
-        ] {
+        c.install_horizon(dereth_horizon::options::StartScreen::Game);
+        c.frame();
+        assert!(!c.app.smooth_movement && !c.app.smooth_animation);
+        for to in round {
+            c.choose(to);
+            c.frame();
+            assert_eq!(c.shown(), to);
+            let on = to == Interface::Horizon;
+            assert_eq!(c.app.smooth_movement, on, "{to:?}");
+            assert_eq!(c.app.smooth_animation, on, "{to:?}");
+        }
+        c.choose(made_in);
+        c.frame();
+        assert!(store::set_value(name, PrefValue::Bool(choice)));
+        c.frame();
+        let drawn = |c: &Client| match name {
+            smooth::SMOOTH_MOVEMENT => (c.app.smooth_movement, c.app.smooth_animation),
+            _ => (c.app.smooth_animation, c.app.smooth_movement),
+        };
+        assert_eq!(drawn(&c).0, choice, "at once, in {made_in:?}");
+        for to in round {
             c.choose(to);
             c.frame();
             assert_eq!(c.shown(), to);
             assert_eq!(
-                c.app.smooth_animation, smooth,
-                "{to:?}, the box ticked {ticked}"
+                drawn(&c),
+                (choice, to == Interface::Horizon),
+                "{name} {choice} chosen in {made_in:?}, {to:?} shown"
             );
         }
         c.finish();

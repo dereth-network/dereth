@@ -116,6 +116,10 @@ pub const CLASSIC_SHOW_SQUELCH_TAB: &str = "UI.Classic.ShowSquelchTab";
 pub const CLASSIC_SHOW_TRADE_TAB: &str = "UI.Classic.ShowTradeTab";
 /// `UI.Classic.StretchUI`.
 pub const CLASSIC_STRETCH_UI: &str = "UI.Classic.StretchUI";
+/// `Display.SmoothAnimation`.
+pub const DISPLAY_SMOOTH_ANIMATION: &str = "Display.SmoothAnimation";
+/// `Display.SmoothMovement`.
+pub const DISPLAY_SMOOTH_MOVEMENT: &str = "Display.SmoothMovement";
 /// `UI.Interface`.
 pub const INTERFACE: &str = "UI.Interface";
 /// `UI.UseOriginalMap`.

@@ -1,11 +1,12 @@
 //! The Horizon interface's own settings: the interface scale, the camera's movement scheme and
-//! pointer directions, whether bodies are drawn between their animations' keyframes and between
-//! their physics ticks, and the log window's tab names, opacities and where its tabs stand popped
-//! out. They are kept in a small file of their own
-//! (`horizon.txt`) beside the preferences, and System Configuration changes them live.
+//! pointer directions, and the log window's tab names, opacities and where its tabs stand popped
+//! out. They are kept in a small file of their own (`horizon.txt`) beside the preferences, and
+//! System Configuration changes them live.
 //!
 //! [`HorizonOptions`] also carries what a test or a scripted run starts the interface with: the first
 //! screen, windows to open, an automatic log-in and steps to take once in the world.
+
+use dereth_client_contract::options::smooth::{SMOOTH_ANIMATION, SMOOTH_MOVEMENT};
 
 /// The settings file's name, beside the preferences.
 pub const FILE_NAME: &str = "horizon.txt";
@@ -54,14 +55,6 @@ pub struct HorizonOptions {
     pub pad: crate::pad::PadSettings,
     /// The minimap turns with the character, rather than standing north up.
     pub minimap_rotates: bool,
-    /// Every animated body is drawn between its animation's keyframes, at any frame rate, rather
-    /// than at them as the game draws it. Only the drawing changes. On until the player turns it
-    /// off.
-    pub smooth_animation: bool,
-    /// Every body physics or the server moves is drawn moving between its physics ticks, at any
-    /// frame rate, rather than stepping thirty times a second as the game draws it. Only the
-    /// drawing changes. On until the player turns it off.
-    pub smooth_movement: bool,
     /// The log window's tab names, one for each of the game's chat windows.
     pub chat_tabs: TabNames,
     /// How opaque the log window's ground is, docked and popped out.
@@ -93,8 +86,6 @@ impl Default for HorizonOptions {
             },
             pad: crate::pad::PadSettings::default(),
             minimap_rotates: false,
-            smooth_animation: true,
-            smooth_movement: true,
             chat_tabs: TabNames::default(),
             chat_opacity: ChatOpacity::default(),
             chat_popped: [None; 5],
@@ -327,8 +318,6 @@ impl HorizonOptions {
                 "camera-height" => parse_number(value, &mut o.orbit.height),
                 "camera-recentre" => parse_number(value, &mut o.orbit.recentre),
                 "minimap-rotates" => o.minimap_rotates = parse_switch(value),
-                "smooth-animation" => o.smooth_animation = parse_switch(value),
-                "smooth-movement" => o.smooth_movement = parse_switch(value),
                 other => {
                     if let Some(slot) = TabNames::slot_of(other) {
                         let name = if value.is_empty() {
@@ -372,8 +361,6 @@ tilt-max={}
 camera-height={}
 camera-recentre={}
 minimap-rotates={}
-smooth-animation={}
-smooth-movement={}
 ",
             scale_word(self.scale),
             movement_word(self.orbit.movement),
@@ -391,8 +378,6 @@ smooth-movement={}
             self.orbit.height,
             self.orbit.recentre,
             self.minimap_rotates,
-            self.smooth_animation,
-            self.smooth_movement,
         );
         for slot in 0..DEFAULT_TAB_NAMES.len() {
             let _ = writeln!(
@@ -470,6 +455,30 @@ smooth-movement={}
         lines.push(String::new());
         lines.join("\n")
     }
+}
+
+/// The smooth drawing options the settings file at `path` has turned off, by their names in the
+/// option store. An earlier version kept the two boxes here, each written whether or not the
+/// player had touched it, and on at first, so only one turned off is a choice. Every interface
+/// has them now ([`dereth_client_contract::options::smooth`]) and this file is not written with
+/// them.
+#[must_use]
+pub fn smooth_drawing_turned_off(path: &std::path::Path) -> Vec<&'static str> {
+    dereth_client_runtime::platform::files::read_to_string(path)
+        .map(|text| turned_off_in(&text))
+        .unwrap_or_default()
+}
+
+fn turned_off_in(text: &str) -> Vec<&'static str> {
+    text.lines()
+        .filter_map(|line| line.split_once('='))
+        .filter(|(_, value)| !parse_switch(value))
+        .filter_map(|(key, _)| match key.trim().to_ascii_lowercase().as_str() {
+            "smooth-animation" => Some(SMOOTH_ANIMATION),
+            "smooth-movement" => Some(SMOOTH_MOVEMENT),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The interface scale as the settings file writes it: `auto` while the player has chosen none,
@@ -551,34 +560,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bodies_are_drawn_between_their_ticks_for_a_new_player_and_a_saved_choice_reads_back() {
-        assert!(HorizonOptions::default().smooth_movement);
-        assert!(
-            HorizonOptions::parse("").smooth_movement,
-            "a file that does not say, a new player's or an older one, has it on"
+    fn a_file_says_which_smooth_drawing_was_turned_off_and_is_never_written_with_it() {
+        let off = turned_off_in;
+        assert!(off("").is_empty());
+        assert!(off("smooth-animation=true\nsmooth-movement=true\n").is_empty());
+        assert_eq!(
+            off("smooth-animation=true\nsmooth-movement=false\n"),
+            [SMOOTH_MOVEMENT]
         );
-        let off = HorizonOptions {
-            smooth_movement: false,
-            ..HorizonOptions::default()
-        };
-        let read = HorizonOptions::parse(&off.to_text());
-        assert!(!read.smooth_movement, "turned off, it stays off");
-        assert!(read.smooth_animation, "the two boxes are kept apart");
-        assert!(HorizonOptions::parse(&HorizonOptions::default().to_text()).smooth_movement);
-    }
-
-    #[test]
-    fn bodies_are_drawn_between_their_keyframes_for_a_new_player_and_a_saved_choice_reads_back() {
-        assert!(HorizonOptions::default().smooth_animation);
-        assert!(HorizonOptions::parse("").smooth_animation);
-        let off = HorizonOptions {
-            smooth_animation: false,
-            ..HorizonOptions::default()
-        };
-        let read = HorizonOptions::parse(&off.to_text());
-        assert!(!read.smooth_animation, "turned off, it stays off");
-        assert!(read.smooth_movement, "the two boxes are kept apart");
-        assert!(HorizonOptions::parse(&HorizonOptions::default().to_text()).smooth_animation);
+        assert_eq!(off("smooth-animation=false\n"), [SMOOTH_ANIMATION]);
+        let read = HorizonOptions::parse("smooth-movement=false\n");
+        assert!(!read.to_text().contains("smooth"), "{}", read.to_text());
     }
 
     #[test]

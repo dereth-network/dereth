@@ -392,13 +392,13 @@ pub static DIVERGENCES: &[Divergence] = &[
     },
     Divergence {
         id: "CD-039",
-        title: "Smooth Animation under Horizon",
-        change: "Under the Horizon interface, a box on its options page (Smooth Animation, on \
-                 until the player turns it off) draws every animated body between its \
-                 animation's keyframes, at any frame rate, where the final client steps each part \
-                 from one keyframe to the next. The animations are advanced, fire their hooks and \
+        title: "Smooth Animation in every interface",
+        change: "A box on every interface's Client options page (Smooth Animation; until the \
+                 player chooses, on in Horizon and off in the others) draws every animated body \
+                 between its animation's keyframes, at any frame rate, where the final client \
+                 steps each part from one keyframe to the next. The animations are advanced, fire their hooks and \
                  move the bodies as they do with it off, and what bodies collide with is posed at \
-                 the keyframes either way; the classic and modern interfaces never draw it.",
+                 the keyframes either way.",
         why: "Bodies move as smoothly as the rest of the picture at high frame rates without \
               changing how the game plays; a player who wants the final client's steps turns it \
               off.",
@@ -419,10 +419,10 @@ pub static DIVERGENCES: &[Divergence] = &[
     },
     Divergence {
         id: "CD-041",
-        title: "Smooth Movement under Horizon",
-        change: "Under the Horizon interface, a box on its options page (Smooth Movement, on until \
-                 the player turns it off) draws every other player, creature and moving object \
-                 gliding between the physics steps that move it thirty times a second, where the \
+        title: "Smooth Movement in every interface",
+        change: "A box on every interface's Client options page (Smooth Movement; until the player \
+                 chooses, on in Horizon and off in the others) draws every other player, creature \
+                 and moving object gliding between the physics steps that move it thirty times a second, where the \
                  final client draws it where its last step left it; the player's own character \
                  is drawn so too, and the game's camera, which moves only on those steps, is drawn \
                  following it, standing from it a step behind as it stood at each step. Each is \
@@ -433,7 +433,7 @@ pub static DIVERGENCES: &[Divergence] = &[
                  is, what it collides with and what is sent are the same either way; what follows \
                  the drawing follows it (what it holds, its parts' lights and sounds, and the \
                  parts a click is tested against, so a click selects what is drawn under the \
-                 pointer). The classic and modern interfaces never draw it.",
+                 pointer).",
         why: "Other characters and creatures, and the player's own, move and turn as smoothly as \
               the rest of the picture at high frame rates without changing how the game plays; a \
               player who wants the final client's steps turns it off.",

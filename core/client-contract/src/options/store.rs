@@ -131,6 +131,9 @@ pub struct Variable {
     /// The value the option had when the profile was read: a save writes the option once it holds
     /// another. See [`note_read`].
     read: PrefValue,
+    /// Whether the value is one somebody chose or the option always has. One that isn't is only
+    /// what holds until the player chooses, and is not saved ([`register_until_chosen`]).
+    chosen: bool,
 }
 
 thread_local! {
@@ -190,10 +193,44 @@ pub fn register_preference(name: &str, default: PrefValue, data_type: DataType) 
                 data_type,
                 read: default.clone(),
                 value: default,
+                chosen: true,
             },
         );
         true
     })
+}
+
+/// Bind a name to a variable whose value is not the player's until they choose one: until then
+/// it is what [`set_until_chosen`] last made it, and a save leaves it out.
+pub(super) fn register_until_chosen(name: &str, value: PrefValue) -> bool {
+    let data_type = match value {
+        PrefValue::Bool(_) => DataType::Bool,
+        PrefValue::Float(_) => DataType::Float,
+        _ => DataType::UInt,
+    };
+    register_preference(name, value, data_type)
+        && REGISTRY.with(|r| {
+            let mut r = r.borrow_mut();
+            let slot = r.get_mut(name);
+            slot.map(|v| v.chosen = false).is_some()
+        })
+}
+
+/// Whether the preference is registered and the player has not chosen its value.
+#[must_use]
+pub(super) fn awaits_choice(name: &str) -> bool {
+    REGISTRY.with(|r| r.borrow().get(name).is_some_and(|v| !v.chosen))
+}
+
+/// The value a preference has until the player chooses one; nothing once they have.
+pub(super) fn set_until_chosen(name: &str, value: PrefValue) {
+    REGISTRY.with(|r| {
+        if let Some(slot) = r.borrow_mut().get_mut(name) {
+            if !slot.chosen && slot.data_type.accepts(&value) {
+                slot.value = value;
+            }
+        }
+    });
 }
 
 /// Unregister a preference.
@@ -271,6 +308,7 @@ pub(super) fn put(name: &str, v: PrefValue) -> bool {
             return false;
         }
         slot.value = v;
+        slot.chosen = true;
         true
     }) && {
         // `if (callback) callback(name)` — the write happened, so the registered change callback
@@ -317,6 +355,8 @@ pub fn init() -> usize {
     super::other_worlds::register();
     // Whether the map pages show the game's own map or the drawn one.
     super::drawn_map::register();
+    // Whether bodies are drawn between keyframes, and moving objects between ticks.
+    super::smooth::register();
     super::classic::register();
     // The renderer the next start comes up on, which only the Horizon interface's page chooses.
     super::renderer::register();
@@ -378,6 +418,7 @@ pub fn load(ini: &UserPreferences) -> (usize, usize) {
             match parse_as(slot.data_type, name, text) {
                 Some(v) => {
                     let was = std::mem::replace(&mut slot.value, v);
+                    slot.chosen = true;
                     super::character_settings::note_set(name, &was);
                     true
                 }
@@ -613,7 +654,8 @@ pub fn save_into(ini: &mut UserPreferences) -> usize {
         };
         let chosen = all.iter().filter(|(name, var)| {
             let value = shared(name, var);
-            !super::renderer::left_out_of_save(name, &value)
+            var.chosen
+                && !super::renderer::left_out_of_save(name, &value)
                 && !super::render_scale::left_out_of_save(name)
                 && name.as_str() != super::character_settings::USE_CHARACTER_SETTINGS
                 && (convert_to_string(name, &value) != convert_to_string(name, &var.read)
@@ -1322,13 +1364,13 @@ mod tests {
         assert_eq!(init(), 34, "the 34 attached preferences all register");
         // ...beside this client's three presentation options from another era, its interface, its
         // performance panel, its two frame rate limits, Horizon's two status-bar options, how
-        // players of other worlds are drawn, the original map, the classic interface's six, the renderer and the
-        // landscape detail texture, and in a build with the remaster its box, its own boxes and its
-        // three menus.
+        // players of other worlds are drawn, the original map, the two smooth drawing boxes, the
+        // classic interface's six, the renderer and the landscape detail texture, and in a build
+        // with the remaster its box, its own boxes and its three menus.
         #[cfg(not(feature = "fidelity"))]
-        assert_eq!(len(), 53);
+        assert_eq!(len(), 55);
         #[cfg(feature = "fidelity")]
-        assert_eq!(len(), 53 + 5 + super::super::remaster::FEATURES.len());
+        assert_eq!(len(), 55 + 5 + super::super::remaster::FEATURES.len());
         // The registration defaults are in force before any file is read.
         assert_eq!(
             inq_value("Input.MouseLookSensitivity"),
