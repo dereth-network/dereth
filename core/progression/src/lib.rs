@@ -40,6 +40,7 @@ pub use check::{check, Field, Finding, Sheet, SheetSkill};
 pub use extras::Extras;
 
 use dereth_assets::tables::{Attribute2ndTable, CharGen, SkillTable, XpTable};
+use dereth_rules::attributes::skill_formula_calculate;
 pub use dereth_rules::skills::Sac;
 
 /// The four tables a build is made from, as the data files hold them.
@@ -207,23 +208,13 @@ impl Tables<'_> {
     }
 }
 
-/// ACE's attribute formula: 0 when the formula is off (`x` 0); else the first attribute plus the
-/// second (when it names one), divided by `z` and rounded half away from zero unless `z` is 1.
+/// What the attributes add to a skill by its formula `f`, as the client works it out
+/// ([`skill_formula_calculate`]); nothing by a formula that divides by 0. `attribute` gives an
+/// attribute by its number.
 #[must_use]
 pub fn formula(f: &dereth_assets::tables::SkillFormula, attribute: impl Fn(u32) -> u32) -> u32 {
-    if f.x == 0 || f.z == 0 {
-        return 0;
-    }
-    let mut total = attribute(f.attr1);
-    if f.attr2 != 0 {
-        total = total.saturating_add(attribute(f.attr2));
-    }
-    if f.z == 1 {
-        return total;
-    }
-    #[allow(clippy::cast_precision_loss)] // ACE divides in single precision
-    let v = (total as f32 / f.z as f32).round();
-    u32::try_from(dereth_primitives::num::to_i64_f64(f64::from(v))).unwrap_or(0)
+    let of = |n: u32| if n == 0 { 0 } else { attribute(n) };
+    skill_formula_calculate(f, of(f.attr1), of(f.attr2)).unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -239,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn a_formula_divides_the_two_attributes_and_rounds_half_away_from_zero() {
+    fn a_formula_weighs_the_two_attributes_divides_them_and_rounds_half_up() {
         let f = |attr2, z| SkillFormula {
             w: 0,
             x: 1,
@@ -252,7 +243,20 @@ mod tests {
         assert_eq!(formula(&f(0, 2), attrs), 51, "101 / 2 rounds up");
         assert_eq!(formula(&f(2, 3), attrs), 67, "201 / 3");
         assert_eq!(formula(&f(2, 1), attrs), 201);
-        assert_eq!(formula(&SkillFormula { x: 0, ..f(2, 3) }, attrs), 0);
+        // Each counts as often as the formula says, and a fixed number may be added.
+        let heavy = SkillFormula {
+            w: 4,
+            x: 2,
+            ..f(2, 3)
+        };
+        assert_eq!(formula(&heavy, attrs), 102, "306 / 3");
+        let none = SkillFormula {
+            x: 0,
+            y: 0,
+            ..f(2, 3)
+        };
+        assert_eq!(formula(&none, attrs), 0);
+        assert_eq!(formula(&f(2, 0), attrs), 0);
     }
 
     #[test]
