@@ -98,6 +98,10 @@
 //!                                               those in the editor's settings folder, and never
 //!                                               one somebody sent you; --fetch downloads the
 //!                                               databases of ACE's that the month is made from
+//! lyceum month get <world.toml> [--json]         downloads the databases of ACE's that the world's
+//!                                               months are made from, those that aren't on this
+//!                                               computer; --json says how far it is, a line each
+//!                                               time
 //! lyceum month play <world.toml> <month> [--with <change>] [--at <where>] [--kind <kind>]
 //!             [--level <n>] [--unseen] [--things <class>,...] [--files <folder>]... [--fetch]
 //!             [--folder <folder>] [--game <client>] [--picture <png>]
@@ -186,6 +190,7 @@ lyceum month find <world.toml> <month> <question> [--show <field>,...] [--most <
 lyceum month show <world.toml> <month> <thing> [--empyrean <dir>]
 lyceum month faults <world.toml> [<month>] [--of missing|not-in-game|apart|misnamed|twice|no-model|unfinished|ungiven] [--empyrean <dir>]
 lyceum month rows <world.toml> <month> <new folder> [--with <change> | --yours <folder>] [--fetch] [--json] [--empyrean <dir>]
+lyceum month get <world.toml> [--json] [--empyrean <dir>]
 lyceum month play <world.toml> <month> [--with <change>] [--at <where>] [--kind <kind>] [--level <n>] [--unseen] [--things <class>,...] [--files <folder>]... [--fetch] [--folder <folder>] [--game <client>] [--picture <png>] [--empyrean <dir>]
 lyceum change add <world.toml> <work> <text> [--month <month>] [--dry-run] [--empyrean <dir>]
 lyceum change take <world.toml> <work> <file or folder>... --month <month> [--into <thing>] [--add] [--dry-run] [--empyrean <dir>]

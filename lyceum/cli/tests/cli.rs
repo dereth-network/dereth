@@ -411,9 +411,14 @@ fn a_month_or_a_change_is_refused_when_its_line_says_too_little_or_too_much() {
     for (line, says) in [
         (
             &["month"][..],
-            "month takes list, find, show, faults, rows or play",
+            "month takes list, find, show, faults, rows, get or play",
         ),
         (&["month", "list"], "list takes a world file"),
+        (&["month", "get"], "get takes a world file"),
+        (
+            &["month", "get", "world.toml", "--fetch"],
+            "--fetch is not a flag here",
+        ),
         (
             &["month", "find", "world.toml", "2012-02"],
             "find takes a world file, a month and a question",

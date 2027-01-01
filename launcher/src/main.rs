@@ -2652,6 +2652,15 @@ mod tests {
                 && page.contains("editButtons({ path: here.world, content: true }, on && free)"),
             "{page}"
         );
+        // It folds out as the worlds beside it do, once it is here; a world that has nothing to fold
+        // out leaves the room for the mark, so that the names stand under each other.
+        assert!(
+            page.contains(r#"data-ly-row="${esc(here.world)}""#)
+                && page.contains(r#"data-act="dereth-host""#)
+                && page
+                    .contains(r#"<div class="row ly-row static"><span class="fold-mark"></span>"#),
+            "{page}"
+        );
         let row = page_function("lyceumRow");
         let months = row.find("if (w.months) {").expect("its own detail");
         let end = months + row[months..].find("\n  }\n").expect("its end");
@@ -2713,14 +2722,37 @@ mod tests {
         );
         assert_page_function("lyceumRow", &["editButtons(w, on && !busy && !updating"]);
         let app = include_str!("../ui/app.js");
-        assert!(
-            app.contains(r#"act("open_lyceum", { world: d.lyceumWorld, edit: d.edit ?? null, "#)
-        );
+        assert!(app.contains("await openLyceum(d.lyceumWorld, d.edit ?? null)"));
         for name in ["old Lyceum", "new Lyceum", "Old Lyceum", "New Lyceum"] {
             for text in [app, include_str!("../ui/demo.js")] {
                 assert!(!text.contains(&format!("the {name}")), "{name}");
             }
         }
+    }
+
+    /// A world whose land isn't on this computer says so in its row, with the way to build it and to a
+    /// folder that has it; no folder is asked for before.
+    #[test]
+    fn a_world_without_its_land_says_where_that_is_built() {
+        assert_page_function("lyceumRow", &["${landAsk(w)}"]);
+        assert_page_function(
+            "landAsk",
+            &[
+                "if (ui.lyNoLand !== w.path) return \"\"",
+                "New Dereth's land isn't built on this computer yet.",
+                r#"data-act="ly-land-build""#,
+                r#"data-act="ly-land-choose" data-path="${esc(w.path)}""#,
+            ],
+        );
+        assert_page_function("openLyceum", &["choose = false", r#"act("open_lyceum", {"#]);
+        assert_page_function("noLand", &["ui.lyNoLand = opened.world"]);
+        let app = include_str!("../ui/app.js");
+        assert!(app.contains("noLand(opened);"));
+        let said = serde_json::to_value(crate::components::Opened::NoLand {
+            world: "w/world.toml".into(),
+        });
+        let told = serde_json::json!({ "kind": "no_land", "world": "w/world.toml" });
+        assert_eq!(said.unwrap(), told);
     }
 
     /// A new world starts from a month of Dereth, New Dereth while that is offered, nothing, or the

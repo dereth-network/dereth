@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::Arc;
+use std::time::Duration;
 
 use lyceum_annals::answer::Sent;
 use lyceum_annals::carried::Carried;
@@ -22,7 +24,7 @@ use lyceum_annals::{
 };
 use lyceum_annals::{Read, State, Sum, Timeline, Unwritten, Val, View, When, Work};
 use lyceum_foundry::export::{cache_folder, ImportProgram};
-use lyceum_foundry::months::{self, Getting, Ways};
+use lyceum_foundry::months::{self, Getting, Step, Ways};
 use lyceum_foundry::shared;
 
 use crate::{import_program, play, usage, Args};
@@ -30,6 +32,9 @@ use crate::{import_program, play, usage, Args};
 /// The flags every one of these commands takes: the folder of the server's import tool, the folder
 /// of world databases, and where what is read once is kept.
 const WAYS: [&str; 3] = ["empyrean", "databases", "kept"];
+
+/// How often it is said how far a download is.
+const SAYS: Duration = Duration::from_millis(250);
 
 /// What keeps a command from its work.
 enum No {
@@ -105,6 +110,23 @@ fn kept(args: &Args, world: &Path) -> PathBuf {
     })
 }
 
+/// Does something with the world whose file is `world` by the server's tool, the databases and the
+/// folder that the line names.
+fn by<T>(
+    args: &Args,
+    world: &Path,
+    does: impl FnOnce(&Ways<'_>) -> Result<T, String>,
+) -> Result<T, No> {
+    let tool = tool(args)?;
+    let kept = kept(args, world);
+    let databases = args.path("databases");
+    Ok(does(&Ways {
+        import: &ImportProgram(tool),
+        kept: &kept,
+        databases: databases.as_deref(),
+    })?)
+}
+
 /// Every month of the world whose file is `world`.
 fn open(args: &Args, world: &str) -> Result<Annals, No> {
     opened(args, world, None)
@@ -113,19 +135,13 @@ fn open(args: &Args, world: &str) -> Result<Annals, No> {
 /// [`open`], with the databases that the months up to `getting` are made from downloaded first,
 /// where they aren't here.
 fn opened(args: &Args, world: &str, getting: Option<&str>) -> Result<Annals, No> {
-    let tool = tool(args)?;
     let world = Path::new(world);
-    let kept = kept(args, world);
-    let databases = args.path("databases");
-    let ways = Ways {
-        import: &ImportProgram(tool),
-        kept: &kept,
-        databases: databases.as_deref(),
-    };
-    if getting.is_some() {
-        months::get_until(world, getting, &ways, &Getting::default())?;
-    }
-    let a = months::open(world, &ways, &Far::default())?;
+    let a = by(args, world, |ways| {
+        if getting.is_some() {
+            months::get_until(world, getting, ways, &Getting::default())?;
+        }
+        months::open(world, ways, &Far::default())
+    })?;
     if let Some(moved) = a.begun.as_ref().and_then(|b| b.moved()) {
         eprintln!("lyceum: {moved}");
     }
@@ -155,7 +171,7 @@ pub fn of_a_world(mut args: Args) -> Args {
     args
 }
 
-/// `lyceum month list|find|show|faults|rows|play`.
+/// `lyceum month list|find|show|faults|rows|get|play`.
 pub fn month(args: &Args) -> ExitCode {
     finish(match args.words.first().map(String::as_str) {
         Some("list") => list(args),
@@ -163,9 +179,10 @@ pub fn month(args: &Args) -> ExitCode {
         Some("show") => show(args),
         Some("faults") => faults(args),
         Some("rows") => rows(args),
+        Some("get") => get(args),
         Some("play") => play(args),
         _ => Err(No::Line(
-            "month takes list, find, show, faults, rows or play".to_owned(),
+            "month takes list, find, show, faults, rows, get or play".to_owned(),
         )),
     })
 }
@@ -315,6 +332,35 @@ fn rows(args: &Args) -> Done {
     if yours.own.is_some() {
         println!("with your changes: {}", count(work.acts().len(), "change"));
     }
+    Ok(true)
+}
+
+/// `month get`: the databases the world's months are made from, those that aren't on this computer.
+fn get(args: &Args) -> Done {
+    let [world] = words(args, "a world file")?;
+    flags(args, &[], &["json"])?;
+    let (world, tells) = (Path::new(world), args.switch("json"));
+    let getting = Getting::default();
+    by(args, world, |ways| {
+        let (done, ended) = channel::<()>();
+        std::thread::scope(|s| {
+            let getting = &getting;
+            s.spawn(move || {
+                let mut last = None;
+                while tells && ended.recv_timeout(SAYS) == Err(RecvTimeoutError::Timeout) {
+                    let Step::Got { done, of } = getting.step() else {
+                        continue;
+                    };
+                    if last.replace((done, of)) != Some((done, of)) {
+                        println!("{}", serde_json::json!({ "done": done, "total": of }));
+                    }
+                }
+            });
+            let got = months::get(world, ways, getting);
+            drop(done);
+            got
+        })
+    })?;
     Ok(true)
 }
 

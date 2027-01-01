@@ -78,6 +78,7 @@ const ui = {
   lyPublish: {},           // per Lyceum world: the hosted world chosen to publish it to
   lyDelete: null,          // the Lyceum world whose Delete asks to be confirmed, by its world file
   retailDelete: null,      // the bytes deleting the downloaded retail client frees, while its Remove asks to be confirmed
+  lyNoLand: null,          // the world whose land isn't on this computer, as it was to be edited, by its world file
   lyUpdateAsk: null,       // the official world whose Update asks whether to lose the player's changes, by its world file
   addFind: null,           // { purpose: "retail" | "dats", find }: a folder read from Library, waiting to be confirmed
   shownPasswords: {},      // per account on Accounts ("<world>/<account>"): its kept password as shown, null when none is kept
@@ -1732,7 +1733,7 @@ function lyceumRow(w, on, busy) {
   const row = `<div class="row ly-row" data-ly-row="${esc(w.path)}"><span class="fold-mark">${open ? "▾" : "▸"}</span>
       <div class="grow"><div class="name">${esc((w.months && w.title) || worldName(w.path))}</div><div class="sub" title="${esc(w.path)}">${esc(w.fetched ?? (w.begins ? `Starts from ${w.begins}` : parentOf(w.path)))}</div>
       ${w.outdated ? `<div class="sub warn">Its files are in an earlier format.</div>` : ""}
-      ${lyceumUpdateAsk(w)}${worldWork(w.path)}</div>
+      ${landAsk(w)}${lyceumUpdateAsk(w)}${worldWork(w.path)}</div>
       <div class="btns">${btns}</div></div>`;
   if (!open) return row;
   const target = ui.lyExport[w.path] ?? "empyrean";
@@ -1762,6 +1763,29 @@ function lyceumRow(w, on, busy) {
       ${lyceumDeleteRow(w, busy, c?.running)}</div>
     </div>`;
   return `<div class="ly-world open">${row}${detail}</div>`;
+}
+
+// A world built on New Dereth's land, when that isn't on this computer: where it is built, or the folder of one that
+// was built elsewhere.
+function landAsk(w) {
+  if (ui.lyNoLand !== w.path) return "";
+  return `<div class="share-row confirm" data-stop><span class="warn">New Dereth's land isn't built on this computer yet.</span>
+    <button class="btn mini-btn" data-act="ly-land-build" title="Its data files are made in the Library, from Asheron's Call 2's">Go to Library</button>
+    <button class="btn mini-btn" data-act="ly-land-choose" data-path="${esc(w.path)}" title="Choose the folder with overlay_cell.dat and overlay_portal.dat">Choose Folder</button>
+    <button class="btn mini-btn" data-act="ly-land-cancel">Cancel</button></div>`;
+}
+
+// Open world \`world\` in Lyceum, to change what \`edit\` says; with \`choose\`, over a land the player chooses.
+async function openLyceum(world, edit, choose = false) {
+  ui.lyNoLand = null;
+  noLand(await act("open_lyceum", { world, edit, choose, dats: defaultDats(), classic: defaultClassicDats() }));
+}
+
+// A world that wasn't opened as its land isn't here says so in its row.
+function noLand(opened) {
+  if (opened?.kind !== "no_land") return;
+  ui.lyNoLand = opened.world;
+  render();
 }
 
 // An official world's Update over the player's own changes, asked in place: Yes replaces the folder
@@ -1798,7 +1822,7 @@ function lyceumDeleteRow(w, busy, running) {
 }
 
 // What Dereth's files take.
-const DERETH_SIZE = "About 160 MB to download, and 740 MB on the disk";
+const DERETH_SIZE = "About 200 MB to download, and 1 GB on the disk";
 
 // What a new world can start from: a month of Dereth, New Dereth, nothing, or Lyceum's sample.
 const starts = () => [
@@ -1876,14 +1900,20 @@ function makePage() {
   const toCopy = (c?.offered ?? []).filter((o) => o.copied);
   const here = ui.snap.dereth_here;
   const free = !busy && !c?.world_work;
-  const copyRows = toCopy.map((o) => `<div class="row"><div class="grow"><div class="name">${esc(o.name)}</div>
+  // Dereth folds out once it is here, as the worlds beside it do.
+  const open = here && ui.lyOpen === here.world;
+  const canHost = ready("empyrean");
+  const derethRow = (row) => !open ? row : `<div class="ly-world open">${row}<div class="ly-detail" data-stop>
+      <p class="small muted">${esc(parentOf(here.world))}</p>
+      <div class="ly-actions"><div class="share-row"><button class="btn mini-btn" data-act="dereth-host" ${canHost ? "" : "disabled"} title="${canHost ? "Host a month of it." : "Download Empyrean first."}">Host This</button></div></div></div></div>`;
+  const copyRows = toCopy.map((o) => derethRow(`<div class="row ly-row ${here ? "" : "static"}" ${here ? `data-ly-row="${esc(here.world)}"` : ""}><span class="fold-mark">${!here ? "" : open ? "▾" : "▸"}</span><div class="grow"><div class="name">${esc(o.name)}</div>
       <div class="sub about" ${here ? `title="${esc(here.world)}"` : ""}>${esc(here ? here.version : o.about)}</div>${worldWork(o.name)}</div>
       <div class="btns">${here ? `${editButtons({ path: here.world, content: true }, on && free)}
         <button class="btn" data-act="dereth-get" ${free ? "" : "disabled"} title="Update to the latest official world version.">Update</button>`
         : `<button class="btn" data-act="dereth-get" ${on && free ? "" : "disabled"} title="${DERETH_SIZE}">Download</button>`}
-        <button class="btn" data-act="ly-copy" ${on && free ? "" : "disabled"} title="Copy all of its months into a world of your own">Make Your Own</button></div></div>`).join("");
+        <button class="btn" data-act="ly-copy" ${on && free ? "" : "disabled"} title="Copy all of its months into a world of your own">Make Your Own</button></div></div>`)).join("");
   const toFetch = (c?.offered ?? []).filter((o) => !o.copied && !worlds.some((w) => w.home && worldName(w.path) === o.folder));
-  const fetchRows = toFetch.map((o) => `<div class="row"><div class="grow"><div class="name">${esc(o.name)}</div>
+  const fetchRows = toFetch.map((o) => `<div class="row ly-row static"><span class="fold-mark"></span><div class="grow"><div class="name">${esc(o.name)}</div>
       <div class="sub about">${esc(o.about)}</div>${worldWork(o.name)}</div>
       <div class="btns"><button class="btn" data-ly-fetch="${esc(o.name)}" ${on && !busy && c?.home && ui.lyFetching !== o.name ? "" : "disabled"}>${ui.lyFetching === o.name ? "Downloading…" : "Download"}</button></div></div>`).join("");
   const officialRows = copyRows + official.map((w) => lyceumRow(w, on, busy)).join("") + fetchRows;
@@ -3710,12 +3740,11 @@ document.addEventListener("click", async (ev) => {
   if (d.srvRepublish) { await act("publish_host_world", { id: d.srvRepublish, world: serverBy(d.srvRepublish)?.publication?.source ?? null }); return; }
   // Build a world.
   if (d.lyStart && ui.lyceumDraft) { ui.lyceumDraft.start = d.lyStart; render(); readLyMonths(); return; }
-  if (d.lyceumWorld) { await act("open_lyceum", { world: d.lyceumWorld, edit: d.edit ?? null, dats: defaultDats(), classic: defaultClassicDats() }); return; }
+  if (d.lyceumWorld) { await openLyceum(d.lyceumWorld, d.edit ?? null); return; }
   if (d.lyFetch) {
     ui.lyFetching = d.lyFetch; render();
-    const world = await act("fetch_world_repository", { name: d.lyFetch });
+    await act("fetch_world_repository", { name: d.lyFetch });
     ui.lyFetching = null; render();
-    if (world) await act("open_lyceum", { world, edit: null, dats: defaultDats(), classic: defaultClassicDats() });
     return;
   }
   if (d.lyUpdate) { await updateLyceumWorld(d.lyUpdate, d.overwrite === "1"); return; }
@@ -3843,6 +3872,16 @@ document.addEventListener("click", async (ev) => {
     case "key-save": await saveKey(); break;
     case "delete-cancel": ui.confirmDelete = null; render(); break;
     case "ly-delete-cancel": ui.lyDelete = null; render(); break;
+    case "ly-land-cancel": ui.lyNoLand = null; render(); break;
+    case "ly-land-choose": await openLyceum(d.path, "land", true); break;
+    case "ly-land-build":
+      ui.lyNoLand = null;
+      ui.screen = "library";
+      await api("set_library_open", { key: `${realmGame()}.sets.newdereth`, open: true });
+      await pull();
+      render();
+      document.querySelector('[data-lib-fold="sets.newdereth"]')?.scrollIntoView();
+      break;
     case "ly-update-cancel": ui.lyUpdateAsk = null; render(); break;
     case "ly-new": ui.lyceumDraft = lyceumDraft("month"); render(); focusSoon("ly-name"); readLyMonths(); break;
     case "ly-copy": ui.lyceumDraft = lyceumDraft("copy"); render(); focusSoon("ly-name"); break;
@@ -3852,7 +3891,13 @@ document.addEventListener("click", async (ev) => {
       if (ui.lyceumDraft) readLyMonths();
       break;
     }
-    // The new world's form on the Empyrean page, for a month of this one.
+    // The new world's form on the Empyrean page, for a month of Dereth.
+    case "dereth-host":
+      ui.screen = "server";
+      newWorld();
+      focusSoon("new-name");
+      break;
+    // The same for a month of this one.
     case "ly-host": {
       const w = comp("lyceum")?.worlds?.find((x) => x.path === d.path);
       if (!w) break;
@@ -3870,11 +3915,12 @@ document.addEventListener("click", async (ev) => {
       render();
       try {
         const era = { empty: draft.era, copy: "months", newdereth: "newdereth" }[draft.start] ?? null;
-        await api("new_lyceum_world", { name: draft.name, parent: draft.parent, empty: true, era, month: draft.start === "month" ? draft.month : null, sample: draft.start === "sample", dats: defaultDats(), classic: defaultClassicDats() });
+        const opened = await api("new_lyceum_world", { name: draft.name, parent: draft.parent, empty: true, era, month: draft.start === "month" ? draft.month : null, sample: draft.start === "sample", dats: defaultDats(), classic: defaultClassicDats() });
         ui.lyceumDraft = null;
         ui.lyMaking = false;
         await pull();
         render();
+        noLand(opened);
       } catch (error) { ui.lyMaking = false; toast(String(error), true); await pull(); render(); }
       break;
     }

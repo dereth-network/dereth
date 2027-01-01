@@ -152,6 +152,25 @@ impl WorldWork {
     }
 }
 
+impl WorldWork {
+    /// World `world` while ACE's world databases are got for its months, a download being so `far`, or
+    /// while the months are read with them.
+    #[must_use]
+    pub fn of_databases(world: &str, far: Option<(u64, Option<u64>)>) -> Self {
+        let doing = match far {
+            Some(_) => "Downloading ACE's world database",
+            None => "Preparing ACE's world database",
+        };
+        Self {
+            world: world.to_owned(),
+            doing: doing.to_owned(),
+            done: far.map(|f| f.0),
+            total: far.and_then(|f| f.1),
+            files: false,
+        }
+    }
+}
+
 /// Say on Lyceum's page that world `world` is at `step`.
 fn world_at(shared: &Shared, world: &str, step: crate::world_repos::Step) {
     entry(&mut lock(shared), Product::Lyceum).view.world_work = Some(WorldWork::at(world, step));
@@ -2072,7 +2091,10 @@ impl Edit {
 /// files `classic` beside them, which a world built on Infiltration's files is drawn from. With no
 /// world, Lyceum's start screen. A world repository built on a converted land is opened over the
 /// Library's New Dereth data set when that holds the land it pins, else the land Lyceum remembers
-/// for it, else the one the person chooses now.
+/// for it. Without either nothing is opened, and the page is told so; with `choose` the person is asked
+/// for the land's folder then.
+// A command is given each piece of the launcher's state it reads, one argument each.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn open_lyceum(
     app: tauri::AppHandle,
@@ -2080,9 +2102,10 @@ pub async fn open_lyceum(
     backend: State<'_, crate::backend::Shared>,
     world: Option<PathBuf>,
     edit: Option<Edit>,
+    choose: Option<bool>,
     dats: Option<PathBuf>,
     classic: Option<PathBuf>,
-) -> Result<(), String> {
+) -> Result<Opened, String> {
     if let Some(world) = &world {
         let file = world_file(world);
         let work = entry(&mut lock(&shared), Product::Lyceum)
@@ -2097,21 +2120,46 @@ pub async fn open_lyceum(
     let built = |w: &Path| crate::backend::lock(&backend).newdereth_land(w);
     // Only the land's own editor is given the land it is built over.
     let over = world.as_deref().filter(|_| edit != Some(Edit::Content));
-    let Some(land) = land_for(&app, over, &built) else {
-        return Ok(());
+    let land = match (land_of(over, &built), &world) {
+        (Land::None, _) => None,
+        (Land::At(land), _) => Some(land),
+        (Land::Missing, Some(world)) if choose != Some(true) => {
+            return Ok(Opened::NoLand {
+                world: world.clone(),
+            });
+        }
+        (Land::Missing, _) => match choose_land(&app) {
+            Some(land) => Some(land),
+            None => return Ok(Opened::Nothing),
+        },
     };
     let ac2 = lyceum_ac2(&shared, &backend);
     let library = crate::backend::lock(&backend).library_folder();
     let open = world.map(|w| (w, edit));
-    open_editor(&shared, open, dats, classic, land, ac2, &library)
+    open_editor(&shared, open, dats, classic, land, ac2, &library)?;
+    Ok(Opened::Editor)
+}
+
+/// What came of opening a world.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Opened {
+    /// Its editor.
+    Editor,
+    /// Nothing, as the person wanted it no more.
+    Nothing,
+    /// Nothing: the land `world` is built on isn't on this computer.
+    NoLand { world: PathBuf },
 }
 
 /// Fetch the newest Dereth into the Library, unless it is there: the one that is opened, and that
-/// worlds of the player's own begin at. An older one is kept for the worlds that begin at it. What
-/// was done, for a person.
+/// worlds of the player's own begin at. An older one is kept for the worlds that begin at it. ACE's
+/// world databases that its months are made from come with it, where they aren't on this computer
+/// yet. What was done, for a person.
 ///
 /// # Errors
-/// One is being fetched, and the fetch's errors.
+/// One is being fetched, and the fetch's errors. Of the databases, that they are missing: Dereth is
+/// here then, and Lyceum downloads them too.
 #[tauri::command]
 pub async fn fetch_dereth(
     shared: State<'_, Shared>,
@@ -2126,6 +2174,7 @@ pub async fn fetch_dereth(
         }
         *work = Some(WorldWork::at(DERETH.name, Step::Looking));
     }
+    let lyceum = lyceum_command(&lock(&shared)).ok();
     let library = crate::backend::lock(&backend).library_folder();
     let working = shared.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -2137,19 +2186,106 @@ pub async fn fetch_dereth(
         let home = crate::host_months::releases_in(&library);
         let mut said = |step| world_at(&working, DERETH.name, step);
         let made = world_repos::keep(&remote, &DERETH, &home, &mut said);
+        let databases = match (&made, &lyceum) {
+            (Ok(now), Some(lyceum)) => get_databases(lyceum, &now.world, &mut |far| {
+                entry(&mut lock(&working), Product::Lyceum).view.world_work =
+                    Some(WorldWork::of_databases(DERETH.name, far));
+            }),
+            _ => Ok(()),
+        };
         world_done(&working);
-        made.map(|now| match before {
+        let now = made?;
+        let said = match before {
             Some(b) if b == now => format!("{} is up to date.", DERETH.name),
             Some(_) => format!("{} is updated to {}.", DERETH.name, now.version),
             None => format!("{} {} is downloaded.", DERETH.name, now.version),
-        })
+        };
+        databases.map_err(|why| {
+            format!("{said} ACE's world database isn't: {why} Edit Content can download it later.")
+        })?;
+        Ok(said)
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
+/// Get ACE's world databases that the months of the world whose file is `world` are made from, those
+/// that aren't on this computer, with the `lyceum` command `lyceum`, which also reads the months with
+/// them for its editor. `far` is told how far a download is. A Lyceum from before it could gets them
+/// once its editor is asked to.
+///
+/// # Errors
+/// What kept it from them, for a person.
+fn get_databases(
+    lyceum: &Path,
+    world: &Path,
+    far: &mut dyn FnMut(Option<(u64, Option<u64>)>),
+) -> Result<(), String> {
+    use std::io::{BufRead as _, BufReader, Read as _};
+    use std::process::Stdio;
+    far(None);
+    let mut cmd = command(lyceum);
+    cmd.args(["month", "get"]).arg(world).arg("--json");
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut runs = cmd.spawn().map_err(|e| e.to_string())?;
+    let says = runs.stderr.take();
+    let why = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(mut says) = says {
+            let _ = says.read_to_string(&mut text);
+        }
+        text
+    });
+    for line in runs
+        .stdout
+        .take()
+        .into_iter()
+        .flat_map(|o| BufReader::new(o).lines())
+    {
+        if let Some(at) = line.ok().and_then(|l| database_far(&l)) {
+            far(at);
+        }
+    }
+    let ended = runs.wait().map_err(|e| e.to_string())?;
+    let why = why.join().unwrap_or_default();
+    databases_got(ended.success(), &why)
+}
+
+/// How far the database is that a `line` of `lyceum month get` tells of: nothing once it is all here, and the
+/// months are read with it. `None` for a line that says something else.
+#[allow(clippy::option_option)]
+fn database_far(line: &str) -> Option<Option<(u64, Option<u64>)>> {
+    #[derive(Deserialize)]
+    struct Said {
+        done: u64,
+        total: Option<u64>,
+    }
+    let Said { done, total } = serde_json::from_str(line).ok()?;
+    Some((total != Some(done)).then_some((done, total)))
+}
+
+/// Whether the databases are here, of how `lyceum month get` ended and what it said.
+///
+/// # Errors
+/// What kept it from them, for a person.
+fn databases_got(got: bool, why: &str) -> Result<(), String> {
+    if got || why.contains("month takes ") {
+        return Ok(());
+    }
+    let line = why.lines().map(str::trim).find(|l| !l.is_empty());
+    Err(line.map_or_else(
+        || "the download ended early.".to_owned(),
+        |l| {
+            let l = l.trim_start_matches("lyceum: ").trim_end_matches('.');
+            format!("{l}.")
+        },
+    ))
+}
+
 /// Fetch the world repository the page offers by `name` into Lyceum's folder for worlds
-/// ([`crate::world_repos::fetch`]): its world file, for the page to open.
+/// ([`crate::world_repos::fetch`]): its world file.
 ///
 /// # Errors
 /// No such repository offered, no folder for worlds, a folder of its name there already, and the
@@ -2270,24 +2406,33 @@ pub async fn update_world_repository(
     Ok(WorldUpdate::Done { said })
 }
 
-/// The land world `world` is opened over: `Some(None)` for a world that takes none, `None` when
-/// the person was asked for it and chose nothing. `built` answers the land built on this computer
-/// for a world file, which comes before the one Lyceum remembers.
-fn land_for(
-    app: &tauri::AppHandle,
-    world: Option<&Path>,
-    built: &dyn Fn(&Path) -> Option<PathBuf>,
-) -> Option<Option<PathBuf>> {
-    use tauri_plugin_dialog::DialogExt;
+/// The land a world is opened over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Land {
+    /// It takes none, or is opened without.
+    None,
+    At(PathBuf),
+    /// It isn't on this computer.
+    Missing,
+}
+
+/// The land world `world` is opened over. `built` answers the land built on this computer for a world
+/// file, which comes before the one Lyceum remembers.
+fn land_of(world: Option<&Path>, built: &dyn Fn(&Path) -> Option<PathBuf>) -> Land {
     let Some(world) = world
         .map(world_file)
         .filter(|w| crate::lyceum_world::needs_land(w))
     else {
-        return Some(None);
+        return Land::None;
     };
-    if let Some(land) = built(&world).or_else(|| repository_land(&world)) {
-        return Some(Some(land));
-    }
+    built(&world)
+        .or_else(|| repository_land(&world))
+        .map_or(Land::Missing, Land::At)
+}
+
+/// Ask the person for the folder of a world's land. `None` when they choose none.
+fn choose_land(app: &tauri::AppHandle) -> Option<PathBuf> {
+    use tauri_plugin_dialog::DialogExt;
     app.dialog()
         .file()
         .set_title(
@@ -2295,7 +2440,6 @@ fn land_for(
         )
         .blocking_pick_folder()
         .and_then(|f| f.into_path().ok())
-        .map(Some)
 }
 
 /// `world`'s world file: `world` itself, or the `world.toml` in the folder it names, as a person
@@ -2708,7 +2852,6 @@ fn begun_world(made: bool, said: &str, why: &str) -> Result<PathBuf, String> {
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn new_lyceum_world(
-    app: tauri::AppHandle,
     shared: State<'_, Shared>,
     backend: State<'_, crate::backend::Shared>,
     name: String,
@@ -2719,7 +2862,7 @@ pub async fn new_lyceum_world(
     sample: Option<bool>,
     dats: Option<PathBuf>,
     classic: Option<PathBuf>,
-) -> Result<(), String> {
+) -> Result<Opened, String> {
     let start = match sample {
         Some(true) => Some(Start::Sample),
         _ => month.map(Start::Month),
@@ -2774,7 +2917,8 @@ pub async fn new_lyceum_world(
         .map_err(|e| e.to_string())??;
         list_fetched(&shared, &world);
         let open = Some((world, Some(Edit::Content)));
-        return open_editor(&shared, open, dats, classic, None, None, &library);
+        open_editor(&shared, open, dats, classic, None, None, &library)?;
+        return Ok(Opened::Editor);
     }
     if let Some(start) = start {
         let kept = crate::host_months::kept_dereth(&library);
@@ -2795,7 +2939,8 @@ pub async fn new_lyceum_world(
         .map_err(|e| e.to_string())??;
         list_fetched(&shared, &world);
         let open = Some((world, Some(Edit::Content)));
-        return open_editor(&shared, open, dats, classic, None, None, &library);
+        open_editor(&shared, open, dats, classic, None, None, &library)?;
+        return Ok(Opened::Editor);
     }
     if fork {
         let world = tauri::async_runtime::spawn_blocking(move || {
@@ -2811,12 +2956,15 @@ pub async fn new_lyceum_world(
         .map_err(|e| e.to_string())??;
         list_fetched(&shared, &world);
         let built = |w: &Path| crate::backend::lock(&backend).newdereth_land(w);
-        let Some(land) = land_for(&app, Some(&world), &built) else {
-            return Ok(());
+        let land = match land_of(Some(&world), &built) {
+            Land::None => None,
+            Land::At(land) => Some(land),
+            Land::Missing => return Ok(Opened::NoLand { world }),
         };
         let ac2 = lyceum_ac2(&shared, &backend);
         let open = Some((world, None));
-        return open_editor(&shared, open, dats, classic, land, ac2, &library);
+        open_editor(&shared, open, dats, classic, land, ac2, &library)?;
+        return Ok(Opened::Editor);
     }
     let output = tauri::async_runtime::spawn_blocking(move || {
         std::fs::create_dir_all(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -2831,7 +2979,8 @@ pub async fn new_lyceum_world(
     if output.status.success() {
         let world = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
         let open = Some((world, None));
-        return open_editor(shared, open, dats, classic, None, ac2, &library);
+        open_editor(shared, open, dats, classic, None, ac2, &library)?;
+        return Ok(Opened::Editor);
     }
     let error = String::from_utf8_lossy(&output.stderr);
     if error.contains("new is not a command") {
@@ -2943,8 +3092,13 @@ pub async fn choose_lyceum_world(
     };
     let world = folder.into_path().map_err(|e| e.to_string())?;
     let built = |w: &Path| crate::backend::lock(&backend).newdereth_land(w);
-    let Some(land) = land_for(&app, Some(&world), &built) else {
-        return Ok(());
+    let land = match land_of(Some(&world), &built) {
+        Land::None => None,
+        Land::At(land) => Some(land),
+        Land::Missing => match choose_land(&app) {
+            Some(land) => Some(land),
+            None => return Ok(()),
+        },
     };
     let ac2 = lyceum_ac2(&shared, &backend);
     let library = crate::backend::lock(&backend).library_folder();
@@ -3734,6 +3888,13 @@ mod tests {
                 .contains(&"--on".into())
         );
         assert_eq!(LYCEUM_SHOWS_ERRORS, "LYCEUM_STARTED_BY_SCREEN");
+        // What is built here comes first; with nothing it is said to be missing, and no world that
+        // takes none is.
+        let built = |_: &Path| Some(PathBuf::from("overlay"));
+        assert_eq!(land_of(Some(&world), &built), Land::At("overlay".into()));
+        assert_eq!(land_of(Some(&world), &|_| None), Land::Missing);
+        assert_eq!(land_of(Some(&plain), &built), Land::None);
+        assert_eq!(land_of(None, &built), Land::None);
     }
 
     /// A world of months is opened at them, over the folders of data files that are there; a Lyceum
@@ -3798,6 +3959,39 @@ mod tests {
         );
         assert!(from.world.unwrap().ends_with("x/world.toml"));
         assert_eq!(crate::lyceum_world::begun(&months), None);
+    }
+
+    /// ACE's world databases come with Dereth: how far they are is told by the lines of the `lyceum`
+    /// command, one that can't get them leaves that to its editor, and what kept it from them is said.
+    #[test]
+    fn aces_databases_come_with_dereth_and_how_far_they_are_is_said() {
+        let half = database_far(r#"{"done":5,"total":10}"#).expect("how far it is");
+        let work = WorldWork::of_databases("Dereth", half);
+        assert_eq!(work.doing, "Downloading ACE's world database");
+        assert_eq!((work.done, work.total), (Some(5), Some(10)));
+        // All of it is here, and the months are read with it.
+        let here = database_far(r#"{"done":10,"total":10}"#).expect("how far it is");
+        let work = WorldWork::of_databases("Dereth", here);
+        assert_eq!(work.doing, "Preparing ACE's world database");
+        assert_eq!((work.done, work.total), (None, None));
+        let unsized_one = database_far(r#"{"done":5,"total":null}"#);
+        assert_eq!(unsized_one, Some(Some((5, None))));
+        assert_eq!(database_far("reading"), None);
+
+        assert_eq!(databases_got(true, ""), Ok(()));
+        let older = "lyceum: month takes list, find, show, faults, rows or play\n";
+        assert_eq!(databases_got(false, older), Ok(()));
+        assert_eq!(
+            databases_got(
+                false,
+                "lyceum: Could not reach GitHub. Check your internet connection and try again.\n"
+            ),
+            Err("Could not reach GitHub. Check your internet connection and try again.".to_owned())
+        );
+        assert_eq!(
+            databases_got(false, ""),
+            Err("the download ended early.".to_owned())
+        );
     }
 
     /// A world that begins at a month is asked of the `lyceum` command, whose answer is the world,

@@ -523,6 +523,7 @@ lyceum month find <world.toml> <month> <question> [--show <field>,...] [--most <
 lyceum month show <world.toml> <month> <thing>
 lyceum month faults <world.toml> [<month>] [--of missing|not-in-game|apart|misnamed|twice|no-model|unfinished|ungiven]
 lyceum month rows <world.toml> <month> <new folder> [--with <change> | --yours <editor's settings folder>] [--fetch] [--json]
+lyceum month get <world.toml> [--json]
 lyceum month play <world.toml> <month> [--with <change>] [--at <where>] [--kind <kind>] [--level <n>]
             [--unseen] [--things <class>,...] [--files <folder>]... [--fetch] [--picture <png>]
 lyceum change add <world.toml> <work> <text> [--month <month>] [--dry-run]
