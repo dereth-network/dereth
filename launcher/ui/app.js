@@ -1800,11 +1800,12 @@ function lyceumDeleteRow(w, busy, running) {
 // What Dereth's files take.
 const DERETH_SIZE = "About 160 MB to download, and 740 MB on the disk";
 
-// What a new world can start from: a month of Dereth, New Dereth, or nothing.
+// What a new world can start from: a month of Dereth, New Dereth, nothing, or Lyceum's sample.
 const starts = () => [
   ["month", "A Month of Dereth", "The game as it was that month. Change its creatures, items and quests."],
   ...(ui.snap.new_dereth ? [["newdereth", "New Dereth", "All of it. Change its land and dungeons too."]] : []),
   ["empty", "Empty World", "The game's own land, with only what you put there."],
+  ["sample", "Sample World", "May 2014 with nine new pieces of armor, to see how your own are made."],
 ];
 
 // A new Lyceum world's form, as it opens.
@@ -1817,6 +1818,8 @@ function startRows(d) {
   let more = "";
   if (d.start === "month") {
     more = `<label class="lab" for="ly-month">MONTH</label>${ui.snap.dereth_here ? monthList(d) : derethNeeded()}`;
+  } else if (d.start === "sample" && !ui.snap.dereth_here) {
+    more = `<span class="lab">DERETH</span>${derethNeeded()}`;
   } else if (d.start === "empty") {
     const eras = [["eor", "End of Retail"], ["infiltration", "Infiltration"]].map(([v, l]) => `<option value="${v}" ${d.era === v ? "selected" : ""}>${l}</option>`).join("");
     more = `<label class="lab" for="ly-era">LAND</label><select id="ly-era" class="field" data-ly-field="era" style="max-width:260px">${eras}</select>`;
@@ -1889,7 +1892,7 @@ function makePage() {
   const d = ui.lyceumDraft;
   if (d) {
     const where = d.parent ?? c?.home ?? "";
-    const ok = folderName(d.name) && !busy && !c?.world_work && !ui.lyMaking && (d.start !== "month" || d.month);
+    const ok = folderName(d.name) && !busy && !c?.world_work && !ui.lyMaking && (d.start !== "month" || d.month) && (d.start !== "sample" || ui.snap.dereth_here);
     pending = `<section class="panel pending"><header><h1>NEW WORLD</h1></header>
       <div class="form">
         <label class="lab" for="ly-name">NAME</label><input id="ly-name" class="field" data-ly-field="name" value="${esc(d.name)}">
@@ -3866,9 +3869,8 @@ document.addEventListener("click", async (ev) => {
       ui.lyMaking = true;
       render();
       try {
-        // A world made here starts from nothing; the sample is the lyceum command's.
         const era = { empty: draft.era, copy: "months", newdereth: "newdereth" }[draft.start] ?? null;
-        await api("new_lyceum_world", { name: draft.name, parent: draft.parent, empty: true, era, month: draft.start === "month" ? draft.month : null, dats: defaultDats(), classic: defaultClassicDats() });
+        await api("new_lyceum_world", { name: draft.name, parent: draft.parent, empty: true, era, month: draft.start === "month" ? draft.month : null, sample: draft.start === "sample", dats: defaultDats(), classic: defaultClassicDats() });
         ui.lyceumDraft = null;
         ui.lyMaking = false;
         await pull();
@@ -4797,7 +4799,7 @@ async function demoJump() {
         document.querySelector('[data-act="month-move"]').click();
       }
     }
-    if (what === "make" && ["new", "month", "empty", "copy"].includes(arg)) ui.lyceumDraft = { ...lyceumDraft({ empty: "empty", copy: "copy" }[arg] ?? "month"), name: "Winter Event" };
+    if (what === "make" && ["new", "month", "empty", "copy", "sample"].includes(arg)) ui.lyceumDraft = { ...lyceumDraft({ empty: "empty", copy: "copy", sample: "sample" }[arg] ?? "month"), name: "Winter Event" };
     if (what === "make" && ["month", "every", "host"].includes(arg)) { await api("fetch_dereth"); await pull(); }
     if (what === "make" && arg === "month") { await readLyMonths(); ui.lyceumDraft.month = ui.lyMonths.months.find((m) => m.written && m.date >= "2003")?.id ?? ""; }
     if (what === "make" && ["every", "host"].includes(arg)) {

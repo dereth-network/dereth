@@ -491,6 +491,10 @@ mod tests {
                 {
                     continue;
                 }
+                // A folder with a world file is another sample world.
+                if p.join("world.toml").is_file() {
+                    continue;
+                }
                 if p.is_dir() {
                     todo.push(p);
                 } else {

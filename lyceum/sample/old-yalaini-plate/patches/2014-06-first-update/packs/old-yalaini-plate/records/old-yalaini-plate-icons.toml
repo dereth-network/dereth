@@ -1,0 +1,859 @@
+[[render-surface]]
+name = "old-yalaini-plate-helm-argenory"
+picture = "art/icons/old-yalaini-plate-helm-argenory.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-helm-berimphur"
+picture = "art/icons/old-yalaini-plate-helm-berimphur.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-helm-botched"
+picture = "art/icons/old-yalaini-plate-helm-botched.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-helm-colban"
+picture = "art/icons/old-yalaini-plate-helm-colban.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-helm-hennacin"
+picture = "art/icons/old-yalaini-plate-helm-hennacin.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-helm-lapyan"
+picture = "art/icons/old-yalaini-plate-helm-lapyan.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-helm-loot-blue"
+picture = "art/icons/old-yalaini-plate-helm-loot-blue.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-helm-loot-bronze"
+picture = "art/icons/old-yalaini-plate-helm-loot-bronze.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-helm-loot-gold"
+picture = "art/icons/old-yalaini-plate-helm-loot-gold.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-helm-loot-green"
+picture = "art/icons/old-yalaini-plate-helm-loot-green.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-helm-loot-purple"
+picture = "art/icons/old-yalaini-plate-helm-loot-purple.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-helm-loot-red"
+picture = "art/icons/old-yalaini-plate-helm-loot-red.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-helm-loot-silver"
+picture = "art/icons/old-yalaini-plate-helm-loot-silver.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-helm-loot-teal"
+picture = "art/icons/old-yalaini-plate-helm-loot-teal.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-helm-minalim"
+picture = "art/icons/old-yalaini-plate-helm-minalim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-helm-relanim"
+picture = "art/icons/old-yalaini-plate-helm-relanim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-helm-thananim"
+picture = "art/icons/old-yalaini-plate-helm-thananim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-helm-undyed"
+picture = "art/icons/old-yalaini-plate-helm-undyed.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-helm-verdalim"
+picture = "art/icons/old-yalaini-plate-helm-verdalim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-argenory"
+picture = "art/icons/old-yalaini-plate-chest-argenory.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-berimphur"
+picture = "art/icons/old-yalaini-plate-chest-berimphur.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-botched"
+picture = "art/icons/old-yalaini-plate-chest-botched.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-colban"
+picture = "art/icons/old-yalaini-plate-chest-colban.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-hennacin"
+picture = "art/icons/old-yalaini-plate-chest-hennacin.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-lapyan"
+picture = "art/icons/old-yalaini-plate-chest-lapyan.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-loot-blue"
+picture = "art/icons/old-yalaini-plate-chest-loot-blue.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-loot-bronze"
+picture = "art/icons/old-yalaini-plate-chest-loot-bronze.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-loot-gold"
+picture = "art/icons/old-yalaini-plate-chest-loot-gold.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-loot-green"
+picture = "art/icons/old-yalaini-plate-chest-loot-green.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-loot-purple"
+picture = "art/icons/old-yalaini-plate-chest-loot-purple.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-loot-red"
+picture = "art/icons/old-yalaini-plate-chest-loot-red.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-loot-silver"
+picture = "art/icons/old-yalaini-plate-chest-loot-silver.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-loot-teal"
+picture = "art/icons/old-yalaini-plate-chest-loot-teal.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-minalim"
+picture = "art/icons/old-yalaini-plate-chest-minalim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-relanim"
+picture = "art/icons/old-yalaini-plate-chest-relanim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-thananim"
+picture = "art/icons/old-yalaini-plate-chest-thananim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-undyed"
+picture = "art/icons/old-yalaini-plate-chest-undyed.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-chest-verdalim"
+picture = "art/icons/old-yalaini-plate-chest-verdalim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-argenory"
+picture = "art/icons/old-yalaini-plate-girth-argenory.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-berimphur"
+picture = "art/icons/old-yalaini-plate-girth-berimphur.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-botched"
+picture = "art/icons/old-yalaini-plate-girth-botched.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-colban"
+picture = "art/icons/old-yalaini-plate-girth-colban.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-hennacin"
+picture = "art/icons/old-yalaini-plate-girth-hennacin.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-lapyan"
+picture = "art/icons/old-yalaini-plate-girth-lapyan.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-loot-blue"
+picture = "art/icons/old-yalaini-plate-girth-loot-blue.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-loot-bronze"
+picture = "art/icons/old-yalaini-plate-girth-loot-bronze.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-loot-gold"
+picture = "art/icons/old-yalaini-plate-girth-loot-gold.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-loot-green"
+picture = "art/icons/old-yalaini-plate-girth-loot-green.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-loot-purple"
+picture = "art/icons/old-yalaini-plate-girth-loot-purple.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-loot-red"
+picture = "art/icons/old-yalaini-plate-girth-loot-red.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-loot-silver"
+picture = "art/icons/old-yalaini-plate-girth-loot-silver.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-loot-teal"
+picture = "art/icons/old-yalaini-plate-girth-loot-teal.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-minalim"
+picture = "art/icons/old-yalaini-plate-girth-minalim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-relanim"
+picture = "art/icons/old-yalaini-plate-girth-relanim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-thananim"
+picture = "art/icons/old-yalaini-plate-girth-thananim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-undyed"
+picture = "art/icons/old-yalaini-plate-girth-undyed.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-girth-verdalim"
+picture = "art/icons/old-yalaini-plate-girth-verdalim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-argenory"
+picture = "art/icons/old-yalaini-plate-pauldrons-argenory.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-berimphur"
+picture = "art/icons/old-yalaini-plate-pauldrons-berimphur.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-botched"
+picture = "art/icons/old-yalaini-plate-pauldrons-botched.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-colban"
+picture = "art/icons/old-yalaini-plate-pauldrons-colban.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-hennacin"
+picture = "art/icons/old-yalaini-plate-pauldrons-hennacin.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-lapyan"
+picture = "art/icons/old-yalaini-plate-pauldrons-lapyan.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-loot-blue"
+picture = "art/icons/old-yalaini-plate-pauldrons-loot-blue.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-loot-bronze"
+picture = "art/icons/old-yalaini-plate-pauldrons-loot-bronze.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-loot-gold"
+picture = "art/icons/old-yalaini-plate-pauldrons-loot-gold.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-loot-green"
+picture = "art/icons/old-yalaini-plate-pauldrons-loot-green.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-loot-purple"
+picture = "art/icons/old-yalaini-plate-pauldrons-loot-purple.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-loot-red"
+picture = "art/icons/old-yalaini-plate-pauldrons-loot-red.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-loot-silver"
+picture = "art/icons/old-yalaini-plate-pauldrons-loot-silver.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-loot-teal"
+picture = "art/icons/old-yalaini-plate-pauldrons-loot-teal.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-minalim"
+picture = "art/icons/old-yalaini-plate-pauldrons-minalim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-relanim"
+picture = "art/icons/old-yalaini-plate-pauldrons-relanim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-thananim"
+picture = "art/icons/old-yalaini-plate-pauldrons-thananim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-undyed"
+picture = "art/icons/old-yalaini-plate-pauldrons-undyed.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-pauldrons-verdalim"
+picture = "art/icons/old-yalaini-plate-pauldrons-verdalim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-argenory"
+picture = "art/icons/old-yalaini-plate-bracers-argenory.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-berimphur"
+picture = "art/icons/old-yalaini-plate-bracers-berimphur.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-botched"
+picture = "art/icons/old-yalaini-plate-bracers-botched.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-colban"
+picture = "art/icons/old-yalaini-plate-bracers-colban.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-hennacin"
+picture = "art/icons/old-yalaini-plate-bracers-hennacin.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-lapyan"
+picture = "art/icons/old-yalaini-plate-bracers-lapyan.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-loot-blue"
+picture = "art/icons/old-yalaini-plate-bracers-loot-blue.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-loot-bronze"
+picture = "art/icons/old-yalaini-plate-bracers-loot-bronze.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-loot-gold"
+picture = "art/icons/old-yalaini-plate-bracers-loot-gold.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-loot-green"
+picture = "art/icons/old-yalaini-plate-bracers-loot-green.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-loot-purple"
+picture = "art/icons/old-yalaini-plate-bracers-loot-purple.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-loot-red"
+picture = "art/icons/old-yalaini-plate-bracers-loot-red.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-loot-silver"
+picture = "art/icons/old-yalaini-plate-bracers-loot-silver.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-loot-teal"
+picture = "art/icons/old-yalaini-plate-bracers-loot-teal.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-minalim"
+picture = "art/icons/old-yalaini-plate-bracers-minalim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-relanim"
+picture = "art/icons/old-yalaini-plate-bracers-relanim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-thananim"
+picture = "art/icons/old-yalaini-plate-bracers-thananim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-undyed"
+picture = "art/icons/old-yalaini-plate-bracers-undyed.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-bracers-verdalim"
+picture = "art/icons/old-yalaini-plate-bracers-verdalim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-argenory"
+picture = "art/icons/old-yalaini-plate-gloves-argenory.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-berimphur"
+picture = "art/icons/old-yalaini-plate-gloves-berimphur.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-botched"
+picture = "art/icons/old-yalaini-plate-gloves-botched.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-colban"
+picture = "art/icons/old-yalaini-plate-gloves-colban.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-hennacin"
+picture = "art/icons/old-yalaini-plate-gloves-hennacin.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-lapyan"
+picture = "art/icons/old-yalaini-plate-gloves-lapyan.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-loot-blue"
+picture = "art/icons/old-yalaini-plate-gloves-loot-blue.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-loot-bronze"
+picture = "art/icons/old-yalaini-plate-gloves-loot-bronze.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-loot-gold"
+picture = "art/icons/old-yalaini-plate-gloves-loot-gold.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-loot-green"
+picture = "art/icons/old-yalaini-plate-gloves-loot-green.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-loot-purple"
+picture = "art/icons/old-yalaini-plate-gloves-loot-purple.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-loot-red"
+picture = "art/icons/old-yalaini-plate-gloves-loot-red.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-loot-silver"
+picture = "art/icons/old-yalaini-plate-gloves-loot-silver.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-loot-teal"
+picture = "art/icons/old-yalaini-plate-gloves-loot-teal.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-minalim"
+picture = "art/icons/old-yalaini-plate-gloves-minalim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-relanim"
+picture = "art/icons/old-yalaini-plate-gloves-relanim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-thananim"
+picture = "art/icons/old-yalaini-plate-gloves-thananim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-undyed"
+picture = "art/icons/old-yalaini-plate-gloves-undyed.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-gloves-verdalim"
+picture = "art/icons/old-yalaini-plate-gloves-verdalim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-argenory"
+picture = "art/icons/old-yalaini-plate-cuisses-argenory.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-berimphur"
+picture = "art/icons/old-yalaini-plate-cuisses-berimphur.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-botched"
+picture = "art/icons/old-yalaini-plate-cuisses-botched.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-colban"
+picture = "art/icons/old-yalaini-plate-cuisses-colban.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-hennacin"
+picture = "art/icons/old-yalaini-plate-cuisses-hennacin.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-lapyan"
+picture = "art/icons/old-yalaini-plate-cuisses-lapyan.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-loot-blue"
+picture = "art/icons/old-yalaini-plate-cuisses-loot-blue.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-loot-bronze"
+picture = "art/icons/old-yalaini-plate-cuisses-loot-bronze.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-loot-gold"
+picture = "art/icons/old-yalaini-plate-cuisses-loot-gold.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-loot-green"
+picture = "art/icons/old-yalaini-plate-cuisses-loot-green.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-loot-iron"
+picture = "art/icons/old-yalaini-plate-cuisses-loot-iron.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-loot-purple"
+picture = "art/icons/old-yalaini-plate-cuisses-loot-purple.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-loot-red"
+picture = "art/icons/old-yalaini-plate-cuisses-loot-red.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-loot-silver"
+picture = "art/icons/old-yalaini-plate-cuisses-loot-silver.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-loot-teal"
+picture = "art/icons/old-yalaini-plate-cuisses-loot-teal.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-minalim"
+picture = "art/icons/old-yalaini-plate-cuisses-minalim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-relanim"
+picture = "art/icons/old-yalaini-plate-cuisses-relanim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-thananim"
+picture = "art/icons/old-yalaini-plate-cuisses-thananim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-undyed"
+picture = "art/icons/old-yalaini-plate-cuisses-undyed.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-cuisses-verdalim"
+picture = "art/icons/old-yalaini-plate-cuisses-verdalim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-argenory"
+picture = "art/icons/old-yalaini-plate-greaves-argenory.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-berimphur"
+picture = "art/icons/old-yalaini-plate-greaves-berimphur.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-botched"
+picture = "art/icons/old-yalaini-plate-greaves-botched.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-colban"
+picture = "art/icons/old-yalaini-plate-greaves-colban.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-hennacin"
+picture = "art/icons/old-yalaini-plate-greaves-hennacin.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-lapyan"
+picture = "art/icons/old-yalaini-plate-greaves-lapyan.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-loot-blue"
+picture = "art/icons/old-yalaini-plate-greaves-loot-blue.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-loot-bronze"
+picture = "art/icons/old-yalaini-plate-greaves-loot-bronze.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-loot-gold"
+picture = "art/icons/old-yalaini-plate-greaves-loot-gold.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-loot-green"
+picture = "art/icons/old-yalaini-plate-greaves-loot-green.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-loot-purple"
+picture = "art/icons/old-yalaini-plate-greaves-loot-purple.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-loot-red"
+picture = "art/icons/old-yalaini-plate-greaves-loot-red.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-loot-silver"
+picture = "art/icons/old-yalaini-plate-greaves-loot-silver.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-loot-teal"
+picture = "art/icons/old-yalaini-plate-greaves-loot-teal.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-minalim"
+picture = "art/icons/old-yalaini-plate-greaves-minalim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-relanim"
+picture = "art/icons/old-yalaini-plate-greaves-relanim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-thananim"
+picture = "art/icons/old-yalaini-plate-greaves-thananim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-undyed"
+picture = "art/icons/old-yalaini-plate-greaves-undyed.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-greaves-verdalim"
+picture = "art/icons/old-yalaini-plate-greaves-verdalim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-argenory"
+picture = "art/icons/old-yalaini-plate-boots-argenory.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-berimphur"
+picture = "art/icons/old-yalaini-plate-boots-berimphur.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-botched"
+picture = "art/icons/old-yalaini-plate-boots-botched.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-colban"
+picture = "art/icons/old-yalaini-plate-boots-colban.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-hennacin"
+picture = "art/icons/old-yalaini-plate-boots-hennacin.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-lapyan"
+picture = "art/icons/old-yalaini-plate-boots-lapyan.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-loot-blue"
+picture = "art/icons/old-yalaini-plate-boots-loot-blue.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-loot-bronze"
+picture = "art/icons/old-yalaini-plate-boots-loot-bronze.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-loot-gold"
+picture = "art/icons/old-yalaini-plate-boots-loot-gold.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-loot-green"
+picture = "art/icons/old-yalaini-plate-boots-loot-green.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-loot-purple"
+picture = "art/icons/old-yalaini-plate-boots-loot-purple.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-loot-red"
+picture = "art/icons/old-yalaini-plate-boots-loot-red.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-loot-silver"
+picture = "art/icons/old-yalaini-plate-boots-loot-silver.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-loot-teal"
+picture = "art/icons/old-yalaini-plate-boots-loot-teal.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-minalim"
+picture = "art/icons/old-yalaini-plate-boots-minalim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-relanim"
+picture = "art/icons/old-yalaini-plate-boots-relanim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-thananim"
+picture = "art/icons/old-yalaini-plate-boots-thananim.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-undyed"
+picture = "art/icons/old-yalaini-plate-boots-undyed.png"
+format = "a8r8g8b8"
+
+[[render-surface]]
+name = "old-yalaini-plate-boots-verdalim"
+picture = "art/icons/old-yalaini-plate-boots-verdalim.png"
+format = "a8r8g8b8"

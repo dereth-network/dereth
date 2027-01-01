@@ -578,3 +578,27 @@ fn new_from_a_month_prints_the_new_worlds_file_and_says_in_one_line_why_it_cant(
     assert!(dir.join("user").is_dir());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The sample world is found where this program is, in the checkout it was built in.
+#[test]
+fn new_with_the_sample_says_in_one_line_why_it_cant_be_copied() {
+    let dir = std::env::temp_dir().join(format!("lyceum-cli-sample-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("other/base")).unwrap();
+    let other = dir.join("other/world.toml");
+    std::fs::write(&other, "key = \"other\"\npacks = [\"base\"]\n").unwrap();
+    std::fs::write(dir.join("other/base/pack.toml"), "name = \"base\"\n").unwrap();
+    let (to, from) = (dir.join("mine"), other.to_str().unwrap());
+    let to = to.to_str().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_lyceum"))
+        .args(["new", to, "--sample", "--from", from, "--title", "Mine"])
+        .env("LOCALAPPDATA", dir.join("user"))
+        .env("XDG_DATA_HOME", dir.join("user"))
+        .env("HOME", dir.join("user"))
+        .output()
+        .expect("the lyceum command runs");
+    assert_eq!(out.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.ends_with("world.toml isn't Dereth\n"), "{said}");
+    assert_eq!(said.lines().count(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

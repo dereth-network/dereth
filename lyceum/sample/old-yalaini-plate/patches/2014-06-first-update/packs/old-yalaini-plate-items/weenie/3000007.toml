@@ -1,0 +1,45 @@
+[[weenie]]
+class = 3000007
+class_name = "oldyalainiplategreaves"
+type = "Clothing"
+prov = { from = "source", source = "ACE-World-16PY", revision = "v0.8.8", note = "its numbers are half of the Celdon Leggings (6045)" }
+
+[weenie.int]
+ItemType = 2
+PaletteTemplate = 0
+ClothingPriority = 512
+EncumbranceVal = 1200
+Mass = 600
+ValidLocations = 16384
+ItemUseable = 1
+Value = 712
+ArmorType = 32
+ArmorLevel = 110
+PhysicsState = 1044
+
+[weenie.bool]
+Inscribable = true
+Dyable = true
+
+[weenie.float]
+Shade = 0.0
+ArmorModVsSlash = 1.3
+ArmorModVsPierce = 1.0
+ArmorModVsBludgeon = 1.0
+ArmorModVsCold = 0.4
+ArmorModVsFire = 0.4
+ArmorModVsAcid = 0.6
+ArmorModVsElectric = 0.4
+BulkMod = 1.0
+SizeMod = 1.0
+
+[weenie.string]
+Name = "Old Yalaini Plate Greaves"
+
+[weenie.did]
+Setup = 0x020000D1
+SoundTable = 0x20000014
+PaletteBase = 0x0400007E
+ClothingBase = 0x10000873
+Icon = 0x06007603
+PhysicsEffectTable = 0x3400002B

@@ -1,0 +1,15 @@
+# Lyceum's sample world: nine pieces of armor of its own, in the month after May 2014. The months up
+# to that one are read from Dereth, which this folder doesn't hold.
+format_version = 1
+key = "old-yalaini-plate"
+game = "ac1"
+title = "Old Yalaini Plate"
+lineage = ["2014-06-first-update"]
+
+[ids]
+classes = [3000000, 3999999]
+
+[from]
+key = "empyrean-world"
+title = "Dereth"
+month = "2014-05-may-patch"

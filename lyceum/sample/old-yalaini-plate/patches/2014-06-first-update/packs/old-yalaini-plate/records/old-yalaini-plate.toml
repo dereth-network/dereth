@@ -1,0 +1,2127 @@
+[[model]]
+name = "old-yalaini-plate-helm"
+file = "art/old-yalaini-plate-helm.glb"
+dye = "art/old-yalaini-plate-helm-dye.png"
+collision = "none"
+
+[[model]]
+name = "old-yalaini-plate-chest"
+file = "art/old-yalaini-plate-chest.glb"
+dye = "art/old-yalaini-plate-chest-dye.png"
+collision = "none"
+
+[[model]]
+name = "old-yalaini-plate-girth"
+file = "art/old-yalaini-plate-girth.glb"
+dye = "art/old-yalaini-plate-girth-dye.png"
+collision = "none"
+
+[[model]]
+name = "old-yalaini-plate-pauldrons"
+file = "art/old-yalaini-plate-pauldrons.glb"
+dye = "art/old-yalaini-plate-pauldrons-dye.png"
+collision = "none"
+
+[[model]]
+name = "old-yalaini-plate-bracers"
+file = "art/old-yalaini-plate-bracers.glb"
+dye = "art/old-yalaini-plate-bracers-dye.png"
+collision = "none"
+
+[[model]]
+name = "old-yalaini-plate-limbs"
+file = "art/old-yalaini-plate-limbs.glb"
+dye = "art/old-yalaini-plate-limbs-dye.png"
+collision = "none"
+
+[[clothing]]
+name = "old-yalaini-plate-helm"
+dyes_like = 0x1000000A
+
+[[clothing.scheme]]
+scheme = 1
+icon = "old-yalaini-plate-helm-loot-teal"
+
+[[clothing.scheme]]
+scheme = 2
+icon = "old-yalaini-plate-helm-loot-blue"
+
+[[clothing.scheme]]
+scheme = 3
+icon = "old-yalaini-plate-helm-loot-purple"
+
+[[clothing.scheme]]
+scheme = 4
+icon = "old-yalaini-plate-helm-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 5
+icon = "old-yalaini-plate-helm-loot-blue"
+
+[[clothing.scheme]]
+scheme = 6
+icon = "old-yalaini-plate-helm-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 7
+icon = "old-yalaini-plate-helm-loot-green"
+
+[[clothing.scheme]]
+scheme = 8
+icon = "old-yalaini-plate-helm-loot-green"
+
+[[clothing.scheme]]
+scheme = 9
+icon = "old-yalaini-plate-helm-loot-silver"
+
+[[clothing.scheme]]
+scheme = 10
+icon = "old-yalaini-plate-helm-loot-blue"
+
+[[clothing.scheme]]
+scheme = 11
+icon = "old-yalaini-plate-helm-loot-red"
+
+[[clothing.scheme]]
+scheme = 12
+icon = "old-yalaini-plate-helm-loot-blue"
+
+[[clothing.scheme]]
+scheme = 13
+icon = "old-yalaini-plate-helm-loot-purple"
+
+[[clothing.scheme]]
+scheme = 14
+icon = "old-yalaini-plate-helm-loot-red"
+
+[[clothing.scheme]]
+scheme = 15
+icon = "old-yalaini-plate-helm-loot-purple"
+
+[[clothing.scheme]]
+scheme = 16
+icon = "old-yalaini-plate-helm-loot-red"
+
+[[clothing.scheme]]
+scheme = 17
+icon = "old-yalaini-plate-helm-loot-gold"
+
+[[clothing.scheme]]
+scheme = 18
+icon = "old-yalaini-plate-helm-loot-gold"
+
+[[clothing.scheme]]
+scheme = 84
+icon = "old-yalaini-plate-helm-verdalim"
+
+[[clothing.scheme]]
+scheme = 85
+icon = "old-yalaini-plate-helm-hennacin"
+
+[[clothing.scheme]]
+scheme = 86
+icon = "old-yalaini-plate-helm-berimphur"
+
+[[clothing.scheme]]
+scheme = 87
+icon = "old-yalaini-plate-helm-botched"
+
+[[clothing.scheme]]
+scheme = 88
+icon = "old-yalaini-plate-helm-lapyan"
+
+[[clothing.scheme]]
+scheme = 89
+icon = "old-yalaini-plate-helm-minalim"
+
+[[clothing.scheme]]
+scheme = 90
+icon = "old-yalaini-plate-helm-argenory"
+
+[[clothing.scheme]]
+scheme = 91
+icon = "old-yalaini-plate-helm-colban"
+
+[[clothing.scheme]]
+scheme = 92
+icon = "old-yalaini-plate-helm-relanim"
+
+[[clothing.scheme]]
+scheme = 93
+icon = "old-yalaini-plate-helm-thananim"
+
+[[clothing.body]]
+setup = 0x02000001
+parts = [
+  { part = 16, model = "old-yalaini-plate-helm-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200004E
+parts = [
+  { part = 16, model = "old-yalaini-plate-helm-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001907
+parts = [
+  { part = 16, model = "old-yalaini-plate-helm-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x020019ED
+parts = [
+  { part = 16, model = "old-yalaini-plate-helm-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196D
+parts = [
+  { part = 16, model = "old-yalaini-plate-helm-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196E
+parts = [
+  { part = 16, model = "old-yalaini-plate-helm-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196F
+parts = [
+  { part = 16, model = "old-yalaini-plate-helm-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001970
+parts = [
+  { part = 16, model = "old-yalaini-plate-helm-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A0C
+parts = [
+  { part = 16, model = "old-yalaini-plate-helm-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A0E
+parts = [
+  { part = 16, model = "old-yalaini-plate-helm-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A10
+parts = [
+  { part = 16, model = "old-yalaini-plate-helm-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A12
+parts = [
+  { part = 16, model = "old-yalaini-plate-helm-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A14
+parts = [
+  { part = 16, model = "old-yalaini-plate-helm-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A16
+parts = [
+  { part = 16, model = "old-yalaini-plate-helm-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A18
+parts = [
+  { part = 16, model = "old-yalaini-plate-helm-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A1A
+parts = [
+  { part = 16, model = "old-yalaini-plate-helm-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x020000DA
+parts = [{ part = 0, model = "old-yalaini-plate-helm-part-1-lod-0" }]
+
+[[clothing]]
+name = "old-yalaini-plate-chest"
+dyes_like = 0x10000055
+
+[[clothing.scheme]]
+scheme = 1
+icon = "old-yalaini-plate-chest-loot-teal"
+
+[[clothing.scheme]]
+scheme = 2
+icon = "old-yalaini-plate-chest-loot-blue"
+
+[[clothing.scheme]]
+scheme = 3
+icon = "old-yalaini-plate-chest-loot-purple"
+
+[[clothing.scheme]]
+scheme = 4
+icon = "old-yalaini-plate-chest-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 5
+icon = "old-yalaini-plate-chest-loot-blue"
+
+[[clothing.scheme]]
+scheme = 6
+icon = "old-yalaini-plate-chest-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 7
+icon = "old-yalaini-plate-chest-loot-green"
+
+[[clothing.scheme]]
+scheme = 8
+icon = "old-yalaini-plate-chest-loot-green"
+
+[[clothing.scheme]]
+scheme = 9
+icon = "old-yalaini-plate-chest-loot-silver"
+
+[[clothing.scheme]]
+scheme = 10
+icon = "old-yalaini-plate-chest-loot-blue"
+
+[[clothing.scheme]]
+scheme = 11
+icon = "old-yalaini-plate-chest-loot-red"
+
+[[clothing.scheme]]
+scheme = 12
+icon = "old-yalaini-plate-chest-loot-blue"
+
+[[clothing.scheme]]
+scheme = 13
+icon = "old-yalaini-plate-chest-loot-purple"
+
+[[clothing.scheme]]
+scheme = 14
+icon = "old-yalaini-plate-chest-loot-red"
+
+[[clothing.scheme]]
+scheme = 15
+icon = "old-yalaini-plate-chest-loot-purple"
+
+[[clothing.scheme]]
+scheme = 16
+icon = "old-yalaini-plate-chest-loot-red"
+
+[[clothing.scheme]]
+scheme = 17
+icon = "old-yalaini-plate-chest-loot-gold"
+
+[[clothing.scheme]]
+scheme = 18
+icon = "old-yalaini-plate-chest-loot-gold"
+
+[[clothing.scheme]]
+scheme = 84
+icon = "old-yalaini-plate-chest-verdalim"
+
+[[clothing.scheme]]
+scheme = 85
+icon = "old-yalaini-plate-chest-hennacin"
+
+[[clothing.scheme]]
+scheme = 86
+icon = "old-yalaini-plate-chest-berimphur"
+
+[[clothing.scheme]]
+scheme = 87
+icon = "old-yalaini-plate-chest-botched"
+
+[[clothing.scheme]]
+scheme = 88
+icon = "old-yalaini-plate-chest-lapyan"
+
+[[clothing.scheme]]
+scheme = 89
+icon = "old-yalaini-plate-chest-minalim"
+
+[[clothing.scheme]]
+scheme = 90
+icon = "old-yalaini-plate-chest-argenory"
+
+[[clothing.scheme]]
+scheme = 91
+icon = "old-yalaini-plate-chest-colban"
+
+[[clothing.scheme]]
+scheme = 92
+icon = "old-yalaini-plate-chest-relanim"
+
+[[clothing.scheme]]
+scheme = 93
+icon = "old-yalaini-plate-chest-thananim"
+
+[[clothing.body]]
+setup = 0x02000001
+parts = [
+  { part = 9, model = "old-yalaini-plate-chest-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200004E
+parts = [
+  { part = 9, model = "old-yalaini-plate-chest-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001907
+parts = [
+  { part = 9, model = "old-yalaini-plate-chest-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x020019ED
+parts = [
+  { part = 9, model = "old-yalaini-plate-chest-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196D
+parts = [
+  { part = 9, model = "old-yalaini-plate-chest-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196E
+parts = [
+  { part = 9, model = "old-yalaini-plate-chest-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196F
+parts = [
+  { part = 9, model = "old-yalaini-plate-chest-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001970
+parts = [
+  { part = 9, model = "old-yalaini-plate-chest-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A0C
+parts = [
+  { part = 9, model = "old-yalaini-plate-chest-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A0E
+parts = [
+  { part = 9, model = "old-yalaini-plate-chest-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A10
+parts = [
+  { part = 9, model = "old-yalaini-plate-chest-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A12
+parts = [
+  { part = 9, model = "old-yalaini-plate-chest-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A14
+parts = [
+  { part = 9, model = "old-yalaini-plate-chest-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A16
+parts = [
+  { part = 9, model = "old-yalaini-plate-chest-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A18
+parts = [
+  { part = 9, model = "old-yalaini-plate-chest-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A1A
+parts = [
+  { part = 9, model = "old-yalaini-plate-chest-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x020000D2
+parts = [{ part = 0, model = "old-yalaini-plate-chest-part-1-lod-0" }]
+
+[[clothing]]
+name = "old-yalaini-plate-girth"
+dyes_like = 0x10000043
+
+[[clothing.scheme]]
+scheme = 1
+icon = "old-yalaini-plate-girth-loot-teal"
+
+[[clothing.scheme]]
+scheme = 2
+icon = "old-yalaini-plate-girth-loot-blue"
+
+[[clothing.scheme]]
+scheme = 3
+icon = "old-yalaini-plate-girth-loot-purple"
+
+[[clothing.scheme]]
+scheme = 4
+icon = "old-yalaini-plate-girth-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 5
+icon = "old-yalaini-plate-girth-loot-blue"
+
+[[clothing.scheme]]
+scheme = 6
+icon = "old-yalaini-plate-girth-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 7
+icon = "old-yalaini-plate-girth-loot-green"
+
+[[clothing.scheme]]
+scheme = 8
+icon = "old-yalaini-plate-girth-loot-green"
+
+[[clothing.scheme]]
+scheme = 9
+icon = "old-yalaini-plate-girth-loot-silver"
+
+[[clothing.scheme]]
+scheme = 10
+icon = "old-yalaini-plate-girth-loot-blue"
+
+[[clothing.scheme]]
+scheme = 11
+icon = "old-yalaini-plate-girth-loot-red"
+
+[[clothing.scheme]]
+scheme = 12
+icon = "old-yalaini-plate-girth-loot-blue"
+
+[[clothing.scheme]]
+scheme = 13
+icon = "old-yalaini-plate-girth-loot-purple"
+
+[[clothing.scheme]]
+scheme = 14
+icon = "old-yalaini-plate-girth-loot-red"
+
+[[clothing.scheme]]
+scheme = 15
+icon = "old-yalaini-plate-girth-loot-purple"
+
+[[clothing.scheme]]
+scheme = 16
+icon = "old-yalaini-plate-girth-loot-red"
+
+[[clothing.scheme]]
+scheme = 17
+icon = "old-yalaini-plate-girth-loot-gold"
+
+[[clothing.scheme]]
+scheme = 18
+icon = "old-yalaini-plate-girth-loot-gold"
+
+[[clothing.scheme]]
+scheme = 84
+icon = "old-yalaini-plate-girth-verdalim"
+
+[[clothing.scheme]]
+scheme = 85
+icon = "old-yalaini-plate-girth-hennacin"
+
+[[clothing.scheme]]
+scheme = 86
+icon = "old-yalaini-plate-girth-berimphur"
+
+[[clothing.scheme]]
+scheme = 87
+icon = "old-yalaini-plate-girth-botched"
+
+[[clothing.scheme]]
+scheme = 88
+icon = "old-yalaini-plate-girth-lapyan"
+
+[[clothing.scheme]]
+scheme = 89
+icon = "old-yalaini-plate-girth-minalim"
+
+[[clothing.scheme]]
+scheme = 90
+icon = "old-yalaini-plate-girth-argenory"
+
+[[clothing.scheme]]
+scheme = 91
+icon = "old-yalaini-plate-girth-colban"
+
+[[clothing.scheme]]
+scheme = 92
+icon = "old-yalaini-plate-girth-relanim"
+
+[[clothing.scheme]]
+scheme = 93
+icon = "old-yalaini-plate-girth-thananim"
+
+[[clothing.body]]
+setup = 0x02000001
+parts = [
+  { part = 0, model = "old-yalaini-plate-girth-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200004E
+parts = [
+  { part = 0, model = "old-yalaini-plate-girth-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001907
+parts = [
+  { part = 0, model = "old-yalaini-plate-girth-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x020019ED
+parts = [
+  { part = 0, model = "old-yalaini-plate-girth-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196D
+parts = [
+  { part = 0, model = "old-yalaini-plate-girth-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196E
+parts = [
+  { part = 0, model = "old-yalaini-plate-girth-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196F
+parts = [
+  { part = 0, model = "old-yalaini-plate-girth-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001970
+parts = [
+  { part = 0, model = "old-yalaini-plate-girth-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A0C
+parts = [
+  { part = 0, model = "old-yalaini-plate-girth-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A0E
+parts = [
+  { part = 0, model = "old-yalaini-plate-girth-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A10
+parts = [
+  { part = 0, model = "old-yalaini-plate-girth-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A12
+parts = [
+  { part = 0, model = "old-yalaini-plate-girth-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A14
+parts = [
+  { part = 0, model = "old-yalaini-plate-girth-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A16
+parts = [
+  { part = 0, model = "old-yalaini-plate-girth-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A18
+parts = [
+  { part = 0, model = "old-yalaini-plate-girth-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A1A
+parts = [
+  { part = 0, model = "old-yalaini-plate-girth-part-0-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x020000D7
+parts = [{ part = 0, model = "old-yalaini-plate-girth-part-1-lod-0" }]
+
+[[clothing]]
+name = "old-yalaini-plate-pauldrons"
+dyes_like = 0x1000004F
+
+[[clothing.scheme]]
+scheme = 1
+icon = "old-yalaini-plate-pauldrons-loot-teal"
+
+[[clothing.scheme]]
+scheme = 2
+icon = "old-yalaini-plate-pauldrons-loot-blue"
+
+[[clothing.scheme]]
+scheme = 3
+icon = "old-yalaini-plate-pauldrons-loot-purple"
+
+[[clothing.scheme]]
+scheme = 4
+icon = "old-yalaini-plate-pauldrons-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 5
+icon = "old-yalaini-plate-pauldrons-loot-blue"
+
+[[clothing.scheme]]
+scheme = 6
+icon = "old-yalaini-plate-pauldrons-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 7
+icon = "old-yalaini-plate-pauldrons-loot-green"
+
+[[clothing.scheme]]
+scheme = 8
+icon = "old-yalaini-plate-pauldrons-loot-green"
+
+[[clothing.scheme]]
+scheme = 9
+icon = "old-yalaini-plate-pauldrons-loot-silver"
+
+[[clothing.scheme]]
+scheme = 10
+icon = "old-yalaini-plate-pauldrons-loot-blue"
+
+[[clothing.scheme]]
+scheme = 11
+icon = "old-yalaini-plate-pauldrons-loot-red"
+
+[[clothing.scheme]]
+scheme = 12
+icon = "old-yalaini-plate-pauldrons-loot-blue"
+
+[[clothing.scheme]]
+scheme = 13
+icon = "old-yalaini-plate-pauldrons-loot-purple"
+
+[[clothing.scheme]]
+scheme = 14
+icon = "old-yalaini-plate-pauldrons-loot-red"
+
+[[clothing.scheme]]
+scheme = 15
+icon = "old-yalaini-plate-pauldrons-loot-purple"
+
+[[clothing.scheme]]
+scheme = 16
+icon = "old-yalaini-plate-pauldrons-loot-red"
+
+[[clothing.scheme]]
+scheme = 17
+icon = "old-yalaini-plate-pauldrons-loot-gold"
+
+[[clothing.scheme]]
+scheme = 18
+icon = "old-yalaini-plate-pauldrons-loot-gold"
+
+[[clothing.scheme]]
+scheme = 84
+icon = "old-yalaini-plate-pauldrons-verdalim"
+
+[[clothing.scheme]]
+scheme = 85
+icon = "old-yalaini-plate-pauldrons-hennacin"
+
+[[clothing.scheme]]
+scheme = 86
+icon = "old-yalaini-plate-pauldrons-berimphur"
+
+[[clothing.scheme]]
+scheme = 87
+icon = "old-yalaini-plate-pauldrons-botched"
+
+[[clothing.scheme]]
+scheme = 88
+icon = "old-yalaini-plate-pauldrons-lapyan"
+
+[[clothing.scheme]]
+scheme = 89
+icon = "old-yalaini-plate-pauldrons-minalim"
+
+[[clothing.scheme]]
+scheme = 90
+icon = "old-yalaini-plate-pauldrons-argenory"
+
+[[clothing.scheme]]
+scheme = 91
+icon = "old-yalaini-plate-pauldrons-colban"
+
+[[clothing.scheme]]
+scheme = 92
+icon = "old-yalaini-plate-pauldrons-relanim"
+
+[[clothing.scheme]]
+scheme = 93
+icon = "old-yalaini-plate-pauldrons-thananim"
+
+[[clothing.body]]
+setup = 0x02000001
+parts = [
+  { part = 10, model = "old-yalaini-plate-pauldrons-part-0-lod-0" },
+  { part = 13, model = "old-yalaini-plate-pauldrons-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200004E
+parts = [
+  { part = 10, model = "old-yalaini-plate-pauldrons-part-0-lod-0" },
+  { part = 13, model = "old-yalaini-plate-pauldrons-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001907
+parts = [
+  { part = 10, model = "old-yalaini-plate-pauldrons-part-0-lod-0" },
+  { part = 13, model = "old-yalaini-plate-pauldrons-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x020019ED
+parts = [
+  { part = 10, model = "old-yalaini-plate-pauldrons-part-0-lod-0" },
+  { part = 13, model = "old-yalaini-plate-pauldrons-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196D
+parts = [
+  { part = 10, model = "old-yalaini-plate-pauldrons-part-0-lod-0" },
+  { part = 13, model = "old-yalaini-plate-pauldrons-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196E
+parts = [
+  { part = 10, model = "old-yalaini-plate-pauldrons-part-0-lod-0" },
+  { part = 13, model = "old-yalaini-plate-pauldrons-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196F
+parts = [
+  { part = 10, model = "old-yalaini-plate-pauldrons-part-0-lod-0" },
+  { part = 13, model = "old-yalaini-plate-pauldrons-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001970
+parts = [
+  { part = 10, model = "old-yalaini-plate-pauldrons-part-0-lod-0" },
+  { part = 13, model = "old-yalaini-plate-pauldrons-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A0C
+parts = [
+  { part = 10, model = "old-yalaini-plate-pauldrons-part-0-lod-0" },
+  { part = 13, model = "old-yalaini-plate-pauldrons-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A0E
+parts = [
+  { part = 10, model = "old-yalaini-plate-pauldrons-part-0-lod-0" },
+  { part = 13, model = "old-yalaini-plate-pauldrons-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A10
+parts = [
+  { part = 10, model = "old-yalaini-plate-pauldrons-part-0-lod-0" },
+  { part = 13, model = "old-yalaini-plate-pauldrons-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A12
+parts = [
+  { part = 10, model = "old-yalaini-plate-pauldrons-part-0-lod-0" },
+  { part = 13, model = "old-yalaini-plate-pauldrons-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A14
+parts = [
+  { part = 10, model = "old-yalaini-plate-pauldrons-part-0-lod-0" },
+  { part = 13, model = "old-yalaini-plate-pauldrons-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A16
+parts = [
+  { part = 10, model = "old-yalaini-plate-pauldrons-part-0-lod-0" },
+  { part = 13, model = "old-yalaini-plate-pauldrons-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A18
+parts = [
+  { part = 10, model = "old-yalaini-plate-pauldrons-part-0-lod-0" },
+  { part = 13, model = "old-yalaini-plate-pauldrons-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A1A
+parts = [
+  { part = 10, model = "old-yalaini-plate-pauldrons-part-0-lod-0" },
+  { part = 13, model = "old-yalaini-plate-pauldrons-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x020000D1
+parts = [{ part = 0, model = "old-yalaini-plate-pauldrons-part-2-lod-0" }]
+
+[[clothing]]
+name = "old-yalaini-plate-bracers"
+dyes_like = 0x1000000F
+
+[[clothing.scheme]]
+scheme = 1
+icon = "old-yalaini-plate-bracers-loot-teal"
+
+[[clothing.scheme]]
+scheme = 2
+icon = "old-yalaini-plate-bracers-loot-blue"
+
+[[clothing.scheme]]
+scheme = 3
+icon = "old-yalaini-plate-bracers-loot-purple"
+
+[[clothing.scheme]]
+scheme = 4
+icon = "old-yalaini-plate-bracers-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 5
+icon = "old-yalaini-plate-bracers-loot-blue"
+
+[[clothing.scheme]]
+scheme = 6
+icon = "old-yalaini-plate-bracers-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 7
+icon = "old-yalaini-plate-bracers-loot-green"
+
+[[clothing.scheme]]
+scheme = 8
+icon = "old-yalaini-plate-bracers-loot-green"
+
+[[clothing.scheme]]
+scheme = 9
+icon = "old-yalaini-plate-bracers-loot-silver"
+
+[[clothing.scheme]]
+scheme = 10
+icon = "old-yalaini-plate-bracers-loot-blue"
+
+[[clothing.scheme]]
+scheme = 11
+icon = "old-yalaini-plate-bracers-loot-red"
+
+[[clothing.scheme]]
+scheme = 12
+icon = "old-yalaini-plate-bracers-loot-blue"
+
+[[clothing.scheme]]
+scheme = 13
+icon = "old-yalaini-plate-bracers-loot-purple"
+
+[[clothing.scheme]]
+scheme = 14
+icon = "old-yalaini-plate-bracers-loot-red"
+
+[[clothing.scheme]]
+scheme = 15
+icon = "old-yalaini-plate-bracers-loot-purple"
+
+[[clothing.scheme]]
+scheme = 16
+icon = "old-yalaini-plate-bracers-loot-red"
+
+[[clothing.scheme]]
+scheme = 17
+icon = "old-yalaini-plate-bracers-loot-gold"
+
+[[clothing.scheme]]
+scheme = 18
+icon = "old-yalaini-plate-bracers-loot-gold"
+
+[[clothing.scheme]]
+scheme = 84
+icon = "old-yalaini-plate-bracers-verdalim"
+
+[[clothing.scheme]]
+scheme = 85
+icon = "old-yalaini-plate-bracers-hennacin"
+
+[[clothing.scheme]]
+scheme = 86
+icon = "old-yalaini-plate-bracers-berimphur"
+
+[[clothing.scheme]]
+scheme = 87
+icon = "old-yalaini-plate-bracers-botched"
+
+[[clothing.scheme]]
+scheme = 88
+icon = "old-yalaini-plate-bracers-lapyan"
+
+[[clothing.scheme]]
+scheme = 89
+icon = "old-yalaini-plate-bracers-minalim"
+
+[[clothing.scheme]]
+scheme = 90
+icon = "old-yalaini-plate-bracers-argenory"
+
+[[clothing.scheme]]
+scheme = 91
+icon = "old-yalaini-plate-bracers-colban"
+
+[[clothing.scheme]]
+scheme = 92
+icon = "old-yalaini-plate-bracers-relanim"
+
+[[clothing.scheme]]
+scheme = 93
+icon = "old-yalaini-plate-bracers-thananim"
+
+[[clothing.body]]
+setup = 0x02000001
+parts = [
+  { part = 11, model = "old-yalaini-plate-bracers-part-0-lod-0" },
+  { part = 14, model = "old-yalaini-plate-bracers-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200004E
+parts = [
+  { part = 11, model = "old-yalaini-plate-bracers-part-0-lod-0" },
+  { part = 14, model = "old-yalaini-plate-bracers-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001907
+parts = [
+  { part = 11, model = "old-yalaini-plate-bracers-part-0-lod-0" },
+  { part = 14, model = "old-yalaini-plate-bracers-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x020019ED
+parts = [
+  { part = 11, model = "old-yalaini-plate-bracers-part-0-lod-0" },
+  { part = 14, model = "old-yalaini-plate-bracers-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196D
+parts = [
+  { part = 11, model = "old-yalaini-plate-bracers-part-0-lod-0" },
+  { part = 14, model = "old-yalaini-plate-bracers-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196E
+parts = [
+  { part = 11, model = "old-yalaini-plate-bracers-part-0-lod-0" },
+  { part = 14, model = "old-yalaini-plate-bracers-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196F
+parts = [
+  { part = 11, model = "old-yalaini-plate-bracers-part-0-lod-0" },
+  { part = 14, model = "old-yalaini-plate-bracers-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001970
+parts = [
+  { part = 11, model = "old-yalaini-plate-bracers-part-0-lod-0" },
+  { part = 14, model = "old-yalaini-plate-bracers-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A0C
+parts = [
+  { part = 11, model = "old-yalaini-plate-bracers-part-0-lod-0" },
+  { part = 14, model = "old-yalaini-plate-bracers-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A0E
+parts = [
+  { part = 11, model = "old-yalaini-plate-bracers-part-0-lod-0" },
+  { part = 14, model = "old-yalaini-plate-bracers-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A10
+parts = [
+  { part = 11, model = "old-yalaini-plate-bracers-part-0-lod-0" },
+  { part = 14, model = "old-yalaini-plate-bracers-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A12
+parts = [
+  { part = 11, model = "old-yalaini-plate-bracers-part-0-lod-0" },
+  { part = 14, model = "old-yalaini-plate-bracers-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A14
+parts = [
+  { part = 11, model = "old-yalaini-plate-bracers-part-0-lod-0" },
+  { part = 14, model = "old-yalaini-plate-bracers-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A16
+parts = [
+  { part = 11, model = "old-yalaini-plate-bracers-part-0-lod-0" },
+  { part = 14, model = "old-yalaini-plate-bracers-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A18
+parts = [
+  { part = 11, model = "old-yalaini-plate-bracers-part-0-lod-0" },
+  { part = 14, model = "old-yalaini-plate-bracers-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A1A
+parts = [
+  { part = 11, model = "old-yalaini-plate-bracers-part-0-lod-0" },
+  { part = 14, model = "old-yalaini-plate-bracers-part-1-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x020000D1
+parts = [{ part = 0, model = "old-yalaini-plate-bracers-part-2-lod-0" }]
+
+[[clothing]]
+name = "old-yalaini-plate-gloves"
+dyes_like = 0x10000008
+
+[[clothing.scheme]]
+scheme = 1
+icon = "old-yalaini-plate-gloves-loot-teal"
+
+[[clothing.scheme]]
+scheme = 2
+icon = "old-yalaini-plate-gloves-loot-blue"
+
+[[clothing.scheme]]
+scheme = 3
+icon = "old-yalaini-plate-gloves-loot-purple"
+
+[[clothing.scheme]]
+scheme = 4
+icon = "old-yalaini-plate-gloves-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 5
+icon = "old-yalaini-plate-gloves-loot-blue"
+
+[[clothing.scheme]]
+scheme = 6
+icon = "old-yalaini-plate-gloves-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 7
+icon = "old-yalaini-plate-gloves-loot-green"
+
+[[clothing.scheme]]
+scheme = 8
+icon = "old-yalaini-plate-gloves-loot-green"
+
+[[clothing.scheme]]
+scheme = 9
+icon = "old-yalaini-plate-gloves-loot-silver"
+
+[[clothing.scheme]]
+scheme = 10
+icon = "old-yalaini-plate-gloves-loot-blue"
+
+[[clothing.scheme]]
+scheme = 11
+icon = "old-yalaini-plate-gloves-loot-red"
+
+[[clothing.scheme]]
+scheme = 12
+icon = "old-yalaini-plate-gloves-loot-blue"
+
+[[clothing.scheme]]
+scheme = 13
+icon = "old-yalaini-plate-gloves-loot-purple"
+
+[[clothing.scheme]]
+scheme = 14
+icon = "old-yalaini-plate-gloves-loot-red"
+
+[[clothing.scheme]]
+scheme = 15
+icon = "old-yalaini-plate-gloves-loot-purple"
+
+[[clothing.scheme]]
+scheme = 16
+icon = "old-yalaini-plate-gloves-loot-red"
+
+[[clothing.scheme]]
+scheme = 17
+icon = "old-yalaini-plate-gloves-loot-gold"
+
+[[clothing.scheme]]
+scheme = 18
+icon = "old-yalaini-plate-gloves-loot-gold"
+
+[[clothing.scheme]]
+scheme = 84
+icon = "old-yalaini-plate-gloves-verdalim"
+
+[[clothing.scheme]]
+scheme = 85
+icon = "old-yalaini-plate-gloves-hennacin"
+
+[[clothing.scheme]]
+scheme = 86
+icon = "old-yalaini-plate-gloves-berimphur"
+
+[[clothing.scheme]]
+scheme = 87
+icon = "old-yalaini-plate-gloves-botched"
+
+[[clothing.scheme]]
+scheme = 88
+icon = "old-yalaini-plate-gloves-lapyan"
+
+[[clothing.scheme]]
+scheme = 89
+icon = "old-yalaini-plate-gloves-minalim"
+
+[[clothing.scheme]]
+scheme = 90
+icon = "old-yalaini-plate-gloves-argenory"
+
+[[clothing.scheme]]
+scheme = 91
+icon = "old-yalaini-plate-gloves-colban"
+
+[[clothing.scheme]]
+scheme = 92
+icon = "old-yalaini-plate-gloves-relanim"
+
+[[clothing.scheme]]
+scheme = 93
+icon = "old-yalaini-plate-gloves-thananim"
+
+[[clothing.body]]
+setup = 0x02000001
+parts = [
+  { part = 12, model = "old-yalaini-plate-limbs-part-8-lod-0" },
+  { part = 15, model = "old-yalaini-plate-limbs-part-9-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200004E
+parts = [
+  { part = 12, model = "old-yalaini-plate-limbs-part-8-lod-0" },
+  { part = 15, model = "old-yalaini-plate-limbs-part-9-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001907
+parts = [
+  { part = 12, model = "old-yalaini-plate-limbs-part-8-lod-0" },
+  { part = 15, model = "old-yalaini-plate-limbs-part-9-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x020019ED
+parts = [
+  { part = 12, model = "old-yalaini-plate-limbs-part-8-lod-0" },
+  { part = 15, model = "old-yalaini-plate-limbs-part-9-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196D
+parts = [
+  { part = 12, model = "old-yalaini-plate-limbs-part-8-lod-0" },
+  { part = 15, model = "old-yalaini-plate-limbs-part-9-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196E
+parts = [
+  { part = 12, model = "old-yalaini-plate-limbs-part-8-lod-0" },
+  { part = 15, model = "old-yalaini-plate-limbs-part-9-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196F
+parts = [
+  { part = 12, model = "old-yalaini-plate-limbs-part-8-lod-0" },
+  { part = 15, model = "old-yalaini-plate-limbs-part-9-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001970
+parts = [
+  { part = 12, model = "old-yalaini-plate-limbs-part-8-lod-0" },
+  { part = 15, model = "old-yalaini-plate-limbs-part-9-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A0C
+parts = [
+  { part = 12, model = "old-yalaini-plate-limbs-part-8-lod-0" },
+  { part = 15, model = "old-yalaini-plate-limbs-part-9-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A0E
+parts = [
+  { part = 12, model = "old-yalaini-plate-limbs-part-8-lod-0" },
+  { part = 15, model = "old-yalaini-plate-limbs-part-9-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A10
+parts = [
+  { part = 12, model = "old-yalaini-plate-limbs-part-8-lod-0" },
+  { part = 15, model = "old-yalaini-plate-limbs-part-9-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A12
+parts = [
+  { part = 12, model = "old-yalaini-plate-limbs-part-8-lod-0" },
+  { part = 15, model = "old-yalaini-plate-limbs-part-9-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A14
+parts = [
+  { part = 12, model = "old-yalaini-plate-limbs-part-8-lod-0" },
+  { part = 15, model = "old-yalaini-plate-limbs-part-9-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A16
+parts = [
+  { part = 12, model = "old-yalaini-plate-limbs-part-8-lod-0" },
+  { part = 15, model = "old-yalaini-plate-limbs-part-9-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A18
+parts = [
+  { part = 12, model = "old-yalaini-plate-limbs-part-8-lod-0" },
+  { part = 15, model = "old-yalaini-plate-limbs-part-9-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A1A
+parts = [
+  { part = 12, model = "old-yalaini-plate-limbs-part-8-lod-0" },
+  { part = 15, model = "old-yalaini-plate-limbs-part-9-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x020000D8
+parts = [{ part = 0, model = "old-yalaini-plate-limbs-part-12-lod-0" }]
+
+[[clothing]]
+name = "old-yalaini-plate-cuisses"
+dyes_like = 0x100007B9
+
+[[clothing.scheme]]
+scheme = 1
+icon = "old-yalaini-plate-cuisses-loot-teal"
+
+[[clothing.scheme]]
+scheme = 2
+icon = "old-yalaini-plate-cuisses-loot-blue"
+
+[[clothing.scheme]]
+scheme = 3
+icon = "old-yalaini-plate-cuisses-loot-purple"
+
+[[clothing.scheme]]
+scheme = 4
+icon = "old-yalaini-plate-cuisses-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 5
+icon = "old-yalaini-plate-cuisses-loot-blue"
+
+[[clothing.scheme]]
+scheme = 6
+icon = "old-yalaini-plate-cuisses-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 7
+icon = "old-yalaini-plate-cuisses-loot-green"
+
+[[clothing.scheme]]
+scheme = 8
+icon = "old-yalaini-plate-cuisses-loot-green"
+
+[[clothing.scheme]]
+scheme = 9
+icon = "old-yalaini-plate-cuisses-loot-silver"
+
+[[clothing.scheme]]
+scheme = 10
+icon = "old-yalaini-plate-cuisses-loot-blue"
+
+[[clothing.scheme]]
+scheme = 11
+icon = "old-yalaini-plate-cuisses-loot-red"
+
+[[clothing.scheme]]
+scheme = 12
+icon = "old-yalaini-plate-cuisses-loot-blue"
+
+[[clothing.scheme]]
+scheme = 13
+icon = "old-yalaini-plate-cuisses-loot-purple"
+
+[[clothing.scheme]]
+scheme = 14
+icon = "old-yalaini-plate-cuisses-loot-red"
+
+[[clothing.scheme]]
+scheme = 15
+icon = "old-yalaini-plate-cuisses-loot-purple"
+
+[[clothing.scheme]]
+scheme = 16
+icon = "old-yalaini-plate-cuisses-loot-red"
+
+[[clothing.scheme]]
+scheme = 17
+icon = "old-yalaini-plate-cuisses-loot-gold"
+
+[[clothing.scheme]]
+scheme = 18
+icon = "old-yalaini-plate-cuisses-loot-gold"
+
+[[clothing.scheme]]
+scheme = 19
+icon = "old-yalaini-plate-cuisses-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 20
+icon = "old-yalaini-plate-cuisses-loot-silver"
+
+[[clothing.scheme]]
+scheme = 21
+icon = "old-yalaini-plate-cuisses-loot-gold"
+
+[[clothing.scheme]]
+scheme = 22
+icon = "old-yalaini-plate-cuisses-loot-teal"
+
+[[clothing.scheme]]
+scheme = 39
+icon = "old-yalaini-plate-cuisses-loot-iron"
+
+[[clothing.scheme]]
+scheme = 84
+icon = "old-yalaini-plate-cuisses-verdalim"
+
+[[clothing.scheme]]
+scheme = 85
+icon = "old-yalaini-plate-cuisses-hennacin"
+
+[[clothing.scheme]]
+scheme = 86
+icon = "old-yalaini-plate-cuisses-berimphur"
+
+[[clothing.scheme]]
+scheme = 87
+icon = "old-yalaini-plate-cuisses-botched"
+
+[[clothing.scheme]]
+scheme = 88
+icon = "old-yalaini-plate-cuisses-lapyan"
+
+[[clothing.scheme]]
+scheme = 89
+icon = "old-yalaini-plate-cuisses-minalim"
+
+[[clothing.scheme]]
+scheme = 90
+icon = "old-yalaini-plate-cuisses-argenory"
+
+[[clothing.scheme]]
+scheme = 91
+icon = "old-yalaini-plate-cuisses-colban"
+
+[[clothing.scheme]]
+scheme = 92
+icon = "old-yalaini-plate-cuisses-relanim"
+
+[[clothing.scheme]]
+scheme = 93
+icon = "old-yalaini-plate-cuisses-thananim"
+
+[[clothing.body]]
+setup = 0x02000001
+parts = [
+  { part = 1, model = "old-yalaini-plate-limbs-part-0-lod-0" },
+  { part = 5, model = "old-yalaini-plate-limbs-part-4-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200004E
+parts = [
+  { part = 1, model = "old-yalaini-plate-limbs-part-0-lod-0" },
+  { part = 5, model = "old-yalaini-plate-limbs-part-4-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001907
+parts = [
+  { part = 1, model = "old-yalaini-plate-limbs-part-0-lod-0" },
+  { part = 5, model = "old-yalaini-plate-limbs-part-4-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x020019ED
+parts = [
+  { part = 1, model = "old-yalaini-plate-limbs-part-0-lod-0" },
+  { part = 5, model = "old-yalaini-plate-limbs-part-4-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196D
+parts = [
+  { part = 1, model = "old-yalaini-plate-limbs-part-0-lod-0" },
+  { part = 5, model = "old-yalaini-plate-limbs-part-4-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196E
+parts = [
+  { part = 1, model = "old-yalaini-plate-limbs-part-0-lod-0" },
+  { part = 5, model = "old-yalaini-plate-limbs-part-4-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196F
+parts = [
+  { part = 1, model = "old-yalaini-plate-limbs-part-0-lod-0" },
+  { part = 5, model = "old-yalaini-plate-limbs-part-4-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001970
+parts = [
+  { part = 1, model = "old-yalaini-plate-limbs-part-0-lod-0" },
+  { part = 5, model = "old-yalaini-plate-limbs-part-4-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A0C
+parts = [
+  { part = 1, model = "old-yalaini-plate-limbs-part-0-lod-0" },
+  { part = 5, model = "old-yalaini-plate-limbs-part-4-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A0E
+parts = [
+  { part = 1, model = "old-yalaini-plate-limbs-part-0-lod-0" },
+  { part = 5, model = "old-yalaini-plate-limbs-part-4-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A10
+parts = [
+  { part = 1, model = "old-yalaini-plate-limbs-part-0-lod-0" },
+  { part = 5, model = "old-yalaini-plate-limbs-part-4-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A12
+parts = [
+  { part = 1, model = "old-yalaini-plate-limbs-part-0-lod-0" },
+  { part = 5, model = "old-yalaini-plate-limbs-part-4-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A14
+parts = [
+  { part = 1, model = "old-yalaini-plate-limbs-part-0-lod-0" },
+  { part = 5, model = "old-yalaini-plate-limbs-part-4-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A16
+parts = [
+  { part = 1, model = "old-yalaini-plate-limbs-part-0-lod-0" },
+  { part = 5, model = "old-yalaini-plate-limbs-part-4-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A18
+parts = [
+  { part = 1, model = "old-yalaini-plate-limbs-part-0-lod-0" },
+  { part = 5, model = "old-yalaini-plate-limbs-part-4-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A1A
+parts = [
+  { part = 1, model = "old-yalaini-plate-limbs-part-0-lod-0" },
+  { part = 5, model = "old-yalaini-plate-limbs-part-4-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x020000D1
+parts = [{ part = 0, model = "old-yalaini-plate-limbs-part-11-lod-0" }]
+
+[[clothing]]
+name = "old-yalaini-plate-greaves"
+dyes_like = 0x10000057
+
+[[clothing.scheme]]
+scheme = 1
+icon = "old-yalaini-plate-greaves-loot-teal"
+
+[[clothing.scheme]]
+scheme = 2
+icon = "old-yalaini-plate-greaves-loot-blue"
+
+[[clothing.scheme]]
+scheme = 3
+icon = "old-yalaini-plate-greaves-loot-purple"
+
+[[clothing.scheme]]
+scheme = 4
+icon = "old-yalaini-plate-greaves-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 5
+icon = "old-yalaini-plate-greaves-loot-blue"
+
+[[clothing.scheme]]
+scheme = 6
+icon = "old-yalaini-plate-greaves-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 7
+icon = "old-yalaini-plate-greaves-loot-green"
+
+[[clothing.scheme]]
+scheme = 8
+icon = "old-yalaini-plate-greaves-loot-green"
+
+[[clothing.scheme]]
+scheme = 9
+icon = "old-yalaini-plate-greaves-loot-silver"
+
+[[clothing.scheme]]
+scheme = 10
+icon = "old-yalaini-plate-greaves-loot-blue"
+
+[[clothing.scheme]]
+scheme = 11
+icon = "old-yalaini-plate-greaves-loot-red"
+
+[[clothing.scheme]]
+scheme = 12
+icon = "old-yalaini-plate-greaves-loot-blue"
+
+[[clothing.scheme]]
+scheme = 13
+icon = "old-yalaini-plate-greaves-loot-purple"
+
+[[clothing.scheme]]
+scheme = 14
+icon = "old-yalaini-plate-greaves-loot-red"
+
+[[clothing.scheme]]
+scheme = 15
+icon = "old-yalaini-plate-greaves-loot-purple"
+
+[[clothing.scheme]]
+scheme = 16
+icon = "old-yalaini-plate-greaves-loot-red"
+
+[[clothing.scheme]]
+scheme = 17
+icon = "old-yalaini-plate-greaves-loot-gold"
+
+[[clothing.scheme]]
+scheme = 18
+icon = "old-yalaini-plate-greaves-loot-gold"
+
+[[clothing.scheme]]
+scheme = 84
+icon = "old-yalaini-plate-greaves-verdalim"
+
+[[clothing.scheme]]
+scheme = 85
+icon = "old-yalaini-plate-greaves-hennacin"
+
+[[clothing.scheme]]
+scheme = 86
+icon = "old-yalaini-plate-greaves-berimphur"
+
+[[clothing.scheme]]
+scheme = 87
+icon = "old-yalaini-plate-greaves-botched"
+
+[[clothing.scheme]]
+scheme = 88
+icon = "old-yalaini-plate-greaves-lapyan"
+
+[[clothing.scheme]]
+scheme = 89
+icon = "old-yalaini-plate-greaves-minalim"
+
+[[clothing.scheme]]
+scheme = 90
+icon = "old-yalaini-plate-greaves-argenory"
+
+[[clothing.scheme]]
+scheme = 91
+icon = "old-yalaini-plate-greaves-colban"
+
+[[clothing.scheme]]
+scheme = 92
+icon = "old-yalaini-plate-greaves-relanim"
+
+[[clothing.scheme]]
+scheme = 93
+icon = "old-yalaini-plate-greaves-thananim"
+
+[[clothing.body]]
+setup = 0x02000001
+parts = [
+  { part = 2, model = "old-yalaini-plate-limbs-part-1-lod-0" },
+  { part = 6, model = "old-yalaini-plate-limbs-part-5-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200004E
+parts = [
+  { part = 2, model = "old-yalaini-plate-limbs-part-1-lod-0" },
+  { part = 6, model = "old-yalaini-plate-limbs-part-5-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001907
+parts = [
+  { part = 2, model = "old-yalaini-plate-limbs-part-1-lod-0" },
+  { part = 6, model = "old-yalaini-plate-limbs-part-5-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x020019ED
+parts = [
+  { part = 2, model = "old-yalaini-plate-limbs-part-1-lod-0" },
+  { part = 6, model = "old-yalaini-plate-limbs-part-5-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196D
+parts = [
+  { part = 2, model = "old-yalaini-plate-limbs-part-1-lod-0" },
+  { part = 6, model = "old-yalaini-plate-limbs-part-5-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196E
+parts = [
+  { part = 2, model = "old-yalaini-plate-limbs-part-1-lod-0" },
+  { part = 6, model = "old-yalaini-plate-limbs-part-5-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196F
+parts = [
+  { part = 2, model = "old-yalaini-plate-limbs-part-1-lod-0" },
+  { part = 6, model = "old-yalaini-plate-limbs-part-5-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001970
+parts = [
+  { part = 2, model = "old-yalaini-plate-limbs-part-1-lod-0" },
+  { part = 6, model = "old-yalaini-plate-limbs-part-5-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A0C
+parts = [
+  { part = 2, model = "old-yalaini-plate-limbs-part-1-lod-0" },
+  { part = 6, model = "old-yalaini-plate-limbs-part-5-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A0E
+parts = [
+  { part = 2, model = "old-yalaini-plate-limbs-part-1-lod-0" },
+  { part = 6, model = "old-yalaini-plate-limbs-part-5-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A10
+parts = [
+  { part = 2, model = "old-yalaini-plate-limbs-part-1-lod-0" },
+  { part = 6, model = "old-yalaini-plate-limbs-part-5-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A12
+parts = [
+  { part = 2, model = "old-yalaini-plate-limbs-part-1-lod-0" },
+  { part = 6, model = "old-yalaini-plate-limbs-part-5-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A14
+parts = [
+  { part = 2, model = "old-yalaini-plate-limbs-part-1-lod-0" },
+  { part = 6, model = "old-yalaini-plate-limbs-part-5-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A16
+parts = [
+  { part = 2, model = "old-yalaini-plate-limbs-part-1-lod-0" },
+  { part = 6, model = "old-yalaini-plate-limbs-part-5-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A18
+parts = [
+  { part = 2, model = "old-yalaini-plate-limbs-part-1-lod-0" },
+  { part = 6, model = "old-yalaini-plate-limbs-part-5-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A1A
+parts = [
+  { part = 2, model = "old-yalaini-plate-limbs-part-1-lod-0" },
+  { part = 6, model = "old-yalaini-plate-limbs-part-5-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x020000D1
+parts = [{ part = 0, model = "old-yalaini-plate-limbs-part-13-lod-0" }]
+
+[[clothing]]
+name = "old-yalaini-plate-boots"
+dyes_like = 0x1000001F
+
+[[clothing.scheme]]
+scheme = 1
+icon = "old-yalaini-plate-boots-loot-teal"
+
+[[clothing.scheme]]
+scheme = 2
+icon = "old-yalaini-plate-boots-loot-blue"
+
+[[clothing.scheme]]
+scheme = 3
+icon = "old-yalaini-plate-boots-loot-purple"
+
+[[clothing.scheme]]
+scheme = 4
+icon = "old-yalaini-plate-boots-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 5
+icon = "old-yalaini-plate-boots-loot-blue"
+
+[[clothing.scheme]]
+scheme = 6
+icon = "old-yalaini-plate-boots-loot-bronze"
+
+[[clothing.scheme]]
+scheme = 7
+icon = "old-yalaini-plate-boots-loot-green"
+
+[[clothing.scheme]]
+scheme = 8
+icon = "old-yalaini-plate-boots-loot-green"
+
+[[clothing.scheme]]
+scheme = 9
+icon = "old-yalaini-plate-boots-loot-silver"
+
+[[clothing.scheme]]
+scheme = 10
+icon = "old-yalaini-plate-boots-loot-blue"
+
+[[clothing.scheme]]
+scheme = 11
+icon = "old-yalaini-plate-boots-loot-red"
+
+[[clothing.scheme]]
+scheme = 12
+icon = "old-yalaini-plate-boots-loot-blue"
+
+[[clothing.scheme]]
+scheme = 13
+icon = "old-yalaini-plate-boots-loot-purple"
+
+[[clothing.scheme]]
+scheme = 14
+icon = "old-yalaini-plate-boots-loot-red"
+
+[[clothing.scheme]]
+scheme = 15
+icon = "old-yalaini-plate-boots-loot-purple"
+
+[[clothing.scheme]]
+scheme = 16
+icon = "old-yalaini-plate-boots-loot-red"
+
+[[clothing.scheme]]
+scheme = 17
+icon = "old-yalaini-plate-boots-loot-gold"
+
+[[clothing.scheme]]
+scheme = 18
+icon = "old-yalaini-plate-boots-loot-gold"
+
+[[clothing.scheme]]
+scheme = 84
+icon = "old-yalaini-plate-boots-verdalim"
+
+[[clothing.scheme]]
+scheme = 85
+icon = "old-yalaini-plate-boots-hennacin"
+
+[[clothing.scheme]]
+scheme = 86
+icon = "old-yalaini-plate-boots-berimphur"
+
+[[clothing.scheme]]
+scheme = 87
+icon = "old-yalaini-plate-boots-botched"
+
+[[clothing.scheme]]
+scheme = 88
+icon = "old-yalaini-plate-boots-lapyan"
+
+[[clothing.scheme]]
+scheme = 89
+icon = "old-yalaini-plate-boots-minalim"
+
+[[clothing.scheme]]
+scheme = 90
+icon = "old-yalaini-plate-boots-argenory"
+
+[[clothing.scheme]]
+scheme = 91
+icon = "old-yalaini-plate-boots-colban"
+
+[[clothing.scheme]]
+scheme = 92
+icon = "old-yalaini-plate-boots-relanim"
+
+[[clothing.scheme]]
+scheme = 93
+icon = "old-yalaini-plate-boots-thananim"
+
+[[clothing.body]]
+setup = 0x02000001
+parts = [
+  { part = 3, model = "old-yalaini-plate-limbs-part-2-lod-0" },
+  { part = 4, model = "old-yalaini-plate-limbs-part-3-lod-0" },
+  { part = 7, model = "old-yalaini-plate-limbs-part-6-lod-0" },
+  { part = 8, model = "old-yalaini-plate-limbs-part-7-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200004E
+parts = [
+  { part = 3, model = "old-yalaini-plate-limbs-part-2-lod-0" },
+  { part = 4, model = "old-yalaini-plate-limbs-part-3-lod-0" },
+  { part = 7, model = "old-yalaini-plate-limbs-part-6-lod-0" },
+  { part = 8, model = "old-yalaini-plate-limbs-part-7-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001907
+parts = [
+  { part = 3, model = "old-yalaini-plate-limbs-part-2-lod-0" },
+  { part = 4, model = "old-yalaini-plate-limbs-part-3-lod-0" },
+  { part = 7, model = "old-yalaini-plate-limbs-part-6-lod-0" },
+  { part = 8, model = "old-yalaini-plate-limbs-part-7-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x020019ED
+parts = [
+  { part = 3, model = "old-yalaini-plate-limbs-part-2-lod-0" },
+  { part = 4, model = "old-yalaini-plate-limbs-part-3-lod-0" },
+  { part = 7, model = "old-yalaini-plate-limbs-part-6-lod-0" },
+  { part = 8, model = "old-yalaini-plate-limbs-part-7-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196D
+parts = [
+  { part = 3, model = "old-yalaini-plate-limbs-part-2-lod-0" },
+  { part = 4, model = "old-yalaini-plate-limbs-part-3-lod-0" },
+  { part = 7, model = "old-yalaini-plate-limbs-part-6-lod-0" },
+  { part = 8, model = "old-yalaini-plate-limbs-part-7-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196E
+parts = [
+  { part = 3, model = "old-yalaini-plate-limbs-part-2-lod-0" },
+  { part = 4, model = "old-yalaini-plate-limbs-part-3-lod-0" },
+  { part = 7, model = "old-yalaini-plate-limbs-part-6-lod-0" },
+  { part = 8, model = "old-yalaini-plate-limbs-part-7-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x0200196F
+parts = [
+  { part = 3, model = "old-yalaini-plate-limbs-part-2-lod-0" },
+  { part = 4, model = "old-yalaini-plate-limbs-part-3-lod-0" },
+  { part = 7, model = "old-yalaini-plate-limbs-part-6-lod-0" },
+  { part = 8, model = "old-yalaini-plate-limbs-part-7-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001970
+parts = [
+  { part = 3, model = "old-yalaini-plate-limbs-part-2-lod-0" },
+  { part = 4, model = "old-yalaini-plate-limbs-part-3-lod-0" },
+  { part = 7, model = "old-yalaini-plate-limbs-part-6-lod-0" },
+  { part = 8, model = "old-yalaini-plate-limbs-part-7-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A0C
+parts = [
+  { part = 3, model = "old-yalaini-plate-limbs-part-2-lod-0" },
+  { part = 4, model = "old-yalaini-plate-limbs-part-3-lod-0" },
+  { part = 7, model = "old-yalaini-plate-limbs-part-6-lod-0" },
+  { part = 8, model = "old-yalaini-plate-limbs-part-7-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A0E
+parts = [
+  { part = 3, model = "old-yalaini-plate-limbs-part-2-lod-0" },
+  { part = 4, model = "old-yalaini-plate-limbs-part-3-lod-0" },
+  { part = 7, model = "old-yalaini-plate-limbs-part-6-lod-0" },
+  { part = 8, model = "old-yalaini-plate-limbs-part-7-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A10
+parts = [
+  { part = 3, model = "old-yalaini-plate-limbs-part-2-lod-0" },
+  { part = 4, model = "old-yalaini-plate-limbs-part-3-lod-0" },
+  { part = 7, model = "old-yalaini-plate-limbs-part-6-lod-0" },
+  { part = 8, model = "old-yalaini-plate-limbs-part-7-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A12
+parts = [
+  { part = 3, model = "old-yalaini-plate-limbs-part-2-lod-0" },
+  { part = 4, model = "old-yalaini-plate-limbs-part-3-lod-0" },
+  { part = 7, model = "old-yalaini-plate-limbs-part-6-lod-0" },
+  { part = 8, model = "old-yalaini-plate-limbs-part-7-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A14
+parts = [
+  { part = 3, model = "old-yalaini-plate-limbs-part-2-lod-0" },
+  { part = 4, model = "old-yalaini-plate-limbs-part-3-lod-0" },
+  { part = 7, model = "old-yalaini-plate-limbs-part-6-lod-0" },
+  { part = 8, model = "old-yalaini-plate-limbs-part-7-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A16
+parts = [
+  { part = 3, model = "old-yalaini-plate-limbs-part-2-lod-0" },
+  { part = 4, model = "old-yalaini-plate-limbs-part-3-lod-0" },
+  { part = 7, model = "old-yalaini-plate-limbs-part-6-lod-0" },
+  { part = 8, model = "old-yalaini-plate-limbs-part-7-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A18
+parts = [
+  { part = 3, model = "old-yalaini-plate-limbs-part-2-lod-0" },
+  { part = 4, model = "old-yalaini-plate-limbs-part-3-lod-0" },
+  { part = 7, model = "old-yalaini-plate-limbs-part-6-lod-0" },
+  { part = 8, model = "old-yalaini-plate-limbs-part-7-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x02001A1A
+parts = [
+  { part = 3, model = "old-yalaini-plate-limbs-part-2-lod-0" },
+  { part = 4, model = "old-yalaini-plate-limbs-part-3-lod-0" },
+  { part = 7, model = "old-yalaini-plate-limbs-part-6-lod-0" },
+  { part = 8, model = "old-yalaini-plate-limbs-part-7-lod-0" },
+]
+
+[[clothing.body]]
+setup = 0x020000DE
+parts = [{ part = 0, model = "old-yalaini-plate-limbs-part-10-lod-0" }]

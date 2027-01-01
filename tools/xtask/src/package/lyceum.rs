@@ -12,9 +12,9 @@
 //!
 //! | system | the release file |
 //! |---|---|
-//! | Windows | `lyceum-<v>-windows-x86_64.zip`: `lyceum-editor.exe`, `lyceum.exe`, the notices, README and CHANGES, under `lyceum-<v>/` |
-//! | macOS | `Lyceum-<v>-macos-<arch>.app.tar.gz`: `Lyceum.app`, all four programs in `Contents/MacOS`, MoltenVK in `Contents/Frameworks`, the icon, the notices, README and CHANGES in `Contents/Resources` |
-//! | Linux | `lyceum-<v>-linux-x86_64.tar.gz`: all four programs, the desktop entry and its icon, the notices, README and CHANGES, under `lyceum-<v>/` |
+//! | Windows | `lyceum-<v>-windows-x86_64.zip`: `lyceum-editor.exe`, `lyceum.exe`, the notices, README and CHANGES, and the sample world in `sample/`, under `lyceum-<v>/` |
+//! | macOS | `Lyceum-<v>-macos-<arch>.app.tar.gz`: `Lyceum.app`, all four programs in `Contents/MacOS`, MoltenVK in `Contents/Frameworks`, the icon, the notices, README, CHANGES and the sample world in `Contents/Resources` |
+//! | Linux | `lyceum-<v>-linux-x86_64.tar.gz`: all four programs, the desktop entry and its icon, the notices, README, CHANGES and the sample world, under `lyceum-<v>/` |
 //!
 //! Each release file's lines of `MANIFEST.txt` go in `<file>.manifest`. Then the index is written
 //! over the folder: `MANIFEST.txt`, `release.json` and `SHA256SUMS`. `--gather <dir>` builds
@@ -83,6 +83,33 @@ pub const DOCUMENTS: &[(&str, &str)] = &[
     ),
 ];
 
+/// The sample world every package carries beside the documents: its folder below `lyceum/`, which
+/// has the same name in the package.
+pub const SAMPLE: &str = "sample/old-yalaini-plate";
+
+/// The files of [`SAMPLE`], by their paths below `lyceum/` with `/` between the parts.
+fn sample_files() -> Vec<String> {
+    let lyceum = workspace_root().join("lyceum");
+    let mut files = Vec::new();
+    let mut folders = vec![SAMPLE.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(lyceum.join(&folder))
+            .into_iter()
+            .flatten()
+        {
+            let Ok(entry) = entry else { continue };
+            let path = format!("{folder}/{}", entry.file_name().to_string_lossy());
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                folders.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
 /// The notices every package carries: Dereth's three.
 pub const NOTICES: &[&str] = &["LICENSE", "NOTICE.txt", "THIRD-PARTY-LICENSES.html"];
 
@@ -119,9 +146,9 @@ pub const APP: &str = "Lyceum.app";
 pub const SOURCE_URL_ENV: &str = "LYCEUM_BUILD_SOURCE_URL";
 
 /// No single file of a Lyceum package is larger than this: the editor, the largest, is some
-/// eighty megabytes. Every retail data file but the small language file is larger, and the name
-/// rules and the data-file header catch that one too.
-pub const FILE_CAP: u64 = 96 << 20;
+/// hundred and twenty megabytes. Most retail data files are larger, and the name rules and the
+/// data-file header catch every one.
+pub const FILE_CAP: u64 = 192 << 20;
 
 /// The release file for `target`.
 pub fn release_file_name(target: Target, version: &str) -> String {
@@ -184,6 +211,7 @@ pub fn contents(target: Target) -> Vec<String> {
     let mut files: Vec<String> = programs(target).into_iter().map(|(p, _)| p).collect();
     files.extend(NOTICES.iter().map(|n| format!("{res}{n}")));
     files.extend(DOCUMENTS.iter().map(|(n, _)| format!("{res}{n}")));
+    files.extend(sample_files().iter().map(|n| format!("{res}{n}")));
     match target.os {
         Os::Windows => {}
         Os::Linux => {
@@ -665,6 +693,12 @@ impl Job<'_> {
         }
         for (name, from) in DOCUMENTS {
             copy(&self.ws.join(from), &tree.join(format!("{res}{name}")))?;
+        }
+        for name in sample_files() {
+            copy(
+                &self.ws.join("lyceum").join(&name),
+                &tree.join(format!("{res}{name}")),
+            )?;
         }
         match t.os {
             Os::Windows => Ok(()),

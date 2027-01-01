@@ -2723,8 +2723,8 @@ mod tests {
         }
     }
 
-    /// A new world starts from a month of Dereth, New Dereth while that is offered, or nothing; a
-    /// month is chosen by name, once Dereth is here, which the form offers to download.
+    /// A new world starts from a month of Dereth, New Dereth while that is offered, nothing, or the
+    /// sample; a month is chosen by name, once Dereth is here, which the form offers to download.
     #[test]
     fn a_new_lyceum_world_says_what_it_starts_from() {
         let app = include_str!("../ui/app.js");
@@ -2740,7 +2740,15 @@ mod tests {
         );
         assert_page_function("monthList", &["<optgroup", "Choose a month"]);
         assert_page_function("derethNeeded", &[r#"data-act="dereth-get""#]);
-        assert_page_function("makePage", &[r#"(d.start !== "month" || d.month)"#]);
+        assert_page_function(
+            "makePage",
+            &[
+                r#"(d.start !== "month" || d.month) && (d.start !== "sample" || ui.snap.dereth_here)"#,
+            ],
+        );
+        // Lyceum's sample is copied from its own files, and reads Dereth's.
+        assert!(app.contains(r#"["sample", "Sample World","#));
+        assert!(app.contains(r#"sample: draft.start === "sample""#));
         assert!(app.contains(r#"month: draft.start === "month" ? draft.month : null"#));
     }
 

@@ -1,0 +1,6 @@
+id = "2014-06-first-update"
+title = "First Update"
+date = "2014-06-01"
+after = "2014-05-may-patch"
+status = "written"
+packs = ["old-yalaini-plate", "old-yalaini-plate-items"]

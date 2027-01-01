@@ -17,7 +17,7 @@ pyreal in the foundries.)
 | [`crates/stage/`](crates/stage/), [`crates/dats/`](crates/dats/) | `lyceum-stage`, `lyceum-dats` | its map, and each month's own data files |
 | [`crates/looks/`](crates/looks/) | `lyceum-looks` | how a weenie looks and moves, and pictures of it |
 | [`crates/play/`](crates/play/) | `lyceum-play` | a month played while it is being changed |
-| [`sample/`](sample/) | | a one-pack world to start from |
+| [`sample/`](sample/) | | a one-pack world to start from, and a world with armor of its own (`old-yalaini-plate/`) |
 
 Lyceum is built on the shared crates and the client's drawing. It runs Empyrean as a separate
 program when you play a world.
@@ -332,6 +332,10 @@ only the new world's own updates, a first one to work in among them. The content
 another name, open the new world from Dereth Network once, which finds it. Another release of it still
 opens, and the editor says so.
 
+**The sample world.** `lyceum new <folder> --sample --from <world.toml> --title "My Armor"` copies
+Old Yalaini Plate, which comes with Lyceum: nine pieces of armor with models, icons and dyes of their
+own, in an update after May 2014 of Dereth, whose `world.toml` is the one to name.
+
 Such a world's own updates can bring textures, models and looks: `records/` and `art/` in a pack of
 an update, as [PACKS.md](PACKS.md) describes them. They are in the month of that update and in every
 later one, over that month's data files, and a later update's stands in place of an earlier one's.
@@ -498,6 +502,7 @@ merges it. While something still needs a decision it writes nothing, unless `--k
 ```text
 lyceum new <folder> [--empty] [--era eor|infiltration] [--spacing 24|12|8 | --on <overlay>]
 lyceum new <folder> --from <world.toml> --month <id or yyyy-mm> --title <name>
+lyceum new <folder> --sample --from <world.toml> --title <name>
 lyceum upgrade <world.toml> [--check]
 lyceum build <world.toml> --dats <dir> [--out <dir>] [--after <overlay>] [--check]
 lyceum validate --dats <dir> [--overlay <dir>] [--sql <file or folder>] [--world <sql>] [--schema <json>]

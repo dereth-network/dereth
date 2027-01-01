@@ -16,6 +16,7 @@
 //!                                               (a New Dereth world is a fork of the official
 //!                                               one, which the launcher's New World makes)
 //! lyceum new <folder> --from <world.toml> --month <id or yyyy-mm> --title <name>
+//! lyceum new <folder> --sample --from <world.toml> --title <name>
 //!                                               a new world that starts from a month of another
 //! lyceum build <world.toml> --dats <dir> [--ac2-dats <dir>] [--out <dir>] [--after <overlay>] [--check]
 //! lyceum validate --dats <dir> [--overlay <dir>] [--sql <file or dir>] [--world <sql>]
@@ -162,6 +163,7 @@ use lyceum_foundry::{
 const USAGE: &str = "\
 lyceum new <folder> [--empty] [--era eor|infiltration] [--spacing 24|12|8 | --on <overlay>]
 lyceum new <folder> --from <world.toml> --month <id or yyyy-mm> --title <name>
+lyceum new <folder> --sample --from <world.toml> --title <name>
 lyceum upgrade <world.toml> [--check]
 lyceum build <world.toml> --dats <dir> [--ac2-dats <dir>] [--out <dir>] [--after <overlay>] [--check]
 lyceum validate --dats <dir> [--overlay <dir>] [--sql <file or dir>] [--world <sql>] [--schema <json>]
@@ -1716,6 +1718,9 @@ fn run_fit(args: &Args) -> ExitCode {
 
 /// `lyceum new --from`: a world of one's own that begins at a month of another.
 fn new_from_month(args: &Args) -> ExitCode {
+    if args.switches.iter().any(|s| s == "sample") {
+        return new_sample(args);
+    }
     let ([folder], Some(from), Some(month), Some(title)) = (
         &args.words[..],
         args.path("from"),
@@ -1731,7 +1736,53 @@ fn new_from_month(args: &Args) -> ExitCode {
         eprintln!("lyceum: you have no folder for a program's files on this computer");
         return ExitCode::from(2);
     };
-    match lyceum_foundry::begin::begin(Path::new(folder), &from, month, title, &origins) {
+    made(lyceum_foundry::begin::begin(
+        Path::new(folder),
+        &from,
+        month,
+        title,
+        &origins,
+    ))
+}
+
+/// `lyceum new --sample`: the sample world, as a world of one's own.
+fn new_sample(args: &Args) -> ExitCode {
+    let ([folder], Some(from), Some(title)) =
+        (&args.words[..], args.path("from"), args.value("title"))
+    else {
+        return usage("new --sample takes a folder, --from and --title");
+    };
+    if args.known(&["from", "title"]).is_err() || args.switches.len() != 1 {
+        return usage("new --sample takes only --from and --title");
+    }
+    let Some(origins) = lyceum_foundry::begin::Origins::here() else {
+        eprintln!("lyceum: you have no folder for a program's files on this computer");
+        return ExitCode::from(2);
+    };
+    let exe = std::env::current_exe().unwrap_or_default();
+    let Some(sample) = sample_world(&exe) else {
+        eprintln!("lyceum: the sample world isn't beside this program. Download Lyceum again");
+        return ExitCode::from(2);
+    };
+    let folder = Path::new(folder);
+    made(lyceum_foundry::begin::copy_sample(
+        &sample, folder, &from, title, &origins,
+    ))
+}
+
+/// The folder of the sample world that came with the program `exe`: beside it, in the macOS
+/// bundle's resources, or in the checkout it was built in.
+fn sample_world(exe: &Path) -> Option<PathBuf> {
+    let beside = exe.parent()?;
+    let mut places = vec![beside.join("sample"), beside.join("../Resources/sample")];
+    places.extend(beside.ancestors().map(|a| a.join("lyceum/sample")));
+    let all = places.into_iter().map(|p| p.join("old-yalaini-plate"));
+    all.into_iter().find(|p| p.join("world.toml").is_file())
+}
+
+/// Says where the new world is, or why there is none.
+fn made(world: Result<PathBuf, String>) -> ExitCode {
+    match world {
         Ok(world) => {
             println!("{}", world.display());
             ExitCode::SUCCESS
@@ -1762,6 +1813,7 @@ fn main() -> ExitCode {
         "json",
         "blank",
         "empty",
+        "sample",
         "bare",
         "plain",
         "as-sql",

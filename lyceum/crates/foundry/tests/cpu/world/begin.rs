@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use lyceum_annals::repository::lineage;
-use lyceum_foundry::begin::{begin_at, Origins};
+use lyceum_foundry::begin::{begin_at, copy_sample, Origins};
 
 /// A folder of a test's own, gone when the test is.
 struct Scratch(PathBuf);
@@ -180,4 +180,79 @@ fn a_world_that_couldnt_be_written_leaves_its_folder_as_it_was() {
     for folder in ["realm", "empty"] {
         s.begin(folder, "2003-06").unwrap();
     }
+}
+
+/// Lyceum's sample world is copied whole under the name it is given, and is a world of one's own
+/// then: the months of the world it begins in and its own, whose records all have their ids.
+#[test]
+fn the_sample_world_is_copied_under_a_name_of_ones_own_and_reads() {
+    let s = Scratch::new("sample");
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample/old-yalaini-plate");
+    let (may, dereth) = ("2014-05-may-patch", s.0.join("dereth/world.toml"));
+    let copy = |folder: &str, from: &Path| {
+        copy_sample(&sample, &s.0.join(folder), from, " My Armor ", &origins())
+    };
+    // It begins in Dereth, and at that month.
+    let why = copy("mine", &s.0.join("other/world.toml")).unwrap_err();
+    assert!(why.ends_with("isn't Dereth"), "{why}");
+    s.put(
+        "dereth/world.toml",
+        "key = \"empyrean-world\"\npacks = [\"base\"]\n[base]\ndate = \"1999-11-02\"\n",
+    );
+    s.put("dereth/base/pack.toml", "name = \"base\"\n");
+    let why = copy("mine", &dereth).unwrap_err();
+    assert_eq!(why, format!("Dereth has no month {may}"));
+    assert!(!s.0.join("mine").exists());
+
+    s.put(
+        "dereth/world.toml",
+        &format!("key = \"empyrean-world\"\npacks = [\"base\"]\nlineage = [\"{may}\"]\n[base]\ndate = \"1999-11-02\"\n"),
+    );
+    s.put(
+        &format!("dereth/patches/{may}/patch.toml"),
+        &format!("id = \"{may}\"\ntitle = \"May\"\ndate = \"2014-05-19\"\nafter = \"\"\nstatus = \"written\"\npacks = []\n"),
+    );
+    // One that can't be finished leaves nothing in the way of the next try.
+    let nowhere = Origins::at(dereth.join("kept.toml"));
+    let mine = s.0.join("mine");
+    copy_sample(&sample, &mine, &dereth, "Mine", &nowhere).unwrap_err();
+    assert!(!mine.exists());
+    let world = copy("mine", &dereth).unwrap();
+    let (its, made) = (table(&world), table(&sample.join("world.toml")));
+    assert_eq!(its["key"].as_str(), Some("mine"));
+    assert_eq!(its["title"].as_str(), Some("My Armor"));
+    for same in ["lineage", "ids", "from"] {
+        assert_eq!(its[same], made[same], "{same}");
+    }
+    let within = |root: &Path| {
+        let all = files(root)
+            .into_iter()
+            .filter(|f| !f.ends_with("world.toml"));
+        let mut all: Vec<_> = all
+            .map(|f| {
+                (
+                    f.strip_prefix(root).unwrap().to_owned(),
+                    std::fs::read(&f).unwrap(),
+                )
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    assert!(
+        within(&s.0.join("mine")) == within(&sample),
+        "every other file is as it was"
+    );
+    assert!(copy("mine", &dereth).is_err(), "never into a folder in use");
+
+    let lineage = lineage(&world).unwrap();
+    let last = lineage.layers.last().unwrap().id.clone();
+    assert_eq!(last, "2014-06-first-update");
+    let (mut own, wrong) = dereth_artwork::own::Own::of_world(&lineage, &world);
+    assert!(wrong.is_empty(), "{wrong:?}");
+    own.check(&last).unwrap();
+    let before = own.lock.render();
+    own.number_plain().unwrap();
+    assert_eq!(own.lock.render(), before, "its ids are all given");
+    assert!(!own.needs_files(&last));
 }

@@ -1,0 +1,7 @@
+format_version = 1
+name = "old-yalaini-plate"
+version = "0.1.0"
+game = "ac1"
+authors = ["Dereth Network"]
+license = "CC0-1.0"
+description = "Ancient, ornate plate of old Yalain: blackened, fluted steel with gilt tracery and thorned briars, garnet rose windows and a spired crown helm."

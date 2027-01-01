@@ -1,0 +1,45 @@
+[[weenie]]
+class = 3000001
+class_name = "oldyalainiplatechest"
+type = "Clothing"
+prov = { from = "source", source = "ACE-World-16PY", revision = "v0.8.8", note = "its numbers are those of the Celdon Breastplate (6044)" }
+
+[weenie.int]
+ItemType = 2
+PaletteTemplate = 0
+ClothingPriority = 1024
+EncumbranceVal = 2400
+Mass = 1200
+ValidLocations = 512
+ItemUseable = 1
+Value = 1785
+ArmorType = 32
+ArmorLevel = 110
+PhysicsState = 1044
+
+[weenie.bool]
+Inscribable = true
+Dyable = true
+
+[weenie.float]
+Shade = 0.0
+ArmorModVsSlash = 1.3
+ArmorModVsPierce = 1.0
+ArmorModVsBludgeon = 1.0
+ArmorModVsCold = 0.4
+ArmorModVsFire = 0.4
+ArmorModVsAcid = 0.6
+ArmorModVsElectric = 0.4
+BulkMod = 1.0
+SizeMod = 1.0
+
+[weenie.string]
+Name = "Old Yalaini Plate Chest"
+
+[weenie.did]
+Setup = 0x020000D2
+SoundTable = 0x20000014
+PaletteBase = 0x0400007E
+ClothingBase = 0x1000086F
+Icon = 0x060075B2
+PhysicsEffectTable = 0x3400002B

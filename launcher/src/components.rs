@@ -2646,19 +2646,25 @@ fn new_world_args(
     Ok(args)
 }
 
-/// The `lyceum` arguments that make a world called `title` in `dir`, which begins at `month` (its
-/// layer's id) of the world whose file is `from`.
-fn begin_args(dir: &Path, from: &Path, month: &str, title: &str) -> Vec<std::ffi::OsString> {
-    vec![
-        "new".into(),
-        dir.into(),
-        "--from".into(),
-        from.into(),
-        "--month".into(),
-        month.into(),
-        "--title".into(),
-        title.into(),
-    ]
+/// What a new world that reads Dereth's files starts as.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Start {
+    /// Nothing of its own yet, at this month (its layer's id).
+    Month(String),
+    /// A copy of the sample world that comes with Lyceum.
+    Sample,
+}
+
+/// The `lyceum` arguments that make a world called `title` in `dir`, which begins as `start` says in
+/// the world whose file is `from`.
+fn begin_args(dir: &Path, from: &Path, start: &Start, title: &str) -> Vec<std::ffi::OsString> {
+    let mut args = vec!["new".into(), dir.into(), "--from".into(), from.into()];
+    match start {
+        Start::Month(month) => args.extend(["--month".into(), month.into()]),
+        Start::Sample => args.push("--sample".into()),
+    }
+    args.extend(["--title".into(), title.into()]);
+    args
 }
 
 /// The world file that `lyceum new --from` made, from what it said.
@@ -2678,6 +2684,9 @@ fn begun_world(made: bool, said: &str, why: &str) -> Result<PathBuf, String> {
         _ if why.contains("new takes a folder") || why.contains("new is not a command") => {
             Err("Update Lyceum first: this one can't start a world from a month.".into())
         }
+        _ if why.contains("new --from takes") => {
+            Err("Update Lyceum first: this one has no sample world.".into())
+        }
         _ => Err(line(why).map_or_else(
             || "Could not make the world.".into(),
             |l| l.trim_start_matches("lyceum: ").to_owned(),
@@ -2694,7 +2703,7 @@ fn begun_world(made: bool, said: &str, why: &str) -> Result<PathBuf, String> {
 /// as a fetched world is. Dereth, month by month (`months`), is a copy of its newest release under
 /// the player's name ([`crate::world_repos::own_copy`]), opened at its months. With a `month`, the
 /// world begins at that month of the Dereth kept in the Library, whose files it reads
-/// ([`begin_args`]).
+/// ([`begin_args`]); with `sample` it is a copy of Lyceum's sample world, which reads them too.
 // A command is given each piece of the launcher's state it reads, one argument each.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
@@ -2707,9 +2716,14 @@ pub async fn new_lyceum_world(
     empty: bool,
     era: Option<String>,
     month: Option<String>,
+    sample: Option<bool>,
     dats: Option<PathBuf>,
     classic: Option<PathBuf>,
 ) -> Result<(), String> {
+    let start = match sample {
+        Some(true) => Some(Start::Sample),
+        _ => month.map(Start::Month),
+    };
     let fork = era.as_deref() == Some("newdereth");
     if fork && !crate::backend::lock(&backend).offers_new_dereth() {
         return Err(crate::backend::NEW_DERETH_HIDDEN.into());
@@ -2717,13 +2731,13 @@ pub async fn new_lyceum_world(
     let copy = era.as_deref() == Some("months");
     let folder = world_folder_name(&name).ok_or("Give the world a name with letters or digits.")?;
     // Refused before anything is made.
-    if !fork && !copy && month.is_none() {
+    if !fork && !copy && start.is_none() {
         new_world_args(Path::new(&folder), empty, era.as_deref())?;
     }
     let (lyceum, parent) = {
         let mut store = lock(&shared);
         let lyceum = lyceum_command(&store)?;
-        if (copy || month.is_some()) && !opens_months(lyceum_version(&store).as_deref()) {
+        if (copy || start.is_some()) && !opens_months(lyceum_version(&store).as_deref()) {
             return Err(MONTHS_NEED_LYCEUM.into());
         }
         let e = entry(&mut store, Product::Lyceum);
@@ -2762,14 +2776,14 @@ pub async fn new_lyceum_world(
         let open = Some((world, Some(Edit::Content)));
         return open_editor(&shared, open, dats, classic, None, None, &library);
     }
-    if let Some(month) = month {
+    if let Some(start) = start {
         let kept = crate::host_months::kept_dereth(&library);
         let kept = kept.ok_or(crate::host_months::NO_DERETH)?;
         let title = name.trim().to_owned();
         let world = tauri::async_runtime::spawn_blocking(move || {
             std::fs::create_dir_all(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
             let mut cmd = command(&lyceum);
-            cmd.args(begin_args(&dir, &kept.world, &month, &title));
+            cmd.args(begin_args(&dir, &kept.world, &start, &title));
             let ran = cmd.output().map_err(|e| e.to_string())?;
             begun_world(
                 ran.status.success(),
@@ -3793,7 +3807,7 @@ mod tests {
         let args = begin_args(
             Path::new("mine"),
             Path::new("kept/world.toml"),
-            "2003-06-heart-of-woe",
+            &Start::Month("2003-06-heart-of-woe".into()),
             "My \"Winter\"",
         );
         let expected =
@@ -3810,6 +3824,23 @@ mod tests {
             .unwrap_err()
             .starts_with("Update Lyceum"));
         assert!(begun_world(true, "", "").is_err());
+
+        // The sample world is asked of it the same way.
+        let args = begin_args(
+            Path::new("mine"),
+            Path::new("kept/world.toml"),
+            &Start::Sample,
+            "Mine",
+        );
+        let args: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
+        assert_eq!(
+            args.join("|"),
+            "new|mine|--from|kept/world.toml|--sample|--title|Mine"
+        );
+        let older = "lyceum: new --from takes a folder, --month and --title";
+        assert!(begun_world(false, "", older)
+            .unwrap_err()
+            .starts_with("Update Lyceum"));
     }
 
     /// The same with a real `lyceum` command and the real Dereth: every month offered is one it takes,
@@ -3837,7 +3868,12 @@ mod tests {
                 let dir = temp.path().join(format!("winter-{n}"));
                 let title = "Winter \"Event\" & Co";
                 let ran = command(&lyceum)
-                    .args(begin_args(&dir, &dereth, month, title))
+                    .args(begin_args(
+                        &dir,
+                        &dereth,
+                        &Start::Month(month.into()),
+                        title,
+                    ))
                     .output()
                     .unwrap();
                 begun_world(

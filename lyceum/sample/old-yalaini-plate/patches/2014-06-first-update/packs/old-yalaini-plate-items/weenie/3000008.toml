@@ -1,0 +1,48 @@
+[[weenie]]
+class = 3000008
+class_name = "oldyalainiplateboots"
+type = "Clothing"
+prov = { from = "source", source = "ACE-World-16PY", revision = "v0.8.8", note = "its numbers are those of the Sollerets (107), with an armor level of 110" }
+
+[weenie.int]
+ItemType = 2
+PaletteTemplate = 0
+ClothingPriority = 65536
+EncumbranceVal = 540
+Mass = 360
+ValidLocations = 256
+ItemUseable = 1
+Value = 653
+ArmorType = 32
+ArmorLevel = 110
+PhysicsState = 1044
+Damage = 3
+DamageType = 4
+
+[weenie.bool]
+Inscribable = true
+Dyable = true
+
+[weenie.float]
+Shade = 0.0
+ArmorModVsSlash = 1.3
+ArmorModVsPierce = 1.0
+ArmorModVsBludgeon = 1.0
+ArmorModVsCold = 0.4
+ArmorModVsFire = 0.4
+ArmorModVsAcid = 0.6
+ArmorModVsElectric = 0.4
+BulkMod = 1.0
+SizeMod = 1.0
+DamageVariance = 0.75
+
+[weenie.string]
+Name = "Old Yalaini Plate Boots"
+
+[weenie.did]
+Setup = 0x020000DE
+SoundTable = 0x20000014
+PaletteBase = 0x0400007E
+ClothingBase = 0x1000086D
+Icon = 0x06007588
+PhysicsEffectTable = 0x3400002B

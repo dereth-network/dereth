@@ -1,0 +1,7 @@
+format_version = 1
+name = "old-yalaini-plate-items"
+version = "0.1.0"
+game = "ac1"
+authors = ["ACEmulator", "Dereth Network"]
+license = "AGPL-3.0-only"
+description = "The nine pieces of Old Yalaini Plate, as strong as Celdon armor."

@@ -3,6 +3,7 @@
 //! is only read. Where it is on this computer is kept outside the new world
 //! ([`dereth_pack::origins`]), whose folder can be given to others as it is.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -50,25 +51,10 @@ pub fn begin_at(
     origins: &Origins,
     now: SystemTime,
 ) -> Result<PathBuf, String> {
-    let title = title.trim();
-    if title.is_empty() {
-        return Err("a world needs a name".to_owned());
-    }
-    let whole = |p: &Path| match std::path::absolute(p) {
-        Ok(p) => Ok(plain(&p)),
-        Err(e) => Err(format!("{}: {e}", p.display())),
-    };
+    let title = self::called(title)?;
     let (dir, from) = (whole(dir)?, whole(from)?);
-    let key = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    if !crate::symbol::is_name(key) {
-        return Err(format!(
-            "{key:?} can't be a world's folder: use lowercase letters, digits and hyphens"
-        ));
-    }
-    let taken = std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_some());
-    if taken {
-        return Err(format!("{} already has files in it", dir.display()));
-    }
+    let key = new_key(&dir)?;
+    let key = key.as_str();
     let lineage = repository::lineage(&from)?;
     let its = home(&from);
     if its.key.is_empty() {
@@ -152,8 +138,8 @@ pub fn begin_at(
     };
     let world_toml = dir.join("world.toml");
     origins.keep(&world_toml, key, &its.key, &from)?;
-    let was_there = dir.is_dir();
-    let make = || {
+    let names = [PATCHES, "LICENSE", "world.toml"].map(Into::into);
+    all_or_nothing(&dir, &names, || {
         let text = |t: &toml::Table| toml::to_string(t).map_err(|e| e.to_string());
         write(
             &Path::new(PATCHES).join(&first).join("patch.toml"),
@@ -169,19 +155,118 @@ pub fn begin_at(
         let head = "# A world that starts from a month of another one. Everything up to that month is read from\n\
                     # the world named under [from]; this folder has only what is its own.\n";
         write(Path::new("world.toml"), &format!("{head}{}", text(&world)?))
-    };
-    if let Err(why) = make() {
-        // A folder with half of it in would be in the way of the next try.
-        let _ = std::fs::remove_dir_all(dir.join(PATCHES));
-        for file in ["LICENSE", "world.toml"] {
-            let _ = std::fs::remove_file(dir.join(file));
+    })?;
+    Ok(world_toml)
+}
+
+/// Copies the sample world in the folder `sample` into the new folder `dir`, called `title`: a world
+/// like any other from then on. Its world file. `from` is the world the sample begins in, which is
+/// only read, and `origins` keeps where that is.
+///
+/// # Errors
+/// As [`begin`], and a `from` that isn't the world the sample begins in.
+pub fn copy_sample(
+    sample: &Path,
+    dir: &Path,
+    from: &Path,
+    title: &str,
+    origins: &Origins,
+) -> Result<PathBuf, String> {
+    let (dir, from) = (whole(dir)?, whole(from)?);
+    let (key, title) = (new_key(&dir)?, called(title)?);
+    let at = |p: &Path, e: std::io::Error| failed(p, &e);
+    let file = sample.join("world.toml");
+    let text = std::fs::read_to_string(&file).map_err(|e| at(&file, e))?;
+    let mut world: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    let said = |k: &str| world["from"][k].as_str().unwrap_or_default().to_owned();
+    let (of, month) = (said("key"), said("month"));
+    let its = home(&from);
+    if its.key != of {
+        return Err(format!("{} isn't {}", from.display(), said("title")));
+    }
+    let lineage = repository::lineage(&from)?;
+    if !lineage.layers.iter().any(|l| l.id == month) {
+        return Err(format!("{} has no month {month}", said("title")));
+    }
+    world["key"] = toml_edit::value(key.as_str());
+    world["title"] = toml_edit::value(title);
+
+    let names = std::fs::read_dir(sample).map_err(|e| at(sample, e))?;
+    let names: Vec<OsString> = names.flatten().map(|e| e.file_name()).collect();
+    let world_toml = dir.join("world.toml");
+    all_or_nothing(&dir, &names, || {
+        let mut folders = vec![sample.to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            let to = dir.join(folder.strip_prefix(sample).map_err(|e| e.to_string())?);
+            std::fs::create_dir_all(&to).map_err(|e| at(&to, e))?;
+            for entry in std::fs::read_dir(&folder).map_err(|e| at(&folder, e))? {
+                let entry = entry.map_err(|e| at(&folder, e))?;
+                let path = entry.path();
+                if entry.file_type().map_err(|e| at(&path, e))?.is_dir() {
+                    folders.push(path);
+                } else if path != file {
+                    let bytes = std::fs::read(&path).map_err(|e| at(&path, e))?;
+                    let to = to.join(entry.file_name());
+                    std::fs::write(&to, bytes).map_err(|e| at(&to, e))?;
+                }
+            }
+        }
+        origins.keep(&world_toml, &key, &its.key, &from)?;
+        // Last, for with it the folder is a world.
+        std::fs::write(&world_toml, world.to_string()).map_err(|e| at(&world_toml, e))
+    })?;
+    Ok(world_toml)
+}
+
+/// Runs `make`, which writes `names` into the new folder `dir`. When it fails they are taken away
+/// again: a folder with half a world in it would be in the way of the next try.
+fn all_or_nothing(
+    dir: &Path,
+    names: &[OsString],
+    make: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let was_there = dir.is_dir();
+    make().inspect_err(|_| {
+        for path in names.iter().map(|name| dir.join(name)) {
+            let _ = match path.is_dir() {
+                true => std::fs::remove_dir_all(&path),
+                false => std::fs::remove_file(&path),
+            };
         }
         if !was_there {
-            let _ = std::fs::remove_dir(&dir);
+            let _ = std::fs::remove_dir(dir);
         }
-        return Err(why);
+    })
+}
+
+/// `p` from the root of its disk.
+fn whole(p: &Path) -> Result<PathBuf, String> {
+    let p = std::path::absolute(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    Ok(plain(&p))
+}
+
+/// What a new world is called.
+fn called(title: &str) -> Result<&str, String> {
+    match title.trim() {
+        "" => Err("a world needs a name".to_owned()),
+        title => Ok(title),
     }
-    Ok(world_toml)
+}
+
+/// The key of a new world in the folder `dir`, which is the folder's name.
+fn new_key(dir: &Path) -> Result<String, String> {
+    let key = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    if !crate::symbol::is_name(key) {
+        return Err(format!(
+            "{key:?} can't be a world's folder: use lowercase letters, digits and hyphens"
+        ));
+    }
+    if std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some()) {
+        return Err(format!("{} already has files in it", dir.display()));
+    }
+    Ok(key.to_owned())
 }
 
 /// The day layer `l` began, `YYYY-MM-DD`; of a base, what its world file says; empty when it

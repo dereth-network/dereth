@@ -85,6 +85,27 @@ fn release_files_are_named_for_version_and_platform_and_read_back() {
     assert!(targets::find_lyceum("aarch64-unknown-linux-gnu").is_err());
 }
 
+/// `contents` without the sample world, whose files are all there below `within`: its world file, its
+/// ids, its licenses, its rows and its art.
+fn but_the_sample(contents: Vec<String>, within: &str) -> Vec<String> {
+    let folder = format!("{within}{}/", lyceum::SAMPLE);
+    let (sample, others): (Vec<_>, Vec<_>) =
+        contents.into_iter().partition(|f| f.starts_with(&folder));
+    let art = "patches/2014-06-first-update/packs/old-yalaini-plate";
+    for need in [
+        "LICENSE".to_owned(),
+        "world.toml".to_owned(),
+        "world.lock".to_owned(),
+        format!("{art}/LICENSE"),
+        format!("{art}/art/old-yalaini-plate-helm.glb"),
+        format!("{art}-items/LICENSE"),
+        format!("{art}-items/weenie/3000000.toml"),
+    ] {
+        assert!(sample.contains(&format!("{folder}{need}")), "{need}");
+    }
+    others
+}
+
 /// The Windows zip holds, in one folder, the editor (which carries the icon), the command, the
 /// notices, the README, the pack reference and the change log, and nothing else.
 #[test]
@@ -92,7 +113,7 @@ fn the_windows_zip_holds_all_four_programs_the_notices_readme_and_changes() {
     let w = target(WINDOWS);
     assert_eq!(lyceum::archive_root(w, V), "lyceum-0.1.0");
     assert_eq!(
-        lyceum::contents(w),
+        but_the_sample(lyceum::contents(w), ""),
         [
             "CHANGES.md",
             "EMPYREAN-LICENSE",
@@ -126,7 +147,7 @@ fn the_linux_tarball_holds_all_four_programs_and_a_desktop_entry_with_its_icon()
     let l = target(LINUX);
     assert_eq!(lyceum::archive_root(l, V), "lyceum-0.1.0");
     assert_eq!(
-        lyceum::contents(l),
+        but_the_sample(lyceum::contents(l), ""),
         [
             "CHANGES.md",
             "EMPYREAN-LICENSE",
@@ -204,6 +225,7 @@ fn the_macos_bundle_carries_all_four_programs_moltenvk_the_icon_and_the_notices(
         ] {
             assert!(contents.contains(&need.to_owned()), "{need}");
         }
+        let contents = but_the_sample(contents, "Contents/Resources/");
         assert_eq!(contents.len(), 17, "{contents:?}");
         assert_eq!(
             lyceum::programs(m),
